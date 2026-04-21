@@ -10,10 +10,7 @@ interface AlertTypeInfo {
 }
 
 export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
-  REV: { textColor: 'text-violet-500', icon: '🔃', label: 'REV' },
-  REVM: { textColor: 'text-fuchsia-500', icon: '🔃', label: 'REVM' },
   FVGREV: { textColor: 'text-rose-500', icon: '🔷', label: 'FVGREV' },
-  MAC: { textColor: 'text-blue-500', icon: '📊', label: 'MAC' },
   BBREV_CROSS: { textColor: 'text-amber-500', icon: '🪃', label: 'BBREV_CROSS' },
   BBREV_C60: { textColor: 'text-amber-500', icon: '🪃', label: 'BBREV_CROSS' },
   BBREV_CROSS_SPX: { textColor: 'text-cyan-500', icon: '⚡', label: 'BBREV_CROSS_SPX' },
@@ -48,16 +45,11 @@ export function getAlertTypeBadgeClasses(
   const info = (upperSource ? ALERT_TYPE_MAP[upperSource] : null) ?? FALLBACK
   const isLong = direction === 'long' || direction === 'bullish'
 
-  // MAC uses direction-specific icons: golden cross (long) vs death cross (short)
-  const icon = source?.toUpperCase() === 'MAC'
-    ? (isLong ? '✨' : '💀')
-    : info.icon
-
   return {
     bgColor: isLong ? 'bg-green-500/20' : 'bg-red-500/20',
     textColor: info.textColor,
     borderColor: isLong ? 'border-green-500/30' : 'border-red-500/30',
-    icon,
+    icon: info.icon,
     label: info.label || (source ?? 'Alert'),
   }
 }

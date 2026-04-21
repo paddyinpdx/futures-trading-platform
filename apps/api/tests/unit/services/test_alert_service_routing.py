@@ -2,7 +2,7 @@
 Unit tests for alert service routing.
 
 Tests the complete flow from alert message to correct database table:
-- TRADE alerts (REV, REVM, FVGREV) → AlertRepository → trade_alerts table
+- TRADE alerts (FVGREV, BBREV, PWR) → AlertRepository → trade_alerts table
 - CONTEXT alerts (KDL, VPL, MA, FVG) → AlertRepository/ZoneRepository → levels/zones tables
 - PROXIMITY alerts (unknown sources) → LevelAlertRepository → level_alerts table
 
@@ -23,22 +23,17 @@ class TestTradeAlertRouting:
     """
     Test that TRADE alerts are stored correctly via AlertRepository.
 
-    TRADE alert sources: REV, REVM, FVGREV
+    TRADE alert sources: FVGREV, BBREV_CROSS, PWR
     Target table: trade_alerts
     """
 
     @pytest.mark.asyncio
-    async def test_rev_alert_stored_in_trade_alerts_table(self, db):
+    async def test_fvgrev_alert_stored_in_trade_alerts_table(self, db):
         """
-        REV alert should be stored in trade_alerts table.
-
-        Flow:
-        1. Create REV alert via AlertRepository
-        2. Verify alert exists in trade_alerts table
-        3. Verify alert does NOT exist in levels or level_alerts tables
+        FVGREV alert should be stored in trade_alerts table.
         """
         ticker = "SPX"
-        source = "REV"
+        source = "FVGREV"
 
         repo = AlertRepository(db)
         alert_dict = {
@@ -46,7 +41,7 @@ class TestTradeAlertRouting:
             "source": source,
             "direction": "bullish",
             "price": 6050.00,
-            "message": "REV|SPX|bullish|Pin Bar|6050.00",
+            "message": "FVGREV|SPX|bullish|6050|Demand zone reversal|6045|6040|6048|09:45",
             "icons": "📈",
         }
 
@@ -57,30 +52,30 @@ class TestTradeAlertRouting:
             "SELECT * FROM trade_alerts WHERE id = $1",
             alert_id,
         )
-        assert row is not None, "REV alert should be in trade_alerts table"
+        assert row is not None, "FVGREV alert should be in trade_alerts table"
         assert row["ticker"] == ticker
         assert row["source"] == source
         assert row["direction"] == "bullish"
 
         # Verify NOT in levels table
         levels_count = await db.fetchval(
-            "SELECT COUNT(*) FROM levels WHERE tv_alert_message LIKE '%REV|SPX%'"
+            "SELECT COUNT(*) FROM levels WHERE tv_alert_message LIKE '%FVGREV|SPX%'"
         )
-        assert levels_count == 0, "REV alert should NOT be in levels table"
+        assert levels_count == 0, "FVGREV alert should NOT be in levels table"
 
         # Verify NOT in level_alerts table
         level_alerts_count = await db.fetchval(
-            "SELECT COUNT(*) FROM level_alerts WHERE source = 'REV' AND ticker = $1",
+            "SELECT COUNT(*) FROM level_alerts WHERE source = 'FVGREV' AND ticker = $1",
             ticker,
         )
-        assert level_alerts_count == 0, "REV alert should NOT be in level_alerts table"
+        assert level_alerts_count == 0, "FVGREV alert should NOT be in level_alerts table"
 
     @pytest.mark.asyncio
     async def test_all_trade_sources_stored_in_trade_alerts(self, db):
         """
-        All TRADE alert sources (REV, REVM, FVGREV) should go to trade_alerts.
+        All TRADE alert sources go to trade_alerts.
         """
-        trade_sources = ["REV", "REVM", "FVGREV"]
+        trade_sources = ["FVGREV", "BBREV_CROSS"]
         repo = AlertRepository(db)
 
         for source in trade_sources:
@@ -597,9 +592,9 @@ class TestIsContextAlertRouting:
         from services.alerts._parser import is_context_alert
 
         trade_messages = [
-            "REV|SPX|bullish|Pin Bar|6050.00",
-            "REVM|SPX|bearish|Manual|6040.00",
             "FVGREV|SPX|bearish|6030.00|Supply Zone|6025|6010|6030|2026-02-07T08:24:00",
+            "BBREV_CROSS|MNQ|bullish|BB %B crossover|24200",
+            "PWR|MES|bullish|Power move|6050.00",
         ]
         for msg in trade_messages:
             source = msg.split("|")[0]
@@ -630,7 +625,7 @@ class TestServiceConsistency:
     """
 
     # Expected alert sources per service (must match docstrings)
-    EXPECTED_TRADE_SOURCES = {"REV", "REVM", "FVGREV"}
+    EXPECTED_TRADE_SOURCES = {"FVGREV", "BBREV", "PWR"}
     EXPECTED_CONTEXT_SOURCES = {
         "KDL",
         "VPL",

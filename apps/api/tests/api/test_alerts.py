@@ -107,14 +107,14 @@ class TestAlertsSourceTickerFiltering:
 
     The active DEFAULT profile in seed data has:
       - position.ticker: MES
-      - reversals: enabled=True
+      - fvgrev: enabled=True
 
     All alert types use the position ticker, so enabled (source, ticker) pairs are:
-      ("REV", "MES"), ("REVM", "MES")
+      ("FVGREV", "MES")
 
     Seed data on 2025-01-15 includes:
-      - MES REV alerts (should pass through)
-      - SPX REV alerts (should be filtered OUT)
+      - MES FVGREV alerts (should pass through)
+      - SPX FVGREV alerts (should be filtered OUT)
     """
 
     @pytest.mark.asyncio
@@ -148,7 +148,7 @@ class TestAlertsSourceTickerFiltering:
     async def test_only_configured_source_ticker_pairs_shown(self, client):
         """Trade alerts should only include (source, ticker) pairs from the active profile.
 
-        DEFAULT profile uses position ticker MES for all types, so SPX REV alerts
+        DEFAULT profile uses position ticker MES for all types, so SPX FVGREV alerts
         (present in seed data on 2025-01-15) should be excluded.
         """
         response = await client.get(
@@ -171,11 +171,10 @@ class TestAlertsSourceTickerFiltering:
         """Alerts created with a non-configured (source, ticker) pair should not appear.
 
         DEFAULT profile uses position ticker MES for all types.
-        Creating a SPX REV alert should not show up in results.
+        Creating an SPX FVGREV alert should not show up in results.
         """
-        # Create a REV alert for SPX (not configured — profile position ticker is MES)
         alert_id = await test_data.create_alert(
-            source="REV", ticker="SPX", direction="bearish", price=5990.0
+            source="FVGREV", ticker="SPX", direction="bearish", price=5990.0
         )
 
         response = await client.get("alerts", params={"alert_type": "trade", "limit": 100})
@@ -183,10 +182,10 @@ class TestAlertsSourceTickerFiltering:
         assert response.status_code == 200
         data = response.json()
 
-        # The SPX REV alert should NOT appear in filtered results
+        # The SPX FVGREV alert should NOT appear in filtered results
         returned_ids = [a["id"] for a in data["items"]]
         assert alert_id not in returned_ids, (
-            "SPX REV alert should be filtered out — profile position ticker is MES"
+            "SPX FVGREV alert should be filtered out — profile position ticker is MES"
         )
 
 

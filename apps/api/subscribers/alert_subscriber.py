@@ -18,8 +18,7 @@ TradeOpeningSubscriber:
 
 from __future__ import annotations
 
-import json
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import TYPE_CHECKING, Callable, Optional, cast
 from uuid import UUID
 
@@ -27,13 +26,11 @@ import asyncpg
 import pytz
 
 from constants.market import CB_ENTRY_BUFFER_FACTOR, TIMEZONE_PT
-from utils.instruments import is_market_open, round_price_for_ticker
+from utils.instruments import is_market_open
 from domain.types import (
-    ExitSettingsDict,
     FVGZoneDict,
     JsonValue,
     LevelLookupDict,
-    MarketConditionsDict,
     NearestLevelDict,
     ParsedTradeAlertDict,
     QualificationConfigDict,
@@ -66,11 +63,9 @@ from services.price_provider import PriceProvider
 from schemas.trading_profiles import (
     ExitSettings,
     LevelCongestionGateSettings,
-    OpposingConvictionGateSettings,
     PositionSettings,
     ProfileSettings,
 )
-from utils.indicators import ConvictionFadingDetail
 from services.data_availability import (
     ALERT_TYPE_TO_SOURCES,
     TTS_ONLY_SOURCES,
@@ -79,7 +74,7 @@ from services.data_availability import (
 from services.profile_config import ProfileValidationError
 from utils.logger import log_debug, log_info, log_error, log_warning
 
-# Reverse mapping: source code → alert type config key (e.g., "REV" → "rev", "REVM" → "rev")
+# Reverse mapping: source code → alert type config key (e.g., "PWR" → "pwr")
 _SOURCE_TO_ALERT_TYPE: dict[str, str] = {
     source: alert_type
     for alert_type, sources in ALERT_TYPE_TO_SOURCES.items()
@@ -97,54 +92,16 @@ def _get_alert_type_key(source: str) -> str | None:
     return result
 
 
-# Minimum body ratio for REV direction_change exits (Phase 15B).
-# Full-bodied candles (≥70%) have 32.7% WR / +49 avg P&L vs losses below 70%.
-# Pinbars exempt — their signal is the rejection tail, not body.
-_REV_EXIT_MIN_BODY_RATIO = 0.70
-
-
-def _rev_candle_passes_body_gate(message: str) -> bool:
-    """Check if a REV alert's signal candle meets the body ratio threshold.
-
-    Parses OHLC from the pipe-delimited tv_alert_message (fields 7-10 in new format).
-    Pinbar patterns are always allowed (body ratio is irrelevant for rejection candles).
-    Returns True if the gate passes (allow the exit), False to block.
-    """
-    parts = message.split("|")
-    if len(parts) < 11:
-        return True  # Old format — no OHLC data, allow by default
-
-    pattern = parts[4] if len(parts) > 4 else ""
-    if "Pinbar" in pattern:
-        return True  # Pinbars exempt — small body is the pattern
-    if "Multi-Candle Reversal" in pattern:
-        return False  # Worst-performing pattern (-531 pts), block DC exits
-
-    try:
-        candle_open = float(parts[6])
-        candle_high = float(parts[7])
-        candle_low = float(parts[8])
-        candle_close = float(parts[9])
-    except (ValueError, IndexError):
-        return True  # Can't parse — allow by default
-
-    candle_range = candle_high - candle_low
-    if candle_range <= 0:
-        return True
-
-    body_ratio = abs(candle_close - candle_open) / candle_range
-    return body_ratio >= _REV_EXIT_MIN_BODY_RATIO
+# Minimum body ratio for PWR direction_change exits.
+# Full-bodied candles (≥70%) have significantly better exit behavior.
+_POWER_EXIT_MIN_BODY_RATIO = 0.70
 
 
 def _power_candle_passes_body_gate(message: str) -> bool:
-    """Check if a PWR/ORB alert's signal candle meets the body ratio threshold.
+    """Check if a PWR alert's signal candle meets the body ratio threshold.
 
-    PWR/ORB payload (v0.20) after TVID:
-      SRC|TVID|TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|ORB_WIN|VREV_GAP
-      indexes: 0   1    2     3   4  5  6  7   8 9 10 11  12       13
-    Reuses the REV threshold (0.70) for consistency. The Pine detector already
-    encodes body/tail gates on the detection side; this is a secondary filter
-    to keep the exit behavior symmetric with REV's body-ratio gate.
+    PWR payload (v0.20) after TVID:
+      SRC|TVID|TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP
     """
     parts = message.split("|")
     if len(parts) < 12:
@@ -160,7 +117,7 @@ def _power_candle_passes_body_gate(message: str) -> bool:
     if candle_range <= 0:
         return True
     body_ratio = abs(candle_close - candle_open) / candle_range
-    return body_ratio >= _REV_EXIT_MIN_BODY_RATIO
+    return body_ratio >= _POWER_EXIT_MIN_BODY_RATIO
 
 
 def _extract_bbrev_bbr(message: str) -> float | None:
@@ -356,10 +313,7 @@ class AlertQualifierSubscriber:
             f"Source/ticker validation: alert={alert_pair}, usable={usable_pairs}, "
             f"alert_types={settings.qualification.alert_types}"
         )
-        # REV-family alerts that fail source/ticker or window checks still
-        # flow through as exit_only so they can close opposing trades.
-        exit_only_reason: str | None = None
-        from constants.market import REV_FAMILY, is_bbrev_source
+        from constants.market import is_bbrev_source
 
         if alert_pair not in usable_pairs:
             # Distinguish "alert type disabled" from "actual ticker mismatch"
@@ -379,192 +333,101 @@ class AlertQualifierSubscriber:
             else:
                 reason = f"alert_type_disabled: {event.source}"
 
-            # REV-family with disabled alert type: route as exit_only instead of disqualifying
-            if event.source in REV_FAMILY and reason.startswith("alert_type_disabled"):
-                log_debug(f"REV alert type disabled, routing as exit_only: {event.source}")
-                exit_only_reason = reason
-            else:
-                log_debug(
-                    f"Skipping alert {event.alert_id}: {alert_pair} "
-                    f"not in profile's configured pairs: {usable_pairs}"
-                )
-                alert_id = (
-                    UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
-                )
-                backtest_run_uuid = (
-                    UUID(effective_backtest_run_id)
-                    if isinstance(effective_backtest_run_id, str)
-                    else effective_backtest_run_id
-                )
-                qual_id = await alert_repo.store_early_disqualification(
-                    alert_id, reason, backtest_run_uuid
-                )
-                await self._publish_disqualified(
-                    event,
-                    reason=reason,
-                    result=None,
-                )
-                _record_outcome("skip", reason)
-                return {
-                    "action": "disqualified",
-                    "reason": reason,
-                    "qualification_tags": [],
-                    "trade_alert_qualification_id": str(qual_id),
-                }
+            log_debug(
+                f"Skipping alert {event.alert_id}: {alert_pair} "
+                f"not in profile's configured pairs: {usable_pairs}"
+            )
+            alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+            backtest_run_uuid = (
+                UUID(effective_backtest_run_id)
+                if isinstance(effective_backtest_run_id, str)
+                else effective_backtest_run_id
+            )
+            qual_id = await alert_repo.store_early_disqualification(
+                alert_id, reason, backtest_run_uuid
+            )
+            await self._publish_disqualified(
+                event,
+                reason=reason,
+                result=None,
+            )
+            _record_outcome("skip", reason)
+            return {
+                "action": "disqualified",
+                "reason": reason,
+                "qualification_tags": [],
+                "trade_alert_qualification_id": str(qual_id),
+            }
 
         # =======================================================================
         # ALLOWED TRADING WINDOW CHECK
         # Alert types can restrict trading to specific time windows. This must
         # run before qualification gates so the skip reason is correct (e.g.,
         # "outside_allowed_window" instead of a misleading gate rejection).
-        # REV-family alerts outside windows route as exit_only.
         # =======================================================================
-        if not exit_only_reason:
-            alert_type_key = _get_alert_type_key(event.source)
-            if alert_type_key:
-                alert_type_cfg = getattr(settings.qualification.alert_types, alert_type_key, None)
-                if alert_type_cfg and alert_type_cfg.allowed_windows:
-                    enabled_windows = [w for w in alert_type_cfg.allowed_windows if w.enabled]
-                    if enabled_windows:
-                        tz = pytz.timezone(
-                            profile_config_service.system_config.get("timezone", TIMEZONE_PT)
+        alert_type_key = _get_alert_type_key(event.source)
+        if alert_type_key:
+            alert_type_cfg = getattr(settings.qualification.alert_types, alert_type_key, None)
+            if alert_type_cfg and alert_type_cfg.allowed_windows:
+                enabled_windows = [w for w in alert_type_cfg.allowed_windows if w.enabled]
+                if enabled_windows:
+                    tz = pytz.timezone(
+                        profile_config_service.system_config.get("timezone", TIMEZONE_PT)
+                    )
+                    if event.time_context and event.time_context.current_time:
+                        current_time = event.time_context.current_time.astimezone(tz)
+                    else:
+                        current_time = datetime.now(tz)
+                    current_minutes = current_time.hour * 60 + current_time.minute
+
+                    def _in_window(start: int, end: int) -> bool:
+                        if start <= end:
+                            return start <= current_minutes <= end
+                        # Overnight window wraps past midnight (e.g., 15:00→06:30)
+                        return current_minutes >= start or current_minutes <= end
+
+                    in_window = False
+                    for w in enabled_windows:
+                        s_parts = w.start.split(":")
+                        e_parts = w.end.split(":")
+                        start_m = int(s_parts[0]) * 60 + int(s_parts[1])
+                        end_m = int(e_parts[0]) * 60 + int(e_parts[1])
+                        if _in_window(start_m, end_m):
+                            in_window = True
+                            break
+
+                    if not in_window:
+                        hh, mm = divmod(current_minutes, 60)
+                        reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"
+                        log_debug(
+                            f"Skipping alert {event.alert_id}: {event.source} "
+                            f"outside allowed windows at {hh:02d}:{mm:02d}"
                         )
-                        if event.time_context and event.time_context.current_time:
-                            current_time = event.time_context.current_time.astimezone(tz)
-                        else:
-                            current_time = datetime.now(tz)
-                        current_minutes = current_time.hour * 60 + current_time.minute
-
-                        def _in_window(start: int, end: int) -> bool:
-                            if start <= end:
-                                return start <= current_minutes <= end
-                            # Overnight window wraps past midnight (e.g., 15:00→06:30)
-                            return current_minutes >= start or current_minutes <= end
-
-                        in_window = False
-                        for w in enabled_windows:
-                            s_parts = w.start.split(":")
-                            e_parts = w.end.split(":")
-                            start_m = int(s_parts[0]) * 60 + int(s_parts[1])
-                            end_m = int(e_parts[0]) * 60 + int(e_parts[1])
-                            if _in_window(start_m, end_m):
-                                in_window = True
-                                break
-
-                        if not in_window:
-                            hh, mm = divmod(current_minutes, 60)
-                            reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"
-
-                            if event.source in REV_FAMILY:
-                                # Check quality bypass: high-scoring REVs can trade
-                                # outside windows
-                                bypass_threshold = alert_type_cfg.quality_bypass_window_threshold
-                                candles = (
-                                    event.time_context.get_candles_5m()
-                                    if event.time_context
-                                    else []
-                                )
-                                if bypass_threshold is not None and candles:
-                                    from services.detection.rev_quality import (
-                                        find_signal_candle,
-                                        score_rev_quality,
-                                    )
-
-                                    tc = event.time_context  # narrowed: candles is non-empty
-                                    alert_time = (
-                                        tc.current_time if tc else None
-                                    ) or event.timestamp
-                                    signal, prior = find_signal_candle(candles, alert_time)
-                                    if signal:
-                                        quality = score_rev_quality(signal, prior)
-                                        if (
-                                            not quality.blocked
-                                            and quality.score >= bypass_threshold
-                                        ):
-                                            log_debug(
-                                                f"REV quality bypass: score={quality.score} "
-                                                f">= threshold={bypass_threshold}, "
-                                                f"allowing outside window at {hh:02d}:{mm:02d}"
-                                            )
-                                            # Don't set exit_only_reason — let it
-                                            # proceed to normal qualification
-                                        else:
-                                            log_debug(
-                                                f"REV outside window, quality={quality.score} "
-                                                f"< threshold={bypass_threshold}, exit_only"
-                                            )
-                                            exit_only_reason = reason
-                                    else:
-                                        exit_only_reason = reason
-                                else:
-                                    log_debug(
-                                        f"REV outside window, routing as exit_only: "
-                                        f"{event.source} at {hh:02d}:{mm:02d}"
-                                    )
-                                    exit_only_reason = reason
-                            else:
-                                log_debug(
-                                    f"Skipping alert {event.alert_id}: {event.source} "
-                                    f"outside allowed windows at {hh:02d}:{mm:02d}"
-                                )
-                                alert_id = (
-                                    UUID(event.alert_id)
-                                    if isinstance(event.alert_id, str)
-                                    else event.alert_id
-                                )
-                                backtest_run_uuid = (
-                                    UUID(effective_backtest_run_id)
-                                    if isinstance(effective_backtest_run_id, str)
-                                    else effective_backtest_run_id
-                                )
-                                qual_id = await alert_repo.store_early_disqualification(
-                                    alert_id, reason, backtest_run_uuid
-                                )
-                                await self._publish_disqualified(
-                                    event,
-                                    reason=reason,
-                                    result=None,
-                                )
-                                _record_outcome("skip", reason)
-                                return {
-                                    "action": "disqualified",
-                                    "reason": reason,
-                                    "qualification_tags": [],
-                                    "trade_alert_qualification_id": str(qual_id),
-                                }
-
-        # =======================================================================
-        # REV EXIT-ONLY FAST PATH
-        # REV-family alerts that failed source/ticker or window checks are
-        # routed as exit_only — they can still close opposing trades but won't
-        # open a new one. Published as qualified with action="exit_only".
-        # =======================================================================
-        if exit_only_reason:
-            from services.trading._qualification import TradeAlertQualificationResult
-
-            exit_only_result = TradeAlertQualificationResult(
-                action="exit_only",
-                tags=["rev_exit_only"],
-                skip_reason=exit_only_reason,
-            )
-            alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
-            qual_id = await alert_repo.store_qualification(
-                alert_id,
-                exit_only_result,
-                backtest_run_id=effective_backtest_run_id,
-            )
-            await self._publish_qualified(
-                event,
-                ["rev_exit_only"],
-                exit_only_result,
-                qual_id,
-            )
-            _record_outcome("exit_only", exit_only_reason)
-            return {
-                "action": "qualified",
-                "qualification_tags": ["rev_exit_only"],
-                "trade_alert_qualification_id": str(qual_id) if qual_id else None,
-            }
+                        alert_id = (
+                            UUID(event.alert_id)
+                            if isinstance(event.alert_id, str)
+                            else event.alert_id
+                        )
+                        backtest_run_uuid = (
+                            UUID(effective_backtest_run_id)
+                            if isinstance(effective_backtest_run_id, str)
+                            else effective_backtest_run_id
+                        )
+                        qual_id = await alert_repo.store_early_disqualification(
+                            alert_id, reason, backtest_run_uuid
+                        )
+                        await self._publish_disqualified(
+                            event,
+                            reason=reason,
+                            result=None,
+                        )
+                        _record_outcome("skip", reason)
+                        return {
+                            "action": "disqualified",
+                            "reason": reason,
+                            "qualification_tags": [],
+                            "trade_alert_qualification_id": str(qual_id),
+                        }
 
         # =======================================================================
         # BBREV MIDLINE FILTER
@@ -604,101 +467,6 @@ class AlertQualifierSubscriber:
                         "qualification_tags": [],
                         "trade_alert_qualification_id": str(qual_id),
                     }
-
-        # =======================================================================
-        # MAC SAME-DIRECTION GATING
-        # MAC trades have a same-direction policy that controls when re-entry
-        # in the same direction is allowed within an ON session.
-        # =======================================================================
-        if event.source == "MAC" and not exit_only_reason:
-            from schemas.trading_profiles import MACAlertTypeConfig
-
-            mac_cfg = settings.qualification.alert_types.mac
-            if isinstance(mac_cfg, MACAlertTypeConfig):
-                policy = mac_cfg.same_dir_policy
-            else:
-                policy = "tp_continuation"
-
-            if policy != "any_after_exit":
-                from repositories import Repositories
-                from services.trading._level_tag import get_on_session_start
-
-                tz = pytz.timezone(
-                    profile_config_service.system_config.get("timezone", TIMEZONE_PT)
-                )
-                if event.time_context and event.time_context.current_time:
-                    current_time = event.time_context.current_time.astimezone(tz)
-                else:
-                    current_time = datetime.now(tz)
-
-                session_start = get_on_session_start(current_time)
-
-                backtest_run_uuid = (
-                    UUID(effective_backtest_run_id)
-                    if isinstance(effective_backtest_run_id, str)
-                    else effective_backtest_run_id
-                )
-
-                repos = Repositories(db_pool)
-                last_mac = await repos.trades.get_last_mac_trade_in_session(
-                    ticker=settings.position.ticker,
-                    session_start=session_start,
-                    backtest_run_id=backtest_run_uuid,
-                )
-
-                if last_mac:
-                    last_dir = last_mac.get("direction")
-                    alert_dir = "long" if event.direction == "bullish" else "short"
-
-                    if last_dir == alert_dir:
-                        mac_block_reason: str | None = None
-                        if policy == "strict":
-                            mac_block_reason = "mac_same_direction"
-                        elif policy == "tp_continuation":
-                            # Allow only if last same-dir trade hit ALL TPs
-                            exit_settings = last_mac.get("exit_settings")
-                            if isinstance(exit_settings, str):
-                                exit_settings = json.loads(exit_settings)
-                            # Check targets list — all must be "filled"
-                            all_tps_hit = False
-                            if isinstance(exit_settings, dict):
-                                targets = exit_settings.get("targets", [])
-                                if not targets:
-                                    # No TPs (e.g., MAC SMA-only) — treat as all hit
-                                    all_tps_hit = True
-                                elif isinstance(targets, list):
-                                    all_tps_hit = all(
-                                        t.get("status") == "filled"
-                                        for t in targets
-                                        if isinstance(t, dict)
-                                    )
-                            if not all_tps_hit:
-                                mac_block_reason = "mac_same_direction_no_tp"
-                        # "any_after_exit" leaves mac_block_reason as None
-
-                        if mac_block_reason:
-                            log_debug(
-                                f"MAC same-dir blocked: policy={policy}, "
-                                f"last_dir={last_dir}, alert_dir={alert_dir}"
-                            )
-                            alert_id = (
-                                UUID(event.alert_id)
-                                if isinstance(event.alert_id, str)
-                                else event.alert_id
-                            )
-                            qual_id = await alert_repo.store_early_disqualification(
-                                alert_id, mac_block_reason, backtest_run_uuid
-                            )
-                            await self._publish_disqualified(
-                                event, reason=mac_block_reason, result=None
-                            )
-                            _record_outcome("skip", mac_block_reason)
-                            return {
-                                "action": "disqualified",
-                                "reason": mac_block_reason,
-                                "qualification_tags": [],
-                                "trade_alert_qualification_id": str(qual_id),
-                            }
 
         # =======================================================================
         # DAILY LOSS CIRCUIT BREAKER
@@ -915,12 +683,11 @@ class AlertQualifierSubscriber:
                     "trade_alert_qualification_id": str(qual_id) if qual_id else None,
                 }
 
-            # Gather levels, zones, prices, and conviction from the appropriate source
+            # Gather levels, zones, and prices from the appropriate source
             qdata = await self._gather_qualification_data(
                 event=event,
                 db_pool=db_pool,
                 context_ticker=context_ticker,
-                oc_cfg=settings.qualification.gates.opposing_conviction,
                 lc_cfg=settings.qualification.gates.level_congestion,
                 position_ticker=settings.position.ticker,
             )
@@ -1120,17 +887,15 @@ class AlertQualifierSubscriber:
         event: TradeAlertStoredEvent,
         db_pool: asyncpg.Pool,
         context_ticker: str,
-        oc_cfg: OpposingConvictionGateSettings,
         lc_cfg: LevelCongestionGateSettings,
         position_ticker: str,
     ) -> QualificationData:
-        """Gather levels, zones, prices, and conviction for qualification.
+        """Gather levels, zones, and prices for qualification.
 
         Both backtest (TimeContext) and live (DB) paths produce the same
         QualificationData structure. This typed contract prevents drift —
         mypy catches missing fields if one path is updated without the other.
         """
-        market_conditions: Optional[MarketConditionsDict] = None
         price_series: Optional[list[tuple[datetime, float]]] = None
         alert_time_val: Optional[datetime] = None
         sibling_levels: Optional[dict[str, LevelLookupDict]] = None
@@ -1142,12 +907,6 @@ class AlertQualifierSubscriber:
             sibling_ticker = lc_cfg.cross_ticker.ticker
             if sibling_ticker == position_ticker:
                 sibling_ticker = None
-
-        oc_sma_period = oc_cfg.sma_period
-        oc_lookback = oc_cfg.lookback
-        oc_normalize = oc_cfg.normalize_by_range
-        oc_threshold = oc_cfg.threshold
-        oc_mode = oc_cfg.mode
 
         if event.time_context:
             levels = event.time_context.get_levels(context_ticker)
@@ -1179,18 +938,6 @@ class AlertQualifierSubscriber:
                 if not sibling_levels or not sibling_price:
                     sibling_levels = None
                     sibling_price = None
-
-            cf_detail = event.time_context.get_computed_conviction_fading_detailed(
-                context_ticker,
-                sma_period=oc_sma_period,
-                lookback=oc_lookback,
-                threshold=oc_threshold,
-                normalize_by_range=oc_normalize,
-            )
-            if cf_detail is not None and (
-                cf_detail.bull_fading is not None or cf_detail.bear_fading is not None
-            ):
-                market_conditions = self._build_market_conditions(cf_detail, oc_threshold, oc_mode)
         else:
             level_repo = LevelRepository(db_pool)
             zone_repo = ZoneRepository(db_pool)
@@ -1252,35 +999,6 @@ class AlertQualifierSubscriber:
 
                 price_series = filter_ticks_rth(price_series, alert_time_val)
 
-            from utils.indicators import (
-                build_candle_open_close_from_ticks,
-                build_candles_ohlc_from_ticks,
-                compute_conviction_fading_detailed,
-            )
-
-            if price_series:
-                if oc_normalize:
-                    ohlc_candles = build_candles_ohlc_from_ticks(price_series, 5)
-                    cf_candles: (
-                        list[tuple[datetime, float, float]]
-                        | list[tuple[datetime, float, float, float, float]]
-                    ) = ohlc_candles
-                else:
-                    cf_candles = build_candle_open_close_from_ticks(price_series, 5)
-                if cf_candles:
-                    cf_results = compute_conviction_fading_detailed(
-                        cf_candles,
-                        sma_period=oc_sma_period,
-                        lookback=oc_lookback,
-                        threshold=oc_threshold,
-                        normalize_by_range=oc_normalize,
-                    )
-                    if cf_results:
-                        cf_detail = cf_results[-1]
-                        market_conditions = self._build_market_conditions(
-                            cf_detail, oc_threshold, oc_mode
-                        )
-
             # BB %B for trend gate (live path)
             bb_pctb_series = None
             if alert_time_val:
@@ -1298,41 +1016,12 @@ class AlertQualifierSubscriber:
             fvg_zones=fvg_zones,
             price_series=price_series,
             alert_time=alert_time_val,
-            market_conditions=market_conditions,
+            market_conditions=None,
             sibling_levels=sibling_levels,
             sibling_price=sibling_price,
             sibling_ticker=sibling_ticker,
             bb_pctb_series=bb_pctb_series,
         )
-
-    @staticmethod
-    def _build_market_conditions(
-        cf_detail: ConvictionFadingDetail,
-        oc_threshold: float,
-        oc_mode: str,
-    ) -> MarketConditionsDict:
-        """Build market conditions dict from conviction fading detail."""
-        mc = cast(MarketConditionsDict, {})
-        mc["bull_conviction_fading"] = cf_detail.bull_fading
-        mc["bear_conviction_fading"] = cf_detail.bear_fading
-        mc["bull_conviction_avg"] = cf_detail.bull_avg
-        mc["bear_conviction_avg"] = cf_detail.bear_avg
-        mc["opposing_conviction_details"] = {
-            "bull_fading": cf_detail.bull_fading,
-            "bear_fading": cf_detail.bear_fading,
-            "bull_ratio": round(cf_detail.bull_ratio, 2)
-            if cf_detail.bull_ratio is not None
-            else None,
-            "bear_ratio": round(cf_detail.bear_ratio, 2)
-            if cf_detail.bear_ratio is not None
-            else None,
-            "threshold": oc_threshold,
-            "candle_time": cf_detail.bar_time.isoformat(),
-            "mode": oc_mode,
-            "bull_avg": round(cf_detail.bull_avg, 4) if cf_detail.bull_avg is not None else None,
-            "bear_avg": round(cf_detail.bear_avg, 4) if cf_detail.bear_avg is not None else None,
-        }
-        return mc
 
     async def _build_gating_context(
         self,
@@ -1435,9 +1124,9 @@ class TradeOpeningSubscriber:
 
     Subscribes to: TradeAlertQualifiedEvent
 
-    All trade gating logic (market hours, max trades, MAC price check, etc.)
-    has been consolidated into the qualification pipeline (Stages 8-12).
-    This subscriber simply dispatches based on the qualification action.
+    All trade gating logic (market hours, max trades, etc.) has been
+    consolidated into the qualification pipeline (Stages 8-12). This
+    subscriber simply dispatches based on the qualification action.
     """
 
     def __init__(
@@ -1498,56 +1187,7 @@ class TradeOpeningSubscriber:
                 "trade": None,
             }
 
-        # =======================================================================
-        # REV EXIT: close opposing trades (body ratio gated)
-        # REV-family alerts always attempt to close opposing trades. Whether
-        # they also open a trade depends on qualification action below.
-        # =======================================================================
-        from constants.market import POWER_FAMILY, REV_FAMILY, is_bbrev_source
-
-        if event.source in REV_FAMILY:
-            if _rev_candle_passes_body_gate(event.message):
-                # Check if FVGREV trades should be excluded from REV DC exits
-                rev_dc_includes_fvgrev = True
-                profile_config_svc = self.get_profile_config_service()
-                if profile_config_svc:
-                    try:
-                        rev_exit_settings = await profile_config_svc.get_profile_settings()
-                        if rev_exit_settings:
-                            from schemas.trading_profiles import FVGREVAlertTypeConfig
-
-                            fvgrev_cfg = rev_exit_settings.qualification.alert_types.fvgrev
-                            if isinstance(fvgrev_cfg, FVGREVAlertTypeConfig):
-                                rev_dc_includes_fvgrev = fvgrev_cfg.rev_dc_exit_enabled
-                    except Exception:  # noqa: BLE001
-                        log_warning("Failed to load FVGREV config for REV DC exit")
-
-                closed_count = await trading_engine.close_opposing_for_rev_exit(
-                    ticker=ticker,
-                    direction=event.direction,
-                    source=event.source,
-                    time_context=effective_time_context,
-                    backtest_run_id=effective_backtest_run_id,
-                    include_fvgrev=rev_dc_includes_fvgrev,
-                    closed_by_ref=f"alert:{alert_id}",
-                )
-                if closed_count > 0:
-                    log_info(
-                        f"REV exit: closed {closed_count} opposing trade(s) "
-                        f"for {event.source} {event.direction}"
-                    )
-            else:
-                log_debug(f"REV exit blocked by body ratio gate: {event.source} {event.direction}")
-
-            qd = event.qualification_details or {}
-            if qd.get("action", "trade") == "exit_only":
-                skip_reason = str(qd.get("skip_reason", "rev_exit_only"))
-                await self._set_skip_reason(alert_id, skip_reason, effective_backtest_run_id)
-                return {
-                    "action": "close_only",
-                    "reason": skip_reason,
-                    "trade": None,
-                }
+        from constants.market import POWER_FAMILY, is_bbrev_source
 
         # POWER EXIT: close opposing POWER_FAMILY trades (body-gated).
         # Closes opposing FVGREV only when fvgrev.power_dc_exit_enabled is set.
@@ -1598,73 +1238,6 @@ class TradeOpeningSubscriber:
                     "trade": None,
                 }
 
-        # =======================================================================
-        # MAC EXIT: close opposing MAC trades (MAC-source only)
-        # When a MAC alert fires in the opposite direction, close any open MAC
-        # trades in the opposing direction. Does NOT close REV/FVGREV trades.
-        # =======================================================================
-        if event.source == "MAC":
-            closed_count = await trading_engine.close_opposing_mac_trades(
-                ticker=ticker,
-                direction=event.direction,
-                time_context=effective_time_context,
-                backtest_run_id=effective_backtest_run_id,
-                closed_by_ref=f"alert:{alert_id}",
-            )
-            if closed_count > 0:
-                log_info(
-                    f"MAC exit: closed {closed_count} opposing MAC trade(s) for {event.direction}"
-                )
-
-        # =======================================================================
-        # MAC SUBORDINATION: defer to FVGREV
-        # MAC will not open when any FVGREV trade is active. Backtesting shows
-        # MAC trades opened alongside FVGREV underperform — when FVGREV fires
-        # during ON session, the market is doing something structural and EMA
-        # crosses in that context are noise.
-        # =======================================================================
-        if event.source == "MAC":
-            profile_config_service = self.get_profile_config_service()
-            if profile_config_service:
-                try:
-                    sub_settings = await profile_config_service.get_profile_settings()
-                    if sub_settings:
-                        from schemas.trading_profiles import MACAlertTypeConfig
-
-                        mac_cfg = sub_settings.qualification.alert_types.mac
-                        if (
-                            isinstance(mac_cfg, MACAlertTypeConfig)
-                            and mac_cfg.subordinate_to_fvgrev
-                        ):
-                            backtest_run_uuid = (
-                                UUID(effective_backtest_run_id)
-                                if isinstance(effective_backtest_run_id, str)
-                                else effective_backtest_run_id
-                            )
-                            from repositories import Repositories
-
-                            repos = Repositories(self.get_db_pool())
-                            open_trades = await repos.trades.get_open_trades_by_ticker(
-                                ticker=ticker, backtest_run_id=backtest_run_uuid
-                            )
-                            fvgrev_open = any(
-                                t.get("alert_source") == "FVGREV" for t in open_trades
-                            )
-                            if fvgrev_open:
-                                log_debug("MAC subordinated: FVGREV trade open, skipping MAC entry")
-                                await self._set_skip_reason(
-                                    alert_id,
-                                    "mac_subordinated_to_fvgrev",
-                                    effective_backtest_run_id,
-                                )
-                                return {
-                                    "action": "skip",
-                                    "reason": "mac_subordinated_to_fvgrev",
-                                    "trade": None,
-                                }
-                except ProfileValidationError:
-                    pass
-
         try:
             settings: Optional[ProfileSettings] = None
             profile_config_service = self.get_profile_config_service()
@@ -1708,131 +1281,14 @@ class TradeOpeningSubscriber:
             effective_account = account_name or ("Backtest" if is_backtest else None)
             effective_position_config = position_config
             effective_exit_settings: ExitSettings | None = None
-            mac_exit_override: dict[str, object] | None = None
+            extra_exit_override: dict[str, object] | None = None
             if settings:
                 if effective_position_config is None:
                     effective_position_config = settings.position
                 if settings.management.exit_settings:
                     effective_exit_settings = settings.management.exit_settings
 
-                # MAC trades: stop loss + SMA exit only, never key level / remainder TPs.
-                # MAC trades run until loss of 1m 200 SMA or opposing MAC signal.
-                if event.source == "MAC":
-                    from schemas.trading_profiles import (
-                        MACAlertTypeConfig,
-                        MACSMAExit,
-                        StopLossSettings,
-                    )
-
-                    _MAC_DEFAULT_STOP = 20.0
-
-                    mac_cfg = settings.qualification.alert_types.mac
-                    mac_es = (
-                        mac_cfg.exit_settings
-                        if isinstance(mac_cfg, MACAlertTypeConfig) and mac_cfg.exit_settings
-                        else None
-                    )
-
-                    stop_initial = (
-                        mac_es.stop_loss.initial
-                        if mac_es and mac_es.stop_loss and mac_es.stop_loss.initial
-                        else _MAC_DEFAULT_STOP
-                    )
-                    stop_tighter = (
-                        mac_es.stop_loss.tighter
-                        if mac_es and mac_es.stop_loss and mac_es.stop_loss.tighter
-                        else None
-                    )
-                    effective_exit_settings = ExitSettings(
-                        stop_loss=StopLossSettings(initial=stop_initial, tighter=stop_tighter),
-                    )
-
-                    sma_cfg = (
-                        mac_es.sma_exit if mac_es and mac_es.sma_exit else MACSMAExit(enabled=True)
-                    )
-                    mac_exit_override = {
-                        "targets": [],
-                        "sma_exit": sma_cfg.model_dump(),
-                    }
-
-                    # MAC alert price is the MA crossover level, which can lag
-                    # the current market by 30+ pts in fast moves — enter via
-                    # fib retrace limit instead of chasing at market.
-                    _MAC_RETRACE_THRESHOLD = 30.0
-                    _MAC_RETRACE_FIB = 0.5
-                    _MAC_RETRACE_EXPIRY_BARS = 6
-                    if trading_engine.price_provider:
-                        alert_price = float(alert_data.get("price") or 0)
-                        current_price_val = await trading_engine.price_provider.get_price(
-                            ticker, effective_time_context
-                        )
-                        if current_price_val and alert_price:
-                            slippage = abs(alert_price - current_price_val)
-                            if slippage > _MAC_RETRACE_THRESHOLD:
-                                fib_limit = current_price_val + _MAC_RETRACE_FIB * (
-                                    alert_price - current_price_val
-                                )
-                                fib_limit = round_price_for_ticker(fib_limit, ticker)
-
-                                sim_now: datetime = (
-                                    effective_time_context.current_time
-                                    if effective_time_context
-                                    and effective_time_context.current_time
-                                    else datetime.now(pytz.UTC)
-                                )
-                                expires_at = sim_now + timedelta(
-                                    minutes=_MAC_RETRACE_EXPIRY_BARS * 5
-                                )
-
-                                from domain.types import (
-                                    StopLossSettingsDict,
-                                    TighterStopSettingsDict,
-                                )
-
-                                mac_sl: StopLossSettingsDict = {"initial": stop_initial}
-                                if stop_tighter:
-                                    mac_sl["tighter"] = cast(
-                                        TighterStopSettingsDict, stop_tighter.model_dump()
-                                    )
-                                mac_exit_dict: ExitSettingsDict = {
-                                    "stop_loss": mac_sl,
-                                    "targets": [],
-                                    "sma_exit": sma_cfg.model_dump(),
-                                }
-
-                                log_info(
-                                    f"MAC entry retrace: slippage={slippage:.1f}pts "
-                                    f"> {_MAC_RETRACE_THRESHOLD}pt threshold, "
-                                    f"alert=${alert_price:.2f}, market=${current_price_val:.2f}, "
-                                    f"limit=${fib_limit:.2f} (50% fib), "
-                                    f"expires in {_MAC_RETRACE_EXPIRY_BARS} bars"
-                                )
-
-                                pending = await trading_engine.create_pending_trade(
-                                    alert_id=alert_id,
-                                    alert=alert_data,
-                                    limit_price=fib_limit,
-                                    trade_alert_qualification_id=trade_alert_qualification_id,
-                                    account_name=effective_account,
-                                    time_context=effective_time_context,
-                                    position_config=effective_position_config,
-                                    expires_at=expires_at,
-                                    backtest_run_id=effective_backtest_run_id,
-                                    exit_settings_override=mac_exit_dict,
-                                )
-                                await self._set_skip_reason(
-                                    alert_id,
-                                    "pending_retrace_limit",
-                                    effective_backtest_run_id,
-                                )
-                                return TradeOpeningHandlerResultDict(
-                                    action="pending",
-                                    reason="mac_entry_retrace",
-                                    trade=pending,
-                                )
-
-            # FVGREV/BBREV: inject stale_trade_be via extra_exit_settings
-            # Uses the same override pattern as BBREV targets/sma_exit
+            # FVGREV: inject stale_trade_be via extra_exit_settings
             if event.source == "FVGREV" and settings:
                 from schemas.trading_profiles import FVGREVAlertTypeConfig
 
@@ -1840,9 +1296,9 @@ class TradeOpeningSubscriber:
                 if isinstance(fvgrev_cfg, FVGREVAlertTypeConfig) and fvgrev_cfg.stale_trade_be:
                     stb = fvgrev_cfg.stale_trade_be
                     if stb.enabled:
-                        if mac_exit_override is None:
-                            mac_exit_override = {}
-                        mac_exit_override["stale_trade_be"] = stb.model_dump()
+                        if extra_exit_override is None:
+                            extra_exit_override = {}
+                        extra_exit_override["stale_trade_be"] = stb.model_dump()
 
             # BBREV trades: stop loss + optional tighter stop, no TPs. Exit via opposing BBREV_CROSS.
             from constants.market import is_bbrev_source
@@ -1891,18 +1347,18 @@ class TradeOpeningSubscriber:
                 effective_exit_settings = ExitSettings(
                     stop_loss=StopLossSettings(initial=bbrev_stop, tighter=bbrev_tighter),
                 )
-                mac_exit_override = {
+                extra_exit_override = {
                     "targets": bbrev_targets,
                 }
                 if bbrev_sma:
-                    mac_exit_override["sma_exit"] = bbrev_sma
+                    extra_exit_override["sma_exit"] = bbrev_sma
                 if (
                     settings
                     and isinstance(bbrev_cfg, BBREVAlertTypeConfig)
                     and bbrev_cfg.stale_trade_be
                     and bbrev_cfg.stale_trade_be.enabled
                 ):
-                    mac_exit_override["stale_trade_be"] = bbrev_cfg.stale_trade_be.model_dump()
+                    extra_exit_override["stale_trade_be"] = bbrev_cfg.stale_trade_be.model_dump()
 
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,
@@ -1915,7 +1371,7 @@ class TradeOpeningSubscriber:
                 backtest_run_id=effective_backtest_run_id,
                 position_config=effective_position_config,
                 exit_settings_config=effective_exit_settings,
-                extra_exit_settings=mac_exit_override,
+                extra_exit_settings=extra_exit_override,
             )
 
             result_action = result.get("action", "opened")

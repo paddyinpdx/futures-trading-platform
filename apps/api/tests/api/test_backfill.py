@@ -3,7 +3,7 @@ Integration tests for backfill CSV upload feature.
 
 These tests verify the FULL flow of CSV upload:
 1. Upload CSV via API endpoint
-2. Verify correct routing based on source prefix (MAC -> trade_alerts, MA -> levels)
+2. Verify correct routing based on source prefix (FVGREV -> trade_alerts, MA -> levels)
 3. Verify data integrity in destination tables
 4. Test auto-detection mode with mixed data types
 5. Test explicit type specification
@@ -24,9 +24,9 @@ class TestBackfillCSVRouting:
     Integration tests for CSV upload routing.
 
     The backfill feature must correctly route data based on source prefix:
-    - MAC -> trade_alerts table
+    - PWR -> trade_alerts table
     - MA -> levels table
-    - REV -> trade_alerts table
+    - FVGREV -> trade_alerts table
     - KDL, VPL, RVW, 2DVW -> levels table
     - FVG -> zones table
     """
@@ -50,19 +50,19 @@ class TestBackfillCSVRouting:
     @pytest.mark.asyncio
     async def test_mixed_mac_and_ma_routing(self, client, db_pool):
         """
-        CRITICAL TEST: Upload CSV with both MAC (trade alerts) and MA (levels).
+        CRITICAL TEST: Upload CSV with both PWR (trade alerts) and MA (levels).
 
-        This is the exact scenario that failed in production. MAC records
+        This is the exact scenario that failed in production. PWR records
         must go to trade_alerts table, MA records must go to levels table.
         """
         # Create test data with unique timestamps to avoid conflicts
         base_time = datetime.now() - timedelta(days=100)  # Far in past to avoid conflicts
 
         csv_rows = [
-            # MAC trade alerts (should go to trade_alerts)
-            self._create_csv_row(base_time, "MAC,TESTSPX,bullish,6050.00,0,Golden Cross"),
+            # PWR trade alerts (should go to trade_alerts)
+            self._create_csv_row(base_time, "PWR,TESTSPX,bullish,6050.00,0,Power move up"),
             self._create_csv_row(
-                base_time + timedelta(minutes=5), "MAC,TESTSPX,bearish,6045.00,0,Death Cross"
+                base_time + timedelta(minutes=5), "PWR,TESTSPX,bearish,6045.00,0,Power move down"
             ),
             # MA levels (should go to levels)
             self._create_csv_row(
@@ -89,20 +89,20 @@ class TestBackfillCSVRouting:
         assert result["total_rows"] == 5
         assert "auto" in result["data_type"].lower(), "Should use auto-detection mode"
 
-        # CRITICAL: Verify MAC records are in trade_alerts table
+        # CRITICAL: Verify PWR records are in trade_alerts table
         mac_in_trade_alerts = await db_pool.fetchval(
-            "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX' AND source = 'MAC'"
+            "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX' AND source = 'PWR'"
         )
         assert mac_in_trade_alerts == 2, (
-            f"Expected 2 MAC records in trade_alerts, got {mac_in_trade_alerts}"
+            f"Expected 2 PWR records in trade_alerts, got {mac_in_trade_alerts}"
         )
 
-        # CRITICAL: Verify MAC records are NOT in levels table
+        # CRITICAL: Verify PWR records are NOT in levels table
         mac_in_levels = await db_pool.fetchval(
-            "SELECT COUNT(*) FROM levels WHERE ticker = 'TESTSPX' AND source = 'MAC'"
+            "SELECT COUNT(*) FROM levels WHERE ticker = 'TESTSPX' AND source = 'PWR'"
         )
         assert mac_in_levels == 0, (
-            f"MAC records should NOT be in levels table, found {mac_in_levels}"
+            f"PWR records should NOT be in levels table, found {mac_in_levels}"
         )
 
         # Verify MA records are in levels table
@@ -133,7 +133,7 @@ class TestBackfillCSVRouting:
     @pytest.mark.asyncio
     async def test_mac_trade_alert_data_integrity(self, client, db_pool):
         """
-        Verify MAC records have correct field mapping in trade_alerts table.
+        Verify PWR records have correct field mapping in trade_alerts table.
 
         CSV format: source,ticker,direction,price,confidence,signal_type
         Must map to: source, ticker, direction, price columns correctly.
@@ -141,7 +141,7 @@ class TestBackfillCSVRouting:
         base_time = datetime.now() - timedelta(days=101)
 
         csv_rows = [
-            self._create_csv_row(base_time, "MAC,TESTSPX2,bullish,6123.45,0,Golden Cross"),
+            self._create_csv_row(base_time, "PWR,TESTSPX2,bullish,6123.45,0,Power move up"),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -152,11 +152,11 @@ class TestBackfillCSVRouting:
 
         # Verify field mapping
         record = await db_pool.fetchrow(
-            "SELECT source, ticker, direction, price FROM trade_alerts WHERE ticker = 'TESTSPX2' AND source = 'MAC'"
+            "SELECT source, ticker, direction, price FROM trade_alerts WHERE ticker = 'TESTSPX2' AND source = 'PWR'"
         )
 
-        assert record is not None, "MAC record not found in trade_alerts"
-        assert record["source"] == "MAC"
+        assert record is not None, "PWR record not found in trade_alerts"
+        assert record["source"] == "PWR"
         assert record["ticker"] == "TESTSPX2"
         # Trade alerts use bullish/bearish (NOT long/short)
         assert record["direction"] == "bullish"
@@ -209,11 +209,13 @@ class TestBackfillCSVRouting:
 
     @pytest.mark.asyncio
     async def test_rev_routing_to_trade_alerts(self, client, db_pool):
-        """Verify REV (reversal) records route to trade_alerts table."""
+        """Verify FVGREV records route to trade_alerts table."""
         base_time = datetime.now() - timedelta(days=103)
 
         csv_rows = [
-            self._create_csv_row(base_time, "REV,TESTSPX4,bullish,6000.00,75,Pin Bar"),
+            self._create_csv_row(
+                base_time, "FVGREV,TESTSPX4,bullish,6000.00,75,Demand zone reversal"
+            ),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -224,9 +226,9 @@ class TestBackfillCSVRouting:
 
         # Verify in trade_alerts
         count = await db_pool.fetchval(
-            "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX4' AND source = 'REV'"
+            "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX4' AND source = 'FVGREV'"
         )
-        assert count == 1, f"REV record should be in trade_alerts, found {count}"
+        assert count == 1, f"FVGREV record should be in trade_alerts, found {count}"
 
         # Cleanup - must delete qualifications first due to FK constraint
         await db_pool.execute(
@@ -257,10 +259,13 @@ class TestBackfillCSVRouting:
 
         csv_rows = [
             # CSV has 'bullish' - should stay as 'bullish'
-            self._create_csv_row(base_time, "REV,TESTDIR1,bullish,6000.00,75,Pin Bar"),
+            self._create_csv_row(
+                base_time, "FVGREV,TESTDIR1,bullish,6000.00,75,Demand zone reversal"
+            ),
             # CSV has 'bearish' - should stay as 'bearish'
             self._create_csv_row(
-                base_time + timedelta(minutes=30), "REV,TESTDIR1,bearish,6010.00,80,Engulfment"
+                base_time + timedelta(minutes=30),
+                "FVGREV,TESTDIR1,bearish,6010.00,80,Demand zone reversal",
             ),
         ]
         csv_content = self._create_csv_content(csv_rows)
@@ -274,7 +279,7 @@ class TestBackfillCSVRouting:
         directions = await db_pool.fetch(
             """
             SELECT direction FROM trade_alerts
-            WHERE ticker = 'TESTDIR1' AND source = 'REV'
+            WHERE ticker = 'TESTDIR1' AND source = 'FVGREV'
             ORDER BY created_at
             """
         )
@@ -342,7 +347,7 @@ class TestBackfillPreview:
         base_time = datetime.now() - timedelta(days=110)
 
         csv_rows = [
-            self._create_csv_row(base_time, "MAC,SPX,bullish,6050.00,0,Golden Cross"),
+            self._create_csv_row(base_time, "PWR,SPX,bullish,6050.00,0,Power move up"),
             self._create_csv_row(
                 base_time + timedelta(minutes=1), "MA,SPX,5m8EMA,6048.50,5m 8 EMA"
             ),
@@ -557,9 +562,9 @@ class TestBackfillAllSourcePrefixes:
         base_time = datetime.now() - timedelta(days=120)
 
         sources = [
-            ("REV", "REV,TESTALL1,bullish,6000.00,75,Pin Bar"),
-            ("REVM", "REVM,TESTALL1,bearish,5990.00,80,Manual Reversal"),
-            ("MAC", "MAC,TESTALL1,bullish,6010.00,0,Golden Cross"),
+            ("FVGREV", "FVGREV,TESTALL1,bullish,6000.00,75,Demand zone reversal"),
+            ("BBREV_CROSS", "BBREV_CROSS,TESTALL1,bearish,5990.00,80,Manual Reversal"),
+            ("PWR", "PWR,TESTALL1,bullish,6010.00,0,Power move up"),
             ("BBREV_CROSS_SPX", "BBREV_CROSS_SPX|TESTALL1|bullish|BB %B crossover|6500"),
             ("BBREV_DIV_SPX", "BBREV_DIV_SPX|TESTALL1|bearish|Bearish divergence|6480"),
         ]
@@ -767,7 +772,9 @@ class TestBackfillTimestampPreservation:
             ts = datetime(2025, 12, 20 + i, 9, 30 + i * 5, 0)  # Unique time each day
             test_timestamps.append(ts)
             csv_rows.append(
-                self._create_csv_row(ts, f"REV,TESTTS,bullish,{6000 + i * 10}.00,{70 + i},Pin Bar")
+                self._create_csv_row(
+                    ts, f"FVGREV,TESTTS,bullish,{6000 + i * 10}.00,{70 + i},Demand zone reversal"
+                )
             )
 
         csv_content = self._create_csv_content(csv_rows)
@@ -783,7 +790,7 @@ class TestBackfillTimestampPreservation:
         records = await db_pool.fetch(
             """
             SELECT created_at, price FROM trade_alerts
-            WHERE ticker = 'TESTTS' AND source = 'REV'
+            WHERE ticker = 'TESTTS' AND source = 'FVGREV'
             ORDER BY created_at
             """
         )
@@ -874,41 +881,6 @@ class TestBackfillMetadataPreservation:
         assert row["alert_tvid"] == "192837"
         assert row["zone_tvid"] == "969600"
         assert float(row["fvgrev_invalid_price"]) == 25801.75
-
-        # Cleanup
-        await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'BFTST'")
-
-    @pytest.mark.asyncio
-    async def test_rev_backfill_preserves_ohlc_metadata(self, client, db_pool):
-        """REV backfill must store alert candle OHLC in metadata."""
-        ts = datetime(2026, 1, 15, 10, 0, 0)
-        msg = "REV|384729|BFTST|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
-        csv = self._create_csv_content([self._create_csv_row(ts, msg)])
-
-        response = await client.post(
-            "/alerts/backfill/upload",
-            files={"file": ("test_rev.csv", io.BytesIO(csv.encode()), "text/csv")},
-            data={"data_type": "trade_alerts"},
-        )
-        assert response.status_code == 200
-
-        row = await db_pool.fetchrow(
-            "SELECT metadata, alert_tvid FROM trade_alerts WHERE ticker = 'BFTST'"
-        )
-        assert row is not None, "REV alert should be stored"
-
-        import json
-
-        metadata = (
-            json.loads(row["metadata"]) if isinstance(row["metadata"], str) else row["metadata"]
-        )
-        assert metadata is not None, "REV metadata must not be NULL — needed for body ratio checks"
-        assert metadata["alert_candle_open"] == 6950.25
-        assert metadata["alert_candle_high"] == 6965.50
-        assert metadata["alert_candle_low"] == 6948.00
-        assert metadata["alert_candle_close"] == 6963.25
-        assert metadata["confidence"] == 78.0
-        assert row["alert_tvid"] == "384729"
 
         # Cleanup
         await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'BFTST'")

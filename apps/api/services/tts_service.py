@@ -448,7 +448,7 @@ async def notify_trade_error(
     via TTS so the error is immediately noticeable.
 
     Args:
-        source: Alert source (e.g., "FVGREV", "REV")
+        source: Alert source (e.g., "FVGREV", "BBREV_CROSS")
         error_msg: Human-readable error description
         alert_id: Optional alert UUID string for context
     """

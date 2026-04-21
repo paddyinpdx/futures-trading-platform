@@ -42,17 +42,11 @@ GLOBEX_FRIDAY_CLOSE = time_type(17, 0)  # Friday final close
 FRIDAY_FLAT_TIME = time_type(13, 55)  # Go flat before weekend (5 min after RTH close)
 
 # Source families — sources that are considered equivalent for direction_change logic.
-# When only_close_rev_on_dir_change is enabled, a new trade only closes opposing
-# trades from the same source family.
-REV_FAMILY: frozenset[str] = frozenset({"REV", "REVM"})
 # POWER_FAMILY: sources emitted by indicators/power-move.pine that participate
 # in same-family opposing-exit closes. PIN is a separate trade-opening source
 # but is NOT in POWER_FAMILY — it has no mutual-exit relationship with PWR.
 # VREV/RCLM are TTS-only (see TTS_ONLY_SOURCES in services/data_availability.py).
 POWER_FAMILY: frozenset[str] = frozenset({"PWR"})
-# REV_FAMILY + FVGREV: sources that close each other on direction change.
-# Used by close_opposing_for_rev_exit and _create_trade source filtering.
-REVERSAL_SOURCES: frozenset[str] = REV_FAMILY | frozenset({"FVGREV"})
 
 # Prevents opening trades that will be immediately closed by the monitoring
 # CB on the first adverse tick (production incident 2026-04-07)
@@ -66,8 +60,6 @@ def is_bbrev_source(source: str | None) -> bool:
 
 def same_source_family(s1: str | None, s2: str | None) -> bool:
     """Check if two alert sources belong to the same source family."""
-    if s1 in REV_FAMILY and s2 in REV_FAMILY:
-        return True
     if s1 in POWER_FAMILY and s2 in POWER_FAMILY:
         return True
     if is_bbrev_source(s1) and is_bbrev_source(s2):

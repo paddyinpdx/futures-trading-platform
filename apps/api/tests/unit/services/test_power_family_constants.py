@@ -34,24 +34,12 @@ class TestPowerFamilyConstant:
 
         assert same_source_family("PWR", "PWR") is True
 
-    def test_same_source_family_pwr_rev_false(self):
-        """PWR and REV are different families."""
+    def test_same_source_family_pwr_fvgrev_false(self):
+        """PWR and FVGREV are different families."""
         from constants.market import same_source_family
 
-        assert same_source_family("PWR", "REV") is False
         assert same_source_family("PWR", "FVGREV") is False
-        assert same_source_family("PWR", "MAC") is False
-
-    def test_power_family_not_in_reversal_sources(self):
-        """REVERSAL_SOURCES (REV exit-close family) does NOT include PWR.
-
-        REV's `close_opposing_for_rev_exit` uses REVERSAL_SOURCES; PWR is
-        handled by a parallel `close_opposing_for_power_exit` path that
-        explicitly opts in to FVGREV via `include_fvgrev=True`.
-        """
-        from constants.market import REVERSAL_SOURCES
-
-        assert "PWR" not in REVERSAL_SOURCES
+        assert same_source_family("PWR", "BBREV_CROSS") is False
 
 
 class TestTradeAlertSources:

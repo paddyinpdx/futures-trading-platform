@@ -73,7 +73,7 @@ class TradePendingEvent:
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
-    alert_source: Optional[str] = None  # Trade alert source (REV, MAC, etc.)
+    alert_source: Optional[str] = None  # Trade alert source (FVGREV, BBREV, PWR, etc.)
 
 
 @dataclass
@@ -93,7 +93,7 @@ class TradeTriggeredEvent:
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
-    alert_source: Optional[str] = None  # Trade alert source (REV, MAC, etc.)
+    alert_source: Optional[str] = None  # Trade alert source (FVGREV, BBREV, PWR, etc.)
 
 
 @dataclass
@@ -115,7 +115,7 @@ class TradeOpenedEvent:
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
-    alert_source: Optional[str] = None  # Trade alert source (REV, MAC, etc.)
+    alert_source: Optional[str] = None  # Trade alert source (FVGREV, BBREV, PWR, etc.)
     # Alert metadata for frontend broadcast (alert data + qualification details)
     alert_metadata: Optional[dict[str, JsonValue]] = None
 
@@ -227,7 +227,7 @@ class TradeAlertStoredEvent:
     backtest_run_id: Optional[str] = None
     # Skip full qualification pipeline (multi-day backtest optimization)
     skip_qualification: bool = False
-    # Alert-specific metadata (REV: signal candle OHLC, FVGREV: zone data)
+    # Alert-specific metadata (FVGREV: zone data, PWR: candle OHLC)
     metadata: Optional[TradeAlertMetadataDict] = None
 
 
@@ -262,7 +262,7 @@ class TradeAlertQualifiedEvent:
     time_context: Optional["TimeContext"] = None
     # Backtest run ID: when present, use profile from backtest_runs table
     backtest_run_id: Optional[str] = None
-    # Alert-specific metadata (REV: signal candle OHLC, FVGREV: zone data)
+    # Alert-specific metadata (FVGREV: zone data, PWR: candle OHLC)
     metadata: Optional[TradeAlertMetadataDict] = None
 
 

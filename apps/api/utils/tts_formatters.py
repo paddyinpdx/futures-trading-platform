@@ -9,13 +9,12 @@ from domain.types import TradeRow
 from utils.instruments import get_trade_pnl_dollars
 
 _SOURCE_NAMES: dict[str, str] = {
-    "REV": "reversal",
-    "REVM": "manual reversal",
     "FVGREV": "FVG reversal",
     "BBREV_CROSS": "B B reversal",
     "BBREV_SPX": "SPX options signal",
     "BBREV_CROSS_SPX": "SPX options crossover",
     "BBREV_DIV_SPX": "SPX options divergence",
+    "PWR": "power move",
 }
 
 # TTS-only sources get a bespoke, minimal phrasing — no direction, no "trade
@@ -32,9 +31,6 @@ _SKIP_REASON_SPEECH: dict[str, str] = {
     "max_contracts_reached": "maximum open contracts reached",
     "max_trades": "maximum open trades reached",
     "level_congestion": "level congestion ahead",
-    "opposing_conviction:bulls_still_strong": "bulls still strong",
-    "opposing_conviction:bears_still_strong": "bears still strong",
-    "opposing_conviction": "opposing conviction not weakening",
     "alert_type_disabled": "alert type disabled",
     "alert_ticker_mismatch": "ticker mismatch",
     "daily_loss_limit_reached": "daily loss limit reached",
@@ -45,7 +41,6 @@ _SKIP_REASON_SPEECH: dict[str, str] = {
 _GATE_REASONS: frozenset[str] = frozenset(
     {
         "level_congestion",
-        "opposing_conviction",
     }
 )
 
@@ -60,7 +55,7 @@ def format_trade_alert_for_tts(
     """Format a trade alert for TTS. Converts structured fields to natural speech.
 
     Args:
-        source: Alert source code (REV, REVM, FVGREV)
+        source: Alert source code (FVGREV, BBREV_CROSS, PWR, etc.)
         ticker: Instrument ticker
         direction: bullish/bearish or None
         price: Alert price or None
@@ -88,7 +83,7 @@ def format_qualification_result_for_tts(
     """Format qualification result for TTS announcement.
 
     Args:
-        source: Alert source code (REV, MAC, etc.)
+        source: Alert source code (FVGREV, BBREV_CROSS, PWR, etc.)
         direction: bullish/bearish or None
         reason: Skip reason code (e.g. "outside_allowed_window:09:15") or empty
         qualified: True if alert qualified, False if blocked
@@ -98,7 +93,7 @@ def format_qualification_result_for_tts(
     if qualified:
         return f"{source}{dir_str} trade alert qualified."
 
-    # Check full reason first (e.g. "opposing_conviction:bulls_still_strong"), then base
+    # Check full reason first (e.g. "level_congestion:..."), then base
     base_reason = reason.split(":")[0] if reason else "unknown"
     spoken = _SKIP_REASON_SPEECH.get(reason) or _SKIP_REASON_SPEECH.get(base_reason, base_reason)
     verb = "blocked" if base_reason in _GATE_REASONS else "ignored"
@@ -116,7 +111,7 @@ def format_trade_open_for_tts(trade: TradeRow, alert_source: str | None = None) 
 
     Args:
         trade: Trade dict with keys: ticker, direction, entry_price
-        alert_source: Optional alert source code (REV, MAC, FVGREV)
+        alert_source: Optional alert source code (FVGREV, BBREV_CROSS, PWR, etc.)
 
     Returns:
         TTS-friendly string like "Opened MNQ short for FVG reversal at 25400."
@@ -184,8 +179,6 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
         "close_eod_due_to_margin_reqts": "overnight margin trim",
         "settlement": "settlement",
         "direction_change": "direction change",
-        "rev_direction_change": "rev direction change",
-        "mac_direction_change": "mac direction change",
         "manual": "manually closed",
         "price_target": "price target hit",
         "price_stop": "price stop loss",

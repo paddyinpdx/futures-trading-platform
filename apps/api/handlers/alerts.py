@@ -11,7 +11,7 @@ Event-driven flow for trade alerts:
     5. TradeOpeningSubscriber → trade opening decision
 
 Alert routing:
-    - TRADE alerts (REV, REVM, FVGREV) → TradeAlertService → trade_alerts table
+    - TRADE alerts (PWR, FVGREV, BBREV) → TradeAlertService → trade_alerts table
     - CONTEXT alerts (KDL, MPL, MA, etc.) → ContextAlertService → levels/zones tables
     - PROXIMITY alerts (unknown sources) → LevelProximityAlertService → level_alerts table
 """
@@ -182,7 +182,7 @@ async def handle_trade_alert(
     Handle trade alert - parse and store, triggering event-driven flow.
 
     Routes alerts to appropriate service:
-    - TRADE alerts (REV, REVM, FVGREV) → TradeAlertService
+    - TRADE alerts (PWR, FVGREV, BBREV) → TradeAlertService
     - Unknown sources → LevelProximityAlertService
 
     Event-driven flow for TRADE alerts:
@@ -262,9 +262,6 @@ async def handle_trade_alert(
             "PIN",
             "VREV",
             "RCLM",
-            "REV",
-            "REVM",
-            "MAC",
             "FVGREV",
             "BBREV_CROSS",
             "BBREV_CROSS_SPX",

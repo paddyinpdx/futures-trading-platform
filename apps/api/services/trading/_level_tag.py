@@ -1,4 +1,4 @@
-"""ON session helpers — shared by MAC and other ON-session logic."""
+"""ON session helpers."""
 
 from __future__ import annotations
 

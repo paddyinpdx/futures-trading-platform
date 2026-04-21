@@ -130,8 +130,8 @@ class TestAlertSubscriberUsesPositionTicker:
         return TradeAlertStoredEvent(
             alert_id=str(uuid4()),
             ticker="MES",
-            source="REV",
-            message="REV|MES|bullish|Engulfment|6000.00",
+            source="FVGREV",
+            message="FVGREV|MES|bullish|6000.00|Demand zone|5990|5985|5995|09:45",
             direction="bullish",
             price=6000.0,
             icons="",

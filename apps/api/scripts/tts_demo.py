@@ -79,15 +79,10 @@ def main() -> None:
     print("\n--- Trade Alerts ---\n")
 
     alerts = [
-        ("REV", "MES", "bullish", 6935.25, "REV|MES|bullish|Pin Bar|78|6935.25"),
-        ("REV", "MES", "bearish", 6935.75, "REV|MES|bearish|Engulfing|82|6935.75"),
-        ("REVM", "MES", "bullish", 6950.0, "REVM|MES|bullish"),
-        ("MAC", "MES", "bullish", 6911.0, "MAC|MES|bullish|6911"),
-        ("ORB", "MES", "bullish", 6060.0, "ORB|MES|bullish|6060"),
         ("FVGREV", "MES", "bullish", 6911.0, "FVGREV|MES|bullish|6911"),
-        ("FVGMO", "MES", "bullish", 6050.0, "FVGMO|MES|bullish|6050"),
-        ("HLS", "MES", "bullish", 6950.25, "HLS|MES|bullish|PrevHigh|6950.25"),
-        ("HLS", "MES", "bearish", 6040.0, "HLS|MES|bearish|PrevLow|6040"),
+        ("FVGREV", "MES", "bearish", 6935.75, "FVGREV|MES|bearish|6935.75"),
+        ("PWR", "MES", "bullish", 6930.0, "PWR|MES|bullish|..."),
+        ("BBREV_CROSS", "MNQ", "bullish", 24200.0, "BBREV_CROSS|MNQ|bullish|24200"),
     ]
 
     for source, ticker, direction, price, raw_msg in alerts:
@@ -98,15 +93,14 @@ def main() -> None:
     print("\n--- Qualification Results ---\n")
 
     demo_message(
-        format_qualification_result_for_tts("REV", "bullish", "", qualified=True),
+        format_qualification_result_for_tts("FVGREV", "bullish", "", qualified=True),
         pause,
     )
     for reason in [
-        "ranging_market",
-        "freight_train",
+        "level_congestion",
         "outside_allowed_window:09:15",
     ]:
-        msg = format_qualification_result_for_tts("REV", "bearish", reason, qualified=False)
+        msg = format_qualification_result_for_tts("FVGREV", "bearish", reason, qualified=False)
         demo_message(msg, pause)
 
     # --- Trade Lifecycle ---

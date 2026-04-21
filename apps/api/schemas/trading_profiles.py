@@ -70,100 +70,18 @@ class AlertTypeConfig(BaseModel):
         default_factory=list,
         description="Time windows when this alert type can trade (PT). Empty = all hours.",
     )
-    quality_bypass_window_threshold: Optional[int] = Field(
-        default=None,
-        ge=0,
-        le=100,
-        description="REV quality score (0-100) above which alerts bypass the allowed_windows "
-        "restriction. None = disabled (window always enforced). Only applies to REV alerts.",
-    )
-
-
-# === MAC-specific exit settings ===
-
-
-class MACTakeProfitTarget(BaseModel):
-    """A fixed-point take profit target with a specific quantity."""
-
-    points: float = Field(ge=1, description="Points from entry for this target")
-    quantity: int = Field(ge=1, description="Contracts to close at this target")
-
-
-class MACSMAExit(BaseModel):
-    """Exit when price loses the 1m 200 SMA by a threshold.
-
-    For longs: exit when price < SMA - threshold_points.
-    For shorts: exit when price > SMA + threshold_points.
-    Closes ALL remaining contracts.
-    """
-
-    enabled: bool = Field(False, description="Whether SMA exit is enabled")
-    period: int = Field(200, ge=50, description="SMA period (1-minute bars)")
-    threshold_points: float = Field(
-        5.0, ge=0, description="Points beyond SMA before triggering exit"
-    )
-
-
-class MACExitSettings(BaseModel):
-    """Bespoke exit settings for MAC trades.
-
-    MAC is a trend-following ON-session strategy — its exits are independent
-    of the profile-level exit_settings used by REV/FVGREV.
-    """
-
-    stop_loss: Optional["StopLossSettings"] = Field(None, description="Fixed-point stop loss")
-    tp1: Optional[MACTakeProfitTarget] = Field(
-        None, description="Partial close at fixed points (fires first)"
-    )
-    tp2: Optional[MACTakeProfitTarget] = Field(
-        None, description="Close remaining at fixed points (requires TP1 hit)"
-    )
-    sma_exit: Optional[MACSMAExit] = Field(None, description="Exit when price loses 1m 200 SMA")
-
-
-class MACAlertTypeConfig(AlertTypeConfig):
-    """Configuration for MAC (Moving Average Cross) alert type.
-
-    Extends AlertTypeConfig with MAC-specific settings:
-    - same_dir_policy: controls when same-direction re-entry is allowed
-    - exit_settings: bespoke MAC exit config (independent of profile-level exits)
-    """
-
-    same_dir_policy: Literal["strict", "tp_continuation", "any_after_exit"] = Field(
-        "tp_continuation",
-        description="Same-direction re-entry policy. "
-        "'strict' = always alternate direction per session. "
-        "'tp_continuation' = allow same-dir only if previous trade hit all TPs. "
-        "'any_after_exit' = re-enter same dir after any exit.",
-    )
-    exit_settings: Optional[MACExitSettings] = Field(
-        None, description="Bespoke MAC exit settings (independent of profile-level exits)"
-    )
-    subordinate_to_fvgrev: bool = Field(
-        False,
-        description="When True, MAC only opens trades when no FVGREV trade is currently open. "
-        "Prevents MAC from competing for slots that FVGREV uses more profitably.",
-    )
 
 
 class FVGREVAlertTypeConfig(AlertTypeConfig):
     """Configuration for FVGREV (FVG zone reversal) alert type.
 
     Extends AlertTypeConfig with FVGREV-specific exit controls:
-    - rev_dc_exit_enabled: allow REV direction_change to close FVGREV trades
-    - power_dc_exit_enabled: allow PWR/ORB direction_change to close FVGREV trades
+    - power_dc_exit_enabled: allow PWR direction_change to close FVGREV trades
     """
 
-    rev_dc_exit_enabled: bool = Field(
-        True,
-        description="Allow REV direction_change alerts to close opposing FVGREV trades. "
-        "When disabled, REV exits only close REV-family trades, not FVGREV.",
-    )
     power_dc_exit_enabled: bool = Field(
         False,
-        description="Allow PWR/ORB direction_change alerts to close opposing FVGREV trades. "
-        "Defaults to False until the FVGREV-interaction backtest in "
-        "plans/pwr_orb_keryx_integration.md confirms no P&L degradation. "
+        description="Allow PWR direction_change alerts to close opposing FVGREV trades. "
         "Keep disabled for FVGREV-only profiles until backtest validates.",
     )
     stale_trade_be: Optional["StaleTradeBESettings"] = Field(
@@ -171,6 +89,14 @@ class FVGREVAlertTypeConfig(AlertTypeConfig):
         description="Move stop to BE if trade stalls. "
         "Research: ON 60min/+35pts nets +$4,331 for FVGREV.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def strip_removed_fvgrev_fields(cls, data: Any) -> Any:
+        """Silently drop removed FVGREV fields from stored JSONB."""
+        if isinstance(data, dict):
+            data.pop("rev_dc_exit_enabled", None)
+        return data
 
 
 class BBREVAlertTypeConfig(AlertTypeConfig):
@@ -244,11 +170,9 @@ class BBREVAlertTypeConfig(AlertTypeConfig):
 class AlertTypesSettings(BaseModel):
     """Which alert types are enabled for trading and their watch tickers.
 
-    Default: Only REV enabled. At least one alert type must be enabled.
+    At least one alert type must be enabled.
 
     Alert types (field names = lowercase source acronyms):
-    - rev (REV, REVM): TradingView reversal alerts
-    - mac (MAC): Moving Average Cross alerts (ON session trend-following)
     - fvgrev (FVGREV): FVG zone reversal alerts
     - bbrev (BBREV): BB %B crossover reversal alerts (computed server-side)
     - pwr (PWR): Power move alerts from power-move.pine
@@ -260,13 +184,8 @@ class AlertTypesSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    rev: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=True))
-    mac: MACAlertTypeConfig = Field(
-        default_factory=lambda: MACAlertTypeConfig(enabled=False),
-        description="Moving Average Cross alerts (MAC)",
-    )
     fvgrev: FVGREVAlertTypeConfig = Field(
-        default_factory=lambda: FVGREVAlertTypeConfig(enabled=False),
+        default_factory=lambda: FVGREVAlertTypeConfig(enabled=True),
         description="FVG zone reversal alerts (FVGREV)",
     )
     bbrev: BBREVAlertTypeConfig = Field(
@@ -283,13 +202,21 @@ class AlertTypesSettings(BaseModel):
     def strip_removed_alert_types(cls, data: Any) -> Any:
         """Silently drop removed alert types from stored JSONB."""
         if isinstance(data, dict):
-            for key in ("orb", "hls", "fvgmo", "on_bo", "vrev", "rclm", "pin"):
+            for key in (
+                "rev",
+                "mac",
+                "orb",
+                "hls",
+                "fvgmo",
+                "on_bo",
+                "vrev",
+                "rclm",
+                "pin",
+            ):
                 data.pop(key, None)
         return data
 
     @field_validator(
-        "rev",
-        "mac",
         "fvgrev",
         "bbrev",
         "pwr",
@@ -315,8 +242,6 @@ class AlertTypesSettings(BaseModel):
         """Ensure at least one alert type is enabled."""
         enabled_count = sum(
             [
-                self.rev.enabled,
-                self.mac.enabled,
                 self.fvgrev.enabled,
                 self.bbrev.enabled,
                 self.pwr.enabled,
@@ -384,30 +309,6 @@ class LevelCongestionGateSettings(BaseModel):
     cross_ticker: CrossTickerLevelSettings = Field(default_factory=CrossTickerLevelSettings)
 
 
-class OpposingConvictionGateSettings(BaseModel):
-    """Opposing conviction gate - blocks trades when the opposing side's conviction is not weakening."""
-
-    enabled: bool = Field(False, description="Enable opposing conviction gate")
-    mode: Literal["fading", "ratio"] = Field(
-        "ratio",
-        description="Gate algorithm. 'fading': blocks when opposing side's body SMA hasn't declined enough. "
-        "'ratio': blocks when opposing avg / trade direction avg exceeds threshold.",
-    )
-    sma_period: int = Field(10, ge=2, description="SMA period for body size smoothing")
-    lookback: int = Field(5, ge=1, description="Bars back to compare for fading mode")
-    threshold: float = Field(
-        0.5,
-        gt=0,
-        lt=10,
-        description="Mode-dependent threshold. Fading: ratio below which side is 'fading' (e.g. 0.7 = 30%% decline). "
-        "Ratio: max opposing/trade_direction ratio to allow trade (e.g. 0.5 = opposing must be < 50%% of trade direction).",
-    )
-    normalize_by_range: bool = Field(
-        True,
-        description="Use body/range instead of raw body size. Makes measure volatility-independent.",
-    )
-
-
 class BBPctbTrendGateSettings(BaseModel):
     """BB %B trend gate - blocks FVGREV when %B average is extreme (trending regime)."""
 
@@ -425,18 +326,15 @@ class BBPctbTrendGateSettings(BaseModel):
 class TradeGatesSettings(BaseModel):
     """Collection of toggleable trade gates. All disabled by default.
 
-    Uses extra="ignore" so existing profiles with old gate keys (ranging_market,
-    freight_train, choppiness, adx_exhaustion) in JSONB don't break on load —
-    those keys are silently dropped.
+    Uses extra="ignore" so existing profiles with old gate keys (opposing_conviction,
+    ranging_market, freight_train, choppiness, adx_exhaustion) in JSONB don't
+    break on load — those keys are silently dropped.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     level_congestion: LevelCongestionGateSettings = Field(
         default_factory=lambda: LevelCongestionGateSettings(enabled=False)
-    )
-    opposing_conviction: OpposingConvictionGateSettings = Field(
-        default_factory=lambda: OpposingConvictionGateSettings(enabled=False)
     )
     bb_pctb_trend: BBPctbTrendGateSettings = Field(
         default_factory=lambda: BBPctbTrendGateSettings(enabled=False)

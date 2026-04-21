@@ -7,13 +7,14 @@ Pure data + pure functions — no I/O, no state.
 
 # Alert source → icon (from ALERT_TYPE_MAP in apps/web/src/utils/alertTypes.ts)
 ALERT_SOURCE_ICONS: dict[str, str] = {
-    "REV": "🔃",
-    "REVM": "🔃",
-    "MAC": "⚡",
-    "ORB": "💥",
-    "HLS": "📍",
     "FVGREV": "🔷",
-    "FVGMO": "🔶",
+    "PWR": "💥",
+    "PIN": "📍",
+    "VREV": "🔁",
+    "RCLM": "🔄",
+    "BBREV_CROSS": "🪃",
+    "BBREV_CROSS_SPX": "⚡",
+    "BBREV_DIV_SPX": "↗️",
 }
 
 # Exit reason → label (from formatExitReason in apps/web/src/utils/exitReasons.ts)
@@ -25,10 +26,9 @@ EXIT_REASON_LABELS: dict[str, str] = {
     "friday_flat": "Friday Flat",
     "manual": "Manual",
     "direction_change": "Direction Change",
-    "rev_direction_change": "REV Direction Change",
     "fvgrev_direction_change": "FVGREV Direction Change",
-    "mac_direction_change": "MAC Direction Change",
     "bbrev_direction_change": "BBREV Direction Change",
+    "power_direction_change": "PWR Direction Change",
     "stale_trade_be": "Stale Trade Breakeven",
     "partial_close": "Partial Close",
     "daily_loss_circuit_breaker": "Daily Loss Circuit Breaker",
@@ -43,7 +43,7 @@ def source_icon(source: str | None) -> str:
     return ALERT_SOURCE_ICONS.get(source.upper(), "")
 
 
-_ACRONYMS = {"rth", "ema", "vwap", "fvg", "fvgrev", "hls", "ma", "mac", "poc", "tp"}
+_ACRONYMS = {"rth", "ema", "vwap", "fvg", "fvgrev", "ma", "poc", "tp", "pwr", "bbrev"}
 
 
 def _title_with_acronyms(text: str) -> str:

@@ -384,7 +384,7 @@ class AlertRepository(BaseRepository):
         """
         tz = pytz.timezone(timezone)
         ticker = alert.get("ticker")
-        source = alert.get("source", "REV")
+        source = alert.get("source", "FVGREV")
         message = alert.get("message", "")
         price = Decimal(str(alert["price"])) if alert.get("price") else None
         direction = alert.get("direction")
@@ -677,10 +677,6 @@ class AlertRepository(BaseRepository):
         }
         if qualification_result.congestion_levels is not None:
             details["congestion_levels"] = qualification_result.congestion_levels
-        if qualification_result.opposing_conviction_details is not None:
-            details["opposing_conviction_details"] = (
-                qualification_result.opposing_conviction_details
-            )
 
         details_json = json.dumps(details)
         qualification_trace = qualification_result.qualification_trace

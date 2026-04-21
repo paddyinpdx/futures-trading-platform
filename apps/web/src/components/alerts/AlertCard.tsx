@@ -11,7 +11,7 @@ interface AlertCardProps {
   alert: Alert
 }
 
-const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'MAC', 'FVGREV', 'PWR', 'PIN', 'VREV', 'RCLM'])
+const TRADE_ALERT_SOURCES = new Set(['FVGREV', 'PWR', 'PIN', 'VREV', 'RCLM'])
 
 interface CongestionLevel {
   name: string
@@ -71,69 +71,6 @@ function CongestionTooltip(
   )
 }
 
-interface OpposingConvictionDetails {
-  bull_ratio: number | null
-  bear_ratio: number | null
-  bull_avg: number | null
-  bear_avg: number | null
-  threshold: number
-  mode: string
-}
-
-function OpposingConvictionTooltip(
-  { skipReason, details, onClick, hasQualTrace }: {
-    skipReason: string
-    details: OpposingConvictionDetails
-    onClick: () => void
-    hasQualTrace: boolean
-  },
-) {
-  const bearsBlocking = skipReason.includes('bears')
-  const thresholdPct = Math.round(details.threshold * 100)
-
-  let tooltipText: string
-  if (details.mode === 'ratio' && details.bull_avg != null && details.bear_avg != null) {
-    const tradeAvg = bearsBlocking ? details.bull_avg : details.bear_avg
-    const ratioPct = tradeAvg > 0.001
-      ? Math.round((bearsBlocking ? details.bear_avg! : details.bull_avg!) / tradeAvg * 100)
-      : 0
-    tooltipText =
-      `Opposing side's candle body strength is ${ratioPct}% of the trade direction's. Must be below ${thresholdPct}% to allow the trade.`
-  } else {
-    tooltipText =
-      `Opposing conviction must weaken below the configured threshold to allow the trade.`
-  }
-
-  return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            onClick={onClick}
-            className={cn(
-              'px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-xs font-bold whitespace-nowrap',
-              hasQualTrace
-                ? 'cursor-pointer hover:bg-blue-500/30 transition-colors'
-                : 'cursor-default',
-            )}
-          >
-            Skipped
-          </button>
-        </TooltipTrigger>
-        <TooltipContent
-          side='bottom'
-          align='start'
-          className='p-3 bg-blue-600 text-white border-blue-700'
-        >
-          <p className='text-xs'>
-            {tooltipText}
-          </p>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  )
-}
-
 function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason === 'outside_market_hours') {
     return { text: 'Outside Market Hours', color: 'text-amber-400' }
@@ -143,9 +80,6 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   }
   if (reason === 'past_last_entry_time_during_rth') {
     return { text: 'Past Last Entry Time', color: 'text-amber-400' }
-  }
-  if (reason.startsWith('opposing_conviction')) {
-    return { text: 'Opposing Conviction', color: 'text-orange-400' }
   }
   if (reason.includes('congestion')) {
     return { text: 'Level Congestion', color: 'text-yellow-400' }
@@ -616,16 +550,6 @@ export function AlertCard({ alert }: AlertCardProps) {
                       hasQualTrace={hasQualTrace}
                     />
                   )
-                  : qualificationDetails?.opposing_conviction_details
-                  ? (
-                    <OpposingConvictionTooltip
-                      skipReason={alert.trade_skip_reason}
-                      details={qualificationDetails
-                        .opposing_conviction_details as OpposingConvictionDetails}
-                      onClick={() => hasQualTrace && setShowQualification(true)}
-                      hasQualTrace={hasQualTrace}
-                    />
-                  )
                   : (
                     <button
                       onClick={() => hasQualTrace && setShowQualification(true)}
@@ -655,44 +579,6 @@ export function AlertCard({ alert }: AlertCardProps) {
                     </span>
                   </span>
                 )
-                : qualificationDetails?.opposing_conviction_details
-                ? (() => {
-                  const cf = qualificationDetails
-                    .opposing_conviction_details as OpposingConvictionDetails
-                  const bearsBlocking = alert.trade_skip_reason.includes('bears')
-                  const opposingLabel = bearsBlocking ? 'Bears' : 'Bulls'
-                  const tradeLabel = bearsBlocking ? 'Bulls' : 'Bears'
-
-                  if (cf.mode === 'ratio' && cf.bull_avg != null && cf.bear_avg != null) {
-                    const opposingAvg = bearsBlocking ? cf.bear_avg : cf.bull_avg
-                    const tradeAvg = bearsBlocking ? cf.bull_avg : cf.bear_avg
-                    const ratioPct = tradeAvg > 0.001 ? Math.round(opposingAvg / tradeAvg * 100) : 0
-                    return (
-                      <span className='text-xs whitespace-nowrap'>
-                        <span className='text-white'>Opposing Conviction:</span>{' '}
-                        <span className='text-red-400'>
-                          {opposingLabel} {ratioPct}% of {tradeLabel}
-                        </span>
-                      </span>
-                    )
-                  }
-                  // Fading mode fallback
-                  const blockerRatio = bearsBlocking ? cf.bear_ratio : cf.bull_ratio
-                  if (blockerRatio != null) {
-                    const change = Math.round((blockerRatio - 1) * 100)
-                    const changeStr = change >= 0 ? `+${change}%` : `${change}%`
-                    return (
-                      <span className='text-xs whitespace-nowrap'>
-                        <span className='text-white'>Opposing Conviction:</span>{' '}
-                        <span className='text-white'>{opposingLabel}</span>
-                        <span className={blockerRatio >= 1 ? 'text-green-400' : 'text-red-400'}>
-                          {changeStr}
-                        </span>
-                      </span>
-                    )
-                  }
-                  return null
-                })()
                 : alert.trade_skip_reason?.includes('congestion')
                 ? (() => {
                   // Fallback: parse level info from skip_reason string

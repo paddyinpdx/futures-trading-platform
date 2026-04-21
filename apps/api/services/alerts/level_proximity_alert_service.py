@@ -7,7 +7,6 @@ into TRADE or CONTEXT categories.
 
 Examples:
 - "Approaching 8d EMA"
-- "Golden Cross" (if not from MAC source)
 - Any other informational alert
 
 Usage:

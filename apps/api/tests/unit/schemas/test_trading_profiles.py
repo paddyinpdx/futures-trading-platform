@@ -2,9 +2,6 @@
 Unit tests for trading profile schemas.
 
 Tests schema validation, backward compatibility, and type conversions.
-
-Note: ExitCondition has been removed. stop_loss is now a simple float (points from entry).
-Sign convention: negative = against the trade (loss side), positive = profit protection.
 """
 
 from schemas.trading_profiles import (
@@ -123,74 +120,44 @@ class TestAlertTypesSettings:
     """Tests for AlertTypesSettings schema with backward compatibility."""
 
     def test_default_values(self):
-        """Default settings should have expected values - only reversals enabled."""
+        """Default settings — only fvgrev enabled."""
         settings = AlertTypesSettings()
 
-        assert settings.rev.enabled is True
-        assert settings.fvgrev.enabled is False  # Disabled by default
+        assert settings.fvgrev.enabled is True
+        assert settings.bbrev.enabled is False
+        assert settings.pwr.enabled is False
 
     def test_backward_compat_boolean_true(self):
         """Should accept boolean True and convert to AlertTypeConfig."""
-        settings = AlertTypesSettings(rev=True)
+        settings = AlertTypesSettings(pwr=True)
 
-        assert isinstance(settings.rev, AlertTypeConfig)
-        assert settings.rev.enabled is True
+        assert isinstance(settings.pwr, AlertTypeConfig)
+        assert settings.pwr.enabled is True
 
     def test_backward_compat_boolean_false(self):
         """Should accept boolean False and convert to AlertTypeConfig."""
-        settings = AlertTypesSettings(fvgrev=False)
+        settings = AlertTypesSettings(fvgrev=False, pwr=True)
 
-        assert isinstance(settings.fvgrev, AlertTypeConfig)
         assert settings.fvgrev.enabled is False
-
-    def test_new_format(self):
-        """Should accept object format."""
-        settings = AlertTypesSettings(
-            rev=AlertTypeConfig(enabled=True),
-            fvgrev=AlertTypeConfig(enabled=True),
-        )
-
-        assert settings.rev.enabled is True
-        assert settings.fvgrev.enabled is True
-
-    def test_mixed_old_and_new_format(self):
-        """Should handle mix of boolean and object formats."""
-        settings = AlertTypesSettings(
-            rev=True,  # Old format
-            fvgrev=AlertTypeConfig(enabled=True),  # New
-        )
-
-        assert settings.rev.enabled is True
-        assert settings.fvgrev.enabled is True
 
     def test_dict_format_conversion(self):
         """Should accept dict format (from JSON parsing)."""
-        settings = AlertTypesSettings(rev={"enabled": True})
+        settings = AlertTypesSettings(pwr={"enabled": True})
 
-        assert settings.rev.enabled is True
-
-    def test_stale_trade_alert_ticker_ignored(self):
-        """Old JSONB with trade_alert_ticker key should be silently dropped."""
-        settings = AlertTypesSettings(rev={"enabled": True, "trade_alert_ticker": "SPX"})
-
-        assert settings.rev.enabled is True
-        assert not hasattr(settings.rev, "trade_alert_ticker")
+        assert settings.pwr.enabled is True
 
     def test_serialization_roundtrip(self):
         """Settings should serialize and deserialize correctly."""
         original = AlertTypesSettings(
-            rev=AlertTypeConfig(enabled=True),
-            fvgrev=AlertTypeConfig(enabled=False),
+            fvgrev={"enabled": True},
+            pwr={"enabled": False},
         )
 
-        # Serialize to dict
         data = original.model_dump()
-
-        # Deserialize back
         restored = AlertTypesSettings(**data)
 
-        assert restored.rev.enabled == original.rev.enabled
         assert restored.fvgrev.enabled == original.fvgrev.enabled
+        assert restored.pwr.enabled == original.pwr.enabled
 
 
 class TestPowerAlertTypeDefaults:
@@ -210,40 +177,27 @@ class TestPowerAlertTypeDefaults:
     def test_pwr_only_profile_validates(self):
         """A profile with ONLY pwr enabled satisfies at_least_one_enabled."""
         s = AlertTypesSettings(
-            rev={"enabled": False},
+            fvgrev={"enabled": False},
             pwr={"enabled": True},
         )
         assert s.pwr.enabled is True
-        assert s.rev.enabled is False
+        assert s.fvgrev.enabled is False
 
-    def test_pin_key_silently_dropped(self):
-        """pin is not a configurable alert type — dropped like vrev/rclm."""
-        s = AlertTypesSettings.model_validate({"pin": {"enabled": True}})
-        assert not hasattr(s, "pin")
-
-    def test_vrev_key_silently_dropped(self):
-        """vrev is not a configurable alert type. strip_removed_alert_types drops it
-        so legacy JSONB loads cleanly, but the resulting model exposes no vrev field."""
-        s = AlertTypesSettings.model_validate({"vrev": {"enabled": True}})
-        assert not hasattr(s, "vrev")
-
-    def test_rclm_key_silently_dropped(self):
-        """rclm is not a configurable alert type. strip_removed_alert_types drops it
-        so legacy JSONB loads cleanly, but the resulting model exposes no rclm field."""
-        s = AlertTypesSettings.model_validate({"rclm": {"enabled": True}})
-        assert not hasattr(s, "rclm")
-
-    def test_stored_pin_vrev_rclm_keys_silently_dropped(self):
-        """Legacy JSONB with pin/vrev/rclm keys loads cleanly (strip_removed_alert_types)."""
+    def test_removed_alert_type_keys_silently_dropped(self):
+        """Legacy JSONB with rev/mac/pin/vrev/rclm keys loads cleanly."""
         raw = {
+            "fvgrev": {"enabled": True},
             "rev": {"enabled": True},
+            "mac": {"enabled": True},
             "pin": {"enabled": True},
             "vrev": {"enabled": True},
             "rclm": {"enabled": False},
         }
         s = AlertTypesSettings.model_validate(raw)
-        assert s.rev.enabled is True
-        # pin/vrev/rclm are stripped before validation; no such attrs
+        assert s.fvgrev.enabled is True
+        # all removed keys are stripped before validation; no such attrs
+        assert not hasattr(s, "rev")
+        assert not hasattr(s, "mac")
         assert not hasattr(s, "pin")
         assert not hasattr(s, "vrev")
         assert not hasattr(s, "rclm")
@@ -254,13 +208,13 @@ class TestPowerAlertTypeDefaults:
 
         with pytest.raises(ValueError, match="At least one alert type"):
             AlertTypesSettings(
-                rev={"enabled": False},
+                fvgrev={"enabled": False},
                 pwr={"enabled": False},
             )
 
     def test_pwr_accepts_dict(self):
         """Dict format works (matches DB JSONB load path)."""
-        s = AlertTypesSettings(rev=False, pwr={"enabled": True, "allowed_windows": []})
+        s = AlertTypesSettings(fvgrev=False, pwr={"enabled": True, "allowed_windows": []})
         assert s.pwr.enabled is True
         assert s.pwr.allowed_windows == []
 
@@ -290,13 +244,12 @@ class TestFvgrevPowerDcExitFlag:
         restored = FVGREVAlertTypeConfig(**original.model_dump())
         assert restored.power_dc_exit_enabled is True
 
-    def test_independent_of_rev_dc_exit(self):
-        """power_dc_exit_enabled and rev_dc_exit_enabled are independent toggles."""
+    def test_stored_rev_dc_exit_enabled_silently_dropped(self):
+        """Legacy JSONB with rev_dc_exit_enabled is silently stripped."""
         from schemas.trading_profiles import FVGREVAlertTypeConfig
 
-        cfg = FVGREVAlertTypeConfig(rev_dc_exit_enabled=False, power_dc_exit_enabled=True)
-        assert cfg.rev_dc_exit_enabled is False
-        assert cfg.power_dc_exit_enabled is True
+        cfg = FVGREVAlertTypeConfig.model_validate({"enabled": True, "rev_dc_exit_enabled": False})
+        assert not hasattr(cfg, "rev_dc_exit_enabled")
 
 
 class TestQualificationSettings:
@@ -306,18 +259,8 @@ class TestQualificationSettings:
         """Qualification settings should have default alert types."""
         settings = QualificationSettings()
 
-        assert settings.alert_types.rev.enabled is True
-        assert settings.alert_types.fvgrev.enabled is False
-
-    def test_alert_types_with_config(self):
-        """Should support alert types with config objects."""
-        settings = QualificationSettings(
-            alert_types=AlertTypesSettings(
-                rev=AlertTypeConfig(enabled=True),
-            ),
-        )
-
-        assert settings.alert_types.rev.enabled is True
+        assert settings.alert_types.fvgrev.enabled is True
+        assert settings.alert_types.pwr.enabled is False
 
 
 class TestProfileSettingsIntegration:
@@ -329,49 +272,8 @@ class TestProfileSettingsIntegration:
             position={"ticker": "MES", "quantity": 2},
             qualification={
                 "alert_types": {
-                    "rev": {"enabled": True},
-                    "fvgrev": {"enabled": False},
-                },
-            },
-            management={
-                "max_open_contracts_rth": 3,
-                "exit_settings": {
-                    "stop_loss": {"initial": 10.0},  # Points against trade
-                },
-            },
-        )
-
-        assert settings.position.ticker == "MES"
-        assert settings.qualification.alert_types.rev.enabled is True
-        assert settings.qualification.alert_types.fvgrev.enabled is False
-
-    def test_backward_compat_full_profile(self):
-        """Profile with old boolean alert_types format should still work."""
-        settings = ProfileSettings(
-            position={"ticker": "MES", "quantity": 1},
-            qualification={
-                "alert_types": {
-                    "rev": True,
-                    "fvgrev": False,
-                },
-            },
-            management={
-                "max_open_contracts_rth": 3,
-                "exit_settings": {
-                    "stop_loss": {"initial": 10.0},  # Points against trade
-                },
-            },
-        )
-
-        assert settings.qualification.alert_types.rev.enabled is True
-
-    def test_stale_trade_alert_ticker_in_profile(self):
-        """Profile with stale trade_alert_ticker in JSONB should load without error."""
-        settings = ProfileSettings(
-            position={"ticker": "MES", "quantity": 2},
-            qualification={
-                "alert_types": {
-                    "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
+                    "fvgrev": {"enabled": True},
+                    "pwr": {"enabled": False},
                 },
             },
             management={
@@ -382,32 +284,47 @@ class TestProfileSettingsIntegration:
             },
         )
 
-        assert settings.qualification.alert_types.rev.enabled is True
+        assert settings.position.ticker == "MES"
+        assert settings.qualification.alert_types.fvgrev.enabled is True
+        assert settings.qualification.alert_types.pwr.enabled is False
+
+    def test_backward_compat_full_profile(self):
+        """Profile with old boolean alert_types format should still work."""
+        settings = ProfileSettings(
+            position={"ticker": "MES", "quantity": 1},
+            qualification={
+                "alert_types": {
+                    "fvgrev": True,
+                    "pwr": False,
+                },
+            },
+            management={
+                "max_open_contracts_rth": 3,
+                "exit_settings": {
+                    "stop_loss": {"initial": 10.0},
+                },
+            },
+        )
+
+        assert settings.qualification.alert_types.fvgrev.enabled is True
 
 
 class TestGateSettingsBackwardCompat:
     """Backward compatibility for gate key renames."""
 
-    def test_old_conviction_fading_key_silently_dropped(self):
-        """Old profiles with conviction_fading key should load without error.
+    def test_old_gate_keys_silently_dropped(self):
+        """Old profiles with removed gate keys should load without error.
 
         TradeGatesSettings has extra='ignore', so unknown keys are dropped.
-        After the DB migration renames the key, this covers any edge case
-        where an unmigrated profile is loaded.
         """
         gates = TradeGatesSettings.model_validate(
             {
-                "conviction_fading": {"enabled": True},
-                "opposing_conviction": {"enabled": False},
+                "opposing_conviction": {"enabled": True},
+                "level_congestion": {"enabled": False},
             }
         )
-        # Old key silently ignored, new key used
-        assert gates.opposing_conviction.enabled is False
-
-    def test_opposing_conviction_gate_parses(self):
-        """New opposing_conviction gate key parses correctly."""
-        gates = TradeGatesSettings.model_validate({"opposing_conviction": {"enabled": True}})
-        assert gates.opposing_conviction.enabled is True
+        assert gates.level_congestion.enabled is False
+        assert not hasattr(gates, "opposing_conviction")
 
 
 class TestRemainderSettings:
@@ -419,11 +336,7 @@ class TestRemainderSettings:
         assert r.quantity is None
 
     def test_remainder_quantity_exceeding_position_coerced_to_none(self):
-        """remainder.quantity > position.quantity should be silently coerced to None.
-
-        remainder.quantity is not exposed in the UI and the trade engine
-        hardcodes quantity=0 (all remaining), so coerce rather than reject.
-        """
+        """remainder.quantity > position.quantity should be silently coerced to None."""
         profile = ProfileSettings.model_validate(
             {
                 "position": {"ticker": "MNQ", "quantity": 8},
@@ -431,13 +344,10 @@ class TestRemainderSettings:
                 "management": {
                     "max_open_contracts_rth": 10,
                     "exit_settings": {
+                        "stop_loss": {"initial": 20.0},
                         "take_profit": {
-                            "remainder": {
-                                "enabled": True,
-                                "points": 100.0,
-                                "quantity": 9,
-                            }
-                        }
+                            "remainder": {"enabled": True, "points": 100.0, "quantity": 20},
+                        },
                     },
                 },
             }

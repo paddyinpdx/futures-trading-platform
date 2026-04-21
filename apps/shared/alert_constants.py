@@ -5,9 +5,9 @@ Used by both the webhook (for routing) and the API (for parsing).
 
 Alert Categories:
     - TRADE: Sources stored in trade_alerts. May trigger trades when enabled
-      on a profile (PWR, REV, REVM, MAC, FVGREV, BBREV_CROSS) OR TTS-only
-      and unable to open trades (PIN, VREV, RCLM, BBREV_CROSS_SPX, BBREV_DIV_SPX —
-      see TTS_ONLY_SOURCES in services/data_availability.py).
+      on a profile (PWR, FVGREV, BBREV_CROSS) OR TTS-only and unable to open
+      trades (PIN, VREV, RCLM, BBREV_CROSS_SPX, BBREV_DIV_SPX — see
+      TTS_ONLY_SOURCES in services/data_availability.py).
     - CONTEXT: Market data used for trade qualification (KDL, VPL, MA, FVGNEW, FVGFILL, SUP, RES, etc.)
     - PROXIMITY: Informational alerts (unknown sources → level_alerts table)
 """
@@ -19,9 +19,6 @@ TRADE_ALERT_SOURCES = {
     "PIN",
     "VREV",
     "RCLM",
-    "REV",
-    "REVM",
-    "MAC",
     "FVGREV",
     "BBREV_CROSS",
     "BBREV_CROSS_SPX",
@@ -58,7 +55,7 @@ def get_alert_type(message: str) -> str:
         message: Raw alert message from TradingView
 
     Returns:
-        "trade" for trade alerts (REV, REVM, MAC, FVGREV)
+        "trade" for trade alerts (PWR, FVGREV, BBREV_CROSS, etc.)
         "context" for context alerts (KDL, VPL, MA, SUP, RES, etc.)
         "proximity" for unknown sources
     """

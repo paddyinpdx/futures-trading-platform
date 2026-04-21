@@ -789,51 +789,6 @@ export function TradingProfiles() {
                       </>
                     )}
                   </div>
-
-                  {/* Opposing Conviction */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.opposing_conviction?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            opposing_conviction: {
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <Label
-                      path='qualification.gates.opposing_conviction'
-                      className='text-sm font-medium text-muted-foreground'
-                    >
-                      Opposing Conviction
-                    </Label>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>Opposing Conviction Gate</p>
-                          <p>
-                            Blocks REV/REVM trades when the opposing side's candle bodies are too
-                            strong relative to the trade direction. Compares the ratio of opposing
-                            vs. trade-direction body sizes using 5-min candle SMAs. A ratio below
-                            the threshold means the trade direction is dominating and the trade is
-                            allowed. Threshold is set automatically per ticker based on backtesting:
-                            0.5 for MNQ, 0.7 for MES.
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  </div>
                 </div>
               </Section>
 

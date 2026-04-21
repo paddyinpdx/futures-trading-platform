@@ -433,33 +433,29 @@ class TestBuildUsableAlertPairs:
     """Tests for _build_usable_alert_pairs helper function."""
 
     def test_default_config_returns_all_enabled_types(self, base_profile_settings):
-        """Default config should enable reversals (REV + REVM)."""
+        """Default config should enable FVGREV."""
         from services.data_availability import _build_usable_alert_pairs
 
         pairs = _build_usable_alert_pairs(base_profile_settings, "MES")
 
-        # Default: reversals (REV + REVM) enabled
-        assert ("REV", "MES") in pairs
-        assert ("REVM", "MES") in pairs  # REVM is also enabled when reversals enabled
+        assert ("FVGREV", "MES") in pairs
 
     def test_boolean_format_backward_compatibility(self):
         """Old boolean format should work correctly (Pydantic coerces to objects)."""
         from services.data_availability import _build_usable_alert_pairs
 
-        # Create profile with explicit reversals enabled
         profile = _make_profile(
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True},
+                        "fvgrev": {"enabled": True},
                     },
                 },
             }
         )
         pairs = _build_usable_alert_pairs(profile, "SPX")
 
-        assert ("REV", "SPX") in pairs
-        assert ("REVM", "SPX") in pairs  # REVM is also enabled when reversals enabled
+        assert ("FVGREV", "SPX") in pairs
 
     def test_all_types_use_position_ticker(self):
         """All enabled alert types should use the position ticker."""
@@ -469,20 +465,16 @@ class TestBuildUsableAlertPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True},
                         "fvgrev": {"enabled": True},
+                        "pwr": {"enabled": True},
                     },
                 },
             }
         )
         pairs = _build_usable_alert_pairs(profile, "MES")
 
-        # Both types use position ticker MES
-        assert ("REV", "MES") in pairs
-        assert ("REVM", "MES") in pairs
         assert ("FVGREV", "MES") in pairs
-        # No SPX pairs since position ticker is MES
-        assert ("REV", "SPX") not in pairs
+        assert ("PWR", "MES") in pairs
         assert ("FVGREV", "SPX") not in pairs
 
     def test_stale_trade_alert_ticker_ignored(self):
@@ -493,17 +485,15 @@ class TestBuildUsableAlertPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
+                        "fvgrev": {"enabled": True, "trade_alert_ticker": "SPX"},
                     },
                 },
             }
         )
         pairs = _build_usable_alert_pairs(profile, "MES")
 
-        # Should use position ticker MES, NOT the stale trade_alert_ticker
-        assert ("REV", "MES") in pairs
-        assert ("REVM", "MES") in pairs
-        assert ("REV", "SPX") not in pairs
+        assert ("FVGREV", "MES") in pairs
+        assert ("FVGREV", "SPX") not in pairs
 
     def test_disabled_alert_type_not_in_pairs(self):
         """Disabled alert types should not appear in usable pairs."""
@@ -513,19 +503,16 @@ class TestBuildUsableAlertPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": False},
-                        "fvgrev": {"enabled": True},
+                        "fvgrev": {"enabled": False},
+                        "pwr": {"enabled": True},
                     },
                 },
             }
         )
         pairs = _build_usable_alert_pairs(profile, "MES")
 
-        # Reversals should not be in pairs since disabled
-        assert ("REV", "MES") not in pairs
-        assert ("REVM", "MES") not in pairs
-        # fvgrev should be in pairs with position ticker
-        assert ("FVGREV", "MES") in pairs
+        assert ("FVGREV", "MES") not in pairs
+        assert ("PWR", "MES") in pairs
 
     def test_all_enabled_types_use_same_ticker(self):
         """All enabled types use the position ticker — no per-type ticker config."""
@@ -535,19 +522,16 @@ class TestBuildUsableAlertPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True},
                         "fvgrev": {"enabled": True},
+                        "pwr": {"enabled": True},
                     },
                 },
             }
         )
         pairs = _build_usable_alert_pairs(profile, "MES")
 
-        assert ("REV", "MES") in pairs
-        assert ("REVM", "MES") in pairs
         assert ("FVGREV", "MES") in pairs
-        # REV, REVM, FVGREV — all MES
-        assert len(pairs) == 3
+        assert ("PWR", "MES") in pairs
 
 
 class TestGetEnabledSourceTickerPairs:
@@ -566,16 +550,14 @@ class TestGetEnabledSourceTickerPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True},
+                        "fvgrev": {"enabled": True},
                     },
                 },
             }
         )
         pairs = get_enabled_source_ticker_pairs(profile)
 
-        # position.ticker is MES (from _make_base_profile_dict)
-        assert ("REV", "MES") in pairs
-        assert ("REVM", "MES") in pairs
+        assert ("FVGREV", "MES") in pairs
 
     def test_all_enabled_types_use_position_ticker(self):
         """All enabled alert types should use the position ticker."""
@@ -585,17 +567,16 @@ class TestGetEnabledSourceTickerPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True},
                         "fvgrev": {"enabled": True},
+                        "pwr": {"enabled": True},
                     },
                 },
             }
         )
         pairs = get_enabled_source_ticker_pairs(profile)
 
-        assert ("REV", "MES") in pairs
-        assert ("REVM", "MES") in pairs
         assert ("FVGREV", "MES") in pairs
+        assert ("PWR", "MES") in pairs
 
     def test_disabled_types_excluded(self):
         """Disabled alert types should not appear in pairs."""
@@ -605,16 +586,16 @@ class TestGetEnabledSourceTickerPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True},
-                        "fvgrev": {"enabled": False},
+                        "fvgrev": {"enabled": True},
+                        "pwr": {"enabled": False},
                     },
                 },
             }
         )
         pairs = get_enabled_source_ticker_pairs(profile)
 
-        assert ("REV", "MES") in pairs
-        assert ("FVGREV", "MES") not in pairs
+        assert ("FVGREV", "MES") in pairs
+        assert ("PWR", "MES") not in pairs
 
 
 # =============================================================================

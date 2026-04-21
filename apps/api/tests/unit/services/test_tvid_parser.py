@@ -262,18 +262,6 @@ class TestContextAlertWithTvid:
 class TestTradeAlertBackwardCompat:
     """Legacy trade alert messages without TVID must parse identically."""
 
-    def test_rev_new_format_9part_legacy(self):
-        msg = "REV|MES|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
-        result = parse_trade_alert(msg)
-        assert result["source"] == "REV"
-        assert result["ticker"] == "MES"
-        assert result["direction"] == "bullish"
-        assert result["pattern_type"] == "Engulfment"
-        assert result["price"] == pytest.approx(6963.25)
-        assert result["metadata"]["confidence"] == pytest.approx(78.0)
-        assert result["metadata"]["alert_candle_open"] == pytest.approx(6950.25)
-        assert result["metadata"].get("tvid") is None
-
     def test_fvgrev_legacy(self):
         msg = "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
         result = parse_trade_alert(msg)
@@ -294,46 +282,6 @@ class TestTradeAlertBackwardCompat:
 
 class TestTradeAlertWithTvid:
     """Trade alerts with TVID (field 2) must parse correctly."""
-
-    def test_rev_new_format_with_tvid(self):
-        msg = "REV|384729|MES|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
-        result = parse_trade_alert(msg)
-        assert result["source"] == "REV"
-        assert result["ticker"] == "MES"
-        assert result["direction"] == "bullish"
-        assert result["pattern_type"] == "Engulfment"
-        assert result["price"] == pytest.approx(6963.25)
-        assert result["metadata"]["confidence"] == pytest.approx(78.0)
-        assert result["metadata"]["alert_candle_open"] == pytest.approx(6950.25)
-        assert result["metadata"]["alert_candle_high"] == pytest.approx(6965.50)
-        assert result["metadata"]["alert_candle_low"] == pytest.approx(6948.00)
-        assert result["metadata"]["alert_candle_close"] == pytest.approx(6963.25)
-        assert result["metadata"]["tvid"] == "384729"
-
-    def test_rev_new_format_with_tvid_and_confirm_time(self):
-        msg = "REV|384729|MES|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25|09:15"
-        result = parse_trade_alert(msg)
-        assert result["metadata"]["tvid"] == "384729"
-        assert result["metadata"]["confirm_time"] == "09:15"
-
-    def test_revm_with_tvid(self):
-        msg = "REVM|111222|MES|bearish|Manual|6080.00|6085.50|2026-02-10T10:30:00"
-        result = parse_trade_alert(msg)
-        assert result["source"] == "REVM"
-        assert result["ticker"] == "MES"
-        assert result["direction"] == "bearish"
-        assert result["price"] == pytest.approx(6080.0)
-        assert result["metadata"]["fvgrev_invalid_price"] == pytest.approx(6085.5)
-        assert result["metadata"]["tvid"] == "111222"
-
-    def test_rev_5part_with_tvid(self):
-        msg = "REV|654321|MES|bullish|Pinbar|6050.00"
-        result = parse_trade_alert(msg)
-        assert result["source"] == "REV"
-        assert result["ticker"] == "MES"
-        assert result["direction"] == "bullish"
-        assert result["pattern_type"] == "Pinbar"
-        assert result["price"] == pytest.approx(6050.0)
 
     def test_fvgrev_with_tvid(self):
         msg = "FVGREV|192837|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
@@ -356,9 +304,6 @@ class TestTradeAlertWithTvid:
 
 class TestRoutingWithTvid:
     """TVID must not affect alert type routing."""
-
-    def test_rev_with_tvid_not_context(self):
-        assert is_context_alert("REV|384729|MES|bullish|Pinbar|6050") is False
 
     def test_sup_with_tvid_is_context(self):
         assert is_context_alert("SUP|384729|MES|6880|6920") is True

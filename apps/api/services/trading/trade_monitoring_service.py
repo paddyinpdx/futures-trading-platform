@@ -260,22 +260,17 @@ class TradeMonitoringService:
                 await self._log_exit(evaluation, trade, current_price, current_timestamp)
                 continue
 
-            alert_source = trade.get("alert_source")
-            exit_settings_dict = parse_exit_settings_json(trade) or {}
-
-            # SMA exit: MAC trades always, BBREV trades when sma_exit is in exit_settings
-            sma_cfg = exit_settings_dict.get("sma_exit")
-            if alert_source == "MAC" or (
-                is_bbrev_source(alert_source)
-                and isinstance(sma_cfg, dict)
-                and sma_cfg.get("enabled")
-            ):
-                sma_exit = await self._check_mac_sma_exit(
-                    trade, current_price, current_timestamp, time_context
-                )
-                if sma_exit:
-                    result.exits.append(sma_exit)
-                    continue
+            # SMA exit: BBREV trades when sma_exit is in exit_settings
+            if is_bbrev_source(trade.get("alert_source")):
+                exit_settings_dict = parse_exit_settings_json(trade) or {}
+                sma_cfg = exit_settings_dict.get("sma_exit")
+                if isinstance(sma_cfg, dict) and sma_cfg.get("enabled"):
+                    sma_exit = await self._check_sma_exit(
+                        trade, current_price, current_timestamp, time_context
+                    )
+                    if sma_exit:
+                        result.exits.append(sma_exit)
+                        continue
 
             if evaluation.tighter_stop:
                 result.tighter_stop_triggers.append(evaluation.tighter_stop)
@@ -383,14 +378,14 @@ class TradeMonitoringService:
             except Exception:  # noqa: BLE001
                 pass
 
-    async def _check_mac_sma_exit(
+    async def _check_sma_exit(
         self,
         trade: "TradeRow",
         current_price: float,
         current_time: datetime,
         time_context: Optional[TimeContext] = None,
     ) -> Optional[TradeExitDecision]:
-        """Check if a MAC trade should exit due to price losing the 1m 200 SMA.
+        """Check if a trade should exit due to price losing the 1m SMA.
 
         Reads sma_exit config from the trade's exit_settings. Computes the SMA
         from price data and checks if price has breached the threshold.
@@ -409,9 +404,8 @@ class TradeMonitoringService:
         period = sma_cfg.get("period", 200)
         threshold = sma_cfg.get("threshold_points", 5.0)
 
-        # Grace period: MAC alerts fire near the SMA, so give the trade time
-        # to develop before checking SMA exit. Default 10 × 5m candles = 50 min.
-        grace_minutes = sma_cfg.get("grace_minutes", 50)
+        # Grace period: give the trade time to develop before checking SMA exit.
+        grace_minutes = sma_cfg.get("grace_minutes", 15)
         opened_at = trade.get("opened_at")
         if opened_at and current_time:
             elapsed = (current_time - opened_at).total_seconds() / 60.0
@@ -427,24 +421,24 @@ class TradeMonitoringService:
         direction = trade.get("direction", "long")
         if direction == "long" and current_price < sma_value - threshold:
             log_info(
-                f"MAC SMA exit: long lost 1m {period} SMA "
+                f"SMA exit: long lost 1m {period} SMA "
                 f"(price={current_price:.2f}, sma={sma_value:.2f}, threshold={threshold})"
             )
             return TradeExitDecision(
                 trade_id=trade["id"],
                 trade=trade,
-                reason="tp:mac_1m200sma_exit",
+                reason="tp:1m_sma_exit",
                 exit_underlying=Decimal(str(current_price)),
             )
         elif direction == "short" and current_price > sma_value + threshold:
             log_info(
-                f"MAC SMA exit: short lost 1m {period} SMA "
+                f"SMA exit: short lost 1m {period} SMA "
                 f"(price={current_price:.2f}, sma={sma_value:.2f}, threshold={threshold})"
             )
             return TradeExitDecision(
                 trade_id=trade["id"],
                 trade=trade,
-                reason="tp:mac_1m200sma_exit",
+                reason="tp:1m_sma_exit",
                 exit_underlying=Decimal(str(current_price)),
             )
 

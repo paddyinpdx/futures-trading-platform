@@ -13,15 +13,15 @@ BEGIN;
 -- Trading Profiles (required for API startup)
 -- NOTE: stop_loss.initial is always positive (points against the trade)
 INSERT INTO trading_profiles (name, settings, is_active, is_system, description) VALUES
-  ('DEFAULT', '{"position":{"ticker":"MES","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"stop_loss":{"initial":10.0,"tighter":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"max_targets":1,"distribution":[100]},"remainder":{"enabled":true,"points":40.0}}},"max_open_trades":5},"qualification":{"alert_types":{"rev":{"enabled":true}}}}', TRUE, TRUE, 'Test profile'),
-  ('BACKTEST', '{"position":{"ticker":"MES","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"stop_loss":{"initial":10.0,"tighter":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"max_targets":1,"distribution":[100]},"remainder":{"enabled":true,"points":40.0}}},"max_open_trades":5},"qualification":{"alert_types":{"rev":{"enabled":true}}}}', FALSE, FALSE, 'Backtest profile for testing');
+  ('DEFAULT', '{"position":{"ticker":"MES","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"stop_loss":{"initial":10.0,"tighter":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"max_targets":1,"distribution":[100]},"remainder":{"enabled":true,"points":40.0}}},"max_open_trades":5},"qualification":{"alert_types":{"fvgrev":{"enabled":true}}}}', TRUE, TRUE, 'Test profile'),
+  ('BACKTEST', '{"position":{"ticker":"MES","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"stop_loss":{"initial":10.0,"tighter":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"max_targets":1,"distribution":[100]},"remainder":{"enabled":true,"points":40.0}}},"max_open_trades":5},"qualification":{"alert_types":{"fvgrev":{"enabled":true}}}}', FALSE, FALSE, 'Backtest profile for testing');
 
 -- Trade Alerts
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  ('d90b5907-d832-41b0-ac36-f774e357c5d9', '2026-01-28T18:10:02.835730+00:00', 'SPX', 'REV', 'bullish', 6974.13, 'REV|SPX|bullish|Pinbar|6974.13', '🟢'),
-  ('0ce494d2-8e9a-404a-9f82-9d571af6bf94', '2026-01-28T18:00:04.757545+00:00', 'SPX', 'REV', 'bullish', 6977.21, 'REV|SPX|bullish|Consolidation Breakout|6977.21', '🟢🚀'),
-  ('00843443-304b-4f53-b222-aaf0e7450352', '2026-01-28T17:06:21.726643+00:00', 'SPX', 'REV', 'bearish', 6976.85, 'REV|SPX|bearish|Consolidation Breakdown|6976.85', '🔴'),
-  ('1ef40ac2-8f84-46f0-a9f7-f83fdb0d8527', '2026-01-27T21:00:00+00:00', 'SPX', 'REV', 'bearish', 6979.97, 'REV|SPX|bearish|Consolidation Breakdown|6979.97', '');
+  ('d90b5907-d832-41b0-ac36-f774e357c5d9', '2026-01-28T18:10:02.835730+00:00', 'SPX', 'FVGREV', 'bullish', 6974.13, 'FVGREV|SPX|bullish|6974.13|Demand zone reversal|6969.13|6959.13|6969.13|10:15', '🟢'),
+  ('0ce494d2-8e9a-404a-9f82-9d571af6bf94', '2026-01-28T18:00:04.757545+00:00', 'SPX', 'FVGREV', 'bullish', 6977.21, 'FVGREV|SPX|bullish|6977.21|Demand zone reversal|6972.21|6962.21|6972.21|10:15', '🟢🚀'),
+  ('00843443-304b-4f53-b222-aaf0e7450352', '2026-01-28T17:06:21.726643+00:00', 'SPX', 'FVGREV', 'bearish', 6976.85, 'FVGREV|SPX|bearish|6976.85|Supply zone reversal|6981.85|6981.85|6991.85|10:15', '🔴'),
+  ('1ef40ac2-8f84-46f0-a9f7-f83fdb0d8527', '2026-01-27T21:00:00+00:00', 'SPX', 'FVGREV', 'bearish', 6979.97, 'FVGREV|SPX|bearish|6979.97|Supply zone reversal|6984.97|6984.97|6994.97|10:15', '');
 
 -- Trade Alert Qualifications
 INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details, qualification_trace, created_at) VALUES
@@ -176,16 +176,16 @@ INSERT INTO prices (created_at, ticker, price, source) VALUES
 -- MES trade alerts for 2025-01-15 (synthetic for backtest tests)
 -- Bullish alert at session low, Bearish alert at session high
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  ('a1111111-1111-1111-1111-111111111111', '2025-01-15T16:45:00+00:00', 'MES', 'REV', 'bullish', 5959.50, 'REV|MES!|bullish|Pinbar|5959.50', '🟢'),
-  ('a2222222-2222-2222-2222-222222222222', '2025-01-15T19:40:00+00:00', 'MES', 'REV', 'bearish', 5998.00, 'REV|MES!|bearish|Pinbar|5998.00', '🔴');
+  ('a1111111-1111-1111-1111-111111111111', '2025-01-15T16:45:00+00:00', 'MES', 'FVGREV', 'bullish', 5959.50, 'FVGREV|MES|bullish|5959.50|Demand zone reversal|5954.5|5944.5|5954.5|10:15', '🟢'),
+  ('a2222222-2222-2222-2222-222222222222', '2025-01-15T19:40:00+00:00', 'MES', 'FVGREV', 'bearish', 5998.00, 'FVGREV|MES|bearish|5998.00|Supply zone reversal|6003.0|6003.0|6013.0|10:15', '🔴');
 
 -- SPX trade alerts for 2025-01-15 (for cross_ticker and default profile tests)
--- Format: REV|ticker|direction|pattern|price
+-- Format: FVGREV|ticker|direction|entry|reason|extreme|zone_low|zone_high|confirm_time
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  ('42b04d06-4906-4558-99e7-db9a77630541', '2025-01-15T16:30:00+00:00', 'SPX', 'REV', 'bearish', 5931.29, 'REV|SPX|bearish|Consolidation Breakdown|5931.29', '🔴'),
-  ('e7d5b8ef-67fc-4dc6-baa5-1c5d42b8c0b8', '2025-01-15T19:25:00+00:00', 'SPX', 'REV', 'bullish', 5946.22, 'REV|SPX|bullish|Consolidation Breakout|5946.22', '🟢'),
-  ('33852ed5-9033-4b74-acd8-16949d5db303', '2025-01-15T20:50:00+00:00', 'SPX', 'REV', 'bearish', 5957.39, 'REV|SPX|bearish|Multi-Candle Reversal|5957.39', '🔴'),
-  ('5e7225e3-955a-494c-8a37-66d7ca5ad541', '2025-01-15T20:55:00+00:00', 'SPX', 'REV', 'bearish', 5954.95, 'REV|SPX|bearish|Multi-Candle Reversal|5954.95', '🔴');
+  ('42b04d06-4906-4558-99e7-db9a77630541', '2025-01-15T16:30:00+00:00', 'SPX', 'FVGREV', 'bearish', 5931.29, 'FVGREV|SPX|bearish|5931.29|Supply zone reversal|5936.29|5936.29|5946.29|10:15', '🔴'),
+  ('e7d5b8ef-67fc-4dc6-baa5-1c5d42b8c0b8', '2025-01-15T19:25:00+00:00', 'SPX', 'FVGREV', 'bullish', 5946.22, 'FVGREV|SPX|bullish|5946.22|Demand zone reversal|5941.22|5931.22|5941.22|10:15', '🟢'),
+  ('33852ed5-9033-4b74-acd8-16949d5db303', '2025-01-15T20:50:00+00:00', 'SPX', 'FVGREV', 'bearish', 5957.39, 'FVGREV|SPX|bearish|5957.39|Supply zone reversal|5962.39|5962.39|5972.39|10:15', '🔴'),
+  ('5e7225e3-955a-494c-8a37-66d7ca5ad541', '2025-01-15T20:55:00+00:00', 'SPX', 'FVGREV', 'bearish', 5954.95, 'FVGREV|SPX|bearish|5954.95|Supply zone reversal|5959.95|5959.95|5969.95|10:15', '🔴');
 
 -- SPX prices for 2025-01-15 (copied from MES, same underlying index)
 -- Added for DEFAULT profile tests that use SPX position

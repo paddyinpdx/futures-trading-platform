@@ -310,7 +310,7 @@ def _format_settings_summary(settings: "ProfileSettings") -> str:
     # Enabled alert types with window counts
     alert_types = settings.qualification.alert_types
     type_parts = []
-    for name in ("rev", "mac", "fvgrev", "pwr", "bbrev"):
+    for name in ("fvgrev", "pwr", "bbrev"):
         cfg = getattr(alert_types, name, None)
         if cfg and cfg.enabled:
             wc = sum(1 for w in cfg.allowed_windows if w.enabled)

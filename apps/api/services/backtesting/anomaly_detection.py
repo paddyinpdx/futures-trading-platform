@@ -44,41 +44,6 @@ class Anomaly:
         return d
 
 
-def _check_rev_dc_exit(
-    settings: ProfileSettings,
-    trades: list[TradeDict],
-    exits: list[ExitDict],
-) -> list[Anomaly]:
-    """If rev_dc_exit_enabled=false, no FVGREV trades should have rev_direction_change exits."""
-    from schemas.trading_profiles import FVGREVAlertTypeConfig
-
-    fvgrev_cfg = settings.qualification.alert_types.fvgrev
-    if not isinstance(fvgrev_cfg, FVGREVAlertTypeConfig):
-        return []
-    if fvgrev_cfg.rev_dc_exit_enabled:
-        return []
-
-    # Find FVGREV trades that were closed with rev_direction_change
-    fvgrev_trade_ids = {str(t["id"]) for t in trades if t.get("alert_source") == "FVGREV"}
-    violating = []
-    for ex in exits:
-        tid = str(ex.get("trade_id", ""))
-        if tid in fvgrev_trade_ids and ex.get("exit_reason") == "rev_direction_change":
-            violating.append(tid[:8])
-
-    if violating:
-        return [
-            Anomaly(
-                check="rev_dc_exit_disabled",
-                severity="error",
-                message=f"rev_dc_exit_enabled=false but {len(violating)} FVGREV trade(s) "
-                f"closed with rev_direction_change: {', '.join(violating)}",
-                trade_ids=violating,
-            )
-        ]
-    return []
-
-
 def _check_disabled_types_producing_trades(
     settings: ProfileSettings,
     trades: list[TradeDict],
@@ -89,9 +54,8 @@ def _check_disabled_types_producing_trades(
     at = settings.qualification.alert_types
 
     type_source_map = {
-        "rev": {"REV", "REVM"},
         "fvgrev": {"FVGREV"},
-        "mac": {"MAC"},
+        "pwr": {"PWR"},
     }
 
     for type_name, sources in type_source_map.items():
@@ -206,10 +170,8 @@ def _check_window_violations(
     anomalies: list[Anomaly] = []
 
     source_config_map = {
-        "REV": ("rev", at.rev if hasattr(at, "rev") else None),
-        "REVM": ("rev", at.rev if hasattr(at, "rev") else None),
         "FVGREV": ("fvgrev", at.fvgrev if hasattr(at, "fvgrev") else None),
-        "MAC": ("mac", at.mac if hasattr(at, "mac") else None),
+        "PWR": ("pwr", at.pwr if hasattr(at, "pwr") else None),
     }
 
     for t in trades:
@@ -259,7 +221,6 @@ def _check_window_violations(
 
 
 ALL_CHECKS = [
-    _check_rev_dc_exit,
     _check_disabled_types_producing_trades,
     _check_contract_limits,
     _check_window_violations,

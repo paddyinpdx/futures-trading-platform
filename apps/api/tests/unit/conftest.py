@@ -345,7 +345,7 @@ async def insert_alert_and_qualification(
     db,
     *,
     ticker: str = "MES",
-    source: str = "REV",
+    source: str = "FVGREV",
     direction: str = "long",
     price: float = 6000.0,
     backtest_run_id=None,

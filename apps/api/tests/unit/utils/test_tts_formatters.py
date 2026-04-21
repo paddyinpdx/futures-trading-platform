@@ -19,35 +19,23 @@ from utils.tts_formatters import (
 class TestFormatTradeAlertForTts:
     """Tests for trade alert TTS formatting."""
 
-    def test_rev_bullish(self):
-        msg = format_trade_alert_for_tts(
-            "REV", "MES", "bullish", 6935.25, "REV|MES|bullish|Pin Bar|78|6935.25"
-        )
-        assert msg == "MES bullish reversal at 6935"
-
-    def test_rev_bearish(self):
-        msg = format_trade_alert_for_tts(
-            "REV", "MES", "bearish", 6935.75, "REV|MES|bearish|Engulfing|82|6935.75"
-        )
-        assert msg == "MES bearish reversal at 6935"
-
-    def test_revm(self):
-        msg = format_trade_alert_for_tts("REVM", "MES", "bullish", 6950.0, "REVM|MES|bullish")
-        assert msg == "MES bullish manual reversal at 6950"
-
-    def test_fvgrev(self):
+    def test_fvgrev_bullish(self):
         msg = format_trade_alert_for_tts(
             "FVGREV", "MES", "bullish", 6911.0, "FVGREV|MES|bullish|6911"
         )
         assert msg == "MES bullish FVG reversal at 6911"
 
+    def test_pwr_bearish(self):
+        msg = format_trade_alert_for_tts("PWR", "MES", "bearish", 6930.0, "PWR|MES|bearish|...")
+        assert msg == "MES bearish power move at 6930"
+
     def test_no_direction(self):
-        msg = format_trade_alert_for_tts("REV", "MES", None, 6935.0, "REV|MES||Pin Bar|78|6935")
-        assert msg == "MES reversal at 6935"
+        msg = format_trade_alert_for_tts("FVGREV", "MES", None, 6911.0, "FVGREV|MES||6911")
+        assert msg == "MES FVG reversal at 6911"
 
     def test_no_price(self):
-        msg = format_trade_alert_for_tts("REV", "MES", "bullish", None, "REV|MES|bullish")
-        assert msg == "MES bullish reversal"
+        msg = format_trade_alert_for_tts("FVGREV", "MES", "bullish", None, "FVGREV|MES|bullish")
+        assert msg == "MES bullish FVG reversal"
 
     def test_unknown_source(self):
         msg = format_trade_alert_for_tts(
@@ -97,49 +85,36 @@ class TestFormatQualificationResultForTts:
     """Tests for qualification result TTS formatting."""
 
     def test_qualified(self):
-        msg = format_qualification_result_for_tts("REV", "bullish", "", qualified=True)
-        assert msg == "REV bullish trade alert qualified."
+        msg = format_qualification_result_for_tts("FVGREV", "bullish", "", qualified=True)
+        assert msg == "FVGREV bullish trade alert qualified."
 
     def test_disqualified_outside_window_says_ignored(self):
         """Early rejection (no qualification gate) → 'ignored' matches gray UI badge."""
         msg = format_qualification_result_for_tts(
-            "REV", "bearish", "outside_allowed_window:09:15", qualified=False
+            "FVGREV", "bearish", "outside_allowed_window:09:15", qualified=False
         )
-        assert msg == "REV bearish trade alert ignored. Outside its allowed trading window."
+        assert msg == "FVGREV bearish trade alert ignored. Outside its allowed trading window."
 
     def test_disqualified_no_direction_says_ignored(self):
         """max_trades is an early rejection → 'ignored'."""
-        msg = format_qualification_result_for_tts("REV", None, "max_trades", qualified=False)
-        assert msg == "REV trade alert ignored. Maximum open trades reached."
+        msg = format_qualification_result_for_tts("FVGREV", None, "max_trades", qualified=False)
+        assert msg == "FVGREV trade alert ignored. Maximum open trades reached."
 
-    def test_opposing_conviction_bulls_still_strong_blocked(self):
-        """Gate rejection (opposing_conviction:bulls_still_strong) → 'blocked'."""
+    def test_level_congestion_blocked(self):
+        """Gate rejection (level_congestion) → 'blocked'."""
         msg = format_qualification_result_for_tts(
-            "REV", "bearish", "opposing_conviction:bulls_still_strong", qualified=False
+            "FVGREV", "bearish", "level_congestion:settlement is 7.2 pts above", qualified=False
         )
-        assert msg == "REV bearish trade alert blocked. Bulls still strong."
-
-    def test_opposing_conviction_bears_still_strong_blocked(self):
-        """Gate rejection (opposing_conviction:bears_still_strong) → 'blocked'."""
-        msg = format_qualification_result_for_tts(
-            "REV", "bullish", "opposing_conviction:bears_still_strong", qualified=False
-        )
-        assert msg == "REV bullish trade alert blocked. Bears still strong."
-
-    def test_opposing_conviction_generic_fallback_blocked(self):
-        """Generic opposing_conviction reason (no colon suffix) → 'blocked'."""
-        msg = format_qualification_result_for_tts(
-            "REV", "bearish", "opposing_conviction", qualified=False
-        )
-        assert msg == "REV bearish trade alert blocked. Opposing conviction not weakening."
+        assert msg.startswith("FVGREV bearish trade alert blocked.")
+        assert "Level congestion ahead" in msg
 
     def test_disqualified_unknown_reason_says_ignored(self):
         """Unknown reasons default to 'ignored' (not a known gate)."""
         msg = format_qualification_result_for_tts(
-            "REV", "bullish", "some_new_gate", qualified=False
+            "FVGREV", "bullish", "some_new_gate", qualified=False
         )
         # Underscores left as-is; normalize_for_speech() handles them globally
-        assert msg == "REV bullish trade alert ignored. Some_new_gate."
+        assert msg == "FVGREV bullish trade alert ignored. Some_new_gate."
 
 
 class TestFormatPendingTradeForTts:

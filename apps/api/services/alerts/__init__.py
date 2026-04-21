@@ -3,7 +3,7 @@ Alert Services - Public API for alert processing.
 
 Three distinct services handle different alert types:
 
-1. TradeAlertService - TRADE alerts (REV, REVM, MAC, ORB, FVGREV)
+1. TradeAlertService - TRADE alerts (FVGREV, BBREV, PWR, etc.)
    Actionable alerts that may trigger trades → trade_alerts table
 
 2. ContextAlertService - CONTEXT alerts (KDL, MPL, MA, RVW, 2DVW, FVG, COND, PRICE)

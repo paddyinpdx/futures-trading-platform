@@ -599,26 +599,6 @@ class KeryxAPI {
     return this.request(`/trades/market-status?date=${date}&ticker=${ticker}`)
   }
 
-  async submitManualAlert(params: {
-    ticker: string
-    direction: 'bullish' | 'bearish'
-    pattern: string
-    confidence: number
-    price: number
-    timestamp?: string // ISO format timestamp for historical alerts
-  }): Promise<{ status: string }> {
-    const { ticker, direction, pattern, confidence, price, timestamp } = params
-    const message = `REVM|${ticker}|${direction}|${pattern} (${confidence}%)|${price}`
-    const payload: Record<string, string> = { message }
-    if (timestamp) {
-      payload.timestamp = timestamp
-    }
-    return this.request('/alerts/manual', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }, true)
-  }
-
   async getTradingProfiles(): Promise<{ profiles: TradingProfile[]; total: number }> {
     return this.request('/trading-profiles')
   }

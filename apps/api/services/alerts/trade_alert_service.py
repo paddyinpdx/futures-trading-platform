@@ -1,5 +1,5 @@
 """
-Trade Alert Service - Handles TRADE alerts (REV, REVM, MAC, ORB, FVGREV)
+Trade Alert Service - Handles TRADE alerts (FVGREV, BBREV, PWR, etc.)
 
 Stores actionable trade alerts to trade_alerts table and publishes events
 for downstream processing (qualification, trade opening).
@@ -52,7 +52,7 @@ class AlertResult:
 
 class TradeAlertService:
     """
-    Handles TRADE alerts (REV, REVM, FVGREV).
+    Handles TRADE alerts (FVGREV, BBREV, PWR).
 
     Stores actionable trade alerts to trade_alerts table and publishes
     TradeAlertStoredEvent for downstream processing.

@@ -16,10 +16,6 @@ use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
 var slope_sensitivity = input.float(defval=0.05, title="1m 200 SMA Slope Color Threshold", minval=0.0,
     tooltip="Controls 200 SMA dot color: green (rising), red (falling), yellow (flat). Higher = more bars classified as flat. Visual only — no effect on alerts.")
-enableMacAlerts = input.bool(false, "Enable MAC Alerts", group="Settings",
-    tooltip="Send alerts and CSV logs for qualified golden/death cross events")
-enableMacLogging = input.bool(false, "Debug MAC Logging", group="Settings",
-    tooltip="Enable to see detailed logs for MAC cross detection in Pine Logs")
 
 var sma_1m_50_color = color.new(color.aqua, 0)
 var ema_5m_8_color = color.new(color.green, 0)
@@ -37,7 +33,7 @@ show_5m_mas = timeframe.isseconds or (timeframe.isminutes and array.includes(tim
 timeframes_for_15m_emas = array.from(1,5,15,30)
 show_15m_mas = timeframe.isseconds or (timeframe.isminutes and array.includes(timeframes_for_15m_emas, timeframe.multiplier))
 
-// Check if we're on 5m timeframe for MAC alerts
+// Check if we're on 5m timeframe (for daily MA level alerts)
 is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
 
 // ============================================================================
@@ -101,122 +97,6 @@ plot(show_5m_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color,
 if show_5m_mas
     var ema_5m_21_label = utils.create_label(ema_5m_21, color = ema_5m_21_color)
     utils.update_label(ema_5m_21_label, ema_5m_21, ema_5m_21_title, offset = 23)
-
-// ============================================================================
-// EMA CROSS DETECTION (Golden Cross / Death Cross)
-// Smart filtering to avoid "spaghetti" whipsaw signals
-// ============================================================================
-
-// Configuration for cross filtering
-MIN_CROSS_SPACING = input.int(5, "Min Bars Between Crosses", minval=1, group="MAC Cross Filtering",
-    tooltip="Minimum bars since last opposite cross before a new cross can fire (anti-whipsaw)")
-group_mac = "MAC Cross Filtering"
-MIN_SEPARATION_BASE = input.float(0.5, "Min EMA Separation (MES base, pts)", minval=0.1, step=0.1, group=group_mac,
-    tooltip="Minimum points the 8/21 EMAs must separate before confirming a cross. MES base value.")
-MNQ_SEPARATION_MULT = input.float(2.5, "MNQ Separation Multiplier", minval=1.0, step=0.5, group=group_mac,
-    tooltip="Multiplier applied to base separation for MNQ (MNQ points are smaller than MES)")
-var float MIN_SEPARATION = str.contains(str.upper(syminfo.ticker), "MNQ") ? MIN_SEPARATION_BASE * MNQ_SEPARATION_MULT : MIN_SEPARATION_BASE
-
-// Track last cross bar indices
-var bar_index_last_golden_cross = 0
-var bar_index_last_death_cross = 0
-
-// EMA separation - signed (positive = 8EMA above 21EMA, negative = 8EMA below)
-ema_separation_signed = ema_5m_8 - ema_5m_21
-ema_separation_signed_prev = ema_5m_8[1] - ema_5m_21[1]
-
-// Detect raw crosses (for spacing filter tracking only)
-golden_cross_raw = ta.crossover(ema_5m_8, ema_5m_21)
-death_cross_raw = ta.crossunder(ema_5m_8, ema_5m_21)
-
-// CONFIRMED cross detection - fires when EMAs have SEPARATED, not just touched
-// Death Cross confirmed: 8EMA is now MIN_SEPARATION pts BELOW 21EMA, and wasn't before
-death_cross_confirmed = ema_separation_signed <= -MIN_SEPARATION and ema_separation_signed_prev > -MIN_SEPARATION
-
-// Golden Cross confirmed: 8EMA is now MIN_SEPARATION pts ABOVE 21EMA, and wasn't before
-golden_cross_confirmed = ema_separation_signed >= MIN_SEPARATION and ema_separation_signed_prev < MIN_SEPARATION
-
-// Apply spacing filter (anti-whipsaw) — min bars since last opposite cross
-golden_cross_spacing_ok = (bar_index - bar_index_last_death_cross) >= MIN_CROSS_SPACING
-death_cross_spacing_ok = (bar_index - bar_index_last_golden_cross) >= MIN_CROSS_SPACING
-
-// SMA override: bypass spacing filter when cross is on the favorable side of 1m 200 SMA
-// AND at least half the spacing threshold has elapsed
-golden_cross_half_spacing = (bar_index - bar_index_last_death_cross) >= MIN_CROSS_SPACING / 2
-death_cross_half_spacing = (bar_index - bar_index_last_golden_cross) >= MIN_CROSS_SPACING / 2
-golden_cross_sma_override = close > sma_1m_200 and golden_cross_half_spacing
-death_cross_sma_override = close < sma_1m_200 and death_cross_half_spacing
-
-// Suppress MAC detection during 1300-1500 PT (session transition)
-mac_hour_pt = hour(time, time_zone)
-mac_in_session = not (mac_hour_pt >= 13 and mac_hour_pt < 15)
-
-// Combined: confirmed separation + (spacing filter OR SMA override) + session window
-golden_cross = golden_cross_confirmed and (golden_cross_spacing_ok or golden_cross_sma_override) and mac_in_session
-death_cross = death_cross_confirmed and (death_cross_spacing_ok or death_cross_sma_override) and mac_in_session
-
-// Confirmed but blocked by spacing filter (and no SMA override)
-golden_cross_spacing_blocked = golden_cross_confirmed and not golden_cross_spacing_ok and not golden_cross_sma_override
-death_cross_spacing_blocked = death_cross_confirmed and not death_cross_spacing_ok and not death_cross_sma_override
-
-// Debug logging for MAC cross detection
-// Log when EMAs separate enough to potentially trigger (or when raw cross happens)
-if enableMacLogging and (golden_cross_confirmed or death_cross_confirmed or golden_cross_raw or death_cross_raw)
-    isConfirmedCross = golden_cross_confirmed or death_cross_confirmed
-    crossType = (golden_cross_confirmed or golden_cross_raw) ? "GOLDEN" : "DEATH"
-    confirmed = golden_cross_confirmed or death_cross_confirmed
-    qualified = (golden_cross_confirmed and golden_cross) or (death_cross_confirmed and death_cross)
-    spacingOk = (golden_cross_confirmed or golden_cross_raw) ? golden_cross_spacing_ok : death_cross_spacing_ok
-    barsSinceOpposite = (golden_cross_confirmed or golden_cross_raw) ? (bar_index - bar_index_last_death_cross) : (bar_index - bar_index_last_golden_cross)
-
-    eventType = isConfirmedCross ? "CONFIRMED" : "RAW CROSS"
-    log.info("=== MAC " + crossType + " " + eventType + " @ " + str.format_time(time, "HH:mm") + " ===")
-    log.info("  8EMA: " + str.tostring(ema_5m_8, "#.##") + " | 21EMA: " + str.tostring(ema_5m_21, "#.##"))
-    log.info("  Separation: " + str.tostring(ema_separation_signed, "#.##") + " pts (need " + str.tostring(MIN_SEPARATION, "#.##") + " to confirm)")
-    log.info("  Prev separation: " + str.tostring(ema_separation_signed_prev, "#.##") + " pts")
-    if isConfirmedCross
-        log.info("  Filter - Spacing: " + (spacingOk ? "✅" : "❌") + " bars_since=" + str.tostring(barsSinceOpposite) + " (need " + str.tostring(MIN_CROSS_SPACING) + ")")
-        log.info("  RESULT: " + (qualified ? "✅ ALERT FIRED" : "❌ FILTERED"))
-    else
-        log.info("  (Raw cross detected - waiting for separation confirmation)")
-
-// Reset tracking at session open (15:00 PT) so first cross starts with clean spacing
-if mac_hour_pt == 15 and mac_hour_pt[1] != 15
-    bar_index_last_golden_cross := 0
-    bar_index_last_death_cross := 0
-
-// Update tracking — record both raw crosses and confirmed (qualified) crosses
-// Skip during session transition so dead-zone crosses don't affect post-open spacing
-if (golden_cross_raw or golden_cross) and mac_in_session
-    bar_index_last_golden_cross := bar_index
-
-if (death_cross_raw or death_cross) and mac_in_session
-    bar_index_last_death_cross := bar_index
-
-// --- MAC Alerts (optional) ---
-// Use open of the bar - that's when we could enter after seeing the cross form
-if enableMacAlerts and is_5m_timeframe and barstate.isconfirmed
-    if golden_cross
-        macMsg = "MAC|" + syminfo.ticker + "|bullish|Golden Cross|" + str.tostring(open)
-        alert(macMsg, alert.freq_once_per_bar)
-        utils.log_trade_alert(use_csv_logging, "All", 0, 0, macMsg)
-    if death_cross
-        macMsg = "MAC|" + syminfo.ticker + "|bearish|Death Cross|" + str.tostring(open)
-        alert(macMsg, alert.freq_once_per_bar)
-        utils.log_trade_alert(use_csv_logging, "All", 0, 0, macMsg)
-
-crossover_yval = (ema_5m_8 + ema_5m_21) / 2
-
-// --- Plot Crossover Circles ---
-// Qualified crosses: bright green/red circles at cross point
-// Filtered crosses: small faded circles
-plotshape(show_5m_mas and golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 70), size=size.normal, title="Golden Cross")
-plotshape(show_5m_mas and golden_cross_raw and not golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 85), size=size.tiny, title="Golden Cross (Filtered)")
-plotshape(show_5m_mas and death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 70), size=size.normal, title="Death Cross")
-plotshape(show_5m_mas and death_cross_raw and not death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 85), size=size.tiny, title="Death Cross (Filtered)")
-// Spacing-blocked crosses: faded circle at cross point (no emoji marker)
-plotshape(show_5m_mas and golden_cross_spacing_blocked ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 70), size=size.normal, title="Golden Cross (Spacing Blocked)")
-plotshape(show_5m_mas and death_cross_spacing_blocked ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 70), size=size.normal, title="Death Cross (Spacing Blocked)")
 
 // Calculate the 800 EMA on the 15-minute timeframe
 // This doesn't work:

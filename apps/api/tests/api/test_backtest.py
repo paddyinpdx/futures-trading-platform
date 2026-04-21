@@ -789,10 +789,10 @@ class TestBacktestBearishDirection:
                 """,
                 bearish_alert_id,
                 "MES",
-                "REV",
+                "FVGREV",
                 "bearish",
                 Decimal("5980.00"),
-                "REV|MES|bearish|Pin Bar|5980.00",
+                "FVGREV|MES|bearish|5980.00|Supply zone reversal|5985|5985|5995|10:00",
                 test_datetime,
             )
 
@@ -1484,7 +1484,7 @@ class TestBacktestTradeTimestampInvariants:
             )
             assert len(all_trades) > 0, (
                 "Expected at least one trade for 2025-01-15 — "
-                "check seed data has prices and REV alerts"
+                "check seed data has prices and FVGREV alerts"
             )
 
             rows = [r for r in all_trades if r["status"] == "closed"]

@@ -1096,24 +1096,6 @@ class LevelCongestionGateConfigDict(TypedDict, total=False):
     cross_ticker: CrossTickerLevelConfigDict
 
 
-class OpposingConvictionGateConfigDict(TypedDict, total=False):
-    """Opposing conviction gate configuration."""
-
-    enabled: bool  # Default: False
-    mode: str  # "fading" | "ratio", default: "ratio"
-    sma_period: int  # Default: 10
-    lookback: int  # Default: 5
-    threshold: float  # Default: 0.5
-    normalize_by_range: bool  # Default: True
-
-
-class RevCounterFvgrevGateConfigDict(TypedDict, total=False):
-    """REV counter-FVGREV gate configuration."""
-
-    enabled: bool  # Default: False
-    max_distance: float  # Default: 20.0
-
-
 class BBPctbTrendGateConfigDict(TypedDict, total=False):
     """BB %B trend gate configuration."""
 
@@ -1126,8 +1108,6 @@ class TradeGatesConfigDict(TypedDict, total=False):
     """Collection of all trade gate configurations."""
 
     level_congestion: LevelCongestionGateConfigDict
-    opposing_conviction: OpposingConvictionGateConfigDict
-    rev_counter_fvgrev: RevCounterFvgrevGateConfigDict
     bb_pctb_trend: BBPctbTrendGateConfigDict
 
 
@@ -1443,32 +1423,10 @@ class GapMetadataDict(TypedDict, total=False):
     fill_price: float
 
 
-class OpposingConvictionDetailsDict(TypedDict, total=False):
-    """Detailed opposing conviction data for qualification_details display."""
-
-    bull_fading: bool
-    bear_fading: bool
-    bull_ratio: Optional[float]  # curr_avg / prev_avg (< threshold = fading)
-    bear_ratio: Optional[float]
-    threshold: float
-    candle_time: str  # ISO format
-    mode: str  # "fading" | "ratio"
-    bull_avg: Optional[float]  # Current smoothed bull body average
-    bear_avg: Optional[float]  # Current smoothed bear body average
-    opposing_ratio: Optional[float]  # Computed opposing/trade_direction ratio (ratio mode)
-
-
 class MarketConditionsDict(TypedDict, total=False):
-    """Market conditions for qualification.
+    """Market conditions for qualification."""
 
-    CF (conviction fading) is computed from 5-min candle body sizes.
-    """
-
-    bull_conviction_fading: Optional[bool]
-    bear_conviction_fading: Optional[bool]
-    opposing_conviction_details: OpposingConvictionDetailsDict
-    bull_conviction_avg: Optional[float]  # Current smoothed bull body average (for ratio mode)
-    bear_conviction_avg: Optional[float]  # Current smoothed bear body average (for ratio mode)
+    placeholder: Optional[bool]  # Reserved for future qualification context signals.
 
 
 # =============================================================================

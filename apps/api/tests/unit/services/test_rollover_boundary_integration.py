@@ -109,19 +109,17 @@ def _make_pfs(db) -> PriceFetchService:
 
 
 # =============================================================================
-# Test 1: MAC SMA Exit Across Rollover Boundary
+# Test 1: BBREV SMA Exit Across Rollover Boundary
 # =============================================================================
 
 
-class TestMACSMAExitAcrossRoll:
+class TestSMAExitAcrossRoll:
     """Verify that the 1m 200 SMA exit correctly handles prices spanning a roll.
 
-    Scenario: A MAC long trade is open. The 1m 200 SMA is computed from 7 days
-    of prices. Days before the roll are on MNQH26 (contract price ~24000), days
-    after are on MNQM6 (contract price ~24200). Without offset adjustment, the
-    SMA would be ~24100 (average of 24000 and 24200). With correct adjustment
-    (H26 + 214.50), all prices are in the ~24200-24214 range and the SMA is
-    ~24210. This difference determines whether a trade exits or stays open.
+    Scenario: A BBREV long trade with SMA exit is open. The 1m SMA is computed
+    from 7 days of prices. Days before the roll are on MNQH26 (contract price
+    ~24000), days after are on MNQM6 (contract price ~24200). With correct
+    adjustment (H26 + 214.50), all prices are in the continuous frame.
     """
 
     @pytest.mark.asyncio
@@ -178,8 +176,8 @@ class TestMACSMAExitAcrossRoll:
         )
 
     @pytest.mark.asyncio
-    async def test_mac_exit_triggers_correctly_with_continuous_sma(self, db):
-        """Full _check_mac_sma_exit path: trade should NOT exit when price is
+    async def test_sma_exit_triggers_correctly_with_continuous_sma(self, db):
+        """Full _check_sma_exit path: trade should NOT exit when price is
         near the correctly-computed continuous SMA, but WOULD exit if SMA were
         computed from wrong-frame prices."""
         from services.trading.trade_monitoring_service import TradeMonitoringService
@@ -214,18 +212,19 @@ class TestMACSMAExitAcrossRoll:
 
         svc = TradeMonitoringService(db_pool=db, system_config=mock_config)
 
-        # Simulate a long MAC trade at continuous-frame price, with SMA exit enabled
+        # Simulate a long BBREV trade at continuous-frame price, with SMA exit enabled
         trade = {
             "id": uuid4(),
             "ticker": "MNQ",
             "direction": "long",
-            "alert_source": "MAC",
-            "exit_settings": '{"sma_exit": {"enabled": true, "period": 10, "threshold_points": 5.0}}',
+            "alert_source": "BBREV_CROSS",
+            "opened_at": datetime.now(PT) - timedelta(hours=1),
+            "exit_settings": '{"sma_exit": {"enabled": true, "period": 10, "threshold_points": 5.0, "grace_minutes": 5}}',
         }
 
         # Current price slightly above the SMA (~24214.50)
         # With correct continuous SMA, trade should NOT exit
-        result = await svc._check_mac_sma_exit(
+        result = await svc._check_sma_exit(
             trade=trade,
             current_price=24210.00,
             current_time=datetime.now(PT),

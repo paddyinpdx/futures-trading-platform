@@ -124,10 +124,10 @@ def sample_alert():
     return {
         "id": uuid4(),
         "ticker": "SPX",
-        "source": "REV",
+        "source": "FVGREV",
         "direction": "bullish",
         "price": Decimal("5995.50"),
-        "message": "REV|SPX|bullish|Pin Bar|5995.50",
+        "message": "FVGREV|SPX|bullish|5995.50|Demand zone reversal|5990|5985|5995|09:45",
         "created_at": datetime.now(),
     }
 
@@ -260,7 +260,7 @@ class TestDataHelper:
         ticker: str = "MES",
         status: str = "open",
         entry_price: float = 5995.0,
-        source: str = "REV",
+        source: str = "FVGREV",
         exit_price: float | None = None,
         opened_at: datetime | None = None,
         closed_at: datetime | None = None,
@@ -393,7 +393,7 @@ class TestDataHelper:
         direction: str = "bullish",
         ticker: str = "MES",
         price: float = 6000.0,
-        source: str = "REV",
+        source: str = "FVGREV",
     ) -> str:
         """Create a test alert and return its ID.
 

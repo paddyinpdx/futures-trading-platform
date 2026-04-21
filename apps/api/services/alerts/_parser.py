@@ -3,10 +3,10 @@ Alert Parser - Private module for parsing TradingView alerts
 
 Parses incoming TradingView webhook alerts:
 - Context alerts (pipe-delimited): KDL|..., VPL|..., MA|..., SUP|..., RES|..., etc.
-- Trade alerts (pipe-delimited): REV|..., FVGREV|..., etc.
+- Trade alerts (pipe-delimited): PWR|..., FVGREV|..., BBREV_CROSS|..., etc.
 
 Alert Categories:
-- TRADE: REV, REVM, FVGREV (actionable, may trigger trades)
+- TRADE: PWR, PIN, VREV, RCLM, FVGREV, BBREV_CROSS (actionable, may trigger trades)
 - CONTEXT: KDL, VPL, MA, RVW, DVW, PRICE, SUP, RES, SUPFILL, RESFILL (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
@@ -153,7 +153,7 @@ def is_context_alert(message: str) -> bool:
 
     Returns:
         True if this is a context alert (KDL, VPL, MA, etc.)
-        False if this is a trade alert (REV, REVM, FVGREV) or unknown
+        False if this is a trade alert (PWR, FVGREV, BBREV_CROSS, etc.) or unknown
     """
     if "|" not in message:
         return False
@@ -164,10 +164,14 @@ def is_context_alert(message: str) -> bool:
     # Whitelist of indicators that generate trade alerts
     # All other indicators generate context alerts
     trade_alert_sources = {
-        "REV",  # Reversal alerts from indicator
-        "REVM",  # Manual reversal alerts from UI
-        "MAC",  # Moving Average Cross alerts (golden cross / death cross)
+        "PWR",  # Power move alerts
+        "PIN",  # Pin-bar alerts (TTS-only)
+        "VREV",  # V-reversal alerts (TTS-only)
+        "RCLM",  # Reclaim alerts (TTS-only)
         "FVGREV",  # FVG Reversal alerts (demand/supply zone reversals)
+        "BBREV_CROSS",  # BB %B crossover reversals
+        "BBREV_CROSS_SPX",  # SPX 0DTE BB crossover (TTS-only)
+        "BBREV_DIV_SPX",  # SPX 0DTE BB divergence (TTS-only)
     }
 
     # If from a trade alert source, this is NOT a context alert
@@ -655,17 +659,11 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
     Parse trade alert from plain text message.
 
     Supports formats:
-    1. Pipe-delimited REV format (new): "REV|TICKER|DIR|PATTERN|CONF|O|H|L|C"
-       - Example: "REV|MES1|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
-       - OHLC = alert candle; stored in metadata for analysis
-    2. Pipe-delimited REV format (legacy): "REV|TICKER|DIR|PATTERN|PRICE[|STOP|CONFIRM_TIME[|CONFIDENCE]]"
-       - Example: "REV|SPX|bullish|Consolidation Breakout|6935.88"
-    3. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME"
+    1. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME"
        - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
        - Includes metadata with fvgrev_invalid_price; zone boundaries are skipped (zone TVID links to zones table)
-    4. Pipe-delimited MAC format: "MAC|TICKER|DIR|PATTERN|PRICE"
-       - Example: "MAC|MNQ1!|bullish|Golden Cross|25699.25"
-       - Moving Average Cross (5m 8 EMA / 21 EMA)
+    2. Pipe-delimited power-move.pine format (PWR/PIN/VREV/RCLM):
+       "SOURCE|TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP"
 
     Args:
         message: Raw alert message
@@ -705,54 +703,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["ticker"] = ticker_part
 
             # Parse based on source type
-            if result["source"] in ("REV", "REVM") and len(p) >= 4:
-                result["direction"] = p[1].lower()
-                result["pattern_type"] = p[2]
-
-                if len(p) >= 8:
-                    # New format: TICKER|DIR|PATTERN|CONF|O|H|L|C[|CONFIRM_TIME]
-                    try:
-                        confidence = float(p[3])
-                        alert_candle_open = float(p[4])
-                        alert_candle_high = float(p[5])
-                        alert_candle_low = float(p[6])
-                        alert_candle_close = float(p[7])
-                        # Price field = alert candle close (reference price)
-                        result["price"] = alert_candle_close
-                        metadata: TradeAlertMetadataDict = {
-                            "confidence": confidence,
-                            "alert_candle_open": alert_candle_open,
-                            "alert_candle_high": alert_candle_high,
-                            "alert_candle_low": alert_candle_low,
-                            "alert_candle_close": alert_candle_close,
-                        }
-                        if tvid != "000000":
-                            metadata["tvid"] = tvid
-                        if len(p) >= 9 and p[8].strip():
-                            metadata["confirm_time"] = p[8].strip()
-                        result["metadata"] = metadata
-                    except (ValueError, TypeError):
-                        log_warning(f"REV parse error: could not parse OHLC from {parts}")
-                else:
-                    # Legacy format: TICKER|DIR|PATTERN|PRICE[|STOP|CONFIRM_TIME[|CONFIDENCE]]
-                    try:
-                        result["price"] = float(p[3])
-                    except (ValueError, TypeError):
-                        pass
-                    if len(p) >= 6:
-                        try:
-                            meta: TradeAlertMetadataDict = {
-                                "fvgrev_invalid_price": float(p[4]),
-                                "confirm_time": p[5],
-                            }
-                            if tvid != "000000":
-                                meta["tvid"] = tvid
-                            result["metadata"] = meta
-                        except (ValueError, TypeError):
-                            pass
-                return result  # Fully parsed, no need for fallback parsing
-
-            elif result["source"] == "FVGREV" and len(p) >= 8:
+            if result["source"] == "FVGREV" and len(p) >= 8:
                 # FVGREV format: TICKER|DIR|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME
                 # ZONE_LOW/ZONE_HIGH (p[5], p[6]) are skipped — zone TVID links to zones table
                 result["direction"] = p[1].lower()
@@ -777,17 +728,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 if _TVID_RE.match(last_field):
                     result["zone_tvid"] = last_field
                 return result  # Fully parsed, no need for fallback parsing
-
-            elif result["source"] == "MAC" and len(p) >= 4:
-                # MAC format: TICKER|DIR|PATTERN|PRICE
-                # Example: "MNQ1!|bullish|Golden Cross|25699.25"
-                result["direction"] = p[1].lower()
-                result["pattern_type"] = p[2]  # "Golden Cross" or "Death Cross"
-                try:
-                    result["price"] = float(p[3])
-                except (ValueError, TypeError):
-                    pass
-                return result  # Fully parsed
 
             elif result["source"] in ("PWR", "PIN", "VREV", "RCLM") and len(p) >= 11:
                 # power-move.pine payload (after TVID extraction):
@@ -894,13 +834,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
 
     # Determine source based on content (only if not already extracted from pipe-delimited format)
     if not result["source"]:
-        if "pb reversal" in msg_lower or result["pattern_type"] in [
-            "pin_bar",
-            "engulfing",
-            "reversal",
-        ]:
-            result["source"] = "REV"
-        elif result["pattern_type"] and result["pattern_type"].startswith("level_"):
+        if result["pattern_type"] and result["pattern_type"].startswith("level_"):
             result["source"] = "KDL"
 
     return result

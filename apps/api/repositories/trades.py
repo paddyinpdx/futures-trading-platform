@@ -409,61 +409,6 @@ class TradeRepository(BaseRepository):
             date_field=date_field,
         )
 
-    async def get_last_mac_trade_in_session(
-        self,
-        ticker: str,
-        session_start: datetime,
-        backtest_run_id: Optional[UUID] = None,
-    ) -> Optional[TradeRowWithContext]:
-        """Get the most recent MAC trade (any status) in the current ON session.
-
-        Used by the same-direction gating logic to decide whether a new MAC
-        trade in the same direction should be allowed.
-
-        Args:
-            ticker: The ticker to filter by.
-            session_start: Start of the current ON session (15:00 PT).
-            backtest_run_id: If set, only look at trades from this backtest run.
-
-        Returns:
-            The most recent MAC trade in the session, or None.
-        """
-        if _bt_cache is not None:
-            mac_trades = [
-                t
-                for t in _bt_cache.values()
-                if t.get("alert_source") == "MAC"
-                and t.get("ticker") == ticker
-                and t.get("opened_at") is not None
-                and t["opened_at"] >= session_start
-                and (
-                    (backtest_run_id is None and t.get("backtest_run_id") is None)
-                    or t.get("backtest_run_id") == backtest_run_id
-                )
-            ]
-            if not mac_trades:
-                return None
-            return max(mac_trades, key=lambda x: x["opened_at"])
-
-        bt_filter = (
-            "AND t.backtest_run_id = $3" if backtest_run_id else "AND t.backtest_run_id IS NULL"
-        )
-        query = f"""
-            {self._TRADE_SELECT}
-            WHERE t.ticker = $1
-              AND t.opened_at >= $2
-              AND ta.source = 'MAC'
-              {bt_filter}
-            ORDER BY t.opened_at DESC
-            LIMIT 1
-        """
-        args: list[object] = [ticker, session_start]
-        if backtest_run_id:
-            args.append(backtest_run_id)
-
-        rows = await self.fetch(query, *args)
-        return cast(Optional[TradeRowWithContext], rows[0] if rows else None)
-
     async def get_stuck_closing_trades(
         self,
         older_than_seconds: int = 60,

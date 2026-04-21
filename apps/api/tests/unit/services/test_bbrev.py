@@ -93,19 +93,19 @@ class TestBBREVAlertTypeConfig:
 
 
 class TestFVGREVAlertTypeConfig:
-    """FVGREVAlertTypeConfig: rev_dc_exit_enabled toggle."""
+    """FVGREVAlertTypeConfig: power_dc_exit_enabled toggle."""
 
     def test_defaults(self):
         from schemas.trading_profiles import FVGREVAlertTypeConfig
 
         cfg = FVGREVAlertTypeConfig()
-        assert cfg.rev_dc_exit_enabled is True
+        assert cfg.power_dc_exit_enabled is False
 
     def test_custom_toggles(self):
         from schemas.trading_profiles import FVGREVAlertTypeConfig
 
-        cfg = FVGREVAlertTypeConfig(rev_dc_exit_enabled=False)
-        assert cfg.rev_dc_exit_enabled is False
+        cfg = FVGREVAlertTypeConfig(power_dc_exit_enabled=True)
+        assert cfg.power_dc_exit_enabled is True
 
 
 class TestConvertBoolToConfig:
@@ -114,11 +114,10 @@ class TestConvertBoolToConfig:
     def test_bool_true_becomes_enabled_dict(self):
         from schemas.trading_profiles import AlertTypesSettings
 
-        settings = AlertTypesSettings(rev=True, mac=False, fvgrev=True, bbrev=True)
-        assert settings.rev.enabled is True
-        assert settings.mac.enabled is False
+        settings = AlertTypesSettings(fvgrev=True, bbrev=True, pwr=False)
         assert settings.fvgrev.enabled is True
         assert settings.bbrev.enabled is True
+        assert settings.pwr.enabled is False
 
     def test_base_alerttypeconfig_converted_to_subclass(self):
         """When stored JSONB has base AlertTypeConfig (no subclass fields),
@@ -126,14 +125,13 @@ class TestConvertBoolToConfig:
         from schemas.trading_profiles import AlertTypesSettings
 
         settings = AlertTypesSettings(
-            bbrev={"enabled": True},  # No BBREV-specific fields
-            fvgrev={"enabled": True},  # No FVGREV-specific fields
+            bbrev={"enabled": True},
+            fvgrev={"enabled": True},
         )
         assert settings.bbrev.enabled is True
-        assert settings.bbrev.source == "BBREV_CROSS"  # Default preserved
+        assert settings.bbrev.source == "BBREV_CROSS"
         assert settings.bbrev.sma_exit_enabled is False
         assert settings.fvgrev.enabled is True
-        assert settings.fvgrev.rev_dc_exit_enabled is True
 
     def test_subclass_fields_roundtrip(self):
         """Full BBREV config survives model_dump → re-parse."""
@@ -163,24 +161,24 @@ class TestBackwardCompatibility:
         """Profile JSONB with no bbrev key at all → default disabled."""
         from schemas.trading_profiles import AlertTypesSettings
 
-        settings = AlertTypesSettings(rev={"enabled": True})
+        settings = AlertTypesSettings(fvgrev={"enabled": True})
         assert settings.bbrev.enabled is False
         assert settings.bbrev.source == "BBREV_CROSS"
 
     def test_old_profile_with_removed_alert_types(self):
-        """Removed alert type keys (orb, hls, fvgmo, on_bo) are silently dropped.
-
-        ORB was briefly re-added in v0.20 of power-move.pine but pulled back
-        out in v0.21 after backtests showed it was too rare to carry edge.
-        """
+        """Removed alert type keys are silently dropped."""
         from schemas.trading_profiles import AlertTypesSettings
 
         settings = AlertTypesSettings(
-            rev={"enabled": True},
-            orb={"enabled": True},  # Removed type
-            hls={"enabled": False},  # Removed type
+            fvgrev={"enabled": True},
+            rev={"enabled": True},  # Removed
+            mac={"enabled": True},  # Removed
+            orb={"enabled": True},  # Removed
+            hls={"enabled": False},  # Removed
         )
-        assert settings.rev.enabled is True
+        assert settings.fvgrev.enabled is True
+        assert not hasattr(settings, "rev")
+        assert not hasattr(settings, "mac")
         assert not hasattr(settings, "orb")
 
 
@@ -200,9 +198,8 @@ class TestIsBBREVSource:
     def test_non_bbrev_sources(self):
         from constants.market import is_bbrev_source
 
-        assert is_bbrev_source("REV") is False
         assert is_bbrev_source("FVGREV") is False
-        assert is_bbrev_source("MAC") is False
+        assert is_bbrev_source("PWR") is False
         assert is_bbrev_source(None) is False
         assert is_bbrev_source("") is False
         assert is_bbrev_source("BBREV") is False
@@ -217,10 +214,10 @@ class TestSameSourceFamily:
 
         assert same_source_family("BBREV_CROSS", "BBREV_CROSS") is True
 
-    def test_bbrev_not_rev_family(self):
+    def test_bbrev_not_pwr(self):
         from constants.market import same_source_family
 
-        assert same_source_family("BBREV_CROSS", "REV") is False
+        assert same_source_family("BBREV_CROSS", "PWR") is False
         assert same_source_family("BBREV_CROSS", "FVGREV") is False
 
 
@@ -230,10 +227,8 @@ class TestGetAlertTypeKey:
     def test_standard_sources(self):
         from subscribers.alert_subscriber import _get_alert_type_key
 
-        assert _get_alert_type_key("REV") == "rev"
-        assert _get_alert_type_key("REVM") == "rev"
-        assert _get_alert_type_key("MAC") == "mac"
         assert _get_alert_type_key("FVGREV") == "fvgrev"
+        assert _get_alert_type_key("PWR") == "pwr"
 
     def test_bbrev_c60(self):
         from subscribers.alert_subscriber import _get_alert_type_key
@@ -307,8 +302,8 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(settings, "MNQ")
         assert ("BBREV_CROSS", "MNQ") not in pairs
 
-    def test_rev_still_uses_all_source_codes(self):
-        """REV alert type should include both REV and REVM."""
+    def test_fvgrev_and_pwr_coexist(self):
+        """FVGREV and PWR alert types should both show up in pairs."""
         from schemas.trading_profiles import (
             AlertTypeConfig,
             AlertTypesSettings,
@@ -325,7 +320,8 @@ class TestBuildUsableAlertPairs:
             position=PositionSettings(ticker="MES", quantity=1),
             qualification=QualificationSettings(
                 alert_types=AlertTypesSettings(
-                    rev=AlertTypeConfig(enabled=True),
+                    fvgrev=AlertTypeConfig(enabled=True),
+                    pwr=AlertTypeConfig(enabled=True),
                 ),
             ),
             management=ManagementSettings(
@@ -334,8 +330,8 @@ class TestBuildUsableAlertPairs:
             ),
         )
         pairs = _build_usable_alert_pairs(settings, "MES")
-        assert ("REV", "MES") in pairs
-        assert ("REVM", "MES") in pairs
+        assert ("FVGREV", "MES") in pairs
+        assert ("PWR", "MES") in pairs
 
 
 # =============================================================================
@@ -408,10 +404,10 @@ class TestSMAExitForBBREV:
         current_price = 23980.0  # Below SMA - threshold
 
         with patch.object(service, "_get_sma_level", new_callable=AsyncMock, return_value=23990.0):
-            result = await service._check_mac_sma_exit(trade, current_price, current_time)
+            result = await service._check_sma_exit(trade, current_price, current_time)
 
         assert result is not None
-        assert result.reason == "tp:mac_1m200sma_exit"
+        assert result.reason == "tp:1m_sma_exit"
         assert result.trade_id == trade["id"]
 
     @pytest.mark.asyncio
@@ -426,7 +422,7 @@ class TestSMAExitForBBREV:
                 "stop_loss": {"initial": 30, "price": 23970.0},
             },
         )
-        result = await service._check_mac_sma_exit(trade, 23980.0, datetime.now(timezone.utc))
+        result = await service._check_sma_exit(trade, 23980.0, datetime.now(timezone.utc))
         assert result is None
 
     @pytest.mark.asyncio
@@ -453,7 +449,7 @@ class TestSMAExitForBBREV:
         current_time = opened_at + timedelta(minutes=10)
 
         with patch.object(service, "_get_sma_level", new_callable=AsyncMock, return_value=23990.0):
-            result = await service._check_mac_sma_exit(trade, 23980.0, current_time)
+            result = await service._check_sma_exit(trade, 23980.0, current_time)
 
         assert result is None
 
@@ -483,12 +479,12 @@ class TestSMAExitForBBREV:
         with patch.object(
             service, "_get_sma_level", new_callable=AsyncMock, return_value=sma_value
         ):
-            result = await service._check_mac_sma_exit(
+            result = await service._check_sma_exit(
                 trade, current_price, datetime(2026, 3, 1, 14, 0, tzinfo=timezone.utc)
             )
 
         assert result is not None
-        assert result.reason == "tp:mac_1m200sma_exit"
+        assert result.reason == "tp:1m_sma_exit"
 
 
 # =============================================================================
@@ -498,135 +494,6 @@ class TestSMAExitForBBREV:
 
 # =============================================================================
 # DC Isolation Tests
-# =============================================================================
-
-
-class TestREVExitDoesNotCloseBBREV:
-    """REV direction_change must not close BBREV trades (BBREV is independent)."""
-
-    @pytest.fixture
-    def service(self):
-        from schemas.system_config import SystemConfig
-        from services.trading.trade_service import TradeService
-
-        svc = TradeService(MagicMock(), SystemConfig())
-        svc.repos = MagicMock()
-        svc.repos.trades = AsyncMock()
-        svc.repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[])
-        svc.repos.trade_logs = AsyncMock()
-        svc.repos.trade_logs.insert = AsyncMock(return_value=uuid4())
-        svc.price_provider = AsyncMock()
-        svc.price_provider.get_price = AsyncMock(return_value=24300.0)
-        svc.close_trade = AsyncMock(return_value={"id": uuid4(), "status": "closed"})
-        return svc
-
-    @pytest.mark.asyncio
-    async def test_rev_exit_skips_bbrev_trade(self, service):
-        """A bullish REV should close opposing short REV/FVGREV but NOT BBREV."""
-        bbrev_trade = {
-            "id": uuid4(),
-            "direction": "short",
-            "alert_source": "BBREV_CROSS",
-            "ticker": "MNQ",
-            "entry_price": 24000.0,
-            "status": "open",
-        }
-        rev_trade = {
-            "id": uuid4(),
-            "direction": "short",
-            "alert_source": "REV",
-            "ticker": "MNQ",
-            "entry_price": 24000.0,
-            "status": "open",
-        }
-        service.repos.trades.get_open_trades_by_ticker.return_value = [
-            bbrev_trade,
-            rev_trade,
-        ]
-
-        closed = await service.close_opposing_for_rev_exit(
-            ticker="MNQ",
-            direction="bullish",
-            source="REV",
-        )
-
-        assert closed == 1
-        closed_ids = {call.args[0] for call in service.close_trade.call_args_list}
-        assert rev_trade["id"] in closed_ids
-        assert bbrev_trade["id"] not in closed_ids
-
-    @pytest.mark.asyncio
-    async def test_bbrev_opening_does_not_close_rev_or_fvgrev(self, service):
-        """When BBREV opens a trade, it should only close opposing BBREV trades."""
-        rev_trade = {
-            "id": uuid4(),
-            "direction": "short",
-            "alert_source": "REV",
-            "ticker": "MNQ",
-            "entry_price": 24000.0,
-            "status": "open",
-        }
-        fvgrev_trade = {
-            "id": uuid4(),
-            "direction": "short",
-            "alert_source": "FVGREV",
-            "ticker": "MNQ",
-            "entry_price": 24000.0,
-            "status": "open",
-        }
-        bbrev_trade = {
-            "id": uuid4(),
-            "direction": "short",
-            "alert_source": "BBREV_CROSS",
-            "ticker": "MNQ",
-            "entry_price": 24000.0,
-            "status": "open",
-        }
-        service.repos.trades.get_open_trades_by_ticker.return_value = [
-            rev_trade,
-            fvgrev_trade,
-            bbrev_trade,
-        ]
-
-        from constants.market import same_source_family
-
-        assert same_source_family("BBREV_CROSS", "BBREV_CROSS") is True
-        assert same_source_family("BBREV_CROSS", "REV") is False
-        assert same_source_family("BBREV_CROSS", "FVGREV") is False
-
-
-# =============================================================================
-# Multi-Candle Reversal DC Block
-# =============================================================================
-
-
-class TestMultiCandleReversalDCBlock:
-    """Multi-Candle Reversal pattern is blocked from DC exits."""
-
-    def test_multi_candle_reversal_blocked(self):
-        from subscribers.alert_subscriber import _rev_candle_passes_body_gate
-
-        # 11 fields (indices 0-10): source|ticker|dir|price|pattern|conf|O|H|L|C|extra
-        msg = "REV|MNQ|bearish|24000|Multi-Candle Reversal|90|24010|24020|23990|24005|x"
-        assert _rev_candle_passes_body_gate(msg) is False
-
-    def test_engulfment_allowed(self):
-        from subscribers.alert_subscriber import _rev_candle_passes_body_gate
-
-        # Engulfment: body = |24020 - 23999| = 21, range = 24025 - 23995 = 30, ratio = 0.7
-        msg = "REV|MNQ|bearish|24000|Engulfment|90|24020|24025|23995|23999|x"
-        assert _rev_candle_passes_body_gate(msg) is True
-
-    def test_pinbar_always_allowed(self):
-        from subscribers.alert_subscriber import _rev_candle_passes_body_gate
-
-        # Pinbar with tiny body ratio — still allowed (exempt)
-        msg = "REV|MNQ|bearish|24000|Pinbar|90|24010|24020|23990|24009|x"
-        assert _rev_candle_passes_body_gate(msg) is True
-
-
-# =============================================================================
-# BB %B Midline Filter Tests
 # =============================================================================
 
 

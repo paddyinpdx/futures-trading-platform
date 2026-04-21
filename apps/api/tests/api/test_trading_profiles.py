@@ -470,7 +470,7 @@ class TestTradingProfilesDuplication:
         assert gates, "Duplicated profile should include default gate settings"
         for gate_name in (
             "level_congestion",
-            "opposing_conviction",
+            "bb_pctb_trend",
         ):
             assert gate_name in gates
             assert gates[gate_name]["enabled"] is False

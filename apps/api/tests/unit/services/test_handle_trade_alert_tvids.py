@@ -52,21 +52,3 @@ class TestFvgrevTvidPropagation:
         )
         assert alert.alert_tvid == "850400"
         assert alert.zone_tvid is None
-
-
-class TestRevTvidPropagation:
-    """handle_trade_alert must propagate alert_tvid for REV alerts."""
-
-    @pytest.mark.asyncio
-    async def test_rev_alert_tvid_stored(self, call_handler):
-        alert = await call_handler(
-            "REV|384729|MES|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
-        )
-        assert alert.alert_tvid == "384729"
-        assert alert.zone_tvid is None
-
-    @pytest.mark.asyncio
-    async def test_rev_without_tvid(self, call_handler):
-        alert = await call_handler("REV|MES|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25")
-        assert alert.alert_tvid is None
-        assert alert.zone_tvid is None

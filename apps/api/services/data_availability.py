@@ -671,10 +671,7 @@ async def check_live_data_health(
 CHECK_SECONDS_PER_DAY = 1
 
 # Mapping from alert type field names to trade alert source codes
-# Some alert types have multiple source codes (e.g., REV and REVM for reversals)
 ALERT_TYPE_TO_SOURCES = {
-    "rev": ["REV", "REVM"],  # REVM = manually submitted REV
-    "mac": ["MAC"],
     "fvgrev": ["FVGREV"],
     "bbrev": ["BBREV_CROSS"],
     "pwr": ["PWR"],  # power-move.pine PWR path
@@ -1271,7 +1268,7 @@ def get_enabled_source_ticker_pairs(
         profile_settings: ProfileSettings model
 
     Returns:
-        Set of (source, ticker) tuples (e.g., {("REV", "MES"), ("MAC", "MES")})
+        Set of (source, ticker) tuples (e.g., {("FVGREV", "MES"), ("PWR", "MES")})
     """
     return _build_usable_alert_pairs(profile_settings, profile_settings.position.ticker)
 

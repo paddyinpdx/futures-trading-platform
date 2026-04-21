@@ -64,27 +64,10 @@ export interface TimeWindow {
 export interface AlertTypeConfig {
   enabled: boolean
   allowed_windows?: TimeWindow[]
-  quality_bypass_window_threshold?: number | null // REV quality score (0-100) to bypass window
-}
-
-// MAC-specific exit settings (independent of profile-level exits)
-export interface MACExitSettings {
-  stop_loss?: { initial: number }
-  tp1?: { points: number; quantity: number }
-  tp2?: { points: number; quantity: number }
-  sma_exit?: { enabled: boolean; period: number; threshold_points: number }
-}
-
-// MAC alert type config extends base with strategy-specific settings
-export interface MACAlertTypeConfig extends AlertTypeConfig {
-  same_dir_policy?: 'strict' | 'tp_continuation' | 'any_after_exit'
-  subordinate_to_fvgrev?: boolean
-  exit_settings?: MACExitSettings
 }
 
 // FVGREV alert type config
 export interface FVGREVAlertTypeConfig extends AlertTypeConfig {
-  rev_dc_exit_enabled?: boolean
   power_dc_exit_enabled?: boolean
 }
 
@@ -100,17 +83,11 @@ export interface TradingProfileSettings {
   position?: PositionSettings
   qualification: {
     alert_types?: {
-      rev?: AlertTypeConfig | boolean // REV + REVM reversal alerts
       fvgrev?: FVGREVAlertTypeConfig | boolean // FVG zone reversal alerts
-      mac?: MACAlertTypeConfig | boolean // Overnight EMA cross alerts
       bbrev?: BBREVAlertTypeConfig | boolean // BB %B crossover alerts
+      pwr?: AlertTypeConfig | boolean // Power move alerts
     }
     gates?: {
-      ranging_market?: { enabled: boolean; mode?: 'block_all' | 'block_opposing_momentum_only' }
-      freight_train?: { enabled: boolean }
-      choppiness?: { enabled: boolean; max_choppiness?: number }
-      adx_exhaustion?: { enabled: boolean }
-      opposing_conviction?: { enabled: boolean }
       level_congestion?: {
         enabled: boolean
         congestion_distance?: number

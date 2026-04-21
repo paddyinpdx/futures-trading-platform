@@ -135,16 +135,6 @@ class TestAlertRouting:
     routing mismatches (e.g., source missing from TRADE_ALERT_SOURCES).
     """
 
-    def test_trade_rev(self):
-        from shared.alert_constants import get_alert_type
-
-        assert get_alert_type("REV|MES!|Bullish|Pin Bar (75%)|6045.25") == "trade"
-
-    def test_trade_mac(self):
-        from shared.alert_constants import get_alert_type
-
-        assert get_alert_type("MAC|SPX|bullish|Golden Cross|6000") == "trade"
-
     def test_trade_fvgrev(self):
         from shared.alert_constants import get_alert_type
 

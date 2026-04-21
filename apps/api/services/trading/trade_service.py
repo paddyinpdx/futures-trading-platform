@@ -1503,7 +1503,7 @@ class TradeService:
             direction = pending.get("direction", "bullish")
             cancel_price = pending.get("fvgrev_invalid_price")
 
-            # Check time-based expiration (e.g., REV retrace 30-min expiry)
+            # Check time-based expiration (e.g., 30-min pending order expiry)
             expires_at = pending.get("expires_at")
             if isinstance(expires_at, datetime):
                 now = (
@@ -1883,44 +1883,6 @@ class TradeService:
             today_start=today_start,
         )
 
-    async def close_opposing_for_rev_exit(
-        self,
-        ticker: str,
-        direction: Optional[str],
-        source: Optional[str],
-        time_context: Optional[TimeContext] = None,
-        backtest_run_id: Optional[str] = None,
-        include_fvgrev: bool = True,
-        closed_by_ref: Optional[str] = None,
-    ) -> int:
-        """
-        Close opposing trades for REV-as-exit (close-only mode).
-
-        Closes opposing-direction trades from FVGREV and REV family sources.
-        Does NOT close MAC trades or open a new trade.
-
-        Args:
-            include_fvgrev: If False, only close REV-family trades (not FVGREV).
-                Controlled by fvgrev.rev_dc_exit_enabled profile config.
-            closed_by_ref: Reference to the alert that caused this exit (e.g. "alert:{id}").
-
-        Returns:
-            Number of trades closed.
-        """
-        from constants.market import REV_FAMILY, REVERSAL_SOURCES
-
-        source_filter = REVERSAL_SOURCES if include_fvgrev else REV_FAMILY
-        closed_ids = await self._close_opposing_trades(
-            ticker,
-            direction,
-            time_context,
-            backtest_run_id,
-            source_filter=source_filter,
-            reason="rev_direction_change",
-            closed_by_ref=closed_by_ref,
-        )
-        return len(closed_ids)
-
     async def close_opposing_for_power_exit(
         self,
         ticker: str,
@@ -1932,13 +1894,10 @@ class TradeService:
         closed_by_ref: Optional[str] = None,
     ) -> int:
         """
-        Close opposing trades for PWR/ORB-as-exit (close-only mode).
+        Close opposing trades for PWR-as-exit (close-only mode).
 
-        Always closes opposing POWER_FAMILY trades (PWR/ORB mutual exit).
-        Optionally closes opposing FVGREV trades — gated by the FVGREV config
-        flag `power_dc_exit_enabled`, defaulting to False until the FVGREV-
-        interaction backtest in plans/pwr_orb_keryx_integration.md confirms
-        no P&L degradation.
+        Always closes opposing POWER_FAMILY trades. Optionally closes opposing
+        FVGREV trades — gated by fvgrev.power_dc_exit_enabled profile config.
 
         Args:
             include_fvgrev: If True, also close opposing FVGREV trades.
@@ -1958,30 +1917,6 @@ class TradeService:
             backtest_run_id,
             source_filter=source_filter,
             reason="power_direction_change",
-            closed_by_ref=closed_by_ref,
-        )
-        return len(closed_ids)
-
-    async def close_opposing_mac_trades(
-        self,
-        ticker: str,
-        direction: Optional[str],
-        time_context: Optional[TimeContext] = None,
-        backtest_run_id: Optional[str] = None,
-        closed_by_ref: Optional[str] = None,
-    ) -> int:
-        """Close opposing MAC trades on opposite-direction MAC alert.
-
-        Only closes trades where alert_source == 'MAC'. Does not affect
-        REV or FVGREV trades.
-        """
-        closed_ids = await self._close_opposing_trades(
-            ticker,
-            direction,
-            time_context,
-            backtest_run_id,
-            source_filter=frozenset({"MAC"}),
-            reason="mac_direction_change",
             closed_by_ref=closed_by_ref,
         )
         return len(closed_ids)
@@ -2309,25 +2244,24 @@ class TradeService:
         # Close opposite direction trades before opening new one.
         alert_source = alert.get("source", "")
         # Source-aware: only close trades from the same "family" as the new trade.
-        # MAC trades only close other MAC trades; REV/REVM/FVGREV close REVERSAL_SOURCES;
-        # BBREV only closes same BBREV variant.
-        from constants.market import REV_FAMILY, REVERSAL_SOURCES, is_bbrev_source
+        # The subscriber already handles cross-family closes (e.g. PWR closing
+        # FVGREV via power_dc_exit_enabled), so this second pass must be
+        # same-family only — otherwise it would re-close trades the subscriber
+        # intentionally spared.
+        from constants.market import POWER_FAMILY, is_bbrev_source
 
-        _MAC_SOURCES = frozenset({"MAC"})
-        if alert_source == "MAC":
-            create_source_filter: frozenset[str] | None = _MAC_SOURCES
-            create_reason = "mac_direction_change"
-        elif alert_source and is_bbrev_source(alert_source):
+        create_source_filter: frozenset[str] | None
+        if alert_source and is_bbrev_source(alert_source):
             create_source_filter = frozenset({alert_source})
             create_reason = "bbrev_direction_change"
         elif alert_source == "FVGREV":
-            create_source_filter = REVERSAL_SOURCES
+            create_source_filter = frozenset({"FVGREV"})
             create_reason = "fvgrev_direction_change"
-        elif alert_source in REV_FAMILY:
-            create_source_filter = REVERSAL_SOURCES
-            create_reason = "rev_direction_change"
+        elif alert_source in POWER_FAMILY:
+            create_source_filter = POWER_FAMILY
+            create_reason = "power_direction_change"
         else:
-            create_source_filter = None  # Unknown source: close all (backward compat)
+            create_source_filter = None  # Unknown source: close all
             create_reason = "direction_change"
 
         direction_change_ids = await self._close_opposing_trades(
@@ -3153,10 +3087,10 @@ class TradeService:
             resolved["time_based"] = exit_settings.time_based.model_dump()
 
         # Restore pre-resolved targets (manual trades pass targets directly,
-        # MAC trades pass empty [] to suppress KL TP resolution)
+        # BBREV trades pass empty [] to suppress KL TP resolution)
         if pre_resolved_targets is not None:
             resolved["targets"] = pre_resolved_targets
-        # Restore sma_exit (MAC trades store this for pending order round-trip)
+        # Restore sma_exit (BBREV trades store this for pending order round-trip)
         if pre_sma_exit:
             resolved["sma_exit"] = pre_sma_exit
 

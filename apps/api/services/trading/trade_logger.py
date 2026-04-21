@@ -177,7 +177,7 @@ class TradeLogger:
 
         Args:
             trade_id: ID of the trade
-            source: Alert source (REV, MAC, etc.)
+            source: Alert source (FVGREV, BBREV, PWR, etc.)
             ticker: Alert ticker (SPX, MES, etc.)
             direction: Trade direction (bullish, bearish)
             tags: Qualification tags applied
