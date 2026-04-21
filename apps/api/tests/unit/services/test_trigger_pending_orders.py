@@ -360,6 +360,37 @@ class TestPendingOrderEdgeCases:
         assert call_kwargs["entry_limit_price"] == 6945.0
 
     @pytest.mark.asyncio
+    async def test_passes_pending_quantity_to_create_trade(self, db):
+        """Triggered pending order forwards stored quantity as quantity_override.
+
+        Reproduces the bug where the modal-set quantity (e.g. 3 of profile's 4)
+        was dropped on trigger and the broker order used the profile default.
+        """
+        service = TradeService(db, _CONFIG)
+
+        await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6950.0,
+            limit_price=6945.0,
+            status="pending",
+            quantity=3,
+            exit_settings="{}",
+        )
+
+        service._create_trade = AsyncMock(return_value={"id": "new"})
+
+        with patch("services.trading.trade_service.get_event_bus") as mock_bus:
+            mock_bus.return_value = AsyncMock()
+            await service.trigger_pending_orders(
+                ticker="MES", current_price=6945.0, time_context=None
+            )
+
+        service._create_trade.assert_called_once()
+        call_kwargs = service._create_trade.call_args[1]
+        assert call_kwargs["quantity_override"] == 3
+
+    @pytest.mark.asyncio
     async def test_no_limit_price_passes_none(self, db):
         """Pending order without limit_price passes entry_limit_price=None."""
         service = TradeService(db, _CONFIG)

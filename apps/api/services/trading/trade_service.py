@@ -1639,6 +1639,12 @@ class TradeService:
             # Limit price for IBKR order (not the trigger price)
             limit_val = pending_data.get("limit_price")
             pending_limit = float(limit_val) if limit_val else None
+            # Pending trade's stored quantity reflects the user's modal choice
+            # (or the qualification-adjusted quantity for alert-driven pendings).
+            # Without this, _create_trade falls back to profile default and
+            # ignores the user's explicit quantity.
+            pending_qty_val = pending_data.get("quantity")
+            pending_qty = int(pending_qty_val) if pending_qty_val is not None else None
             trade = await self._create_trade(
                 decision.alert_id,
                 {
@@ -1654,6 +1660,7 @@ class TradeService:
                 time_context=time_context,
                 backtest_run_id=pending_run_id_str,
                 entry_limit_price=pending_limit,
+                quantity_override=pending_qty,
             )
 
             # Publish trade event for TTS announcement

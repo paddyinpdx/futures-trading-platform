@@ -820,8 +820,9 @@ class TestEvaluateMarginTrim:
             _trade(entry_price=6000.0, remaining_quantity=2),
             _trade(entry_price=6010.0, remaining_quantity=1),
         ]
-        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=3)
-        assert result == []
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=3)
+        assert full == []
+        assert partial == []
 
     def test_exactly_at_limit_returns_empty(self):
         """No exits when total contracts exactly equals overnight limit."""
@@ -829,8 +830,9 @@ class TestEvaluateMarginTrim:
             _trade(entry_price=6000.0, remaining_quantity=2),
             _trade(entry_price=6010.0, remaining_quantity=1),
         ]
-        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=3)
-        assert result == []
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=3)
+        assert full == []
+        assert partial == []
 
     def test_over_limit_closes_least_profitable(self):
         """Closes least profitable trades first when over limit."""
@@ -839,14 +841,15 @@ class TestEvaluateMarginTrim:
         t_worst = _trade(entry_price=6025.0, remaining_quantity=1)  # -5 pts
         trades = [t_best, t_mid, t_worst]
 
-        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
 
-        assert len(result) == 2
-        closed_ids = {e.trade_id for e in result}
+        assert len(full) == 2
+        assert partial == []
+        closed_ids = {e.trade_id for e in full}
         assert t_worst["id"] in closed_ids
         assert t_mid["id"] in closed_ids
         assert t_best["id"] not in closed_ids
-        assert all(e.reason == "close_eod_due_to_margin_reqts" for e in result)
+        assert all(e.reason == "close_eod_due_to_margin_reqts" for e in full)
 
     def test_exit_underlying_is_current_price(self):
         """Exit underlying uses the current price."""
@@ -854,9 +857,10 @@ class TestEvaluateMarginTrim:
             _trade(entry_price=6000.0, remaining_quantity=1),
             _trade(entry_price=6010.0, remaining_quantity=1),
         ]
-        result = evaluate_margin_trim(trades, set(), 6050.0, max_open_contracts_overnight=1)
-        assert len(result) == 1
-        assert result[0].exit_underlying == Decimal("6050.0")
+        full, partial = evaluate_margin_trim(trades, set(), 6050.0, max_open_contracts_overnight=1)
+        assert len(full) == 1
+        assert partial == []
+        assert full[0].exit_underlying == Decimal("6050.0")
 
     def test_multi_contract_trades(self):
         """Accounts for remaining_quantity when counting contracts."""
@@ -865,9 +869,10 @@ class TestEvaluateMarginTrim:
         trades = [t_big, t_small]
 
         # 5 total, limit 3 → need to close 2 contracts, t_small has 2 → close it
-        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=3)
-        assert len(result) == 1
-        assert result[0].trade_id == t_small["id"]
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=3)
+        assert len(full) == 1
+        assert partial == []
+        assert full[0].trade_id == t_small["id"]
 
     def test_already_closed_trades_excluded(self):
         """Trades already scheduled for exit are not counted or closed."""
@@ -877,8 +882,11 @@ class TestEvaluateMarginTrim:
         trades = [t_a, t_b, t_c]
 
         # t_c already closed, so surviving = 2, limit = 2 → no trim needed
-        result = evaluate_margin_trim(trades, {t_c["id"]}, 6015.0, max_open_contracts_overnight=2)
-        assert result == []
+        full, partial = evaluate_margin_trim(
+            trades, {t_c["id"]}, 6015.0, max_open_contracts_overnight=2
+        )
+        assert full == []
+        assert partial == []
 
     def test_already_closed_not_double_closed(self):
         """Trades already closed are not selected for margin trim."""
@@ -888,9 +896,12 @@ class TestEvaluateMarginTrim:
         trades = [t_a, t_b, t_c]
 
         # t_b already closed → surviving = t_a, t_c (2 contracts), limit 1 → close t_c
-        result = evaluate_margin_trim(trades, {t_b["id"]}, 6015.0, max_open_contracts_overnight=1)
-        assert len(result) == 1
-        assert result[0].trade_id == t_c["id"]
+        full, partial = evaluate_margin_trim(
+            trades, {t_b["id"]}, 6015.0, max_open_contracts_overnight=1
+        )
+        assert len(full) == 1
+        assert partial == []
+        assert full[0].trade_id == t_c["id"]
 
     def test_short_direction_pnl_sorting(self):
         """Short trades are sorted by P&L correctly (entry - price)."""
@@ -898,9 +909,10 @@ class TestEvaluateMarginTrim:
         t_worst = _trade(direction="short", entry_price=6010.0, remaining_quantity=1)  # -10
         trades = [t_best, t_worst]
 
-        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
-        assert len(result) == 1
-        assert result[0].trade_id == t_worst["id"]
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
+        assert len(full) == 1
+        assert partial == []
+        assert full[0].trade_id == t_worst["id"]
 
     def test_mixed_directions(self):
         """Mixed long/short trades sorted correctly by P&L."""
@@ -908,9 +920,10 @@ class TestEvaluateMarginTrim:
         t_short = _trade(direction="short", entry_price=6010.0, remaining_quantity=1)  # -10
         trades = [t_long, t_short]
 
-        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
-        assert len(result) == 1
-        assert result[0].trade_id == t_short["id"]
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
+        assert len(full) == 1
+        assert partial == []
+        assert full[0].trade_id == t_short["id"]
 
     def test_closes_enough_multi_contract_for_limit(self):
         """Stops closing once enough contracts freed, even mid-loop."""
@@ -920,9 +933,10 @@ class TestEvaluateMarginTrim:
         trades = [t1, t2, t3]
 
         # 6 total, limit 4 → need to shed 2, t1 has 2 → close just t1
-        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=4)
-        assert len(result) == 1
-        assert result[0].trade_id == t1["id"]
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=4)
+        assert len(full) == 1
+        assert partial == []
+        assert full[0].trade_id == t1["id"]
 
     def test_remaining_quantity_fallback_to_quantity(self):
         """Falls back to 'quantity' when 'remaining_quantity' is missing."""
@@ -930,8 +944,11 @@ class TestEvaluateMarginTrim:
         del trade["remaining_quantity"]  # simulate old trade without remaining_quantity
         trades = [trade]
 
-        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=2)
-        assert len(result) == 1  # 3 > 2 → close
+        # 3 contracts, limit 2 → partial-close 1 (single trade, can't full-close)
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=2)
+        assert full == []
+        assert len(partial) == 1
+        assert partial[0].quantity == 1
 
     def test_quantity_fallback_to_one(self):
         """Falls back to 1 when both remaining_quantity and quantity are missing."""
@@ -944,16 +961,49 @@ class TestEvaluateMarginTrim:
         del trades[1]["quantity"]
 
         # 2 contracts (1 each), limit 1 → close 1
-        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
-        assert len(result) == 1
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
+        assert len(full) == 1
+        assert partial == []
 
     def test_trade_reference_preserved(self):
         """Exit decision contains reference to the original trade dict."""
         t = _trade(entry_price=6030.0, remaining_quantity=1)
         trades = [t, _trade(entry_price=6000.0, remaining_quantity=1)]
 
-        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
-        assert result[0].trade is t
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
+        assert full[0].trade is t
+
+    def test_single_trade_over_limit_partial_closes_excess(self):
+        """Single trade with qty > limit is partial-closed for the excess."""
+        # Reproduces the production bug: 1 trade with 4 contracts, ON limit 3.
+        # Old behavior closed all 4; new behavior partial-closes 1.
+        t = _trade(entry_price=6000.0, remaining_quantity=4)
+        full, partial = evaluate_margin_trim([t], set(), 6020.0, max_open_contracts_overnight=3)
+        assert full == []
+        assert len(partial) == 1
+        assert partial[0].trade_id == t["id"]
+        assert partial[0].quantity == 1
+        assert partial[0].exit_price == 6020.0
+        assert partial[0].exit_reason == "close_eod_due_to_margin_reqts"
+
+    def test_marginal_trim_after_full_closes(self):
+        """Closes whole worst trades, then partial-closes the marginal next one."""
+        # 3 trades × 2 contracts = 6, limit 3 → shed 3.
+        # Worst (t_worst, 2) full-closes → excess 1.
+        # Next worst (t_mid, 2) partial-closes 1 → excess 0.
+        # Best (t_best, 2) untouched.
+        t_best = _trade(entry_price=6000.0, remaining_quantity=2)  # +20
+        t_mid = _trade(entry_price=6015.0, remaining_quantity=2)  # +5
+        t_worst = _trade(entry_price=6025.0, remaining_quantity=2)  # -5
+        trades = [t_best, t_mid, t_worst]
+
+        full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=3)
+        assert len(full) == 1
+        assert full[0].trade_id == t_worst["id"]
+        assert len(partial) == 1
+        assert partial[0].trade_id == t_mid["id"]
+        assert partial[0].quantity == 1
+        assert partial[0].exit_reason == "close_eod_due_to_margin_reqts"
 
 
 # =============================================================================

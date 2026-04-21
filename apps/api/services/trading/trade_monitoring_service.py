@@ -292,17 +292,21 @@ class TradeMonitoringService:
         # =================================================================
         if is_eod and max_open_contracts_overnight is not None and not is_eod_close_time:
             closed_ids = {e.trade_id for e in result.exits}
-            margin_exits = evaluate_margin_trim(
+            full_margin_exits, partial_margin_exits = evaluate_margin_trim(
                 open_trades=open_trades,
                 already_closed_ids=closed_ids,
                 current_price=current_price,
                 max_open_contracts_overnight=max_open_contracts_overnight,
             )
-            if margin_exits:
-                result.exits.extend(margin_exits)
+            if full_margin_exits or partial_margin_exits:
+                result.exits.extend(full_margin_exits)
+                result.partial_close_exits.extend(partial_margin_exits)
+                trimmed_contracts = sum(p.quantity for p in partial_margin_exits)
                 log_info(
-                    f"EOD margin trim: closing {len(margin_exits)} trades "
-                    f"to meet overnight limit {max_open_contracts_overnight}"
+                    f"EOD margin trim: closing {len(full_margin_exits)} trades "
+                    f"and partial-closing {trimmed_contracts} contracts on "
+                    f"{len(partial_margin_exits)} trades to meet overnight limit "
+                    f"{max_open_contracts_overnight}"
                 )
 
         return result

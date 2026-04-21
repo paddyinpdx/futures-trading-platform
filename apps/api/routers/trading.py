@@ -1072,6 +1072,7 @@ async def open_manual_trade(
     body: ManualTradeRequest,
     engine=Depends(get_trading_engine),
     price_cache=Depends(get_price_cache),
+    repos: Repositories = Depends(get_repositories),
 ) -> PendingTradeResponse | ManualTradeOpenedResponse:
     """
     Manually open a trade without an alert.
@@ -1082,6 +1083,8 @@ async def open_manual_trade(
     from services.profile_config import get_profile_config_service
 
     pcs = get_profile_config_service()
+    mgmt = None
+    pos_settings = None
     if pcs:
         try:
             mgmt = await pcs.get_management_settings()
@@ -1110,6 +1113,41 @@ async def open_manual_trade(
             raise
         except Exception:  # noqa: BLE001 - graceful fallback
             log_debug("Failed to validate ticker against profile, allowing")
+
+    # Skipped silently if profile config unavailable — graceful degradation
+    # matches the ticker-mismatch block above (better to allow the trade than
+    # block on a config-load failure).
+    if body.quantity is not None and pos_settings and mgmt:
+        if body.quantity > pos_settings.quantity:
+            raise ValidationError(
+                f"Quantity {body.quantity} exceeds profile per-trade max {pos_settings.quantity}",
+                code="QUANTITY_EXCEEDS_POSITION",
+                details={"requested": body.quantity, "max": pos_settings.quantity},
+            )
+
+        in_rth = is_market_open(body.ticker, allow_extended_hours=False)
+        margin_cap = mgmt.max_open_contracts_rth
+        margin_label = "RTH"
+        if not in_rth and mgmt.max_open_contracts_overnight is not None:
+            margin_cap = mgmt.max_open_contracts_overnight
+            margin_label = "overnight"
+
+        open_trades = await repos.trades.get_open_trades_by_ticker(ticker=body.ticker)
+        open_count = sum(t.get("remaining_quantity", t.get("quantity", 1)) for t in open_trades)
+        total_after = open_count + body.quantity
+        if total_after > margin_cap:
+            raise ValidationError(
+                f"Quantity {body.quantity} would push open contracts to "
+                f"{total_after}, exceeding {margin_label} margin limit {margin_cap} "
+                f"({open_count} already open)",
+                code="QUANTITY_EXCEEDS_MARGIN",
+                details={
+                    "requested": body.quantity,
+                    "open_contracts": open_count,
+                    "margin_cap": margin_cap,
+                    "margin_window": margin_label,
+                },
+            )
 
     # Manual trades don't create alert entries or confidence records
     alert_id = None

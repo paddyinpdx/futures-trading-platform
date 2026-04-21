@@ -107,12 +107,14 @@ def evaluate_margin_trim(
     already_closed_ids: set[UUID],
     current_price: float,
     max_open_contracts_overnight: int,
-) -> list[TradeExitDecision]:
+) -> tuple[list[TradeExitDecision], list[PartialCloseDecision]]:
     """
-    Pure function: determine which trades to close for overnight margin compliance.
+    Pure function: determine trades to fully or partially close for overnight
+    margin compliance.
 
-    Closes the least profitable trades (whole trades only) until remaining
-    contracts are within the overnight limit.
+    Closes the least profitable trades first. If the next trade's quantity would
+    overshoot the remaining excess, partial-closes that trade for exactly the
+    excess so the remaining position lands at the overnight limit.
 
     Args:
         open_trades: All open trades for the ticker
@@ -121,16 +123,15 @@ def evaluate_margin_trim(
         max_open_contracts_overnight: Maximum contracts allowed overnight
 
     Returns:
-        List of TradeExitDecision for trades to close
+        (full_exits, partial_exits) — whole-trade closes and marginal partial closes
     """
     surviving_trades = [t for t in open_trades if t["id"] not in already_closed_ids]
     total_contracts = sum(
         t.get("remaining_quantity", t.get("quantity", 1)) for t in surviving_trades
     )
     if total_contracts <= max_open_contracts_overnight:
-        return []
+        return ([], [])
 
-    # Sort by unrealized P&L ascending (least profitable first)
     def _pnl(t: TradeRow) -> float:
         entry = float(t["entry_price"])
         d = t.get("direction", "long")
@@ -138,22 +139,37 @@ def evaluate_margin_trim(
 
     surviving_trades.sort(key=_pnl)
     contracts_to_close = total_contracts - max_open_contracts_overnight
+    reason = "close_eod_due_to_margin_reqts"
 
-    exits: list[TradeExitDecision] = []
+    full_exits: list[TradeExitDecision] = []
+    partial_exits: list[PartialCloseDecision] = []
     for trade in surviving_trades:
         if contracts_to_close <= 0:
             break
-        exits.append(
-            TradeExitDecision(
-                trade_id=trade["id"],
-                trade=trade,
-                reason="close_eod_due_to_margin_reqts",
-                exit_underlying=Decimal(str(current_price)),
+        qty = trade.get("remaining_quantity", trade.get("quantity", 1))
+        if qty <= contracts_to_close:
+            full_exits.append(
+                TradeExitDecision(
+                    trade_id=trade["id"],
+                    trade=trade,
+                    reason=reason,
+                    exit_underlying=Decimal(str(current_price)),
+                )
             )
-        )
-        contracts_to_close -= trade.get("remaining_quantity", trade.get("quantity", 1))
+            contracts_to_close -= qty
+        else:
+            partial_exits.append(
+                PartialCloseDecision(
+                    trade_id=trade["id"],
+                    trade=trade,
+                    quantity=contracts_to_close,
+                    exit_price=current_price,
+                    exit_reason=reason,
+                )
+            )
+            contracts_to_close = 0
 
-    return exits
+    return (full_exits, partial_exits)
 
 
 def evaluate_trade(
