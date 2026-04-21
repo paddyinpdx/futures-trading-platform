@@ -123,12 +123,15 @@ export const usePositionsStore = create<PositionsStore>((set, get) => ({
     try {
       const { excludeBacktest } = get()
       const excludeParam = excludeBacktest || undefined
+      // Scope date-filtered queries to the RTH session the user is viewing.
+      // Without this, after 15:00 PT the backend defaults to the next session.
+      const dateParam = useSystemStore.getState().globalDate
       const [openPositionsData, closedPositionsData, pendingOrdersData, statsData] = await Promise
         .all([
           api.getOpenPositions(excludeParam),
-          api.getClosedPositions(undefined, excludeParam),
+          api.getClosedPositions(dateParam, excludeParam),
           api.getPendingOrders(),
-          api.getTradeStats(undefined, excludeParam),
+          api.getTradeStats(dateParam, excludeParam),
         ])
       set({
         openPositions: openPositionsData.positions,

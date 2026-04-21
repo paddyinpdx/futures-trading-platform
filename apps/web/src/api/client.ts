@@ -65,7 +65,8 @@ class KeryxAPI {
         let detail = ''
         try {
           const body = await response.json()
-          detail = JSON.stringify(body.detail ?? body.message ?? body)
+          const raw = body.detail ?? body.message ?? body
+          detail = typeof raw === 'string' ? raw : JSON.stringify(raw)
         } catch { /* no body */ }
         const errorMsg = `HTTP ${response.status}: ${response.statusText}`
         if (!silent) {

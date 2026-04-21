@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { formatFvgLevelName } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { AlertTriangle, Loader2 } from 'lucide-react'
+import { AlertTriangle, Loader2, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 /** Prior-day levels: stored on day N but relevant for trading on day N+1.
@@ -711,8 +711,8 @@ export function PriceTargetEditor({
         return
       }
 
-      // Target mode — multi-select
-      if (orderedSelections.length === 0) return
+      // Target mode — multi-select (or remainder-only)
+      if (orderedSelections.length === 0 && !hasRemainderTarget) return
       const entry = entryPrice ?? openPrice
 
       const targets: {
@@ -723,7 +723,7 @@ export function PriceTargetEditor({
         displayName?: string
       }[] = orderedSelections.map((sel, idx) => ({
         points: direction === 'long' ? sel.price - entry : entry - sel.price,
-        quantity: quantities[idx] ?? 1,
+        quantity: quantities[idx] ?? 0,
         level: sel.level,
         price: sel.price,
         displayName: sel.displayName,
@@ -781,11 +781,10 @@ export function PriceTargetEditor({
   const totalQtyWithRemainder = totalLevelQty + (remainderEnabled ? remainderQty : 0)
   const runners = posQty - totalQtyWithRemainder
 
-  // Can save? For target mode, need at least 1 selection and qty must not exceed position;
-  // for stop mode, need selectedValue
+  const hasRemainderTarget = remainderEnabled && remainderQty > 0
   const canSave = mode === 'stop'
     ? selectedValue !== null
-    : orderedSelections.length > 0 && totalQtyWithRemainder <= posQty
+    : orderedSelections.length > 0 || hasRemainderTarget
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -1215,7 +1214,7 @@ export function PriceTargetEditor({
           </div>
 
           {/* Take Profit Configuration (target mode, multi-contract) */}
-          {mode === 'target' && posQty > 1 && orderedSelections.length > 0 && (
+          {mode === 'target' && posQty > 1 && (
             <div className='border rounded-lg p-4 bg-card space-y-3'>
               <label className='text-sm font-semibold block'>Take Profit Configuration</label>
               {/* One line per selected target */}
@@ -1225,12 +1224,11 @@ export function PriceTargetEditor({
                   <span className='text-muted-foreground'>Sell</span>
                   <input
                     type='number'
-                    min='1'
-                    max={posQty}
+                    min='0'
                     step='1'
-                    value={quantities[idx] ?? 1}
+                    value={quantities[idx] ?? 0}
                     onChange={(e) => {
-                      const val = Math.max(1, Math.min(posQty, parseInt(e.target.value) || 1))
+                      const val = Math.max(0, parseInt(e.target.value) || 0)
                       setQuantities(prev => {
                         const next = [...prev]
                         next[idx] = val
@@ -1242,9 +1240,27 @@ export function PriceTargetEditor({
                   <span className='text-muted-foreground'>
                     at ${sel.price.toFixed(2)}
                   </span>
-                  <span className='text-xs text-muted-foreground/60 truncate'>
+                  <span className='text-xs text-muted-foreground/60 truncate flex-1'>
                     ({sel.displayName})
                   </span>
+                  <button
+                    type='button'
+                    onClick={() => {
+                      if (sel.level === 'custom') {
+                        setCustomSelected(false)
+                      }
+                      setSelections(prev =>
+                        prev.filter((_, i) =>
+                          i !== idx
+                        )
+                      )
+                      setQuantities(prev => prev.filter((_, i) => i !== idx))
+                    }}
+                    aria-label={`Remove target ${idx + 1}`}
+                    className='text-white hover:text-red-500 transition-colors p-1 shrink-0'
+                  >
+                    <X size={16} />
+                  </button>
                 </div>
               ))}
               {/* Remainder line — disabled when 3 levels selected */}
@@ -1273,12 +1289,11 @@ export function PriceTargetEditor({
                       <span className='text-muted-foreground'>Sell</span>
                       <input
                         type='number'
-                        min='1'
-                        max={posQty - totalLevelQty}
+                        min='0'
                         step='1'
                         value={remainderQty}
                         onChange={(e) =>
-                          setRemainderQty(Math.max(1, parseInt(e.target.value) || 1))}
+                          setRemainderQty(Math.max(0, parseInt(e.target.value) || 0))}
                         className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
                       />
                       <span className='text-muted-foreground'>more at +</span>
@@ -1302,16 +1317,9 @@ export function PriceTargetEditor({
                     </span>
                   )}
               </div>
-              {/* Runner note */}
               {runners > 0 && (
                 <div className='text-xs text-muted-foreground ml-6'>
                   This may leave {runners} runner{runners !== 1 ? 's' : ''}
-                </div>
-              )}
-              {/* Validation */}
-              {totalQtyWithRemainder > posQty && (
-                <div className='text-xs text-red-500 font-medium'>
-                  Total quantity ({totalQtyWithRemainder}) exceeds remaining contracts ({posQty})
                 </div>
               )}
             </div>

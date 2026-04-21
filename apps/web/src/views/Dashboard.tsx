@@ -96,7 +96,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         // We also fetch stats separately for the local stats state.
         fetchAll()
         const excludeParam = excludeBacktest || undefined
-        const statsData = await api.getTradeStats(undefined, excludeParam, runIdParam)
+        const statsData = await api.getTradeStats(globalDate, excludeParam, runIdParam)
         if (abortController.signal.aborted) return
         setStats(statsData)
         if (statsData.backtest_run_id) setBacktestRunId(statsData.backtest_run_id)
@@ -158,7 +158,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       try {
         const excludeParam = excludeBacktest || undefined
         const runIdParam = !excludeBacktest ? backtestRunId || undefined : undefined
-        const statsData = await api.getTradeStats(undefined, excludeParam, runIdParam)
+        const statsData = await api.getTradeStats(globalDate, excludeParam, runIdParam)
         setStats(statsData)
       } catch (error) {
         console.error('Failed to refresh stats:', error)
@@ -166,7 +166,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
     refetchStats()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stats is intentionally excluded to prevent infinite loop
-  }, [isToday, excludeBacktest, backtestRunId, openCount, closedCount])
+  }, [isToday, excludeBacktest, backtestRunId, openCount, closedCount, globalDate])
 
   // IBKR Positions + Reconciliation polling — every 15s when viewing today
   useEffect(() => {

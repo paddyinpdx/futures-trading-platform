@@ -843,7 +843,14 @@ async def update_trade_price_profit_target(
 
     new_manual: list[TargetDict] = []
     if body.targets is not None:
-        for t in body.targets:
+        # Drop zero-qty targets — UI allows them as a way to remove a target.
+        non_zero_targets = [t for t in body.targets if t.quantity > 0]
+        if not non_zero_targets:
+            raise HTTPException(
+                status_code=422,
+                detail="At least one target must have quantity greater than 0.",
+            )
+        for t in non_zero_targets:
             new_manual.append(
                 {
                     "points": t.points,
@@ -853,8 +860,8 @@ async def update_trade_price_profit_target(
                     "status": "pending",
                 }
             )
-        new_value = body.targets[0].points if body.targets else 0
-        new_value_display = f"{len(body.targets)} tiered targets"
+        new_value = non_zero_targets[0].points
+        new_value_display = f"{len(non_zero_targets)} tiered targets"
     else:
         target_price = float(body.price_profit_target)  # type: ignore[arg-type]
         points = target_price - entry_price if is_long else entry_price - target_price
@@ -890,7 +897,10 @@ async def update_trade_price_profit_target(
     if total_qty > remaining_qty:
         raise HTTPException(
             status_code=422,
-            detail=f"Total target quantity ({total_qty}) exceeds remaining contracts ({remaining_qty})",
+            detail=(
+                f"Total target quantity ({total_qty}) exceeds remaining contracts "
+                f"({remaining_qty}). Reduce quantities or remove a target."
+            ),
         )
 
     updated = await repos.trades.update_trade_targets(trade_uuid, merged)
@@ -1108,6 +1118,19 @@ async def open_manual_trade(
     # Determine order type from explicit field (no more price-diff heuristic)
     is_limit_order = body.order_type == "limit"
 
+    # Drop zero-qty targets — UI allows them as a way to exclude a target.
+    non_zero_targets = [t for t in body.targets if t.quantity > 0] if body.targets else []
+    if body.targets and not non_zero_targets:
+        raise ValidationError(
+            "At least one target must have quantity greater than 0.",
+            code="INVALID_TARGETS",
+        )
+    target_dicts = (
+        [TargetDict(points=t.points, quantity=t.quantity, level=t.level) for t in non_zero_targets]
+        if non_zero_targets
+        else None
+    )
+
     if is_limit_order:
         current_price = price_cache.get(body.ticker, {}).get("price")
         price_display = f"${current_price:.2f}" if current_price is not None else "N/A"
@@ -1127,12 +1150,7 @@ async def open_manual_trade(
                 limit_price=body.price,
                 trade_alert_qualification_id=trade_alert_qualification_id,
                 ticker=body.ticker,
-                targets=[
-                    TargetDict(points=t.points, quantity=t.quantity, level=t.level)
-                    for t in body.targets
-                ]
-                if body.targets
-                else None,
+                targets=target_dicts,
                 price_stop_loss=body.price_stop_loss,
                 quantity_override=body.quantity,
             )
@@ -1162,12 +1180,7 @@ async def open_manual_trade(
             ticker=body.ticker,
             direction=body.direction,
             price=body.price,
-            targets=[
-                TargetDict(points=t.points, quantity=t.quantity, level=t.level)
-                for t in body.targets
-            ]
-            if body.targets
-            else None,
+            targets=target_dicts,
             price_stop_loss=body.price_stop_loss,
             stop_level=body.stop_level,
             quantity_override=body.quantity,

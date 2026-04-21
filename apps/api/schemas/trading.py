@@ -14,7 +14,9 @@ class TargetInput(BaseModel):
     """A single tiered take profit target."""
 
     points: float = Field(description="Points offset from entry price")
-    quantity: int = Field(description="Number of contracts to exit at this target")
+    quantity: int = Field(
+        ge=0, description="Number of contracts to exit at this target (0 is dropped server-side)"
+    )
     level: str = Field(default="custom", description="Level identifier (e.g. 'rvw_w', 'custom')")
 
 
