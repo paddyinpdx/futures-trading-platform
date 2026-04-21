@@ -135,10 +135,7 @@ class TestDataCompletenessAssessment:
     def test_all_data_present(self, qualifier: TradeAlertQualifier):
         """Trace shows all data available when all data present."""
         levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}, "poc": {"price": 6050.0}}
-        conditions: MarketConditionsDict = {
-            "bull_conviction_fading": False,
-            "bear_conviction_fading": True,
-        }
+        conditions: MarketConditionsDict = {"placeholder": True}
 
         effect = self._run_trace(qualifier, levels, conditions, [])
 
@@ -147,7 +144,7 @@ class TestDataCompletenessAssessment:
 
     def test_missing_levels(self, qualifier: TradeAlertQualifier):
         """Reports missing levels when none provided."""
-        conditions: MarketConditionsDict = {"bull_conviction_fading": False}
+        conditions: MarketConditionsDict = {"placeholder": True}
         effect = self._run_trace(qualifier, {}, conditions, [])
 
         assert "Missing" in effect
@@ -159,7 +156,7 @@ class TestDataCompletenessAssessment:
             "5m8EMA": {"price": 6100.0},
             "D21EMA": {"price": 6050.0},
         }
-        conditions: MarketConditionsDict = {"bull_conviction_fading": False}
+        conditions: MarketConditionsDict = {"placeholder": True}
         effect = self._run_trace(qualifier, levels, conditions, [])
 
         assert "Missing" in effect
@@ -177,7 +174,7 @@ class TestDataCompletenessAssessment:
     def test_zones_optional(self, qualifier: TradeAlertQualifier):
         """Zones are optional - not reported as missing when empty."""
         levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}}
-        conditions: MarketConditionsDict = {"bull_conviction_fading": False}
+        conditions: MarketConditionsDict = {"placeholder": True}
 
         effect = self._run_trace(qualifier, levels, conditions, [])
 
