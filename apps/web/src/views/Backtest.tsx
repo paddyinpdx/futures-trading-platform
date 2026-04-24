@@ -93,7 +93,7 @@ function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): Bac
   return results
 }
 
-const ALERT_TYPE_ORDER = ['rev', 'fvgrev', 'bbrev', 'mac']
+const ALERT_TYPE_ORDER = ['rev', 'fvgrev', 'bbrev', 'pwr', 'mac']
 
 /** Extract enabled alert type acronyms from a run's config_snapshot. */
 function getEnabledAlertTypes(configSnapshot: Record<string, unknown>): string[] {
@@ -182,6 +182,13 @@ function parseOverrideText(
     else if (rawVal === 'false') parsedVal = false
     else if (rawVal === 'null') parsedVal = null
     else if (/^-?\d+(\.\d+)?$/.test(rawVal)) parsedVal = parseFloat(rawVal)
+    else if (rawVal.startsWith('[') || rawVal.startsWith('{')) {
+      try {
+        parsedVal = JSON.parse(rawVal)
+      } catch {
+        return { override: {}, error: `Invalid JSON in line: ${line.trim()}` }
+      }
+    }
     else parsedVal = rawVal
 
     // Resolve key path
@@ -948,7 +955,7 @@ export function Backtest() {
                   value={selectedProfile}
                   onChange={(e) => store.setSelectedProfile(e.target.value)}
                   disabled={loading || isRehydrating}
-                  className={`h-9 py-1 text-sm w-auto min-w-[140px] ${selectedProfile?.toUpperCase() === 'DEFAULT' ? 'text-red-500' : 'text-white'}`}
+                  className="h-9 py-1 text-sm w-auto min-w-[140px] text-white"
                 >
                   {profiles.length === 0 && (
                     <option value="">No profiles</option>
@@ -1104,7 +1111,7 @@ export function Backtest() {
                 value={selectedProfile}
                 onChange={(e) => store.setSelectedProfile(e.target.value)}
                 disabled={loading || isRehydrating}
-                className={`h-7 py-0.5 text-xs w-auto min-w-[160px] ${selectedProfile?.toUpperCase() === 'DEFAULT' ? 'text-red-500' : 'text-white'}`}
+                className="h-7 py-0.5 text-xs w-auto min-w-[160px] text-white"
               >
                 {profiles.map((profile) => (
                   <option key={profile.name} value={profile.name}>
