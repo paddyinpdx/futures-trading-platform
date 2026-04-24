@@ -456,6 +456,10 @@ class TradeRepository(BaseRepository):
         Returns:
             Trade row or None if not found
         """
+        # opened_at DESC is the primary ordering so a fill for a freshly-assigned
+        # IBKR orderId can't be mis-matched to an old trade that happened to hold
+        # the same orderId in a prior TWS session. Status is the tiebreaker in
+        # the rare same-session case.
         row = await self.fetchrow(
             """
             SELECT * FROM trades
@@ -464,12 +468,13 @@ class TradeRepository(BaseRepository):
                OR $1 = ANY(exit_order_ids)
                OR tp_order_ids ? $1)
               AND status IN ('open', 'closing', 'pending', 'closed')
-            ORDER BY CASE status
-                WHEN 'open' THEN 0
-                WHEN 'closing' THEN 1
-                WHEN 'pending' THEN 2
-                WHEN 'closed' THEN 3
-            END
+            ORDER BY opened_at DESC,
+                     CASE status
+                         WHEN 'open' THEN 0
+                         WHEN 'closing' THEN 1
+                         WHEN 'pending' THEN 2
+                         WHEN 'closed' THEN 3
+                     END
             LIMIT 1
             """,
             order_id,

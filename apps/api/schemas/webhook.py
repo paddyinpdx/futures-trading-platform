@@ -38,3 +38,14 @@ class PushNotificationRequest(BaseModel):
 
     title: str = Field(..., max_length=250)
     message: str = Field(..., max_length=1024)
+    priority: int = Field(default=0, ge=-2, le=2)
+    retry: int = Field(default=60, ge=30)
+    expire: int = Field(default=600, ge=60, le=10800)
+    sound: Optional[str] = None
+
+
+class ReconciliationAckRequest(BaseModel):
+    """Silence a reconciliation issue signature for N minutes."""
+
+    signature: str = Field(..., min_length=1, max_length=200)
+    minutes: int = Field(default=30, ge=1, le=1440)

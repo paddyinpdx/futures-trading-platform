@@ -768,6 +768,43 @@ class TestFindByOrderId:
         assert trade is not None
         assert str(trade["id"]) == open_id
 
+    @pytest.mark.asyncio
+    async def test_prefers_newer_trade_when_orderid_collides_across_sessions(self, db):
+        """TWS restarts its orderId counter daily; a fill for a fresh orderId must
+        not be attributed to an old trade that happened to hold the same orderId.
+        Older trade is closed; newer trade is also closed (mimicking a late fill
+        arriving after the new trade already closed via its stop)."""
+        old_opened = datetime(2026, 3, 26, 14, 41, tzinfo=timezone.utc)
+        new_opened = datetime(2026, 4, 24, 4, 7, tzinfo=timezone.utc)
+        await insert_test_trade(db, entry_order_id="36", status="closed", opened_at=old_opened)
+        new_id = await insert_test_trade(
+            db, entry_order_id="36", status="closed", opened_at=new_opened
+        )
+        repo = TradeRepository(db)
+
+        trade = await repo.find_by_order_id("36")
+        assert trade is not None
+        assert str(trade["id"]) == new_id
+
+    @pytest.mark.asyncio
+    async def test_newer_trade_wins_even_when_older_is_open(self, db):
+        """Recency beats status preference — an old still-open trade that shares
+        an orderId with a just-created trade (same session, edge case) should
+        still defer to the newer trade. Protects against the common case of
+        orderId collision across daily TWS restarts where the stale trade
+        might still be marked 'open' due to unrelated bugs."""
+        old_opened = datetime(2026, 3, 26, 14, 41, tzinfo=timezone.utc)
+        new_opened = datetime(2026, 4, 24, 4, 7, tzinfo=timezone.utc)
+        await insert_test_trade(db, entry_order_id="27", status="open", opened_at=old_opened)
+        new_id = await insert_test_trade(
+            db, entry_order_id="27", status="closed", opened_at=new_opened
+        )
+        repo = TradeRepository(db)
+
+        trade = await repo.find_by_order_id("27")
+        assert trade is not None
+        assert str(trade["id"]) == new_id
+
 
 class TestFindByTpOrderId:
     """Tests for find_by_order_id() matching on tp_order_ids JSONB keys."""

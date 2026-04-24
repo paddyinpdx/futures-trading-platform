@@ -32,8 +32,22 @@ def configure(app_token: str, user_key: str) -> None:
         log_warning("Pushover not configured (PUSHOVER_APP_TOKEN / PUSHOVER_USER_KEY missing)")
 
 
-async def send_push(title: str, message: str) -> None:
-    """Send a push notification via Pushover. No-op if not configured."""
+async def send_push(
+    title: str,
+    message: str,
+    *,
+    priority: int = 0,
+    retry: int = 60,
+    expire: int = 600,
+    sound: str | None = None,
+) -> None:
+    """Send a push notification via Pushover. No-op if not configured.
+
+    priority=2 (emergency) repeats the alert every `retry` seconds for up to
+    `expire` seconds until the user acknowledges it in the Pushover app, and
+    bypasses Do Not Disturb. Use for reconciliation/position-safety alerts
+    that must wake the user at night.
+    """
     global _warned
     if not _configured:
         if not _warned:
@@ -41,19 +55,27 @@ async def send_push(title: str, message: str) -> None:
             _warned = True
         return
 
+    payload: dict[str, str | int] = {
+        "token": _app_token,
+        "user": _user_key,
+        "title": title,
+        "message": message,
+    }
+    if priority != 0:
+        payload["priority"] = priority
+    if priority == 2:
+        # Pushover requires retry and expire for emergency priority.
+        # Limits per Pushover API: retry ≥ 30s, expire ≤ 10800s (3h).
+        payload["retry"] = max(30, retry)
+        payload["expire"] = min(10800, expire)
+    if sound:
+        payload["sound"] = sound
+
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                PUSHOVER_API_URL,
-                data={
-                    "token": _app_token,
-                    "user": _user_key,
-                    "title": title,
-                    "message": message,
-                },
-            )
+            resp = await client.post(PUSHOVER_API_URL, data=payload)
             if resp.status_code == 200:
-                log_debug(f"Push sent: {title}")
+                log_debug(f"Push sent: {title} (priority={priority})")
             else:
                 log_error(f"Pushover API error: HTTP {resp.status_code} - {resp.text}")
     except Exception as e:  # noqa: BLE001 - never block trade processing

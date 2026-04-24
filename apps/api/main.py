@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Optional, cast
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
     from services.ibkr_execution_service import IBKRExecutionService
+    from services.ibkr_reconciliation_service import IBKRReconciliationService
 
 import asyncpg
 import uvicorn
@@ -31,7 +32,11 @@ from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
 from schedulers import announcement_scheduler
 from services.price_service import get_ibkr_ingest_service
-from schemas.webhook import PushNotificationRequest, TTSAnnounceRequest
+from schemas.webhook import (
+    PushNotificationRequest,
+    ReconciliationAckRequest,
+    TTSAnnounceRequest,
+)
 from services.broadcaster import add_websocket, remove_websocket
 from config.loader import load_system_config
 from middleware.auth import require_auth, validate_ws_token
@@ -49,6 +54,7 @@ trading_engine: Optional[TradeService] = None
 ibkr_client: Optional["IBKRClient"] = None
 price_provider: Optional[DbPriceProvider] = None
 ibkr_execution_service: Optional["IBKRExecutionService"] = None
+ibkr_reconciliation_service: Optional["IBKRReconciliationService"] = None
 
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
@@ -201,6 +207,16 @@ async def get_db_pool():
                     ibkr_execution_service.set_finalize_callback(trading_engine.finalize_close)
                     ibkr_execution_service.set_tp_fill_callback(trading_engine.handle_tp_fill)
                     log_info("IBKR execution service initialized")
+
+                    from repositories.trades import TradeRepository as _TradeRepo
+                    from services.ibkr_reconciliation_service import (
+                        IBKRReconciliationService as _IBKRReconService,
+                    )
+
+                    global ibkr_reconciliation_service
+                    ibkr_reconciliation_service = _IBKRReconService(
+                        ibkr_client, _TradeRepo(db_pool)
+                    )
 
                     _te = trading_engine  # Capture for closure
 
@@ -390,8 +406,44 @@ async def push_notification(body: PushNotificationRequest):
     """Send an ad-hoc push notification via Pushover."""
     from services.pushover_service import send_push
 
-    await send_push(title=body.title, message=body.message)
+    await send_push(
+        title=body.title,
+        message=body.message,
+        priority=body.priority,
+        retry=body.retry,
+        expire=body.expire,
+        sound=body.sound,
+    )
     return {"status": "ok"}
+
+
+@app.post("/reconciliation/ack", tags=["Reconciliation"])
+async def reconciliation_ack(body: ReconciliationAckRequest):
+    """Silence a reconciliation issue signature for N minutes."""
+    if ibkr_reconciliation_service is None:
+        return {"status": "error", "message": "reconciliation service not running"}
+    until = ibkr_reconciliation_service.ack(body.signature, body.minutes)
+    return {"status": "ok", "signature": body.signature, "acked_until": until.isoformat()}
+
+
+@app.get("/reconciliation/status", tags=["Reconciliation"])
+async def reconciliation_status():
+    """Return current reconciliation issues (one-shot check, no alerting)."""
+    if ibkr_reconciliation_service is None:
+        return {"status": "error", "message": "reconciliation service not running", "issues": []}
+    issues = await ibkr_reconciliation_service.run_once()
+    return {
+        "status": "ok",
+        "issues": [
+            {
+                "kind": i.kind,
+                "signature": i.signature,
+                "summary": i.summary,
+                "detail": i.detail,
+            }
+            for i in issues
+        ],
+    }
 
 
 app.include_router(settings_router)
@@ -500,6 +552,12 @@ async def startup_event():
                         log_info("Position reconciliation OK — IBKR and Keryx positions match")
                 except Exception as e:  # noqa: BLE001 - reconciliation is advisory
                     log_warning(f"Startup reconciliation failed: {e}")
+
+            if ibkr_reconciliation_service is not None:
+                try:
+                    ibkr_reconciliation_service.start()
+                except Exception as e:  # noqa: BLE001 - poller start is best-effort
+                    log_warning(f"Failed to start reconciliation poller: {e}")
 
         except Exception as e:  # noqa: BLE001 - IBKR connection failure at startup
             log_warning(f"IBKR Gateway not available at startup: {e}")

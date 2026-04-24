@@ -1,0 +1,476 @@
+"""
+Unit tests for IBKRReconciliationService.
+
+Covers each of the four check types plus de-dup/ack/re-alert cadence logic.
+IBKRClient and TradeRepository are mocked at the boundary.
+"""
+
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
+
+import pytest
+
+from domain.types import BrokerOpenOrderDict, BrokerPositionDict
+from services.ibkr_reconciliation_service import (
+    IBKRReconciliationService,
+    ReconciliationIssue,
+)
+
+# =============================================================================
+# Fixtures
+# =============================================================================
+
+
+def make_trade(
+    *,
+    trade_id=None,
+    ticker="MNQ",
+    direction="long",
+    status="open",
+    quantity=2,
+    remaining_quantity=None,
+    entry_order_id=None,
+    stop_order_id=None,
+    exit_order_ids=None,
+    tp_order_ids=None,
+    backtest_run_id=None,
+):
+    return {
+        "id": trade_id or uuid4(),
+        "ticker": ticker,
+        "direction": direction,
+        "status": status,
+        "quantity": quantity,
+        "remaining_quantity": remaining_quantity if remaining_quantity is not None else quantity,
+        "entry_order_id": entry_order_id,
+        "stop_order_id": stop_order_id,
+        "exit_order_ids": exit_order_ids or [],
+        "tp_order_ids": tp_order_ids or {},
+        "backtest_run_id": backtest_run_id,
+    }
+
+
+@pytest.fixture
+def mock_ibkr():
+    ibkr = MagicMock()
+    ibkr.is_connected = MagicMock(return_value=True)
+    ibkr.get_positions = AsyncMock(return_value=[])
+    ibkr.get_open_orders = AsyncMock(return_value=[])
+    ibkr.get_order_status = AsyncMock(return_value=None)
+    return ibkr
+
+
+@pytest.fixture
+def mock_trade_repo():
+    repo = MagicMock()
+    repo.get_all_open_trades = AsyncMock(return_value=[])
+    return repo
+
+
+@pytest.fixture
+def service(mock_ibkr, mock_trade_repo):
+    return IBKRReconciliationService(mock_ibkr, mock_trade_repo)
+
+
+# =============================================================================
+# Check: position mismatch
+# =============================================================================
+
+
+class TestPositionMismatch:
+    @pytest.mark.asyncio
+    async def test_flags_when_ibkr_has_position_keryx_does_not(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        """Most important case: phantom position appears in IBKR."""
+        mock_trade_repo.get_all_open_trades.return_value = []
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=-2, avg_cost=27100, unrealized_pnl=0)
+        ]
+
+        issues = await service.run_once()
+        mismatches = [i for i in issues if i.kind == "position_mismatch"]
+
+        assert len(mismatches) == 1
+        assert "MNQ" in mismatches[0].summary
+        assert "+0" in mismatches[0].summary  # Keryx=0
+        assert "-2" in mismatches[0].summary  # IBKR=-2
+
+    @pytest.mark.asyncio
+    async def test_flags_when_keryx_has_position_ibkr_does_not(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(ticker="MNQ", direction="long", quantity=2)
+        ]
+        mock_ibkr.get_positions.return_value = []
+
+        issues = await service.run_once()
+        mismatches = [i for i in issues if i.kind == "position_mismatch"]
+
+        assert len(mismatches) == 1
+        assert mismatches[0].signature == "position_mismatch:MNQ"
+
+    @pytest.mark.asyncio
+    async def test_no_issue_when_positions_match(self, service, mock_ibkr, mock_trade_repo):
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(ticker="MNQ", direction="long", quantity=2)
+        ]
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
+        ]
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "position_mismatch"] == []
+
+    @pytest.mark.asyncio
+    async def test_short_direction_sign_awareness(self, service, mock_ibkr, mock_trade_repo):
+        """Short Keryx trade should sum as negative qty."""
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(ticker="MNQ", direction="short", quantity=2)
+        ]
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=-2, avg_cost=27100, unrealized_pnl=0)
+        ]
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "position_mismatch"] == []
+
+
+# =============================================================================
+# Check: ghost trade
+# =============================================================================
+
+
+class TestGhostTrade:
+    @pytest.mark.asyncio
+    async def test_flags_open_trade_with_no_ibkr_position(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        tid = uuid4()
+        mock_trade_repo.get_all_open_trades.return_value = [make_trade(trade_id=tid, ticker="MNQ")]
+        mock_ibkr.get_positions.return_value = []
+
+        issues = await service.run_once()
+        ghosts = [i for i in issues if i.kind == "ghost_trade"]
+
+        assert len(ghosts) == 1
+        assert ghosts[0].signature == f"ghost_trade:{str(tid)[:8]}"
+
+    @pytest.mark.asyncio
+    async def test_no_ghost_when_ibkr_has_matching_position(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(ticker="MNQ", direction="long")
+        ]
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
+        ]
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "ghost_trade"] == []
+
+
+# =============================================================================
+# Check: orphan order — THE Apr 24 regression test
+# =============================================================================
+
+
+class TestOrphanOrders:
+    @pytest.mark.asyncio
+    async def test_flags_live_order_not_in_any_open_trade(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        """Direct regression test for the Apr 24 orphan-TP leak scenario."""
+        mock_trade_repo.get_all_open_trades.return_value = []
+        mock_ibkr.get_open_orders.return_value = [
+            BrokerOpenOrderDict(
+                order_id=46,
+                status="Submitted",
+                action="SELL",
+                quantity=2,
+                ticker="MNQ",
+                contract_ticker="MNQM6",
+                order_type="LMT",
+                limit_price=27366.0,
+                aux_price=None,
+            )
+        ]
+
+        issues = await service.run_once()
+        orphans = [i for i in issues if i.kind == "orphan_order"]
+
+        assert len(orphans) == 1
+        assert orphans[0].signature == "orphan_order:46"
+        assert "27366" in orphans[0].detail
+
+    @pytest.mark.asyncio
+    async def test_no_orphan_when_order_tracked_via_entry(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        mock_trade_repo.get_all_open_trades.return_value = [make_trade(entry_order_id="44")]
+        mock_ibkr.get_open_orders.return_value = [
+            BrokerOpenOrderDict(
+                order_id=44,
+                status="Submitted",
+                action="BUY",
+                quantity=2,
+                ticker="MNQ",
+                contract_ticker="MNQM6",
+                order_type="LMT",
+                limit_price=None,
+                aux_price=None,
+            )
+        ]
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "orphan_order"] == []
+
+    @pytest.mark.asyncio
+    async def test_no_orphan_when_order_tracked_via_tp_order_ids(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(
+                entry_order_id="44",
+                tp_order_ids={"46": {"level": "on_high", "quantity": 2}},
+            )
+        ]
+        mock_ibkr.get_open_orders.return_value = [
+            BrokerOpenOrderDict(
+                order_id=46,
+                status="Submitted",
+                action="SELL",
+                quantity=2,
+                ticker="MNQ",
+                contract_ticker="MNQM6",
+                order_type="LMT",
+                limit_price=27366.0,
+                aux_price=None,
+            )
+        ]
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "orphan_order"] == []
+
+    @pytest.mark.asyncio
+    async def test_tp_order_ids_stored_as_json_string_also_matches(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        """asyncpg returns JSONB as strings unless a codec is registered."""
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(
+                entry_order_id="44",
+                tp_order_ids='{"46": {"level": "on_high", "quantity": 2}}',
+            )
+        ]
+        mock_ibkr.get_open_orders.return_value = [
+            BrokerOpenOrderDict(
+                order_id=46,
+                status="Submitted",
+                action="SELL",
+                quantity=2,
+                ticker="MNQ",
+                contract_ticker="MNQM6",
+                order_type="LMT",
+                limit_price=27366.0,
+                aux_price=None,
+            )
+        ]
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "orphan_order"] == []
+
+
+# =============================================================================
+# Check: stale references
+# =============================================================================
+
+
+class TestStaleReferences:
+    @pytest.mark.asyncio
+    async def test_flags_stop_filled_but_trade_still_open(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        tid = uuid4()
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(trade_id=tid, entry_order_id="44", stop_order_id="45")
+        ]
+        # Include a position so we don't trigger position_mismatch / ghost_trade
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
+        ]
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={"status": "Filled", "filled": 2, "remaining": 0, "avgFillPrice": 27100}
+        )
+
+        issues = await service.run_once()
+        stale = [i for i in issues if i.kind == "stale_ref"]
+
+        assert len(stale) == 1
+        assert "stale_ref" in stale[0].signature
+        assert "45" in stale[0].signature
+
+    @pytest.mark.asyncio
+    async def test_no_flag_when_stop_still_submitted(self, service, mock_ibkr, mock_trade_repo):
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(entry_order_id="44", stop_order_id="45")
+        ]
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
+        ]
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={"status": "Submitted", "filled": 0, "remaining": 2, "avgFillPrice": 0}
+        )
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "stale_ref"] == []
+
+
+# =============================================================================
+# Filtering: backtest and closing trades are excluded
+# =============================================================================
+
+
+class TestExclusions:
+    @pytest.mark.asyncio
+    async def test_backtest_trades_ignored(self, service, mock_ibkr, mock_trade_repo):
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(ticker="MNQ", backtest_run_id=uuid4())
+        ]
+        mock_ibkr.get_positions.return_value = []
+
+        issues = await service.run_once()
+        # Backtest trade shouldn't trigger ghost_trade or position_mismatch
+        assert [i for i in issues if i.kind in ("ghost_trade", "position_mismatch")] == []
+
+    @pytest.mark.asyncio
+    async def test_closing_status_trades_ignored(self, service, mock_ibkr, mock_trade_repo):
+        """Trades mid-close are expected to diverge briefly; don't page on them."""
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(ticker="MNQ", status="closing")
+        ]
+        mock_ibkr.get_positions.return_value = []
+
+        issues = await service.run_once()
+        assert issues == []
+
+
+# =============================================================================
+# De-dup / cadence / ack logic
+# =============================================================================
+
+
+class TestAlertCadence:
+    @pytest.mark.asyncio
+    async def test_first_occurrence_fires_alert(self, service, mock_trade_repo, mock_ibkr):
+        mock_ibkr.get_open_orders.return_value = [
+            BrokerOpenOrderDict(
+                order_id=99,
+                status="Submitted",
+                action="SELL",
+                quantity=1,
+                ticker="MNQ",
+                contract_ticker="MNQM6",
+                order_type="LMT",
+                limit_price=27000,
+                aux_price=None,
+            )
+        ]
+
+        with patch(
+            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+        ) as mock_push:
+            issues = await service.run_once()
+            await service._process_alerts(issues, alert_cadence_seconds=300)
+
+        assert mock_push.call_count == 1
+        _, kwargs = mock_push.call_args
+        assert kwargs["priority"] == 2
+
+    @pytest.mark.asyncio
+    async def test_same_issue_within_cadence_does_not_refire(self, service, mock_ibkr):
+        issue = ReconciliationIssue(
+            kind="orphan_order",
+            signature="orphan_order:99",
+            summary="sum",
+            detail="detail",
+        )
+        with patch(
+            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+        ) as mock_push:
+            await service._process_alerts([issue], alert_cadence_seconds=300)
+            assert mock_push.call_count == 1
+            # Immediate second call — within cadence, should not re-fire
+            await service._process_alerts([issue], alert_cadence_seconds=300)
+            assert mock_push.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_same_issue_after_cadence_refires(self, service):
+        issue = ReconciliationIssue(
+            kind="orphan_order",
+            signature="orphan_order:99",
+            summary="sum",
+            detail="detail",
+        )
+        with patch(
+            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+        ) as mock_push:
+            await service._process_alerts([issue], alert_cadence_seconds=300)
+            # Simulate time passing past the cadence
+            service._last_alerted_at[issue.signature] = datetime.now(timezone.utc) - timedelta(
+                seconds=301
+            )
+            await service._process_alerts([issue], alert_cadence_seconds=300)
+            assert mock_push.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_ack_silences_issue(self, service):
+        issue = ReconciliationIssue(
+            kind="orphan_order",
+            signature="orphan_order:99",
+            summary="sum",
+            detail="detail",
+        )
+        service.ack("orphan_order:99", minutes=30)
+        with patch(
+            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+        ) as mock_push:
+            await service._process_alerts([issue], alert_cadence_seconds=300)
+            assert mock_push.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_resolved_issue_clears_state(self, service):
+        """When an issue resolves and then recurs, the recurrence should fire immediately."""
+        issue = ReconciliationIssue(
+            kind="orphan_order",
+            signature="orphan_order:99",
+            summary="sum",
+            detail="detail",
+        )
+        with patch(
+            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+        ) as mock_push:
+            await service._process_alerts([issue], alert_cadence_seconds=300)
+            assert mock_push.call_count == 1
+            # Issue resolves
+            await service._process_alerts([], alert_cadence_seconds=300)
+            # Issue recurs — should fire again immediately (cadence state was cleared)
+            await service._process_alerts([issue], alert_cadence_seconds=300)
+            assert mock_push.call_count == 2
+
+
+# =============================================================================
+# Connection handling
+# =============================================================================
+
+
+class TestConnectionHandling:
+    @pytest.mark.asyncio
+    async def test_disconnected_returns_no_issues(self, service, mock_ibkr):
+        """Skip a cycle if IBKR is disconnected — don't page on transient drops."""
+        mock_ibkr.is_connected.return_value = False
+        issues = await service.run_once()
+        assert issues == []

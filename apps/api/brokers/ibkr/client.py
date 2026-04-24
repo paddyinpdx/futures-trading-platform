@@ -32,7 +32,7 @@ from ib_async import (
 )
 from ib_async import Trade as IBTrade
 
-from domain.types import BrokerPositionDict, OrderStatusDict
+from domain.types import BrokerOpenOrderDict, BrokerPositionDict, OrderStatusDict
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 
@@ -692,6 +692,51 @@ class IBKRClient:
             return result
         except Exception as e:  # noqa: BLE001 - position query failure
             log_warning(f"Failed to query IBKR positions: {e}")
+            return []
+
+    async def get_open_orders(self) -> list["BrokerOpenOrderDict"]:
+        """
+        Get currently-live IBKR orders (Submitted/PreSubmitted/PendingSubmit).
+
+        Used by the reconciliation poller to detect orphan orders that aren't
+        tracked by any Keryx open trade. Queries the gateway directly rather
+        than relying on the local _orders cache, since that cache can hold
+        stale entries for orders already filled or cancelled.
+        """
+        if not self.is_connected():
+            return []
+
+        live_statuses = {"Submitted", "PreSubmitted", "PendingSubmit"}
+        try:
+            open_trades = await self._ib.reqOpenOrdersAsync()
+            result: list[BrokerOpenOrderDict] = []
+            for ib_trade in open_trades:
+                status = ib_trade.orderStatus.status
+                if status not in live_statuses:
+                    continue
+                contract = ib_trade.contract
+                ib_symbol = contract.symbol if contract else ""
+                keryx_ticker = ib_symbol if ib_symbol in _CONTRACT_MAP else ib_symbol
+                order = ib_trade.order
+                order_type = getattr(order, "orderType", "") or ""
+                lmt = getattr(order, "lmtPrice", None)
+                aux = getattr(order, "auxPrice", None)
+                result.append(
+                    BrokerOpenOrderDict(
+                        order_id=int(order.orderId),
+                        status=status,
+                        action=str(order.action),
+                        quantity=float(order.totalQuantity),
+                        ticker=keryx_ticker,
+                        contract_ticker=str(getattr(contract, "localSymbol", "") or ""),
+                        order_type=str(order_type),
+                        limit_price=float(lmt) if lmt else None,
+                        aux_price=float(aux) if aux else None,
+                    )
+                )
+            return result
+        except Exception as e:  # noqa: BLE001 - order query failure
+            log_warning(f"Failed to query IBKR open orders: {e}")
             return []
 
     # =========================================================================

@@ -110,6 +110,20 @@ class BrokerPositionDict(TypedDict):
     unrealized_pnl: float  # Unrealized P&L from IBKR portfolio
 
 
+class BrokerOpenOrderDict(TypedDict):
+    """IBKR currently-live order returned by IBKRClient.get_open_orders()."""
+
+    order_id: int
+    status: str  # "Submitted", "PreSubmitted", "PendingSubmit", etc.
+    action: str  # "BUY" or "SELL"
+    quantity: float
+    ticker: str  # Keryx ticker
+    contract_ticker: str  # Resolved contract (e.g., "MNQM6")
+    order_type: str  # "MKT", "LMT", "STP"
+    limit_price: Optional[float]
+    aux_price: Optional[float]  # Stop price for STP orders
+
+
 class TradeRow(TypedDict, total=False):
     """Raw database row from trades table."""
 
