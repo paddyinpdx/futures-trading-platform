@@ -2848,6 +2848,10 @@ class TradeService:
         logger = self._trade_logger
         trade_id = trade["id"]
 
+        # OCA group: shared by stop + TP legs so IBKR auto-reduces siblings
+        # when any leg fills. Entry stays outside the group.
+        oca_group = f"kx_{str(trade_id)[:8]}"
+
         # Place entry order (limit if price specified, otherwise market)
         order_type = "limit" if entry_limit_price is not None else "market"
         if entry_limit_price is not None:
@@ -2871,14 +2875,14 @@ class TradeService:
         stop_order_id: Optional[int] = None
         if stop_price is not None and stop_price > 0:
             stop_order_id = await self._ibkr.place_stop_order(
-                ticker, stop_action, quantity, stop_price
+                ticker, stop_action, quantity, stop_price, oca_group=oca_group
             )
             if stop_order_id is None:
                 # Retry once after 1 second
                 log_warning(f"IBKR stop order failed for trade {trade_id} — retrying in 1s")
                 await asyncio.sleep(1)
                 stop_order_id = await self._ibkr.place_stop_order(
-                    ticker, stop_action, quantity, stop_price
+                    ticker, stop_action, quantity, stop_price, oca_group=oca_group
                 )
 
             if stop_order_id is None:
@@ -2920,7 +2924,11 @@ class TradeService:
                     if not level_price or not t_qty or target.get("status") == "filled":
                         continue
                     tp_oid = await self._ibkr.place_limit_order(
-                        ticker, tp_action, int(t_qty), float(level_price)
+                        ticker,
+                        tp_action,
+                        int(t_qty),
+                        float(level_price),
+                        oca_group=oca_group,
                     )
                     if tp_oid is not None:
                         tp_order_ids[str(tp_oid)] = {

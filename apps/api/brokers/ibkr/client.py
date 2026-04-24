@@ -243,7 +243,12 @@ class IBKRClient:
             return None
 
     async def place_stop_order(
-        self, ticker: str, action: str, quantity: int, stop_price: float
+        self,
+        ticker: str,
+        action: str,
+        quantity: int,
+        stop_price: float,
+        oca_group: Optional[str] = None,
     ) -> Optional[int]:
         """
         Place a stop order.
@@ -253,6 +258,9 @@ class IBKRClient:
             action: "BUY" or "SELL"
             quantity: Number of contracts
             stop_price: Stop trigger price
+            oca_group: If set, attach to this OCA group (ocaType=2, reduce
+                       with block) so IBKR auto-reduces sibling stop/TP qty
+                       when one leg fills.
 
         Returns:
             IBKR order ID, or None on failure
@@ -273,13 +281,22 @@ class IBKRClient:
             # outsideRth + GTC: futures trades commonly live across the overnight
             # Globex session; without these the stop is dormant outside RTH and
             # expires at session boundary.
-            order = StopOrder(action, quantity, stop_price, outsideRth=True, tif="GTC")
+            order = StopOrder(
+                action,
+                quantity,
+                stop_price,
+                outsideRth=True,
+                tif="GTC",
+                ocaGroup=oca_group or "",
+                ocaType=2 if oca_group else 0,
+            )
             ib_trade = self._ib.placeOrder(contract, order)
             order_id: int = ib_trade.order.orderId  # ib_async types as Any
             self._orders[order_id] = ib_trade
+            oca_suffix = f" oca={oca_group}" if oca_group else ""
             log_info(
                 f"IBKR stop order placed: {action} {quantity} {ticker} "
-                f"@ ${stop_price:.2f} (orderId={order_id})"
+                f"@ ${stop_price:.2f} (orderId={order_id}){oca_suffix}"
             )
             return order_id
         except Exception as e:  # noqa: BLE001 - IBKR order placement
@@ -289,7 +306,12 @@ class IBKRClient:
             return None
 
     async def place_limit_order(
-        self, ticker: str, action: str, quantity: int, limit_price: float
+        self,
+        ticker: str,
+        action: str,
+        quantity: int,
+        limit_price: float,
+        oca_group: Optional[str] = None,
     ) -> Optional[int]:
         """
         Place a limit order (used for TP targets).
@@ -299,6 +321,9 @@ class IBKRClient:
             action: "BUY" or "SELL"
             quantity: Number of contracts
             limit_price: Limit price
+            oca_group: If set, attach to this OCA group (ocaType=2, reduce
+                       with block) so IBKR auto-reduces sibling stop/TP qty
+                       when one leg fills.
 
         Returns:
             IBKR order ID, or None on failure
@@ -319,13 +344,22 @@ class IBKRClient:
             # outsideRth + GTC: TP limits must be eligible to fill during the
             # overnight Globex session, not just RTH; GTC keeps the order alive
             # across session boundaries until cancelled.
-            order = LimitOrder(action, quantity, limit_price, outsideRth=True, tif="GTC")
+            order = LimitOrder(
+                action,
+                quantity,
+                limit_price,
+                outsideRth=True,
+                tif="GTC",
+                ocaGroup=oca_group or "",
+                ocaType=2 if oca_group else 0,
+            )
             ib_trade = self._ib.placeOrder(contract, order)
             order_id: int = ib_trade.order.orderId
             self._orders[order_id] = ib_trade
+            oca_suffix = f" oca={oca_group}" if oca_group else ""
             log_info(
                 f"IBKR limit order placed: {action} {quantity} {ticker} "
-                f"@ ${limit_price:.2f} (orderId={order_id})"
+                f"@ ${limit_price:.2f} (orderId={order_id}){oca_suffix}"
             )
             return order_id
         except Exception as e:  # noqa: BLE001 - IBKR order placement

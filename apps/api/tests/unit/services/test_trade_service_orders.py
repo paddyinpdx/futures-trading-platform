@@ -130,24 +130,30 @@ class TestPlaceBrokerOrdersForTrade:
     @pytest.mark.asyncio
     async def test_places_entry_and_stop_for_long(self, service, mock_ibkr):
         """Long trade → BUY entry + SELL stop."""
-        trade = make_trade(direction="long", entry_price=6050.0)
+        tid = uuid4()
+        trade = make_trade(trade_id=tid, direction="long", entry_price=6050.0)
         entry_oid, stop_oid, _tp_oids = await service._place_broker_orders_for_trade(trade, 6040.0)
 
         assert entry_oid == 100
         assert stop_oid == 101
         mock_ibkr.place_market_order.assert_called_once_with("MES", "BUY", 1)
-        mock_ibkr.place_stop_order.assert_called_once_with("MES", "SELL", 1, 6040.0)
+        mock_ibkr.place_stop_order.assert_called_once_with(
+            "MES", "SELL", 1, 6040.0, oca_group=f"kx_{str(tid)[:8]}"
+        )
 
     @pytest.mark.asyncio
     async def test_places_entry_and_stop_for_short(self, service, mock_ibkr):
         """Short trade → SELL entry + BUY stop."""
-        trade = make_trade(direction="short", entry_price=6050.0)
+        tid = uuid4()
+        trade = make_trade(trade_id=tid, direction="short", entry_price=6050.0)
         entry_oid, stop_oid, _tp_oids = await service._place_broker_orders_for_trade(trade, 6060.0)
 
         assert entry_oid == 100
         assert stop_oid == 101
         mock_ibkr.place_market_order.assert_called_once_with("MES", "SELL", 1)
-        mock_ibkr.place_stop_order.assert_called_once_with("MES", "BUY", 1, 6060.0)
+        mock_ibkr.place_stop_order.assert_called_once_with(
+            "MES", "BUY", 1, 6060.0, oca_group=f"kx_{str(tid)[:8]}"
+        )
 
     @pytest.mark.asyncio
     async def test_no_stop_when_no_stop_price(self, service, mock_ibkr):
@@ -271,6 +277,79 @@ class TestPlaceBrokerOrdersForTrade:
         assert stop_oid is None
         mock_ibkr.place_market_order.assert_not_called()
         mock_ibkr.place_stop_order.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_stop_and_tps_share_oca_group(self, service, mock_ibkr):
+        """Stop + TP limits share one OCA group per trade; entry stays outside."""
+        tid = uuid4()
+        exit_settings = {
+            "targets": [
+                {
+                    "points": 10,
+                    "quantity": 1,
+                    "level": "poc",
+                    "level_price": 6060.0,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+                {
+                    "points": 20,
+                    "quantity": 1,
+                    "level": "vah",
+                    "level_price": 6070.0,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+            ]
+        }
+        trade = make_trade(
+            trade_id=tid,
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=exit_settings,
+        )
+        # Distinct order IDs per TP so the dict has two entries
+        mock_ibkr.place_limit_order = AsyncMock(side_effect=[201, 202])
+
+        entry_oid, stop_oid, tp_oids = await service._place_broker_orders_for_trade(trade, 6040.0)
+
+        expected_group = f"kx_{str(tid)[:8]}"
+        assert entry_oid == 100
+        assert stop_oid == 101
+        assert set(tp_oids.keys()) == {"201", "202"}
+
+        # Entry placed without an OCA group (positional args only).
+        mock_ibkr.place_market_order.assert_called_once_with("MES", "BUY", 2)
+
+        # Stop placed with the trade's OCA group.
+        mock_ibkr.place_stop_order.assert_called_once_with(
+            "MES", "SELL", 2, 6040.0, oca_group=expected_group
+        )
+
+        # Both TPs placed with the same OCA group.
+        assert mock_ibkr.place_limit_order.call_count == 2
+        for call in mock_ibkr.place_limit_order.call_args_list:
+            assert call.kwargs.get("oca_group") == expected_group
+
+    @pytest.mark.asyncio
+    async def test_stop_retry_preserves_oca_group(self, mock_db_pool, mock_repos, mock_ibkr):
+        """Stop order retry after a failure still uses the same OCA group."""
+        mock_ibkr.place_stop_order = AsyncMock(side_effect=[None, 201])
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
+        svc.repos = mock_repos
+        svc.trade_repo = mock_repos.trades
+
+        tid = uuid4()
+        trade = make_trade(trade_id=tid, direction="long")
+
+        with patch("services.trading.trade_service.asyncio.sleep", new_callable=AsyncMock):
+            await svc._place_broker_orders_for_trade(trade, 6040.0)
+
+        expected_group = f"kx_{str(tid)[:8]}"
+        assert mock_ibkr.place_stop_order.call_count == 2
+        for call in mock_ibkr.place_stop_order.call_args_list:
+            assert call.kwargs.get("oca_group") == expected_group
 
 
 # =============================================================================

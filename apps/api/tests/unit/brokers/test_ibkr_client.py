@@ -745,6 +745,105 @@ class TestIBKRClientPlaceStopOrder:
 
         assert result is None
 
+    @pytest.mark.asyncio
+    async def test_no_oca_group_sends_empty_group_and_zero_type(self, connected_client, mock_ib):
+        """Default call (no oca_group) → StopOrder gets ocaGroup="" and ocaType=0 (disabled)."""
+        mock_ib.placeOrder.return_value = make_ib_trade(order_id=50)
+
+        with patch("brokers.ibkr.client.StopOrder") as mock_stop_order:
+            mock_stop_order.return_value = MagicMock()
+            await connected_client.place_stop_order("MES", "SELL", 1, 6000.0)
+
+        mock_stop_order.assert_called_once()
+        kwargs = mock_stop_order.call_args.kwargs
+        assert kwargs["ocaGroup"] == ""
+        assert kwargs["ocaType"] == 0
+        assert kwargs["outsideRth"] is True
+        assert kwargs["tif"] == "GTC"
+
+    @pytest.mark.asyncio
+    async def test_oca_group_forwarded_with_type_2(self, connected_client, mock_ib):
+        """oca_group set → StopOrder gets that group with ocaType=2 (reduce+block)."""
+        mock_ib.placeOrder.return_value = make_ib_trade(order_id=51)
+
+        with patch("brokers.ibkr.client.StopOrder") as mock_stop_order:
+            mock_stop_order.return_value = MagicMock()
+            await connected_client.place_stop_order(
+                "MES", "SELL", 1, 6000.0, oca_group="kx_abc12345"
+            )
+
+        kwargs = mock_stop_order.call_args.kwargs
+        assert kwargs["ocaGroup"] == "kx_abc12345"
+        assert kwargs["ocaType"] == 2
+
+
+# =============================================================================
+# place_limit_order() Tests
+# =============================================================================
+
+
+class TestIBKRClientPlaceLimitOrder:
+    """Tests for IBKRClient.place_limit_order()."""
+
+    @pytest.mark.asyncio
+    async def test_success(self, connected_client, mock_ib):
+        """Place limit order → returns order ID."""
+        ib_trade = make_ib_trade(order_id=60)
+        mock_ib.placeOrder.return_value = ib_trade
+
+        result = await connected_client.place_limit_order("MES", "SELL", 1, 6050.0)
+
+        assert result == 60
+        assert 60 in connected_client._orders
+
+    @pytest.mark.asyncio
+    async def test_failure_returns_none(self, connected_client, mock_ib):
+        """placeOrder raises → returns None."""
+        mock_ib.placeOrder.side_effect = Exception("Invalid limit price")
+
+        result = await connected_client.place_limit_order("MES", "SELL", 1, 6050.0)
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_not_connected_returns_none(self, client):
+        """Not connected → returns None."""
+        client._connected = False
+
+        result = await client.place_limit_order("MES", "SELL", 1, 6050.0)
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_no_oca_group_sends_empty_group_and_zero_type(self, connected_client, mock_ib):
+        """Default call → LimitOrder gets ocaGroup="" and ocaType=0 (disabled)."""
+        mock_ib.placeOrder.return_value = make_ib_trade(order_id=61)
+
+        with patch("brokers.ibkr.client.LimitOrder") as mock_limit_order:
+            mock_limit_order.return_value = MagicMock()
+            await connected_client.place_limit_order("MES", "SELL", 1, 6050.0)
+
+        kwargs = mock_limit_order.call_args.kwargs
+        assert kwargs["ocaGroup"] == ""
+        assert kwargs["ocaType"] == 0
+        assert kwargs["outsideRth"] is True
+        assert kwargs["tif"] == "GTC"
+
+    @pytest.mark.asyncio
+    async def test_oca_group_forwarded_with_type_2(self, connected_client, mock_ib):
+        """oca_group set → LimitOrder gets that group with ocaType=2 (reduce+block)."""
+        mock_ib.placeOrder.return_value = make_ib_trade(order_id=62)
+
+        with patch("brokers.ibkr.client.LimitOrder") as mock_limit_order:
+            mock_limit_order.return_value = MagicMock()
+            await connected_client.place_limit_order(
+                "MES", "SELL", 1, 6050.0, oca_group="kx_abc12345"
+            )
+
+        kwargs = mock_limit_order.call_args.kwargs
+        assert kwargs["ocaGroup"] == "kx_abc12345"
+        assert kwargs["ocaType"] == 2
+
 
 # =============================================================================
 # modify_stop_order() Tests

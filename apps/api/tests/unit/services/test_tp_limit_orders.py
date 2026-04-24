@@ -214,13 +214,20 @@ class TestPlaceTpLimitOrders:
                 },
             ],
         }
+        tid = uuid4()
         trade = make_trade(
-            direction="long", entry_price=6050.0, quantity=1, exit_settings=exit_settings
+            trade_id=tid,
+            direction="long",
+            entry_price=6050.0,
+            quantity=1,
+            exit_settings=exit_settings,
         )
         _entry, _stop, tp_oids = await service._place_broker_orders_for_trade(trade, 6000.0)
 
         assert len(tp_oids) == 1
-        mock_ibkr.place_limit_order.assert_called_once_with("MES", "SELL", 1, 6100.0)
+        mock_ibkr.place_limit_order.assert_called_once_with(
+            "MES", "SELL", 1, 6100.0, oca_group=f"kx_{str(tid)[:8]}"
+        )
 
     @pytest.mark.asyncio
     async def test_no_limit_orders_for_remainder_only(self, service, mock_ibkr):
@@ -274,12 +281,15 @@ class TestPlaceTpLimitOrders:
                 },
             ],
         }
-        trade = make_trade(exit_settings=exit_settings)
+        tid = uuid4()
+        trade = make_trade(trade_id=tid, exit_settings=exit_settings)
         _entry, _stop, tp_oids = await service._place_broker_orders_for_trade(trade, 6100.0)
 
         assert len(tp_oids) == 1
         # Verify the order was placed for D21EMA (the pending one), not POC (filled)
-        mock_ibkr.place_limit_order.assert_called_once_with("MES", "BUY", 1, 5970.0)
+        mock_ibkr.place_limit_order.assert_called_once_with(
+            "MES", "BUY", 1, 5970.0, oca_group=f"kx_{str(tid)[:8]}"
+        )
 
     @pytest.mark.asyncio
     async def test_persists_tp_order_ids_and_targets_with_order_ids(
