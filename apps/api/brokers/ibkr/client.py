@@ -270,7 +270,10 @@ class IBKRClient:
 
         stop_price = round_price_for_ticker(stop_price, ticker)
         try:
-            order = StopOrder(action, quantity, stop_price)
+            # outsideRth + GTC: futures trades commonly live across the overnight
+            # Globex session; without these the stop is dormant outside RTH and
+            # expires at session boundary.
+            order = StopOrder(action, quantity, stop_price, outsideRth=True, tif="GTC")
             ib_trade = self._ib.placeOrder(contract, order)
             order_id: int = ib_trade.order.orderId  # ib_async types as Any
             self._orders[order_id] = ib_trade
@@ -313,7 +316,10 @@ class IBKRClient:
 
         limit_price = round_price_for_ticker(limit_price, ticker)
         try:
-            order = LimitOrder(action, quantity, limit_price)
+            # outsideRth + GTC: TP limits must be eligible to fill during the
+            # overnight Globex session, not just RTH; GTC keeps the order alive
+            # across session boundaries until cancelled.
+            order = LimitOrder(action, quantity, limit_price, outsideRth=True, tif="GTC")
             ib_trade = self._ib.placeOrder(contract, order)
             order_id: int = ib_trade.order.orderId
             self._orders[order_id] = ib_trade
