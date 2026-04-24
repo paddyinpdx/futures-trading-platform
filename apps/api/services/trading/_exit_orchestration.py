@@ -19,9 +19,11 @@ from decimal import Decimal
 from typing import List, Optional, cast
 from uuid import UUID
 
+from constants.market import PRE_ON_BE_BUFFER_POINTS
 from domain.types import ExitSettingsDict, TradeRow
 from schemas.trading_profiles import ExitSettings
 from utils.logger import log_error
+from utils.ticker import normalize_ticker
 
 from ._exit_rules import (
     check_stop_loss,
@@ -181,19 +183,21 @@ def evaluate_trade(
     trade: TradeRow,
     current_price: float,
     current_time: datetime,
-    is_eod_close_time: bool,
+    is_pre_on_flat_time: bool,
     ema_level: Optional[float] = None,
     is_friday_close: bool = False,
     prev_price: Optional[float] = None,
+    is_pre_on_be_window: bool = False,
 ) -> TradeEvaluation:
     """
     Pure function: evaluate all exit conditions for a single trade.
 
     Checks exits in priority order:
-    1. EOD close
-    2. Take profit targets (partial closes)
-    3. Stop loss (full close)
-    4. Tighter stop trigger (move stop, no exit)
+    1. Pre-ON forced flat (and Friday weekend flat)
+    2. Pre-ON best-effort BE move (tighter_stop only, no exit)
+    3. Take profit targets (partial closes)
+    4. Stop loss (full close)
+    5. Tighter stop trigger (move stop, no exit)
 
     Circuit breaker is handled separately (aggregate across all trades).
 
@@ -201,15 +205,19 @@ def evaluate_trade(
         trade: Trade row dict from database
         current_price: Current market price
         current_time: Current timestamp
-        is_eod_close_time: Whether we're past EOD exit time (either real EOD
-            with close_trades_at_end_of_rth enabled, or Friday weekend-flat)
+        is_pre_on_flat_time: Past the 14:15 PT force-flat moment (when
+            close_trades_before_on_session is enabled), or the Friday
+            weekend-flat rule is active. Closes the trade.
         ema_level: Unused, kept for API compatibility
-        is_friday_close: Whether the EOD-close trigger is the Friday weekend-flat
-            rule specifically (vs. a configured end-of-RTH close). Used only to
-            tag the exit reason so analysis can tell the two apart.
+        is_friday_close: Whether the forced-flat trigger is Friday weekend-flat
+            specifically (vs. the pre-ON daily flat). Used only to tag the
+            exit reason so analysis can tell the two apart.
         prev_price: Price at the previous check (per ticker). Forwarded to
             check_stop_loss for clean-cross detection; see that function's
             docstring.
+        is_pre_on_be_window: Inside [13:00, 14:15) PT with
+            close_trades_before_on_session enabled. Best-effort move stops to
+            entry when the trade is in profit past the per-ticker buffer.
 
     Returns:
         TradeEvaluation with decisions (no side effects applied)
@@ -235,20 +243,47 @@ def evaluate_trade(
         result.max_drawdown_update = (trade["id"], Decimal(str(pnl_points)))
 
     # =================================================================
-    # EOD CLOSE: Highest per-trade priority
+    # PRE-ON FORCED FLAT: Highest per-trade priority
     # =================================================================
-    if is_eod_close_time:
+    if is_pre_on_flat_time:
         result.exit = TradeExitDecision(
             trade_id=trade["id"],
             trade=trade,
-            reason="friday_flat" if is_friday_close else "eod_close",
+            reason="friday_flat" if is_friday_close else "pre_on_flat",
             exit_underlying=Decimal(str(current_price)),
         )
         return result
 
-    # Parse exit settings
     exit_settings_dict = parse_exit_settings_json(trade)
     remaining_qty = trade.get("remaining_quantity", trade.get("quantity", 1))
+
+    # =================================================================
+    # PRE-ON BEST-EFFORT BE MOVE
+    # Between 13:00 PT and 14:15 PT (when close_trades_before_on_session is
+    # enabled), if a trade is in profit past a per-ticker buffer, pull its
+    # stop up to entry so the upcoming forced flat can't close it at a loss.
+    # Only moves the stop closer — never loosens an already-tighter one.
+    # Falls through so same-tick TP/SL evaluation still runs.
+    # =================================================================
+    if is_pre_on_be_window:
+        ticker_raw = trade.get("ticker")
+        base = normalize_ticker(ticker_raw) if ticker_raw else None
+        buffer_pts = PRE_ON_BE_BUFFER_POINTS.get(base) if base else None
+        if buffer_pts is not None and pnl_points >= buffer_pts:
+            current_stop: float | None = None
+            if exit_settings_dict:
+                sl = exit_settings_dict.get("stop_loss")
+                if isinstance(sl, dict):
+                    sp = sl.get("price")
+                    if sp is not None:
+                        current_stop = float(sp)
+            is_long = direction in ("long", "bullish")
+            should_move = current_stop is None or (
+                (is_long and current_stop < entry_price)
+                or (not is_long and current_stop > entry_price)
+            )
+            if should_move:
+                result.tighter_stop = (trade["id"], entry_price, "pre_on_be")
     # =================================================================
     # TAKE PROFIT TARGETS
     # =================================================================

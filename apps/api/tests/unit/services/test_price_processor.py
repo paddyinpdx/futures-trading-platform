@@ -107,7 +107,7 @@ class TestPriceProcessorNoDirectTradeMonitoring:
     never call check_open_trades/check_pending_trades directly.
 
     This prevents the bug where a direct call used wrong defaults
-    (close_trades_at_end_of_rth=True) bypassing profile settings.
+    (close_trades_before_on_session=True) bypassing profile settings.
     """
 
     @pytest.mark.asyncio

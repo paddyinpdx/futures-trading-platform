@@ -477,21 +477,21 @@ export function TradingProfiles() {
                   </div>
                   <div
                     className='flex items-center gap-2'
-                    title='When enabled, all open trades are auto-closed 1 minute before market close. Disable to let trades carry over past RTH.'
+                    title='From 13:00 PT, best-effort move stops to break-even on in-profit trades (5pt MES / 12.5pt MNQ buffer). At 14:15 PT force-close anything still open so the account is flat before the CME maintenance window. Disable to let trades carry through the ON session.'
                   >
                     <input
                       type='checkbox'
-                      id='close_trades_at_end_of_rth'
-                      checked={editedSettings.management.close_trades_at_end_of_rth ?? true}
+                      id='close_trades_before_on_session'
+                      checked={editedSettings.management.close_trades_before_on_session ?? true}
                       onChange={(e) =>
-                        updateManagement({ close_trades_at_end_of_rth: e.target.checked })}
+                        updateManagement({ close_trades_before_on_session: e.target.checked })}
                       className='h-4 w-4'
                     />
                     <Label
-                      htmlFor='close_trades_at_end_of_rth'
-                      path='management.close_trades_at_end_of_rth'
+                      htmlFor='close_trades_before_on_session'
+                      path='management.close_trades_before_on_session'
                     >
-                      Close trades at end of RTH
+                      Close trades before ON session (14:15 PT)
                     </Label>
                   </div>
                 </div>

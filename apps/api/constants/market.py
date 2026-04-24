@@ -41,6 +41,19 @@ GLOBEX_MAINTENANCE_END = time_type(15, 0)  # Daily halt end
 GLOBEX_FRIDAY_CLOSE = time_type(17, 0)  # Friday final close
 FRIDAY_FLAT_TIME = time_type(13, 55)  # Go flat before weekend (5 min after RTH close)
 
+# Pre-ON trade management window (when management.close_trades_before_on_session is on):
+#   [PRE_ON_BE_WINDOW_START, PRE_ON_FLAT_TIME)  → best-effort move to BE on profit
+#   [PRE_ON_FLAT_TIME, GLOBEX_MAINTENANCE_END)  → force close all remaining trades
+PRE_ON_BE_WINDOW_START = RTH_CLOSE_TIME  # 13:00 PT
+PRE_ON_FLAT_TIME = GLOBEX_MAINTENANCE_START  # 14:15 PT
+
+# Minimum points in profit required before auto-moving stop to entry during pre-ON window.
+# Scaled per-ticker so the rule has the same "noise headroom" on NQ as on ES.
+PRE_ON_BE_BUFFER_POINTS: dict[str, float] = {
+    "MES": 5.0,
+    "MNQ": 12.5,
+}
+
 # Source families — sources that are considered equivalent for direction_change logic.
 # POWER_FAMILY: sources emitted by indicators/power-move.pine that participate
 # in same-family opposing-exit closes. PIN is a separate trade-opening source

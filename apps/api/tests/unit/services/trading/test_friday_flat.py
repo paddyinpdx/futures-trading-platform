@@ -2,7 +2,7 @@
 Tests for the Friday flat rule: always go flat before the weekend.
 
 Verifies that check_exits() triggers a close for open trades on Friday at 13:55 PT,
-independent of close_trades_at_end_of_rth setting.
+independent of close_trades_before_on_session setting.
 """
 
 from datetime import datetime
@@ -66,7 +66,7 @@ def _skip_trade_logs():
 
 
 class TestFridayFlat:
-    """Friday flat rule fires at 13:55 PT regardless of close_trades_at_end_of_rth."""
+    """Friday flat rule fires at 13:55 PT regardless of close_trades_before_on_session."""
 
     @pytest.mark.asyncio
     async def test_friday_close_fires_with_eod_disabled(self, db):
@@ -84,7 +84,7 @@ class TestFridayFlat:
             backtest_run_id=bt_run_id,
         )
 
-        # Check exits at 13:55 PT Friday — close_trades_at_end_of_rth=False
+        # Check exits at 13:55 PT Friday — close_trades_before_on_session=False
         tc = TimeContext(
             ticker="MES",
             current_time=datetime(2026, 3, 6, 13, 55, tzinfo=PT),
@@ -93,7 +93,7 @@ class TestFridayFlat:
             ticker="MES",
             current_price=6010.0,
             time_context=tc,
-            close_trades_at_end_of_rth=False,
+            close_trades_before_on_session=False,
             backtest_run_id=bt_run_id,
         )
 
@@ -124,7 +124,7 @@ class TestFridayFlat:
             ticker="MES",
             current_price=6010.0,
             time_context=tc,
-            close_trades_at_end_of_rth=False,
+            close_trades_before_on_session=False,
             backtest_run_id=bt_run_id,
         )
 
@@ -154,7 +154,7 @@ class TestFridayFlat:
             ticker="MES",
             current_price=6010.0,
             time_context=tc,
-            close_trades_at_end_of_rth=False,
+            close_trades_before_on_session=False,
             backtest_run_id=bt_run_id,
         )
 
@@ -186,7 +186,7 @@ class TestFridayFlat:
             ticker="MES",
             current_price=6010.0,
             time_context=tc,
-            close_trades_at_end_of_rth=False,
+            close_trades_before_on_session=False,
             backtest_run_id=bt_run_id,
         )
 

@@ -155,7 +155,7 @@ class TradeMonitoringSubscriber:
         # Resolve management flags — ProfileConfigService handles both
         # live (DB lookup) and backtest (override set by backtest_service).
         allow_opening_ext = False
-        close_at_eod = True  # Business default: close trades at EOD
+        close_pre_on = True  # Business default: flat before ON session
         daily_loss_limit: float | None = None
         max_open_contracts_overnight: int | None = None
         if self.get_profile_config_service:
@@ -165,17 +165,17 @@ class TradeMonitoringSubscriber:
                     mgmt = await pcs.get_management_settings()
                     if mgmt:
                         allow_opening_ext = mgmt.allow_opening_trades_during_extended_hours
-                        close_at_eod = mgmt.close_trades_at_end_of_rth
+                        close_pre_on = mgmt.close_trades_before_on_session
                         daily_loss_limit = mgmt.daily_loss_limit
                         max_open_contracts_overnight = mgmt.max_open_contracts_overnight
                 except Exception:  # noqa: BLE001 - event handler boundary
                     log_warning("Failed to load management settings, skipping tick")
                     return
 
-        # Only check during market hours for this ticker (skip check for backtests)
-        # Need extended hours if opening trades in ext hours OR if trades carry over (no EOD close)
+        # Only check during market hours for this ticker (skip check for backtests).
+        # Need extended hours if opening trades in ext hours OR if trades carry through the ON session.
         if not is_backtest and not is_market_open(
-            event.ticker, allow_extended_hours=(allow_opening_ext or not close_at_eod)
+            event.ticker, allow_extended_hours=(allow_opening_ext or not close_pre_on)
         ):
             return
 
@@ -201,7 +201,7 @@ class TradeMonitoringSubscriber:
                 event.ticker,
                 event.price,
                 time_context=event.time_context,
-                close_trades_at_end_of_rth=close_at_eod,
+                close_trades_before_on_session=close_pre_on,
                 daily_loss_limit=daily_loss_limit,
                 backtest_run_id=backtest_run_uuid,
                 max_open_contracts_overnight=max_open_contracts_overnight,

@@ -174,7 +174,7 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
         "tighter_stop": "tighter stop",
         "tp:remainder": "remainder take profit",
         "tp:custom": "custom take profit",
-        "eod_close": "end of day",
+        "pre_on_flat": "pre-ON flat",
         "friday_flat": "friday flat",
         "close_eod_due_to_margin_reqts": "overnight margin trim",
         "settlement": "settlement",

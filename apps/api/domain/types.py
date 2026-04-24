@@ -68,7 +68,7 @@ class TradingEngineProtocol(Protocol):
         ticker: str,
         price: float,
         time_context: Optional["TimeContext"] = None,
-        close_trades_at_end_of_rth: bool = True,
+        close_trades_before_on_session: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
@@ -1065,7 +1065,7 @@ class BacktestParamsDict(TypedDict, total=False):
     exit_on_loss_of_ema: JsonValue
     # Management settings
     allow_opening_trades_during_extended_hours: bool
-    close_trades_at_end_of_rth: bool
+    close_trades_before_on_session: bool
 
     # Optional - added conditionally
     backtest_run_id: str

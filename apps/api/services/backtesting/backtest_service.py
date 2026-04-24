@@ -87,13 +87,13 @@ import asyncio
 import json
 import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor
-from datetime import date, datetime, time as dt_time, timedelta
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Union, cast
 from uuid import UUID
 
 import pytz
 
-from constants.market import PT_TZ
+from constants.market import FRIDAY_FLAT_TIME, PRE_ON_FLAT_TIME, PT_TZ
 
 if TYPE_CHECKING:
     import asyncpg
@@ -299,7 +299,7 @@ def _format_settings_summary(settings: "ProfileSettings") -> str:
     sl = mgmt.exit_settings.stop_loss.initial if mgmt.exit_settings.stop_loss else None
     sl_str = f"{sl:.0f}pts" if sl is not None else "off"
     eth = "yes" if mgmt.allow_opening_trades_during_extended_hours else "no"
-    eod = "yes" if mgmt.close_trades_at_end_of_rth else "no"
+    eod = "yes" if mgmt.close_trades_before_on_session else "no"
     dll = f"${mgmt.daily_loss_limit:.0f}" if mgmt.daily_loss_limit is not None else "off"
 
     qty = settings.position.quantity
@@ -528,13 +528,13 @@ async def _run_backtest_impl(
                 log_info(f"Backtest {backtest_run_id} cancelled between days (DB)")
                 break
 
-            # Force EOD close before roll boundaries so no positions carry across
-            _original_eod_close = params.get("close_trades_at_end_of_rth", True)
+            # Force pre-ON flat before roll boundaries so no positions carry across
+            _original_flat_setting = params.get("close_trades_before_on_session", True)
             next_day_is_roll = test_date in _force_close_dates
             if next_day_is_roll:
-                params["close_trades_at_end_of_rth"] = True
-                if not _original_eod_close:
-                    log_info(f"Backtest: forcing EOD close on {test_date} (pre-rollover)")
+                params["close_trades_before_on_session"] = True
+                if not _original_flat_setting:
+                    log_info(f"Backtest: forcing pre-ON flat on {test_date} (pre-rollover)")
 
             # Modify params in place - it's created fresh from _config_to_params
             params["date"] = test_date.isoformat()
@@ -551,9 +551,9 @@ async def _run_backtest_impl(
                 is_last_day=(i == len(dates_to_test) - 1),
             )
 
-            # Restore original EOD close setting after pre-rollover override
+            # Restore original pre-ON setting after pre-rollover override
             if next_day_is_roll:
-                params["close_trades_at_end_of_rth"] = _original_eod_close
+                params["close_trades_before_on_session"] = _original_flat_setting
 
             # Stop processing further days if this day was cancelled
             if result.get("status") == "cancelled":
@@ -883,7 +883,7 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
         allow_opening_ext = (
             run_config.config_settings.management.allow_opening_trades_during_extended_hours
         )
-        close_at_eod = run_config.config_settings.management.close_trades_at_end_of_rth
+        close_at_eod = run_config.config_settings.management.close_trades_before_on_session
 
     params: BacktestParamsDict = {
         "date": run_config.date_start.isoformat(),
@@ -897,7 +897,7 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
         "trade_alert_qualification": run_config.qualification,
         "skip_qualification": run_config.skip_qualification,
         "allow_opening_trades_during_extended_hours": allow_opening_ext,
-        "close_trades_at_end_of_rth": close_at_eod,
+        "close_trades_before_on_session": close_at_eod,
     }
 
     if run_config.backtest_run_id:
@@ -946,13 +946,13 @@ async def _run_single_day_impl(
     allow_opening_trades_during_extended_hours = bool(
         params.get("allow_opening_trades_during_extended_hours", False)
     )
-    close_trades_at_end_of_rth = bool(params.get("close_trades_at_end_of_rth", True))
+    close_trades_before_on_session = bool(params.get("close_trades_before_on_session", True))
 
     log_debug(
         f"Backtest: trading {trade_ticker} ({instrument_type})"
         + (f" [multiplier: ${futures_multiplier}/pt]" if futures_multiplier else "")
         + (" [ext hours opening]" if allow_opening_trades_during_extended_hours else "")
-        + (" [no EOD close]" if not close_trades_at_end_of_rth else "")
+        + (" [no pre-ON flat]" if not close_trades_before_on_session else "")
     )
 
     # Initialize timing instrumentation
@@ -1174,7 +1174,7 @@ async def _run_single_day_impl(
     # When trades carry over (no EOD close), there may be open trades from
     # previous days. We must process price events from the start so their
     # exits (stop loss, take profit) can trigger.
-    if not close_trades_at_end_of_rth and backtest_run_id:
+    if not close_trades_before_on_session and backtest_run_id:
         from repositories.trades import _bt_cache
 
         if _bt_cache:
@@ -1315,54 +1315,45 @@ async def _run_single_day_impl(
             # This simplifies the backtester - it just publishes events and collects results
 
         # ===================================================================
-        # GUARANTEED EOD EVENT
-        # Inject a synthetic PriceUpdatedEvent at eod_exit_time so the
-        # TradeMonitoringService EOD logic fires even if the last real
-        # price tick arrived a few seconds early. Idempotent: if no
+        # GUARANTEED PRE-ON FLAT EVENT
+        # Inject a synthetic PriceUpdatedEvent at PRE_ON_FLAT_TIME so
+        # TradeMonitoringService's force-flat logic fires even if the last
+        # real price tick arrived a few seconds early. Idempotent: if no
         # trades are open, check_exits is a no-op.
-        # Always published so pending orders get cancelled at EOD.
-        # Trade closing respects close_trades_at_end_of_rth inside
-        # check_exits(). Skipped for same-day backtests when market
-        # hasn't reached EOD yet.
+        # Always published so pending orders get cancelled in the pre-ON
+        # window. Trade closing respects close_trades_before_on_session
+        # inside check_exits(). Skipped for same-day backtests when we
+        # haven't reached the pre-ON flat time yet.
         # ===================================================================
-        mc = trading_engine.market_close
-        eod_minute = mc.minute - 1
-        eod_hour = mc.hour
-        if eod_minute < 0:
-            eod_minute = 59
-            eod_hour -= 1
-        eod_exit_time = dt_time(eod_hour, eod_minute)
-        eod_dt = tz.localize(datetime.combine(backtest_date, eod_exit_time))
-        market_past_eod = datetime.now(tz) >= eod_dt
+        flat_dt = tz.localize(datetime.combine(backtest_date, PRE_ON_FLAT_TIME))
+        market_past_flat = datetime.now(tz) >= flat_dt
 
-        if not market_past_eod and has_processed_alerts:
-            log_info(f"Skipping EOD close: market still open (EOD at {eod_exit_time})")
+        if not market_past_flat and has_processed_alerts:
+            log_info(f"Skipping pre-ON flat: not yet reached (flat at {PRE_ON_FLAT_TIME})")
 
-        if has_processed_alerts and price_timeline and not cancelled and market_past_eod:
+        if has_processed_alerts and price_timeline and not cancelled and market_past_flat:
             last_price = price_timeline[-1][1]
-            time_context.current_time = eod_dt
-            timer.start("eod_close")
+            time_context.current_time = flat_dt
+            timer.start("pre_on_flat")
             await get_event_bus().publish(
                 "PriceUpdatedEvent",
                 PriceUpdatedEvent(
                     ticker=trade_ticker,
                     price=last_price,
-                    timestamp=eod_dt,
+                    timestamp=flat_dt,
                     time_context=time_context,
                     backtest_run_id=backtest_run_id,
                 ),
             )
-            timer.stop("eod_close")
+            timer.stop("pre_on_flat")
 
             # ===============================================================
             # FRIDAY FLAT: Go flat before the weekend (13:55 PT).
-            # Independent of close_trades_at_end_of_rth — trades may carry
+            # Independent of close_trades_before_on_session — trades may carry
             # overnight but never over the weekend. Fires as a synthetic
             # price event so check_exits() handles it via is_friday_close.
             # ===============================================================
             if backtest_date.weekday() == 4:  # Friday
-                from constants.market import FRIDAY_FLAT_TIME
-
                 friday_close_dt = tz.localize(datetime.combine(backtest_date, FRIDAY_FLAT_TIME))
                 time_context.current_time = friday_close_dt
                 await get_event_bus().publish(
@@ -1377,10 +1368,10 @@ async def _run_single_day_impl(
                 )
 
             # ===============================================================
-            # SAFETY NET: Force-close any trades still open after EOD event
-            # This handles cases where the event-driven close failed silently
-            # (e.g., exception swallowed by event bus). Without this, trades
-            # leak into the next day in multi-day backtests.
+            # SAFETY NET: Force-close any trades still open after the synthetic
+            # pre-ON / Friday-flat event. Handles cases where the event-driven
+            # close failed silently (e.g., exception swallowed by event bus).
+            # Without this, trades leak into the next day in multi-day backtests.
             # ===============================================================
             if backtest_run_id:
                 run_uuid = (
@@ -1392,17 +1383,17 @@ async def _run_single_day_impl(
                 from utils.time import today_pt
 
                 is_historical_end = is_last_day and (today_pt() - backtest_date).days > 1
-                if still_open and (close_trades_at_end_of_rth or is_friday or is_historical_end):
+                if still_open and (
+                    close_trades_before_on_session or is_friday or is_historical_end
+                ):
                     reason = (
                         "friday_flat"
-                        if is_friday and not close_trades_at_end_of_rth
+                        if is_friday and not close_trades_before_on_session
                         else "backtest_end"
-                        if is_historical_end and not close_trades_at_end_of_rth
-                        else "eod_close"
+                        if is_historical_end and not close_trades_before_on_session
+                        else "pre_on_flat"
                     )
-                    log_info(
-                        f"{len(still_open)} trades still open after EOD/{reason}, force-closing"
-                    )
+                    log_info(f"{len(still_open)} trades still open after {reason}, force-closing")
                     for trade in still_open:
                         await trading_engine.close_trade(
                             trade["id"], last_price, reason, time_context=time_context
@@ -1466,7 +1457,7 @@ async def _run_single_day_impl(
             CLOSED_STATUSES, run_uuid, day_start_dt, day_end_dt, date_field="closed_at"
         )
 
-        if not closed_trades and close_trades_at_end_of_rth:
+        if not closed_trades and close_trades_before_on_session:
             # No trades produced — suppress price coverage for this day (pure noise)
             # With extended hours, trades carry over between days, so intermediate
             # days may have 0 closed trades but still had meaningful trade activity.

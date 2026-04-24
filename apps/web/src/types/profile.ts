@@ -106,7 +106,7 @@ export interface TradingProfileSettings {
     max_open_contracts_overnight?: number | null
     daily_loss_limit?: number | null
     allow_opening_trades_during_extended_hours?: boolean
-    close_trades_at_end_of_rth?: boolean
+    close_trades_before_on_session?: boolean
     last_entry_time_during_rth?: string | null
     restrictions?: RestrictionCriterion[]
   }

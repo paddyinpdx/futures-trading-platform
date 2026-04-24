@@ -112,7 +112,7 @@ class TestTradeMonitoringSubscriberFailure:
     @pytest.mark.asyncio
     @patch("subscribers.price_subscriber.is_market_open", return_value=True)
     async def test_respects_close_at_eod_false(self, _mock_market_hours):
-        """When close_trades_at_end_of_rth=False, it's passed to check_open_trades."""
+        """When close_trades_before_on_session=False, it's passed to check_open_trades."""
         from subscribers.price_subscriber import TradeMonitoringSubscriber
 
         mock_engine = MagicMock()
@@ -122,7 +122,7 @@ class TestTradeMonitoringSubscriberFailure:
 
         mock_mgmt = MagicMock()
         mock_mgmt.allow_opening_trades_during_extended_hours = False
-        mock_mgmt.close_trades_at_end_of_rth = False
+        mock_mgmt.close_trades_before_on_session = False
         mock_mgmt.daily_loss_limit = None
 
         mock_pcs = MagicMock()
@@ -136,10 +136,10 @@ class TestTradeMonitoringSubscriberFailure:
         event = _make_price_event()
         await subscriber.handle(event)
 
-        # Verify close_trades_at_end_of_rth=False was passed through
+        # Verify close_trades_before_on_session=False was passed through
         mock_engine.check_open_trades.assert_called_once()
         call_kwargs = mock_engine.check_open_trades.call_args
-        assert call_kwargs.kwargs.get("close_trades_at_end_of_rth") is False
+        assert call_kwargs.kwargs.get("close_trades_before_on_session") is False
 
     @pytest.mark.asyncio
     async def test_no_profile_config_service_uses_business_defaults(self):
@@ -164,7 +164,7 @@ class TestTradeMonitoringSubscriberFailure:
         # Should proceed with business default (close_at_eod=True)
         mock_engine.check_open_trades.assert_called_once()
         call_kwargs = mock_engine.check_open_trades.call_args
-        assert call_kwargs.kwargs.get("close_trades_at_end_of_rth") is True
+        assert call_kwargs.kwargs.get("close_trades_before_on_session") is True
 
 
 # =============================================================================

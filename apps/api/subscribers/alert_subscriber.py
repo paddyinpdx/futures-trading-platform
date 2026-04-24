@@ -1268,6 +1268,8 @@ class TradeOpeningSubscriber:
                 from services.trading._qualification import TradeAlertQualificationResult
 
                 qd = event.qualification_details
+                adj_q_raw = qd.get("adjusted_quantity")
+                adj_q = int(adj_q_raw) if isinstance(adj_q_raw, (int, float)) else None
                 qualification_result = TradeAlertQualificationResult(
                     action=str(qd.get("action", "trade")),
                     tags=cast(list[str], qd.get("tags", [])),
@@ -1276,6 +1278,7 @@ class TradeOpeningSubscriber:
                     nearest_resistance=cast(
                         Optional[NearestLevelDict], qd.get("nearest_resistance")
                     ),
+                    adjusted_quantity=adj_q,
                 )
 
             effective_account = account_name or ("Backtest" if is_backtest else None)

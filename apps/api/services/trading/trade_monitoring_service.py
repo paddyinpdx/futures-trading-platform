@@ -21,10 +21,18 @@ from uuid import UUID
 
 import pytz
 
+from constants.market import (
+    FRIDAY_FLAT_TIME,
+    GLOBEX_MAINTENANCE_END,
+    PRE_ON_BE_WINDOW_START,
+    PRE_ON_FLAT_TIME,
+    is_bbrev_source,
+)
 from context import TimeContext
 from repositories import Repositories
 from services.trading.trade_logger import TradeLogger
 from utils.logger import log_debug, log_info
+from utils.time import session_range_utc, to_pt, trading_date_for
 
 from ._exit_orchestration import (
     TradeExitDecision,
@@ -48,7 +56,7 @@ class TradeMonitoringService:
 
     Responsibilities:
     - Check price-based exits (stop loss, take profit, tighter stop)
-    - Check EOD close (1 min before market close)
+    - Manage the pre-ON window (BE move 13:00-14:15 PT, force flat 14:15 PT)
     - Track peak P&L and drawdown
 
     Does NOT:
@@ -82,15 +90,6 @@ class TradeMonitoringService:
         self._prev_price_by_ticker: dict[str, float] = {}
 
         self.market_close = self._parse_time(system_config.market_close)
-        close_parts = system_config.market_close.split(":")
-        close_hour = int(close_parts[0])
-        close_minute = int(close_parts[1])
-        eod_minute = close_minute - 1
-        eod_hour = close_hour
-        if eod_minute < 0:
-            eod_minute = 59
-            eod_hour -= 1
-        self.eod_exit_time = time(eod_hour, eod_minute)
 
     # =========================================================================
     # PUBLIC API
@@ -101,7 +100,7 @@ class TradeMonitoringService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        close_trades_at_end_of_rth: bool = True,
+        close_trades_before_on_session: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
@@ -111,18 +110,21 @@ class TradeMonitoringService:
 
         Evaluates exits in priority order:
         0. Daily loss circuit breaker (closes ALL trades when combined P&L exceeds limit)
-        1. EOD close (1 minute before market close)
-        2. Key Level TP (partial close at structural level)
-        3. Remainder TP (close remaining at fixed points)
-        4. Scale-out targets (manual price targets set via UI)
-        5. Stop loss
-        6. Tighter stop trigger (move stop, no exit)
+        1. Pre-ON forced flat (14:15 PT) and Friday weekend-flat
+        2. Pre-ON best-effort BE move (13:00-14:15 PT, tighter_stop only)
+        3. Key Level TP (partial close at structural level)
+        4. Remainder TP (close remaining at fixed points)
+        5. Scale-out targets (manual price targets set via UI)
+        6. Stop loss
+        7. Tighter stop trigger (move stop, no exit)
 
         Args:
             ticker: Ticker symbol to check
             current_price: Current price
             time_context: TimeContext providing current_time. If None, creates one with current time.
-            close_trades_at_end_of_rth: If True, auto-close trades 1 min before market close
+            close_trades_before_on_session: If True, manage open trades into the
+                pre-ON window — best-effort move stop to entry on profit from 13:00 PT,
+                force-close everything still open at 14:15 PT.
             daily_loss_limit: If set, close all trades when combined P&L exceeds this limit
             backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
 
@@ -159,8 +161,6 @@ class TradeMonitoringService:
         # Session-based (3PM PT), cross-ticker: includes carryover trades.
         # =================================================================
         if daily_loss_limit is not None:
-            from utils.time import session_range_utc, trading_date_for
-
             today_start, _ = session_range_utc(trading_date_for(current_timestamp))
 
             # Get realized P&L for all trades closed today (including carryover)
@@ -224,28 +224,29 @@ class TradeMonitoringService:
                     )
                 return result
 
-        from utils.time import to_pt
-
         check_time_pt = to_pt(current_timestamp)
         check_time_of_day = check_time_pt.time()
 
-        # Track if we're in the EOD window (between market close and session boundary)
-        # After 15:00 PT we're in the next session — is_eod must be False
-        from constants.market import FRIDAY_FLAT_TIME, MAINTENANCE_END
-
-        session_boundary = time(
-            int(MAINTENANCE_END.split(":")[0]), int(MAINTENANCE_END.split(":")[1])
+        # Pre-ON window spans RTH close (13:00 PT) through ON session start
+        # (15:00 PT). Within it:
+        #   [13:00, 14:15)  → best-effort BE move when setting is enabled
+        #   [14:15, 15:00)  → force flat when setting is enabled
+        in_pre_on_window = PRE_ON_BE_WINDOW_START <= check_time_of_day < GLOBEX_MAINTENANCE_END
+        is_pre_on_be_window = (
+            close_trades_before_on_session
+            and PRE_ON_BE_WINDOW_START <= check_time_of_day < PRE_ON_FLAT_TIME
         )
-        is_eod = self.eod_exit_time <= check_time_of_day < session_boundary
-
+        in_pre_on_flat_window = (
+            close_trades_before_on_session
+            and PRE_ON_FLAT_TIME <= check_time_of_day < GLOBEX_MAINTENANCE_END
+        )
         is_friday_close = check_time_pt.weekday() == 4 and check_time_of_day >= FRIDAY_FLAT_TIME
-        result.is_eod = is_eod or is_friday_close
-        # EOD close requires its own flag; Friday close is independent
-        is_eod_close_time = (close_trades_at_end_of_rth and is_eod) or is_friday_close
-        if is_eod_close_time:
-            log_debug(f"EOD close time reached ({check_time_of_day}), will close all open trades")
-
-        from constants.market import is_bbrev_source
+        # is_eod kept as the trade_service signal to cancel pending orders whenever
+        # we're inside the pre-ON window or Friday flat, regardless of setting.
+        result.is_eod = in_pre_on_window or is_friday_close
+        is_pre_on_flat_time = in_pre_on_flat_window or is_friday_close
+        if is_pre_on_flat_time:
+            log_debug(f"Pre-ON flat time reached ({check_time_of_day}), will close all open trades")
 
         prev_price = self._prev_price_by_ticker.get(ticker)
 
@@ -255,9 +256,10 @@ class TradeMonitoringService:
                 trade=trade,
                 current_price=current_price,
                 current_time=current_timestamp,
-                is_eod_close_time=is_eod_close_time,
+                is_pre_on_flat_time=is_pre_on_flat_time,
                 is_friday_close=is_friday_close,
                 prev_price=prev_price,
+                is_pre_on_be_window=is_pre_on_be_window,
             )
 
             # Apply evaluation results
@@ -291,16 +293,21 @@ class TradeMonitoringService:
                 (skip_trade_id,) = evaluation.tighter_stop_skip
                 await self.repos.trades.mark_tighter_stop_triggered(skip_trade_id)
 
-            # Trade has no exit_settings and not EOD time - will exit at EOD
-            if not trade.get("exit_settings") and not is_eod_close_time:
-                log_debug(f"Trade {trade['id']} has no exit_settings - will exit at EOD")
+            # Trade has no exit_settings and not pre-ON flat time - will exit at flat
+            if not trade.get("exit_settings") and not is_pre_on_flat_time:
+                log_debug(f"Trade {trade['id']} has no exit_settings - will exit at pre-ON flat")
 
         # =================================================================
-        # EOD MARGIN TRIMMING: Close excess trades to meet overnight limit.
-        # Runs at EOD regardless of close_trades_at_end_of_rth. If EOD close
-        # already closed all trades, this is a no-op.
+        # PRE-ON MARGIN TRIMMING: Close excess trades to meet overnight limit.
+        # Runs across the whole pre-ON window regardless of
+        # close_trades_before_on_session. If forced flat already closed all
+        # trades, this is a no-op.
         # =================================================================
-        if is_eod and max_open_contracts_overnight is not None and not is_eod_close_time:
+        if (
+            in_pre_on_window
+            and max_open_contracts_overnight is not None
+            and not is_pre_on_flat_time
+        ):
             closed_ids = {e.trade_id for e in result.exits}
             full_margin_exits, partial_margin_exits = evaluate_margin_trim(
                 open_trades=open_trades,
@@ -313,7 +320,7 @@ class TradeMonitoringService:
                 result.partial_close_exits.extend(partial_margin_exits)
                 trimmed_contracts = sum(p.quantity for p in partial_margin_exits)
                 log_info(
-                    f"EOD margin trim: closing {len(full_margin_exits)} trades "
+                    f"Pre-ON margin trim: closing {len(full_margin_exits)} trades "
                     f"and partial-closing {trimmed_contracts} contracts on "
                     f"{len(partial_margin_exits)} trades to meet overnight limit "
                     f"{max_open_contracts_overnight}"

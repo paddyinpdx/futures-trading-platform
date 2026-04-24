@@ -22,6 +22,7 @@ PT_TZ = __import__("pytz").timezone("US/Pacific")
 
 def _trade(
     *,
+    ticker: str = "MES",
     direction: str = "long",
     entry_price: float = 6000.0,
     exit_settings: dict | str | None = None,
@@ -38,7 +39,7 @@ def _trade(
         es = json.dumps(es)
     return {
         "id": uuid4(),
-        "ticker": "MES",
+        "ticker": ticker,
         "direction": direction,
         "entry_price": Decimal(str(entry_price)),
         "exit_settings": es,
@@ -121,70 +122,214 @@ class TestPnLTracking:
 
 
 # =============================================================================
-# EOD Close
+# Pre-ON Forced Flat
 # =============================================================================
 
 
-class TestEODClose:
-    """EOD close is highest per-trade priority."""
+class TestPreOnFlat:
+    """Pre-ON forced flat is highest per-trade priority."""
 
-    def test_eod_close_returns_exit(self):
+    def test_pre_on_flat_returns_exit(self):
         trade = _trade()
-        ev = evaluate_trade(trade, 6010.0, NOW, is_eod_close_time=True, ema_level=None)
+        ev = evaluate_trade(trade, 6010.0, NOW, is_pre_on_flat_time=True, ema_level=None)
         assert ev.exit is not None
-        assert ev.exit.reason == "eod_close"
+        assert ev.exit.reason == "pre_on_flat"
         assert ev.exit.exit_underlying == Decimal("6010.0")
 
-    def test_eod_close_still_tracks_pnl(self):
-        """P&L updates happen before EOD check."""
+    def test_pre_on_flat_still_tracks_pnl(self):
+        """P&L updates happen before the flat check."""
         trade = _trade(entry_price=6000.0)
-        ev = evaluate_trade(trade, 6010.0, NOW, is_eod_close_time=True, ema_level=None)
+        ev = evaluate_trade(trade, 6010.0, NOW, is_pre_on_flat_time=True, ema_level=None)
         assert ev.exit is not None
-        assert ev.exit.reason == "eod_close"
-        # Peak P&L should still be tracked
+        assert ev.exit.reason == "pre_on_flat"
         assert ev.peak_pnl_update is not None
 
-    def test_eod_close_preempts_stop_loss(self):
-        """EOD fires even when stop loss is also triggered."""
+    def test_pre_on_flat_preempts_stop_loss(self):
+        """Flat fires even when stop loss is also triggered."""
         trade = _trade(exit_settings=STOP_LONG)
-        # Price below stop (5950) — both EOD and stop would trigger
-        ev = evaluate_trade(trade, 5940.0, NOW, is_eod_close_time=True, ema_level=None)
+        ev = evaluate_trade(trade, 5940.0, NOW, is_pre_on_flat_time=True, ema_level=None)
         assert ev.exit is not None
-        assert ev.exit.reason == "eod_close"  # Not stop_loss
+        assert ev.exit.reason == "pre_on_flat"
 
-    def test_no_eod_when_flag_false(self):
+    def test_no_flat_when_flag_false(self):
         trade = _trade()
-        ev = evaluate_trade(trade, 6010.0, NOW, is_eod_close_time=False, ema_level=None)
+        ev = evaluate_trade(trade, 6010.0, NOW, is_pre_on_flat_time=False, ema_level=None)
         assert ev.exit is None
 
     def test_friday_flat_tags_distinct_reason(self):
-        """When the EOD trigger is Friday weekend-flat, the exit is tagged
-        friday_flat rather than eod_close so analysis can tell the two apart."""
+        """When the flat trigger is Friday weekend-flat, the exit is tagged
+        friday_flat rather than pre_on_flat so analysis can tell the two apart."""
         trade = _trade()
         ev = evaluate_trade(
             trade,
             6010.0,
             NOW,
-            is_eod_close_time=True,
+            is_pre_on_flat_time=True,
             ema_level=None,
             is_friday_close=True,
         )
         assert ev.exit is not None
         assert ev.exit.reason == "friday_flat"
 
-    def test_eod_close_default_when_friday_flag_false(self):
-        """is_friday_close defaults to False, so existing callers get eod_close."""
+    def test_pre_on_flat_default_when_friday_flag_false(self):
+        """is_friday_close defaults to False → exit reason is pre_on_flat."""
         trade = _trade()
         ev = evaluate_trade(
             trade,
             6010.0,
             NOW,
-            is_eod_close_time=True,
+            is_pre_on_flat_time=True,
             ema_level=None,
             is_friday_close=False,
         )
         assert ev.exit is not None
-        assert ev.exit.reason == "eod_close"
+        assert ev.exit.reason == "pre_on_flat"
+
+
+# =============================================================================
+# Pre-ON Best-Effort BE Move
+# =============================================================================
+
+
+class TestPreOnBEWindow:
+    """During 13:00–14:15 PT, in-profit trades get stop bumped to entry."""
+
+    def test_be_move_fires_for_mes_long_at_buffer(self):
+        """MES buffer is 5 pts; +5 is exactly the threshold and should trigger."""
+        trade = _trade(ticker="MES", entry_price=6000.0, exit_settings=STOP_LONG)
+        ev = evaluate_trade(
+            trade,
+            6005.0,
+            NOW,
+            is_pre_on_flat_time=False,
+            is_pre_on_be_window=True,
+        )
+        assert ev.tighter_stop is not None
+        tid, new_stop, level = ev.tighter_stop
+        assert tid == trade["id"]
+        assert new_stop == 6000.0
+        assert level == "pre_on_be"
+        assert ev.exit is None  # BE move does not close the trade
+
+    def test_be_move_does_not_fire_below_mes_buffer(self):
+        trade = _trade(ticker="MES", entry_price=6000.0, exit_settings=STOP_LONG)
+        ev = evaluate_trade(
+            trade,
+            6004.99,
+            NOW,
+            is_pre_on_flat_time=False,
+            is_pre_on_be_window=True,
+        )
+        assert ev.tighter_stop is None
+
+    def test_be_move_uses_mnq_buffer_of_twelve_and_a_half(self):
+        """MNQ scales 2.5x — buffer is 12.5 pts."""
+        trade = _trade(
+            ticker="MNQ",
+            entry_price=22_000.0,
+            exit_settings={"stop_loss": {"price": 21_950.0, "initial": 50.0}},
+        )
+        ev_below = evaluate_trade(
+            trade,
+            22_012.0,
+            NOW,
+            is_pre_on_flat_time=False,
+            is_pre_on_be_window=True,
+        )
+        assert ev_below.tighter_stop is None
+
+        ev_at = evaluate_trade(
+            trade,
+            22_012.5,
+            NOW,
+            is_pre_on_flat_time=False,
+            is_pre_on_be_window=True,
+        )
+        assert ev_at.tighter_stop is not None
+        assert ev_at.tighter_stop[1] == 22_000.0
+
+    def test_be_move_does_not_loosen_already_tighter_stop(self):
+        """If stop is already at/above entry, leave it alone."""
+        trade = _trade(
+            ticker="MES",
+            entry_price=6000.0,
+            exit_settings={"stop_loss": {"price": 6005.0, "initial": -5.0}},
+        )
+        ev = evaluate_trade(
+            trade,
+            6010.0,
+            NOW,
+            is_pre_on_flat_time=False,
+            is_pre_on_be_window=True,
+        )
+        assert ev.tighter_stop is None
+
+    def test_be_move_handles_missing_stop(self):
+        """Trade with no resolved stop price still gets BE move."""
+        trade = _trade(ticker="MES", entry_price=6000.0, exit_settings=None)
+        ev = evaluate_trade(
+            trade,
+            6010.0,
+            NOW,
+            is_pre_on_flat_time=False,
+            is_pre_on_be_window=True,
+        )
+        assert ev.tighter_stop is not None
+        assert ev.tighter_stop[1] == 6000.0
+
+    def test_be_move_short_direction(self):
+        """Short trade in profit below entry should get stop pulled down to entry."""
+        trade = _trade(
+            ticker="MES",
+            entry_price=6000.0,
+            direction="short",
+            exit_settings={"stop_loss": {"price": 6050.0, "initial": 50.0}},
+        )
+        ev = evaluate_trade(
+            trade,
+            5995.0,
+            NOW,
+            is_pre_on_flat_time=False,
+            is_pre_on_be_window=True,
+        )
+        assert ev.tighter_stop is not None
+        assert ev.tighter_stop[1] == 6000.0
+
+    def test_be_move_does_not_fire_when_flag_false(self):
+        trade = _trade(ticker="MES", entry_price=6000.0, exit_settings=STOP_LONG)
+        ev = evaluate_trade(
+            trade,
+            6010.0,
+            NOW,
+            is_pre_on_flat_time=False,
+            is_pre_on_be_window=False,
+        )
+        assert ev.tighter_stop is None
+
+    def test_be_move_yields_to_forced_flat(self):
+        """At 14:15 PT we're flat, not BE-moving — flat wins."""
+        trade = _trade(ticker="MES", entry_price=6000.0, exit_settings=STOP_LONG)
+        ev = evaluate_trade(
+            trade,
+            6010.0,
+            NOW,
+            is_pre_on_flat_time=True,
+            is_pre_on_be_window=True,  # window is still open in time, but flat wins
+        )
+        assert ev.exit is not None
+        assert ev.exit.reason == "pre_on_flat"
+
+    def test_unknown_ticker_does_not_crash(self):
+        trade = _trade(ticker="SPX", entry_price=6000.0, exit_settings=STOP_LONG)
+        ev = evaluate_trade(
+            trade,
+            6100.0,
+            NOW,
+            is_pre_on_flat_time=False,
+            is_pre_on_be_window=True,
+        )
+        # No buffer defined → no BE move, but also no exception.
+        assert ev.tighter_stop is None
 
 
 # =============================================================================
@@ -458,7 +603,7 @@ class TestStopLoss:
             trade,
             current_price=26738.25,
             current_time=NOW,
-            is_eod_close_time=False,
+            is_pre_on_flat_time=False,
             ema_level=None,
             prev_price=26636.25,
         )
@@ -474,7 +619,7 @@ class TestStopLoss:
             trade,
             current_price=6060.0,
             current_time=NOW,
-            is_eod_close_time=False,
+            is_pre_on_flat_time=False,
             ema_level=None,
             prev_price=6055.0,  # Already above stop of 6050 from previous tick
         )
@@ -488,7 +633,7 @@ class TestStopLoss:
             trade,
             current_price=5900.0,
             current_time=NOW,
-            is_eod_close_time=False,
+            is_pre_on_flat_time=False,
             ema_level=None,
             prev_price=5955.0,
         )
@@ -772,14 +917,14 @@ class TestParseExitSettingsJson:
 class TestDecisionFields:
     """Assert all fields on exit/partial close decisions (kills field=None mutants)."""
 
-    def test_eod_exit_has_correct_fields(self):
+    def test_pre_on_flat_exit_has_correct_fields(self):
         trade = _trade(entry_price=6000.0)
-        ev = evaluate_trade(trade, 6010.0, NOW, is_eod_close_time=True, ema_level=None)
+        ev = evaluate_trade(trade, 6010.0, NOW, is_pre_on_flat_time=True, ema_level=None)
         assert ev.exit is not None
         assert ev.exit.trade_id == trade["id"]
         assert ev.exit.trade is trade
         assert ev.exit.exit_underlying == Decimal("6010.0")
-        assert ev.exit.reason == "eod_close"
+        assert ev.exit.reason == "pre_on_flat"
 
     def test_stop_loss_exit_has_correct_fields(self):
         trade = _trade(exit_settings=STOP_LONG)

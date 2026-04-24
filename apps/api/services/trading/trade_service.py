@@ -67,7 +67,7 @@ from services.profile_config import get_profile_config_service
 from utils.config import get_trading_account_label
 from utils.exceptions import CircuitBreakerBlockedError
 
-from utils.instruments import compute_open_trade_pnl, get_contract_multiplier
+from utils.instruments import compute_open_trade_pnl, get_contract_multiplier, is_market_open
 from utils.tvid import lookup_zone_tvid
 from events import (
     TradeClosedEvent,
@@ -1186,7 +1186,7 @@ class TradeService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        close_trades_at_end_of_rth: bool = True,
+        close_trades_before_on_session: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
@@ -1200,7 +1200,7 @@ class TradeService:
             ticker: Ticker symbol to check
             current_price: Current price
             time_context: TimeContext for time-aware operations (None for live trading)
-            close_trades_at_end_of_rth: If True, auto-close trades at EOD
+            close_trades_before_on_session: If True, manage open trades into the pre-ON window (BE move at 13:00 PT, forced flat at 14:15 PT)
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
             backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
             max_open_contracts_overnight: Max contracts allowed overnight (None = no limit)
@@ -1212,7 +1212,7 @@ class TradeService:
             ticker=ticker,
             current_price=current_price,
             time_context=time_context,
-            close_trades_at_end_of_rth=close_trades_at_end_of_rth,
+            close_trades_before_on_session=close_trades_before_on_session,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
             max_open_contracts_overnight=max_open_contracts_overnight,
@@ -1223,7 +1223,7 @@ class TradeService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        close_trades_at_end_of_rth: bool = True,
+        close_trades_before_on_session: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
@@ -1241,7 +1241,7 @@ class TradeService:
             ticker: Ticker symbol
             current_price: Current underlying price
             time_context: TimeContext for time-aware operations (None for live trading)
-            close_trades_at_end_of_rth: If True, auto-close trades at EOD
+            close_trades_before_on_session: If True, manage open trades into the pre-ON window (BE move at 13:00 PT, forced flat at 14:15 PT)
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
             backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
 
@@ -1253,7 +1253,7 @@ class TradeService:
             ticker,
             current_price,
             time_context=time_context,
-            close_trades_at_end_of_rth=close_trades_at_end_of_rth,
+            close_trades_before_on_session=close_trades_before_on_session,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
             max_open_contracts_overnight=max_open_contracts_overnight,
@@ -1421,7 +1421,7 @@ class TradeService:
             )
             await get_event_bus().publish("TradeClosedEvent", trade_event)
 
-        # Cancel all pending orders at EOD (regardless of close_trades_at_end_of_rth)
+        # Cancel all pending orders in the pre-ON window (regardless of setting)
         if result.is_eod:
             pending = await self.trade_repo.get_pending_trades_by_ticker(ticker)
             sim_closed_at = time_context.current_time if time_context else None
@@ -1437,7 +1437,7 @@ class TradeService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        close_trades_at_end_of_rth: bool = True,
+        close_trades_before_on_session: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
@@ -1452,7 +1452,7 @@ class TradeService:
             ticker: Ticker symbol
             current_price: Current underlying price
             time_context: TimeContext for time-aware operations (None for live trading)
-            close_trades_at_end_of_rth: If True, auto-close trades at EOD
+            close_trades_before_on_session: If True, manage open trades into the pre-ON window (BE move at 13:00 PT, forced flat at 14:15 PT)
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
             backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
             max_open_contracts_overnight: Max contracts allowed overnight (None = no limit)
@@ -1464,7 +1464,7 @@ class TradeService:
             ticker,
             current_price,
             time_context=time_context,
-            close_trades_at_end_of_rth=close_trades_at_end_of_rth,
+            close_trades_before_on_session=close_trades_before_on_session,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
             max_open_contracts_overnight=max_open_contracts_overnight,
@@ -2268,6 +2268,37 @@ class TradeService:
             log_debug(
                 f"_create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
             )
+
+        # Overnight-cap safety net: clamp trade_quantity when opening outside RTH.
+        # The qualifier already reduces qty in the alert-driven path, but other
+        # paths can bypass that — e.g., a pending limit order created during RTH
+        # (qty sized against max_open_contracts_rth) that triggers later during
+        # the ON session with a tighter max_open_contracts_overnight.
+        _eff_time = simulation_timestamp if simulation_timestamp else datetime.now(self.tz)
+        if not is_market_open(ticker, _eff_time, allow_extended_hours=False):
+            _cfg_svc = get_profile_config_service()
+            _mgmt = await _cfg_svc.get_management_settings() if _cfg_svc else None
+            _max_on = _mgmt.max_open_contracts_overnight if _mgmt else None
+            if _max_on is not None:
+                _bt_uuid = UUID(backtest_run_id) if backtest_run_id else None
+                _open = await self.trade_repo.get_open_trades_by_ticker(
+                    ticker=ticker, backtest_run_id=_bt_uuid
+                )
+                _open_qty = sum(
+                    int(t.get("remaining_quantity") or t.get("quantity") or 0) for t in _open
+                )
+                _available = _max_on - _open_qty
+                if _available < trade_quantity:
+                    log_info(
+                        f"Overnight cap clamp: qty {trade_quantity} → "
+                        f"{max(0, _available)} ({_open_qty}/{_max_on} already open)"
+                    )
+                    trade_quantity = max(0, _available)
+                if trade_quantity <= 0:
+                    raise ValueError(
+                        f"Overnight cap exhausted for {ticker}: {_open_qty}/{_max_on} already open"
+                    )
+
         # Close opposite direction trades before opening new one.
         alert_source = alert.get("source", "")
         # Source-aware: only close trades from the same "family" as the new trade.

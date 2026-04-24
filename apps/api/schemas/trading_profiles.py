@@ -652,10 +652,12 @@ class ManagementSettings(BaseModel):
         description="Allow opening new trades outside RTH. Extends futures hours to 14:15 PT / 15:00+ PT "
         "and shows extended hours alerts in UI.",
     )
-    close_trades_at_end_of_rth: bool = Field(
+    close_trades_before_on_session: bool = Field(
         default=True,
-        description="Auto-close all open trades 1 minute before market close. "
-        "When disabled, trades carry over past RTH.",
+        description="Manage open trades into the pre-ON window: from 13:00 PT, "
+        "best-effort move in-profit trades' stops to break-even; at 14:15 PT "
+        "force-close anything still open so the account is flat before the CME "
+        "maintenance window and the ON session. When disabled, trades carry over.",
     )
 
     @model_validator(mode="before")
@@ -669,11 +671,21 @@ class ManagementSettings(BaseModel):
             data.pop("rev_as_exit", None)
             data.pop("rev_as_exit_skip_gates", None)
             data.pop("rev_exit_outside_windows", None)
+            # Migrate close_trades_at_end_of_rth → close_trades_before_on_session
+            # (runs before the older allow_extended_hours shim so the more-recent
+            # explicit key wins if both somehow coexist).
+            if (
+                "close_trades_at_end_of_rth" in data
+                and "close_trades_before_on_session" not in data
+            ):
+                data["close_trades_before_on_session"] = data.pop("close_trades_at_end_of_rth")
+            else:
+                data.pop("close_trades_at_end_of_rth", None)
             # Migrate old allow_extended_hours to new split fields
             if "allow_extended_hours" in data:
                 old = data.pop("allow_extended_hours")
                 data.setdefault("allow_opening_trades_during_extended_hours", old)
-                data.setdefault("close_trades_at_end_of_rth", not old)
+                data.setdefault("close_trades_before_on_session", not old)
             # Migrate last_entry_time → last_entry_time_during_rth
             if "last_entry_time" in data and "last_entry_time_during_rth" not in data:
                 data["last_entry_time_during_rth"] = data.pop("last_entry_time")
