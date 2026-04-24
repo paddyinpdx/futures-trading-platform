@@ -7,11 +7,13 @@ more contracts than max_open_contracts_overnight allows when outside RTH.
 """
 
 from datetime import datetime
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from context import TimeContext
+from domain.types import ParsedTradeAlertDict, TradeRow
 from schemas.system_config import SystemConfig
 from services.trading.trade_logger import disable_skip_mode, enable_skip_mode
 from services.trading.trade_service import TradeService
@@ -49,21 +51,23 @@ async def _call_create_trade(
     service: TradeService,
     qty_override: int,
     current_time_pt: datetime,
-) -> dict:
+) -> TradeRow:
     """Call _create_trade with an ON-session time context and minimal mocks."""
-    # Mock price provider to return a concrete price
     mock_pp = MagicMock()
     mock_pp.get_price = AsyncMock(return_value=6000.0)
     service.price_provider = mock_pp
 
     tc = TimeContext(ticker="MES", current_time=current_time_pt)
 
-    alert = {
-        "ticker": "MES",
-        "direction": "long",
-        "source": "REV",
-        "price": 6000.0,
-    }
+    alert: ParsedTradeAlertDict = cast(
+        ParsedTradeAlertDict,
+        {
+            "ticker": "MES",
+            "direction": "long",
+            "source": "REV",
+            "price": 6000.0,
+        },
+    )
     return await service._create_trade(
         None,  # alert_id
         alert,
