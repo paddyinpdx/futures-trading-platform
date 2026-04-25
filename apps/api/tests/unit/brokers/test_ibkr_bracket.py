@@ -412,7 +412,7 @@ class TestPlaceBracketOrderValidation:
                 quantity=2,
                 entry_type="market",
                 stop_price=19990.0,
-                tp_slots=(),  # type: ignore[arg-type]
+                tp_slots=(),
             )
 
     @pytest.mark.asyncio
@@ -424,7 +424,7 @@ class TestPlaceBracketOrderValidation:
                 quantity=2,
                 entry_type="market",
                 stop_price=19990.0,
-                tp_slots=(_tp_slots()[0],),  # type: ignore[arg-type]
+                tp_slots=(_tp_slots()[0],),
             )
 
     @pytest.mark.asyncio
@@ -437,7 +437,7 @@ class TestPlaceBracketOrderValidation:
                 quantity=3,
                 entry_type="market",
                 stop_price=19990.0,
-                tp_slots=(*_tp_slots(), extra),  # type: ignore[arg-type]
+                tp_slots=(*_tp_slots(), extra),
             )
 
     @pytest.mark.asyncio

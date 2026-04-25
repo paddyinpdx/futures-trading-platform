@@ -27,6 +27,7 @@ from ib_async import (
     Index,
     LimitOrder,
     MarketOrder,
+    Order,
     StopOrder,
     Ticker,
 )
@@ -431,7 +432,9 @@ class IBKRClient:
         tp1_oid = self._ib.client.getReqId()
         tp2_oid = self._ib.client.getReqId()
 
+        parent_order: Order
         if entry_type == "limit":
+            assert rounded_entry_limit is not None
             parent_order = LimitOrder(
                 entry_action,
                 quantity,
