@@ -40,5 +40,5 @@ scripts/backtesting/*.json
 # Vitest HTML report artifacts
 apps/web/html/
 
-# Trade analysis charts
-tmp/trade-charts/
+# Scratch / ad-hoc analysis (notebooks, simulations, charts) — never committed
+tmp/
