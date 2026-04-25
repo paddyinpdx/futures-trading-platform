@@ -659,6 +659,13 @@ class ManagementSettings(BaseModel):
         "force-close anything still open so the account is flat before the CME "
         "maintenance window and the ON session. When disabled, trades carry over.",
     )
+    go_flat_friday: bool = Field(
+        default=True,
+        description="Force-close any trades still open at 13:55 PT on Friday "
+        "so nothing carries over the weekend. Runs independently of "
+        "close_trades_before_on_session. When disabled, trades can carry "
+        "through the weekend.",
+    )
 
     @model_validator(mode="before")
     @classmethod

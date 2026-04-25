@@ -69,6 +69,7 @@ class TradingEngineProtocol(Protocol):
         price: float,
         time_context: Optional["TimeContext"] = None,
         close_trades_before_on_session: bool = True,
+        go_flat_friday: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
@@ -1080,6 +1081,7 @@ class BacktestParamsDict(TypedDict, total=False):
     # Management settings
     allow_opening_trades_during_extended_hours: bool
     close_trades_before_on_session: bool
+    go_flat_friday: bool
 
     # Optional - added conditionally
     backtest_run_id: str

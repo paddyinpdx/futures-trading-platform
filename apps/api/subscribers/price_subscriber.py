@@ -156,6 +156,7 @@ class TradeMonitoringSubscriber:
         # live (DB lookup) and backtest (override set by backtest_service).
         allow_opening_ext = False
         close_pre_on = True  # Business default: flat before ON session
+        go_flat_friday = True
         daily_loss_limit: float | None = None
         max_open_contracts_overnight: int | None = None
         if self.get_profile_config_service:
@@ -166,6 +167,7 @@ class TradeMonitoringSubscriber:
                     if mgmt:
                         allow_opening_ext = mgmt.allow_opening_trades_during_extended_hours
                         close_pre_on = mgmt.close_trades_before_on_session
+                        go_flat_friday = mgmt.go_flat_friday
                         daily_loss_limit = mgmt.daily_loss_limit
                         max_open_contracts_overnight = mgmt.max_open_contracts_overnight
                 except Exception:  # noqa: BLE001 - event handler boundary
@@ -202,6 +204,7 @@ class TradeMonitoringSubscriber:
                 event.price,
                 time_context=event.time_context,
                 close_trades_before_on_session=close_pre_on,
+                go_flat_friday=go_flat_friday,
                 daily_loss_limit=daily_loss_limit,
                 backtest_run_id=backtest_run_uuid,
                 max_open_contracts_overnight=max_open_contracts_overnight,

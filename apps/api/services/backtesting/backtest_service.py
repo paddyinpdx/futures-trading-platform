@@ -879,11 +879,13 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
     """
     allow_opening_ext = False
     close_at_eod = True
+    go_flat_friday = True
     if run_config.config_settings:
         allow_opening_ext = (
             run_config.config_settings.management.allow_opening_trades_during_extended_hours
         )
         close_at_eod = run_config.config_settings.management.close_trades_before_on_session
+        go_flat_friday = run_config.config_settings.management.go_flat_friday
 
     params: BacktestParamsDict = {
         "date": run_config.date_start.isoformat(),
@@ -898,6 +900,7 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
         "skip_qualification": run_config.skip_qualification,
         "allow_opening_trades_during_extended_hours": allow_opening_ext,
         "close_trades_before_on_session": close_at_eod,
+        "go_flat_friday": go_flat_friday,
     }
 
     if run_config.backtest_run_id:
@@ -947,6 +950,7 @@ async def _run_single_day_impl(
         params.get("allow_opening_trades_during_extended_hours", False)
     )
     close_trades_before_on_session = bool(params.get("close_trades_before_on_session", True))
+    go_flat_friday = bool(params.get("go_flat_friday", True))
 
     log_debug(
         f"Backtest: trading {trade_ticker} ({instrument_type})"
@@ -1349,11 +1353,12 @@ async def _run_single_day_impl(
 
             # ===============================================================
             # FRIDAY FLAT: Go flat before the weekend (13:55 PT).
-            # Independent of close_trades_before_on_session — trades may carry
-            # overnight but never over the weekend. Fires as a synthetic
-            # price event so check_exits() handles it via is_friday_close.
+            # Gated by the go_flat_friday profile setting — when enabled,
+            # runs independently of close_trades_before_on_session so trades
+            # never carry over the weekend. Fires as a synthetic price event
+            # so check_exits() handles it via is_friday_close.
             # ===============================================================
-            if backtest_date.weekday() == 4:  # Friday
+            if go_flat_friday and backtest_date.weekday() == 4:  # Friday
                 friday_close_dt = tz.localize(datetime.combine(backtest_date, FRIDAY_FLAT_TIME))
                 time_context.current_time = friday_close_dt
                 await get_event_bus().publish(
@@ -1380,15 +1385,16 @@ async def _run_single_day_impl(
                 timer.start("eod_safety_net")
                 still_open = await trading_engine.get_open_trades_by_run_id(run_uuid)
                 is_friday = backtest_date.weekday() == 4
+                friday_flat_active = go_flat_friday and is_friday
                 from utils.time import today_pt
 
                 is_historical_end = is_last_day and (today_pt() - backtest_date).days > 1
                 if still_open and (
-                    close_trades_before_on_session or is_friday or is_historical_end
+                    close_trades_before_on_session or friday_flat_active or is_historical_end
                 ):
                     reason = (
                         "friday_flat"
-                        if is_friday and not close_trades_before_on_session
+                        if friday_flat_active and not close_trades_before_on_session
                         else "backtest_end"
                         if is_historical_end and not close_trades_before_on_session
                         else "pre_on_flat"

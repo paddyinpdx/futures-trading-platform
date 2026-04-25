@@ -191,3 +191,33 @@ class TestFridayFlat:
         )
 
         assert len(result.exits) == 1
+
+    @pytest.mark.asyncio
+    async def test_friday_close_disabled_by_go_flat_friday_false(self, db):
+        """When go_flat_friday=False, Friday 13:55 PT should NOT trigger a close."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        bt_run_id = uuid4()
+        await _insert_backtest_run(db, bt_run_id)
+
+        await _insert_trade(
+            db,
+            opened_at=datetime(2026, 3, 6, 13, 13, tzinfo=PT),
+            backtest_run_id=bt_run_id,
+        )
+
+        tc = TimeContext(
+            ticker="MES",
+            current_time=datetime(2026, 3, 6, 13, 55, tzinfo=PT),
+        )
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6010.0,
+            time_context=tc,
+            close_trades_before_on_session=False,
+            go_flat_friday=False,
+            backtest_run_id=bt_run_id,
+        )
+
+        assert result.exits == []

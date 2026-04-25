@@ -101,6 +101,7 @@ class TradeMonitoringService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         close_trades_before_on_session: bool = True,
+        go_flat_friday: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
@@ -125,6 +126,9 @@ class TradeMonitoringService:
             close_trades_before_on_session: If True, manage open trades into the
                 pre-ON window — best-effort move stop to entry on profit from 13:00 PT,
                 force-close everything still open at 14:15 PT.
+            go_flat_friday: If True, force-close trades at 13:55 PT on Fridays so
+                nothing carries over the weekend. Runs independently of
+                close_trades_before_on_session.
             daily_loss_limit: If set, close all trades when combined P&L exceeds this limit
             backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
 
@@ -240,7 +244,11 @@ class TradeMonitoringService:
             close_trades_before_on_session
             and PRE_ON_FLAT_TIME <= check_time_of_day < GLOBEX_MAINTENANCE_END
         )
-        is_friday_close = check_time_pt.weekday() == 4 and check_time_of_day >= FRIDAY_FLAT_TIME
+        is_friday_close = (
+            go_flat_friday
+            and check_time_pt.weekday() == 4
+            and check_time_of_day >= FRIDAY_FLAT_TIME
+        )
         # is_eod kept as the trade_service signal to cancel pending orders whenever
         # we're inside the pre-ON window or Friday flat, regardless of setting.
         result.is_eod = in_pre_on_window or is_friday_close

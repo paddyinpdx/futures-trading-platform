@@ -1187,6 +1187,7 @@ class TradeService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         close_trades_before_on_session: bool = True,
+        go_flat_friday: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
@@ -1201,6 +1202,7 @@ class TradeService:
             current_price: Current price
             time_context: TimeContext for time-aware operations (None for live trading)
             close_trades_before_on_session: If True, manage open trades into the pre-ON window (BE move at 13:00 PT, forced flat at 14:15 PT)
+            go_flat_friday: If True, force-close trades at 13:55 PT on Fridays so nothing carries over the weekend
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
             backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
             max_open_contracts_overnight: Max contracts allowed overnight (None = no limit)
@@ -1213,6 +1215,7 @@ class TradeService:
             current_price=current_price,
             time_context=time_context,
             close_trades_before_on_session=close_trades_before_on_session,
+            go_flat_friday=go_flat_friday,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
             max_open_contracts_overnight=max_open_contracts_overnight,
@@ -1224,6 +1227,7 @@ class TradeService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         close_trades_before_on_session: bool = True,
+        go_flat_friday: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
@@ -1242,6 +1246,7 @@ class TradeService:
             current_price: Current underlying price
             time_context: TimeContext for time-aware operations (None for live trading)
             close_trades_before_on_session: If True, manage open trades into the pre-ON window (BE move at 13:00 PT, forced flat at 14:15 PT)
+            go_flat_friday: If True, force-close trades at 13:55 PT on Fridays so nothing carries over the weekend
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
             backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
 
@@ -1254,6 +1259,7 @@ class TradeService:
             current_price,
             time_context=time_context,
             close_trades_before_on_session=close_trades_before_on_session,
+            go_flat_friday=go_flat_friday,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
             max_open_contracts_overnight=max_open_contracts_overnight,
@@ -1438,6 +1444,7 @@ class TradeService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         close_trades_before_on_session: bool = True,
+        go_flat_friday: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
@@ -1453,6 +1460,7 @@ class TradeService:
             current_price: Current underlying price
             time_context: TimeContext for time-aware operations (None for live trading)
             close_trades_before_on_session: If True, manage open trades into the pre-ON window (BE move at 13:00 PT, forced flat at 14:15 PT)
+            go_flat_friday: If True, force-close trades at 13:55 PT on Fridays so nothing carries over the weekend
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
             backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
             max_open_contracts_overnight: Max contracts allowed overnight (None = no limit)
@@ -1465,6 +1473,7 @@ class TradeService:
             current_price,
             time_context=time_context,
             close_trades_before_on_session=close_trades_before_on_session,
+            go_flat_friday=go_flat_friday,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
             max_open_contracts_overnight=max_open_contracts_overnight,

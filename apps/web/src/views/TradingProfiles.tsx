@@ -494,6 +494,24 @@ export function TradingProfiles() {
                       Close trades before ON session (14:15 PT)
                     </Label>
                   </div>
+                  <div
+                    className='flex items-center gap-2'
+                    title='Force-close any trades still open at 13:55 PT on Friday so nothing carries over the weekend. Runs independently of the pre-ON flat setting.'
+                  >
+                    <input
+                      type='checkbox'
+                      id='go_flat_friday'
+                      checked={editedSettings.management.go_flat_friday ?? true}
+                      onChange={(e) => updateManagement({ go_flat_friday: e.target.checked })}
+                      className='h-4 w-4'
+                    />
+                    <Label
+                      htmlFor='go_flat_friday'
+                      path='management.go_flat_friday'
+                    >
+                      Go flat Friday (@ 1355 PST)
+                    </Label>
+                  </div>
                 </div>
               </Section>
 
