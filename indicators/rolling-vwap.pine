@@ -163,11 +163,23 @@ price_1d_alternate_vwap = input_show_1d_alternate_vwap ? ta.vwap(hlc3, is_1d_alt
 
 price_weekly_vwap = ta.vwap(hlc3, is_weekly_vwap_reset)
 
-price_monthly_vwap = ta.vwap(hlc3, is_monthly_vwap_reset)
+// M/Q/Y are sourced from the daily timeframe via request.security so the anchor
+// dates (1st of month / quarter / Jan 1) are within bar history. On a 5m chart
+// TV only loads ~17-70 days of bars, so Jan 1 — and often older monthly/quarterly
+// anchors — fall outside that window, leaving ta.vwap stuck on na all session.
+//
+// The reset conditions must be inlined as functions that use only Pine built-ins:
+// user-defined globals (e.g. is_monthly_vwap_reset) keep their host-TF values
+// inside request.security and would defeat the purpose.
+is_new_month_d() => barstate.isfirst or month(time, time_zone) != month(time[1], time_zone)
+is_new_quarter_d() => is_new_month_d() and array.includes(array.from(1, 4, 7, 10), month(time, time_zone))
+is_new_year_d() => is_new_month_d() and month(time, time_zone) == 1
 
-price_quarterly_vwap = ta.vwap(hlc3, is_quarterly_vwap_reset)
+price_monthly_vwap = request.security(syminfo.tickerid, "D", ta.vwap(hlc3, is_new_month_d()))
 
-price_yearly_vwap = ta.vwap(hlc3, is_yearly_vwap_reset)
+price_quarterly_vwap = request.security(syminfo.tickerid, "D", ta.vwap(hlc3, is_new_quarter_d()))
+
+price_yearly_vwap = request.security(syminfo.tickerid, "D", ta.vwap(hlc3, is_new_year_d()))
 
 if not na(price_1d_vwap)
     poly_1d_vwap.push_point(chart.point.new(time, bar_index, price_1d_vwap))
