@@ -342,6 +342,25 @@ class TestProfitTargetWithAutoTargets:
 
         assert response.status_code == 200
 
+        row = await db_pool.fetchval(
+            "SELECT exit_settings FROM trades WHERE id = $1::uuid", trade_id
+        )
+        stored = json.loads(row) if isinstance(row, str) else row
+        real_targets = [
+            t
+            for t in stored.get("targets", [])
+            if int(t.get("quantity", 0)) > 0 and t.get("level") != "remainder"
+        ]
+        # remaining_quantity=1 → 1 user real + 1 placeholder slot (non-partition)
+        assert len(real_targets) == 2
+
+        manual = next(t for t in real_targets if t.get("origin") == "manual")
+        assert float(manual["points"]) == 30.0
+        assert manual["level"] == "custom"
+
+        placeholder = next(t for t in real_targets if t.get("origin") == "placeholder")
+        assert float(placeholder["points"]) == 1500.0
+
 
 class TestProfitTargetBracketInvariant:
     """The TP-edit endpoint is modify-only under the bracket invariant.

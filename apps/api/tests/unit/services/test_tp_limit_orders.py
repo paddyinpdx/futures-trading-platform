@@ -456,11 +456,7 @@ class TestHandleTpFill:
         stop_call = mock_ibkr.modify_stop_order.call_args
         assert stop_call.args[0] == 101  # stop order ID
         assert stop_call.args[1] == 24126.0  # stop price
-        assert (
-            stop_call.kwargs.get("new_quantity") is None or stop_call.args[2]
-            if len(stop_call.args) > 2
-            else True
-        )
+        assert stop_call.kwargs.get("new_quantity") == 1
 
     @pytest.mark.asyncio
     async def test_ignores_non_open_trade(self, service, mock_repos):
