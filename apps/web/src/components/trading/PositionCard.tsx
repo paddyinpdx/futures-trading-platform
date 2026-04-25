@@ -51,6 +51,12 @@ function isZoneLevel(level: string): boolean {
   return level?.startsWith('fvg_')
 }
 
+/** Label shown for placeholder TPs — bracket children at unreachable points
+ * used to keep every IBKR bracket exactly 4-leg even when the user wants
+ * fewer than 2 real TPs. Rendered as a normal green TP label so the IBKR
+ * order state and the dashboard agree visually. */
+const PlaceholderTpLabel = () => <span className='text-green-600'>Placeholder for No TP</span>
+
 function ExitRow(
   { exit, isClosed }: { exit: PartialExit; isClosed?: boolean },
 ) {
@@ -550,8 +556,10 @@ export function PositionCard({
                           )}
                         </div>
                         <div className='text-xs'>
-                          {target.level.name && target.level.name !== 'custom'
-                              && target.level.name !== 'remainder'
+                          {target.origin === 'placeholder'
+                            ? <PlaceholderTpLabel />
+                            : target.level.name && target.level.name !== 'custom'
+                                && target.level.name !== 'remainder'
                             ? (
                               <span className='text-green-600'>
                                 {formatExitReason(`tp:${target.level.name}`)}
@@ -642,7 +650,9 @@ export function PositionCard({
                                 </span>
                               </div>
                               <div className='text-xs'>
-                                {target.origin === 'tentative'
+                                {target.origin === 'placeholder'
+                                  ? <PlaceholderTpLabel />
+                                  : target.origin === 'tentative'
                                   ? (
                                     <span className='text-yellow-500 whitespace-nowrap'>
                                       Tentative: {formatExitReason(`tp:${target.level.name}`)}
@@ -783,7 +793,9 @@ export function PositionCard({
                       </div>
                       {position.targets?.[0] && (
                         <div className='text-sm'>
-                          {position.targets[0].origin === 'tentative'
+                          {position.targets[0].origin === 'placeholder'
+                            ? <PlaceholderTpLabel />
+                            : position.targets[0].origin === 'tentative'
                             ? (
                               <span className='text-yellow-500 whitespace-nowrap'>
                                 Tentative:{' '}

@@ -33,6 +33,7 @@ import pytz
 from context import TimeContext
 from domain import Trade
 from domain.types import (
+    BracketTPSlot,
     ExitSettingsDict,
     JsonValue,
     ParsedTradeAlertDict,
@@ -58,6 +59,10 @@ from repositories import Repositories
 from repositories.alerts import AlertRepository
 from repositories.trades import PartialExitInput
 from schemas.system_config import SystemConfig
+from services.trading._placeholder_tp import (
+    enforce_bracket_invariant,
+    target_abs_price,
+)
 from schemas.trading_profiles import (
     ExitSettings,
     PositionSettings,
@@ -829,12 +834,17 @@ class TradeService:
         # Remove the filled TP order from tracking
         await self.trade_repo.remove_tp_order_id(trade_id, order_id)
 
-        # Modify stop order quantity to match remaining
+        # Cache-resync after IBKR's server-side bracket reduce. IBKR auto-reduces
+        # the stop child's totalQuantity when a sibling TP fills, but our
+        # IBKRClient._orders cache still holds the pre-reduction Order object.
+        # Re-posting via modify_stop_order with the correct remaining qty keeps
+        # the cache in sync — without this, a later modify_stop_order(new_price)
+        # call (tighter stop, manual edit) would re-inflate the stop quantity
+        # past the remaining position size. Do NOT remove this call.
         remaining = partial_result["remaining_quantity"]
         if remaining > 0 and self._ibkr:
             stop_oid = trade.get("stop_order_id")
             if stop_oid:
-                # Re-read for current stop price
                 fresh_trade = await self.trade_repo.get_trade_by_id(trade_id)
                 if fresh_trade:
                     es_raw = fresh_trade.get("exit_settings")
@@ -2587,6 +2597,23 @@ class TradeService:
                 exit_settings_resolved["time_based"]["stale_trade_be"] = cast(
                     dict[str, object], extra_exit_settings["stale_trade_be"]
                 )
+        # Bracket invariant: every trade requires a stop and exactly 2 qty>0 TPs.
+        # Pad with placeholders when the profile/flow produced fewer than 2 real TPs.
+        # Enforce at live-trade creation time only — backtests run on the Python
+        # exit path and don't need the 4-leg bracket shape on disk.
+        if self._ibkr and not backtest_run_id:
+            if exit_settings_resolved is None:
+                raise ValueError(
+                    "Bracket invariant: exit_settings required for live trades "
+                    "(missing stop_loss + TP targets)"
+                )
+            exit_settings_resolved = cast(
+                ExitSettingsDict,
+                enforce_bracket_invariant(
+                    cast(dict[str, object], exit_settings_resolved), trade_quantity
+                ),
+            )
+
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 
         # Capture config snapshot for audit trail (exit_settings is the source of truth)
@@ -2827,17 +2854,16 @@ class TradeService:
         entry_limit_price: Optional[float] = None,
     ) -> tuple[Optional[int], Optional[int], dict[str, object]]:
         """
-        Place entry order + stop order + TP limit orders for a live trade.
+        Place an IBKR native bracket for the trade: parent entry + stop + 2 TPs.
 
-        When entry_limit_price is set, the entry is placed as a limit order
-        (used for triggered pending/manual limit orders). Otherwise, a market
-        order is used.
-
-        Called from _create_trade() and trigger_pending_orders() when
-        IBKR is connected.
+        Expects the trade's exit_settings.targets to already have exactly 2 qty>0
+        entries (invariant enforced in _create_trade via enforce_bracket_invariant).
+        Each target is resolved to an absolute price using its own level_price
+        when set (KL/zone targets) or entry_price +/- points for placeholder and
+        fallback targets.
 
         Returns:
-            (entry_order_id, stop_order_id, tp_order_ids) — any may be None/empty on failure
+            (entry_order_id, stop_order_id, tp_order_ids) — None/empty on failure
         """
         if not self._ibkr or not self._ibkr.is_connected():
             log_warning("Cannot place broker orders: IBKR not connected")
@@ -2845,123 +2871,132 @@ class TradeService:
 
         ticker = trade["ticker"]
         direction = trade["direction"]
-        # IMPORTANT: Use remaining_quantity for triggered pending orders that
-        # may have been partially filled; use initial_quantity for new trades
+        is_long = direction in ("bullish", "long")
         qty_val = trade.get("remaining_quantity")
         quantity: int = qty_val if qty_val is not None else trade["quantity"]
-
-        # Determine order action based on direction
-        entry_action = "BUY" if direction in ("bullish", "long") else "SELL"
-        stop_action = "SELL" if direction in ("bullish", "long") else "BUY"
+        entry_price_val = trade.get("entry_price")
+        if entry_price_val is None:
+            raise ValueError(f"Trade {trade.get('id')} missing entry_price for bracket placement")
+        entry_price_float = float(entry_price_val)
 
         logger = self._trade_logger
         trade_id = trade["id"]
 
-        # OCA group: shared by stop + TP legs so IBKR auto-reduces siblings
-        # when any leg fills. Entry stays outside the group.
-        oca_group = f"kx_{str(trade_id)[:8]}"
-
-        # Place entry order (limit if price specified, otherwise market)
-        order_type = "limit" if entry_limit_price is not None else "market"
-        if entry_limit_price is not None:
-            entry_order_id = await self._ibkr.place_limit_order(
-                ticker, entry_action, quantity, entry_limit_price
+        exit_raw = trade.get("exit_settings")
+        if isinstance(exit_raw, str):
+            exit_raw = json.loads(exit_raw)
+        if not isinstance(exit_raw, dict):
+            raise ValueError(f"Trade {trade_id} missing exit_settings for bracket placement")
+        targets_list = cast(list[TargetDict], exit_raw.get("targets") or [])
+        qty_targets = [
+            t for t in targets_list if isinstance(t, dict) and int(t.get("quantity", 0)) > 0
+        ]
+        if len(qty_targets) != 2:
+            raise ValueError(
+                f"Bracket invariant violated at placement time: trade {trade_id} has "
+                f"{len(qty_targets)} qty>0 targets, expected 2. exit_settings must be "
+                f"normalized via enforce_bracket_invariant before this call."
             )
-        else:
-            entry_order_id = await self._ibkr.place_market_order(ticker, entry_action, quantity)
-        if entry_order_id is None:
-            log_error(f"IBKR entry {order_type} order failed for trade {trade_id}")
+
+        # Preserve original indices for target_index bookkeeping (used by
+        # handle_tp_fill to find the target in the full list).
+        slot_entries: list[tuple[int, TargetDict, float]] = []
+        for i, t in enumerate(targets_list):
+            if not isinstance(t, dict) or int(t.get("quantity", 0)) <= 0:
+                continue
+            slot_entries.append((i, t, target_abs_price(t, entry_price_float, is_long)))
+        if len(slot_entries) != 2:
+            raise ValueError(
+                f"Trade {trade_id}: expected 2 placeable TP targets, got {len(slot_entries)}"
+            )
+
+        if stop_price is None or float(stop_price) <= 0:
+            raise ValueError(
+                f"Trade {trade_id}: stop_price required for bracket placement (got {stop_price})"
+            )
+
+        tp_slots: tuple[BracketTPSlot, BracketTPSlot] = (
+            BracketTPSlot(
+                price=slot_entries[0][2],
+                quantity=int(slot_entries[0][1].get("quantity", 0)),
+                level=str(slot_entries[0][1].get("level", "")),
+                target_index=slot_entries[0][0],
+            ),
+            BracketTPSlot(
+                price=slot_entries[1][2],
+                quantity=int(slot_entries[1][1].get("quantity", 0)),
+                level=str(slot_entries[1][1].get("level", "")),
+                target_index=slot_entries[1][0],
+            ),
+        )
+
+        entry_type = "limit" if entry_limit_price is not None else "market"
+        entry_action = "BUY" if is_long else "SELL"
+        stop_action = "SELL" if is_long else "BUY"
+
+        result = await self._ibkr.place_bracket_order(
+            ticker=ticker,
+            direction=direction,
+            quantity=quantity,
+            entry_type=entry_type,
+            stop_price=float(stop_price),
+            tp_slots=tp_slots,
+            entry_limit_price=entry_limit_price,
+        )
+
+        if not result["ok"]:
+            log_error(f"IBKR bracket placement failed for trade {trade_id}: {result.get('error')}")
             await logger.log_broker_error(
-                trade_id, "entry order", f"place_{order_type}_order returned None"
+                trade_id,
+                "bracket order",
+                f"place_bracket_order failed: {result.get('error')}",
+            )
+            notify(
+                f"CRITICAL: Bracket placement failed for trade {trade_id} ({ticker}) — "
+                f"no entry, stop, or TP orders live"
             )
             return None, None, {}
+
+        entry_order_id = result["entry_order_id"]
+        stop_order_id = result["stop_order_id"]
+        tp_order_ids_raw = result["tp_order_ids"]
+        tp_order_ids: dict[str, object] = dict(tp_order_ids_raw)
+
+        assert entry_order_id is not None
+        assert stop_order_id is not None
 
         await logger.log_broker_entry_order(
             trade_id, entry_action, quantity, entry_order_id, entry_limit_price
         )
-
-        # Place stop order (if stop loss configured)
-        stop_order_id: Optional[int] = None
-        if stop_price is not None and stop_price > 0:
-            stop_order_id = await self._ibkr.place_stop_order(
-                ticker, stop_action, quantity, stop_price, oca_group=oca_group
+        await logger.log_broker_stop_order(
+            trade_id, stop_action, quantity, float(stop_price), stop_order_id
+        )
+        tp_action = "SELL" if is_long else "BUY"
+        for tp_oid_str, meta in tp_order_ids.items():
+            meta_dict = cast(dict[str, object], meta)
+            level_label = str(meta_dict.get("level", ""))
+            t_qty = int(cast(int, meta_dict.get("quantity", 0)))
+            idx = int(cast(int, meta_dict.get("target_index", 0)))
+            resolved_price = slot_entries[0][2] if idx == slot_entries[0][0] else slot_entries[1][2]
+            await logger.log(
+                trade_id,
+                f"BROKER TP ORDER: {tp_action} {t_qty} @ ${resolved_price:.2f} "
+                f"(orderId={tp_oid_str}) — {level_label}",
             )
-            if stop_order_id is None:
-                # Retry once after 1 second
-                log_warning(f"IBKR stop order failed for trade {trade_id} — retrying in 1s")
-                await asyncio.sleep(1)
-                stop_order_id = await self._ibkr.place_stop_order(
-                    ticker, stop_action, quantity, stop_price, oca_group=oca_group
-                )
 
-            if stop_order_id is None:
-                log_error(
-                    f"IBKR stop order failed for trade {trade_id} — "
-                    f"entry order {entry_order_id} is live without stop protection"
-                )
-                await logger.log_broker_error(
-                    trade_id,
-                    "stop order",
-                    f"place_stop_order returned None — entry {entry_order_id} live without stop",
-                )
-                notify(
-                    f"CRITICAL: Trade {trade_id} has no stop protection — "
-                    f"manual stop required (entry orderId={entry_order_id})"
-                )
-            else:
-                await logger.log_broker_stop_order(
-                    trade_id, stop_action, quantity, stop_price, stop_order_id
-                )
+        # Stamp each target's order_id for UI traceability (dashboard reads
+        # this to wire "edit TP" → modify_limit_order without an extra lookup).
+        for i, t in enumerate(targets_list):
+            if not isinstance(t, dict):
+                continue
+            for tp_oid_str, meta in tp_order_ids.items():
+                meta_dict = cast(dict[str, object], meta)
+                if int(cast(int, meta_dict.get("target_index", -1))) == i:
+                    t["order_id"] = tp_oid_str
+                    break
 
-        # Place TP limit orders for each resolved target
-        tp_order_ids: dict[str, object] = {}
-        exit_raw = trade.get("exit_settings")
-        if isinstance(exit_raw, str):
-            exit_raw = json.loads(exit_raw)
-        if isinstance(exit_raw, dict):
-            es_typed = cast(ExitSettingsDict, exit_raw)
-            targets_list = es_typed.get("targets", [])
-            if isinstance(targets_list, list):
-                tp_action = "SELL" if direction in ("bullish", "long") else "BUY"
-                for i, t in enumerate(targets_list):
-                    if not isinstance(t, dict):
-                        continue
-                    target: TargetDict = t
-                    level_price = target.get("level_price")
-                    t_qty = target.get("quantity", 0)
-                    # Skip remainder targets (qty=0) and filled targets
-                    if not level_price or not t_qty or target.get("status") == "filled":
-                        continue
-                    tp_oid = await self._ibkr.place_limit_order(
-                        ticker,
-                        tp_action,
-                        int(t_qty),
-                        float(level_price),
-                        oca_group=oca_group,
-                    )
-                    if tp_oid is not None:
-                        tp_order_ids[str(tp_oid)] = {
-                            "target_index": i,
-                            "level": target.get("level", ""),
-                            "quantity": int(t_qty),
-                        }
-                        target["order_id"] = str(tp_oid)
-                        await logger.log(
-                            trade_id,
-                            f"BROKER TP ORDER: {tp_action} {t_qty} @ ${float(level_price):.2f} "
-                            f"(orderId={tp_oid}) — {target.get('level', '')}",
-                        )
-                    else:
-                        await logger.log_broker_error(
-                            trade_id,
-                            f"tp limit order ({target.get('level', '')})",
-                            "place_limit_order returned None",
-                        )
-
-                # Persist updated targets with order_ids
-                if tp_order_ids:
-                    await self.trade_repo.update_trade_targets(trade_id, targets_list)
-                    await self.trade_repo.update_tp_order_ids(trade_id, tp_order_ids)
+        await self.trade_repo.update_trade_targets(trade_id, targets_list)
+        await self.trade_repo.update_tp_order_ids(trade_id, tp_order_ids)
 
         return entry_order_id, stop_order_id, tp_order_ids
 

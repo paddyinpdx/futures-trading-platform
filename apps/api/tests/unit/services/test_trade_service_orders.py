@@ -52,6 +52,18 @@ def mock_ibkr():
     ibkr.place_market_order = AsyncMock(return_value=100)
     ibkr.place_stop_order = AsyncMock(return_value=101)
     ibkr.place_limit_order = AsyncMock(return_value=102)
+    ibkr.place_bracket_order = AsyncMock(
+        return_value={
+            "ok": True,
+            "entry_order_id": 100,
+            "stop_order_id": 101,
+            "tp_order_ids": {
+                "201": {"target_index": 0, "level": "rvw_w", "quantity": 1},
+                "202": {"target_index": 1, "level": "pdh", "quantity": 1},
+            },
+            "error": None,
+        }
+    )
     ibkr.modify_stop_order = AsyncMock(return_value=True)
     ibkr.modify_limit_order = AsyncMock(return_value=True)
     ibkr.cancel_order = AsyncMock(return_value=True)
@@ -124,232 +136,354 @@ def make_trade(
 # =============================================================================
 
 
+def _exit_settings_with_two_tps(tp1_price=6060.0, tp2_price=6070.0, qty1=1, qty2=1):
+    """Default bracket-compliant exit_settings: 2 qty>0 targets + stop_loss.price."""
+    return {
+        "stop_loss": {"price": 6040.0},
+        "targets": [
+            {
+                "points": abs(tp1_price - 6050.0),
+                "quantity": qty1,
+                "level": "poc",
+                "level_price": tp1_price,
+                "origin": "auto",
+                "status": "pending",
+            },
+            {
+                "points": abs(tp2_price - 6050.0),
+                "quantity": qty2,
+                "level": "vah",
+                "level_price": tp2_price,
+                "origin": "auto",
+                "status": "pending",
+            },
+        ],
+    }
+
+
 class TestPlaceBrokerOrdersForTrade:
-    """Tests for the broker order placement helper."""
+    """Tests for the broker order placement helper — native bracket flow."""
 
     @pytest.mark.asyncio
-    async def test_places_entry_and_stop_for_long(self, service, mock_ibkr):
-        """Long trade → BUY entry + SELL stop."""
-        tid = uuid4()
-        trade = make_trade(trade_id=tid, direction="long", entry_price=6050.0)
-        entry_oid, stop_oid, _tp_oids = await service._place_broker_orders_for_trade(trade, 6040.0)
+    async def test_calls_place_bracket_order_once_for_long(self, service, mock_ibkr):
+        """Entry + stop + 2 TPs go as a single bracket submission, not 4 separate calls."""
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(),
+        )
+
+        entry_oid, stop_oid, tp_oids = await service._place_broker_orders_for_trade(trade, 6040.0)
 
         assert entry_oid == 100
         assert stop_oid == 101
-        mock_ibkr.place_market_order.assert_called_once_with("MES", "BUY", 1)
-        mock_ibkr.place_stop_order.assert_called_once_with(
-            "MES", "SELL", 1, 6040.0, oca_group=f"kx_{str(tid)[:8]}"
-        )
-
-    @pytest.mark.asyncio
-    async def test_places_entry_and_stop_for_short(self, service, mock_ibkr):
-        """Short trade → SELL entry + BUY stop."""
-        tid = uuid4()
-        trade = make_trade(trade_id=tid, direction="short", entry_price=6050.0)
-        entry_oid, stop_oid, _tp_oids = await service._place_broker_orders_for_trade(trade, 6060.0)
-
-        assert entry_oid == 100
-        assert stop_oid == 101
-        mock_ibkr.place_market_order.assert_called_once_with("MES", "SELL", 1)
-        mock_ibkr.place_stop_order.assert_called_once_with(
-            "MES", "BUY", 1, 6060.0, oca_group=f"kx_{str(tid)[:8]}"
-        )
-
-    @pytest.mark.asyncio
-    async def test_no_stop_when_no_stop_price(self, service, mock_ibkr):
-        """No stop_price → entry only, no stop order."""
-        trade = make_trade(direction="long")
-        entry_oid, stop_oid, _tp_oids = await service._place_broker_orders_for_trade(trade, None)
-
-        assert entry_oid == 100
-        assert stop_oid is None
-        mock_ibkr.place_stop_order.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_entry_failure_returns_none_none(self, mock_db_pool, mock_repos, mock_ibkr):
-        """Entry order fails → returns (None, None), no stop placed."""
-        mock_ibkr.place_market_order = AsyncMock(return_value=None)
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
-        svc.repos = mock_repos
-        svc.trade_repo = mock_repos.trades
-
-        trade = make_trade(direction="long")
-        entry_oid, stop_oid, _tp_oids = await svc._place_broker_orders_for_trade(trade, 6040.0)
-
-        assert entry_oid is None
-        assert stop_oid is None
-        mock_ibkr.place_stop_order.assert_not_called()
-
-    @pytest.mark.asyncio
-    @patch("services.trading.trade_service.asyncio.sleep", new_callable=AsyncMock)
-    @patch("services.trading.trade_service.notify")
-    async def test_stop_failure_retries_and_notifies(
-        self, mock_notify, mock_sleep, mock_db_pool, mock_repos, mock_ibkr
-    ):
-        """Stop order fails twice → retries once, notifies, returns entry + None."""
-        mock_ibkr.place_stop_order = AsyncMock(return_value=None)
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
-        svc.repos = mock_repos
-        svc.trade_repo = mock_repos.trades
-
-        trade = make_trade(direction="long")
-        entry_oid, stop_oid, _tp_oids = await svc._place_broker_orders_for_trade(trade, 6040.0)
-
-        assert entry_oid == 100
-        assert stop_oid is None
-        # Retried once (2 calls total)
-        assert mock_ibkr.place_stop_order.call_count == 2
-        mock_sleep.assert_called_once_with(1)
-        mock_notify.assert_called_once()
-        assert "no stop protection" in mock_notify.call_args[0][0]
-
-    @pytest.mark.asyncio
-    @patch("services.trading.trade_service.asyncio.sleep", new_callable=AsyncMock)
-    @patch("services.trading.trade_service.notify")
-    async def test_stop_retry_succeeds(
-        self, mock_notify, mock_sleep, mock_db_pool, mock_repos, mock_ibkr
-    ):
-        """Stop order fails first time, succeeds on retry."""
-        mock_ibkr.place_stop_order = AsyncMock(side_effect=[None, 201])
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
-        svc.repos = mock_repos
-        svc.trade_repo = mock_repos.trades
-
-        trade = make_trade(direction="long")
-        entry_oid, stop_oid, _tp_oids = await svc._place_broker_orders_for_trade(trade, 6040.0)
-
-        assert entry_oid == 100
-        assert stop_oid == 201
-        assert mock_ibkr.place_stop_order.call_count == 2
-        mock_sleep.assert_called_once_with(1)
-        mock_notify.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_not_connected_returns_none_none(self, mock_db_pool, mock_repos, mock_ibkr):
-        """IBKR not connected → returns (None, None)."""
-        mock_ibkr.is_connected.return_value = False
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
-        svc.repos = mock_repos
-        svc.trade_repo = mock_repos.trades
-
-        trade = make_trade(direction="long")
-        entry_oid, stop_oid, _tp_oids = await svc._place_broker_orders_for_trade(trade, 6040.0)
-
-        assert entry_oid is None
-        assert stop_oid is None
-
-    @pytest.mark.asyncio
-    async def test_limit_entry_when_entry_limit_price_set(self, service, mock_ibkr):
-        """entry_limit_price set → places limit order instead of market."""
-        trade = make_trade(direction="long", entry_price=6050.0)
-        entry_oid, stop_oid, _tp_oids = await service._place_broker_orders_for_trade(
-            trade, 6040.0, entry_limit_price=6045.0
-        )
-
-        assert entry_oid == 102
-        assert stop_oid == 101
-        mock_ibkr.place_market_order.assert_not_called()
-        mock_ibkr.place_limit_order.assert_any_call("MES", "BUY", 1, 6045.0)
-
-    @pytest.mark.asyncio
-    async def test_market_entry_when_no_limit_price(self, service, mock_ibkr):
-        """No entry_limit_price → places market order (default behavior)."""
-        trade = make_trade(direction="long", entry_price=6050.0)
-        entry_oid, _stop_oid, _tp_oids = await service._place_broker_orders_for_trade(trade, 6040.0)
-
-        assert entry_oid == 100
-        mock_ibkr.place_market_order.assert_called_once_with("MES", "BUY", 1)
-
-    @pytest.mark.asyncio
-    async def test_limit_entry_failure_returns_none(self, mock_db_pool, mock_repos, mock_ibkr):
-        """Limit entry order fails → returns (None, None), no stop placed."""
-        mock_ibkr.place_limit_order = AsyncMock(return_value=None)
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
-        svc.repos = mock_repos
-        svc.trade_repo = mock_repos.trades
-
-        trade = make_trade(direction="long")
-        entry_oid, stop_oid, _tp_oids = await svc._place_broker_orders_for_trade(
-            trade, 6040.0, entry_limit_price=6045.0
-        )
-
-        assert entry_oid is None
-        assert stop_oid is None
+        assert set(tp_oids.keys()) == {"201", "202"}
+        mock_ibkr.place_bracket_order.assert_called_once()
         mock_ibkr.place_market_order.assert_not_called()
         mock_ibkr.place_stop_order.assert_not_called()
+        mock_ibkr.place_limit_order.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_stop_and_tps_share_oca_group(self, service, mock_ibkr):
-        """Stop + TP limits share one OCA group per trade; entry stays outside."""
-        tid = uuid4()
+    async def test_bracket_kwargs_for_long(self, service, mock_ibkr):
+        """Long trade → direction=long, entry_type=market, 2 TP slots, stop_price present."""
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(),
+        )
+
+        await service._place_broker_orders_for_trade(trade, 6040.0)
+
+        kwargs = mock_ibkr.place_bracket_order.call_args.kwargs
+        assert kwargs["ticker"] == "MES"
+        assert kwargs["direction"] == "long"
+        assert kwargs["quantity"] == 2
+        assert kwargs["entry_type"] == "market"
+        assert kwargs["stop_price"] == 6040.0
+        assert kwargs["entry_limit_price"] is None
+        assert len(kwargs["tp_slots"]) == 2
+
+    @pytest.mark.asyncio
+    async def test_bracket_kwargs_for_short(self, service, mock_ibkr):
+        trade = make_trade(
+            direction="short",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(tp1_price=6040.0, tp2_price=6030.0),
+        )
+
+        await service._place_broker_orders_for_trade(trade, 6060.0)
+
+        kwargs = mock_ibkr.place_bracket_order.call_args.kwargs
+        assert kwargs["direction"] == "short"
+        assert kwargs["stop_price"] == 6060.0
+
+    @pytest.mark.asyncio
+    async def test_tp_slot_prices_use_level_price_when_set(self, service, mock_ibkr):
+        """Each slot's price = level_price (absolute), not points + entry."""
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(tp1_price=6060.5, tp2_price=6075.25),
+        )
+
+        await service._place_broker_orders_for_trade(trade, 6040.0)
+
+        tp_slots = mock_ibkr.place_bracket_order.call_args.kwargs["tp_slots"]
+        prices = sorted(s["price"] for s in tp_slots)
+        assert prices == [6060.5, 6075.25]
+
+    @pytest.mark.asyncio
+    async def test_tp_slot_prices_resolved_from_points_when_no_level_price(
+        self, service, mock_ibkr
+    ):
+        """Placeholder / fallback targets lack level_price; price = entry +/- points."""
         exit_settings = {
+            "stop_loss": {"price": 6040.0},
             "targets": [
                 {
-                    "points": 10,
+                    "points": 30.0,
                     "quantity": 1,
-                    "level": "poc",
-                    "level_price": 6060.0,
-                    "origin": "auto",
+                    "level": "custom",
+                    "origin": "manual",
                     "status": "pending",
                 },
                 {
-                    "points": 20,
+                    "points": 1500.0,
                     "quantity": 1,
-                    "level": "vah",
-                    "level_price": 6070.0,
-                    "origin": "auto",
+                    "level": "placeholder",
+                    "origin": "placeholder",
                     "status": "pending",
                 },
-            ]
+            ],
         }
         trade = make_trade(
-            trade_id=tid,
             direction="long",
             entry_price=6050.0,
             quantity=2,
             exit_settings=exit_settings,
         )
-        # Distinct order IDs per TP so the dict has two entries
-        mock_ibkr.place_limit_order = AsyncMock(side_effect=[201, 202])
 
-        entry_oid, stop_oid, tp_oids = await service._place_broker_orders_for_trade(trade, 6040.0)
+        await service._place_broker_orders_for_trade(trade, 6040.0)
 
-        expected_group = f"kx_{str(tid)[:8]}"
-        assert entry_oid == 100
-        assert stop_oid == 101
-        assert set(tp_oids.keys()) == {"201", "202"}
-
-        # Entry placed without an OCA group (positional args only).
-        mock_ibkr.place_market_order.assert_called_once_with("MES", "BUY", 2)
-
-        # Stop placed with the trade's OCA group.
-        mock_ibkr.place_stop_order.assert_called_once_with(
-            "MES", "SELL", 2, 6040.0, oca_group=expected_group
-        )
-
-        # Both TPs placed with the same OCA group.
-        assert mock_ibkr.place_limit_order.call_count == 2
-        for call in mock_ibkr.place_limit_order.call_args_list:
-            assert call.kwargs.get("oca_group") == expected_group
+        tp_slots = mock_ibkr.place_bracket_order.call_args.kwargs["tp_slots"]
+        prices = sorted(s["price"] for s in tp_slots)
+        assert prices == [6080.0, 7550.0]  # 6050+30 and 6050+1500
 
     @pytest.mark.asyncio
-    async def test_stop_retry_preserves_oca_group(self, mock_db_pool, mock_repos, mock_ibkr):
-        """Stop order retry after a failure still uses the same OCA group."""
-        mock_ibkr.place_stop_order = AsyncMock(side_effect=[None, 201])
+    async def test_short_tp_price_resolution_subtracts_points(self, service, mock_ibkr):
+        exit_settings = {
+            "stop_loss": {"price": 6060.0},
+            "targets": [
+                {
+                    "points": 30.0,
+                    "quantity": 1,
+                    "level": "custom",
+                    "origin": "manual",
+                    "status": "pending",
+                },
+                {
+                    "points": 1500.0,
+                    "quantity": 1,
+                    "level": "placeholder",
+                    "origin": "placeholder",
+                    "status": "pending",
+                },
+            ],
+        }
+        trade = make_trade(
+            direction="short",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=exit_settings,
+        )
+
+        await service._place_broker_orders_for_trade(trade, 6060.0)
+
+        tp_slots = mock_ibkr.place_bracket_order.call_args.kwargs["tp_slots"]
+        prices = sorted(s["price"] for s in tp_slots)
+        assert prices == [4550.0, 6020.0]  # 6050-1500 and 6050-30
+
+    @pytest.mark.asyncio
+    async def test_tp_slots_carry_level_metadata(self, service, mock_ibkr):
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(),
+        )
+
+        await service._place_broker_orders_for_trade(trade, 6040.0)
+
+        tp_slots = mock_ibkr.place_bracket_order.call_args.kwargs["tp_slots"]
+        levels = sorted(s["level"] for s in tp_slots)
+        assert levels == ["poc", "vah"]
+
+    @pytest.mark.asyncio
+    async def test_limit_entry_when_entry_limit_price_set(self, service, mock_ibkr):
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(),
+        )
+
+        await service._place_broker_orders_for_trade(trade, 6040.0, entry_limit_price=6045.0)
+
+        kwargs = mock_ibkr.place_bracket_order.call_args.kwargs
+        assert kwargs["entry_type"] == "limit"
+        assert kwargs["entry_limit_price"] == 6045.0
+
+    @pytest.mark.asyncio
+    async def test_market_entry_when_no_limit_price(self, service, mock_ibkr):
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(),
+        )
+
+        await service._place_broker_orders_for_trade(trade, 6040.0)
+
+        kwargs = mock_ibkr.place_bracket_order.call_args.kwargs
+        assert kwargs["entry_type"] == "market"
+        assert kwargs["entry_limit_price"] is None
+
+    @pytest.mark.asyncio
+    async def test_bracket_failure_returns_empty(self, mock_db_pool, mock_repos, mock_ibkr):
+        """Bracket placement fails → (None, None, {}), trade needs cancellation upstream."""
+        mock_ibkr.place_bracket_order = AsyncMock(
+            return_value={
+                "ok": False,
+                "entry_order_id": None,
+                "stop_order_id": None,
+                "tp_order_ids": {},
+                "error": "placement_error:connection dropped",
+            }
+        )
         svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
-        tid = uuid4()
-        trade = make_trade(trade_id=tid, direction="long")
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(),
+        )
 
-        with patch("services.trading.trade_service.asyncio.sleep", new_callable=AsyncMock):
-            await svc._place_broker_orders_for_trade(trade, 6040.0)
+        with patch("services.trading.trade_service.notify") as mock_notify:
+            entry_oid, stop_oid, tp_oids = await svc._place_broker_orders_for_trade(trade, 6040.0)
 
-        expected_group = f"kx_{str(tid)[:8]}"
-        assert mock_ibkr.place_stop_order.call_count == 2
-        for call in mock_ibkr.place_stop_order.call_args_list:
-            assert call.kwargs.get("oca_group") == expected_group
+        assert entry_oid is None
+        assert stop_oid is None
+        assert tp_oids == {}
+        mock_notify.assert_called_once()
+        assert "Bracket placement failed" in mock_notify.call_args[0][0]
+
+    @pytest.mark.asyncio
+    async def test_not_connected_returns_none_none(self, mock_db_pool, mock_repos, mock_ibkr):
+        """IBKR not connected → returns (None, None, {})."""
+        mock_ibkr.is_connected.return_value = False
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
+        svc.repos = mock_repos
+        svc.trade_repo = mock_repos.trades
+
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(),
+        )
+        entry_oid, stop_oid, tp_oids = await svc._place_broker_orders_for_trade(trade, 6040.0)
+
+        assert entry_oid is None
+        assert stop_oid is None
+        assert tp_oids == {}
+        mock_ibkr.place_bracket_order.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_missing_stop_price_raises(self, service):
+        """Bracket invariant requires stop_price; None raises."""
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(),
+        )
+        with pytest.raises(ValueError, match="stop_price"):
+            await service._place_broker_orders_for_trade(trade, None)
+
+    @pytest.mark.asyncio
+    async def test_missing_exit_settings_raises(self, service):
+        """Trade without exit_settings cannot be bracketed."""
+        trade = make_trade(direction="long", entry_price=6050.0, quantity=2)
+        with pytest.raises(ValueError, match="exit_settings"):
+            await service._place_broker_orders_for_trade(trade, 6040.0)
+
+    @pytest.mark.asyncio
+    async def test_wrong_target_count_raises(self, service):
+        """One or three qty>0 targets violate the bracket invariant and raise."""
+        exit_settings = {
+            "stop_loss": {"price": 6040.0},
+            "targets": [
+                {
+                    "points": 10,
+                    "quantity": 2,  # full qty → only 1 real slot
+                    "level": "poc",
+                    "level_price": 6060.0,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+            ],
+        }
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=exit_settings,
+        )
+        with pytest.raises(ValueError, match="Bracket invariant"):
+            await service._place_broker_orders_for_trade(trade, 6040.0)
+
+    @pytest.mark.asyncio
+    async def test_persists_tp_order_ids_and_target_order_id(self, service, mock_ibkr, mock_repos):
+        """After successful bracket, update_trade_targets + update_tp_order_ids called.
+
+        Also verifies each target's order_id is set on the stored target list.
+        """
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(),
+        )
+
+        await service._place_broker_orders_for_trade(trade, 6040.0)
+
+        mock_repos.trades.update_trade_targets.assert_called_once()
+        mock_repos.trades.update_tp_order_ids.assert_called_once()
+
+        persisted_targets = mock_repos.trades.update_trade_targets.call_args.args[1]
+        order_ids = {t.get("order_id") for t in persisted_targets if "order_id" in t}
+        assert order_ids == {"201", "202"}
+
+    @pytest.mark.asyncio
+    async def test_entry_action_long_is_buy(self, service, mock_ibkr):
+        trade = make_trade(
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            exit_settings=_exit_settings_with_two_tps(),
+        )
+        await service._place_broker_orders_for_trade(trade, 6040.0)
+
+        # Verified indirectly via direction kwarg — the client layer
+        # derives action. Assert direction carried through.
+        assert mock_ibkr.place_bracket_order.call_args.kwargs["direction"] == "long"
 
 
 # =============================================================================

@@ -283,6 +283,100 @@ class TestOrphanOrders:
         issues = await service.run_once()
         assert [i for i in issues if i.kind == "orphan_order"] == []
 
+    @pytest.mark.asyncio
+    async def test_bracket_fill_no_orphans_or_stale_refs(self, service, mock_ibkr, mock_trade_repo):
+        """Stop fires on a bracket → IBKR cancels TP1/TP2 server-side, trade closes.
+
+        After the close, bracket-cancelled TP orderIds should NOT be flagged as
+        orphans (their parent trade is no longer open) or stale refs (trade is
+        closed). This sanity-checks that the poller is bracket-agnostic and
+        doesn't generate spurious alerts after normal bracket-managed fills.
+        """
+        # Trade is already closed (status="closed") — get_all_open_trades
+        # filters to status="open", so the closed bracket trade isn't returned
+        # to the poller's open_trades list.
+        mock_trade_repo.get_all_open_trades.return_value = []
+
+        # IBKR's open_orders list won't include cancelled child orders either
+        # (get_open_orders returns Submitted/PreSubmitted state). Simulate the
+        # post-close state where the bracket children are gone.
+        mock_ibkr.get_open_orders.return_value = []
+        mock_ibkr.get_positions.return_value = []
+
+        issues = await service.run_once()
+
+        assert issues == [], (
+            "Bracket-managed fills should not generate reconciliation issues; "
+            "any flag here indicates the poller is mis-reading bracket state"
+        )
+
+    @pytest.mark.asyncio
+    async def test_bracket_with_two_tp_children_all_match_no_orphans(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        """A live bracket trade with parent + stop + 2 TP children — all known orderIds.
+
+        Verifies the poller correctly walks every bracket leg via the same
+        known_oids set used today (entry_order_id, stop_order_id, tp_order_ids).
+        Confirms bracket-shape state is tracked end-to-end without changes to
+        the poller.
+        """
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(
+                entry_order_id="100",
+                stop_order_id="101",
+                tp_order_ids={
+                    "201": {"target_index": 0, "level": "tp1", "quantity": 1},
+                    "202": {"target_index": 1, "level": "placeholder", "quantity": 1},
+                },
+            )
+        ]
+        mock_ibkr.get_open_orders.return_value = [
+            BrokerOpenOrderDict(
+                order_id=101,
+                status="PreSubmitted",
+                action="SELL",
+                quantity=2,
+                ticker="MNQ",
+                contract_ticker="MNQM6",
+                order_type="STP",
+                limit_price=None,
+                aux_price=19990.0,
+            ),
+            BrokerOpenOrderDict(
+                order_id=201,
+                status="PreSubmitted",
+                action="SELL",
+                quantity=1,
+                ticker="MNQ",
+                contract_ticker="MNQM6",
+                order_type="LMT",
+                limit_price=20030.0,
+                aux_price=None,
+            ),
+            BrokerOpenOrderDict(
+                order_id=202,
+                status="PreSubmitted",
+                action="SELL",
+                quantity=1,
+                ticker="MNQ",
+                contract_ticker="MNQM6",
+                order_type="LMT",
+                limit_price=21500.0,  # placeholder at +1500 pts
+                aux_price=None,
+            ),
+        ]
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=20000.0, unrealized_pnl=0.0)
+        ]
+
+        issues = await service.run_once()
+
+        orphans = [i for i in issues if i.kind == "orphan_order"]
+        stale = [i for i in issues if i.kind == "stale_ref"]
+        assert orphans == [], f"Bracket children must not be flagged as orphans: {orphans}"
+        assert stale == [], f"Live bracket children must not be flagged as stale: {stale}"
+
 
 # =============================================================================
 # Check: stale references

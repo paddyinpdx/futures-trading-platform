@@ -32,7 +32,13 @@ from ib_async import (
 )
 from ib_async import Trade as IBTrade
 
-from domain.types import BrokerOpenOrderDict, BrokerPositionDict, OrderStatusDict
+from domain.types import (
+    BracketResult,
+    BracketTPSlot,
+    BrokerOpenOrderDict,
+    BrokerPositionDict,
+    OrderStatusDict,
+)
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 
@@ -248,19 +254,13 @@ class IBKRClient:
         action: str,
         quantity: int,
         stop_price: float,
-        oca_group: Optional[str] = None,
     ) -> Optional[int]:
         """
-        Place a stop order.
+        Place a standalone stop order.
 
-        Args:
-            ticker: Internal ticker (e.g., "MES")
-            action: "BUY" or "SELL"
-            quantity: Number of contracts
-            stop_price: Stop trigger price
-            oca_group: If set, attach to this OCA group (ocaType=2, reduce
-                       with block) so IBKR auto-reduces sibling stop/TP qty
-                       when one leg fills.
+        Standard production path is `place_bracket_order` — the stop is a
+        bracket child there. This standalone method exists only for tests and
+        any future ad-hoc stop placement that doesn't go through a bracket.
 
         Returns:
             IBKR order ID, or None on failure
@@ -278,25 +278,21 @@ class IBKRClient:
 
         stop_price = round_price_for_ticker(stop_price, ticker)
         try:
-            # outsideRth + GTC: futures trades commonly live across the overnight
-            # Globex session; without these the stop is dormant outside RTH and
-            # expires at session boundary.
             order = StopOrder(
                 action,
                 quantity,
                 stop_price,
                 outsideRth=True,
                 tif="GTC",
-                ocaGroup=oca_group or "",
-                ocaType=2 if oca_group else 0,
+                ocaGroup="",
+                ocaType=0,
             )
             ib_trade = self._ib.placeOrder(contract, order)
-            order_id: int = ib_trade.order.orderId  # ib_async types as Any
+            order_id: int = ib_trade.order.orderId
             self._orders[order_id] = ib_trade
-            oca_suffix = f" oca={oca_group}" if oca_group else ""
             log_info(
                 f"IBKR stop order placed: {action} {quantity} {ticker} "
-                f"@ ${stop_price:.2f} (orderId={order_id}){oca_suffix}"
+                f"@ ${stop_price:.2f} (orderId={order_id})"
             )
             return order_id
         except Exception as e:  # noqa: BLE001 - IBKR order placement
@@ -311,19 +307,13 @@ class IBKRClient:
         action: str,
         quantity: int,
         limit_price: float,
-        oca_group: Optional[str] = None,
     ) -> Optional[int]:
         """
-        Place a limit order (used for TP targets).
+        Place a standalone limit order.
 
-        Args:
-            ticker: Internal ticker (e.g., "MES")
-            action: "BUY" or "SELL"
-            quantity: Number of contracts
-            limit_price: Limit price
-            oca_group: If set, attach to this OCA group (ocaType=2, reduce
-                       with block) so IBKR auto-reduces sibling stop/TP qty
-                       when one leg fills.
+        Standard production path is `place_bracket_order` for TP children.
+        This standalone method exists only for tests and any future ad-hoc
+        limit placement that doesn't go through a bracket.
 
         Returns:
             IBKR order ID, or None on failure
@@ -341,25 +331,21 @@ class IBKRClient:
 
         limit_price = round_price_for_ticker(limit_price, ticker)
         try:
-            # outsideRth + GTC: TP limits must be eligible to fill during the
-            # overnight Globex session, not just RTH; GTC keeps the order alive
-            # across session boundaries until cancelled.
             order = LimitOrder(
                 action,
                 quantity,
                 limit_price,
                 outsideRth=True,
                 tif="GTC",
-                ocaGroup=oca_group or "",
-                ocaType=2 if oca_group else 0,
+                ocaGroup="",
+                ocaType=0,
             )
             ib_trade = self._ib.placeOrder(contract, order)
             order_id: int = ib_trade.order.orderId
             self._orders[order_id] = ib_trade
-            oca_suffix = f" oca={oca_group}" if oca_group else ""
             log_info(
                 f"IBKR limit order placed: {action} {quantity} {ticker} "
-                f"@ ${limit_price:.2f} (orderId={order_id}){oca_suffix}"
+                f"@ ${limit_price:.2f} (orderId={order_id})"
             )
             return order_id
         except Exception as e:  # noqa: BLE001 - IBKR order placement
@@ -367,6 +353,188 @@ class IBKRClient:
                 f"Failed to place limit order {action} {quantity} {ticker} @ ${limit_price:.2f}: {e}"
             )
             return None
+
+    async def place_bracket_order(
+        self,
+        ticker: str,
+        direction: str,
+        quantity: int,
+        entry_type: str,
+        stop_price: float,
+        tp_slots: tuple[BracketTPSlot, BracketTPSlot],
+        entry_limit_price: Optional[float] = None,
+    ) -> BracketResult:
+        """
+        Submit entry + stop + exactly 2 TPs as a single IBKR native bracket.
+
+        The entry becomes the parent order (transmit=False); stop and TPs are
+        attached children linked via parentId. Only the last order in the
+        submission sequence has transmit=True — IBKR processes the whole
+        bracket atomically.
+
+        Args:
+            ticker: Internal ticker (e.g., "MNQ")
+            direction: "long"/"bullish" or "short"/"bearish"
+            quantity: Contracts for the parent entry
+            entry_type: "market" or "limit"
+            stop_price: Absolute stop trigger price (required — no stopless brackets)
+            tp_slots: Exactly 2 TP slots. Each has absolute price + qty + level metadata.
+            entry_limit_price: Required when entry_type="limit".
+
+        Returns:
+            BracketResult. On success, ok=True with all orderIds populated.
+            On any placement failure, ok=False with error set and parent cancelled
+            to cascade any transmit=False children being held IB-side.
+        """
+        if len(tp_slots) != 2:
+            raise ValueError(f"Bracket requires exactly 2 TP slots, got {len(tp_slots)}")
+        if stop_price is None or stop_price <= 0:
+            raise ValueError(f"Bracket requires valid stop_price, got {stop_price}")
+        if entry_type == "limit" and entry_limit_price is None:
+            raise ValueError("entry_type='limit' requires entry_limit_price")
+
+        empty_result: BracketResult = {
+            "ok": False,
+            "entry_order_id": None,
+            "stop_order_id": None,
+            "tp_order_ids": {},
+            "error": None,
+        }
+
+        if not self.is_connected():
+            log_warning(f"Cannot place bracket: not connected (ticker={ticker})")
+            empty_result["error"] = "not_connected"
+            return empty_result
+
+        contract = self._qualified_contracts.get(ticker)
+        if not contract:
+            log_error(f"No qualified contract for {ticker}")
+            empty_result["error"] = "no_contract"
+            return empty_result
+
+        from utils.instruments import round_price_for_ticker
+
+        entry_action = "BUY" if direction in ("long", "bullish") else "SELL"
+        exit_action = "SELL" if entry_action == "BUY" else "BUY"
+
+        rounded_stop = round_price_for_ticker(stop_price, ticker)
+        rounded_tp1 = round_price_for_ticker(float(tp_slots[0]["price"]), ticker)
+        rounded_tp2 = round_price_for_ticker(float(tp_slots[1]["price"]), ticker)
+        rounded_entry_limit = (
+            round_price_for_ticker(float(entry_limit_price), ticker)
+            if entry_limit_price is not None
+            else None
+        )
+
+        parent_oid = self._ib.client.getReqId()
+        stop_oid = self._ib.client.getReqId()
+        tp1_oid = self._ib.client.getReqId()
+        tp2_oid = self._ib.client.getReqId()
+
+        if entry_type == "limit":
+            parent_order = LimitOrder(
+                entry_action,
+                quantity,
+                rounded_entry_limit,
+                orderId=parent_oid,
+                transmit=False,
+                outsideRth=True,
+                tif="GTC",
+                ocaGroup="",
+                ocaType=0,
+            )
+        else:
+            parent_order = MarketOrder(
+                entry_action,
+                quantity,
+                orderId=parent_oid,
+                transmit=False,
+                ocaGroup="",
+                ocaType=0,
+            )
+
+        stop_order = StopOrder(
+            exit_action,
+            quantity,
+            rounded_stop,
+            orderId=stop_oid,
+            parentId=parent_oid,
+            transmit=False,
+            outsideRth=True,
+            tif="GTC",
+            ocaGroup="",
+            ocaType=0,
+        )
+
+        tp1_order = LimitOrder(
+            exit_action,
+            int(tp_slots[0]["quantity"]),
+            rounded_tp1,
+            orderId=tp1_oid,
+            parentId=parent_oid,
+            transmit=False,
+            outsideRth=True,
+            tif="GTC",
+            ocaGroup="",
+            ocaType=0,
+        )
+
+        tp2_order = LimitOrder(
+            exit_action,
+            int(tp_slots[1]["quantity"]),
+            rounded_tp2,
+            orderId=tp2_oid,
+            parentId=parent_oid,
+            transmit=True,
+            outsideRth=True,
+            tif="GTC",
+            ocaGroup="",
+            ocaType=0,
+        )
+
+        placed: list[IBTrade] = []
+        try:
+            for order in (parent_order, stop_order, tp1_order, tp2_order):
+                ib_trade = self._ib.placeOrder(contract, order)
+                placed.append(ib_trade)
+                self._orders[int(order.orderId)] = ib_trade
+        except Exception as e:  # noqa: BLE001 — IBKR placement failure
+            log_error(f"Bracket placement failed for {ticker}: {e}")
+            for ib_trade in placed:
+                try:
+                    self._ib.cancelOrder(ib_trade.order)
+                except Exception as ce:  # noqa: BLE001 — cancel cleanup
+                    log_warning(f"Cleanup cancel failed for orderId={ib_trade.order.orderId}: {ce}")
+            empty_result["error"] = f"placement_error:{e}"
+            return empty_result
+
+        tp_order_ids: dict[str, dict[str, object]] = {
+            str(tp1_oid): {
+                "target_index": int(tp_slots[0]["target_index"]),
+                "level": tp_slots[0]["level"],
+                "quantity": int(tp_slots[0]["quantity"]),
+            },
+            str(tp2_oid): {
+                "target_index": int(tp_slots[1]["target_index"]),
+                "level": tp_slots[1]["level"],
+                "quantity": int(tp_slots[1]["quantity"]),
+            },
+        }
+
+        entry_desc = f"LMT @ ${rounded_entry_limit:.2f}" if entry_type == "limit" else "MKT"
+        log_info(
+            f"IBKR bracket placed: {entry_action} {quantity} {ticker} {entry_desc} "
+            f"(parent={parent_oid}, stop={stop_oid} @ ${rounded_stop:.2f}, "
+            f"tp1={tp1_oid} @ ${rounded_tp1:.2f}, tp2={tp2_oid} @ ${rounded_tp2:.2f})"
+        )
+
+        return {
+            "ok": True,
+            "entry_order_id": parent_oid,
+            "stop_order_id": stop_oid,
+            "tp_order_ids": tp_order_ids,
+            "error": None,
+        }
 
     async def modify_limit_order(
         self, order_id: int, new_limit_price: float, new_quantity: Optional[int] = None
@@ -391,9 +559,11 @@ class IBKRClient:
             log_error(f"Order {order_id} not found in tracked orders")
             return False
 
-        from utils.instruments import round_to_tick
+        from utils.instruments import round_price_for_ticker
 
-        new_limit_price = round_to_tick(new_limit_price, 0.25)
+        contract_symbol = getattr(ib_trade.contract, "symbol", "")
+        ticker_symbol = contract_symbol if isinstance(contract_symbol, str) else ""
+        new_limit_price = round_price_for_ticker(new_limit_price, ticker_symbol)
         try:
             order = ib_trade.order
             order.lmtPrice = new_limit_price
@@ -433,9 +603,11 @@ class IBKRClient:
             log_error(f"Order {order_id} not found in tracked orders")
             return False
 
-        from utils.instruments import round_to_tick
+        from utils.instruments import round_price_for_ticker
 
-        new_stop_price = round_to_tick(new_stop_price, 0.25)
+        contract_symbol = getattr(ib_trade.contract, "symbol", "")
+        ticker_symbol = contract_symbol if isinstance(contract_symbol, str) else ""
+        new_stop_price = round_price_for_ticker(new_stop_price, ticker_symbol)
         try:
             order = ib_trade.order
             order.auxPrice = new_stop_price

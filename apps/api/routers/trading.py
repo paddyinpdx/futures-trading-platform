@@ -77,8 +77,12 @@ from utils.exceptions import (
     TradeNotFoundError,
     ValidationError,
 )
-from utils.logger import log_debug, log_error, log_info
+from utils.logger import log_debug, log_error, log_info, log_warning
 from services.prices import get_ticker_price
+from services.trading._placeholder_tp import (
+    pad_targets_with_placeholders,
+    target_abs_price,
+)
 from services.trading.trade_logger import TradeLogger
 from utils.transformers import transform_pending_trade
 from utils.validation import parse_uuid
@@ -805,18 +809,25 @@ async def update_trade_price_profit_target(
     engine=Depends(get_trading_engine),
 ) -> TradeUpdateResponse:
     """
-    Update profit targets using unified targets[].
+    Update profit target prices on an open trade. Modify-in-place only.
+
+    Every bracket has exactly 2 TP slots (structural invariant). This endpoint
+    updates prices on those existing slots — it never cancels, replaces, or
+    adds TP child orders. To "remove" a TP, submit fewer targets; the missing
+    slots are filled with placeholder TPs at unreachable points.
 
     Body options:
-    - {"price_profit_target": 6050.00} - Single price target
-    - {"targets": [{"points": 10, "quantity": 5, "level": "rvw_w"}]}
+    - {"price_profit_target": 6050.00} — single real target (slot 2 becomes placeholder).
+    - {"targets": [{"points": 10, "quantity": 1, "level": "rvw_w"}]} — 0-2 real targets.
+
+    Rejects more than 2 targets with 422 — "close and re-enter" to change structure.
     """
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     entry_price = float(trade.get("entry_price") or 0)
     direction = trade.get("direction", "long")
-    remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
+    remaining_qty = int(trade.get("remaining_quantity") or trade.get("quantity", 1))
     is_long = direction in ("long", "bullish")
 
     import json
@@ -831,8 +842,9 @@ async def update_trade_price_profit_target(
     if not isinstance(exit_settings_raw, dict):
         exit_settings_raw = {}
 
-    old_value = None
     existing_targets = cast(list[TargetDict], exit_settings_raw.get("targets", []))
+
+    old_value: Optional[float] = None
     if isinstance(existing_targets, list) and existing_targets and entry_price:
         for et in existing_targets:
             if isinstance(et, dict) and et.get("origin") == "manual":
@@ -841,17 +853,19 @@ async def update_trade_price_profit_target(
                 old_value = entry_price + first_pts if is_long else entry_price - first_pts
                 break
 
-    new_manual: list[TargetDict] = []
+    user_real: list[TargetDict] = []
     if body.targets is not None:
-        # Drop zero-qty targets — UI allows them as a way to remove a target.
-        non_zero_targets = [t for t in body.targets if t.quantity > 0]
-        if not non_zero_targets:
+        non_zero = [t for t in body.targets if t.quantity > 0]
+        if len(non_zero) > 2:
             raise HTTPException(
                 status_code=422,
-                detail="At least one target must have quantity greater than 0.",
+                detail=(
+                    "A trade opens with 2 TPs; up to 2 targets can be set. "
+                    "Close and re-enter to change the bracket structure."
+                ),
             )
-        for t in non_zero_targets:
-            new_manual.append(
+        for t in non_zero:
+            user_real.append(
                 {
                     "points": t.points,
                     "quantity": t.quantity,
@@ -860,12 +874,12 @@ async def update_trade_price_profit_target(
                     "status": "pending",
                 }
             )
-        new_value = non_zero_targets[0].points
-        new_value_display = f"{len(non_zero_targets)} tiered targets"
+        new_value = non_zero[0].points if non_zero else None
+        new_value_display = f"{len(non_zero)} real target(s)"
     else:
         target_price = float(body.price_profit_target)  # type: ignore[arg-type]
         points = target_price - entry_price if is_long else entry_price - target_price
-        new_manual.append(
+        user_real.append(
             {
                 "points": round(points, 2),
                 "quantity": remaining_qty,
@@ -877,61 +891,84 @@ async def update_trade_price_profit_target(
         new_value = target_price
         new_value_display = str(target_price)
 
-    # Preserve auto targets, replace manual targets
-    auto_targets = [
-        t for t in existing_targets if isinstance(t, dict) and t.get("origin") == "auto"
-    ]
-    manual_qty = sum(int(t.get("quantity", 0)) for t in new_manual if int(t.get("quantity", 0)) > 0)
-    # If manual targets cover all remaining contracts, drop auto targets
-    if manual_qty >= remaining_qty:
-        auto_targets = []
-    merged: list[TargetDict] = auto_targets + new_manual
+    try:
+        padded = pad_targets_with_placeholders(user_real, remaining_qty)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
-    merged.sort(key=lambda t: float(t.get("points", 0)))
-
-    total_qty = sum(
-        int(t.get("quantity", 0))
-        for t in merged
-        if int(t.get("quantity", 0)) > 0 and t.get("status") != "filled"
+    # Preserve order_id from existing targets by matching slot-by-slot on the
+    # (sorted by points) ordering. Targets in the DB already have order_id set
+    # for each IBKR child; we update price/level/origin on each slot, keeping
+    # the orderId pointer intact.
+    existing_real = sorted(
+        [
+            t
+            for t in existing_targets
+            if isinstance(t, dict)
+            and int(t.get("quantity", 0)) > 0
+            and t.get("level") != "remainder"
+        ],
+        key=lambda t: float(t.get("points", 0.0)),
     )
-    if total_qty > remaining_qty:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Total target quantity ({total_qty}) exceeds remaining contracts "
-                f"({remaining_qty}). Reduce quantities or remove a target."
-            ),
-        )
+    existing_remainder = [
+        t for t in existing_targets if isinstance(t, dict) and t.get("level") == "remainder"
+    ]
+    padded_real = [t for t in padded if t.get("level") != "remainder"]
+    padded_remainder = [t for t in padded if t.get("level") == "remainder"]
+
+    for i, new_slot in enumerate(padded_real):
+        if i < len(existing_real) and existing_real[i].get("order_id"):
+            new_slot["order_id"] = existing_real[i]["order_id"]
+
+    merged: list[TargetDict] = padded_real + (padded_remainder or existing_remainder)
+
+    # Match existing IBKR child orders by orderId → slot (slot's order_id field
+    # was carried forward from existing_real above), then update prices in place.
+    tp_order_ids_map: dict[str, dict[str, object]] = {}
+    if engine and engine._ibkr and trade.get("entry_order_id"):
+        ibkr = engine._ibkr
+        existing_tp_oids = parse_tp_order_ids(trade.get("tp_order_ids"))
+
+        for i, new_slot in enumerate(padded_real):
+            oid = new_slot.get("order_id")
+            if not oid:
+                continue
+            oid_str = str(oid)
+            new_price = target_abs_price(new_slot, entry_price, is_long)
+            await ibkr.modify_limit_order(int(oid_str), new_price)
+            tp_order_ids_map[oid_str] = {
+                "target_index": i,
+                "level": str(new_slot.get("level", "")),
+                "quantity": int(new_slot.get("quantity", 0)),
+            }
+            log_info(
+                f"Modified TP order {oid_str} → ${new_price:.2f} "
+                f"({new_slot.get('level', '')}, {new_slot.get('origin', '')})"
+            )
+
+        # Drop any stale orderIds from the map (should not happen under the
+        # invariant, but be defensive).
+        for stale_oid in set(existing_tp_oids.keys()) - set(tp_order_ids_map.keys()):
+            log_warning(
+                f"Trade {trade_uuid}: orderId {stale_oid} not matched to any slot — dropping from tp_order_ids"
+            )
 
     updated = await repos.trades.update_trade_targets(trade_uuid, merged)
-
-    # Update IBKR TP limit orders: cancel removed auto targets, keep remaining
-    if engine and engine._ibkr and trade.get("entry_order_id"):
-        tp_oids = parse_tp_order_ids(trade.get("tp_order_ids"))
-        if tp_oids:
-            # Find which auto target levels survived the merge
-            surviving_levels = {
-                t.get("level") for t in merged if isinstance(t, dict) and t.get("origin") == "auto"
-            }
-            new_tp_order_ids = dict(tp_oids)
-            for oid, meta in tp_oids.items():
-                level = meta.get("level") if isinstance(meta, dict) else None
-                if level not in surviving_levels:
-                    await engine._ibkr.cancel_order(int(oid))
-                    del new_tp_order_ids[oid]
-                    log_info(f"Cancelled TP order {oid} ({level}) — target removed by edit")
-            if new_tp_order_ids != tp_oids:
-                await repos.trades.update_tp_order_ids(trade_uuid, new_tp_order_ids)
+    if tp_order_ids_map:
+        await repos.trades.update_tp_order_ids(trade_uuid, tp_order_ids_map)
 
     logger = TradeLogger(repos)
     await logger.log_target_edited(
         trade_id=trade_uuid,
         old_price=old_value,
-        new_price=new_value if isinstance(new_value, (int, float)) else new_manual[0]["points"],
+        new_price=new_value
+        if isinstance(new_value, (int, float))
+        else user_real[0]["points"]
+        if user_real
+        else 0.0,
         context_time=datetime.now(pytz.UTC),
     )
 
-    # Publish trade update event (triggers WebSocket broadcast)
     if updated:
         await get_event_bus().publish(
             "TradeSettingsChangedEvent",

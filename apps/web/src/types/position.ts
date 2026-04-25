@@ -40,7 +40,7 @@ export interface Target {
   quantity: number
   price: number // Computed absolute price for display
   level: TargetLevel
-  origin: string // "auto" or "manual"
+  origin: string // "auto" | "manual" | "placeholder" | "tentative"
   status: string // "pending" or "filled"
 }
 

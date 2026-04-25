@@ -66,8 +66,13 @@ class TestManualTradeValidation:
         assert response.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_targets_accepted(self, client):
-        """POST trades/manual - targets passes validation"""
+    async def test_targets_without_stop_rejected(self, client):
+        """POST trades/manual - targets without stop is 422 under bracket invariant.
+
+        Every trade requires a stop loss. The schema rejects partial overrides
+        (custom targets, no stop) because the profile stop would otherwise be
+        silently dropped.
+        """
         response = await client.post(
             "trades/manual",
             json={
@@ -80,7 +85,8 @@ class TestManualTradeValidation:
                 ],
             },
         )
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code == 422
+        assert "price_stop_loss" in response.json()["detail"][0]["msg"].lower()
 
     @pytest.mark.asyncio
     async def test_targets_with_stop(self, client):

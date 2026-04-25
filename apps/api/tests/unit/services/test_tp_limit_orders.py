@@ -130,6 +130,18 @@ def mock_ibkr():
     ibkr.place_market_order = AsyncMock(return_value=100)
     ibkr.place_stop_order = AsyncMock(return_value=101)
     ibkr.place_limit_order = AsyncMock(side_effect=[200, 201])
+    ibkr.place_bracket_order = AsyncMock(
+        return_value={
+            "ok": True,
+            "entry_order_id": 100,
+            "stop_order_id": 101,
+            "tp_order_ids": {
+                "200": {"target_index": 0, "level": "tp1", "quantity": 1},
+                "201": {"target_index": 1, "level": "tp2", "quantity": 1},
+            },
+            "error": None,
+        }
+    )
     ibkr.modify_limit_order = AsyncMock(return_value=True)
     ibkr.modify_stop_order = AsyncMock(return_value=True)
     ibkr.cancel_order = AsyncMock(return_value=True)
@@ -170,173 +182,11 @@ def service(mock_db_pool, mock_repos, mock_ibkr):
 
 
 # =============================================================================
-# Place TP limit orders at trade creation
+# Place TP limit orders at trade creation — covered in test_trade_service_orders.py
+# under the bracket model (TestPlaceBrokerOrdersForTrade). The legacy class that
+# tested per-leg place_limit_order calls is obsolete; bracket placement is
+# atomic and cannot have "soft TP failure" semantics.
 # =============================================================================
-
-
-class TestPlaceTpLimitOrders:
-    """TP limit orders placed in _place_broker_orders_for_trade()."""
-
-    @pytest.mark.asyncio
-    async def test_places_limit_orders_for_auto_targets_with_level_price(self, service, mock_ibkr):
-        """Auto targets with level_price get limit orders; remainder does not."""
-        trade = make_trade(
-            direction="short",
-            entry_price=24066.0,
-            exit_settings=EXIT_SETTINGS_WITH_TARGETS,
-        )
-        _entry, _stop, tp_oids = await service._place_broker_orders_for_trade(trade, 24126.0)
-
-        # Two level targets get orders; remainder (qty=0) does not
-        assert len(tp_oids) == 2
-        assert tp_oids["200"]["level"] == "prior_rth_low"
-        assert tp_oids["200"]["quantity"] == 2
-        assert tp_oids["201"]["level"] == "fvg_demand_top"
-        assert tp_oids["201"]["quantity"] == 1
-
-        # Short trade TP → BUY limit orders at exact level prices
-        calls = mock_ibkr.place_limit_order.call_args_list
-        assert calls[0].args == ("MES", "BUY", 2, 23970.75)
-        assert calls[1].args == ("MES", "BUY", 1, 23859.25)
-
-    @pytest.mark.asyncio
-    async def test_long_trade_places_sell_limit_orders(self, service, mock_ibkr):
-        """Long trade TP → SELL limit orders."""
-        exit_settings = {
-            "targets": [
-                {
-                    "points": 50.0,
-                    "quantity": 1,
-                    "level": "D21EMA",
-                    "origin": "auto",
-                    "status": "pending",
-                    "level_price": 6100.0,
-                },
-            ],
-        }
-        tid = uuid4()
-        trade = make_trade(
-            trade_id=tid,
-            direction="long",
-            entry_price=6050.0,
-            quantity=1,
-            exit_settings=exit_settings,
-        )
-        _entry, _stop, tp_oids = await service._place_broker_orders_for_trade(trade, 6000.0)
-
-        assert len(tp_oids) == 1
-        mock_ibkr.place_limit_order.assert_called_once_with(
-            "MES", "SELL", 1, 6100.0, oca_group=f"kx_{str(tid)[:8]}"
-        )
-
-    @pytest.mark.asyncio
-    async def test_no_limit_orders_for_remainder_only(self, service, mock_ibkr):
-        """Remainder-only targets (qty=0) → no limit orders."""
-        exit_settings = {
-            "targets": [
-                {
-                    "points": 100.0,
-                    "quantity": 0,
-                    "level": "remainder",
-                    "origin": "auto",
-                    "status": "pending",
-                },
-            ],
-        }
-        trade = make_trade(exit_settings=exit_settings)
-        _entry, _stop, tp_oids = await service._place_broker_orders_for_trade(trade, 6100.0)
-
-        assert tp_oids == {}
-        mock_ibkr.place_limit_order.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_no_limit_orders_without_exit_settings(self, service, mock_ibkr):
-        """Trade with no exit_settings → no limit orders."""
-        trade = make_trade(exit_settings=None)
-        _entry, _stop, tp_oids = await service._place_broker_orders_for_trade(trade, 6100.0)
-
-        assert tp_oids == {}
-        mock_ibkr.place_limit_order.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_skips_filled_targets(self, service, mock_ibkr):
-        """Filled targets do not get limit orders; only pending ones do."""
-        exit_settings = {
-            "targets": [
-                {
-                    "points": 50.0,
-                    "quantity": 2,
-                    "level": "POC",
-                    "origin": "auto",
-                    "status": "filled",
-                    "level_price": 6000.0,
-                },
-                {
-                    "points": 80.0,
-                    "quantity": 1,
-                    "level": "D21EMA",
-                    "origin": "auto",
-                    "status": "pending",
-                    "level_price": 5970.0,
-                },
-            ],
-        }
-        tid = uuid4()
-        trade = make_trade(trade_id=tid, exit_settings=exit_settings)
-        _entry, _stop, tp_oids = await service._place_broker_orders_for_trade(trade, 6100.0)
-
-        assert len(tp_oids) == 1
-        # Verify the order was placed for D21EMA (the pending one), not POC (filled)
-        mock_ibkr.place_limit_order.assert_called_once_with(
-            "MES", "BUY", 1, 5970.0, oca_group=f"kx_{str(tid)[:8]}"
-        )
-
-    @pytest.mark.asyncio
-    async def test_persists_tp_order_ids_and_targets_with_order_ids(
-        self, service, mock_repos, mock_ibkr
-    ):
-        """TP order IDs are persisted to DB, and targets get order_id fields."""
-        trade = make_trade(
-            direction="short", entry_price=24066.0, exit_settings=EXIT_SETTINGS_WITH_TARGETS
-        )
-        await service._place_broker_orders_for_trade(trade, 24126.0)
-
-        # Verify the tp_order_ids dict was persisted
-        tp_call = mock_repos.trades.update_tp_order_ids.call_args
-        persisted_ids = tp_call.args[1]
-        assert "200" in persisted_ids
-        assert "201" in persisted_ids
-
-        # Verify targets were updated (order_id injected into target dicts)
-        targets_call = mock_repos.trades.update_trade_targets.call_args
-        targets_list = targets_call.args[1]
-        order_ids_on_targets = [t.get("order_id") for t in targets_list if t.get("order_id")]
-        assert "200" in order_ids_on_targets
-        assert "201" in order_ids_on_targets
-
-    @pytest.mark.asyncio
-    async def test_limit_order_failure_does_not_block_trade(self, service, mock_ibkr, mock_repos):
-        """If limit order fails, trade still opens (soft failure)."""
-        mock_ibkr.place_limit_order = AsyncMock(return_value=None)
-        exit_settings = {
-            "targets": [
-                {
-                    "points": 50.0,
-                    "quantity": 2,
-                    "level": "POC",
-                    "origin": "auto",
-                    "status": "pending",
-                    "level_price": 6000.0,
-                },
-            ],
-        }
-        trade = make_trade(exit_settings=exit_settings)
-        entry, stop, tp_oids = await service._place_broker_orders_for_trade(trade, 6100.0)
-
-        assert entry == 100  # Entry still placed
-        assert stop == 101  # Stop still placed
-        assert tp_oids == {}  # No TP orders — soft failure
-        mock_repos.trades.update_tp_order_ids.assert_not_called()
 
 
 # =============================================================================
@@ -723,6 +573,80 @@ class TestHandleTpFill:
         exit_call = mock_repos.trades.create_partial_exit.call_args.args[0]
         assert exit_call.exit_reason == "tp:POC"
         mock_repos.trades.remove_tp_order_id.assert_called_once_with(trade_id, "200")
+
+    @pytest.mark.asyncio
+    @patch("services.trading.trade_service.get_event_bus")
+    async def test_tp_fill_resyncs_stop_order_quantity_to_remaining(
+        self, mock_event_bus, service, mock_repos, mock_ibkr
+    ):
+        """Regression for R2: handle_tp_fill must call modify_broker_stop with new_quantity=remaining.
+
+        Under IBKR native brackets, the broker reduces the stop child's totalQuantity
+        server-side when a sibling TP fills. Our IBKRClient._orders cache still holds
+        the pre-reduction Order object — without a follow-up modify_stop_order call
+        with new_quantity=remaining, the cache stays out of sync. A subsequent
+        modify_stop_order(new_price) call (tighter-stop, manual stop edit) would
+        re-submit the cached order with stale (inflated) totalQuantity, expanding
+        the stop past the remaining position size.
+
+        If someone removes the modify_broker_stop call from handle_tp_fill thinking
+        IBKR's auto-reduce makes it redundant, this test fails.
+        """
+        trade_id = uuid4()
+        exit_settings_pre = {
+            "targets": [
+                {
+                    "points": 30.0,
+                    "quantity": 1,
+                    "level": "TP1",
+                    "origin": "auto",
+                    "status": "pending",
+                    "level_price": 6080.0,
+                },
+                {
+                    "points": 60.0,
+                    "quantity": 1,
+                    "level": "TP2",
+                    "origin": "auto",
+                    "status": "pending",
+                    "level_price": 6110.0,
+                },
+            ],
+            "stop_loss": {"price": 6020.0},
+        }
+        trade = make_trade(
+            trade_id=trade_id,
+            direction="long",
+            entry_price=6050.0,
+            quantity=2,
+            remaining_quantity=2,
+            stop_order_id=101,
+            exit_settings=exit_settings_pre,
+            tp_order_ids={"200": {"target_index": 0, "level": "TP1", "quantity": 1}},
+        )
+
+        # First get_trade_by_id returns trade with remaining=2 (pre-fill).
+        # The fresh re-read in handle_tp_fill returns the same exit_settings.
+        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=trade)
+        mock_repos.trades.create_partial_exit = AsyncMock(return_value={"id": uuid4()})
+        mock_repos.trades.update_remaining_quantity = AsyncMock()
+        mock_repos.trades.get_next_exit_sequence = AsyncMock(return_value=1)
+        mock_repos.trades.mark_target_filled = AsyncMock()
+        mock_event_bus.return_value = MagicMock(publish=AsyncMock())
+
+        await service.handle_tp_fill(trade_id, 6080.0, "200", 1)
+
+        # The critical assertion: modify_stop_order must be called with new_quantity=1
+        # (remaining after TP fill of 1 of 2 contracts).
+        mock_ibkr.modify_stop_order.assert_called_once()
+        call = mock_ibkr.modify_stop_order.call_args
+        assert call.kwargs.get("new_quantity") == 1, (
+            "handle_tp_fill must resync stop qty to remaining after a TP fill — "
+            "if this assertion fails, the IBKRClient _orders cache will be stale "
+            "and a later modify_stop_order(new_price) will re-inflate qty"
+        )
+        # And the price preserved
+        assert call.args[1] == 6020.0
 
 
 # =============================================================================

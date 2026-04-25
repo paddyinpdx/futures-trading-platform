@@ -28,6 +28,7 @@ class TestManualTradeRequestSchema:
             ticker="MES",
             direction="long",
             price=6000.0,
+            price_stop_loss=5950.0,
             targets=[
                 TargetInput(points=30.0, quantity=1),
                 TargetInput(points=50.0, quantity=2),
@@ -45,6 +46,7 @@ class TestManualTradeRequestSchema:
             ticker="MES",
             direction="long",
             price=6000.0,
+            price_stop_loss=5950.0,
             targets=[TargetInput(points=30.0, quantity=1, level="rvw_w")],
         )
         assert req.targets[0].level == "rvw_w"
@@ -55,6 +57,7 @@ class TestManualTradeRequestSchema:
             ticker="MES",
             direction="long",
             price=6000.0,
+            price_stop_loss=5950.0,
             targets=[TargetInput(points=30.0, quantity=1)],
         )
         assert req.targets[0].level == "custom"
@@ -146,3 +149,49 @@ class TestManualTradeRequestSchema:
         """Invalid order_type is rejected."""
         with pytest.raises(ValidationError):
             ManualTradeRequest(ticker="MES", direction="long", price=6000.0, order_type="stop")
+
+
+class TestManualTradeRequestBracketInvariant:
+    """Bracket invariant: if custom targets are provided, stop loss is required.
+
+    The "nothing specified" case is allowed (profile supplies both). The
+    "partial override (targets only, no stop)" case is rejected because
+    profile stop would be silently dropped.
+    """
+
+    def test_targets_without_stop_is_rejected(self):
+        with pytest.raises(ValidationError, match="price_stop_loss is required"):
+            ManualTradeRequest(
+                ticker="MES",
+                direction="long",
+                price=6000.0,
+                targets=[TargetInput(points=30.0, quantity=1)],
+            )
+
+    def test_targets_with_stop_is_accepted(self):
+        req = ManualTradeRequest(
+            ticker="MES",
+            direction="long",
+            price=6000.0,
+            targets=[TargetInput(points=30.0, quantity=1)],
+            price_stop_loss=5950.0,
+        )
+        assert req.targets is not None
+        assert req.price_stop_loss == 5950.0
+
+    def test_stop_without_targets_is_accepted(self):
+        """Stop-only override is fine — targets come from profile and get placeholder-padded downstream."""
+        req = ManualTradeRequest(
+            ticker="MES",
+            direction="long",
+            price=6000.0,
+            price_stop_loss=5950.0,
+        )
+        assert req.price_stop_loss == 5950.0
+        assert req.targets is None
+
+    def test_no_exit_settings_is_accepted(self):
+        """Nothing specified — profile supplies both TPs and stop."""
+        req = ManualTradeRequest(ticker="MES", direction="long", price=6000.0)
+        assert req.targets is None
+        assert req.price_stop_loss is None

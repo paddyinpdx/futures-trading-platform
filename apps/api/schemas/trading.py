@@ -108,4 +108,14 @@ class ManualTradeRequest(BaseModel):
                 if self.price_stop_loss <= self.price:
                     raise ValueError("For short, stop_loss must be above current price")
 
+        # Bracket invariant: if the caller specifies any custom exit settings
+        # (TP targets), they must also specify a stop. The "nothing specified"
+        # case falls through to the active profile, which supplies both.
+        # Partial overrides (targets only, no stop) would silently inherit no
+        # stop — forbidden, since every trade requires a stop.
+        if self.targets and not self.price_stop_loss:
+            raise ValueError(
+                "price_stop_loss is required when custom targets are provided. "
+                "Every trade must have a stop loss."
+            )
         return self

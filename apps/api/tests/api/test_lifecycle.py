@@ -274,9 +274,12 @@ class TestProfitTargetWithAutoTargets:
         )
 
     @pytest.mark.asyncio
-    async def test_partial_manual_preserves_auto_targets(self, client, test_data, db_pool):
-        """Manual targets for fewer contracts should preserve auto targets."""
-        # 3-contract trade with auto target for 1 contract
+    async def test_partial_manual_pads_with_placeholder(self, client, test_data, db_pool):
+        """Under the bracket invariant, the edit endpoint replaces all slots
+        with the merged list (padding placeholders if user supplied <2 real
+        targets). It does NOT preserve pre-existing auto targets — the user's
+        input is treated as the desired final state. A single user target on a
+        2-slot bracket → slot 1 real, slot 2 placeholder."""
         auto_targets = [
             {
                 "points": 15.0,
@@ -291,7 +294,6 @@ class TestProfitTargetWithAutoTargets:
             test_data, db_pool, quantity=3, auto_targets=auto_targets
         )
 
-        # User sets manual target for 2 contracts (1 auto + 2 manual = 3 total, valid)
         response = await client.patch(
             f"trades/{trade_id}/price-profit-target",
             json={"targets": [{"points": 30.0, "quantity": 2, "level": "custom"}]},
@@ -299,14 +301,16 @@ class TestProfitTargetWithAutoTargets:
 
         assert response.status_code == 200
 
-        # Verify auto target was preserved by querying DB directly
         row = await db_pool.fetchval(
             "SELECT exit_settings FROM trades WHERE id = $1::uuid", trade_id
         )
         stored = json.loads(row) if isinstance(row, str) else row
         stored_targets = stored.get("targets", [])
-        auto_count = sum(1 for t in stored_targets if t.get("origin") == "auto")
-        assert auto_count == 1, "Auto target should be preserved when manual doesn't fully cover"
+        real_targets = [t for t in stored_targets if int(t.get("quantity", 0)) > 0]
+        assert len(real_targets) == 2
+        origins = {t.get("origin") for t in real_targets}
+        assert "manual" in origins, "user-supplied target retained as manual"
+        assert "placeholder" in origins, "missing slot padded with placeholder"
 
     @pytest.mark.asyncio
     async def test_filled_auto_targets_not_counted(self, client, test_data, db_pool):
@@ -337,3 +341,137 @@ class TestProfitTargetWithAutoTargets:
         )
 
         assert response.status_code == 200
+
+
+class TestProfitTargetBracketInvariant:
+    """The TP-edit endpoint is modify-only under the bracket invariant.
+
+    A bracket has exactly 2 TP slots; the endpoint never adds, never cancels —
+    only modifies prices in place. Submitting more than 2 targets is rejected.
+    """
+
+    async def _create_trade_with_two_tps(self, test_data, db_pool, *, quantity: int = 2) -> str:
+        trade_id: str = await test_data.create_trade(quantity=quantity, entry_price=6000.0)
+        exit_settings = {
+            "stop_loss": {"price": 5980.0},
+            "targets": [
+                {
+                    "points": 25.0,
+                    "quantity": 1,
+                    "level": "tp1",
+                    "origin": "auto",
+                    "status": "pending",
+                    "level_price": 6025.0,
+                },
+                {
+                    "points": 50.0,
+                    "quantity": 1,
+                    "level": "tp2",
+                    "origin": "auto",
+                    "status": "pending",
+                    "level_price": 6050.0,
+                },
+            ],
+        }
+        await db_pool.execute(
+            "UPDATE trades SET exit_settings = $1 WHERE id = $2::uuid",
+            json.dumps(exit_settings),
+            trade_id,
+        )
+        return trade_id
+
+    @pytest.mark.asyncio
+    async def test_three_targets_rejected(self, client, test_data, db_pool):
+        """More than 2 real targets returns 422 — close and re-enter to change structure."""
+        trade_id = await self._create_trade_with_two_tps(test_data, db_pool, quantity=3)
+
+        response = await client.patch(
+            f"trades/{trade_id}/price-profit-target",
+            json={
+                "targets": [
+                    {"points": 20.0, "quantity": 1, "level": "custom"},
+                    {"points": 40.0, "quantity": 1, "level": "custom"},
+                    {"points": 60.0, "quantity": 1, "level": "custom"},
+                ]
+            },
+        )
+
+        assert response.status_code == 422
+        detail = response.json()["detail"]
+        assert "2 TPs" in detail or "close and re-enter" in detail.lower()
+
+    @pytest.mark.asyncio
+    async def test_two_targets_modify_in_place(self, client, test_data, db_pool):
+        """Submitting 2 targets updates both slots; DB targets reflect new prices."""
+        trade_id = await self._create_trade_with_two_tps(test_data, db_pool, quantity=2)
+
+        response = await client.patch(
+            f"trades/{trade_id}/price-profit-target",
+            json={
+                "targets": [
+                    {"points": 30.0, "quantity": 1, "level": "edited1"},
+                    {"points": 70.0, "quantity": 1, "level": "edited2"},
+                ]
+            },
+        )
+
+        assert response.status_code == 200, response.json()
+
+        row = await db_pool.fetchval(
+            "SELECT exit_settings FROM trades WHERE id = $1::uuid", trade_id
+        )
+        stored = json.loads(row) if isinstance(row, str) else row
+        targets = stored.get("targets", [])
+        real_targets = [t for t in targets if int(t.get("quantity", 0)) > 0]
+        assert len(real_targets) == 2
+        points = sorted(float(t["points"]) for t in real_targets)
+        assert points == [30.0, 70.0]
+
+    @pytest.mark.asyncio
+    async def test_one_target_pads_slot_two_with_placeholder(self, client, test_data, db_pool):
+        """Submitting 1 target → slot 0 = real, slot 1 = placeholder (1500 pts)."""
+        trade_id = await self._create_trade_with_two_tps(test_data, db_pool, quantity=2)
+
+        response = await client.patch(
+            f"trades/{trade_id}/price-profit-target",
+            json={"targets": [{"points": 30.0, "quantity": 1, "level": "real"}]},
+        )
+
+        assert response.status_code == 200, response.json()
+
+        row = await db_pool.fetchval(
+            "SELECT exit_settings FROM trades WHERE id = $1::uuid", trade_id
+        )
+        stored = json.loads(row) if isinstance(row, str) else row
+        targets = [t for t in stored.get("targets", []) if int(t.get("quantity", 0)) > 0]
+        assert len(targets) == 2
+
+        origins = {t.get("origin") for t in targets}
+        assert "placeholder" in origins, (
+            "second slot must be a placeholder when user provides 1 real target"
+        )
+
+        placeholder = next(t for t in targets if t.get("origin") == "placeholder")
+        assert float(placeholder["points"]) == 1500.0
+
+    @pytest.mark.asyncio
+    async def test_single_price_target_pads_slot_two_with_placeholder(
+        self, client, test_data, db_pool
+    ):
+        """Single price_profit_target form → slot 0 = real, slot 1 = placeholder."""
+        trade_id = await self._create_trade_with_two_tps(test_data, db_pool, quantity=2)
+
+        response = await client.patch(
+            f"trades/{trade_id}/price-profit-target",
+            json={"price_profit_target": 6080.0},
+        )
+
+        assert response.status_code == 200, response.json()
+
+        row = await db_pool.fetchval(
+            "SELECT exit_settings FROM trades WHERE id = $1::uuid", trade_id
+        )
+        stored = json.loads(row) if isinstance(row, str) else row
+        targets = [t for t in stored.get("targets", []) if int(t.get("quantity", 0)) > 0]
+        origins = {t.get("origin") for t in targets}
+        assert "placeholder" in origins

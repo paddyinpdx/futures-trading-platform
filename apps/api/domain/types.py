@@ -125,6 +125,27 @@ class BrokerOpenOrderDict(TypedDict):
     aux_price: Optional[float]  # Stop price for STP orders
 
 
+class BracketTPSlot(TypedDict):
+    """Input slot for IBKRClient.place_bracket_order. Absolute limit price."""
+
+    price: float  # Absolute limit price (caller resolves from points + entry)
+    quantity: int
+    level: str  # Carried through to tp_order_ids metadata
+    target_index: int  # 0 or 1
+
+
+class BracketResult(TypedDict):
+    """Return shape from IBKRClient.place_bracket_order."""
+
+    ok: bool
+    entry_order_id: Optional[int]
+    stop_order_id: Optional[int]
+    # tp_order_ids keyed by str(order_id) → {target_index, level, quantity}
+    # Matches existing trade_repo.update_tp_order_ids shape.
+    tp_order_ids: dict[str, dict[str, object]]
+    error: Optional[str]
+
+
 class TradeRow(TypedDict, total=False):
     """Raw database row from trades table."""
 
