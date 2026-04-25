@@ -23,6 +23,7 @@ _TTS_ONLY_PHRASES: dict[str, str] = {
     "VREV": "Potential V-reversal",
     "RCLM": "Potential reclaim",
     "PIN": "Potential pinbar",
+    "CMB": "Potential combi breakout",
 }
 
 # Full colon-separated reasons are checked first, then base reason as fallback

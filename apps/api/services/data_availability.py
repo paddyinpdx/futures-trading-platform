@@ -681,10 +681,10 @@ ALERT_TYPE_TO_SOURCES = {
 # These NEVER open trades — no profile toggle exists and the qualifier
 # short-circuits them with action="tts_only". Any code that treats these
 # as trade-opening sources is a bug.
-#   PIN, VREV, RCLM     — power-move.pine alert-only paths
-#   BBREV_CROSS/DIV_SPX — SPX 0DTE info alerts (manual options, push-notified)
+#   PIN, VREV, RCLM, CMB — power-move.pine alert-only paths
+#   BBREV_CROSS/DIV_SPX  — SPX 0DTE info alerts (manual options, push-notified)
 TTS_ONLY_SOURCES: frozenset[str] = frozenset(
-    {"PIN", "VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"}
+    {"PIN", "VREV", "RCLM", "CMB", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"}
 )
 
 # Progress callback type: (message: str, percent_complete: int) -> None

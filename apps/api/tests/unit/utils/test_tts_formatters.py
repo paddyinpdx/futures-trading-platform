@@ -80,6 +80,13 @@ class TestFormatTradeAlertForTts:
         )
         assert msg == "Potential pinbar at MNQ 25100."
 
+    def test_cmb_tts_only_phrasing(self):
+        """CMB uses bespoke TTS-only phrasing — no direction, terminating period."""
+        msg = format_trade_alert_for_tts(
+            "CMB", "MNQ", "bullish", 25200.5, "CMB|444|MNQ1!|bullish|..."
+        )
+        assert msg == "Potential combi breakout at MNQ 25200."
+
 
 class TestFormatQualificationResultForTts:
     """Tests for qualification result TTS formatting."""

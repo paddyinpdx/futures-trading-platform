@@ -168,6 +168,7 @@ def is_context_alert(message: str) -> bool:
         "PIN",  # Pin-bar alerts (TTS-only)
         "VREV",  # V-reversal alerts (TTS-only)
         "RCLM",  # Reclaim alerts (TTS-only)
+        "CMB",  # Volman combi breakout alerts (TTS-only)
         "FVGREV",  # FVG Reversal alerts (demand/supply zone reversals)
         "BBREV_CROSS",  # BB %B crossover reversals
         "BBREV_CROSS_SPX",  # SPX 0DTE BB crossover (TTS-only)
@@ -729,7 +730,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["zone_tvid"] = last_field
                 return result  # Fully parsed, no need for fallback parsing
 
-            elif result["source"] in ("PWR", "PIN", "VREV", "RCLM") and len(p) >= 11:
+            elif result["source"] in ("PWR", "PIN", "VREV", "RCLM", "CMB") and len(p) >= 11:
                 # power-move.pine payload (after TVID extraction):
                 # TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP
                 # Price = signal candle close (reference price for downstream trade opening).

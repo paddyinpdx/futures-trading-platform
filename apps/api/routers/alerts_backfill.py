@@ -199,6 +199,7 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "PIN": "trade_alerts",
     "VREV": "trade_alerts",
     "RCLM": "trade_alerts",
+    "CMB": "trade_alerts",
     "FVGREV": "trade_alerts",
     "BBREV_CROSS": "trade_alerts",
     "BBREV_CROSS_SPX": "trade_alerts",

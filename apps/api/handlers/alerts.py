@@ -262,6 +262,7 @@ async def handle_trade_alert(
             "PIN",
             "VREV",
             "RCLM",
+            "CMB",
             "FVGREV",
             "BBREV_CROSS",
             "BBREV_CROSS_SPX",

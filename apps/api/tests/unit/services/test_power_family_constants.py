@@ -4,10 +4,10 @@ power-move.pine integration.
 
 Covers:
 - constants.market.POWER_FAMILY membership and same_source_family() behavior
-- shared.alert_constants.TRADE_ALERT_SOURCES contains PWR/PIN/VREV/RCLM (and ORB removed)
-- services.data_availability.ALERT_TYPE_TO_SOURCES has pwr only (pin/vrev/rclm are TTS-only)
-- services.data_availability.TTS_ONLY_SOURCES = {PIN, VREV, RCLM, BBREV_CROSS_SPX, BBREV_DIV_SPX}
-- routers.alerts_backfill.SOURCE_TO_TYPE routes PWR/PIN/VREV/RCLM to trade_alerts
+- shared.alert_constants.TRADE_ALERT_SOURCES contains PWR/PIN/VREV/RCLM/CMB (and ORB removed)
+- services.data_availability.ALERT_TYPE_TO_SOURCES has pwr only (pin/vrev/rclm/cmb are TTS-only)
+- services.data_availability.TTS_ONLY_SOURCES = {PIN, VREV, RCLM, CMB, BBREV_CROSS_SPX, BBREV_DIV_SPX}
+- routers.alerts_backfill.SOURCE_TO_TYPE routes PWR/PIN/VREV/RCLM/CMB to trade_alerts
 """
 
 import pytest
@@ -67,6 +67,12 @@ class TestTradeAlertSources:
 
         assert "RCLM" in TRADE_ALERT_SOURCES
 
+    def test_cmb_is_trade_alert_source(self):
+        """CMB is stored in trade_alerts for TTS/visibility but never opens trades."""
+        from shared.alert_constants import TRADE_ALERT_SOURCES
+
+        assert "CMB" in TRADE_ALERT_SOURCES
+
     def test_orb_removed_from_trade_alert_sources(self):
         """ORB was retired — must NOT be a trade alert source."""
         from shared.alert_constants import TRADE_ALERT_SOURCES
@@ -107,6 +113,12 @@ class TestAlertTypeToSourcesMapping:
 
         assert "rclm" not in ALERT_TYPE_TO_SOURCES
 
+    def test_cmb_not_in_alert_type_mapping(self):
+        """CMB must not be a trade-opening alert type; it's TTS-only."""
+        from services.data_availability import ALERT_TYPE_TO_SOURCES
+
+        assert "cmb" not in ALERT_TYPE_TO_SOURCES
+
     def test_orb_mapping_removed(self):
         from services.data_availability import ALERT_TYPE_TO_SOURCES
 
@@ -120,7 +132,7 @@ class TestTtsOnlySources:
         from services.data_availability import TTS_ONLY_SOURCES
 
         assert TTS_ONLY_SOURCES == frozenset(
-            {"PIN", "VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"}
+            {"PIN", "VREV", "RCLM", "CMB", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"}
         )
 
     def test_tts_only_sources_included_in_display_pairs(self):
@@ -164,6 +176,11 @@ class TestBackfillSourceToType:
         from routers.alerts_backfill import SOURCE_TO_TYPE
 
         assert SOURCE_TO_TYPE["RCLM"] == "trade_alerts"
+
+    def test_cmb_routes_to_trade_alerts(self):
+        from routers.alerts_backfill import SOURCE_TO_TYPE
+
+        assert SOURCE_TO_TYPE["CMB"] == "trade_alerts"
 
     def test_detect_type_from_pwr_csv_row(self):
         """End-to-end: a real CSV row with PWR prefix routes to trade_alerts."""
