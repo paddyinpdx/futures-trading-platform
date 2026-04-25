@@ -1,0 +1,182 @@
+//@version=6
+indicator('Consolidation Ranges [kingthies]', shorttitle = 'PB ConsBO', overlay = true, max_boxes_count = 500)
+
+import paddyinpdx/PBUtilsLib/35 as utils
+
+// !<------ User Inputs ----->
+src = input(close, title = 'Range Input (Default set to Close')
+lengthEMA = input(30, title = 'Length')
+minBars = input.int(6, title = 'Min Bars to Draw Box', minval = 1)
+zoneToggle = input(true, title = 'Toggle Zone Highlights')
+maxRangeFrac = input.float(1.6, title = 'Max Bar Range / ATR', minval = 0.1, maxval = 3.0, step = 0.1, tooltip = 'Bar range (high - low) must be <= this fraction of ATR to keep the box alive. Lower = stricter (tighter bars required).')
+maxEmaSlopeDeg = input.float(5.0, title = 'Max EMA Slope (degrees)', minval = 0.0, maxval = 89.0, step = 1.0, tooltip = 'Suppress new zones when the EMA is sloped more than this many degrees. Slope is normalized: 1 ATR per bar = 45°. Set to 89 to disable.')
+
+grpBO = 'Breakout Candle'
+showBO = input.bool(true, title = 'Show Breakout Markers', group = grpBO)
+breakoutAtrMult = input.float(0.7, title = 'Breakout Confirm (× ATR)', minval = 0.0, step = 0.1, group = grpBO, tooltip = 'Close must clear the zone boundary by this many ATR to confirm. 0 = bare close past boundary.')
+breakoutWindow = input.int(20, title = 'Breakout Window (bars after zone ends)', minval = 1, group = grpBO, tooltip = 'How many bars after a long consolidation ends to keep its top/bot as the breakout reference. A breakout fired during this window uses the original zone boundaries.')
+engulfWindow   = input.int(3, title = 'Engulfment Window (bars after box)', minval = 2, group = grpBO, tooltip = 'Within this many bars after a long consolidation ends, a candle whose body fully engulfs all post-box candles before it fires a CBO signal. Catches false-break-then-reversal patterns.')
+isMnqTicker = syminfo.root == 'MNQ'
+pointScale = isMnqTicker ? 2.5 : 1.0
+minSignalBody = input.float(9.0, title = 'Min Signal Candle Body (MES pts)', minval = 0.0, step = 0.5, group = grpBO, tooltip = 'Minimum candle body (|close - open|) for a breakout signal. Otherwise treated as an insignificant pop/drop. Auto-scaled 2.5x for MNQ.') * pointScale
+enableAlerts = input.bool(true, title = 'Enable Breakout Alerts', group = grpBO, tooltip = 'Fire a CBO alert (and CSV log) when a breakout candle is detected.')
+
+grpDbg = 'Debug'
+enableLogging = input.bool(false, title = 'Debug Logging', group = grpDbg, tooltip = 'Emit log.info events for zone seed/break/draw/reject. View via Pine Logs.')
+
+grpCsv = 'CSV Logging'
+indicator_version = input.string('v0.1.0', title = 'Indicator Version', group = grpCsv, tooltip = 'Version tag recorded in the CSV header.')
+use_csv_logging = input.bool(false, title = 'Generate CSV for Backfill', group = grpCsv, tooltip = 'Enable to log CBO alerts to Pine Logs for historical ingestion.')
+
+if barstate.isfirst
+    utils.log_settings(indicator_version, 'lengthEMA=' + str.tostring(lengthEMA) + ',minBars=' + str.tostring(minBars) + ',maxRangeFrac=' + str.tostring(maxRangeFrac))
+
+iCol = color.new(#FFFFFF, 100)
+
+// !<---- Declarations & Calculations ---- >
+trndUp = float(na)
+trndDwn = float(na)
+mid = float(na)
+e = ta.ema(src, lengthEMA)
+slopeEma = ta.ema(src, 21)
+atrVal = ta.atr(lengthEMA)
+// Ticker-scaled absolute cap on zone height (= seed bar's range). Applied
+// only at seed time so a valid zone isn't broken by an occasional big bar
+// whose close stays inside the box. Uses pointScale defined in inputs.
+maxBoxH = 25.0 * pointScale
+barRange = high - low
+barTight = na(atrVal) or barRange <= maxRangeFrac * atrVal
+// EMA slope check: normalized so 1 ATR change per bar ≈ 45°. A flat EMA gives
+// 0°. Suppresses both seeding and merging when the EMA is trending too hard
+// for the bars to be a real consolidation.
+emaSlopeBars = 5
+emaSlopePerBar = (slopeEma - slopeEma[emaSlopeBars]) / emaSlopeBars
+emaAngleDeg = na(atrVal) or atrVal == 0 ? 0.0 : math.todegrees(math.atan(emaSlopePerBar / atrVal))
+emaFlat = math.abs(emaAngleDeg) <= maxEmaSlopeDeg
+seedOk   = barTight and barRange <= maxBoxH and emaFlat
+havePrior = not na(trndUp[1]) and not na(trndDwn[1])
+isPersisting = havePrior and src < trndUp[1] and src > trndDwn[1]
+// Merge case: close exits prior zone but the combined height of prior zone
+// and current bar's range still fits under maxBoxH — extend the zone to
+// cover both rather than start a new one. Prevents quiet drift from being
+// split into two adjacent zones.
+mergedTop  = havePrior ? math.max(trndUp[1], high)  : high
+mergedBot  = havePrior ? math.min(trndDwn[1], low)  : low
+canExtend  = not isPersisting and havePrior and barTight and emaFlat and (mergedTop - mergedBot) <= maxBoxH
+trndUp := isPersisting ? trndUp[1] : (canExtend ? mergedTop : (seedOk ? high : na))
+trndDwn := isPersisting ? trndDwn[1] : (canExtend ? mergedBot : (seedOk ? low : na))
+mid := math.avg(trndUp, trndDwn)
+
+var int consolBars = 0
+consolBars := isPersisting ? consolBars + 1 : (canExtend ? consolBars + 1 : (seedOk ? 1 : 0))
+
+// --- Debug logging ---
+if enableLogging
+    barTs = str.format_time(time, "yyyy-MM-dd HH:mm", "America/Los_Angeles")
+    priorConsolBars = nz(consolBars[1])
+    isSeed   = not isPersisting and not canExtend and seedOk
+    isBroken = not isPersisting and not canExtend and havePrior and priorConsolBars > 0
+    isReject = not isPersisting and not canExtend and not seedOk
+    if canExtend
+        log.info(">>> ZONE MERGED @ " + barTs + " bar=" + str.tostring(bar_index) + " newTop=" + str.tostring(mergedTop, "#.##") + " newBot=" + str.tostring(mergedBot, "#.##") + " mergedHeight=" + str.tostring(mergedTop - mergedBot, "#.##") + " (close " + str.tostring(src, "#.##") + " exited prior " + str.tostring(trndDwn[1], "#.##") + "-" + str.tostring(trndUp[1], "#.##") + ")")
+    if isBroken
+        reason = src >= trndUp[1] ? "close " + str.tostring(src, "#.##") + " >= top " + str.tostring(trndUp[1], "#.##") : src <= trndDwn[1] ? "close " + str.tostring(src, "#.##") + " <= bot " + str.tostring(trndDwn[1], "#.##") : "unknown"
+        log.info(">>> ZONE BROKE @ " + barTs + " bar=" + str.tostring(bar_index) + " priorConsolBars=" + str.tostring(priorConsolBars) + " reason=" + reason + " OHLC=" + str.tostring(open, "#.##") + "/" + str.tostring(high, "#.##") + "/" + str.tostring(low, "#.##") + "/" + str.tostring(close, "#.##"))
+    if isSeed
+        log.info(">>> ZONE SEED @ " + barTs + " bar=" + str.tostring(bar_index) + " top=" + str.tostring(high, "#.##") + " bot=" + str.tostring(low, "#.##") + " range=" + str.tostring(barRange, "#.##") + " atr=" + str.tostring(atrVal, "#.##"))
+    if isReject and not na(atrVal)
+        rejReason = barRange > maxBoxH ? "range " + str.tostring(barRange, "#.##") + " > maxBoxH " + str.tostring(maxBoxH, "#.##") : not barTight ? "range " + str.tostring(barRange, "#.##") + " > " + str.tostring(maxRangeFrac, "#.##") + "x ATR " + str.tostring(atrVal, "#.##") : "other"
+        log.info(">>> SEED REJECTED @ " + barTs + " bar=" + str.tostring(bar_index) + " reason=" + rejReason)
+    if consolBars == minBars and isPersisting
+        log.info(">>> ZONE QUALIFIED @ " + barTs + " bar=" + str.tostring(bar_index) + " top=" + str.tostring(trndUp, "#.##") + " bot=" + str.tostring(trndDwn, "#.##") + " (seedBar=" + str.tostring(bar_index - consolBars + 1) + ")")
+
+// Breakout candle: keeps the most recent qualifying consolidation's top/bot
+// as a "reference zone" for breakoutWindow bars after it ends. Same minBars
+// threshold as box drawing so any visible box is signal-eligible. The
+// reference fires at most ONCE — the first bar within the window whose close
+// clears either boundary by breakoutAtrMult × ATR. After firing, the
+// reference is invalidated until a new qualifying consolidation forms.
+var float refZoneTop = na
+var float refZoneBot = na
+var int refZoneAge = 0
+if consolBars >= minBars
+    refZoneTop := trndUp
+    refZoneBot := trndDwn
+    refZoneAge := 0
+else if not na(refZoneTop) or not na(refZoneBot)
+    refZoneAge := refZoneAge + 1
+    if refZoneAge > breakoutWindow
+        refZoneTop := na
+        refZoneBot := na
+breakoutPad = breakoutAtrMult * nz(atrVal, 0)
+// Path 1 — Clean break: body straddles the zone boundary (open inside or
+// beyond, close past) and body is at least minSignalBody points.
+signalBody = math.abs(close - open)
+cleanUp   = barstate.isconfirmed and not na(refZoneTop) and close > open and open <= refZoneTop and close > refZoneTop + breakoutPad and signalBody >= minSignalBody
+cleanDown = barstate.isconfirmed and not na(refZoneBot) and close < open and open >= refZoneBot and close < refZoneBot - breakoutPad and signalBody >= minSignalBody
+
+// Path 2 — Box engulfment: within engulfWindow bars after a long box ends,
+// a candle whose body fully spans the box's vertical range (bodyTop >= boxTop
+// AND bodyBot <= boxBot) fires a signal. Catches false-break-then-reversal
+// and "huge candle eats the box" patterns. In-between bars don't matter.
+var float lastBoxTop = na
+var float lastBoxBot = na
+var int   lastLongBoxBar = na
+if consolBars >= minBars
+    lastBoxTop := trndUp
+    lastBoxBot := trndDwn
+    lastLongBoxBar := bar_index
+barsSinceBox = na(lastLongBoxBar) ? na : bar_index - lastLongBoxBar
+
+engulfsBox = false
+if not na(barsSinceBox) and barsSinceBox >= 1 and barsSinceBox <= engulfWindow and not na(lastBoxTop) and not na(lastBoxBot)
+    bodyTopE = math.max(open, close)
+    bodyBotE = math.min(open, close)
+    engulfsBox := bodyTopE >= lastBoxTop and bodyBotE <= lastBoxBot
+
+engulfUp   = barstate.isconfirmed and engulfsBox and close > open and signalBody >= minSignalBody
+engulfDown = barstate.isconfirmed and engulfsBox and close < open and signalBody >= minSignalBody
+
+breakUp   = cleanUp or engulfUp
+breakDown = cleanDown or engulfDown
+priorTop  = nz(refZoneTop)
+priorBot  = nz(refZoneBot)
+if cleanUp or cleanDown
+    refZoneTop := na
+    refZoneBot := na
+if engulfUp or engulfDown
+    lastLongBoxBar := na
+    lastBoxTop := na
+    lastBoxBot := na
+
+plotchar(showBO and breakUp,   title = 'BO Up', char = '💥', location = location.belowbar, color = color.new(color.green, 0), size = size.small)
+plotchar(showBO and breakDown, title = 'BO Dn', char = '💥', location = location.abovebar, color = color.new(color.maroon, 0), size = size.small)
+
+// CBO alert — fires on confirmed breakout bar with zone range in payload.
+// Format: CBO|tvid|ticker|direction|price|description|zoneLow|zoneHigh|time
+if enableAlerts and (breakUp or breakDown)
+    cboTvid = utils.generate_tvid()
+    cboDir = breakUp ? 'bullish' : 'bearish'
+    cboTime = str.format_time(time, 'HH:mm', 'America/Los_Angeles')
+    cboMsg = 'CBO|' + cboTvid + '|' + syminfo.ticker + '|' + cboDir + '|' + str.tostring(close, '#.##') + '|Consolidation breakout|' + str.tostring(priorBot, '#.##') + '|' + str.tostring(priorTop, '#.##') + '|' + cboTime
+    alert(cboMsg, alert.freq_once_per_bar)
+    utils.log_trade_alert(use_csv_logging, 'All', 0, 0, cboMsg)
+
+// Draw the consolidation box via box.new so it spans the full consolidation
+// from the seed bar, regardless of when consolBars first crosses minBars.
+var box curBox = na
+var int seedBar = na
+
+if consolBars == 1
+    seedBar := bar_index
+    curBox := na
+
+if consolBars >= minBars and not na(trndUp) and not na(trndDwn)
+    boxBg = zoneToggle ? (src > e ? color.new(color.lime, 70) : color.new(color.red, 70)) : color.new(color.aqua, 85)
+    if na(curBox)
+        curBox := box.new(seedBar, trndUp, bar_index, trndDwn, border_color = na, bgcolor = boxBg)
+    else
+        box.set_right(curBox, bar_index)
+        box.set_top(curBox, trndUp)
+        box.set_bottom(curBox, trndDwn)
+        box.set_bgcolor(curBox, boxBg)

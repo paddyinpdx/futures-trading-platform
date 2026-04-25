@@ -1,0 +1,361 @@
+//@version=6
+indicator("PB Pivots Enhanced", shorttitle="PB Pivots Enhanced", overlay=true, max_labels_count=500, max_polylines_count=100, max_lines_count=500, max_bars_back=2000)
+
+import paddyinpdx/PBUtilsLib/35 as utils
+
+lengthGroupTitle = "LENGTH LEFT / RIGHT"
+colorGroupTitle = "Text Color / Label Color"
+leftLenH = input.int(title="Pivot High", defval=10, minval=1, inline="Pivot High", group=lengthGroupTitle)
+rightLenH = input.int(title="/", defval=10, minval=1, inline="Pivot High", group=lengthGroupTitle)
+textColorH = input(title="Pivot High", defval=color.black, inline="Pivot High", group=colorGroupTitle)
+labelColorH = input(title="", defval=color.white, inline="Pivot High", group=colorGroupTitle)
+
+leftLenL = input.int(title="Pivot Low", defval=10, minval=1, inline="Pivot Low", group=lengthGroupTitle)
+rightLenL = input.int(title="/", defval=10, minval=1, inline="Pivot Low", group=lengthGroupTitle)
+textColorL = input(title="Pivot Low", defval=color.black, inline="Pivot Low", group=colorGroupTitle)
+labelColorL = input(title="", defval=color.white, inline="Pivot Low", group=colorGroupTitle)
+
+// VWAP Settings
+vwapColorHigh = input(title="VWAP Color High", defval=color.new(color.red, 40), group="VWAP Settings")
+vwapColorLow = input(title="VWAP Color Low", defval=color.lime, group="VWAP Settings")
+enableLogging = input.bool(title="Enable Debug Logging", defval=false, group="VWAP Settings")
+maxPlots = input.int(title="Max VWAP Plots", defval=10, minval=1, maxval=20, tooltip="Number of VWAP values to show in Data Window", group="VWAP Settings")
+
+// Cleanup Settings
+cleanupHour = input.int(title="Cleanup Time - Hour (PST)", defval=21, minval=0, maxval=23, tooltip="Remove all pivots from before this time", group="Cleanup Settings", inline="cleanup")
+cleanupMinute = input.int(title="Minute", defval=0, minval=0, maxval=59, group="Cleanup Settings", inline="cleanup")
+
+// Sweep Settings
+enableSweep = input.bool(title="Enable Pivot Sweep", defval=true, group="Sweep Settings",
+     tooltip="When on, a new higher pivot high removes prior pivot highs ≤ the new one, and a new lower pivot low removes prior lows ≥ the new one. Off: keep all pivots until cleanup.")
+
+// Triangle Lines
+showTriangleLines = input.bool(title="Show Triangle Lines", defval=true, group="Triangle Lines")
+triangleColor     = input.color(title="Line color", defval=color.gray, group="Triangle Lines")
+
+ph = ta.pivothigh(leftLenH, rightLenH)
+pl = ta.pivotlow(leftLenL, rightLenL)
+
+drawLabel(_offset, _pivot, _style, _color, _textColor) =>
+    if not na(_pivot)
+        label.new(bar_index[_offset], _pivot, str.tostring(_pivot, format.mintick), style=_style, color=_color, textcolor=_textColor)
+
+drawLabel(rightLenH, ph, label.style_label_down, labelColorH, textColorH)
+drawLabel(rightLenL, pl, label.style_label_up, labelColorL, textColorL)
+
+// Type to store pivot information
+type PivotData
+    int startBar
+    float pivotPrice
+    float barHigh = na       // bar_high at the pivot bar (used for upper envelope)
+    float barLow  = na       // bar_low  at the pivot bar (used for lower envelope)
+    int pivotTime
+    int pivotHour
+    int pivotMinute
+    bool isHigh
+    float sumPV = 0.0
+    float sumV = 0.0
+    array<chart.point> points
+    polyline vwapLine = na
+    label vwapLabel = na
+    bool hasStartedDrawing = false
+    int lastProcessedBar = na
+
+// Array to store all pivots
+var array<PivotData> pivots = array.new<PivotData>()
+
+// Arrays for plot values
+var array<float> plotValues = array.new<float>(maxPlots, na)
+var array<color> plotColors = array.new<color>(maxPlots, na)
+
+// Temporary arrays to collect active VWAPs
+var array<float> tempVwaps = array.new<float>()
+var array<color> tempColors = array.new<color>()
+
+// Function to delete all drawings for a pivot
+deletePivotDrawings(PivotData pivot) =>
+    if not na(pivot.vwapLine)
+        polyline.delete(pivot.vwapLine)
+    if not na(pivot.vwapLabel)
+        label.delete(pivot.vwapLabel)
+
+// Get current time in user's timezone (PST)
+[currentHour, currentMinute] = utils.current_hour_and_minute()
+
+// Function to calculate the cutoff time for cleanup
+getCutoffTime() =>
+    // Get current date components in PST
+    currentYear = year(time, "America/Los_Angeles")
+    currentMonth = month(time, "America/Los_Angeles")
+    currentDay = dayofmonth(time, "America/Los_Angeles")
+    
+    // Get the cleanup time for today in PST
+    cutoffToday = timestamp("America/Los_Angeles", currentYear, currentMonth, currentDay, cleanupHour, cleanupMinute)
+    
+    // If current time is at or past cutoff today, use today's cutoff. Otherwise use yesterday's.
+    isPastCutoff = (currentHour > cleanupHour) or (currentHour == cleanupHour and currentMinute >= cleanupMinute)
+    result = isPastCutoff ? cutoffToday : cutoffToday - 86400000
+    result
+
+// Calculate cutoff time once per bar
+cutoffTime = getCutoffTime()
+
+// Continuous cleanup - remove pivots older than cutoff
+if array.size(pivots) > 0
+    removedCount = 0
+    
+    for i = array.size(pivots) - 1 to 0
+        pivot = array.get(pivots, i)
+        if pivot.pivotTime < cutoffTime
+            deletePivotDrawings(pivot)
+            array.remove(pivots, i)
+            removedCount += 1
+    
+    if removedCount > 0 and enableLogging
+        log.info("🗑️ Removed " + str.tostring(removedCount) + " old pivot(s)")
+
+// Detect new pivot high
+if not na(ph)
+    pivotBarIndex = bar_index[rightLenH]
+    pivotTime = time[rightLenH]
+    
+    // Get hour and minute in PST
+    pivotHour = hour(time[rightLenH], "America/Los_Angeles")
+    pivotMinute = minute(time[rightLenH], "America/Los_Angeles")
+    
+    // Remove any previous pivot highs that are at or below this new high (swept pivots)
+    sweptCount = 0
+    if enableSweep and array.size(pivots) > 0
+        for i = array.size(pivots) - 1 to 0
+            existingPivot = array.get(pivots, i)
+            // Only check other highs
+            if existingPivot.isHigh and existingPivot.pivotPrice <= ph
+                if enableLogging
+                    sweptTimeStr = str.format("{0,number,00}:{1,number,00}", existingPivot.pivotHour, existingPivot.pivotMinute)
+                    log.info("🧹 Swept HIGH @ " + sweptTimeStr + " (" + str.tostring(existingPivot.pivotPrice) + ")")
+                deletePivotDrawings(existingPivot)
+                array.remove(pivots, i)
+                sweptCount += 1
+    
+    newPivot = PivotData.new(
+         startBar = pivotBarIndex,
+         pivotPrice = ph,
+         barHigh = high[rightLenH],
+         barLow  = low[rightLenH],
+         pivotTime = pivotTime,
+         pivotHour = pivotHour,
+         pivotMinute = pivotMinute,
+         isHigh = true,
+         points = array.new<chart.point>(),
+         lastProcessedBar = pivotBarIndex - 1
+     )
+    array.push(pivots, newPivot)
+
+    if enableLogging
+        pivotTimeStr = str.format("{0,number,00}:{1,number,00}", pivotHour, pivotMinute)
+        sweptInfo = sweptCount > 0 ? " (swept " + str.tostring(sweptCount) + ")" : ""
+        log.info("🟢 PIVOT HIGH: " + pivotTimeStr + " " + str.tostring(ph) + sweptInfo)
+
+// Detect new pivot low
+if not na(pl)
+    pivotBarIndex = bar_index[rightLenL]
+    pivotTime = time[rightLenL]
+    
+    // Get hour and minute in PST
+    pivotHour = hour(time[rightLenL], "America/Los_Angeles")
+    pivotMinute = minute(time[rightLenL], "America/Los_Angeles")
+    
+    // Remove any previous pivot lows that are at or above this new low (swept pivots)
+    sweptCount = 0
+    if enableSweep and array.size(pivots) > 0
+        for i = array.size(pivots) - 1 to 0
+            existingPivot = array.get(pivots, i)
+            // Only check other lows
+            if not existingPivot.isHigh and existingPivot.pivotPrice >= pl
+                if enableLogging
+                    sweptTimeStr = str.format("{0,number,00}:{1,number,00}", existingPivot.pivotHour, existingPivot.pivotMinute)
+                    log.info("🧹 Swept LOW @ " + sweptTimeStr + " (" + str.tostring(existingPivot.pivotPrice) + ")")
+                deletePivotDrawings(existingPivot)
+                array.remove(pivots, i)
+                sweptCount += 1
+    
+    newPivot = PivotData.new(
+         startBar = pivotBarIndex,
+         pivotPrice = pl,
+         barHigh = high[rightLenL],
+         barLow  = low[rightLenL],
+         pivotTime = pivotTime,
+         pivotHour = pivotHour,
+         pivotMinute = pivotMinute,
+         isHigh = false,
+         points = array.new<chart.point>(),
+         lastProcessedBar = pivotBarIndex - 1
+     )
+    array.push(pivots, newPivot)
+    
+    if enableLogging
+        pivotTimeStr = str.format("{0,number,00}:{1,number,00}", pivotHour, pivotMinute)
+        sweptInfo = sweptCount > 0 ? " (swept " + str.tostring(sweptCount) + ")" : ""
+        log.info("🔴 PIVOT LOW: " + pivotTimeStr + " " + str.tostring(pl) + sweptInfo)
+
+// Reset plot arrays and temp arrays each bar
+array.fill(plotValues, na)
+array.fill(plotColors, na)
+array.clear(tempVwaps)
+array.clear(tempColors)
+
+// Update VWAPs for all active pivots
+if array.size(pivots) > 0
+    for i = 0 to array.size(pivots) - 1
+        pivot = array.get(pivots, i)
+        
+        // Determine line color
+        lineColor = pivot.isHigh ? vwapColorHigh : vwapColorLow
+        
+        // Only calculate if current bar is at or after pivot bar
+        if bar_index >= pivot.startBar
+            // Log when we start drawing
+            if not pivot.hasStartedDrawing and enableLogging
+                pivotTimeStr = str.format("{0,number,00}:{1,number,00}", pivot.pivotHour, pivot.pivotMinute)
+                log.info("✏️ VWAP " + (pivot.isHigh ? "HIGH" : "LOW") + " @ " + pivotTimeStr)
+                pivot.hasStartedDrawing := true
+            
+            // Process all bars from lastProcessedBar+1 to current bar_index
+            startProcessBar = math.max(pivot.startBar, pivot.lastProcessedBar + 1)
+            
+            for barOffset = bar_index - startProcessBar to 0
+                lookbackBar = bar_index - barOffset
+                
+                if lookbackBar >= pivot.startBar and lookbackBar <= bar_index
+                    // Calculate VWAP incrementally
+                    pivot.sumPV += (hlc3[barOffset] * volume[barOffset])
+                    pivot.sumV += volume[barOffset]
+                    
+                    currentVwap = pivot.sumV > 0 ? pivot.sumPV / pivot.sumV : hlc3[barOffset]
+                    
+                    // Add point to array
+                    array.push(pivot.points, chart.point.from_index(lookbackBar, currentVwap))
+            
+            pivot.lastProcessedBar := bar_index
+            
+            // Delete old polyline
+            if not na(pivot.vwapLine)
+                polyline.delete(pivot.vwapLine)
+            
+            // Draw new polyline with all points
+            pivot.vwapLine := polyline.new(pivot.points, closed=false, line_color=lineColor, line_width=3)
+            
+            // Get the current VWAP value for label positioning
+            finalVwap = pivot.sumV > 0 ? pivot.sumPV / pivot.sumV : hlc3
+            
+            // Collect active VWAP values
+            array.push(tempVwaps, finalVwap)
+            array.push(tempColors, lineColor)
+            
+            // Update or create label (offset by 2 bars to the right)
+            timeStr = str.format("{0,number,00}:{1,number,00}", pivot.pivotHour, pivot.pivotMinute)
+            priceStr = str.tostring(pivot.pivotPrice, format.mintick)
+            labelText = timeStr + " " + priceStr
+            
+            labelBarIndex = bar_index + 2
+            
+            if na(pivot.vwapLabel)
+                pivot.vwapLabel := label.new(
+                     labelBarIndex, finalVwap, labelText,
+                     style = label.style_label_left,
+                     color = color.new(lineColor, 80),
+                     textcolor = lineColor,
+                     size = size.small
+                 )
+            else
+                label.set_xy(pivot.vwapLabel, labelBarIndex, finalVwap)
+                label.set_text(pivot.vwapLabel, labelText)
+            
+            // Update the pivot in the array
+            array.set(pivots, i, pivot)
+
+// Take the last maxPlots from active VWAPs and populate plot arrays
+numActive = array.size(tempVwaps)
+if numActive > 0
+    startIndex = math.max(0, numActive - maxPlots)
+    for i = startIndex to numActive - 1
+        plotIndex = i - startIndex
+        array.set(plotValues, plotIndex, array.get(tempVwaps, i))
+        array.set(plotColors, plotIndex, array.get(tempColors, i))
+
+// Plot all VWAP values (these show up in Data Window)
+plot(array.get(plotValues, 0), "VWAP 1", array.get(plotColors, 0), 3, display=display.none)
+plot(array.get(plotValues, 1), "VWAP 2", array.get(plotColors, 1), 3, display=display.none)
+plot(array.get(plotValues, 2), "VWAP 3", array.get(plotColors, 2), 3, display=display.none)
+plot(array.get(plotValues, 3), "VWAP 4", array.get(plotColors, 3), 3, display=display.none)
+plot(array.get(plotValues, 4), "VWAP 5", array.get(plotColors, 4), 3, display=display.none)
+plot(array.get(plotValues, 5), "VWAP 6", array.get(plotColors, 5), 3, display=display.none)
+plot(array.get(plotValues, 6), "VWAP 7", array.get(plotColors, 6), 3, display=display.none)
+plot(array.get(plotValues, 7), "VWAP 8", array.get(plotColors, 7), 3, display=display.none)
+plot(array.get(plotValues, 8), "VWAP 9", array.get(plotColors, 8), 3, display=display.none)
+plot(array.get(plotValues, 9), "VWAP 10", array.get(plotColors, 9), 3, display=display.none)
+
+// ============================================================================
+// TRIANGLE LINES
+// ============================================================================
+// Draws two trend lines: one through the surviving pivot highs (upper) and one
+// through the surviving pivot lows (lower). Each line is anchored at the oldest
+// and newest surviving pivot of that side, and extends right so we can see
+// where price would break out.
+//
+// Color classification is relative — compares |upper slope| vs |lower slope|:
+//   flat top    (|upper| < ratio × |lower|)  → ascending triangle → GREEN (pending bull)
+//   flat bottom (|lower| < ratio × |upper|)  → descending triangle → RED   (pending bear)
+//   otherwise                                → symmetric → BLUE
+// Per-pivot-pair snapshot: on every new pivot confirmation, draw one pair of
+// best-fit lines between the just-added pivot and the previous pivot in the
+// array. Each pair persists historically (no delete), so 6 pivots → 5 sets
+// of line-pairs on chart.
+if showTriangleLines and (not na(ph) or not na(pl)) and array.size(pivots) >= 2
+    curPivot  = array.get(pivots, array.size(pivots) - 1)
+    prevPivot = array.get(pivots, array.size(pivots) - 2)
+    int firstBar = prevPivot.startBar
+    int lastBar  = curPivot.startBar
+
+    if lastBar > firstBar
+        // Least-squares regression across bars [firstBar, lastBar].
+        // x = bar offset from firstBar (keeps magnitudes small).
+        n = 0
+        sumX   = 0.0
+        sumXX  = 0.0
+        sumYH  = 0.0
+        sumXYH = 0.0
+        sumYL  = 0.0
+        sumXYL = 0.0
+        for b = firstBar to lastBar
+            offset = bar_index - b
+            if offset >= 0
+                x  = b - firstBar
+                yh = high[offset]
+                yl = low[offset]
+                n      += 1
+                sumX   += x
+                sumXX  += x * x
+                sumYH  += yh
+                sumXYH += x * yh
+                sumYL  += yl
+                sumXYL += x * yl
+
+        if n >= 2
+            denom = n * sumXX - sumX * sumX
+            if denom != 0
+                upperSlope     = (n * sumXYH - sumX * sumYH) / denom
+                upperIntercept = (sumYH - upperSlope * sumX) / n
+                lowerSlope     = (n * sumXYL - sumX * sumYL) / denom
+                lowerIntercept = (sumYL - lowerSlope * sumX) / n
+
+                xSpan = lastBar - firstBar
+                upperY1 = upperIntercept
+                upperY2 = upperIntercept + upperSlope * xSpan
+                lowerY1 = lowerIntercept
+                lowerY2 = lowerIntercept + lowerSlope * xSpan
+
+                line.new(firstBar, upperY1, lastBar, upperY2,
+                     xloc=xloc.bar_index, color=triangleColor, width=2)
+                line.new(firstBar, lowerY1, lastBar, lowerY2,
+                     xloc=xloc.bar_index, color=triangleColor, width=2)
