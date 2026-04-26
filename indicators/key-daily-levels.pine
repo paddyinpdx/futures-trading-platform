@@ -664,15 +664,25 @@ if show_table and barstate.islast
 // DATA ALERTS (silent, webhook only)
 // ============================================================================
 
-// RTH Levels — sent at 13:30 PT during EXT session (after RTH close)
-// Settlement is captured at 13:15 PT, so these values are ready by 13:30.
-// Fires in EXT session (1300-1500 PT) to land before the 15:00 session boundary.
-is_rth_alert_time = _hour_tz == 13 and _minute_tz == 30
+// Historical replay sets rthLevelsSent/onLevelsSent on the last qualifying
+// historical bar, blocking the first live alert until tomorrow's new_rth reset.
+// Clear them once on the historical→realtime transition so live bars get a
+// fresh chance to fire after republish/reload.
+var bool _alerts_armed_for_realtime = false
+if barstate.isrealtime and not _alerts_armed_for_realtime
+    _alerts_armed_for_realtime := true
+    rthLevelsSent := false
+    onLevelsSent := false
+
+// RTH Levels — sent at 15:00 PT bar (confirms 15:05 wall time) during ON session
+// Settlement is captured at 13:15 PT, so values are ready well before 15:00.
+// Matches VPL timing; backend day-shift logic attributes these to the next trading day.
+is_rth_alert_time = _hour_tz == 15 and _minute_tz == 0
 // Debug: log RTH alert conditions (only when not in CSV mode to avoid polluting exports)
-if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_ext and is_rth_alert_time and not rthLevelsSent and not use_csv_logging
+if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_on and is_rth_alert_time and not rthLevelsSent and not use_csv_logging
     log.info(str.format("RTH_DEBUG: settlement={0} high={1} low={2} close={3}",
         rth.settlement, rth.high_final, rth.low_final, rth.close_final))
-if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_ext and is_rth_alert_time and not rthLevelsSent and not na(rth.settlement)
+if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_on and is_rth_alert_time and not rthLevelsSent and not na(rth.settlement)
     rthLevelsSent := true
 
     // CSV Logging for backfill — RTH levels use rth (current day, just closed)
