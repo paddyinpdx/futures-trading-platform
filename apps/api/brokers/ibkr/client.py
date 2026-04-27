@@ -363,15 +363,20 @@ class IBKRClient:
         entry_type: str,
         stop_price: float,
         tp_slots: tuple[BracketTPSlot, BracketTPSlot],
+        oca_group: str,
         entry_limit_price: Optional[float] = None,
     ) -> BracketResult:
         """
-        Submit entry + stop + exactly 2 TPs as a single IBKR native bracket.
+        Submit entry + stop + exactly 2 TPs. Entry is independent; stop and
+        both TPs share an OCA group (ocaType=2, REDUCE_WITH_BLOCK) so IBKR
+        auto-reduces siblings server-side when any exit leg fills, and
+        auto-cancels siblings when one fully fills. ocaType=2 over Type 3
+        keeps the overfill window closed during fast quotes.
 
-        The entry becomes the parent order (transmit=False); stop and TPs are
-        attached children linked via parentId. Only the last order in the
-        submission sequence has transmit=True — IBKR processes the whole
-        bracket atomically.
+        Single-member cancels of OCA siblings cascade to the rest at IBKR's
+        side, so the only safe operations on live exit legs while the trade
+        is open are modify-in-place or wholesale rebuild — see
+        plans/scaleout-oca-brackets.md.
 
         Args:
             ticker: Internal ticker (e.g., "MNQ")
@@ -380,12 +385,13 @@ class IBKRClient:
             entry_type: "market" or "limit"
             stop_price: Absolute stop trigger price (required — no stopless brackets)
             tp_slots: Exactly 2 TP slots. Each has absolute price + qty + level metadata.
+            oca_group: Unique label binding the exit legs (e.g., "kx_<uuid8>")
             entry_limit_price: Required when entry_type="limit".
 
         Returns:
             BracketResult. On success, ok=True with all orderIds populated.
-            On any placement failure, ok=False with error set and parent cancelled
-            to cascade any transmit=False children being held IB-side.
+            On any placement failure, ok=False with error set and any orders
+            already accepted by IBKR cancelled.
         """
         if len(tp_slots) != 2:
             raise ValueError(f"Bracket requires exactly 2 TP slots, got {len(tp_slots)}")
@@ -393,6 +399,8 @@ class IBKRClient:
             raise ValueError(f"Bracket requires valid stop_price, got {stop_price}")
         if entry_type == "limit" and entry_limit_price is None:
             raise ValueError("entry_type='limit' requires entry_limit_price")
+        if not oca_group:
+            raise ValueError("Bracket requires non-empty oca_group")
 
         empty_result: BracketResult = {
             "ok": False,
@@ -440,7 +448,7 @@ class IBKRClient:
                 quantity,
                 rounded_entry_limit,
                 orderId=parent_oid,
-                transmit=False,
+                transmit=True,
                 outsideRth=True,
                 tif="GTC",
                 ocaGroup="",
@@ -451,7 +459,7 @@ class IBKRClient:
                 entry_action,
                 quantity,
                 orderId=parent_oid,
-                transmit=False,
+                transmit=True,
                 ocaGroup="",
                 ocaType=0,
             )
@@ -461,12 +469,11 @@ class IBKRClient:
             quantity,
             rounded_stop,
             orderId=stop_oid,
-            parentId=parent_oid,
-            transmit=False,
+            transmit=True,
             outsideRth=True,
             tif="GTC",
-            ocaGroup="",
-            ocaType=0,
+            ocaGroup=oca_group,
+            ocaType=2,
         )
 
         tp1_order = LimitOrder(
@@ -474,12 +481,11 @@ class IBKRClient:
             int(tp_slots[0]["quantity"]),
             rounded_tp1,
             orderId=tp1_oid,
-            parentId=parent_oid,
-            transmit=False,
+            transmit=True,
             outsideRth=True,
             tif="GTC",
-            ocaGroup="",
-            ocaType=0,
+            ocaGroup=oca_group,
+            ocaType=2,
         )
 
         tp2_order = LimitOrder(
@@ -487,12 +493,11 @@ class IBKRClient:
             int(tp_slots[1]["quantity"]),
             rounded_tp2,
             orderId=tp2_oid,
-            parentId=parent_oid,
             transmit=True,
             outsideRth=True,
             tif="GTC",
-            ocaGroup="",
-            ocaType=0,
+            ocaGroup=oca_group,
+            ocaType=2,
         )
 
         placed: list[IBTrade] = []
@@ -527,8 +532,9 @@ class IBKRClient:
         entry_desc = f"LMT @ ${rounded_entry_limit:.2f}" if entry_type == "limit" else "MKT"
         log_info(
             f"IBKR bracket placed: {entry_action} {quantity} {ticker} {entry_desc} "
-            f"(parent={parent_oid}, stop={stop_oid} @ ${rounded_stop:.2f}, "
-            f"tp1={tp1_oid} @ ${rounded_tp1:.2f}, tp2={tp2_oid} @ ${rounded_tp2:.2f})"
+            f"(entry={parent_oid}, stop={stop_oid} @ ${rounded_stop:.2f}, "
+            f"tp1={tp1_oid} @ ${rounded_tp1:.2f}, tp2={tp2_oid} @ ${rounded_tp2:.2f}, "
+            f"oca={oca_group})"
         )
 
         return {

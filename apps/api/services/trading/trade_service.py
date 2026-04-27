@@ -2967,6 +2967,7 @@ class TradeService:
             entry_type=entry_type,
             stop_price=float(stop_price),
             tp_slots=tp_slots,
+            oca_group=f"kx_{str(trade_id)[:8]}",
             entry_limit_price=entry_limit_price,
         )
 

@@ -207,6 +207,8 @@ class TestPlaceBrokerOrdersForTrade:
         assert kwargs["stop_price"] == 6040.0
         assert kwargs["entry_limit_price"] is None
         assert len(kwargs["tp_slots"]) == 2
+        # OCA group is derived from the trade UUID's first 8 chars
+        assert kwargs["oca_group"] == f"kx_{str(trade['id'])[:8]}"
 
     @pytest.mark.asyncio
     async def test_bracket_kwargs_for_short(self, service, mock_ibkr):

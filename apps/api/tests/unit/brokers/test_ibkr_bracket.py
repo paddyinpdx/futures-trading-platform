@@ -2,8 +2,9 @@
 
 ib_async is the external broker boundary (mocked at import time in
 tests/unit/brokers/conftest.py). We verify the arguments Keryx hands to
-the ib_async Order constructors and to ib.placeOrder: parentId linkage,
-transmit flags, OCA cleared, GTC/outsideRth, tick rounding, etc.
+the ib_async Order constructors and to ib.placeOrder: OCA group +
+ocaType=2 on the exit legs (parent stays independent), all transmit=True,
+GTC/outsideRth, tick rounding, etc.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -124,6 +125,9 @@ def _tp_slots():
     )
 
 
+_TEST_OCA = "kx_test0001"
+
+
 # =============================================================================
 # Success paths
 # =============================================================================
@@ -139,6 +143,7 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         assert result["ok"] is True
@@ -157,6 +162,7 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         assert result["tp_order_ids"]["1003"] == {
@@ -179,13 +185,14 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         assert mock_ib.placeOrder.call_count == 4
 
     @pytest.mark.asyncio
-    async def test_transmit_flags_false_except_last(self, connected_client, patched_orders):
-        """Parent/stop/TP1 transmit=False; TP2 transmit=True."""
+    async def test_all_legs_transmit_true(self, connected_client, patched_orders):
+        """Each leg is independent under OCA — every order is transmit=True."""
         await connected_client.place_bracket_order(
             ticker="MNQ",
             direction="long",
@@ -193,18 +200,17 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
-        mkt = patched_orders["MarketOrder"].call_args.kwargs
-        stp = patched_orders["StopOrder"].call_args.kwargs
-        lmt_calls = patched_orders["LimitOrder"].call_args_list
-        assert mkt["transmit"] is False
-        assert stp["transmit"] is False
-        assert lmt_calls[0].kwargs["transmit"] is False, "tp1 must have transmit=False"
-        assert lmt_calls[1].kwargs["transmit"] is True, "tp2 (last) must have transmit=True"
+        assert patched_orders["MarketOrder"].call_args.kwargs["transmit"] is True
+        assert patched_orders["StopOrder"].call_args.kwargs["transmit"] is True
+        for lmt_call in patched_orders["LimitOrder"].call_args_list:
+            assert lmt_call.kwargs["transmit"] is True
 
     @pytest.mark.asyncio
-    async def test_children_parentid_links_to_parent(self, connected_client, patched_orders):
+    async def test_parent_outside_oca_children_share_oca(self, connected_client, patched_orders):
+        """Exit legs share the OCA group with ocaType=2; parent stays independent."""
         await connected_client.place_bracket_order(
             ticker="MNQ",
             direction="long",
@@ -212,33 +218,20 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
-        parent_oid = patched_orders["MarketOrder"].call_args.kwargs["orderId"]
-        assert parent_oid == 1001
+        parent_kwargs = patched_orders["MarketOrder"].call_args.kwargs
+        assert parent_kwargs["ocaGroup"] == "", "parent must NOT join the OCA group"
+        assert parent_kwargs["ocaType"] == 0
 
         stp = patched_orders["StopOrder"].call_args.kwargs
-        assert stp["parentId"] == parent_oid
+        assert stp["ocaGroup"] == _TEST_OCA
+        assert stp["ocaType"] == 2
 
         for lmt_call in patched_orders["LimitOrder"].call_args_list:
-            assert lmt_call.kwargs["parentId"] == parent_oid
-
-    @pytest.mark.asyncio
-    async def test_children_oca_group_cleared(self, connected_client, patched_orders):
-        """Children must carry ocaGroup='' / ocaType=0 — no inherited grouping."""
-        await connected_client.place_bracket_order(
-            ticker="MNQ",
-            direction="long",
-            quantity=2,
-            entry_type="market",
-            stop_price=19990.0,
-            tp_slots=_tp_slots(),
-        )
-
-        for name in ("MarketOrder", "StopOrder", "LimitOrder"):
-            for call in patched_orders[name].call_args_list:
-                assert call.kwargs["ocaGroup"] == "", f"{name} ocaGroup must be empty"
-                assert call.kwargs["ocaType"] == 0, f"{name} ocaType must be 0"
+            assert lmt_call.kwargs["ocaGroup"] == _TEST_OCA
+            assert lmt_call.kwargs["ocaType"] == 2
 
     @pytest.mark.asyncio
     async def test_children_have_gtc_and_outside_rth(self, connected_client, patched_orders):
@@ -249,6 +242,7 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         stp = patched_orders["StopOrder"].call_args.kwargs
@@ -268,6 +262,7 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         mkt_args = patched_orders["MarketOrder"].call_args.args
@@ -288,6 +283,7 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=20100.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         assert patched_orders["MarketOrder"].call_args.args[0] == "SELL"
@@ -304,6 +300,7 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         patched_orders["MarketOrder"].assert_called_once()
@@ -320,6 +317,7 @@ class TestPlaceBracketOrderSuccess:
             stop_price=19990.0,
             tp_slots=_tp_slots(),
             entry_limit_price=20000.0,
+            oca_group=_TEST_OCA,
         )
 
         patched_orders["MarketOrder"].assert_not_called()
@@ -331,7 +329,7 @@ class TestPlaceBracketOrderSuccess:
         assert parent_call.args[2] == 20000.0, "limit price"
         assert parent_call.kwargs["tif"] == "GTC"
         assert parent_call.kwargs["outsideRth"] is True
-        assert parent_call.kwargs["transmit"] is False
+        assert parent_call.kwargs["transmit"] is True
 
     @pytest.mark.asyncio
     async def test_prices_are_tick_rounded(self, connected_client, patched_orders):
@@ -346,6 +344,7 @@ class TestPlaceBracketOrderSuccess:
                 {"price": 20030.12, "quantity": 1, "level": "rvw_w", "target_index": 0},
                 {"price": 20060.70, "quantity": 1, "level": "pdh", "target_index": 1},
             ),
+            oca_group=_TEST_OCA,
         )
 
         stp_args = patched_orders["StopOrder"].call_args.args
@@ -364,6 +363,7 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         assert 1001 in connected_client._orders
@@ -385,6 +385,7 @@ class TestPlaceBracketOrderSuccess:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=tp_slots,
+            oca_group=_TEST_OCA,
         )
 
         mkt_args = patched_orders["MarketOrder"].call_args.args
@@ -413,6 +414,7 @@ class TestPlaceBracketOrderValidation:
                 entry_type="market",
                 stop_price=19990.0,
                 tp_slots=(),
+                oca_group=_TEST_OCA,
             )
 
     @pytest.mark.asyncio
@@ -425,6 +427,7 @@ class TestPlaceBracketOrderValidation:
                 entry_type="market",
                 stop_price=19990.0,
                 tp_slots=(_tp_slots()[0],),
+                oca_group=_TEST_OCA,
             )
 
     @pytest.mark.asyncio
@@ -438,6 +441,7 @@ class TestPlaceBracketOrderValidation:
                 entry_type="market",
                 stop_price=19990.0,
                 tp_slots=(*_tp_slots(), extra),
+                oca_group=_TEST_OCA,
             )
 
     @pytest.mark.asyncio
@@ -450,6 +454,7 @@ class TestPlaceBracketOrderValidation:
                 entry_type="market",
                 stop_price=0.0,
                 tp_slots=_tp_slots(),
+                oca_group=_TEST_OCA,
             )
 
     @pytest.mark.asyncio
@@ -463,6 +468,20 @@ class TestPlaceBracketOrderValidation:
                 stop_price=19990.0,
                 tp_slots=_tp_slots(),
                 entry_limit_price=None,
+                oca_group=_TEST_OCA,
+            )
+
+    @pytest.mark.asyncio
+    async def test_empty_oca_group_raises(self, connected_client, patched_orders):
+        with pytest.raises(ValueError, match="oca_group"):
+            await connected_client.place_bracket_order(
+                ticker="MNQ",
+                direction="long",
+                quantity=2,
+                entry_type="market",
+                stop_price=19990.0,
+                tp_slots=_tp_slots(),
+                oca_group="",
             )
 
 
@@ -483,6 +502,7 @@ class TestPlaceBracketOrderFailurePaths:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         assert result["ok"] is False
@@ -499,6 +519,7 @@ class TestPlaceBracketOrderFailurePaths:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         assert result["ok"] is False
@@ -526,6 +547,7 @@ class TestPlaceBracketOrderFailurePaths:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         assert result["ok"] is False
@@ -547,6 +569,7 @@ class TestPlaceBracketOrderFailurePaths:
             entry_type="market",
             stop_price=19990.0,
             tp_slots=_tp_slots(),
+            oca_group=_TEST_OCA,
         )
 
         assert result["ok"] is False
