@@ -1348,6 +1348,24 @@ async def close_trade_manually(
             },
         )
 
+    # close_trade returns None when _cancel_broker_orders_for_trade fails:
+    # the position-direction guard aborts a mismatched close, or the broker
+    # exit retry is exhausted. Trade has been reverted to 'open'.
+    if closed is None:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "blocked",
+                "trade_id": trade_id,
+                "message": (
+                    "Close was blocked — most likely an IBKR position mismatch "
+                    "detected by the position-direction guard, or the broker exit "
+                    "order failed. Trade has been reverted to open. Check API logs "
+                    "and reconciliation alerts."
+                ),
+            },
+        )
+
     return {
         "status": "closed",
         "trade_id": trade_id,
