@@ -17,13 +17,15 @@ _SOURCE_NAMES: dict[str, str] = {
     "PWR": "power move",
 }
 
-# TTS-only sources get a bespoke, minimal phrasing — no direction, no "trade
-# alert" prefix, no follow-up disqualification. Spoken verbatim.
+# TTS-only sources get a bespoke, minimal phrasing — no "trade alert" prefix,
+# no follow-up disqualification. Spoken verbatim. The {direction} token is
+# substituted with "bullish "/"bearish "/"" via str.format; phrases without
+# the token are unaffected.
 _TTS_ONLY_PHRASES: dict[str, str] = {
     "VREV": "Potential V-reversal",
     "RCLM": "Potential reclaim",
     "PIN": "Potential pinbar",
-    "CMB": "Potential combi breakout",
+    "CMB": "Potential {direction}combi breakout",
 }
 
 # Full colon-separated reasons are checked first, then base reason as fallback
@@ -65,7 +67,9 @@ def format_trade_alert_for_tts(
     tts_only_phrase = _TTS_ONLY_PHRASES.get(source)
     if tts_only_phrase is not None:
         price_str = f" {int(price)}" if price is not None else ""
-        return f"{tts_only_phrase} at {ticker}{price_str}."
+        direction_token = f"{direction} " if direction else ""
+        spoken = tts_only_phrase.format(direction=direction_token)
+        return f"{spoken} at {ticker}{price_str}."
 
     name = _SOURCE_NAMES.get(source) or source
 
