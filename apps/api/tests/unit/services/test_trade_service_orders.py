@@ -69,6 +69,9 @@ def mock_ibkr():
     ibkr.cancel_order = AsyncMock(return_value=True)
     ibkr.cancel_all_open_orders = AsyncMock(return_value=0)
     ibkr.get_order_status = AsyncMock(return_value=None)
+    # Position-direction guard fails open by default so existing close-path
+    # tests don't need to set up positions; guard tests override per-case.
+    ibkr.get_positions = AsyncMock(side_effect=RuntimeError("test default: guard fails open"))
     return ibkr
 
 
@@ -629,6 +632,97 @@ class TestCancelBrokerOrdersForTrade:
         assert result is True
         mock_ibkr.cancel_order.assert_not_called()
         mock_ibkr.place_market_order.assert_not_called()
+
+
+# =============================================================================
+# Position-direction guard on the manual close path
+# =============================================================================
+
+
+class TestPositionDirectionGuard:
+    """
+    _cancel_broker_orders_for_trade aborts when closing would flip the IBKR
+    net position past zero (regression for the Apr 26 leftover-short bug).
+    """
+
+    @pytest.mark.asyncio
+    @patch("services.trading.trade_service.notify")
+    async def test_aborts_when_ibkr_flat_for_long_close(self, mock_notify, service, mock_ibkr):
+        """Long trade close, but IBKR position is flat → abort, no cancels, no exit."""
+        mock_ibkr.get_positions = AsyncMock(return_value=[])
+
+        trade = make_trade(direction="long", stop_order_id="101", entry_order_id="100")
+        result = await service._cancel_broker_orders_for_trade(trade)
+
+        assert result is False
+        # Critical: protective orders are NOT cancelled when guard aborts
+        mock_ibkr.cancel_order.assert_not_called()
+        mock_ibkr.place_market_order.assert_not_called()
+        mock_notify.assert_called_once()
+        assert "blocked" in mock_notify.call_args[0][0]
+
+    @pytest.mark.asyncio
+    @patch("services.trading.trade_service.notify")
+    async def test_aborts_when_ibkr_short_for_long_close(self, mock_notify, service, mock_ibkr):
+        """Long close but IBKR is already short → abort (would extend short)."""
+        mock_ibkr.get_positions = AsyncMock(
+            return_value=[{"ticker": "MES", "quantity": -1, "avg_cost": 0.0, "unrealized_pnl": 0.0}]
+        )
+
+        trade = make_trade(direction="long", stop_order_id="101", entry_order_id="100")
+        result = await service._cancel_broker_orders_for_trade(trade)
+
+        assert result is False
+        mock_ibkr.place_market_order.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("services.trading.trade_service.notify")
+    async def test_aborts_when_ibkr_flat_for_short_close(self, mock_notify, service, mock_ibkr):
+        """Short trade close, but IBKR is flat → abort (BUY would open a long)."""
+        mock_ibkr.get_positions = AsyncMock(return_value=[])
+
+        trade = make_trade(direction="short", stop_order_id="102", entry_order_id="100")
+        result = await service._cancel_broker_orders_for_trade(trade)
+
+        assert result is False
+        mock_ibkr.place_market_order.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_proceeds_when_ibkr_position_matches_long(self, service, mock_ibkr):
+        """Long close, IBKR holds matching long → guard passes, exit placed."""
+        mock_ibkr.get_positions = AsyncMock(
+            return_value=[{"ticker": "MES", "quantity": 1, "avg_cost": 0.0, "unrealized_pnl": 0.0}]
+        )
+
+        trade = make_trade(direction="long", stop_order_id="101", entry_order_id="100")
+        result = await service._cancel_broker_orders_for_trade(trade)
+
+        assert result is True
+        mock_ibkr.place_market_order.assert_called_once_with("MES", "SELL", 1)
+
+    @pytest.mark.asyncio
+    async def test_proceeds_when_ibkr_position_matches_short(self, service, mock_ibkr):
+        """Short close, IBKR holds matching short → guard passes, BUY exit placed."""
+        mock_ibkr.get_positions = AsyncMock(
+            return_value=[{"ticker": "MES", "quantity": -1, "avg_cost": 0.0, "unrealized_pnl": 0.0}]
+        )
+
+        trade = make_trade(direction="short", stop_order_id="102", entry_order_id="100")
+        result = await service._cancel_broker_orders_for_trade(trade)
+
+        assert result is True
+        mock_ibkr.place_market_order.assert_called_once_with("MES", "BUY", 1)
+
+    @pytest.mark.asyncio
+    async def test_query_failure_proceeds_fail_open(self, service, mock_ibkr):
+        """get_positions raising → fail open (proceed). Reconciler is the safety net."""
+        mock_ibkr.get_positions = AsyncMock(side_effect=RuntimeError("network down"))
+
+        trade = make_trade(direction="long", stop_order_id="101", entry_order_id="100")
+        result = await service._cancel_broker_orders_for_trade(trade)
+
+        assert result is True
+        mock_ibkr.place_market_order.assert_called_once()
 
 
 # =============================================================================

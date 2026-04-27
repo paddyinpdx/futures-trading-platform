@@ -800,13 +800,24 @@ class TradeService:
         return result
 
     async def handle_tp_fill(
-        self, trade_id: UUID, fill_price: float, order_id: str, quantity: int
+        self,
+        trade_id: UUID,
+        fill_price: float,
+        order_id: str,
+        slice_qty: int,
+        is_final: bool = True,
     ) -> None:
         """
-        Handle a TP limit order fill from IBKR.
+        Handle a TP limit order fill slice from IBKR.
 
-        Called by IBKRExecutionService when a TP limit order is fully filled.
-        Executes partial_close_trade and adjusts the stop order quantity.
+        Called per-slice by IBKRExecutionService. Executes a partial close for
+        THIS slice only; removal of the order from tp_order_ids is gated on
+        is_final (set by the execution service after querying IBKR order
+        status), so subsequent slices of the same order still resolve.
+
+        slice_qty is the IBKR-reported share count for this fill. It is capped
+        at remaining_quantity to neutralize over-fills (e.g. native parentId
+        brackets that resize TP children to parent qty).
         """
         trade = await self.trade_repo.get_trade_by_id(trade_id)
         if not trade or trade.get("status") != "open":
@@ -822,17 +833,32 @@ class TradeService:
         level = tp_meta["level"] if tp_meta else "unknown"
         exit_reason = f"tp:{level}"
 
+        # Cap at remaining to handle bracket over-fills gracefully
+        remaining_now = trade.get("remaining_quantity")
+        if remaining_now is None:
+            remaining_now = trade.get("quantity", 0)
+        effective_qty = min(int(slice_qty), int(remaining_now))
+        if effective_qty <= 0:
+            log_warning(
+                f"handle_tp_fill: trade {trade_id} order {order_id} slice={slice_qty} "
+                f"but remaining={remaining_now} — skipping (likely bracket over-fill)"
+            )
+            if is_final:
+                await self.trade_repo.remove_tp_order_id(trade_id, order_id)
+            return
+
         # Execute partial close
         partial_result = await self.partial_close_trade(
             trade_id=trade_id,
-            quantity=quantity,
+            quantity=effective_qty,
             exit_price=fill_price,
             exit_reason=exit_reason,
             level_tvid=None,
         )
 
-        # Remove the filled TP order from tracking
-        await self.trade_repo.remove_tp_order_id(trade_id, order_id)
+        # Remove the filled TP order from tracking only when fully done at IBKR
+        if is_final:
+            await self.trade_repo.remove_tp_order_id(trade_id, order_id)
 
         # Cache-resync after IBKR's server-side bracket reduce. IBKR auto-reduces
         # the stop child's totalQuantity when a sibling TP fills, but our
@@ -869,7 +895,7 @@ class TradeService:
             trade_id=str(trade_id),
             ticker=str(trade.get("contract_ticker") or trade.get("ticker", "")),
             direction=trade.get("direction", ""),
-            quantity=quantity,
+            quantity=effective_qty,
             remaining_quantity=remaining,
             exit_price=fill_price,
             exit_reason=exit_reason,
@@ -3021,6 +3047,13 @@ class TradeService:
         qty_val = trade.get("remaining_quantity")
         quantity: int = qty_val if qty_val is not None else trade["quantity"]
 
+        # Run the position-direction guard BEFORE cancelling protective orders.
+        # Aborting after cancellation would leave the trade open without stop/TP.
+        if quantity > 0 and not await self._guard_close_against_ibkr_position(
+            trade_id, ticker, direction, quantity, "manual close"
+        ):
+            return False
+
         # Cancel the stop order first
         stop_oid = trade.get("stop_order_id")
         if stop_oid:
@@ -3065,6 +3098,60 @@ class TradeService:
                 await logger.log_broker_exit_order(trade_id, exit_action, quantity, exit_oid)
 
         return True
+
+    async def _guard_close_against_ibkr_position(
+        self,
+        trade_id: UUID,
+        ticker: str,
+        direction: str,
+        quantity: int,
+        context: str,
+    ) -> bool:
+        """
+        Verify that closing `quantity` contracts won't flip net IBKR position
+        past zero. Returns True when it is safe to send the close order.
+
+        Closing must be position-reducing: a SELL to close a long must leave
+        IBKR position ≥ 0; a BUY to close a short must leave it ≤ 0. If the
+        order would open or extend opposite-direction exposure, abort and
+        notify so the operator can investigate the underlying mismatch
+        rather than chasing a phantom position.
+
+        Failure to query IBKR is treated as safe-to-proceed; the reconciler
+        is the long-running net for that gap.
+        """
+        if not self._ibkr or not self._ibkr.is_connected():
+            return True
+
+        try:
+            positions = await self._ibkr.get_positions()
+        except Exception as e:  # noqa: BLE001 - guard must not block on query failure
+            log_warning(f"Position guard: failed to query IBKR positions ({e}) — proceeding")
+            return True
+
+        ibkr_qty = 0
+        for pos in positions:
+            if pos.get("ticker") == ticker:
+                ibkr_qty = int(pos.get("quantity", 0))
+                break
+
+        is_long = direction in ("bullish", "long")
+        available = ibkr_qty if is_long else -ibkr_qty
+        if available >= quantity:
+            return True
+
+        msg = (
+            f"Position-direction guard ABORTED {context} for trade {trade_id} ({ticker}): "
+            f"would close {quantity} but IBKR holds {ibkr_qty} "
+            f"(available={available}, direction={direction})"
+        )
+        log_error(msg)
+        await self._trade_logger.log_broker_error(trade_id, context, msg)
+        notify(
+            f"CRITICAL: {context} blocked for trade {str(trade_id)[:8]} ({ticker}) — "
+            f"Keryx wanted to close {quantity}, IBKR holds {ibkr_qty}. Investigate before retrying."
+        )
+        return False
 
     # =========================================================================
     # PRIVATE - Helpers

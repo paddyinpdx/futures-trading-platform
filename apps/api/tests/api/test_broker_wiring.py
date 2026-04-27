@@ -31,7 +31,9 @@ def _mock_ibkr() -> MagicMock:
     ibkr.modify_stop_order = AsyncMock(return_value=True)
     ibkr.cancel_order = AsyncMock(return_value=True)
     ibkr.get_order_status = AsyncMock(return_value=None)
-    ibkr.get_positions = AsyncMock(return_value=[])
+    # Position-direction guard fails open (raise → proceed). Tests that assert
+    # the guard's blocking path override get_positions per-case.
+    ibkr.get_positions = AsyncMock(side_effect=RuntimeError("test default: guard fails open"))
     return ibkr
 
 

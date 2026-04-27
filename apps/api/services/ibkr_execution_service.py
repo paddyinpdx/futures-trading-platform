@@ -22,13 +22,16 @@ from repositories import Repositories
 from services.trading.trade_logger import TradeLogger
 from utils.logger import log_debug, log_error, log_info
 
-# Callback type for finalize_close(trade_id, fill_price) -> Optional[TradeRow]
+# finalize_close(trade_id, fill_price) -> Optional[TradeRow]
 FinalizeCallback = Callable[[UUID, float], Awaitable[object]]
-# Callback type for TP limit fill: (trade_id, fill_price, order_id, quantity) -> None
-TpFillCallback = Callable[[UUID, float, str, int], Awaitable[object]]
+# TP limit fill: (trade_id, fill_price, order_id, slice_qty, is_final) -> None
+TpFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
 
 # Reverse map: IB symbol → Keryx ticker
 _IB_TO_KERYX: dict[str, str] = {"MES": "MES", "MNQ": "MNQ"}
+
+# IBKR order statuses where the order has no remaining qty and won't fill again.
+_IBKR_TERMINAL_ORDER_STATUSES = frozenset({"Filled", "Cancelled", "ApiCancelled", "Inactive"})
 
 
 class IBKRExecutionService:
@@ -132,6 +135,7 @@ class IBKRExecutionService:
                         execution.price,
                         cum_qty=execution.cumQty,
                         avg_price=execution.avgPrice,
+                        slice_qty=execution.shares,
                     )
         except Exception as e:  # noqa: BLE001 - must not crash event loop
             log_error(f"Failed to store IBKR fill {execution.execId}: {e}")
@@ -183,6 +187,7 @@ class IBKRExecutionService:
         fill_price: float,
         cum_qty: float = 0,
         avg_price: float = 0,
+        slice_qty: float = 0,
     ) -> None:
         """
         Handle exit fill for a trade: finalize closing trades or reconcile slippage.
@@ -211,22 +216,33 @@ class IBKRExecutionService:
 
             if is_tp and self._tp_fill_callback:
                 tp_meta = tp_oids[order_id_str]
-                tp_qty = tp_meta["quantity"]
-                if cum_qty >= tp_qty and tp_qty > 0:
-                    # Compute VWAP from stored fills, fall back to avg/fill price
-                    tp_vwap_computed = await self._compute_order_vwap(order_id, trade_id=trade_id)
-                    tp_vwap = tp_vwap_computed or (avg_price if avg_price > 0 else fill_price)
+                planned_qty = int(tp_meta.get("quantity", 0))
+                # Drive close off IBKR's actual fill qty, not the planned slot.
+                # Native bracket children can over-fill (resized to parent qty);
+                # using planned_qty would orphan extra slices.
+                effective_slice = int(round(slice_qty)) if slice_qty > 0 else planned_qty
+                if effective_slice <= 0:
                     log_info(
-                        f"TP limit fill for trade {trade_id}: "
-                        f"orderId={order_id}, level={tp_meta.get('level')}, "
-                        f"qty={tp_qty}, price=${tp_vwap:.2f}"
+                        f"TP fill with non-positive slice for trade {trade_id}: "
+                        f"orderId={order_id}, slice_qty={slice_qty}, planned={planned_qty}"
                     )
-                    await self._tp_fill_callback(trade_id, tp_vwap, order_id_str, tp_qty)
-                else:
-                    log_info(
-                        f"Partial TP fill for trade {trade_id}: "
-                        f"cumQty={cum_qty}/{tp_qty} (orderId={order_id})"
-                    )
+                    return
+
+                is_final = await self._is_order_done(order_id)
+                if is_final is None:
+                    is_final = planned_qty > 0 and cum_qty >= planned_qty
+
+                tp_vwap_computed = await self._compute_order_vwap(order_id, trade_id=trade_id)
+                tp_vwap = tp_vwap_computed or (avg_price if avg_price > 0 else fill_price)
+                log_info(
+                    f"TP limit fill slice for trade {trade_id}: "
+                    f"orderId={order_id}, level={tp_meta.get('level')}, "
+                    f"slice_qty={effective_slice}, cum_qty={cum_qty}, "
+                    f"price=${tp_vwap:.2f}, final={is_final}"
+                )
+                await self._tp_fill_callback(
+                    trade_id, tp_vwap, order_id_str, effective_slice, is_final
+                )
                 return
 
             # Reconcile stop order fills (slippage) and exit order fills
@@ -291,6 +307,29 @@ class IBKRExecutionService:
         if result:
             return result["vwap"]
         return None
+
+    async def _is_order_done(self, order_id: int) -> Optional[bool]:
+        """
+        Whether the IBKR order has no remaining qty. Returns None when IBKR
+        can't be queried — callers fall back to a cum_qty heuristic.
+        """
+        try:
+            from main import ibkr_client
+        except Exception:  # noqa: BLE001 - import-time circularity at startup
+            return None
+        if ibkr_client is None or not ibkr_client.is_connected():
+            return None
+        try:
+            status = await ibkr_client.get_order_status(order_id)
+        except Exception as e:  # noqa: BLE001 - non-fatal: fall back to heuristic
+            log_debug(f"get_order_status({order_id}) failed: {e}")
+            return None
+        if not status:
+            return None
+        if status.get("status", "") in _IBKR_TERMINAL_ORDER_STATUSES:
+            return True
+        remaining_on_order = status.get("remaining")
+        return remaining_on_order is not None and float(remaining_on_order) <= 0
 
     async def _reconcile_exit_order(
         self, trade_id: UUID, order_id: str, vwap: float, fill_type: str

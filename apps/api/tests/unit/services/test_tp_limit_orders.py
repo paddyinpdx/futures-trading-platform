@@ -147,6 +147,9 @@ def mock_ibkr():
     ibkr.cancel_order = AsyncMock(return_value=True)
     ibkr.cancel_all_open_orders = AsyncMock(return_value=0)
     ibkr.get_order_status = AsyncMock(return_value=None)
+    # Default the position-direction guard to fail-open (query error → proceed).
+    # Tests that exercise the guard explicitly override get_positions per-test.
+    ibkr.get_positions = AsyncMock(side_effect=RuntimeError("test default: guard fails open"))
     return ibkr
 
 
@@ -313,7 +316,7 @@ class TestTpFillHandling:
 
     @pytest.mark.asyncio
     async def test_tp_fill_invokes_callback(self):
-        """TP limit fill → tp_fill_callback called with correct args."""
+        """TP limit fill → tp_fill_callback called with the IBKR slice qty."""
         db = MagicMock()
         service = IBKRExecutionService(db)
 
@@ -325,18 +328,64 @@ class TestTpFillHandling:
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         service._exec_repo = AsyncMock()
         service._exec_repo.get_order_vwap = AsyncMock(return_value={"vwap": 23970.75})
+        # Force is_final=True via the heuristic path (no IBKR client to query)
+        service._is_order_done = AsyncMock(return_value=True)
 
         callback = AsyncMock()
         service.set_tp_fill_callback(callback)
         service.set_finalize_callback(AsyncMock())
 
-        await service._reconcile_exit_fill(trade_id, 200, 23970.75, cum_qty=2.0, avg_price=23970.75)
+        await service._reconcile_exit_fill(
+            trade_id, 200, 23970.75, cum_qty=2.0, avg_price=23970.75, slice_qty=2.0
+        )
 
-        callback.assert_called_once_with(trade_id, 23970.75, "200", 2)
+        callback.assert_called_once_with(trade_id, 23970.75, "200", 2, True)
 
     @pytest.mark.asyncio
-    async def test_partial_tp_fill_does_not_invoke_callback(self):
-        """Partial fill (cumQty < target qty) → callback NOT called."""
+    async def test_multi_slice_fills_each_invoke_callback(self):
+        """
+        Two 1-lot slices of the same TP order → callback fires for each, with
+        is_final flipping True only on the slice that drains the order. This
+        is the regression test for the Apr 26 multi-slice bug.
+        """
+        db = MagicMock()
+        service = IBKRExecutionService(db)
+
+        trade_id = uuid4()
+        tp_meta = {"200": {"target_index": 0, "level": "vah", "quantity": 1}}
+        # IBKR resized the order to qty=2 (over-fill). Trade still tracks the
+        # planned qty=1. Both slices arrive while tp_order_ids still contains 200.
+        trade = _make_exec_service_trade(
+            trade_id=trade_id, tp_order_ids=tp_meta, remaining_quantity=2
+        )
+
+        service._trade_repo = AsyncMock()
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo = AsyncMock()
+        service._exec_repo.get_order_vwap = AsyncMock(return_value={"vwap": 27454.25})
+
+        # First slice: order still has qty remaining; second slice: done.
+        is_done_responses = iter([False, True])
+        service._is_order_done = AsyncMock(side_effect=lambda _oid: next(is_done_responses))
+
+        callback = AsyncMock()
+        service.set_tp_fill_callback(callback)
+        service.set_finalize_callback(AsyncMock())
+
+        await service._reconcile_exit_fill(
+            trade_id, 200, 27454.25, cum_qty=1.0, avg_price=27454.25, slice_qty=1.0
+        )
+        await service._reconcile_exit_fill(
+            trade_id, 200, 27454.25, cum_qty=2.0, avg_price=27454.25, slice_qty=1.0
+        )
+
+        assert callback.await_count == 2
+        callback.assert_any_call(trade_id, 27454.25, "200", 1, False)
+        callback.assert_any_call(trade_id, 27454.25, "200", 1, True)
+
+    @pytest.mark.asyncio
+    async def test_partial_tp_fill_does_not_set_final(self):
+        """A slice that doesn't drain the order → callback fires with is_final=False."""
         db = MagicMock()
         service = IBKRExecutionService(db)
 
@@ -346,15 +395,20 @@ class TestTpFillHandling:
 
         service._trade_repo = AsyncMock()
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo = AsyncMock()
+        service._exec_repo.get_order_vwap = AsyncMock(return_value={"vwap": 23970.75})
+        service._is_order_done = AsyncMock(return_value=False)
 
         callback = AsyncMock()
         service.set_tp_fill_callback(callback)
         service.set_finalize_callback(AsyncMock())
 
-        # cum_qty=1 < target qty=2
-        await service._reconcile_exit_fill(trade_id, 200, 23970.75, cum_qty=1.0, avg_price=23970.75)
+        # cum_qty=1 < planned 2 — slice fires but is_final stays False
+        await service._reconcile_exit_fill(
+            trade_id, 200, 23970.75, cum_qty=1.0, avg_price=23970.75, slice_qty=1.0
+        )
 
-        callback.assert_not_called()
+        callback.assert_called_once_with(trade_id, 23970.75, "200", 1, False)
 
     @pytest.mark.asyncio
     async def test_non_tp_order_not_routed_to_tp_callback(self):
@@ -396,14 +450,17 @@ class TestTpFillHandling:
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         service._exec_repo = AsyncMock()
         service._exec_repo.get_order_vwap = AsyncMock(return_value={"vwap": 6000.0})
+        service._is_order_done = AsyncMock(return_value=True)
 
         callback = AsyncMock()
         service.set_tp_fill_callback(callback)
         service.set_finalize_callback(AsyncMock())
 
-        await service._reconcile_exit_fill(trade_id, 200, 6000.0, cum_qty=1.0, avg_price=6000.0)
+        await service._reconcile_exit_fill(
+            trade_id, 200, 6000.0, cum_qty=1.0, avg_price=6000.0, slice_qty=1.0
+        )
 
-        callback.assert_called_once_with(trade_id, 6000.0, "200", 1)
+        callback.assert_called_once_with(trade_id, 6000.0, "200", 1, True)
 
 
 # =============================================================================
