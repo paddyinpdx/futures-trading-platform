@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 5roGNnouP3KU1kCV5X38cHQ0Zccj54yP3FfoGEItW6LxLBcBurgfxu4BH9qFAxH
+\restrict Lk7nEKuUkTVe5JlJjh6tld523tLEaoORr85gomGD7reV7pw631YbZw2WXr1II3I
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -857,8 +857,10 @@ CREATE TABLE public.trades (
     ibkr_pending_exit_reason text,
     contract_ticker text,
     tp_order_ids jsonb DEFAULT '{}'::jsonb NOT NULL,
+    bracket_state text DEFAULT 'closed'::text NOT NULL,
     CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('long'::character varying)::text, ('short'::character varying)::text]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
+    CONSTRAINT trades_bracket_state_check CHECK ((bracket_state = ANY (ARRAY['pending'::text, 'awaiting_entry'::text, 'placing_exits'::text, 'open'::text, 'modifying'::text, 'degraded'::text, 'closing'::text, 'closed'::text, 'closed_emergency'::text, 'cancelled'::text]))),
     CONSTRAINT trades_status_check CHECK ((status = ANY (ARRAY['open'::text, 'closing'::text, 'closed'::text, 'pending'::text, 'cancelled'::text, 'expired'::text, 'invalidated'::text])))
 );
 
@@ -1080,6 +1082,13 @@ COMMENT ON COLUMN public.trades.pnl_points IS '[Performance] P&L in points per c
 --
 
 COMMENT ON COLUMN public.trades.stop_order_id IS '[Stop] IBKR order ID for live stop loss orders';
+
+
+--
+-- Name: COLUMN trades.bracket_state; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.bracket_state IS 'Granular bracket lifecycle: pending, awaiting_entry, placing_exits, open, modifying, degraded, closing, closed, closed_emergency, cancelled. See plans/bracket-redesign.md.';
 
 
 --
@@ -1769,6 +1778,13 @@ CREATE INDEX idx_trades_backtest_run ON public.trades USING btree (backtest_run_
 
 
 --
+-- Name: idx_trades_bracket_state; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trades_bracket_state ON public.trades USING btree (bracket_state) WHERE (bracket_state = ANY (ARRAY['pending'::text, 'awaiting_entry'::text, 'placing_exits'::text, 'modifying'::text, 'degraded'::text]));
+
+
+--
 -- Name: idx_trades_config_snapshot; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1959,5 +1975,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 5roGNnouP3KU1kCV5X38cHQ0Zccj54yP3FfoGEItW6LxLBcBurgfxu4BH9qFAxH
+\unrestrict Lk7nEKuUkTVe5JlJjh6tld523tLEaoORr85gomGD7reV7pw631YbZw2WXr1II3I
 
