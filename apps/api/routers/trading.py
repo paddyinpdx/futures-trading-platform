@@ -655,20 +655,21 @@ async def get_closed_trades(
             result["exits"] = [transform_partial_exit(e, mult) for e in exits]
         return result
 
-    # RTH close for this trading date (1:00 PM PT) — used for CO badge
-    from constants.market import PT_TZ, RTH_CLOSE_TIME
+    # Session end for this trading date (15:00 PT) — used for CO badge.
+    # CO = trade spans into a different trading session, not "held through
+    # cash close at 13:00 PT". A trade opened and closed entirely within the
+    # same session (even after the 13:00 PT RTH close) is NOT carried over.
+    from utils.time import session_range_utc
 
-    rth_close_pt = PT_TZ.localize(datetime.combine(target_date, RTH_CLOSE_TIME)).astimezone(
-        pytz.utc
-    )
+    _, session_end_pt = session_range_utc(target_date)
 
     def _is_carried_over(trade: TradeRowWithContext) -> bool:
-        """CO = trade was still open at RTH close (1:00 PM PT on trading date)."""
+        """CO = trade was still open at session end (15:00 PT on trading date)."""
         opened_at = trade.get("opened_at")
         closed_at = trade.get("closed_at")
-        if opened_at is None or opened_at >= rth_close_pt:
+        if opened_at is None or opened_at >= session_end_pt:
             return False
-        return closed_at is None or closed_at > rth_close_pt
+        return closed_at is None or closed_at > session_end_pt
 
     trades = []
     for trade in closed_trades:

@@ -144,8 +144,11 @@ export function TradingDatePicker({
       return true
     }
 
-    // Disable Saturdays (Sunday is valid for futures — Globex opens 3 PM PT)
-    if (date.getDay() === 6) {
+    // Disable weekends. Sunday's Globex session (15:00 PT open) is captured
+    // under the *Monday* trading date, so Sat/Sun never identify a valid
+    // trading session in the API's session_range_utc model.
+    const dow = date.getDay()
+    if (dow === 0 || dow === 6) {
       return true
     }
 

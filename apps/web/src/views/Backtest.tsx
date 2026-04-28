@@ -15,6 +15,13 @@ import { BacktestRunPanel } from '@/components/backtest/BacktestRunPanel'
 import { ComparePanel } from '@/components/backtest/ComparePanel'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
 import type { BacktestResult, BacktestSummary, CircuitBreakerInfo, RunSlot } from '@/types/backtest'
+import { RthDateLabel } from '@/components/common/RthDateLabel'
+import {
+  addDays,
+  getTradingDate,
+  snapBackwardToWeekday,
+  snapForwardToWeekday,
+} from '@/utils/tradingDate'
 
 const getTwoYearsAgo = () => {
   const d = new Date()
@@ -25,14 +32,7 @@ const getTwoYearsAgo = () => {
   return `${year}-${month}-${day}`
 }
 
-const getMaxBacktestDate = () => {
-  const pt = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }))
-  const target = pt.getHours() >= 15 ? new Date(pt.getTime() + 86400000) : pt
-  const year = target.getFullYear()
-  const month = String(target.getMonth() + 1).padStart(2, '0')
-  const day = String(target.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
+const getMaxBacktestDate = getTradingDate
 
 /**
  * Build a BacktestResult from a BacktestRun's persisted summary.
@@ -272,11 +272,8 @@ export function Backtest() {
 
   // Find the most recent trading day by checking market status
   const getMostRecentTradingDay = useCallback(async (ticker: string): Promise<string> => {
-    const today = new Date()
-    const checkDate = new Date(today)
-
+    let dateStr = getTradingDate()
     for (let i = 0; i < 10; i++) {
-      const dateStr = checkDate.toISOString().split('T')[0]
       try {
         const status = await api.isDateTradingDay(dateStr, ticker)
         if (status.is_trading_day) {
@@ -285,7 +282,7 @@ export function Backtest() {
       } catch (err) {
         console.error(`Failed to check market status for ${dateStr}:`, err)
       }
-      checkDate.setDate(checkDate.getDate() - 1)
+      dateStr = snapBackwardToWeekday(addDays(dateStr, -1))
     }
 
     return getMaxBacktestDate()
@@ -881,12 +878,12 @@ export function Backtest() {
           <div className="flex items-start gap-4 flex-wrap">
             {/* Start Date */}
             <div className="flex items-center gap-2">
-              <label className="text-sm text-muted-foreground">Start:</label>
+              <RthDateLabel label="RTH Start" />
               <input
                 type="date"
                 value={startDate}
                 onChange={(e) => {
-                  const newStart = e.target.value
+                  const newStart = snapForwardToWeekday(e.target.value)
                   if (endDate && newStart > endDate) {
                     store.setDateRange(newStart, newStart)
                   } else {
@@ -903,12 +900,12 @@ export function Backtest() {
             </div>
             {/* End Date */}
             <div className="flex items-center gap-2">
-              <label className="text-sm text-muted-foreground">End:</label>
+              <RthDateLabel label="RTH End" />
               <input
                 type="date"
                 value={endDate}
                 onChange={(e) => {
-                  const newEnd = e.target.value
+                  const newEnd = snapBackwardToWeekday(e.target.value)
                   if (startDate && newEnd < startDate) {
                     store.setDateRange(newEnd, newEnd)
                   } else {

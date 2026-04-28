@@ -1,5 +1,6 @@
 import { api } from '@/api/client'
 import type { MarketStatus } from '@/api/types'
+import { getTradingDate } from '@/utils/tradingDate'
 import { create } from 'zustand'
 
 type TabType =
@@ -10,14 +11,6 @@ type TabType =
   | 'gaps'
   | 'backtest'
   | 'profiles'
-
-const getTodayDate = (): string => {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
 
 interface Gap {
   ticker: string
@@ -110,7 +103,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   activeProfileName: null,
   activeProfileTicker: null,
   hasRestrictions: false,
-  globalDate: getTodayDate(),
+  globalDate: getTradingDate(),
 
   // Market status - SINGLE SOURCE OF TRUTH
   marketStatus: null,
@@ -196,15 +189,15 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   },
 
   setGlobalDate: (date) => {
-    set({ globalDate: date || getTodayDate(), backtestProfileName: null })
+    set({ globalDate: date || getTradingDate(), backtestProfileName: null })
   },
 
   resetGlobalDate: () => {
-    set({ globalDate: getTodayDate() })
+    set({ globalDate: getTradingDate() })
   },
 
   isGlobalDateToday: () => {
-    return get().globalDate === getTodayDate()
+    return get().globalDate === getTradingDate()
   },
 
   // Market status actions - SINGLE SOURCE OF TRUTH
@@ -240,7 +233,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
 
   enterHistoricalMode: (date, profileName, pnl) => {
     set({
-      globalDate: date || getTodayDate(),
+      globalDate: date || getTradingDate(),
       backtestProfileName: profileName ?? null,
       historicalPrices: {},
       historicalPnL: pnl ?? null, // Use provided P&L or fetch later
@@ -255,7 +248,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
     })
 
     set({
-      globalDate: getTodayDate(),
+      globalDate: getTradingDate(),
       backtestProfileName: null,
       historicalPrices: {},
       historicalPnL: null,
@@ -264,6 +257,6 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   },
 
   isHistoricalMode: () => {
-    return get().globalDate !== getTodayDate()
+    return get().globalDate !== getTradingDate()
   },
 }))

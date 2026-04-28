@@ -9,6 +9,7 @@ import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { getTradingDate } from '@/utils/tradingDate'
 import { AlertTriangle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
@@ -17,15 +18,6 @@ const formatDate = (dateStr: string): string => {
   const [year, month, day] = dateStr.split('-').map(Number)
   const date = new Date(year, month - 1, day)
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-}
-
-// Get today's date in YYYY-MM-DD format (local timezone)
-const getTodayDate = (): string => {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
 }
 
 export function Header() {
@@ -49,7 +41,7 @@ export function Header() {
   // Fetch IBKR FIFO P&L — always from broker/daily-pnl endpoint
   // Re-fetches when trades open/close (position counts change)
   useEffect(() => {
-    const dateParam = globalDate || getTodayDate()
+    const dateParam = globalDate || getTradingDate()
     api.getBrokerDailyPnl(dateParam)
       .then(data => {
         setIbkrPnl(data.net_pnl)
@@ -67,7 +59,7 @@ export function Header() {
     ? `REALIZED P&L for ${formatDate(globalDate)}`
     : 'REALIZED P&L'
 
-  const dateParam = globalDate || getTodayDate()
+  const dateParam = globalDate || getTradingDate()
 
   return (
     <header className='border-b bg-card'>

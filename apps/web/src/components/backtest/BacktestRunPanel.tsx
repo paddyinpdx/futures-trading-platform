@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowRight, ArrowUpDown, Database, Download } from 'luci
 import { StatsGrid } from '@/components/trading/StatsGrid'
 import { StatusDot } from '@/components/common/ConnectionStatus'
 import { LEVEL_DISPLAY_NAMES } from '@/lib/utils'
+import { getTradingDate } from '@/utils/tradingDate'
 import type { BacktestResult, ContextDataDay } from '@/types/backtest'
 
 type DaySortField = 'date' | 'trades' | 'disqual' | 'maxOpen' | 'wins' | 'winRate' | 'points' | 'pnl' | 'drawdown'
@@ -438,7 +439,7 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         )
       })() : (
         <Button
-          onClick={() => onNavigateToDay(result.date_range?.start || result.daily_results?.[0]?.date || new Date().toISOString().slice(0, 10))}
+          onClick={() => onNavigateToDay(result.date_range?.start || result.daily_results?.[0]?.date || getTradingDate())}
           className="w-full bg-green-600 hover:bg-green-700"
           size="lg"
         >

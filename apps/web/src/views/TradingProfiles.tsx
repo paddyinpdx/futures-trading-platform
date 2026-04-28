@@ -624,7 +624,7 @@ export function TradingProfiles() {
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <span className='cursor-help shrink-0 inline-flex'>
-                              <Info size={14} className='text-blue-400' />
+                              <Info size={14} className='text-muted-foreground' />
                             </span>
                           </TooltipTrigger>
                           <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
@@ -740,7 +740,7 @@ export function TradingProfiles() {
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <span className='cursor-help shrink-0 inline-flex'>
-                                  <Info size={14} className='text-blue-400' />
+                                  <Info size={14} className='text-muted-foreground' />
                                 </span>
                               </TooltipTrigger>
                               <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>

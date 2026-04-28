@@ -2,18 +2,13 @@ import { PriceActionChart } from '@/components/trading/PriceActionChart'
 import { Card, CardContent } from '@/components/ui/card'
 import { useSystemStore } from '@/stores/useSystemStore'
 import type { Position } from '@/types/position'
+import {
+  addDays,
+  getTradingDate,
+  snapBackwardToWeekday,
+  snapForwardToWeekday,
+} from '@/utils/tradingDate'
 import { memo, useCallback, useEffect } from 'react'
-
-/** Add/subtract days from a YYYY-MM-DD string */
-function addDays(dateStr: string, days: number): string {
-  const d = new Date(dateStr + 'T12:00:00') // noon to avoid DST edge cases
-  d.setDate(d.getDate() + days)
-  return d.toISOString().slice(0, 10)
-}
-
-function getTodayDate(): string {
-  return new Date().toLocaleDateString('en-CA') // YYYY-MM-DD
-}
 
 interface ChartsPanelProps {
   ticker: string
@@ -33,15 +28,15 @@ export const ChartsPanel = memo(function ChartsPanel({
   backtestRunId,
 }: ChartsPanelProps) {
   const setGlobalDate = useSystemStore((s) => s.setGlobalDate)
-  const isToday = date === getTodayDate()
+  const isToday = date === getTradingDate()
 
   const goBack = useCallback(() => {
-    setGlobalDate(addDays(date, -1))
+    setGlobalDate(snapBackwardToWeekday(addDays(date, -1)))
   }, [date, setGlobalDate])
 
   const goForward = useCallback(() => {
     if (!isToday) {
-      setGlobalDate(addDays(date, 1))
+      setGlobalDate(snapForwardToWeekday(addDays(date, 1)))
     }
   }, [date, isToday, setGlobalDate])
 

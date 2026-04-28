@@ -1,6 +1,13 @@
 import { api } from '@/api/client'
+import { RthDateLabel } from '@/components/common/RthDateLabel'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import {
+  addDays,
+  getTradingDate,
+  snapBackwardToWeekday,
+  snapForwardToWeekday,
+} from '@/utils/tradingDate'
 import { ChevronLeft, ChevronRight, RotateCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -85,14 +92,10 @@ export function GlobalDatePicker() {
   const isToday = isGlobalDateToday()
   const hasPendingChanges = pendingDate !== globalDate
 
-  // After 3 PM PT (session boundary), allow selecting the next trading day
-  const now = new Date()
-  const ptTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }))
-  const isAfterSessionEnd = ptTime.getHours() >= 15
-  const maxAllowedDate = new Date(now)
-  if (isAfterSessionEnd) {
-    maxAllowedDate.setDate(maxAllowedDate.getDate() + 1)
-  }
+  // The current trading date IS the max allowed date — getTradingDate already
+  // accounts for the 15:00 PT session boundary and weekend snap.
+  const maxStr = getTradingDate()
+  const maxAllowedDate = new Date(`${maxStr}T12:00:00`)
 
   const handleSet = () => {
     if (!pendingDate) return
@@ -104,20 +107,16 @@ export function GlobalDatePicker() {
   }
 
   const shiftDay = (delta: number) => {
-    const d = new Date(globalDate)
-    d.setDate(d.getDate() + delta)
-    const dateStr = d.toISOString().split('T')[0]
-    const maxStr = maxAllowedDate.toISOString().split('T')[0]
-    if (dateStr > maxStr) return
-    setPendingDate(dateStr)
-    setGlobalDate(dateStr)
+    const stepped = addDays(globalDate, delta)
+    const snapped = delta > 0 ? snapForwardToWeekday(stepped) : snapBackwardToWeekday(stepped)
+    if (snapped > maxStr) return
+    setPendingDate(snapped)
+    setGlobalDate(snapped)
   }
-
-  const maxStr = maxAllowedDate.toISOString().split('T')[0]
 
   return (
     <div className='flex items-center gap-2'>
-      <span className='text-sm text-muted-foreground'>Date:</span>
+      <RthDateLabel />
       <Button
         onClick={() => shiftDay(-1)}
         size='sm'
