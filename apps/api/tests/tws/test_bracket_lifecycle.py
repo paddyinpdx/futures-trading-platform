@@ -401,13 +401,18 @@ async def test_request_close_cancels_oca_and_flattens(tws_harness, tws_clean):
 
 
 async def test_tp_edit_reduce_two_to_one_keeps_bracket_alive(tws_harness, tws_clean):
-    """Reduce 2 real TPs to 1 → OCA stays at stop + 2 LMTs (real + placeholder).
+    """Reduce 2 real TPs to 1 (partial qty) → OCA stays at stop + 2 LMTs.
 
-    Regression for trade 7b3813bf...: user dropped TP2, raised TP1 qty in
-    the Edit Target modal, saw a green-success toast but IBKR cancelled
-    BOTH TPs. The fix relies on pad_targets_with_placeholders forcing 2
-    TP slots (real + placeholder at +1500 pts) so the OCA group never
-    drops below 3 children.
+    Regression for trade 7b3813bf...: user dropped TP2 in the Edit Target
+    modal, saw a green-success toast but IBKR cancelled BOTH TPs. The
+    fix relies on pad_targets_with_placeholders returning [real, placeholder]
+    so the router has 2 prices to pass to request_modify.
+
+    Covers the *partial-qty* edit path: TP qtys stay partitioned (1+1),
+    OCA has stop + 2 LMTs (real + unreachable placeholder). The
+    *full-qty* variant — TP1 captures full position qty — produces a
+    different OCA shape (stop + 1 TP, placeholder dropped by trim) and
+    is covered by test_tp_edit_full_qty_single_tp_yields_stop_and_one_tp.
 
     Drives the post-router path: request_modify(new_tp_prices=[real, placeholder]).
     Verifies: post-modify OCA has stop + 2 LMT alive, with prices
@@ -472,7 +477,141 @@ async def test_tp_edit_reduce_two_to_one_keeps_bracket_alive(tws_harness, tws_cl
 
 
 # =============================================================================
-# Test 5: Structural — every OCA leg carries ocaType=2 (reduce-with-block)
+# Test 5: TP edit "single TP at full position qty" — Option A path
+# =============================================================================
+
+
+async def test_tp_edit_full_qty_single_tp_yields_stop_and_one_tp(tws_harness, tws_clean):
+    """Single TP at full position qty → OCA = stop + 1 TP (placeholder trimmed).
+
+    Headline case for the Option A change to pad_targets_with_placeholders:
+    when the user submits one TP that captures the full position qty
+    (e.g., 2-contract long with TP1 qty=2), the helper returns
+    [TP1 qty=position_qty, placeholder qty=1] — non-partition. The
+    bracket controller's _build_exit_legs trim drops the placeholder
+    before broker placement (total_tp_qty > position_qty), leaving
+    stop qty=N + 1 LMT qty=N at the OCA group. When the LMT fills its
+    full quantity, IBKR REDUCE_WITH_BLOCK reduces stop N→0 (cancelled).
+
+    Same broker mechanic as the position_qty==1 path that's been in
+    production since the bracket redesign — this test extends coverage
+    to multi-contract trades.
+
+    Drives the post-router path: writes the post-pad exit_settings
+    directly to DB (qty=2 real + qty=1 placeholder at +1500), then
+    calls request_modify with the matching price list.
+    """
+    pool = tws_harness.db_pool
+    ibkr = tws_harness.ibkr
+    ref = ibkr.get_price("MNQ")
+    assert ref is not None and ref > 0
+
+    trade_id = await insert_trade_row_default(
+        pool,
+        ticker="MNQ",
+        entry_price=ref,
+        quantity=2,
+        stop_price=ref - 30.0,
+        tp1_price=ref + 30.0,
+        tp2_price=ref + 60.0,
+    )
+
+    try:
+        trade = await fetch_trade(pool, trade_id)
+        await tws_harness.bracket.submit_bracket(trade)
+        await wait_for_bracket_state(pool, trade_id, "open", timeout=20.0)
+
+        # Simulate the router writing the post-pad exit_settings: TP1 captures
+        # full position qty=2, placeholder qty=1 at +1500. Mirrors what
+        # pad_targets_with_placeholders([{qty:2}], 2) produces under Option A.
+        from services.trading._placeholder_tp import (
+            PLACEHOLDER_LEVEL,
+            PLACEHOLDER_ORIGIN,
+            PLACEHOLDER_TP_POINTS,
+        )
+
+        new_tp_real = ref + 20.0
+        placeholder_price = ref + PLACEHOLDER_TP_POINTS[1]
+        new_exit_settings = json.dumps(
+            {
+                "stop_loss": {"price": ref - 30.0},
+                "targets": [
+                    {
+                        "level": "custom",
+                        "points": 20.0,
+                        "level_price": new_tp_real,
+                        "quantity": 2,
+                        "origin": "manual",
+                        "status": "pending",
+                    },
+                    {
+                        "level": PLACEHOLDER_LEVEL,
+                        "points": PLACEHOLDER_TP_POINTS[1],
+                        "level_price": placeholder_price,
+                        "quantity": 1,
+                        "origin": PLACEHOLDER_ORIGIN,
+                        "status": "pending",
+                    },
+                ],
+            }
+        )
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
+                new_exit_settings,
+                trade_id,
+            )
+
+        ok = await tws_harness.bracket.request_modify(
+            trade_id, new_tp_prices=[new_tp_real, placeholder_price]
+        )
+        assert ok is True, "request_modify returned False — broker rejected"
+
+        after = await fetch_trade(pool, trade_id)
+        assert after["bracket_state"] == "open"
+        stop_oid, tp_oids = _all_oca_order_ids(after)
+
+        # Headline assertion: bracket controller's trim should drop the
+        # placeholder (total_tp_qty=3 > position_qty=2), so DB persists
+        # only the real TP's order_id.
+        assert len(tp_oids) == 1, (
+            f"Option A: full-qty single TP should produce 1 TP child at IBKR "
+            f"after controller trim, got {tp_oids}. If 2: trim isn't dropping "
+            f"the placeholder. If 0: TP placement failed."
+        )
+
+        all_oca_ids = [stop_oid, *tp_oids]
+        by_id = await _wait_legs_alive(ibkr, all_oca_ids)
+
+        assert by_id[stop_oid].order.orderType == "STP"
+        tp_leg = by_id[tp_oids[0]]
+        assert tp_leg.order.orderType == "LMT"
+
+        # Both legs share one OCA group (so REDUCE_WITH_BLOCK cancels stop on TP fill).
+        oca_groups = {by_id[oid].order.ocaGroup for oid in all_oca_ids}
+        assert len(oca_groups) == 1 and oca_groups != {""}, (
+            f"expected single non-empty OCA group across stop+TP, got {oca_groups}"
+        )
+
+        # TP qty matches the full position so a fill closes everything in one shot.
+        assert tp_leg.order.totalQuantity == 2, (
+            f"TP qty={tp_leg.order.totalQuantity}, expected 2 (full position)"
+        )
+        assert by_id[stop_oid].order.totalQuantity == 2, (
+            f"stop qty={by_id[stop_oid].order.totalQuantity}, expected 2"
+        )
+
+        # Real TP price matches the request (within one tick).
+        assert abs(tp_leg.order.lmtPrice - new_tp_real) < 0.5, (
+            f"TP price not at IBKR: expected ~{new_tp_real}, got {tp_leg.order.lmtPrice}"
+        )
+
+    finally:
+        await cleanup_trade_rows(pool, [trade_id])
+
+
+# =============================================================================
+# Test 6: Structural — every OCA leg carries ocaType=2 (reduce-with-block)
 # =============================================================================
 
 

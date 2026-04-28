@@ -7,8 +7,11 @@ cancelled both TPs and only the SL remained. Root causes:
 1. Router silently ignored bracket.request_modify failures (the broker
    rejection didn't surface to the UI).
 2. With the new bracket architecture, "reduce to 1 TP" relies on
-   pad_targets_with_placeholders normalizing the user's single real TP
-   into [TP1, placeholder] so the OCA group keeps its 2-TP structure.
+   pad_targets_with_placeholders returning [TP1, placeholder] so the
+   router has a price for both TP slots when calling request_modify.
+   The bracket controller may trim the placeholder before broker
+   placement (e.g., when TP1 captures full position qty), but the
+   router → bracket interface always carries 2 prices.
 
 This test exercises the router → bracket boundary directly, with mocked
 deps. It does NOT need the test container — point is to assert exact
@@ -116,7 +119,10 @@ class TestReduceTwoTpsToOne:
         mock_event_bus.return_value = MagicMock(publish=AsyncMock())
 
         # User-supplied: a single TP at 8 points (=6058) with full qty=2.
-        # pad_targets_with_placeholders will shave real qty to 1, add placeholder qty=1.
+        # pad_targets_with_placeholders preserves real qty=2 and adds a
+        # placeholder qty=1 (non-partition). The router passes both prices
+        # to bracket.request_modify; the controller's trim drops the
+        # placeholder before broker placement.
         body = PriceProfitTargetUpdate(
             targets=[TargetInput(points=8.0, quantity=2, level="custom")]
         )

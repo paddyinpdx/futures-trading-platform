@@ -781,6 +781,17 @@ export function PriceTargetEditor({
   const totalQtyWithRemainder = totalLevelQty + (remainderEnabled ? remainderQty : 0)
   const runners = posQty - totalQtyWithRemainder
 
+  // Max qty a TP at `excludeIdx` can claim without over-allocating the position
+  // (sum of other TPs + remainder must leave room).
+  const tpQtyCap = (excludeIdx: number) =>
+    Math.max(
+      0,
+      posQty
+        - quantities.reduce((acc, q, i) => i === excludeIdx ? acc : acc + (q || 0), 0)
+        - (remainderEnabled ? remainderQty : 0),
+    )
+  const remainderQtyCap = Math.max(0, posQty - totalLevelQty)
+
   const hasRemainderTarget = remainderEnabled && remainderQty > 0
   const canSave = mode === 'stop'
     ? selectedValue !== null
@@ -1226,9 +1237,11 @@ export function PriceTargetEditor({
                     type='number'
                     min='0'
                     step='1'
+                    max={tpQtyCap(idx)}
                     value={quantities[idx] ?? 0}
                     onChange={(e) => {
-                      const val = Math.max(0, parseInt(e.target.value) || 0)
+                      const raw = Math.max(0, parseInt(e.target.value) || 0)
+                      const val = Math.min(tpQtyCap(idx), raw)
                       setQuantities(prev => {
                         const next = [...prev]
                         next[idx] = val
@@ -1291,9 +1304,12 @@ export function PriceTargetEditor({
                         type='number'
                         min='0'
                         step='1'
+                        max={remainderQtyCap}
                         value={remainderQty}
-                        onChange={(e) =>
-                          setRemainderQty(Math.max(0, parseInt(e.target.value) || 0))}
+                        onChange={(e) => {
+                          const raw = Math.max(0, parseInt(e.target.value) || 0)
+                          setRemainderQty(Math.min(remainderQtyCap, raw))
+                        }}
                         className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
                       />
                       <span className='text-muted-foreground'>more at +</span>
