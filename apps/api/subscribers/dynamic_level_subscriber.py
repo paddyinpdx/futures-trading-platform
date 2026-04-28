@@ -131,12 +131,6 @@ class DynamicLevelSubscriber:
                 f"DynamicLevel: updated {event.level_name} target on trade "
                 f"{str(trade_id)[:8]} → {event.new_price:.2f}"
             )
-            if trading_engine._ibkr and trade.get("entry_order_id"):
-                for t in targets:
-                    oid = t.get("order_id")
-                    lp = t.get("level_price")
-                    if oid and lp and t.get("level") == event.level_name:
-                        await trading_engine._ibkr.modify_limit_order(int(oid), float(lp))
 
         if stop_changed:
             await trading_engine.trade_repo.update_trade_stop_price(
@@ -147,16 +141,26 @@ class DynamicLevelSubscriber:
                 f"{str(trade_id)[:8]} → {event.new_price:.2f}"
             )
 
-            stop_order_id = trade.get("stop_order_id")
-            if stop_order_id and trading_engine._ibkr:
+        # Push the changes through to the broker via a single OCA cancel-and-replace
+        # so the bracket only gets touched once per dynamic-level update.
+        bracket = getattr(trading_engine, "bracket", None)
+        if bracket is not None and trade.get("entry_order_id"):
+            new_tp_prices: list[float] | None = None
+            if targets_changed:
+                qty_targets = [t for t in targets if int(t.get("quantity", 0)) > 0]
+                new_tp_prices = [
+                    float(t["level_price"]) for t in qty_targets if t.get("level_price") is not None
+                ]
+                if len(new_tp_prices) != len(qty_targets):
+                    new_tp_prices = None  # bail out — won't issue a partial modify
+            new_stop = event.new_price if stop_changed else None
+            if new_stop is not None or new_tp_prices is not None:
                 try:
-                    await trading_engine._ibkr.modify_stop_order(
-                        int(stop_order_id), event.new_price
+                    await bracket.request_modify(
+                        trade_id, new_stop_price=new_stop, new_tp_prices=new_tp_prices
                     )
                 except Exception as e:  # noqa: BLE001
-                    log_error(
-                        f"DynamicLevel: failed to modify IBKR stop order {stop_order_id}: {e}"
-                    )
+                    log_error(f"DynamicLevel: bracket modify failed for trade {trade_id}: {e}")
 
         updated_trade = await trading_engine.trade_repo.get_trade_by_id(trade_id)
         if updated_trade:

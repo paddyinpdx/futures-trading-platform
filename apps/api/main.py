@@ -195,6 +195,17 @@ async def get_db_pool():
 
                     trading_engine._ibkr = ibkr_client
 
+                    # Build the bracket controller now that ibkr_client exists.
+                    # The TradeService constructor ran with ibkr_client=None, so
+                    # bracket was None until this point.
+                    from services.trading.bracket_controller import (
+                        BracketController as _BracketController,
+                    )
+
+                    trading_engine.bracket = _BracketController(
+                        ibkr_client, trading_engine.trade_repo, trading_engine._trade_logger
+                    )
+
                     # Initialize IBKR execution service for fill capture
                     from services.ibkr_execution_service import (
                         IBKRExecutionService as _IBKRExecutionService,
@@ -206,6 +217,9 @@ async def get_db_pool():
                     ibkr_client.set_commission_callback(ibkr_execution_service.on_commission)
                     ibkr_execution_service.set_finalize_callback(trading_engine.finalize_close)
                     ibkr_execution_service.set_tp_fill_callback(trading_engine.handle_tp_fill)
+                    ibkr_execution_service.set_entry_fill_callback(
+                        trading_engine.bracket.on_entry_fill
+                    )
                     log_info("IBKR execution service initialized")
 
                     from repositories.trades import TradeRepository as _TradeRepo
@@ -558,6 +572,17 @@ async def startup_event():
                     ibkr_reconciliation_service.start()
                 except Exception as e:  # noqa: BLE001 - poller start is best-effort
                     log_warning(f"Failed to start reconciliation poller: {e}")
+
+            if (
+                trading_engine is not None
+                and trading_engine.bracket is not None
+                and ibkr_client is not None
+                and ibkr_client.is_connected()
+            ):
+                try:
+                    await trading_engine.bracket.recover_on_startup()
+                except Exception as e:  # noqa: BLE001 - recovery is best-effort
+                    log_warning(f"BracketController recovery failed: {e}")
 
         except Exception as e:  # noqa: BLE001 - IBKR connection failure at startup
             log_warning(f"IBKR Gateway not available at startup: {e}")

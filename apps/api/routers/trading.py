@@ -21,7 +21,6 @@ from domain.types import (
     TargetDict,
     TradeRow,
     TradeRowWithContext,
-    parse_tp_order_ids,
 )
 from repositories import Repositories
 from schemas.responses import (
@@ -922,40 +921,26 @@ async def update_trade_price_profit_target(
 
     merged: list[TargetDict] = padded_real + (padded_remainder or existing_remainder)
 
-    # Match existing IBKR child orders by orderId → slot (slot's order_id field
-    # was carried forward from existing_real above), then update prices in place.
-    tp_order_ids_map: dict[str, dict[str, object]] = {}
-    if engine and engine._ibkr and trade.get("entry_order_id"):
-        ibkr = engine._ibkr
-        existing_tp_oids = parse_tp_order_ids(trade.get("tp_order_ids"))
-
-        for i, new_slot in enumerate(padded_real):
-            oid = new_slot.get("order_id")
-            if not oid:
-                continue
-            oid_str = str(oid)
-            new_price = target_abs_price(new_slot, entry_price, is_long)
-            await ibkr.modify_limit_order(int(oid_str), new_price)
-            tp_order_ids_map[oid_str] = {
-                "target_index": i,
-                "level": str(new_slot.get("level", "")),
-                "quantity": int(new_slot.get("quantity", 0)),
-            }
-            log_info(
-                f"Modified TP order {oid_str} → ${new_price:.2f} "
-                f"({new_slot.get('level', '')}, {new_slot.get('origin', '')})"
-            )
-
-        # Drop any stale orderIds from the map (should not happen under the
-        # invariant, but be defensive).
-        for stale_oid in set(existing_tp_oids.keys()) - set(tp_order_ids_map.keys()):
-            log_warning(
-                f"Trade {trade_uuid}: orderId {stale_oid} not matched to any slot — dropping from tp_order_ids"
-            )
-
+    # Persist target list first; the BracketController reads exit_settings to
+    # rebuild the OCA group with the new TP prices.
     updated = await repos.trades.update_trade_targets(trade_uuid, merged)
-    if tp_order_ids_map:
-        await repos.trades.update_tp_order_ids(trade_uuid, tp_order_ids_map)
+
+    if engine and engine.bracket is not None and trade.get("entry_order_id"):
+        new_prices = [target_abs_price(t, entry_price, is_long) for t in padded_real]
+        ok = await engine.bracket.request_modify(trade_uuid, new_tp_prices=new_prices)
+        if not ok:
+            log_warning(f"Trade {trade_uuid}: bracket modify failed for new TP prices {new_prices}")
+            # Surface the failure: UI must NOT see a green success toast when
+            # the broker side did not accept the change. The trade is now in
+            # 'degraded' (emergency stop only) — operator review required.
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Broker rejected TP modification for trade {trade_uuid}. "
+                    "Trade may be in DEGRADED state (emergency stop only). "
+                    "Check trade logs and broker positions before retrying."
+                ),
+            )
 
     logger = TradeLogger(repos)
     await logger.log_target_edited(
@@ -988,7 +973,10 @@ async def update_trade_price_profit_target(
     "/{trade_id}/price-stop-loss", response_model=TradeUpdateResponse, summary="Update Stop Loss"
 )
 async def update_trade_price_stop_loss(
-    trade_id: str, body: PriceStopLossUpdate, repos: Repositories = Depends(get_repositories)
+    trade_id: str,
+    body: PriceStopLossUpdate,
+    repos: Repositories = Depends(get_repositories),
+    engine=Depends(get_trading_engine),
 ) -> TradeUpdateResponse:
     """Update price-based stop loss. Body: {"price_stop_loss": 6000.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
@@ -1035,14 +1023,25 @@ async def update_trade_price_stop_loss(
         context_time=now,
     )
 
-    from main import _get_ibkr_client
-
-    ibkr = _get_ibkr_client()
-    if ibkr and updated:
-        stop_oid = updated.get("stop_order_id")
-        if stop_oid:
-            await logger.modify_broker_stop(
-                ibkr, trade_uuid, int(stop_oid), new_price, "manual edit", context_time=now
+    if engine and engine.bracket is not None and updated and updated.get("stop_order_id"):
+        ok = await engine.bracket.request_modify(trade_uuid, new_stop_price=new_price)
+        if ok:
+            await logger.log(
+                trade_uuid,
+                f"BROKER STOP ADJUSTED (manual edit): → ${new_price:.2f}",
+                context_time=now,
+            )
+        else:
+            await logger.log_broker_error(
+                trade_uuid, "modify stop (manual edit)", f"target=${new_price:.2f}"
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Broker rejected stop modification for trade {trade_uuid}. "
+                    "Trade may be in DEGRADED state (emergency stop only). "
+                    "Check trade logs and broker positions before retrying."
+                ),
             )
 
     # Publish trade update event (triggers WebSocket broadcast)

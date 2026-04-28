@@ -15,12 +15,10 @@ from uuid import UUID
 import pytz
 
 from domain.types import NearestLevelDict, TradeLogRow
-from utils.logger import log_warning
 
 if TYPE_CHECKING:
     import asyncpg
 
-    from brokers.ibkr.client import IBKRClient
     from repositories import Repositories
 
 
@@ -429,35 +427,6 @@ class TradeLogger:
         if new_quantity is not None:
             msg += f", qty={new_quantity}"
         return await self.log(trade_id, msg, context_time)
-
-    async def modify_broker_stop(
-        self,
-        ibkr: "IBKRClient",
-        trade_id: UUID,
-        order_id: int,
-        new_price: float,
-        context: str,
-        new_quantity: Optional[int] = None,
-        context_time: Optional[datetime] = None,
-    ) -> bool:
-        """Modify a broker stop order and log the result.
-
-        Consolidates the modify → log-success / log-warning+error pattern
-        used by tighter stops, partial closes, fill corrections, and manual edits.
-        """
-        modified = await ibkr.modify_stop_order(order_id, new_price, new_quantity=new_quantity)
-        if modified:
-            await self.log_broker_stop_modified(
-                trade_id, order_id, new_price, new_quantity, context_time
-            )
-        else:
-            log_warning(
-                f"Failed to modify broker stop order {order_id} for {context} on trade {trade_id}"
-            )
-            await self.log_broker_error(
-                trade_id, f"modify stop ({context})", f"orderId={order_id}, target=${new_price:.2f}"
-            )
-        return modified
 
     async def log_broker_stop_cancelled(
         self,

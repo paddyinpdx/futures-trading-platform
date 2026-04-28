@@ -177,12 +177,45 @@ class TestReconcileExitFillClosed:
         )
 
     @pytest.mark.asyncio
-    async def test_skips_entry_order_fill(self, service):
-        """Entry order fill → no reconciliation (handled by check_live_orders)."""
+    async def test_entry_fill_routes_to_callback_when_set(self, service):
+        """Entry parent fill → triggers entry_fill_callback (BracketController.on_entry_fill).
+
+        Cumulative qty must reach the trade's quantity before the callback fires
+        — partial fills are not actionable for placing exits.
+        """
+        trade_id = uuid4()
+        trade = make_trade_row(trade_id=trade_id, status="open", entry_order_id="100", quantity=2)
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        callback = AsyncMock()
+        service.set_entry_fill_callback(callback)
+
+        # Full fill (cum=2, expected=2) → callback fires with avg fill price.
+        await service._reconcile_exit_fill(trade_id, 100, 6050.00, cum_qty=2.0, avg_price=6050.25)
+
+        callback.assert_awaited_once_with(trade_id, 2, 6050.25)
+        # Entry fill must not also try to reconcile as an exit.
+        service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
+
+    async def test_entry_fill_partial_does_not_invoke_callback(self, service):
+        """Cumulative qty < expected → callback not fired yet (waits for full fill)."""
+        trade_id = uuid4()
+        trade = make_trade_row(trade_id=trade_id, status="open", entry_order_id="100", quantity=2)
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        callback = AsyncMock()
+        service.set_entry_fill_callback(callback)
+
+        # Partial fill (cum=1, expected=2) → no callback yet.
+        await service._reconcile_exit_fill(trade_id, 100, 6050.00, cum_qty=1.0, avg_price=6050.0)
+
+        callback.assert_not_awaited()
+
+    async def test_entry_fill_no_callback_set_is_noop(self, service):
+        """No callback registered → entry fills are skipped silently (legacy mode)."""
         trade_id = uuid4()
         trade = make_trade_row(trade_id=trade_id, status="closed", entry_order_id="100")
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
 
+        # No callback set; should not raise.
         await service._reconcile_exit_fill(trade_id, 100, 6050.00)
 
         service._trade_repo.reconcile_exit_by_order_id.assert_not_called()

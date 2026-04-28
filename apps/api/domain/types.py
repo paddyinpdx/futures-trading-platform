@@ -126,22 +126,28 @@ class BrokerOpenOrderDict(TypedDict):
 
 
 class BracketTPSlot(TypedDict):
-    """Input slot for IBKRClient.place_bracket_order. Absolute limit price."""
+    """Input slot for IBKRClient.place_oca_exits. Absolute limit price."""
 
-    price: float  # Absolute limit price (caller resolves from points + entry)
+    price: float
     quantity: int
-    level: str  # Carried through to tp_order_ids metadata
+    level: str
     target_index: int  # 0 or 1
 
 
-class BracketResult(TypedDict):
-    """Return shape from IBKRClient.place_bracket_order."""
+class ParentOrderResult(TypedDict):
+    """Return shape from IBKRClient.place_parent_order (entry only, no children)."""
 
     ok: bool
     entry_order_id: Optional[int]
+    error: Optional[str]
+
+
+class OcaExitsResult(TypedDict):
+    """Return shape from IBKRClient.place_oca_exits (stop + N TPs as OCA group)."""
+
+    ok: bool
     stop_order_id: Optional[int]
     # tp_order_ids keyed by str(order_id) → {target_index, level, quantity}
-    # Matches existing trade_repo.update_tp_order_ids shape.
     tp_order_ids: dict[str, dict[str, object]]
     error: Optional[str]
 

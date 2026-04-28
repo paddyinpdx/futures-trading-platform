@@ -192,6 +192,34 @@ async def db(postgres_container):
 
 
 @pytest.fixture
+async def unit_db_pool(postgres_container):
+    """Provide an asyncpg.Pool against the testcontainer (separate from `db`).
+
+    Use this when a service requires a pool (e.g., TradeService — TradeLogger's
+    internal repo uses pool.acquire()). Tests using this fixture must clean up
+    their own data; there is no transaction-rollback mechanism on a pool.
+    Named `unit_db_pool` to avoid collision with the `db_pool` API fixture in
+    tests/conftest.py.
+    """
+    host = postgres_container.get_container_host_ip()
+    port = postgres_container.get_exposed_port(5432)
+
+    pool = await asyncpg.create_pool(
+        host=host,
+        port=int(port),
+        user=postgres_container.username,
+        password=postgres_container.password,
+        database=postgres_container.dbname,
+        min_size=1,
+        max_size=3,
+    )
+    try:
+        yield pool
+    finally:
+        await pool.close()
+
+
+@pytest.fixture
 async def db_with_sample_data(db):
     """
     Database connection with sample levels, zones, and prices data inserted.

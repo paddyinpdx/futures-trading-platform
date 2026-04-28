@@ -965,6 +965,65 @@ class TradeRepository(BaseRepository):
             row = await self.fetchrow(query, stop_price, trade_id)
         return cast(TradeRow, row) if row else None
 
+    async def update_bracket_state(
+        self,
+        trade_id: UUID,
+        new_state: str,
+        expected_state: Optional[str] = None,
+    ) -> Optional[TradeRow]:
+        """Atomic transition of trades.bracket_state.
+
+        If expected_state is provided, the update only happens when the row's
+        current bracket_state matches; this prevents racing transitions from
+        clobbering each other (e.g., concurrent recovery and live placement).
+
+        Returns the updated row, or None if the row didn't exist or the
+        expected_state didn't match.
+        """
+        if expected_state is not None:
+            query = """
+                UPDATE trades
+                SET bracket_state = $1
+                WHERE id = $2 AND bracket_state = $3
+                RETURNING *
+            """
+            row = await self.fetchrow(query, new_state, trade_id, expected_state)
+        else:
+            query = """
+                UPDATE trades
+                SET bracket_state = $1
+                WHERE id = $2
+                RETURNING *
+            """
+            row = await self.fetchrow(query, new_state, trade_id)
+        return cast(TradeRow, row) if row else None
+
+    async def get_trades_by_bracket_state(
+        self, states: list[str], trading_account: Optional[str] = None
+    ) -> List[TradeRow]:
+        """Fetch trades whose bracket_state is in the provided list.
+
+        Used by BracketController.recover_on_startup to find trades in
+        transient lifecycle states that need reconciliation.
+        """
+        if not states:
+            return []
+        if trading_account:
+            query = """
+                SELECT * FROM trades
+                WHERE bracket_state = ANY($1) AND trading_account = $2
+                ORDER BY opened_at ASC
+            """
+            rows = await self.fetch(query, states, trading_account)
+        else:
+            query = """
+                SELECT * FROM trades
+                WHERE bracket_state = ANY($1)
+                ORDER BY opened_at ASC
+            """
+            rows = await self.fetch(query, states)
+        return [cast(TradeRow, r) for r in rows]
+
     async def update_broker_order_ids(
         self,
         trade_id: UUID,

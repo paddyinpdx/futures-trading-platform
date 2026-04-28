@@ -26,6 +26,8 @@ from utils.logger import log_debug, log_error, log_info
 FinalizeCallback = Callable[[UUID, float], Awaitable[object]]
 # TP limit fill: (trade_id, fill_price, order_id, slice_qty, is_final) -> None
 TpFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
+# Entry parent fill: (trade_id, fill_qty, fill_price) -> None
+EntryFillCallback = Callable[[UUID, int, float], Awaitable[object]]
 
 # Reverse map: IB symbol → Keryx ticker
 _IB_TO_KERYX: dict[str, str] = {"MES": "MES", "MNQ": "MNQ"}
@@ -43,6 +45,7 @@ class IBKRExecutionService:
         self._trade_repo = TradeRepository(db)
         self._finalize_callback: Optional[FinalizeCallback] = None
         self._tp_fill_callback: Optional[TpFillCallback] = None
+        self._entry_fill_callback: Optional[EntryFillCallback] = None
 
     def set_finalize_callback(self, callback: FinalizeCallback) -> None:
         """Set callback for finalizing trades after IBKR fill confirmation."""
@@ -51,6 +54,14 @@ class IBKRExecutionService:
     def set_tp_fill_callback(self, callback: TpFillCallback) -> None:
         """Set callback for handling TP limit order fills (partial closes)."""
         self._tp_fill_callback = callback
+
+    def set_entry_fill_callback(self, callback: EntryFillCallback) -> None:
+        """Set callback for handling entry (parent) order fills.
+
+        Drives BracketController.on_entry_fill so phase 2 (place_oca_exits)
+        runs as soon as the parent fills.
+        """
+        self._entry_fill_callback = callback
 
     def on_fill(self, fill: Fill, *, from_sync: bool = False) -> None:
         """
@@ -206,8 +217,19 @@ class IBKRExecutionService:
 
             order_id_str = str(order_id)
 
-            # Skip entry orders — not an exit fill
+            # Entry parent fill: trigger phase 2 (place exits) once the
+            # broker reports cumulative qty ≥ trade quantity. Cumulative
+            # protects against being woken on a partial fill.
             if order_id_str == trade.get("entry_order_id"):
+                if self._entry_fill_callback is None:
+                    return
+                expected_qty = int(trade.get("quantity") or 0)
+                if expected_qty <= 0:
+                    return
+                if cum_qty < expected_qty:
+                    return
+                fill_avg = avg_price if avg_price > 0 else fill_price
+                await self._entry_fill_callback(trade_id, expected_qty, float(fill_avg))
                 return
 
             # Check if this is a TP limit order fill

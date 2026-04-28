@@ -23,18 +23,83 @@ def _broker_config() -> SystemConfig:
 
 
 def _mock_ibkr() -> MagicMock:
-    """IBKRClient mock with default success responses."""
+    """IBKRClient mock with default success responses for the new bracket primitives."""
     ibkr = MagicMock()
     ibkr.is_connected = MagicMock(return_value=True)
     ibkr.place_market_order = AsyncMock(return_value=100)
-    ibkr.place_stop_order = AsyncMock(return_value=101)
-    ibkr.modify_stop_order = AsyncMock(return_value=True)
+    ibkr.place_parent_order = AsyncMock(
+        return_value={"ok": True, "entry_order_id": 100, "error": None}
+    )
+    ibkr.place_oca_exits = AsyncMock(
+        return_value={
+            "ok": True,
+            "stop_order_id": 200,
+            "tp_order_ids": {
+                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
+                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
+            },
+            "error": None,
+        }
+    )
+    ibkr.place_emergency_stop = AsyncMock(return_value=999)
     ibkr.cancel_order = AsyncMock(return_value=True)
-    ibkr.get_order_status = AsyncMock(return_value=None)
+    # Cancel cascade: when controller polls for cancellation, report Cancelled.
+    ibkr.get_order_status = AsyncMock(
+        return_value={"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
+    )
+    ibkr.get_price = MagicMock(return_value=6050.0)
     # Position-direction guard fails open (raise → proceed). Tests that assert
     # the guard's blocking path override get_positions per-case.
     ibkr.get_positions = AsyncMock(side_effect=RuntimeError("test default: guard fails open"))
     return ibkr
+
+
+async def _setup_open_bracket(db_pool, trade_uuid, *, stop_order_id="200", tp_order_ids=None):
+    """Wire a real trade row up to look like a fully-bracketed open trade.
+
+    bracket_state must be 'open' for request_modify / request_close to engage —
+    test_data.create_trade defaults to 'closed' (matches the migration default
+    for new rows that haven't been bracketed by the controller yet). Also adds
+    placeholder TP targets to exit_settings so any subsequent request_modify
+    can rebuild the OCA group.
+    """
+    import json as _json
+
+    if tp_order_ids is None:
+        tp_order_ids = {
+            "201": {"target_index": 0, "level": "tp1", "quantity": 1},
+            "202": {"target_index": 1, "level": "tp2", "quantity": 1},
+        }
+    targets = [
+        {
+            "level": "tp1",
+            "points": 10.0,
+            "level_price": 6060.0,
+            "quantity": 1,
+            "status": "pending",
+        },
+        {
+            "level": "tp2",
+            "points": 25.0,
+            "level_price": 6075.0,
+            "quantity": 1,
+            "status": "pending",
+        },
+    ]
+    await db_pool.execute(
+        """
+        UPDATE trades
+        SET bracket_state = 'open',
+            stop_order_id = $1,
+            tp_order_ids = $2::jsonb,
+            exit_settings = jsonb_set(exit_settings, '{targets}', $3::jsonb)
+        WHERE id = $4
+        """,
+        stop_order_id,
+        _json.dumps(tp_order_ids),
+        _json.dumps(targets),
+        trade_uuid,
+    )
 
 
 # =============================================================================
@@ -51,13 +116,11 @@ class TestCloseTradeDBState:
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
-        # Set broker order IDs (test_data doesn't set these)
+        # Set broker order IDs and bracket up (test_data leaves bracket_state='closed').
         await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1, stop_order_id = $2 WHERE id = $3",
-            "100",
-            "101",
-            trade_uuid,
+            "UPDATE trades SET entry_order_id = $1 WHERE id = $2", "100", trade_uuid
         )
+        await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
@@ -71,11 +134,13 @@ class TestCloseTradeDBState:
         # Verify trade is in closing state in DB
         row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closing"
+        assert row["bracket_state"] == "closing"
         assert row["ibkr_pending_exit_reason"] == "take_profit"
         assert row["ibkr_closing_initiated_at"] is not None
 
-        # Verify broker: stop cancelled + exit order placed
-        ibkr.cancel_order.assert_called_once_with(101)
+        # New architecture: cancel-OCA-group + market exit (cascade cancels all
+        # OCA siblings via one cancel call). The stop is the canonical OCA member.
+        ibkr.cancel_order.assert_any_await(101)
         ibkr.place_market_order.assert_called_once_with("MES", "SELL", 1)
 
         # Phase 2: finalize_close completes the trade (simulates IBKR fill confirmation)
@@ -105,11 +170,9 @@ class TestCloseTradeDBState:
         trade_uuid = UUID(trade_id)
 
         await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1, stop_order_id = $2 WHERE id = $3",
-            "100",
-            "101",
-            trade_uuid,
+            "UPDATE trades SET entry_order_id = $1 WHERE id = $2", "100", trade_uuid
         )
+        await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
@@ -134,29 +197,31 @@ class TestCloseTradeDBState:
         assert float(exit_row["pnl_points"]) == 10.0
 
     @pytest.mark.asyncio
-    @patch("services.trading.trade_service.asyncio.sleep", new_callable=AsyncMock)
-    @patch("services.trading.trade_service.notify")
-    async def test_close_trade_returns_none_on_broker_failure(
-        self, mock_notify, mock_sleep, db_pool, test_data
-    ):
-        """Broker exit fails → trade stays open in DB, close_trade returns None."""
+    @patch("services.trading.bracket_controller.asyncio.sleep", new_callable=AsyncMock)
+    async def test_close_trade_returns_none_on_broker_failure(self, mock_sleep, db_pool, test_data):
+        """Broker exit fails → trade stays in closing state, close_trade returns None.
+
+        New architecture: BracketController._send_market_exit retries the market
+        order once before returning False. The trade row stays in 'closing' so
+        the reconciler can pick it up.
+        """
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
         await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1, stop_order_id = $2 WHERE id = $3",
-            "100",
-            "101",
-            trade_uuid,
+            "UPDATE trades SET entry_order_id = $1 WHERE id = $2", "100", trade_uuid
         )
+        await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
-        ibkr.place_market_order = AsyncMock(return_value=None)  # Exit fails
+        ibkr.place_market_order = AsyncMock(return_value=None)  # Both attempts fail
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.close_trade(trade_uuid, 6060.0, "take_profit")
 
         assert result is None
+        # Two attempts (initial + retry).
+        assert ibkr.place_market_order.await_count == 2
 
         # Trade must still be open in DB
         row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
@@ -213,24 +278,28 @@ class TestCheckLiveOrdersDB:
         assert float(row["entry_price"]) == 6050.50
 
     @pytest.mark.asyncio
-    async def test_fill_price_correction_modifies_broker_stop(self, db_pool, test_data):
-        """Fill price correction recalculates and modifies broker stop order."""
+    async def test_fill_price_correction_rebuilds_oca_at_new_stop(self, db_pool, test_data):
+        """Fill price correction shifts the stop via cancel-and-replace OCA group.
+
+        New architecture: trade_service computes the new stop, persists it, then
+        calls bracket.request_modify(new_stop_price=...) which cancels the OCA
+        and places a fresh one. No more in-place modify_stop_order — that broke
+        OCA siblings (Error 10326). See plans/bracket-redesign.md.
+        """
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
         await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1, stop_order_id = $2 WHERE id = $3",
-            "500",
-            "501",
-            trade_uuid,
+            "UPDATE trades SET entry_order_id = $1 WHERE id = $2", "500", trade_uuid
         )
+        await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="501")
 
         def status_side_effect(order_id):
             if order_id == 500:
+                # Entry filled at 6050.50 instead of expected 6050.0 → 0.50 slippage.
                 return {"status": "Filled", "avgFillPrice": 6050.50, "filled": 1, "remaining": 0}
-            if order_id == 501:
-                return {"status": "Submitted", "avgFillPrice": 0.0, "filled": 0, "remaining": 1}
-            return None
+            # Any cancel-status poll reports cancelled (cascade complete).
+            return {"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
 
         ibkr = _mock_ibkr()
         ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
@@ -238,8 +307,19 @@ class TestCheckLiveOrdersDB:
 
         await svc.check_live_orders("MES")
 
-        # exit_settings has stop_loss.initial=15.0; new stop = 6050.50 - 15 = 6035.50
-        ibkr.modify_stop_order.assert_called_once_with(501, 6035.50, new_quantity=None)
+        # Cancel-and-replace: original stop (501) cancelled, new OCA placed.
+        ibkr.cancel_order.assert_any_await(501)
+        ibkr.place_oca_exits.assert_awaited()
+
+        # exit_settings has stop_loss.initial=15.0 → new stop = 6050.50 - 15 = 6035.50.
+        # That price is in exit_settings.stop_loss.price after the modify.
+        import json as _json
+
+        row = await db_pool.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", trade_uuid)
+        es = row["exit_settings"]
+        if isinstance(es, str):
+            es = _json.loads(es)
+        assert es["stop_loss"]["price"] == 6035.50
 
     @pytest.mark.asyncio
     async def test_stop_filled_puts_trade_in_closing(self, db_pool, test_data):
