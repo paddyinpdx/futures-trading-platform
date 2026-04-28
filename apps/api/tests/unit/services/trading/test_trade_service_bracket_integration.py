@@ -137,7 +137,7 @@ async def _insert_open_bracketed_trade(
     return trade_id
 
 
-async def _trade(db, trade_id: UUID) -> dict:
+async def _trade(db, trade_id: UUID) -> dict | None:
     row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
     return dict(row) if row else None
 

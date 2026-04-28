@@ -55,7 +55,7 @@ def make_trade():
                 "status": "pending",
             },
         ]
-        stop_loss = {"price": 6040.0}
+        stop_loss: dict[str, float | str] = {"price": 6040.0}
         if stop_level is not None:
             stop_loss["level"] = stop_level
             if stop_level_price is not None:

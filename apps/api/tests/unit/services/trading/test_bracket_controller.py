@@ -142,7 +142,7 @@ async def _insert_trade(
     return trade_id
 
 
-async def _trade_state(db, trade_id: UUID) -> dict:
+async def _trade_state(db, trade_id: UUID) -> dict | None:
     """Fetch current trade row as a dict — assertions read this for DB truth."""
     row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
     return dict(row) if row else None
