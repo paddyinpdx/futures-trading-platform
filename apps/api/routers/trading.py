@@ -81,6 +81,7 @@ from services.prices import get_ticker_price
 from services.trading._placeholder_tp import (
     pad_targets_with_placeholders,
     target_abs_price,
+    to_manual_target,
 )
 from services.trading.trade_logger import TradeLogger
 from utils.transformers import transform_pending_trade
@@ -865,29 +866,13 @@ async def update_trade_price_profit_target(
                 ),
             )
         for t in non_zero:
-            user_real.append(
-                {
-                    "points": t.points,
-                    "quantity": t.quantity,
-                    "level": t.level,
-                    "origin": "manual",
-                    "status": "pending",
-                }
-            )
+            user_real.append(to_manual_target(t.points, t.quantity, t.level))
         new_value = non_zero[0].points if non_zero else None
         new_value_display = f"{len(non_zero)} real target(s)"
     else:
         target_price = float(body.price_profit_target)  # type: ignore[arg-type]
         points = target_price - entry_price if is_long else entry_price - target_price
-        user_real.append(
-            {
-                "points": round(points, 2),
-                "quantity": remaining_qty,
-                "level": "custom",
-                "origin": "manual",
-                "status": "pending",
-            }
-        )
+        user_real.append(to_manual_target(round(points, 2), remaining_qty, "custom"))
         new_value = target_price
         new_value_display = str(target_price)
 
@@ -1083,6 +1068,16 @@ async def update_pending_trade(
         updates["price_stop_loss"] = body.price_stop_loss
     if body.price_profit_target is not None:
         updates["price_profit_target"] = body.price_profit_target
+    if body.quantity is not None:
+        updates["quantity"] = body.quantity
+    if body.targets is not None:
+        non_zero = [t for t in body.targets if t.quantity > 0]
+        if len(non_zero) > 2:
+            raise HTTPException(
+                status_code=422,
+                detail="Up to 2 targets allowed; close and re-enter to change structure.",
+            )
+        updates["targets"] = [to_manual_target(t.points, t.quantity, t.level) for t in non_zero]
 
     if not updates:
         raise ValidationError("No updates provided", code="NO_UPDATES")

@@ -324,6 +324,8 @@ class PendingTradeUpdateInput(TypedDict, total=False):
     entry_price: Optional[Decimal]
     price_stop_loss: Optional[Decimal]
     price_profit_target: Optional[Decimal]
+    quantity: Optional[int]
+    targets: Optional[list["TargetDict"]]
 
 
 class TradeActionResultDict(TypedDict, total=False):

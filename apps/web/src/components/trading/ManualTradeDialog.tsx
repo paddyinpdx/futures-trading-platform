@@ -1,4 +1,5 @@
 import { api } from '@/api/client'
+import type { EditableTarget } from '@/api/types'
 import { PriceTargetEditor } from '@/components/trading/PriceTargetEditor'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,6 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { formatLevelDisplayName } from '@/lib/utils'
+import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { formatExitReason } from '@/utils/exitReasons'
 import { useEffect, useState } from 'react'
@@ -23,6 +25,8 @@ interface PendingOrderValues {
   stop_price?: number | null
   price_profit_target?: number | null
   trading_account?: string
+  quantity?: number
+  targets?: EditableTarget[]
 }
 
 interface ManualTradeDialogProps {
@@ -46,10 +50,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   // Use active profile ticker — no manual ticker selection
   const ticker = activeProfileTicker || 'MES'
   // Exit settings
-  const [profitTargets, setProfitTargets] = useState<
-    | { points: number; quantity: number; level?: string; price?: number; displayName?: string }[]
-    | null
-  >(null)
+  const [profitTargets, setProfitTargets] = useState<EditableTarget[] | null>(null)
   const [stopLossPrice, setStopLossPrice] = useState<number | null>(null)
   const [stopLossLevelKey, setStopLossLevelKey] = useState<string | null>(null)
   const [showTargetEditor, setShowTargetEditor] = useState(false)
@@ -87,7 +88,12 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setDirection(editingOrder.direction)
       setLimitPrice(editingOrder.limit_price.toString())
       setStopLossPrice(editingOrder.stop_price ?? null)
-      setProfitTargets(null) // TODO: pre-populate from pending order if needed
+      setQuantity(editingOrder.quantity ?? 1)
+      setProfitTargets(
+        editingOrder.targets && editingOrder.targets.length > 0
+          ? editingOrder.targets
+          : null,
+      )
     }
   }, [editingOrder, open])
 
@@ -129,13 +135,21 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
     setSubmitting(true)
     try {
       if (editingOrder) {
-        // Update existing pending order
         await api.updatePendingOrder(editingOrder.id, {
           direction,
           limit_price: price,
           price_stop_loss: stopLossPrice,
+          quantity,
+          targets: profitTargets
+            ? profitTargets.map((t) => ({
+              points: t.points,
+              quantity: t.quantity,
+              level: t.level,
+            }))
+            : undefined,
         })
         toast.success('Pending order updated')
+        await usePositionsStore.getState().fetchAll()
       } else {
         // Create new trade
         await api.openManualTrade({

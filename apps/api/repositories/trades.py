@@ -1992,44 +1992,58 @@ class TradeRepository(BaseRepository):
             trade_id: The trade UUID
             updates: Dict of field -> value to update. Supported fields:
                 - direction, limit_price, entry_price (direct columns)
+                - quantity (writes quantity, initial_quantity, remaining_quantity)
                 - price_stop_loss, price_profit_target (stored in exit_settings)
+                - targets (replaces exit_settings.targets array)
 
         Returns:
             Updated trade as dict, or None if not found
         """
-        # Build dynamic update query
         set_clauses = []
         params = []
         param_idx = 1
 
-        # Direct column mappings
         direct_fields = {
             "direction": "direction",
             "limit_price": "limit_price",
             "entry_price": "entry_price",
         }
 
-        # exit_settings JSONB path mappings
         exit_settings_paths = {
             "price_stop_loss": "{stop_loss,price}",
             "price_profit_target": "{take_profit,static_price}",
         }
 
         exit_settings_updates: list[tuple[str, object]] = []
+        targets_value: Optional[list[TargetDict]] = None
 
         for field, value in updates.items():
             if field in direct_fields:
                 set_clauses.append(f"{direct_fields[field]} = ${param_idx}")
                 params.append(value)
                 param_idx += 1
+            elif field == "quantity":
+                set_clauses.append(
+                    f"quantity = ${param_idx}, "
+                    f"initial_quantity = ${param_idx}, "
+                    f"remaining_quantity = ${param_idx}"
+                )
+                params.append(value)
+                param_idx += 1
             elif field in exit_settings_paths:
                 exit_settings_updates.append((exit_settings_paths[field], value))
+            elif field == "targets":
+                targets_value = cast(Optional[list[TargetDict]], value)
 
-        if exit_settings_updates:
+        if exit_settings_updates or targets_value is not None:
             expr = "COALESCE(exit_settings, '{}')"
             for path, value in exit_settings_updates:
                 expr = f"jsonb_set({expr}, '{path}', to_jsonb(${param_idx}::numeric))"
                 params.append(value)
+                param_idx += 1
+            if targets_value is not None:
+                expr = f"jsonb_set({expr}, '{{targets}}', ${param_idx}::jsonb)"
+                params.append(json.dumps(targets_value))
                 param_idx += 1
             set_clauses.append(f"exit_settings = {expr}")
 

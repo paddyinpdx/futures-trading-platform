@@ -133,6 +133,17 @@ def is_placeholder_target(t: TargetDict) -> bool:
     return t.get("origin") == PLACEHOLDER_ORIGIN
 
 
+def to_manual_target(points: float, quantity: int, level: str) -> TargetDict:
+    """Build a manual TargetDict (origin='manual', status='pending')."""
+    return {
+        "points": points,
+        "quantity": quantity,
+        "level": level,
+        "origin": "manual",
+        "status": "pending",
+    }
+
+
 def target_abs_price(t: TargetDict, entry_price: float, is_long: bool) -> float:
     """Resolve a target to an absolute price.
 

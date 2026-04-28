@@ -1,5 +1,5 @@
 import { api } from '@/api/client'
-import type { Position } from '@/api/types'
+import type { EditableTarget, Position } from '@/api/types'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -40,6 +40,8 @@ export function MainView() {
       stop_price?: number | null
       price_profit_target?: number | null
       trading_account?: string
+      quantity?: number
+      targets?: EditableTarget[]
     } | null
   >(null)
 
@@ -77,6 +79,15 @@ export function MainView() {
       stop_price: order.stop?.price,
       price_profit_target: order.price_profit_target,
       trading_account: order.trading_account,
+      quantity: order.quantity,
+      targets: order.targets
+        ?.filter((t) => t.origin !== 'placeholder' && t.quantity > 0)
+        .map((t) => ({
+          points: t.points,
+          quantity: t.quantity,
+          level: t.level?.name,
+          price: t.price,
+        })),
     })
     setShowManualTrade(true)
   }

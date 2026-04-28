@@ -61,6 +61,10 @@ class PendingTradeUpdate(BaseModel):
     limit_price: Optional[Decimal] = None
     price_stop_loss: Optional[Decimal] = None
     price_profit_target: Optional[Decimal] = None
+    quantity: Optional[int] = Field(default=None, ge=1)
+    targets: Optional[list[TargetInput]] = Field(
+        default=None, description="Tiered take profit targets [{points, quantity, level}]"
+    )
 
 
 class ManualTradeRequest(BaseModel):

@@ -5,6 +5,7 @@ Tests the trading router which handles trade CRUD operations,
 pending orders, and trade parameter updates.
 """
 
+import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -470,8 +471,6 @@ class TestUpdatePendingTrade:
                 "SELECT exit_settings FROM trades WHERE id = $1",
                 self.PENDING_ID,
             )
-            import json
-
             es = (
                 json.loads(trade["exit_settings"])
                 if isinstance(trade["exit_settings"], str)
@@ -505,8 +504,6 @@ class TestUpdatePendingTrade:
                 "SELECT exit_settings FROM trades WHERE id = $1",
                 self.PENDING_ID,
             )
-            import json
-
             es = (
                 json.loads(trade["exit_settings"])
                 if isinstance(trade["exit_settings"], str)
@@ -541,8 +538,6 @@ class TestUpdatePendingTrade:
             assert float(trade["limit_price"]) == 23050.00
             assert float(trade["entry_price"]) == 23050.00
 
-            import json
-
             es = (
                 json.loads(trade["exit_settings"])
                 if isinstance(trade["exit_settings"], str)
@@ -550,6 +545,98 @@ class TestUpdatePendingTrade:
             )
             assert float(es["stop_loss"]["price"]) == 22980.00
             assert float(es["take_profit"]["static_price"]) == 23150.00
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID)
+
+    @pytest.mark.asyncio
+    async def test_update_quantity_only(self, client, db_pool):
+        """PATCH trades/{id}/pending - quantity writes all 3 quantity columns."""
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
+        try:
+            response = await client.patch(
+                f"trades/{self.PENDING_ID}/pending",
+                json={"quantity": 3},
+            )
+            assert response.status_code == 200, response.text
+
+            trade = await db_pool.fetchrow(
+                "SELECT quantity, initial_quantity, remaining_quantity FROM trades WHERE id = $1",
+                self.PENDING_ID,
+            )
+            assert trade["quantity"] == 3
+            assert trade["initial_quantity"] == 3
+            assert trade["remaining_quantity"] == 3
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID)
+
+    @pytest.mark.asyncio
+    async def test_update_targets_replaces_array(self, client, db_pool):
+        """PATCH trades/{id}/pending - targets replaces exit_settings.targets array."""
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
+        try:
+            response = await client.patch(
+                f"trades/{self.PENDING_ID}/pending",
+                json={
+                    "targets": [
+                        {"points": 10.0, "quantity": 1, "level": "tp1"},
+                        {"points": 25.0, "quantity": 1, "level": "tp2"},
+                    ],
+                },
+            )
+            assert response.status_code == 200, response.text
+
+            trade = await db_pool.fetchrow(
+                "SELECT exit_settings FROM trades WHERE id = $1",
+                self.PENDING_ID,
+            )
+            es = (
+                json.loads(trade["exit_settings"])
+                if isinstance(trade["exit_settings"], str)
+                else trade["exit_settings"]
+            )
+            targets = es["targets"]
+            assert len(targets) == 2
+            assert targets[0]["points"] == 10.0
+            assert targets[0]["quantity"] == 1
+            assert targets[0]["level"] == "tp1"
+            assert targets[0]["origin"] == "manual"
+            assert targets[0]["status"] == "pending"
+            assert targets[1]["points"] == 25.0
+            assert targets[1]["level"] == "tp2"
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID)
+
+    @pytest.mark.asyncio
+    async def test_update_quantity_targets_and_stop_combined(self, client, db_pool):
+        """PATCH trades/{id}/pending - quantity + targets + stop in one update."""
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
+        try:
+            response = await client.patch(
+                f"trades/{self.PENDING_ID}/pending",
+                json={
+                    "quantity": 2,
+                    "price_stop_loss": 22900.00,
+                    "targets": [
+                        {"points": 15.0, "quantity": 2, "level": "custom"},
+                    ],
+                },
+            )
+            assert response.status_code == 200, response.text
+
+            trade = await db_pool.fetchrow(
+                "SELECT quantity, exit_settings FROM trades WHERE id = $1",
+                self.PENDING_ID,
+            )
+            assert trade["quantity"] == 2
+            es = (
+                json.loads(trade["exit_settings"])
+                if isinstance(trade["exit_settings"], str)
+                else trade["exit_settings"]
+            )
+            assert float(es["stop_loss"]["price"]) == 22900.00
+            assert len(es["targets"]) == 1
+            assert es["targets"][0]["points"] == 15.0
+            assert es["targets"][0]["quantity"] == 2
         finally:
             await db_pool.execute(self.CLEANUP, self.PENDING_ID)
 

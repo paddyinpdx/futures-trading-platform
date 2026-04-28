@@ -305,6 +305,8 @@ class KeryxAPI {
     limit_price?: number
     price_profit_target?: number | null
     price_stop_loss?: number | null
+    quantity?: number
+    targets?: { points: number; quantity: number; level?: string }[]
   }): Promise<void> {
     await this.request(`/trades/${tradeId}/pending`, {
       method: 'PATCH',

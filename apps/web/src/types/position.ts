@@ -44,6 +44,15 @@ export interface Target {
   status: string // "pending" or "filled"
 }
 
+/** A target as edited in the dialog/editor — flatter than Target. */
+export interface EditableTarget {
+  points: number
+  quantity: number
+  level?: string
+  price?: number
+  displayName?: string
+}
+
 export interface Position {
   id: string
   opened_at: string
