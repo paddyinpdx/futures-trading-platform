@@ -5,15 +5,20 @@ Background poller that detects divergences between IBKR's live state and
 Keryx's recorded state, and pages the user via emergency-priority Pushover
 when issues persist.
 
-Four classes of mismatch:
+Five classes of mismatch:
 1. Position mismatch — IBKR net position ≠ Keryx open-trade sum
 2. Ghost trade — Keryx open with no IBKR position
 3. Orphan order — live IBKR order not tracked by any Keryx open trade
 4. Stale reference — Keryx tracks an order that IBKR reports Cancelled/Filled
+5. Unprotected position — Keryx open in bracket_state=open but no working stop
+   AND no working TPs at IBKR (the bdb706db pattern: parent filled, exits
+   never placed; the other 4 checks all stay silent because Keryx and IBKR
+   agree on position size and there are no orders to flag)
 
 Motivated by the Apr 24 orphan-TP leak that left a phantom −2 short for ~50
 minutes without Keryx noticing. Check #3 (orphan order) is the specific signal
-that would have caught that within 5 minutes.
+that would have caught that within 5 minutes. Check #5 was added Apr 28 after
+trade bdb706db opened naked for ~50 minutes.
 """
 
 from __future__ import annotations
@@ -29,7 +34,12 @@ from repositories.trades import TradeRepository
 from services.pushover_service import send_push
 from utils.logger import log_error, log_info
 
-IssueKind = Literal["position_mismatch", "ghost_trade", "orphan_order", "stale_ref"]
+IssueKind = Literal[
+    "position_mismatch", "ghost_trade", "orphan_order", "stale_ref", "unprotected_position"
+]
+
+# IBKR statuses that mean "the order is currently working/protective at the broker."
+_ALIVE_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
 
 
 @dataclass
@@ -84,6 +94,7 @@ class IBKRReconciliationService:
         issues.extend(self._check_ghost_trades(open_trades, ibkr_positions))
         issues.extend(self._check_orphan_orders(open_trades, ibkr_orders))
         issues.extend(await self._check_stale_references(open_trades))
+        issues.extend(await self._check_unprotected_positions(open_trades))
         return issues
 
     def ack(self, signature: str, minutes: int) -> datetime:
@@ -314,6 +325,72 @@ class IBKRReconciliationService:
                         )
                     )
         return issues
+
+    async def _check_unprotected_positions(
+        self, open_trades: list[TradeRow]
+    ) -> list[ReconciliationIssue]:
+        """Open trade in bracket_state=open with no live stop AND no live TPs.
+
+        Catches the bdb706db pattern: parent filled, position open, but the
+        exits were never placed (silent CAS failure upstream). The other 4
+        checks all stay silent because:
+          - position_mismatch: Keryx remaining_quantity matches IBKR net
+          - ghost_trade: IBKR has the position, so it's not ghosted
+          - orphan_order: there are no orders to flag
+          - stale_ref: stop_order_id was never set, nothing to look up
+
+        Skips transient bracket states (pending, awaiting_entry, placing_exits,
+        modifying, closing) because those legitimately have brief unprotected
+        windows during state transitions; alerting on them would be noise.
+        """
+        issues: list[ReconciliationIssue] = []
+        for t in open_trades:
+            ticker = t.get("ticker") or ""
+            if ticker not in self._contracts:
+                continue
+            if str(t.get("bracket_state") or "") != "open":
+                continue
+            remaining = int(t.get("remaining_quantity") or 0)
+            if remaining <= 0:
+                continue
+
+            stop_oid = t.get("stop_order_id")
+            stop_alive = await self._order_is_alive(stop_oid) if stop_oid else False
+            tp_oids = _safe_tp_oids(t.get("tp_order_ids"))
+            any_tp_alive = False
+            for oid in tp_oids:
+                if await self._order_is_alive(oid):
+                    any_tp_alive = True
+                    break
+
+            if stop_alive or any_tp_alive:
+                continue
+
+            tid_short = str(t.get("id"))[:8]
+            issues.append(
+                ReconciliationIssue(
+                    kind="unprotected_position",
+                    signature=f"unprotected_position:{tid_short}",
+                    summary=(
+                        f"Trade {tid_short} ({ticker}) {t.get('direction')} "
+                        f"qty={remaining} — NO WORKING EXITS AT IBKR"
+                    ),
+                    detail=(
+                        f"Trade {tid_short} is bracket_state=open with "
+                        f"remaining_quantity={remaining}, but neither its "
+                        f"stop_order_id ({stop_oid}) nor any of its tp_order_ids "
+                        f"({tp_oids or '[]'}) is alive at IBKR. Position is naked."
+                    ),
+                )
+            )
+        return issues
+
+    async def _order_is_alive(self, order_id: str | int | None) -> bool:
+        """True iff IBKR reports order_id as currently working/protective."""
+        if not order_id:
+            return False
+        status = await self._ibkr.get_order_status(int(order_id))
+        return bool(status and status.get("status") in _ALIVE_STATUSES)
 
     @staticmethod
     def _collect_known_order_ids(open_trades: list[TradeRow]) -> set[str]:

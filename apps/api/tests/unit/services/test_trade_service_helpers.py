@@ -1340,3 +1340,108 @@ class TestCrossTickerScenarios:
 
         assert mes1_price == 6990.0
         assert spx_price == 6950.0
+
+
+# =============================================================================
+# Test: _guard_open_against_ibkr_position — pre-flight gate before submit_bracket
+# =============================================================================
+
+
+class TestOpenPositionGuard:
+    """Pre-flight gate that refuses an entry against an opposite-direction IBKR position.
+
+    Symmetric to ``_guard_close_against_ibkr_position``: closing must be
+    position-reducing; opening must be position-extending (or starting from
+    flat). Crossing zero would silently net out a residual into a confusing
+    partial fill.
+
+    Direct unit tests of the guard method itself (the gate sits inside
+    ``_place_broker_orders_for_trade``, but the policy logic is what matters
+    most to verify).
+    """
+
+    def _make_service(self, mock_db_pool, mock_system_config, ibkr_qty: int):
+        """Build a minimal TradeService with a mocked IBKR client + trade_logger.
+
+        The guard only touches ``_ibkr.{is_connected,get_positions}`` and
+        ``_trade_logger.log_broker_error``; everything else can stay default.
+        """
+        ibkr = MagicMock()
+        ibkr.is_connected = MagicMock(return_value=True)
+        ibkr.get_positions = AsyncMock(
+            return_value=[{"ticker": "MNQ", "quantity": ibkr_qty}] if ibkr_qty != 0 else []
+        )
+
+        service = TradeService(mock_db_pool, mock_system_config)
+        service._ibkr = ibkr
+        service._trade_logger = MagicMock()
+        service._trade_logger.log_broker_error = AsyncMock()
+        return service, ibkr
+
+    @pytest.mark.asyncio
+    async def test_blocks_long_when_ibkr_holds_short(self, mock_db_pool, mock_system_config):
+        """Long entry against IBKR -2 short → blocked (would net out to 0/-)."""
+        service, _ = self._make_service(mock_db_pool, mock_system_config, ibkr_qty=-2)
+        with patch("services.trading.trade_service.notify"):
+            ok = await service._guard_open_against_ibkr_position(uuid4(), "MNQ", "long", quantity=2)
+        assert ok is False
+        # Trade-log entry created (matches close-guard pattern).
+        service._trade_logger.log_broker_error.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_blocks_short_when_ibkr_holds_long(self, mock_db_pool, mock_system_config):
+        """Short entry against IBKR +2 long → blocked (would net out)."""
+        service, _ = self._make_service(mock_db_pool, mock_system_config, ibkr_qty=2)
+        with patch("services.trading.trade_service.notify"):
+            ok = await service._guard_open_against_ibkr_position(
+                uuid4(), "MNQ", "short", quantity=2
+            )
+        assert ok is False
+
+    @pytest.mark.asyncio
+    async def test_allows_when_ibkr_flat(self, mock_db_pool, mock_system_config):
+        """Normal case: starting from flat → allowed."""
+        service, _ = self._make_service(mock_db_pool, mock_system_config, ibkr_qty=0)
+        ok = await service._guard_open_against_ibkr_position(uuid4(), "MNQ", "long", quantity=2)
+        assert ok is True
+
+    @pytest.mark.asyncio
+    async def test_allows_same_direction_stacking(self, mock_db_pool, mock_system_config):
+        """Long entry on top of existing IBKR long → allowed (stacking same side).
+
+        The guard only blocks the cross-zero case; same-direction stacking is
+        always safe (the resulting net stays in the intended direction).
+        """
+        service, _ = self._make_service(mock_db_pool, mock_system_config, ibkr_qty=3)
+        ok = await service._guard_open_against_ibkr_position(uuid4(), "MNQ", "long", quantity=2)
+        assert ok is True
+
+    @pytest.mark.asyncio
+    async def test_allows_when_ibkr_disconnected(self, mock_db_pool, mock_system_config):
+        """Disconnected → can't query, fail open (reconciler is the long-running net)."""
+        service, ibkr = self._make_service(mock_db_pool, mock_system_config, ibkr_qty=-2)
+        ibkr.is_connected.return_value = False
+        ok = await service._guard_open_against_ibkr_position(uuid4(), "MNQ", "long", quantity=2)
+        assert ok is True
+        # No trade-log entry written when we fail open silently.
+        service._trade_logger.log_broker_error.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_allows_when_get_positions_raises(self, mock_db_pool, mock_system_config):
+        """Query failure → fail open (don't block trades on transient IBKR hiccups)."""
+        service, ibkr = self._make_service(mock_db_pool, mock_system_config, ibkr_qty=-2)
+        ibkr.get_positions = AsyncMock(side_effect=RuntimeError("boom"))
+        ok = await service._guard_open_against_ibkr_position(uuid4(), "MNQ", "long", quantity=2)
+        assert ok is True
+
+    @pytest.mark.asyncio
+    async def test_isolates_to_target_ticker(self, mock_db_pool, mock_system_config):
+        """Opposite position in a *different* ticker doesn't block (cross-ticker safety).
+
+        IBKR has -2 MES short. We're opening +2 MNQ long. These don't interact —
+        guard must read only the target ticker's net, not aggregate across symbols.
+        """
+        service, ibkr = self._make_service(mock_db_pool, mock_system_config, ibkr_qty=0)
+        ibkr.get_positions = AsyncMock(return_value=[{"ticker": "MES", "quantity": -2}])
+        ok = await service._guard_open_against_ibkr_position(uuid4(), "MNQ", "long", quantity=2)
+        assert ok is True

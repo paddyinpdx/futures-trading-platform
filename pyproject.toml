@@ -54,6 +54,7 @@ unfixable = []
 # Per-file rule ignores
 [tool.ruff.lint.per-file-ignores]
 "**/scripts/**" = ["T201"]  # Scripts can use print()
+"**/tests/tws/**" = ["T201"]  # Operator-driven TWS tests stream broker logs via print()
 
 [tool.ruff.format]
 # Use double quotes for strings (matches Black default)

@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict Lk7nEKuUkTVe5JlJjh6tld523tLEaoORr85gomGD7reV7pw631YbZw2WXr1II3I
+\restrict RfiyXQmPAnAFRY052JP2vrkKhDLJBeAky8HkdMv3UrTwbRxsZW5uVBZ8ABVSIP2
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -857,7 +857,7 @@ CREATE TABLE public.trades (
     ibkr_pending_exit_reason text,
     contract_ticker text,
     tp_order_ids jsonb DEFAULT '{}'::jsonb NOT NULL,
-    bracket_state text DEFAULT 'closed'::text NOT NULL,
+    bracket_state text DEFAULT 'pending'::text NOT NULL,
     CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('long'::character varying)::text, ('short'::character varying)::text]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
     CONSTRAINT trades_bracket_state_check CHECK ((bracket_state = ANY (ARRAY['pending'::text, 'awaiting_entry'::text, 'placing_exits'::text, 'open'::text, 'modifying'::text, 'degraded'::text, 'closing'::text, 'closed'::text, 'closed_emergency'::text, 'cancelled'::text]))),
@@ -1975,5 +1975,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Lk7nEKuUkTVe5JlJjh6tld523tLEaoORr85gomGD7reV7pw631YbZw2WXr1II3I
+\unrestrict RfiyXQmPAnAFRY052JP2vrkKhDLJBeAky8HkdMv3UrTwbRxsZW5uVBZ8ABVSIP2
 

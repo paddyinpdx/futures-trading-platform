@@ -2896,7 +2896,66 @@ class TradeService:
                 f"Trade {trade_id}: stop_price required for bracket placement (got {stop_price})"
             )
 
+        if not await self._guard_open_against_ibkr_position(
+            trade_id, trade["ticker"], trade["direction"], int(trade["quantity"])
+        ):
+            return None
+
         return await self.bracket.submit_bracket(trade, entry_limit_price=entry_limit_price)
+
+    async def _guard_open_against_ibkr_position(
+        self,
+        trade_id: UUID,
+        ticker: str,
+        direction: str,
+        quantity: int,
+    ) -> bool:
+        """Block a new entry if IBKR holds an opposite-direction position.
+
+        Symmetric to ``_guard_close_against_ibkr_position``: closing must be
+        position-reducing; opening must be position-extending (or starting from
+        flat). If a residual or phantom position exists in the opposite direction,
+        opening would silently net it out — the user's "long 2" would arrive at
+        IBKR as "+2 against an existing -10 short", leaving a -8 net the user
+        didn't ask for. Block and notify so the operator can investigate before
+        retrying.
+
+        Failure to query IBKR is treated as safe-to-proceed; the reconciler is
+        the long-running net for that gap.
+        """
+        if not self._ibkr or not self._ibkr.is_connected():
+            return True
+
+        try:
+            positions = await self._ibkr.get_positions()
+        except Exception as e:  # noqa: BLE001 - guard must not block on query failure
+            log_warning(f"Open-position guard: failed to query IBKR positions ({e}) — proceeding")
+            return True
+
+        ibkr_qty = 0
+        for pos in positions:
+            if pos.get("ticker") == ticker:
+                ibkr_qty = int(pos.get("quantity", 0))
+                break
+
+        is_long = direction in ("bullish", "long")
+        opposite = (is_long and ibkr_qty < 0) or (not is_long and ibkr_qty > 0)
+        if not opposite:
+            return True
+
+        msg = (
+            f"Open-position guard ABORTED entry for trade {trade_id} ({ticker}): "
+            f"trying to open {direction} {quantity} but IBKR holds {ibkr_qty:+d} "
+            f"(opposite direction). Reconcile before retrying."
+        )
+        log_error(msg)
+        await self._trade_logger.log_broker_error(trade_id, "open guard", msg)
+        notify(
+            f"CRITICAL: trade open blocked for {str(trade_id)[:8]} ({ticker}) — "
+            f"IBKR holds {ibkr_qty:+d} (opposite of {direction}). "
+            f"Investigate before retrying."
+        )
+        return False
 
     async def _cancel_broker_orders_for_trade(self, trade: TradeRow) -> bool:
         """Close the bracket via BracketController.request_close.

@@ -28,6 +28,7 @@ def make_trade(
     ticker="MNQ",
     direction="long",
     status="open",
+    bracket_state="open",
     quantity=2,
     remaining_quantity=None,
     entry_order_id=None,
@@ -41,6 +42,7 @@ def make_trade(
         "ticker": ticker,
         "direction": direction,
         "status": status,
+        "bracket_state": bracket_state,
         "quantity": quantity,
         "remaining_quantity": remaining_quantity if remaining_quantity is not None else quantity,
         "entry_order_id": entry_order_id,
@@ -421,6 +423,175 @@ class TestStaleReferences:
 
         issues = await service.run_once()
         assert [i for i in issues if i.kind == "stale_ref"] == []
+
+
+# =============================================================================
+# Check: unprotected position — bdb706db regression
+# =============================================================================
+
+
+class TestUnprotectedPosition:
+    """Open trade with no live stop AND no live TPs at IBKR.
+
+    The bdb706db scenario: production INSERT defaulted bracket_state to
+    'closed' (migration 137 bug), submit_bracket's CAS to 'awaiting_entry'
+    silently failed but parent placed anyway, on_entry_fill's CAS to
+    'placing_exits' silently failed → exits never placed → position naked.
+    The other 4 reconciliation checks all stayed silent through this; this
+    check is the one that catches it.
+    """
+
+    @pytest.mark.asyncio
+    async def test_flags_open_trade_with_no_stop_and_no_tps(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        tid = uuid4()
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(
+                trade_id=tid,
+                bracket_state="open",
+                stop_order_id=None,
+                tp_order_ids={},
+            )
+        ]
+        # Position consistent with Keryx — so position_mismatch / ghost_trade stay quiet
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
+        ]
+        mock_ibkr.get_open_orders.return_value = []
+
+        issues = await service.run_once()
+        unprotected = [i for i in issues if i.kind == "unprotected_position"]
+
+        assert len(unprotected) == 1
+        assert unprotected[0].signature == f"unprotected_position:{str(tid)[:8]}"
+        assert "NO WORKING EXITS" in unprotected[0].summary
+
+    @pytest.mark.asyncio
+    async def test_flags_when_stop_terminal_and_tps_terminal(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        """Stop and TPs were placed, but all are now Cancelled/Filled.
+
+        Could happen if the OCA group cancelled itself due to broker error
+        and Keryx didn't react. Position is still open, so it's naked.
+        """
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(
+                bracket_state="open",
+                stop_order_id="45",
+                tp_order_ids={"46": {"quantity": 1}, "47": {"quantity": 1}},
+            )
+        ]
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
+        ]
+        mock_ibkr.get_open_orders.return_value = []
+        # All exits are Cancelled — the bdb706db cousin where exits were
+        # placed but later cancelled by the broker without Keryx noticing.
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={"status": "Cancelled", "filled": 0, "remaining": 2, "avgFillPrice": 0}
+        )
+
+        issues = await service.run_once()
+        unprotected = [i for i in issues if i.kind == "unprotected_position"]
+
+        assert len(unprotected) == 1
+
+    @pytest.mark.asyncio
+    async def test_no_flag_when_stop_is_alive(self, service, mock_ibkr, mock_trade_repo):
+        """At least the stop is working — that's protected enough to not page."""
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(
+                bracket_state="open",
+                stop_order_id="45",
+                tp_order_ids={},
+            )
+        ]
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
+        ]
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={"status": "PreSubmitted", "filled": 0, "remaining": 2, "avgFillPrice": 0}
+        )
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "unprotected_position"] == []
+
+    @pytest.mark.asyncio
+    async def test_no_flag_when_at_least_one_tp_is_alive(self, service, mock_ibkr, mock_trade_repo):
+        """Stop missing, but a TP is live — still considered protected (not naked)."""
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(
+                bracket_state="open",
+                stop_order_id=None,
+                tp_order_ids={"46": {"quantity": 2}},
+            )
+        ]
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
+        ]
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={"status": "Submitted", "filled": 0, "remaining": 2, "avgFillPrice": 0}
+        )
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "unprotected_position"] == []
+
+    @pytest.mark.asyncio
+    async def test_skips_transient_states(self, service, mock_ibkr, mock_trade_repo):
+        """Transient states have legitimate brief unprotected windows; don't page on them."""
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
+        ]
+
+        for transient in ("pending", "awaiting_entry", "placing_exits", "modifying", "closing"):
+            mock_trade_repo.get_all_open_trades.return_value = [
+                make_trade(bracket_state=transient, stop_order_id=None, tp_order_ids={})
+            ]
+            issues = await service.run_once()
+            unprotected = [i for i in issues if i.kind == "unprotected_position"]
+            assert unprotected == [], (
+                f"Should not flag bracket_state={transient!r} as unprotected — "
+                f"these states legitimately lack live exits during transitions"
+            )
+
+    @pytest.mark.asyncio
+    async def test_skips_zero_remaining_quantity(self, service, mock_ibkr, mock_trade_repo):
+        """remaining_quantity=0 means the position is already closed — no exposure to protect."""
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(
+                bracket_state="open",
+                quantity=2,
+                remaining_quantity=0,
+                stop_order_id=None,
+                tp_order_ids={},
+            )
+        ]
+        mock_ibkr.get_positions.return_value = []
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "unprotected_position"] == []
+
+    @pytest.mark.asyncio
+    async def test_signature_per_trade_for_dedup(self, service, mock_ibkr, mock_trade_repo):
+        """Multiple naked trades produce distinct signatures so dedup doesn't merge them."""
+        tid_a = uuid4()
+        tid_b = uuid4()
+        mock_trade_repo.get_all_open_trades.return_value = [
+            make_trade(trade_id=tid_a, bracket_state="open", stop_order_id=None, tp_order_ids={}),
+            make_trade(trade_id=tid_b, bracket_state="open", stop_order_id=None, tp_order_ids={}),
+        ]
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=4, avg_cost=27100, unrealized_pnl=0)
+        ]
+
+        issues = await service.run_once()
+        unprotected = [i for i in issues if i.kind == "unprotected_position"]
+        sigs = {i.signature for i in unprotected}
+        assert len(sigs) == 2
+        assert f"unprotected_position:{str(tid_a)[:8]}" in sigs
+        assert f"unprotected_position:{str(tid_b)[:8]}" in sigs
 
 
 # =============================================================================
