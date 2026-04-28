@@ -56,29 +56,29 @@ class TestFormatTradeAlertForTts:
         assert msg == "SPX bearish SPX options signal at 6480"
 
     def test_vrev_tts_only_phrasing(self):
-        """VREV uses bespoke TTS-only phrasing — no direction, terminating period."""
+        """VREV uses bespoke TTS-only phrasing with direction."""
         msg = format_trade_alert_for_tts(
             "VREV", "MNQ", "bullish", 25515.25, "VREV|222|MNQ1!|bullish|..."
         )
-        assert msg == "Potential V-reversal at MNQ 25515."
+        assert msg == "Potential bullish V-reversal at MNQ 25515."
 
     def test_rclm_tts_only_phrasing(self):
-        """RCLM uses bespoke TTS-only phrasing — no direction, terminating period."""
+        """RCLM uses bespoke TTS-only phrasing with direction."""
         msg = format_trade_alert_for_tts(
             "RCLM", "MES", "bearish", 6050.75, "RCLM|333|MES1!|bearish|..."
         )
-        assert msg == "Potential reclaim at MES 6050."
+        assert msg == "Potential bearish reclaim at MES 6050."
 
     def test_vrev_no_price_omits_price(self):
         msg = format_trade_alert_for_tts("VREV", "MNQ", "bullish", None, "VREV|...")
-        assert msg == "Potential V-reversal at MNQ."
+        assert msg == "Potential bullish V-reversal at MNQ."
 
     def test_pin_tts_only_phrasing(self):
-        """PIN uses bespoke TTS-only phrasing — no direction, terminating period."""
+        """PIN uses bespoke TTS-only phrasing with direction."""
         msg = format_trade_alert_for_tts(
             "PIN", "MNQ", "bullish", 25100.25, "PIN|111|MNQ1!|bullish|..."
         )
-        assert msg == "Potential pinbar at MNQ 25100."
+        assert msg == "Potential bullish pinbar at MNQ 25100."
 
     def test_cmb_tts_only_phrasing_bullish(self):
         """CMB includes direction in the phrasing."""

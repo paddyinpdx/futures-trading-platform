@@ -22,9 +22,9 @@ _SOURCE_NAMES: dict[str, str] = {
 # substituted with "bullish "/"bearish "/"" via str.format; phrases without
 # the token are unaffected.
 _TTS_ONLY_PHRASES: dict[str, str] = {
-    "VREV": "Potential V-reversal",
-    "RCLM": "Potential reclaim",
-    "PIN": "Potential pinbar",
+    "VREV": "Potential {direction}V-reversal",
+    "RCLM": "Potential {direction}reclaim",
+    "PIN": "Potential {direction}pinbar",
     "CMB": "Potential {direction}combi breakout",
 }
 
