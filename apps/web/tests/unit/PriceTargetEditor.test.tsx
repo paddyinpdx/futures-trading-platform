@@ -222,4 +222,103 @@ describe('PriceTargetEditor price validation', () => {
 
     alertSpy.mockRestore()
   })
+
+  it('validates custom price entry for short stop (must be above current)', async () => {
+    installHandlers()
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+
+    renderEditor({ direction: 'short', initialMode: 'stop', currentPrice: OPEN_PRICE })
+
+    await waitFor(() => {
+      expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
+    })
+
+    const input = screen.getByRole('spinbutton')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '5950')
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+
+    const customCard = screen.getByText('Custom Price').closest('button')!
+    customCard.click()
+
+    expect(alertSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Stop must be above current price'),
+    )
+
+    alertSpy.mockRestore()
+  })
+})
+
+describe('PriceTargetEditor onSelect callback', () => {
+  it('emits {stopPrice, stopLevel, stopDisplayName} when stop level chosen', async () => {
+    installHandlers()
+    const onSelect = vi.fn()
+    const onClose = vi.fn()
+
+    renderEditor({
+      direction: 'long',
+      initialMode: 'stop',
+      currentPrice: OPEN_PRICE,
+      onSelect,
+      onClose,
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
+    })
+
+    // Click the Prior RTH Low card to select the stop
+    screen.getByText('Prior RTH Low').closest('button')!.click()
+
+    // Then click Set Stop
+    await waitFor(() => {
+      const setBtn = screen.getByRole('button', { name: /set stop/i })
+      expect(setBtn).not.toBeDisabled()
+    })
+    screen.getByRole('button', { name: /set stop/i }).click()
+
+    await waitFor(() => {
+      expect(onSelect).toHaveBeenCalledTimes(1)
+    })
+    expect(onSelect).toHaveBeenCalledWith({
+      stopPrice: 5970,
+      stopLevel: 'prior_rth_low',
+      stopDisplayName: 'Prior RTH Low',
+    })
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('Set Target button is disabled when nothing selected and no remainder', async () => {
+    installHandlers()
+    server.use(
+      http.get('*/trading-profiles/active', () =>
+        HttpResponse.json({
+          name: 'test',
+          settings: {
+            management: {
+              exit_settings: {
+                take_profit: {
+                  key_level: { enabled: true, max_targets: 2, distribution: [50, 50] },
+                  remainder: { enabled: false, points: 40 },
+                },
+              },
+            },
+          },
+          is_active: true,
+          is_system: false,
+          description: null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })),
+    )
+
+    renderEditor({ direction: 'long', initialMode: 'target' })
+
+    await waitFor(() => {
+      expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
+    })
+
+    const setTargetBtn = screen.getByRole('button', { name: /set target/i })
+    expect(setTargetBtn).toBeDisabled()
+  })
 })
