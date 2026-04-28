@@ -142,9 +142,32 @@ class BracketController:
 
         entry_type = "limit" if entry_limit_price is not None else "market"
 
-        await self._trade_repo.update_bracket_state(
-            trade_id, "awaiting_entry", expected_state="pending"
+        # Trade rows default to bracket_state='closed' (migration 137 column
+        # default) but the lifecycle actually starts at 'pending'. Accept either
+        # as a valid starting point. Refuse to place a parent if state is
+        # anything else — that means another flow already touched this trade.
+        current_state = str(trade.get("bracket_state") or "")
+        if current_state not in ("pending", "closed"):
+            log_error(
+                f"submit_bracket: trade {trade_id} bracket_state={current_state!r}, "
+                f"refusing to place parent (expected pending or closed)"
+            )
+            await self._trade_logger.log_broker_error(
+                trade_id,
+                "submit_bracket",
+                f"unexpected bracket_state={current_state}",
+            )
+            return None
+
+        transitioned = await self._trade_repo.update_bracket_state(
+            trade_id, "awaiting_entry", expected_state=current_state
         )
+        if transitioned is None:
+            log_error(
+                f"submit_bracket: trade {trade_id} CAS to awaiting_entry failed "
+                f"(expected {current_state!r}); refusing to place parent"
+            )
+            return None
 
         result = await self._ibkr.place_parent_order(
             ticker=ticker,
@@ -182,14 +205,36 @@ class BracketController:
         """Called by the fill listener when an entry order fills.
 
         Triggers phase 2: marketability check, then place_oca_exits with
-        the 3-tier defense (try → retry → emergency stop). Idempotent —
-        the CAS to placing_exits returns None unless the trade was in
-        awaiting_entry, so duplicate calls are no-ops.
+        the 3-tier defense (try → retry → emergency stop). The CAS guards
+        against duplicate fills and out-of-order callbacks; if it fails we
+        must surface that loudly because the position is now open at the
+        broker but Keryx will not place exits — leaving a naked position.
         """
         transitioned = await self._trade_repo.update_bracket_state(
             trade_id, "placing_exits", expected_state="awaiting_entry"
         )
         if transitioned is None:
+            current = await self._trade_repo.get_trade_by_id(trade_id)
+            actual = current.get("bracket_state") if current else "<missing>"
+            log_error(
+                f"on_entry_fill: trade {trade_id} CAS to placing_exits failed "
+                f"(actual bracket_state={actual!r}); position may be naked"
+            )
+            await self._trade_logger.log_broker_error(
+                trade_id,
+                "on_entry_fill",
+                f"CAS failed; bracket_state={actual}",
+            )
+            await send_push(
+                title="Keryx: NAKED POSITION RISK",
+                message=(
+                    f"Trade {str(trade_id)[:8]} entry filled but exits not placed "
+                    f"(bracket_state={actual}). Operator review required."
+                ),
+                priority=2,
+                sound="siren",
+            )
+            self._record_failure(f"on_entry_fill CAS failed for {trade_id}")
             return
 
         await self._trade_logger.log(

@@ -221,6 +221,52 @@ class TestSubmitBracket:
         after = await _trade_state(db, trade_id)
         assert after["bracket_state"] == "pending"
 
+    async def test_starts_from_closed_default_state(self, controller, mock_ibkr, db):
+        """Regression for trade bdb706db: migration 137 set the column default
+        to 'closed', so trade rows inserted by the production INSERT (which
+        does not specify bracket_state) start in 'closed', not 'pending'.
+
+        The CAS to 'awaiting_entry' must accept 'closed' as a valid starting
+        state. Without this, submit_bracket silently failed the CAS, placed
+        the parent anyway, on_entry_fill silently failed its CAS too, and
+        the position was left naked with no exits at the broker.
+        """
+        trade_id = await _insert_trade(db, bracket_state="closed", quantity=2)
+        trade = await _trade_state(db, trade_id)
+
+        mock_ibkr.place_parent_order.return_value = {
+            "ok": True,
+            "entry_order_id": 27,
+            "error": None,
+        }
+
+        result = await controller.submit_bracket(trade)
+
+        assert result == 27
+        after = await _trade_state(db, trade_id)
+        assert after["bracket_state"] == "awaiting_entry", (
+            "submit_bracket must transition past the 'closed' default state "
+            "to 'awaiting_entry' so on_entry_fill's CAS can succeed later"
+        )
+
+    async def test_refuses_to_place_parent_from_invalid_state(self, controller, mock_ibkr, db):
+        """If state is anything other than pending/closed, refuse to place parent.
+
+        Half the original bug was that submit_bracket placed the parent even
+        when its CAS failed — so the broker had a position the state machine
+        wasn't tracking. From any non-fresh state the only safe action is
+        bail.
+        """
+        trade_id = await _insert_trade(db, bracket_state="open", quantity=2)
+        trade = await _trade_state(db, trade_id)
+
+        result = await controller.submit_bracket(trade)
+
+        assert result is None
+        mock_ibkr.place_parent_order.assert_not_awaited()
+        after = await _trade_state(db, trade_id)
+        assert after["bracket_state"] == "open"  # unchanged
+
 
 # =============================================================================
 # on_entry_fill — phase 2 (place exits with defense)
