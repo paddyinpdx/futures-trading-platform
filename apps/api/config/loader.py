@@ -22,12 +22,12 @@ FOMC_DATES_2026: frozenset[date] = frozenset(
     {
         date(2026, 1, 28),
         date(2026, 3, 18),
-        date(2026, 4, 29),
+        date(2026, 5, 6),
         date(2026, 6, 17),
         date(2026, 7, 29),
         date(2026, 9, 16),
-        date(2026, 10, 28),
-        date(2026, 12, 9),
+        date(2026, 11, 4),
+        date(2026, 12, 16),
     }
 )
 
