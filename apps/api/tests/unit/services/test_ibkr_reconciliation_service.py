@@ -739,3 +739,61 @@ class TestConnectionHandling:
         mock_ibkr.is_connected.return_value = False
         issues = await service.run_once()
         assert issues == []
+
+
+# =============================================================================
+# Grace-period re-check (transient divergences during close-path commit)
+# =============================================================================
+
+
+class TestConfirmGracePeriod:
+    """Issues only fire if they persist through a re-check.
+
+    Witnessed on 2026-04-30 trade 6e97dd46: close path was mid-commit
+    (status=closed already, bracket_state=open still, stop_order_id stale)
+    and the watchdog fired stale_ref + unprotected_position alerts that
+    self-cleared seconds later.
+    """
+
+    @pytest.mark.asyncio
+    async def test_transient_issue_cleared_on_recheck_does_not_fire(self, service):
+        first = [
+            ReconciliationIssue(
+                kind="stale_ref", signature="stale_ref:abc:stop:1", summary="x", detail="y"
+            )
+        ]
+        # Mock run_once: first call returns the issue, second call returns clean.
+        service.run_once = AsyncMock(side_effect=[[]])  # second poll
+        confirmed = await service._confirm_issues(first, delay_seconds=0)
+        assert confirmed == []
+
+    @pytest.mark.asyncio
+    async def test_persistent_issue_kept_after_recheck(self, service):
+        issue = ReconciliationIssue(
+            kind="ghost_trade", signature="ghost_trade:abc", summary="x", detail="y"
+        )
+        service.run_once = AsyncMock(return_value=[issue])
+        confirmed = await service._confirm_issues([issue], delay_seconds=0)
+        assert confirmed == [issue]
+
+    @pytest.mark.asyncio
+    async def test_partial_persistence_only_keeps_persistent_signatures(self, service):
+        a = ReconciliationIssue(
+            kind="stale_ref", signature="stale_ref:a:stop:1", summary="x", detail="y"
+        )
+        b = ReconciliationIssue(
+            kind="stale_ref", signature="stale_ref:b:stop:2", summary="x", detail="y"
+        )
+        # Second poll: only b persists.
+        service.run_once = AsyncMock(return_value=[b])
+        confirmed = await service._confirm_issues([a, b], delay_seconds=0)
+        assert confirmed == [b]
+
+    @pytest.mark.asyncio
+    async def test_stop_event_during_grace_window_returns_empty(self, service):
+        issue = ReconciliationIssue(
+            kind="ghost_trade", signature="ghost_trade:abc", summary="x", detail="y"
+        )
+        service._stop_event.set()
+        confirmed = await service._confirm_issues([issue], delay_seconds=0)
+        assert confirmed == []

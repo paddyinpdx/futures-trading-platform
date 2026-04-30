@@ -57,6 +57,12 @@ DEFAULT_POLL_SECONDS = 60
 # that's still actively ringing. User acks a specific issue for longer via
 # POST /reconciliation/ack {signature, minutes}.
 DEFAULT_ALERT_CADENCE_SECONDS = 1800
+# Confirm window: when the first poll surfaces issues, re-run after this delay
+# and only alert on signatures that persist in both runs. Filters out transient
+# divergences during fill-processing / close-path commit windows. Witnessed on
+# 2026-04-30 trade 6e97dd46: stale_ref + unprotected_position fired during the
+# ~ms gap between status=closed and bracket_state=closed writes.
+DEFAULT_CONFIRM_DELAY_SECONDS = 3
 
 
 class IBKRReconciliationService:
@@ -108,18 +114,19 @@ class IBKRReconciliationService:
         *,
         poll_seconds: int = DEFAULT_POLL_SECONDS,
         alert_cadence_seconds: int = DEFAULT_ALERT_CADENCE_SECONDS,
+        confirm_delay_seconds: int = DEFAULT_CONFIRM_DELAY_SECONDS,
     ) -> None:
         """Start the background poll loop. Idempotent."""
         if self._task and not self._task.done():
             return
         self._stop_event.clear()
         self._task = asyncio.create_task(
-            self._run_loop(poll_seconds, alert_cadence_seconds),
+            self._run_loop(poll_seconds, alert_cadence_seconds, confirm_delay_seconds),
             name="ibkr-reconciliation-loop",
         )
         log_info(
             f"IBKRReconciliationService started (poll={poll_seconds}s, "
-            f"cadence={alert_cadence_seconds}s)"
+            f"cadence={alert_cadence_seconds}s, confirm_delay={confirm_delay_seconds}s)"
         )
 
     async def stop(self) -> None:
@@ -135,10 +142,17 @@ class IBKRReconciliationService:
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
 
-    async def _run_loop(self, poll_seconds: int, alert_cadence_seconds: int) -> None:
+    async def _run_loop(
+        self,
+        poll_seconds: int,
+        alert_cadence_seconds: int,
+        confirm_delay_seconds: int,
+    ) -> None:
         while not self._stop_event.is_set():
             try:
                 issues = await self.run_once()
+                if issues and confirm_delay_seconds > 0:
+                    issues = await self._confirm_issues(issues, confirm_delay_seconds)
                 await self._process_alerts(issues, alert_cadence_seconds)
             except Exception as e:  # noqa: BLE001 - loop must not die
                 log_error(f"ReconciliationService.run_once failed: {e}")
@@ -146,6 +160,33 @@ class IBKRReconciliationService:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=poll_seconds)
             except asyncio.TimeoutError:
                 pass
+
+    async def _confirm_issues(
+        self,
+        first_issues: list[ReconciliationIssue],
+        delay_seconds: int,
+    ) -> list[ReconciliationIssue]:
+        """Re-poll after a short delay; keep only issues that persist.
+
+        Suppresses transient divergences that resolve themselves within seconds —
+        notably the close-path commit window where status=closed has landed but
+        bracket_state / order-id cleanup is still in flight.
+        """
+        first_sigs = {i.signature for i in first_issues}
+        try:
+            await asyncio.wait_for(self._stop_event.wait(), timeout=delay_seconds)
+            return []  # stopping
+        except asyncio.TimeoutError:
+            pass
+        second_issues = await self.run_once()
+        second_sigs = {i.signature for i in second_issues}
+        confirmed = [i for i in first_issues if i.signature in second_sigs]
+        if len(confirmed) < len(first_issues):
+            cleared = first_sigs - second_sigs
+            log_info(
+                f"Reconciliation: {len(cleared)} transient issue(s) cleared on re-check: {cleared}"
+            )
+        return confirmed
 
     async def _process_alerts(
         self, issues: list[ReconciliationIssue], alert_cadence_seconds: int

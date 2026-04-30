@@ -2113,6 +2113,62 @@ class TestCloseTrade:
 
         assert trade is None
 
+    @pytest.mark.asyncio
+    async def test_close_trade_transitions_bracket_state_to_closed(self, db):
+        """status and bracket_state move to terminal values in the same UPDATE.
+
+        Regression for the 2026-04-30 6e97dd46 race: the watchdog polled mid-
+        commit and saw status=closed AND bracket_state=open AND stale order
+        IDs, firing transient stale_ref alerts that self-cleared seconds later.
+        """
+        repo = TradeRepository(db)
+
+        row = await db.fetchrow("""
+            INSERT INTO trades (
+                ticker, trading_account, direction,
+                entry_price, status, opened_at,
+                bracket_state, stop_order_id
+            )
+            VALUES ('MES', 'Test', 'long',
+                    6000.00, 'open', NOW(),
+                    'open', '12345')
+            RETURNING id
+        """)
+
+        trade = await repo.close_trade(
+            row["id"],
+            {"exit_price": Decimal("6025.00"), "pnl_points": Decimal("25.0")},
+        )
+
+        assert trade is not None
+        assert trade["status"] == "closed"
+        assert trade["bracket_state"] == "closed"
+
+    @pytest.mark.asyncio
+    async def test_close_trade_preserves_closed_emergency_bracket_state(self, db):
+        """A trade closed from a degraded path keeps closed_emergency, not closed."""
+        repo = TradeRepository(db)
+
+        row = await db.fetchrow("""
+            INSERT INTO trades (
+                ticker, trading_account, direction,
+                entry_price, status, opened_at,
+                bracket_state
+            )
+            VALUES ('MES', 'Test', 'long',
+                    6000.00, 'open', NOW(),
+                    'closed_emergency')
+            RETURNING id
+        """)
+
+        trade = await repo.close_trade(
+            row["id"],
+            {"exit_price": Decimal("6025.00"), "pnl_points": Decimal("25.0")},
+        )
+
+        assert trade is not None
+        assert trade["bracket_state"] == "closed_emergency"
+
 
 # =============================================================================
 # Closing state — set_closing, get_closing_trades

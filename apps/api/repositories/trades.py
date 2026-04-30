@@ -1890,6 +1890,11 @@ class TradeRepository(BaseRepository):
             cached["exit_price"] = exit_data.get("exit_price")
             cached["pnl_points"] = exit_data.get("pnl_points")
             cached["max_drawdown_pts"] = exit_data.get("max_drawdown_pts") or Decimal(0)
+            # Atomic terminal transition: status and bracket_state move together so
+            # the reconciler doesn't catch a window where status=closed while
+            # bracket_state is still 'open' with stale order IDs.
+            if cached.get("bracket_state") != "closed_emergency":
+                cached["bracket_state"] = "closed"
             peak = exit_data.get("peak_pnl_pts")
             if peak is not None:
                 cached["peak_pnl_pts"] = peak
@@ -1901,6 +1906,12 @@ class TradeRepository(BaseRepository):
         # Live path
         closed_at = exit_data.get("closed_at")
 
+        # Move bracket_state to a terminal value in the same UPDATE as status.
+        # Preserve 'closed_emergency' if that's where the trade landed; otherwise
+        # 'closed'. Without this, reconciliation can race the close path and
+        # see status=closed AND bracket_state=open AND stale stop_order_id —
+        # firing transient stale_ref / unprotected_position alerts (the 8:38
+        # PT 6e97dd46 pattern on 2026-04-30).
         updated = await self.fetchrow(
             """
             UPDATE trades
@@ -1910,7 +1921,11 @@ class TradeRepository(BaseRepository):
                 max_drawdown_pts = $3,
                 peak_pnl_pts = COALESCE($4, peak_pnl_pts),
                 status = 'closed',
-                remaining_quantity = 0
+                remaining_quantity = 0,
+                bracket_state = CASE
+                    WHEN bracket_state = 'closed_emergency' THEN 'closed_emergency'
+                    ELSE 'closed'
+                END
             WHERE id = $6
             RETURNING *
         """,

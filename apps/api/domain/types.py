@@ -195,6 +195,8 @@ class TradeRow(TypedDict, total=False):
     # Exit order tracking
     exit_order_ids: list[str]
     tp_order_ids: JsonValue  # JSONB: {order_id: {target_index, level, quantity}}
+    # Bracket lifecycle state (see services/trading/bracket_controller.py)
+    bracket_state: str
 
 
 class TradeRowWithContext(TradeRow):
