@@ -43,6 +43,11 @@ function isLevelStale(level: { name: string; timestamp: string }): boolean {
   return diffDays > 0
 }
 
+/** Maximum take-profit targets per trade (UI cap matching the backend invariant in
+ *  routers/trading.py). Counts level-targets + an optional remainder target — the
+ *  total array length sent to the backend must not exceed this. */
+const MAX_TARGETS = 2
+
 /** Badge colors for TP target numbers (1-indexed) */
 const TARGET_COLORS = ['#22c55e', '#3b82f6', '#f59e0b'] as const
 const CLUSTER_COLORS = ['#f59e0b', '#3b82f6', '#a855f7', '#14b8a6', '#f97316', '#ec4899']
@@ -608,8 +613,7 @@ export function PriceTargetEditor({
       if (existing >= 0) {
         // Deselect
         next = prev.filter((_, i) => i !== existing)
-      } else if (prev.length >= 3) {
-        // Max 3 selections
+      } else if (prev.length >= MAX_TARGETS) {
         return prev
       } else {
         // Add and sort
@@ -639,7 +643,7 @@ export function PriceTargetEditor({
         alert(validationError)
         return
       }
-      if (selections.length >= 3) return
+      if (selections.length >= MAX_TARGETS) return
       setCustomSelected(true)
       setSelections(prev => {
         const next = sortSelections([...prev, { price, level: 'custom', displayName: 'Custom' }])
@@ -729,7 +733,7 @@ export function PriceTargetEditor({
         displayName: sel.displayName,
       }))
 
-      if (remainderEnabled && remainderQty > 0 && orderedSelections.length < 3) {
+      if (remainderEnabled && remainderQty > 0 && orderedSelections.length < MAX_TARGETS) {
         const remainderPrice = direction === 'long' ? entry + remainderPts : entry - remainderPts
         targets.push({
           points: remainderPts,
@@ -848,7 +852,7 @@ export function PriceTargetEditor({
                     : null
                   const distance = level.price - livePrice
                   const stale = level.timestamp ? isLevelStale(level) : false
-                  const atMax = mode === 'target' && selections.length >= 3 && !selected
+                  const atMax = mode === 'target' && selections.length >= MAX_TARGETS && !selected
                   const clustersWithPrev = idx > 0 && levelClustersWithNext[idx - 1]
                   const clustersWithNext = levelClustersWithNext[idx]
                   const inCluster = clustersWithPrev || clustersWithNext
@@ -960,11 +964,11 @@ export function PriceTargetEditor({
                       toggleCustom()
                     }
                   }}
-                  disabled={!customSelected && (selections.length >= 3 || !customPrice)}
+                  disabled={!customSelected && (selections.length >= MAX_TARGETS || !customPrice)}
                   className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all ${
                     customSelected
                       ? 'border-primary bg-primary/5'
-                      : !customPrice || selections.length >= 3
+                      : !customPrice || selections.length >= MAX_TARGETS
                       ? 'border-border opacity-40 cursor-not-allowed'
                       : 'border-border hover:border-primary/50 hover:bg-muted/50'
                   }`}
@@ -1105,7 +1109,7 @@ export function PriceTargetEditor({
                     ? getTargetNumber(zoneLevelName, relevantPrice)
                     : null
                   const distance = relevantPrice - livePrice
-                  const atMax = mode === 'target' && selections.length >= 3 && !selected
+                  const atMax = mode === 'target' && selections.length >= MAX_TARGETS && !selected
                   const dirTitle = zone.direction.charAt(0).toUpperCase() + zone.direction.slice(1)
                   const edgeTitle = zoneEdge.charAt(0).toUpperCase() + zoneEdge.slice(1)
                   const healthPct = zone.health != null ? Math.round(zone.health * 100) : null
@@ -1276,27 +1280,27 @@ export function PriceTargetEditor({
                   </button>
                 </div>
               ))}
-              {/* Remainder line — disabled when 3 levels selected */}
+              {/* Remainder line — disabled when MAX_TARGETS levels are selected */}
               <div
                 className={`flex items-center text-sm ${
-                  orderedSelections.length >= 3 ? 'opacity-30' : ''
+                  orderedSelections.length >= MAX_TARGETS ? 'opacity-30' : ''
                 }`}
                 style={{ marginLeft: 5, gap: 9 }}
               >
                 <input
                   type='checkbox'
-                  checked={remainderEnabled && orderedSelections.length < 3}
+                  checked={remainderEnabled && orderedSelections.length < MAX_TARGETS}
                   onChange={(e) => {
-                    if (orderedSelections.length >= 3) return
+                    if (orderedSelections.length >= MAX_TARGETS) return
                     setRemainderEnabled(e.target.checked)
                     if (e.target.checked) {
                       setRemainderQty(Math.max(1, posQty - totalLevelQty))
                     }
                   }}
-                  disabled={orderedSelections.length >= 3}
+                  disabled={orderedSelections.length >= MAX_TARGETS}
                   className='h-4 w-4'
                 />
-                {remainderEnabled && orderedSelections.length < 3
+                {remainderEnabled && orderedSelections.length < MAX_TARGETS
                   ? (
                     <>
                       <span className='text-muted-foreground'>Sell</span>

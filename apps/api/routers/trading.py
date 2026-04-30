@@ -1195,6 +1195,11 @@ async def open_manual_trade(
             "At least one target must have quantity greater than 0.",
             code="INVALID_TARGETS",
         )
+    if len(non_zero_targets) > 2:
+        raise ValidationError(
+            "Up to 2 take-profit targets allowed.",
+            code="INVALID_TARGETS",
+        )
     target_dicts = (
         [TargetDict(points=t.points, quantity=t.quantity, level=t.level) for t in non_zero_targets]
         if non_zero_targets
