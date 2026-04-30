@@ -301,6 +301,15 @@ class TestOnEntryFill:
             },
             "error": None,
         }
+        # verify-after-place: new legs report alive with remaining > 0.
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={
+                "status": "Submitted",
+                "filled": 0,
+                "remaining": 1,
+                "avgFillPrice": 0.0,
+            }
+        )
 
         await controller.on_entry_fill(trade_id, 2, 6000.0)
 
@@ -386,13 +395,26 @@ class TestRequestModify:
             quantity=2,
         )
 
-        # Cancel cascade: any cancel attempt reports already cancelled.
-        mock_ibkr.get_order_status.return_value = {
-            "status": "Cancelled",
-            "filled": 0,
-            "remaining": 0,
-            "avgFillPrice": 0.0,
-        }
+        # Old order IDs report Cancelled (cancel cascade). New order IDs
+        # report alive with remaining > 0 (verify-after-place check).
+        old_oids = {200, 201, 202}
+
+        async def status_by_oid(order_id):
+            if int(order_id) in old_oids:
+                return {
+                    "status": "Cancelled",
+                    "filled": 0,
+                    "remaining": 0,
+                    "avgFillPrice": 0.0,
+                }
+            return {
+                "status": "Submitted",
+                "filled": 0,
+                "remaining": 1,
+                "avgFillPrice": 0.0,
+            }
+
+        mock_ibkr.get_order_status = AsyncMock(side_effect=status_by_oid)
         mock_ibkr.place_oca_exits.return_value = {
             "ok": True,
             "stop_order_id": 300,
@@ -439,6 +461,137 @@ class TestRequestModify:
         trade_id = await _insert_trade(db, bracket_state="open", entry_order_id="100")
         with pytest.raises(ValueError, match="must provide new_stop_price or new_tp_prices"):
             await controller.request_modify(trade_id)
+
+    async def test_modify_cancel_cascade_does_not_succeed_on_none_status(
+        self, controller, mock_ibkr, db
+    ):
+        """Regression for c624dcb8 (2026-04-30): if any OCA leg has no status in
+        the IBKR cache (returns None), the cancel cascade must NOT declare success.
+
+        Old behavior: `all(s is None or s["status"] in terminal)` accepted None as
+        "cancelled", letting the modify proceed while the original orders were
+        still alive at IBKR. The original POC TP later filled at its limit price,
+        leaving the position unprotected after the modify-placed exits got
+        neutered by a separate qty=0 placement bug.
+        """
+        trade_id = await _insert_trade(
+            db,
+            bracket_state="open",
+            entry_order_id="100",
+            stop_order_id="200",
+            tp_order_ids={
+                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
+                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
+            },
+            quantity=2,
+        )
+
+        # Stop reports Cancelled, but one TP has no status (cache miss). Cascade
+        # must keep waiting and time out — must not return True early.
+        async def status_by_oid(order_id):
+            oid = int(order_id)
+            if oid == 200:
+                return {
+                    "status": "Cancelled",
+                    "filled": 0,
+                    "remaining": 0,
+                    "avgFillPrice": 0.0,
+                }
+            if oid == 201:
+                return None  # not in IBKR cache yet
+            return {
+                "status": "Cancelled",
+                "filled": 0,
+                "remaining": 0,
+                "avgFillPrice": 0.0,
+            }
+
+        mock_ibkr.get_order_status = AsyncMock(side_effect=status_by_oid)
+        mock_ibkr.place_emergency_stop.return_value = 999
+
+        result = await controller.request_modify(trade_id, new_stop_price=5985.0)
+
+        # Cancel cascade times out (1.5s) → modify reports failure → emergency
+        # stop placed → trade flipped to degraded.
+        assert result is False
+        mock_ibkr.place_oca_exits.assert_not_awaited()
+        after = await _trade_state(db, trade_id)
+        assert after["bracket_state"] == "degraded"
+
+    async def test_modify_falls_to_emergency_stop_when_new_bracket_not_protective(
+        self, controller, mock_ibkr, db
+    ):
+        """Regression for c624dcb8 (2026-04-30): when place_oca_exits returns ok
+        but the new bracket isn't protective at IBKR (e.g., REDUCE_WITH_BLOCK
+        race zeroes out the new stop's qty), the modify must NOT log success.
+        Instead it must cancel the placed-but-neutered legs, place an emergency
+        stop, and flip the trade to degraded.
+        """
+        trade_id = await _insert_trade(
+            db,
+            bracket_state="open",
+            entry_order_id="100",
+            stop_order_id="200",
+            tp_order_ids={
+                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
+                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
+            },
+            quantity=2,
+        )
+
+        old_oids = {200, 201, 202}
+
+        # New stop (300) reports Cancelled with remaining=0 — the qty=0 failure
+        # mode witnessed in IBKR mobile for c624dcb8. New TPs alive but not
+        # enough to satisfy the protective check (need stop AND ≥1 TP alive).
+        async def status_by_oid(order_id):
+            oid = int(order_id)
+            if oid in old_oids:
+                return {
+                    "status": "Cancelled",
+                    "filled": 0,
+                    "remaining": 0,
+                    "avgFillPrice": 0.0,
+                }
+            if oid == 300:
+                return {
+                    "status": "Cancelled",
+                    "filled": 0,
+                    "remaining": 0,
+                    "avgFillPrice": 0.0,
+                }
+            return {
+                "status": "Submitted",
+                "filled": 0,
+                "remaining": 1,
+                "avgFillPrice": 0.0,
+            }
+
+        mock_ibkr.get_order_status = AsyncMock(side_effect=status_by_oid)
+        mock_ibkr.place_oca_exits.return_value = {
+            "ok": True,
+            "stop_order_id": 300,
+            "tp_order_ids": {
+                "301": {"target_index": 0, "level": "tp1", "quantity": 1},
+                "302": {"target_index": 1, "level": "tp2", "quantity": 1},
+            },
+            "error": None,
+        }
+        mock_ibkr.place_emergency_stop.return_value = 999
+
+        result = await controller.request_modify(trade_id, new_stop_price=5985.0)
+
+        # Modify reports failure; emergency stop placed; trade degraded.
+        assert result is False
+        # No retry on verify_failed — same params would hit the same race.
+        assert mock_ibkr.place_oca_exits.await_count == 1
+        # The placed-but-neutered new bracket gets cancelled before falling through.
+        cancelled_oids = {int(c.args[0]) for c in mock_ibkr.cancel_order.await_args_list}
+        assert {300, 301, 302}.issubset(cancelled_oids)
+        mock_ibkr.place_emergency_stop.assert_awaited_once()
+        after = await _trade_state(db, trade_id)
+        assert after["bracket_state"] == "degraded"
+        assert after["stop_order_id"] == "999"
 
 
 # =============================================================================
@@ -549,13 +702,25 @@ class TestRecoverOnStartup:
         trade_id = await _insert_trade(
             db, bracket_state="awaiting_entry", entry_order_id="100", quantity=2
         )
-        # Broker reports the parent already filled while we were down.
-        mock_ibkr.get_order_status.return_value = {
-            "status": "Filled",
-            "filled": 2,
-            "remaining": 0,
-            "avgFillPrice": 6000.5,
-        }
+
+        # Parent reports Filled (recovery trigger). New bracket legs (200/201/202)
+        # report alive with remaining > 0 so verify-after-place passes.
+        async def status_by_oid(order_id):
+            if int(order_id) == 100:
+                return {
+                    "status": "Filled",
+                    "filled": 2,
+                    "remaining": 0,
+                    "avgFillPrice": 6000.5,
+                }
+            return {
+                "status": "Submitted",
+                "filled": 0,
+                "remaining": 1,
+                "avgFillPrice": 0.0,
+            }
+
+        mock_ibkr.get_order_status = AsyncMock(side_effect=status_by_oid)
         mock_ibkr.place_oca_exits.return_value = {
             "ok": True,
             "stop_order_id": 200,

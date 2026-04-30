@@ -38,31 +38,61 @@ def _skip_trade_logs():
 
 @pytest.fixture
 def mock_ibkr():
+    """IBKR mock with OCA-aware cancel cascade and verify-after-place support.
+
+    The OLD bracket placed via _insert_open_bracketed_trade uses IDs 200/201/202.
+    NEW orders placed by request_modify use IDs 300/301/302 (non-colliding) so
+    cancellation of the OLD group doesn't accidentally invalidate the NEW group.
+    place_oca_exits auto-registers each call's IDs as a fresh OCA group, so the
+    cancel cascade simulates IBKR's sibling cascade correctly.
+    """
     ibkr = MagicMock()
     ibkr.is_connected = MagicMock(return_value=True)
+    cancelled_ids: set[int] = set()
+    oca_membership: dict[int, frozenset[int]] = {}
+
+    def register_oca(stop_oid: int, tp_oids: list[int]) -> None:
+        members = frozenset({int(stop_oid), *(int(t) for t in tp_oids)})
+        for m in members:
+            oca_membership[m] = members
+
+    # Default OLD bracket used by _insert_open_bracketed_trade.
+    register_oca(200, [201, 202])
+    # Default NEW bracket returned by place_oca_exits (tests override as needed).
+    register_oca(300, [301, 302])
+
+    async def tracking_cancel(oid):
+        oid = int(oid)
+        members = oca_membership.get(oid, frozenset({oid}))
+        cancelled_ids.update(members)
+        return True
+
+    async def status_by_state(order_id):
+        if int(order_id) in cancelled_ids:
+            return {"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
+        return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
+
     ibkr.place_parent_order = AsyncMock(
         return_value={"ok": True, "entry_order_id": 100, "error": None}
     )
     ibkr.place_oca_exits = AsyncMock(
         return_value={
             "ok": True,
-            "stop_order_id": 200,
+            "stop_order_id": 300,
             "tp_order_ids": {
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
+                "301": {"target_index": 0, "level": "tp1", "quantity": 1},
+                "302": {"target_index": 1, "level": "tp2", "quantity": 1},
             },
             "error": None,
         }
     )
-    ibkr.cancel_order = AsyncMock(return_value=True)
-    # Cancel cascade: any status poll reports cancelled (cascade complete).
-    ibkr.get_order_status = AsyncMock(
-        return_value={"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
-    )
+    ibkr.cancel_order = AsyncMock(side_effect=tracking_cancel)
+    ibkr.get_order_status = AsyncMock(side_effect=status_by_state)
     ibkr.place_market_order = AsyncMock(return_value=999)
     ibkr.place_emergency_stop = AsyncMock(return_value=888)
     ibkr.get_price = MagicMock(return_value=6050.0)
     ibkr.get_positions = AsyncMock(side_effect=RuntimeError("guard fails open"))
+    ibkr.register_oca = register_oca
     return ibkr
 
 
@@ -244,6 +274,8 @@ class TestPartialCloseRebuildOCA:
             },
             "error": None,
         }
+        # Register the test-specific new bracket so verify-after-place sees it.
+        mock_ibkr.register_oca(400, [401])
 
         ok = await controller.request_modify(trade_id, new_stop_price=6045.0)
 

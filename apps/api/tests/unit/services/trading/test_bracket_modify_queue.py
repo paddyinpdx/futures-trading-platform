@@ -42,12 +42,47 @@ def _skip_trade_logs():
 
 @pytest.fixture
 def mock_ibkr():
+    """IBKR mock with OCA-aware cancel cascade and verify-after-place support.
+
+    State:
+    - oca_membership maps each OID to the frozenset of its OCA siblings.
+    - cancelled_ids tracks OIDs that have been cancelled (directly or via cascade).
+
+    Behavior:
+    - cancel_order(oid) marks oid AND all its OCA siblings as cancelled,
+      simulating IBKR's cascade.
+    - get_order_status reports Cancelled for any cancelled_ids entry; otherwise
+      Submitted with remaining=1 (alive).
+    - register_oca(stop, tps) lets tests register OCA groups (the default
+      bracket 200/201/202 is registered automatically).
+    """
     ibkr = MagicMock()
     ibkr.is_connected = MagicMock(return_value=True)
-    ibkr.cancel_order = AsyncMock(return_value=True)
-    ibkr.get_order_status = AsyncMock(
-        return_value={"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
-    )
+    cancelled_ids: set[int] = set()
+    oca_membership: dict[int, frozenset[int]] = {}
+
+    def register_oca(stop_oid: int, tp_oids: list[int]) -> None:
+        members = frozenset({int(stop_oid), *(int(t) for t in tp_oids)})
+        for m in members:
+            oca_membership[m] = members
+
+    # Default bracket placed by _insert_open_trade.
+    register_oca(200, [201, 202])
+
+    async def tracking_cancel(oid):
+        oid = int(oid)
+        members = oca_membership.get(oid, frozenset({oid}))
+        cancelled_ids.update(members)
+        return True
+
+    async def status_by_state(order_id):
+        if int(order_id) in cancelled_ids:
+            return {"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
+        return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
+
+    ibkr.cancel_order = AsyncMock(side_effect=tracking_cancel)
+    ibkr.get_order_status = AsyncMock(side_effect=status_by_state)
+    ibkr.register_oca = register_oca
     ibkr.place_oca_exits = AsyncMock(
         return_value={
             "ok": True,
@@ -133,18 +168,27 @@ class TestModifyQueueSerialization:
         # Track the order in which place_oca_exits sees state changes.
         observed_stops: list[float] = []
 
+        # New orders use the 1000+ range to avoid colliding with old bracket
+        # IDs (200/201/202). Each new bracket is registered as its own OCA
+        # group so the cancel cascade for the *next* modify can cascade
+        # through all its siblings.
         async def capture_stop_price(*, stop_price, **_):
             observed_stops.append(float(stop_price))
+            seq = len(observed_stops)
+            stop_oid = 1000 + seq
+            tp1_oid = 2000 + seq
+            tp2_oid = 3000 + seq
+            mock_ibkr.register_oca(stop_oid, [tp1_oid, tp2_oid])
             return {
                 "ok": True,
-                "stop_order_id": 200 + len(observed_stops),
+                "stop_order_id": stop_oid,
                 "tp_order_ids": {
-                    str(300 + len(observed_stops)): {
+                    str(tp1_oid): {
                         "target_index": 0,
                         "level": "tp1",
                         "quantity": 1,
                     },
-                    str(400 + len(observed_stops)): {
+                    str(tp2_oid): {
                         "target_index": 1,
                         "level": "tp2",
                         "quantity": 1,

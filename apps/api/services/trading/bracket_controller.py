@@ -34,7 +34,7 @@ from uuid import UUID
 
 import pytz
 
-from domain.types import BracketTPSlot, OcaExitsResult, TargetDict, TradeRow
+from domain.types import BracketTPSlot, OcaExitsResult, OrderStatusDict, TargetDict, TradeRow
 from services.pushover_service import send_push
 from utils.instruments import get_tick_size
 from utils.logger import log_error, log_info, log_warning
@@ -57,8 +57,12 @@ CANCEL_TIMEOUT_MS = 1500
 REPLACE_TIMEOUT_MS = 3000
 MODIFY_TOTAL_TIMEOUT_MS = 5000
 PLACING_EXITS_ALERT_MS = 2000
+VERIFY_PROTECTIVE_TIMEOUT_MS = 1000
 KILL_SWITCH_THRESHOLD = 3
 KILL_SWITCH_WINDOW = timedelta(minutes=5)
+
+# IBKR statuses that indicate an order is alive and working at the broker.
+_ALIVE_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
 
 
 class _ModifyRequest:
@@ -373,7 +377,7 @@ class BracketController:
 
         oca_group = f"kx_{str(trade_id)[:8]}"
         for attempt in (1, 2):
-            result = await self._ibkr.place_oca_exits(
+            result = await self._place_oca_with_verify(
                 ticker=ticker,
                 direction=trade["direction"],
                 stop_price=stop_price,
@@ -392,6 +396,9 @@ class BracketController:
                 f"for trade {trade_id}"
             )
             self._record_failure(f"OCA exits attempt {attempt} failed for {trade_id}")
+            # Don't retry on verify_failed — same params can hit the same race.
+            if result.get("error") == "verify_failed":
+                break
             if attempt == 1:
                 await asyncio.sleep(1.0)
 
@@ -565,7 +572,7 @@ class BracketController:
         stop_price, tp_slots = adjusted
 
         oca_group = f"kx_{str(trade_id)[:8]}_m{int(start.timestamp())}"
-        result = await self._ibkr.place_oca_exits(
+        result = await self._place_oca_with_verify(
             ticker=trade["ticker"],
             direction=trade["direction"],
             stop_price=stop_price,
@@ -573,9 +580,11 @@ class BracketController:
             tp_slots=tp_slots,
             oca_group=oca_group,
         )
-        if not result["ok"]:
+        # Don't retry on verify_failed — same params can hit the same race.
+        # Other broker errors (e.g., transient rejects) are worth a retry.
+        if not result["ok"] and result.get("error") != "verify_failed":
             await asyncio.sleep(0.5)
-            result = await self._ibkr.place_oca_exits(
+            result = await self._place_oca_with_verify(
                 ticker=trade["ticker"],
                 direction=trade["direction"],
                 stop_price=stop_price,
@@ -583,30 +592,29 @@ class BracketController:
                 tp_slots=tp_slots,
                 oca_group=oca_group,
             )
-            if not result["ok"]:
-                # Fallback: emergency stop alone.
-                emergency_oid = await self._ibkr.place_emergency_stop(
-                    ticker=trade["ticker"],
-                    direction=trade["direction"],
-                    quantity=remaining,
-                    stop_price=stop_price,
+        if not result["ok"]:
+            # Fallback: emergency stop alone.
+            emergency_oid = await self._ibkr.place_emergency_stop(
+                ticker=trade["ticker"],
+                direction=trade["direction"],
+                quantity=remaining,
+                stop_price=stop_price,
+            )
+            if emergency_oid is not None:
+                await self._trade_repo.update_broker_order_ids(
+                    trade_id, stop_order_id=str(emergency_oid)
                 )
-                if emergency_oid is not None:
-                    await self._trade_repo.update_broker_order_ids(
-                        trade_id, stop_order_id=str(emergency_oid)
-                    )
-                await self._trade_repo.update_bracket_state(trade_id, "degraded")
-                self._record_failure(f"modify replace failed for {trade_id}")
-                await send_push(
-                    title="CRITICAL: Modify failed — emergency stop only",
-                    message=(
-                        f"Trade {str(trade_id)[:8]} — emergency stop only. "
-                        f"Operator review required."
-                    ),
-                    priority=2,
-                    sound="siren",
-                )
-                return False, "replace failed"
+            await self._trade_repo.update_bracket_state(trade_id, "degraded")
+            self._record_failure(f"modify replace failed for {trade_id}")
+            await send_push(
+                title="CRITICAL: Modify failed — emergency stop only",
+                message=(
+                    f"Trade {str(trade_id)[:8]} — emergency stop only. Operator review required."
+                ),
+                priority=2,
+                sound="siren",
+            )
+            return False, "replace failed"
 
         await self._persist_exit_orderids(trade, result, tp_slots)
         await self._trade_repo.update_bracket_state(trade_id, "open")
@@ -685,6 +693,12 @@ class BracketController:
             return False
 
         # Wait for cascade-cancel to complete on all known legs.
+        # We require an explicit terminal status from IBKR — `s is None` (no status
+        # in the local cache) is NOT proof of cancellation. Treating it as such
+        # caused the c624dcb8 incident on 2026-04-30: cascade declared success
+        # 107ms after the cancel request while at least one leg was still alive
+        # at IBKR, leaving stale order IDs and (compounded with the qty=0 placement
+        # bug) a naked position.
         deadline = datetime.now(pytz.UTC) + timedelta(milliseconds=CANCEL_TIMEOUT_MS)
         watch_oids = [str(o) for o in (stop_oid, *tp_oids) if o]
         terminal = ("Cancelled", "ApiCancelled", "Filled", "Inactive")
@@ -692,13 +706,119 @@ class BracketController:
             statuses = await asyncio.gather(
                 *(self._ibkr.get_order_status(int(oid)) for oid in watch_oids)
             )
-            if all(s is None or s["status"] in terminal for s in statuses):
+            if all(s is not None and s["status"] in terminal for s in statuses):
                 await self._trade_logger.log(trade_id, "OCA GROUP CANCELLED")
                 return True
             await asyncio.sleep(0.05)
 
         log_warning(f"_cancel_oca_group: timeout waiting for cascade on {trade_id}")
         return False
+
+    async def _verify_bracket_protective(
+        self,
+        stop_oid: Optional[int],
+        tp_oids: list[int],
+        timeout_ms: int = VERIFY_PROTECTIVE_TIMEOUT_MS,
+    ) -> bool:
+        """Confirm a freshly-placed bracket has a working stop AND ≥1 working TP.
+
+        A leg counts as protective when IBKR reports it in an alive status with
+        remaining > 0. Catches the c624dcb8 failure mode (2026-04-30): place_oca_exits
+        returned ok with order IDs, but two of three new legs settled at IBKR with
+        qty=0 (most likely an OCA REDUCE_WITH_BLOCK race during placement). The
+        original code logged "BRACKET MODIFIED" and put the trade back to `open`
+        while the position was actually naked.
+        """
+        if not stop_oid or not tp_oids:
+            return False
+
+        terminal = ("Cancelled", "ApiCancelled", "Filled", "Inactive")
+
+        def _is_protective(s: Optional[OrderStatusDict]) -> bool:
+            return (
+                s is not None
+                and s.get("status") in _ALIVE_STATUSES
+                and (s.get("remaining") or 0) > 0
+            )
+
+        deadline = datetime.now(pytz.UTC) + timedelta(milliseconds=timeout_ms)
+        while datetime.now(pytz.UTC) < deadline:
+            statuses = await asyncio.gather(
+                self._ibkr.get_order_status(int(stop_oid)),
+                *(self._ibkr.get_order_status(int(o)) for o in tp_oids),
+            )
+            stop_status, tp_statuses = statuses[0], statuses[1:]
+
+            # Definitive failure: stop is already terminal at IBKR (the c624dcb8
+            # qty=0 mode lands here). No point waiting out the timeout — escalate.
+            if stop_status is not None and stop_status.get("status") in terminal:
+                return False
+
+            if _is_protective(stop_status) and any(_is_protective(s) for s in tp_statuses):
+                return True
+
+            await asyncio.sleep(0.05)
+
+        return False
+
+    async def _cancel_oids_silently(self, oids: list[int]) -> None:
+        """Best-effort cancel a list of order IDs. Used to clean up a bracket that
+        verified non-protective before falling through to the emergency-stop path."""
+        for oid in oids:
+            try:
+                await self._ibkr.cancel_order(oid)
+            except Exception as e:  # noqa: BLE001 — broker cancel failure is non-fatal
+                log_warning(f"_cancel_oids_silently: cancel failed for {oid}: {e}")
+
+    async def _place_oca_with_verify(
+        self,
+        *,
+        ticker: str,
+        direction: str,
+        stop_price: float,
+        stop_quantity: int,
+        tp_slots: list[BracketTPSlot],
+        oca_group: str,
+    ) -> OcaExitsResult:
+        """Place OCA exits and verify each leg is actually protective at IBKR.
+
+        Returns the underlying `place_oca_exits` result on success. On verify
+        failure cancels the placed (but neutered) orders and returns ok=False
+        with error='verify_failed' so the caller falls through to the
+        emergency-stop fallback. Callers should NOT retry on verify_failed —
+        retrying with the same params can hit the same race.
+        """
+        result = await self._ibkr.place_oca_exits(
+            ticker=ticker,
+            direction=direction,
+            stop_price=stop_price,
+            stop_quantity=stop_quantity,
+            tp_slots=tp_slots,
+            oca_group=oca_group,
+        )
+        if not result["ok"]:
+            return result
+
+        new_stop_oid_raw = result.get("stop_order_id")
+        new_stop_oid = int(new_stop_oid_raw) if new_stop_oid_raw is not None else None
+        new_tp_oids = [int(o) for o in (result.get("tp_order_ids") or {}).keys()]
+
+        if await self._verify_bracket_protective(new_stop_oid, new_tp_oids):
+            return result
+
+        log_error(
+            f"_place_oca_with_verify: bracket placed but not protective at IBKR "
+            f"(stop={new_stop_oid} qty={stop_quantity}, tps={new_tp_oids}). "
+            f"Cancelling placed legs and returning verify_failed."
+        )
+        cleanup_oids = [new_stop_oid, *new_tp_oids] if new_stop_oid is not None else new_tp_oids
+        await self._cancel_oids_silently(cleanup_oids)
+        return {
+            "ok": False,
+            "stop_order_id": None,
+            "tp_order_ids": {},
+            "error": "verify_failed",
+        }
 
     async def _send_market_exit(self, trade: TradeRow) -> bool:
         trade_id = trade["id"]

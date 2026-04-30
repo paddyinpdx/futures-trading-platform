@@ -294,15 +294,41 @@ class TestCheckLiveOrdersDB:
         )
         await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="501")
 
+        # Track cancellations to simulate OCA cascade. Old bracket = 501/201/202.
+        # New bracket placed by modify = 700/701/702 (distinct from old IDs so
+        # verify-after-place sees them alive while old IDs report Cancelled).
+        cancelled_ids: set[int] = set()
+
         def status_side_effect(order_id):
             if order_id == 500:
                 # Entry filled at 6050.50 instead of expected 6050.0 → 0.50 slippage.
                 return {"status": "Filled", "avgFillPrice": 6050.50, "filled": 1, "remaining": 0}
-            # Any cancel-status poll reports cancelled (cascade complete).
-            return {"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
+            if order_id in cancelled_ids:
+                return {"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
+            # Fresh orders (post-modify) — alive with remaining > 0 so
+            # verify-after-place succeeds.
+            return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
+
+        async def tracking_cancel(oid):
+            # Simulate OCA cascade: cancelling any old leg cascades to all old legs.
+            cancelled_ids.update({501, 201, 202})
+            return True
 
         ibkr = _mock_ibkr()
         ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
+        ibkr.cancel_order = AsyncMock(side_effect=tracking_cancel)
+        # New bracket uses non-colliding IDs (700/701/702).
+        ibkr.place_oca_exits = AsyncMock(
+            return_value={
+                "ok": True,
+                "stop_order_id": 700,
+                "tp_order_ids": {
+                    "701": {"target_index": 0, "level": "tp1", "quantity": 1},
+                    "702": {"target_index": 1, "level": "tp2", "quantity": 1},
+                },
+                "error": None,
+            }
+        )
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         await svc.check_live_orders("MES")

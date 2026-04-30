@@ -60,6 +60,16 @@ def mock_ibkr():
         }
     )
     ibkr.place_emergency_stop = AsyncMock(return_value=999)
+    # verify-after-place: every queried order reports alive with remaining > 0.
+    ibkr.get_order_status = AsyncMock(
+        return_value={
+            "status": "Submitted",
+            "filled": 0,
+            "remaining": 1,
+            "avgFillPrice": 0.0,
+        }
+    )
+    ibkr.cancel_order = AsyncMock(return_value=True)
     return ibkr
 
 
