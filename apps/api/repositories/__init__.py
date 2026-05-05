@@ -26,6 +26,7 @@ from .prices import PriceRepository
 from .system_settings import SystemSettingsRepository
 from .trade_executions_ibkr import TradeExecutionIBKRRepository
 from .trade_logs import TradeLogRepository
+from .trade_orders_ibkr import TradeOrderIbkrRepository
 from .trades import TradeRepository
 from .trading_profiles import TradingProfileRepository
 from .zones import ZoneRepository
@@ -49,6 +50,7 @@ class Repositories:
         self._system_settings: Optional[SystemSettingsRepository] = None
         self._events: Optional[EventRepository] = None
         self._trade_executions_ibkr: Optional[TradeExecutionIBKRRepository] = None
+        self._trade_orders_ibkr: Optional[TradeOrderIbkrRepository] = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -127,6 +129,12 @@ class Repositories:
         if self._trade_executions_ibkr is None:
             self._trade_executions_ibkr = TradeExecutionIBKRRepository(self.db)
         return self._trade_executions_ibkr
+
+    @property
+    def trade_orders_ibkr(self) -> TradeOrderIbkrRepository:
+        if self._trade_orders_ibkr is None:
+            self._trade_orders_ibkr = TradeOrderIbkrRepository(self.db)
+        return self._trade_orders_ibkr
 
     @classmethod
     def create(cls, db) -> "Repositories":

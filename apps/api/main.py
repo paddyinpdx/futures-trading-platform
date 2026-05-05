@@ -215,11 +215,23 @@ async def get_db_pool():
                     ibkr_execution_service = _IBKRExecutionService(db_pool)
                     ibkr_client.set_fill_callback(ibkr_execution_service.on_fill)
                     ibkr_client.set_commission_callback(ibkr_execution_service.on_commission)
+                    ibkr_client.set_order_event_callback(ibkr_execution_service.on_order_event)
                     ibkr_execution_service.set_finalize_callback(trading_engine.finalize_close)
                     ibkr_execution_service.set_tp_fill_callback(trading_engine.handle_tp_fill)
                     ibkr_execution_service.set_entry_fill_callback(
                         trading_engine.bracket.on_entry_fill
                     )
+
+                    # Run initial order sync in the background so a slow IBKR
+                    # roundtrip doesn't delay the API accepting webhooks.
+                    async def _initial_order_sync() -> None:
+                        try:
+                            synced = await ibkr_execution_service.sync_orders()
+                            log_info(f"IBKR order capture: initial sync persisted {synced} orders")
+                        except Exception as e:  # noqa: BLE001 - non-fatal background task
+                            log_error(f"IBKR order capture: initial sync failed: {e}")
+
+                    asyncio.create_task(_initial_order_sync())
                     log_info("IBKR execution service initialized")
 
                     from repositories.trades import TradeRepository as _TradeRepo

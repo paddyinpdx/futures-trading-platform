@@ -5,6 +5,7 @@ import { ConnectionStatus } from '@/components/common/ConnectionStatus'
 import { TTSSettingsDialog } from '@/components/common/TTSSettingsDialog'
 import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { IBKRExecutionsDialog } from '@/components/trading/IBKRExecutionsDialog'
+import { IBKROrdersDialog } from '@/components/trading/IBKROrdersDialog'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { usePositionsStore } from '@/stores/usePositionsStore'
@@ -22,6 +23,7 @@ const formatDate = (dateStr: string): string => {
 
 export function Header() {
   const [showFills, setShowFills] = useState(false)
+  const [showOrders, setShowOrders] = useState(false)
   const [showTTSSettings, setShowTTSSettings] = useState(false)
   const {
     tickerPrices,
@@ -109,6 +111,12 @@ export function Header() {
                 >
                   Fills
                 </button>
+                <button
+                  onClick={() => setShowOrders(true)}
+                  className='text-xs px-2.5 py-1 rounded border border-blue-500/30 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 hover:text-blue-300 transition-colors font-medium mt-[15px]'
+                >
+                  Orders
+                </button>
                 <div className='flex flex-col items-center'>
                   <div className='flex items-center gap-1.5'>
                     <img src='/ibkr-logo.png' alt='IBKR' className='inline h-4 w-4 -mt-0.5' />
@@ -164,6 +172,11 @@ export function Header() {
       <IBKRExecutionsDialog
         isOpen={showFills}
         onClose={() => setShowFills(false)}
+        date={dateParam}
+      />
+      <IBKROrdersDialog
+        isOpen={showOrders}
+        onClose={() => setShowOrders(false)}
         date={dateParam}
       />
     </header>

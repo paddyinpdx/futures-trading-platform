@@ -84,6 +84,10 @@ class IBKRClient:
         self._on_commission_callback: Optional[
             Callable[[IBTrade, Fill, CommissionReport], None]
         ] = None
+        # Order lifecycle callback: fired on openOrderEvent + orderStatusEvent.
+        # Receives the full IBTrade so consumers can capture order params and
+        # status without separate event subscriptions.
+        self._on_order_event_callback: Optional[Callable[[IBTrade], None]] = None
         # Rollover detection callback: (ticker, old_contract, new_contract) -> None
         self._on_rollover_callback: Optional[Callable[[str, str, str], None]] = None
 
@@ -124,9 +128,13 @@ class IBKRClient:
             # Register fill/commission event handlers (remove first to prevent duplicates on reconnect)
             self._ib.execDetailsEvent -= self._on_exec_details
             self._ib.commissionReportEvent -= self._on_commission_report
+            self._ib.openOrderEvent -= self._on_order_event
+            self._ib.orderStatusEvent -= self._on_order_event
             self._ib.execDetailsEvent += self._on_exec_details
             self._ib.commissionReportEvent += self._on_commission_report
-            log_info("IBKR fill/commission event handlers registered")
+            self._ib.openOrderEvent += self._on_order_event
+            self._ib.orderStatusEvent += self._on_order_event
+            log_info("IBKR fill/commission/order event handlers registered")
 
         except Exception as e:  # noqa: BLE001 - IBKR connection failure
             self._connected = False
@@ -731,6 +739,15 @@ class IBKRClient:
         """Register a callback for commission report events."""
         self._on_commission_callback = callback
 
+    def set_order_event_callback(self, callback: Callable[[IBTrade], None]) -> None:
+        """Register a callback fired on openOrderEvent + orderStatusEvent.
+
+        ib_async fires both whenever an order is placed, modified, or
+        transitions status. The callback is invoked with the full IBTrade so
+        the consumer can pull order params + status in one go.
+        """
+        self._on_order_event_callback = callback
+
     def _on_exec_details(self, trade: IBTrade, fill: Fill) -> None:
         """Handle execDetailsEvent from ib_async."""
         log_info(
@@ -755,6 +772,18 @@ class IBKRClient:
                 self._on_commission_callback(trade, fill, report)
             except Exception as e:  # noqa: BLE001 - callback failure must not crash event loop
                 log_error(f"Commission callback error: {e}")
+
+    def _on_order_event(self, trade: IBTrade) -> None:
+        """Bound to both openOrderEvent and orderStatusEvent.
+
+        ib_async fires both — sometimes redundantly — for a single transition;
+        the consumer is responsible for debouncing.
+        """
+        if self._on_order_event_callback:
+            try:
+                self._on_order_event_callback(trade)
+            except Exception as e:  # noqa: BLE001 - callback failure must not crash event loop
+                log_error(f"Order event callback error: {e}")
 
     async def _sync_missed_fills(self) -> None:
         """Sync fills missed during disconnection by requesting all session executions."""
@@ -793,6 +822,25 @@ class IBKRClient:
             return fills
         except Exception as e:  # noqa: BLE001 - execution query failure
             log_error(f"Failed to request IBKR executions: {e}")
+            return []
+
+    async def get_all_trades(self) -> list[IBTrade]:
+        """Return every IBTrade ib_async knows about for the session.
+
+        Used by IBKRExecutionService.sync_orders to reconcile the persisted
+        order log against the broker's view on connect. Includes open AND
+        completed orders. reqCompletedOrders retains ~24h on IBKR's side, so
+        live event capture still has to do the heavy lifting for multi-day
+        history — sync only fills gaps from a missed-event window.
+        """
+        if not self.is_connected():
+            return []
+        try:
+            await self._ib.reqAllOpenOrdersAsync()
+            await self._ib.reqCompletedOrdersAsync(apiOnly=False)
+            return list(self._ib.trades())
+        except Exception as e:  # noqa: BLE001 - broker query failure
+            log_error(f"Failed to fetch IBKR trades: {e}")
             return []
 
     # =========================================================================

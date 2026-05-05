@@ -17,6 +17,7 @@ from ib_async import Trade as IBTrade
 from domain.types import TradeExecutionIBKRInput, parse_tp_order_ids
 from repositories.base import DbConnection
 from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
+from repositories.trade_orders_ibkr import TradeOrderIbkrInput, TradeOrderIbkrRepository
 from repositories.trades import TradeRepository
 from repositories import Repositories
 from services.trading.trade_logger import TradeLogger
@@ -42,7 +43,14 @@ class IBKRExecutionService:
     def __init__(self, db: DbConnection) -> None:
         self._db = db
         self._exec_repo = TradeExecutionIBKRRepository(db)
+        self._orders_repo = TradeOrderIbkrRepository(db)
         self._trade_repo = TradeRepository(db)
+        # Debounce cache for order events. Both openOrderEvent and orderStatusEvent
+        # fire frequently (often duplicated for the same transition). Skipping the
+        # DB write when the perm_id's tuple hasn't changed avoids a hot-path UPSERT
+        # on every fill-progress tick. Also caches resolved trade_id so we don't
+        # re-query trades.find_by_order_id for already-linked orders.
+        self._order_event_cache: dict[int, tuple[str, float, float, Optional[UUID]]] = {}
         self._finalize_callback: Optional[FinalizeCallback] = None
         self._tp_fill_callback: Optional[TpFillCallback] = None
         self._entry_fill_callback: Optional[EntryFillCallback] = None
@@ -87,6 +95,19 @@ class IBKRExecutionService:
             loop.create_task(self._store_commission(report))
         except RuntimeError:
             log_error("No event loop for storing IBKR commission")
+
+    def on_order_event(self, trade: IBTrade) -> None:
+        """Callback for openOrderEvent + orderStatusEvent.
+
+        Schedules an async upsert into trade_orders_ibkr so the operator's
+        dashboard reflects every placement, modification, status transition,
+        cancellation, and fill — not just the fills subset.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._store_order_event(trade))
+        except RuntimeError:
+            log_error("No event loop for storing IBKR order event")
 
     async def _store_fill(self, fill: Fill, *, skip_existing: bool = False) -> None:
         """Persist a fill to the database. When skip_existing=True, skip if already stored."""
@@ -385,6 +406,95 @@ class IBKRExecutionService:
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
             log_error(f"Failed to reconcile {fill_type} fill for trade {trade_id}: {e}")
 
+    async def _store_order_event(self, trade: IBTrade) -> None:
+        """Persist an IBTrade's current state to trade_orders_ibkr.
+
+        Idempotent — repeated events for the same order roll forward into the
+        same row keyed on perm_id. Skips orders that haven't been transmitted
+        yet (perm_id == 0) since perm_id is the only IBKR-stable identifier
+        across reconnects.
+        """
+        order = trade.order
+        contract = trade.contract
+        status = trade.orderStatus
+
+        perm_id = int(getattr(order, "permId", 0) or 0)
+        if perm_id == 0:
+            return
+
+        status_str = str(getattr(status, "status", "") or "Unknown")
+        filled_qty = float(getattr(status, "filled", 0) or 0)
+        remaining_qty = float(getattr(status, "remaining", 0) or 0)
+
+        cached = self._order_event_cache.get(perm_id)
+        cached_trade_id = cached[3] if cached else None
+        if cached and cached[:3] == (status_str, filled_qty, remaining_qty):
+            return
+
+        symbol = contract.symbol if contract else ""
+        keryx_ticker = _IB_TO_KERYX.get(symbol, symbol)
+        contract_ticker = contract.localSymbol if contract else None
+
+        order_id = int(getattr(order, "orderId", 0) or 0)
+        # Reuse a cached trade_id if we've already resolved it — avoids a
+        # find_by_order_id round-trip on every status event for linked orders.
+        if cached_trade_id is not None:
+            trade_id: Optional[UUID] = cached_trade_id
+        elif order_id:
+            trade_id = await self._resolve_trade_id(order_id)
+        else:
+            trade_id = None
+
+        log_entries = trade.log or []
+        now = datetime.now(timezone.utc)
+        submitted_at = log_entries[0].time if log_entries else now
+        last_status_at = log_entries[-1].time if log_entries else now
+
+        def _coerce_price(val: object) -> Optional[float]:
+            try:
+                f = float(val)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return None
+            if math.isnan(f) or f == 0.0:
+                return None
+            return f
+
+        data: TradeOrderIbkrInput = {
+            "perm_id": perm_id,
+            "order_id": order_id,
+            "trade_id": trade_id,
+            "ticker": keryx_ticker,
+            "contract_ticker": contract_ticker,
+            "action": str(getattr(order, "action", "") or ""),
+            "order_type": str(getattr(order, "orderType", "") or ""),
+            "quantity": float(getattr(order, "totalQuantity", 0) or 0),
+            "limit_price": _coerce_price(getattr(order, "lmtPrice", None)),
+            "aux_price": _coerce_price(getattr(order, "auxPrice", None)),
+            "tif": str(getattr(order, "tif", "") or "") or None,
+            "oca_group": str(getattr(order, "ocaGroup", "") or "") or None,
+            "oca_type": int(getattr(order, "ocaType", 0) or 0) or None,
+            "parent_order_id": int(getattr(order, "parentId", 0) or 0) or None,
+            "transmit": bool(getattr(order, "transmit", True)),
+            "outside_rth": bool(getattr(order, "outsideRth", False)),
+            "status": status_str,
+            "filled_qty": filled_qty,
+            "remaining_qty": remaining_qty,
+            "avg_fill_price": _coerce_price(getattr(status, "avgFillPrice", None)),
+            "submitted_at": submitted_at,
+            "last_status_at": last_status_at,
+        }
+
+        try:
+            await self._orders_repo.upsert(data)
+            self._order_event_cache[perm_id] = (status_str, filled_qty, remaining_qty, trade_id)
+            log_debug(
+                f"Stored IBKR order: perm_id={perm_id} order_id={order_id} "
+                f"{data['action']} {data['quantity']} {data['order_type']} "
+                f"status={status_str} (trade_id={trade_id})"
+            )
+        except Exception as e:  # noqa: BLE001 - persistence failure must not crash callback
+            log_error(f"Failed to upsert IBKR order (perm_id={perm_id}): {e}")
+
     # Empty ticker means "sync all" — intentional for IBKR session-level sync
     async def sync_executions(self, ticker: str = "") -> int:
         """
@@ -418,4 +528,34 @@ class IBKRExecutionService:
                 f"Synced {count} new IBKR executions, skipped {skipped} existing "
                 f"(ticker={ticker or 'all'})"
             )
+        return count
+
+    async def sync_orders(self) -> int:
+        """Sync orders from IBKR for the current session.
+
+        Pulls everything ib_async knows about (open + completed) and upserts
+        each into trade_orders_ibkr. Used at startup to fill in orders the
+        live event listener may have missed (e.g., during a Keryx restart).
+
+        IBKR's reqCompletedOrders retains ~24h, so multi-day order history
+        relies on the live event capture — this only patches missed-event
+        gaps within the current session window.
+        """
+        from main import ibkr_client
+
+        if ibkr_client is None or not ibkr_client.is_connected():
+            return 0
+
+        ib_trades = await ibkr_client.get_all_trades()
+        count = 0
+        for ib_trade in ib_trades:
+            try:
+                await self._store_order_event(ib_trade)
+                count += 1
+            except Exception as e:  # noqa: BLE001 - sync failure on one row must not stop others
+                order_id = getattr(getattr(ib_trade, "order", None), "orderId", "?")
+                log_error(f"sync_orders: failed for orderId={order_id}: {e}")
+
+        if count > 0:
+            log_info(f"Synced {count} IBKR orders")
         return count

@@ -1,0 +1,179 @@
+"""IBKR Trade Orders Repository.
+
+Captures every IBKR order's full lifecycle (placement, status transitions,
+modifications, cancellation, fill). Mirrors trade_executions_ibkr but covers
+ALL orders, not just the fills subset — so an operator diagnosing an incident
+can see cancelled and never-filled orders without leaving Keryx.
+
+Types (TradeOrderIbkrRow, TradeOrderIbkrInput) live here rather than in
+domain/types.py because they're scoped to this single feature; if a future
+consumer needs them elsewhere, move them up.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Optional, TypedDict, cast
+from uuid import UUID
+
+from constants.market import TIMEZONE_PT
+
+from .base import BaseRepository
+
+
+class TradeOrderIbkrRow(TypedDict, total=False):
+    """Raw database row from trade_orders_ibkr table."""
+
+    id: UUID
+    perm_id: int
+    order_id: int
+    trade_id: Optional[UUID]
+    ticker: str
+    contract_ticker: Optional[str]
+    action: str
+    order_type: str
+    quantity: Decimal
+    limit_price: Optional[Decimal]
+    aux_price: Optional[Decimal]
+    tif: Optional[str]
+    oca_group: Optional[str]
+    oca_type: Optional[int]
+    parent_order_id: Optional[int]
+    transmit: Optional[bool]
+    outside_rth: Optional[bool]
+    status: str
+    filled_qty: Decimal
+    remaining_qty: Decimal
+    avg_fill_price: Optional[Decimal]
+    submitted_at: datetime
+    last_status_at: datetime
+    created_at: Optional[datetime]
+    updated_at: Optional[datetime]
+
+
+class TradeOrderIbkrInput(TypedDict, total=False):
+    """Input data for upserting an IBKR order record (full lifecycle row)."""
+
+    perm_id: int
+    order_id: int
+    trade_id: Optional[UUID]
+    ticker: str
+    contract_ticker: Optional[str]
+    action: str
+    order_type: str
+    quantity: float
+    limit_price: Optional[float]
+    aux_price: Optional[float]
+    tif: Optional[str]
+    oca_group: Optional[str]
+    oca_type: Optional[int]
+    parent_order_id: Optional[int]
+    transmit: Optional[bool]
+    outside_rth: Optional[bool]
+    status: str
+    filled_qty: float
+    remaining_qty: float
+    avg_fill_price: Optional[float]
+    submitted_at: datetime
+    last_status_at: datetime
+
+
+class TradeOrderIbkrRepository(BaseRepository):
+    """Repository for IBKR order lifecycle records."""
+
+    async def upsert(self, data: TradeOrderIbkrInput) -> Optional[UUID]:
+        """Insert or update an order record by perm_id (the IBKR-stable key).
+
+        Idempotent — repeated events for the same order roll forward into the
+        same row. Updates on conflict: status, filled_qty, remaining_qty,
+        avg_fill_price, last_status_at, plus any param fields the modify path
+        might have changed (limit_price, aux_price, quantity).
+        """
+        row = await self.fetchrow(
+            """
+            INSERT INTO trade_orders_ibkr (
+                perm_id, order_id, trade_id, ticker, contract_ticker,
+                action, order_type, quantity, limit_price, aux_price,
+                tif, oca_group, oca_type, parent_order_id, transmit, outside_rth,
+                status, filled_qty, remaining_qty, avg_fill_price,
+                submitted_at, last_status_at, updated_at
+            ) VALUES (
+                $1, $2, $3, $4, $5,
+                $6, $7, $8, $9, $10,
+                $11, $12, $13, $14, $15, $16,
+                $17, $18, $19, $20,
+                $21, $22, NOW()
+            )
+            ON CONFLICT (perm_id) DO UPDATE SET
+                order_id = EXCLUDED.order_id,
+                trade_id = COALESCE(EXCLUDED.trade_id, trade_orders_ibkr.trade_id),
+                quantity = EXCLUDED.quantity,
+                limit_price = EXCLUDED.limit_price,
+                aux_price = EXCLUDED.aux_price,
+                status = EXCLUDED.status,
+                filled_qty = EXCLUDED.filled_qty,
+                remaining_qty = EXCLUDED.remaining_qty,
+                avg_fill_price = EXCLUDED.avg_fill_price,
+                last_status_at = EXCLUDED.last_status_at,
+                updated_at = NOW()
+            RETURNING id
+            """,
+            data["perm_id"],
+            data["order_id"],
+            data.get("trade_id"),
+            data["ticker"],
+            data.get("contract_ticker"),
+            data["action"],
+            data["order_type"],
+            data["quantity"],
+            data.get("limit_price"),
+            data.get("aux_price"),
+            data.get("tif"),
+            data.get("oca_group"),
+            data.get("oca_type"),
+            data.get("parent_order_id"),
+            data.get("transmit"),
+            data.get("outside_rth"),
+            data["status"],
+            data["filled_qty"],
+            data["remaining_qty"],
+            data.get("avg_fill_price"),
+            data["submitted_at"],
+            data["last_status_at"],
+        )
+        return row["id"] if row else None
+
+    async def get_by_trade_id(self, trade_id: UUID) -> list[TradeOrderIbkrRow]:
+        """Get all orders linked to a trade, ordered by submitted_at."""
+        rows = await self.fetch(
+            """
+            SELECT id, perm_id, order_id, trade_id, ticker, contract_ticker,
+                   action, order_type, quantity, limit_price, aux_price,
+                   tif, oca_group, oca_type, parent_order_id, transmit, outside_rth,
+                   status, filled_qty, remaining_qty, avg_fill_price,
+                   submitted_at, last_status_at, created_at, updated_at
+            FROM trade_orders_ibkr
+            WHERE trade_id = $1
+            ORDER BY submitted_at ASC
+            """,
+            trade_id,
+        )
+        return cast(list[TradeOrderIbkrRow], rows)
+
+    async def get_by_date(self, target_date: date) -> list[TradeOrderIbkrRow]:
+        """Get all orders submitted on a date (in PT), all tickers."""
+        rows = await self.fetch(
+            f"""
+            SELECT id, perm_id, order_id, trade_id, ticker, contract_ticker,
+                   action, order_type, quantity, limit_price, aux_price,
+                   tif, oca_group, oca_type, parent_order_id, transmit, outside_rth,
+                   status, filled_qty, remaining_qty, avg_fill_price,
+                   submitted_at, last_status_at, created_at, updated_at
+            FROM trade_orders_ibkr
+            WHERE DATE(submitted_at AT TIME ZONE '{TIMEZONE_PT}') = $1
+            ORDER BY submitted_at ASC
+            """,
+            target_date,
+        )
+        return cast(list[TradeOrderIbkrRow], rows)

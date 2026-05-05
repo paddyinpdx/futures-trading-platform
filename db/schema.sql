@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict tyDEO3o3NXgDRdvbQgEegEIuRvZAWKFns6kE3Ut5EQghsnd6W6Dnt8MGV4T8Iog
+\restrict t7EChmf4jUUuhVO6Ytiwk2JhxIfip6OaweK6eAgpJiQzlJeS2a5KO3hETPoYeAG
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -816,6 +816,41 @@ COMMENT ON COLUMN public.trade_logs.context_time_at IS 'The logical time of the 
 
 
 --
+-- Name: trade_orders_ibkr; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.trade_orders_ibkr (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    perm_id bigint NOT NULL,
+    order_id integer NOT NULL,
+    trade_id uuid,
+    ticker text NOT NULL,
+    contract_ticker text,
+    action text NOT NULL,
+    order_type text NOT NULL,
+    quantity numeric(10,2) NOT NULL,
+    limit_price numeric(10,4),
+    aux_price numeric(10,4),
+    tif text,
+    oca_group text,
+    oca_type integer,
+    parent_order_id integer,
+    transmit boolean,
+    outside_rth boolean,
+    status text NOT NULL,
+    filled_qty numeric(10,2) DEFAULT 0 NOT NULL,
+    remaining_qty numeric(10,2) DEFAULT 0 NOT NULL,
+    avg_fill_price numeric(10,4),
+    submitted_at timestamp with time zone NOT NULL,
+    last_status_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+ALTER TABLE public.trade_orders_ibkr OWNER TO keryx;
+
+--
 -- Name: trades; Type: TABLE; Schema: public; Owner: keryx
 --
 
@@ -1396,6 +1431,22 @@ ALTER TABLE ONLY public.trade_logs
 
 
 --
+-- Name: trade_orders_ibkr trade_orders_ibkr_perm_id_key; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_orders_ibkr
+    ADD CONSTRAINT trade_orders_ibkr_perm_id_key UNIQUE (perm_id);
+
+
+--
+-- Name: trade_orders_ibkr trade_orders_ibkr_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_orders_ibkr
+    ADD CONSTRAINT trade_orders_ibkr_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: trades trades_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1756,6 +1807,27 @@ CREATE INDEX idx_trade_logs_trade_id ON public.trade_logs USING btree (trade_id)
 
 
 --
+-- Name: idx_trade_orders_ibkr_order_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_orders_ibkr_order_id ON public.trade_orders_ibkr USING btree (order_id);
+
+
+--
+-- Name: idx_trade_orders_ibkr_submitted_at; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_orders_ibkr_submitted_at ON public.trade_orders_ibkr USING btree (submitted_at);
+
+
+--
+-- Name: idx_trade_orders_ibkr_trade_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_orders_ibkr_trade_id ON public.trade_orders_ibkr USING btree (trade_id);
+
+
+--
 -- Name: idx_trades_account; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1933,6 +2005,14 @@ ALTER TABLE ONLY public.trade_logs
 
 
 --
+-- Name: trade_orders_ibkr trade_orders_ibkr_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_orders_ibkr
+    ADD CONSTRAINT trade_orders_ibkr_trade_id_fkey FOREIGN KEY (trade_id) REFERENCES public.trades(id) ON DELETE CASCADE;
+
+
+--
 -- Name: trades trades_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1967,5 +2047,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict tyDEO3o3NXgDRdvbQgEegEIuRvZAWKFns6kE3Ut5EQghsnd6W6Dnt8MGV4T8Iog
+\unrestrict t7EChmf4jUUuhVO6Ytiwk2JhxIfip6OaweK6eAgpJiQzlJeS2a5KO3hETPoYeAG
 

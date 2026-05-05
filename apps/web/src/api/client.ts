@@ -818,6 +818,42 @@ class KeryxAPI {
     return this.request(`/broker/executions/sync${params}`, { method: 'POST' })
   }
 
+  async getBrokerOrders(date: string): Promise<{
+    date: string
+    orders: Array<{
+      id: string
+      perm_id: number
+      order_id: number
+      trade_id: string | null
+      ticker: string
+      contract_ticker: string | null
+      action: string
+      order_type: string
+      quantity: number
+      limit_price: number | null
+      aux_price: number | null
+      tif: string | null
+      oca_group: string | null
+      oca_type: number | null
+      parent_order_id: number | null
+      transmit: boolean | null
+      outside_rth: boolean | null
+      status: string
+      filled_qty: number
+      remaining_qty: number
+      avg_fill_price: number | null
+      submitted_at: string
+      last_status_at: string
+    }>
+    count: number
+  }> {
+    return this.request(`/broker/orders?date=${date}`)
+  }
+
+  async syncBrokerOrders(): Promise<{ synced: number }> {
+    return this.request('/broker/orders/sync', { method: 'POST' })
+  }
+
   async getBrokerPositions(): Promise<{
     positions: Array<{
       ticker: string

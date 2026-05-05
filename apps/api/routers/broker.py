@@ -10,9 +10,13 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
+from repositories.trade_orders_ibkr import TradeOrderIbkrRow
 from schemas.responses import (
     BrokerDailyPnlResponse,
     BrokerExecutionsResponse,
+    BrokerOrderItem,
+    BrokerOrdersByTradeResponse,
+    BrokerOrdersResponse,
     BrokerPositionsResponse,
     BrokerSyncResponse,
     OpenPositionFillsResponse,
@@ -20,6 +24,7 @@ from schemas.responses import (
 )
 from utils.dependencies import get_repositories
 from utils.instruments import get_contract_multiplier
+from utils.validation import parse_uuid
 
 router = APIRouter(prefix="/broker", tags=["Broker"])
 
@@ -243,4 +248,110 @@ async def sync_broker_executions(
 
     service = IBKRExecutionService(db_pool)
     count = await service.sync_executions(ticker)
+    return BrokerSyncResponse(synced=count)
+
+
+def _to_order_item(row: TradeOrderIbkrRow) -> BrokerOrderItem:
+    """Project a trade_orders_ibkr DB row onto the API response shape."""
+    trade_id_val = row.get("trade_id")
+    limit = row.get("limit_price")
+    aux = row.get("aux_price")
+    avg = row.get("avg_fill_price")
+    return BrokerOrderItem(
+        id=str(row["id"]),
+        perm_id=int(row["perm_id"]),
+        order_id=int(row["order_id"]),
+        trade_id=str(trade_id_val) if trade_id_val else None,
+        ticker=row["ticker"],
+        contract_ticker=row.get("contract_ticker"),
+        action=row["action"],
+        order_type=row["order_type"],
+        quantity=float(row["quantity"]),
+        limit_price=float(limit) if limit is not None else None,
+        aux_price=float(aux) if aux is not None else None,
+        tif=row.get("tif"),
+        oca_group=row.get("oca_group"),
+        oca_type=row.get("oca_type"),
+        parent_order_id=row.get("parent_order_id"),
+        transmit=row.get("transmit"),
+        outside_rth=row.get("outside_rth"),
+        status=row["status"],
+        filled_qty=float(row["filled_qty"]),
+        remaining_qty=float(row["remaining_qty"]),
+        avg_fill_price=float(avg) if avg is not None else None,
+        submitted_at=row["submitted_at"].isoformat(),
+        last_status_at=row["last_status_at"].isoformat(),
+    )
+
+
+@router.get(
+    "/orders",
+    summary="IBKR Orders for Date",
+    response_model=BrokerOrdersResponse,
+)
+async def get_broker_orders(
+    target_date: date = Query(alias="date", description="Date (YYYY-MM-DD)"),
+    repos: Repositories = Depends(get_repositories),
+) -> BrokerOrdersResponse:
+    """Full order lifecycle (placement, status, modify, cancel, fill) for a date.
+
+    Use this to diagnose what IBKR did with each order without leaving Keryx.
+    The trade_executions_ibkr fills view shows only Filled rows; this view
+    shows everything — including the Cancelled and never-filled orders that
+    are usually only visible in the IBKR mobile app.
+    """
+    rows = await repos.trade_orders_ibkr.get_by_date(target_date)
+    items = [_to_order_item(r) for r in rows]
+    return BrokerOrdersResponse(
+        date=target_date.isoformat(),
+        orders=items,
+        count=len(items),
+    )
+
+
+@router.get(
+    "/orders/by-trade/{trade_id}",
+    summary="IBKR Orders for Trade",
+    response_model=BrokerOrdersByTradeResponse,
+)
+async def get_broker_orders_by_trade(
+    trade_id: str,
+    repos: Repositories = Depends(get_repositories),
+) -> BrokerOrdersByTradeResponse:
+    """Every IBKR order linked to a specific Keryx trade.
+
+    Includes the entry parent, the OCA stop+TPs, any modifications (cancel-and-
+    replace produces fresh rows), and any market-exit children — the full
+    audit trail for a single trade.
+    """
+    trade_uuid = parse_uuid(trade_id, "trade_id")
+    rows = await repos.trade_orders_ibkr.get_by_trade_id(trade_uuid)
+    items = [_to_order_item(r) for r in rows]
+    return BrokerOrdersByTradeResponse(
+        trade_id=str(trade_uuid),
+        orders=items,
+        count=len(items),
+    )
+
+
+@router.post(
+    "/orders/sync",
+    summary="Sync IBKR Orders",
+    response_model=BrokerSyncResponse,
+)
+async def sync_broker_orders() -> BrokerSyncResponse:
+    """Re-fetch all orders from IBKR for the current session and upsert.
+
+    Useful after a Keryx restart that may have missed openOrder/orderStatus
+    events while disconnected. IBKR's reqCompletedOrders retains ~24h, so
+    multi-day history relies on the live event stream.
+    """
+    from main import db_pool
+    from services.ibkr_execution_service import IBKRExecutionService
+
+    if db_pool is None:
+        return BrokerSyncResponse(synced=0, error="Database not available")
+
+    service = IBKRExecutionService(db_pool)
+    count = await service.sync_orders()
     return BrokerSyncResponse(synced=count)

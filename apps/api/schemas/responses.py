@@ -715,6 +715,50 @@ class BrokerSyncResponse(BaseModel):
     error: Optional[str] = Field(default=None, description="Error message if sync failed")
 
 
+class BrokerOrderItem(BaseModel):
+    """One row from trade_orders_ibkr (full lifecycle of a single IBKR order)."""
+
+    id: str = Field(description="Keryx row UUID")
+    perm_id: int = Field(description="IBKR permanent order ID (stable across sessions)")
+    order_id: int = Field(description="IBKR session-scoped order ID")
+    trade_id: Optional[str] = Field(default=None, description="Linked Keryx trade UUID")
+    ticker: str = Field(description="Keryx ticker (e.g., MES, MNQ)")
+    contract_ticker: Optional[str] = Field(default=None, description="IBKR contract symbol")
+    action: str = Field(description="BUY or SELL")
+    order_type: str = Field(description="MKT / LMT / STP / STP_LMT")
+    quantity: float = Field(description="Order quantity")
+    limit_price: Optional[float] = Field(default=None)
+    aux_price: Optional[float] = Field(default=None, description="Stop trigger price")
+    tif: Optional[str] = Field(default=None, description="DAY / GTC / GTD")
+    oca_group: Optional[str] = Field(default=None)
+    oca_type: Optional[int] = Field(default=None)
+    parent_order_id: Optional[int] = Field(default=None)
+    transmit: Optional[bool] = Field(default=None)
+    outside_rth: Optional[bool] = Field(default=None)
+    status: str = Field(description="Latest IBKR status")
+    filled_qty: float = Field(description="Quantity filled so far")
+    remaining_qty: float = Field(description="Quantity still working")
+    avg_fill_price: Optional[float] = Field(default=None)
+    submitted_at: str = Field(description="ISO timestamp of first sighting")
+    last_status_at: str = Field(description="ISO timestamp of most recent status change")
+
+
+class BrokerOrdersResponse(BaseModel):
+    """Response from GET /broker/orders."""
+
+    date: str = Field(description="Date (YYYY-MM-DD)")
+    orders: list[BrokerOrderItem] = Field(description="All IBKR orders submitted on the day")
+    count: int = Field(description="Number of orders")
+
+
+class BrokerOrdersByTradeResponse(BaseModel):
+    """Response from GET /broker/orders/by-trade/{trade_id}."""
+
+    trade_id: str = Field(description="Trade UUID")
+    orders: list[BrokerOrderItem] = Field(description="All IBKR orders linked to this trade")
+    count: int = Field(description="Number of orders")
+
+
 class BrokerDailyPnlResponse(BaseModel):
     """Response from GET /broker/daily-pnl."""
 
