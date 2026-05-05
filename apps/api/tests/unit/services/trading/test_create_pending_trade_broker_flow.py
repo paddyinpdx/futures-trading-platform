@@ -140,7 +140,7 @@ async def test_live_missing_stop_raises_before_insert(db, mock_ibkr):
                 alert=_alert_dict(),
                 limit_price=5995.0,
                 ticker="MES",
-                exit_settings_override=bad_exit_settings,  # type: ignore[arg-type]
+                exit_settings_override=bad_exit_settings,
                 quantity_override=1,
             )
 

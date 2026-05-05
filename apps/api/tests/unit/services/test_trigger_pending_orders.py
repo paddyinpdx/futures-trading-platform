@@ -670,7 +670,7 @@ class TestBrokerAwareBranches:
         service = TradeService(db, _CONFIG)
         bracket = AsyncMock()
         bracket.request_close = AsyncMock(return_value=True)
-        service.bracket = bracket  # type: ignore[assignment]
+        service.bracket = bracket
 
         trade_id = await insert_test_trade(
             db,
@@ -702,7 +702,7 @@ class TestBrokerAwareBranches:
         service = TradeService(db, _CONFIG)
         bracket = AsyncMock()
         bracket.request_close = AsyncMock(side_effect=RuntimeError("broker offline"))
-        service.bracket = bracket  # type: ignore[assignment]
+        service.bracket = bracket
 
         trade_id = await insert_test_trade(
             db,
