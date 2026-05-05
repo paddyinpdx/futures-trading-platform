@@ -325,7 +325,7 @@ class DataRequirementResponse(BaseModel):
     coverage_pct: float = Field(default=0, description="Percentage of expected data available")
     available: int = Field(default=0, description="Number of data points available")
     expected: int = Field(default=0, description="Number of data points expected")
-    priority: str = Field(description="Trade Alerts, Restrictions, Position, Exit Conditions")
+    priority: str = Field(description="Trade Alerts, Position, Exit Conditions")
     details: str = Field(default="", description="Human-readable details about availability")
     proximity_threshold: Optional[int] = Field(
         default=None, description="Max distance (points) for zones to be considered relevant"

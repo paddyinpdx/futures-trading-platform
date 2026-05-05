@@ -152,7 +152,6 @@ class TestTransformPendingTrade:
             "manual": True,
             "quantity": 1,
             "initial_quantity": 1,
-            "approval_required": False,
             "tighter_stop_triggered": False,
             "qualification_details": {"boost": 5},
             "qualification_trace": None,
@@ -235,7 +234,6 @@ class TestTransformPendingTrade:
             "targets",
             # Pending-specific
             "limit_price",
-            "approval_required",
             "exit_reason",
             # Zeroed P&L
             "points",

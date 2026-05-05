@@ -1380,7 +1380,7 @@ class TradeOpeningSubscriber:
             result_action = result.get("action", "opened")
             if result_action == "opened":
                 log_debug(f"Trade opened from alert {event.alert_id}: {result.get('trade_id')}")
-            elif result_action in ("approval_required", "pending"):
+            elif result_action == "pending":
                 log_debug(
                     f"Pending order created from alert {event.alert_id}: {result.get('trade_id')}"
                 )

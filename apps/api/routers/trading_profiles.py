@@ -218,7 +218,7 @@ async def create_profile(
     Profile names must be unique (case-insensitive).
     A profile contains:
     - Position settings (what to trade)
-    - Entry settings (qualification + restrictions)
+    - Entry settings (qualification)
     - Exit settings (long/short exit conditions)
     """
     try:

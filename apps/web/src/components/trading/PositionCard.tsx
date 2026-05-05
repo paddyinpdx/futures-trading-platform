@@ -287,9 +287,6 @@ export function PositionCard({
                 @ ${formatPrice(position.entry_price)}
               </span>
             )}
-            {isPending && !isCancelledPending && position.approval_required && (
-              <Badge className='bg-red-600 text-white text-xs'>Approval Required</Badge>
-            )}
           </CardTitle>
           <div className='text-xs text-muted-foreground'>
             {isPending

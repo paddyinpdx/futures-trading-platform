@@ -883,7 +883,6 @@ class TestCBRecheckCallerHandling:
     async def test_returns_blocked_result(self, db_pool, system_config):
         """open_trade_from_qualified_alert catches CB error and returns proper result dict."""
         service = _make_service(db_pool, system_config)
-        service.check_restrictions = AsyncMock(return_value=False)
         service._create_trade = AsyncMock(side_effect=CircuitBreakerBlockedError(-1650.0, 1500.0))
 
         alert_id = uuid4()

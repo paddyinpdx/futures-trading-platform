@@ -522,9 +522,6 @@ class TradeItem(BaseModel):
     tvid: Optional[str] = Field(
         default=None, description="TradingView alert ID for chart correlation"
     )
-    approval_required: Optional[bool] = Field(
-        default=None, description="Whether pending trade requires approval"
-    )
 
     # Timestamps
     created_at: Any = Field(default=None, description="Trade creation timestamp")
@@ -550,7 +547,7 @@ class PendingTradeItem(BaseModel):
 
     Uses the same base fields as open/closed trade responses (from
     transform_base_trade_fields + transform_target_fields), plus pending-specific
-    fields: limit_price, approval_required, exit_reason.
+    fields: limit_price, exit_reason.
     """
 
     id: Any = Field(description="Trade UUID")
@@ -565,7 +562,6 @@ class PendingTradeItem(BaseModel):
     opened_at: Any = Field(description="When order was created")
     # Pending-specific fields
     limit_price: Optional[float] = Field(default=None, description="Limit entry price")
-    approval_required: bool = Field(default=False, description="Whether order requires approval")
     exit_reason: Optional[str] = Field(
         default=None,
         description="Why pending order was cancelled: 'cancelled' (manual), "
@@ -1442,9 +1438,6 @@ class TradeAlertItem(BaseModel):
     )
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
-    )
-    trade_approval_required: Optional[bool] = Field(
-        default=None, description="Whether pending trade requires manual approval"
     )
     trade_skip_reason: Optional[str] = Field(
         default=None, description="If qualified but blocked from trading, stores the reason"

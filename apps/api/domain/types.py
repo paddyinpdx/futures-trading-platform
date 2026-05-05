@@ -183,7 +183,6 @@ class TradeRow(TypedDict, total=False):
     ema_reclaimed: bool
     ema_reclaim_start: Optional[datetime]
     backtest_run_id: Optional[UUID]
-    approval_required: bool
     quantity: int
     exit_settings: Optional[JsonValue]
     ema_at_open: Optional[Decimal]
@@ -283,7 +282,6 @@ class TradeCreateInput(TypedDict, total=False):
     exit_settings: Optional[JsonValue]
     trade_alert_qualification_id: Optional[UUID]
     backtest_run_id: Optional[UUID]
-    approval_required: bool
     config_snapshot: Optional[JsonValue]
     opened_at: Optional[datetime]  # For backtests
     ema_at_open: Optional[Decimal]  # EMA price at trade entry for exit tracking
@@ -311,7 +309,6 @@ class TradeUpdateInput(TypedDict, total=False):
     peak_pnl_pts: Decimal
     ema_reclaimed: bool
     ema_reclaim_start: Optional[datetime]
-    approval_required: bool
     status: str
     entry_order_id: Optional[str]
     stop_order_id: Optional[str]
@@ -339,9 +336,7 @@ class TradeActionResultDict(TypedDict, total=False):
     """
 
     # Always present
-    action: (
-        str  # "opened", "skip", "disabled", "pending", "approval_required", "requires_confirmation"
-    )
+    action: str  # "opened", "skip", "disabled", "pending", "requires_confirmation"
 
     # Present for most actions
     alert_id: Optional[str]
@@ -401,6 +396,10 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     # Legacy REV / FVGREV fields
     fvgrev_invalid_price: float  # Extreme low/high that invalidates setup
     confirm_time: str  # HH:MM in PT (FVGREV, e.g. "09:45") or ISO datetime (REV legacy)
+    # FVGREV source TF (from fvgrev-monitor.pine field 12): "15m"/"30m"/"1H"/"4H".
+    # Used to compare backtest performance across multiple monitors run at
+    # different htfInput values. Absent for FVGREV from fvg-detector.pine.
+    source_tf: str
     # TVID for chart-to-Keryx correlation
     tvid: str  # 6-digit zero-padded ID from TradingView indicator
 
@@ -649,7 +648,6 @@ class TradeAlertWithQualification(TypedDict, total=False):
     backtest_run_id: Optional[UUID]
 
     # Computed fields (EXISTS checks)
-    trade_approval_required: bool
     traded: bool
 
 
@@ -1558,7 +1556,7 @@ class TradeOpeningHandlerResultDict(TypedDict, total=False):
     Event bus ignores return value.
     """
 
-    action: str  # "opened", "skip", "error", "approval_required"
+    action: str  # "opened", "skip", "error"
     reason: Optional[str]
     trade: Optional[TradeRow]
 

@@ -129,7 +129,6 @@ export interface PendingOrder {
   trading_account: string
   price_profit_target?: number | null
   stop?: StopInfo | null
-  approval_required?: boolean
   /** Why pending order was cancelled (null if still active) */
   exit_reason?: 'cancelled' | 'eod_pending' | 'invalidated' | null
 }

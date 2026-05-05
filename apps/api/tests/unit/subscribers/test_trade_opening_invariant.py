@@ -118,22 +118,6 @@ class TestTradeOpeningInvariant:
         assert skip_reason is None
 
     @pytest.mark.asyncio
-    async def test_approval_required_no_skip_reason(self, db):
-        """When trade needs approval (pending), trade_skip_reason remains NULL."""
-        alert_id, qual_id = await _insert_alert_and_qualification(db)
-        engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
-            return_value={"action": "approval_required", "trade_id": str(uuid4()), "trade": {}}
-        )
-        subscriber = self._make_subscriber(db, trading_engine=engine)
-
-        result = await subscriber.handle(_make_event(alert_id, qual_id))
-
-        assert result["action"] == "approval_required"
-        skip_reason = await _get_skip_reason(db, alert_id)
-        assert skip_reason is None
-
-    @pytest.mark.asyncio
     async def test_pending_no_skip_reason(self, db):
         """When engine returns pending, trade_skip_reason remains NULL."""
         alert_id, qual_id = await _insert_alert_and_qualification(db)

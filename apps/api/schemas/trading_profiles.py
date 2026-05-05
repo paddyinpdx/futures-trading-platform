@@ -6,7 +6,7 @@ single source of truth for all trading configuration.
 """
 
 from datetime import datetime
-from typing import Any, Literal, Optional, Union
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -535,25 +535,6 @@ class EarlyAdverseExitSettings(BaseModel):
     )
 
 
-class RestrictionCriterion(BaseModel):
-    """
-    Auto-trade restriction criterion.
-
-    When any restriction condition is NOT met, trades require manual approval
-    instead of auto-executing.
-    """
-
-    id: str = Field(..., description="Unique ID for UI tracking")
-    type: Literal["price", "time"] = Field(..., description="Restriction type")
-    operator: Literal["above", "below", "after", "before"] = Field(
-        ..., description="Comparison operator"
-    )
-    ticker: Optional[str] = Field(None, description="Ticker for price restrictions (SPX, MES, MNQ)")
-    value: Union[float, str] = Field(
-        ..., description="Price value (float) or time string (HH:MM in PT)"
-    )
-
-
 class ExitSettings(BaseModel):
     """
     Exit configuration for a trade or profile.
@@ -637,10 +618,6 @@ class ManagementSettings(BaseModel):
         description="Block new auto-trades after this time during RTH (HH:MM in PT). "
         "Does not apply during extended hours. None = disabled.",
     )
-    restrictions: list[RestrictionCriterion] = Field(
-        default_factory=list,
-        description="Auto-trade restrictions - if any condition not met, trade requires approval",
-    )
     daily_loss_limit: Optional[float] = Field(
         default=None,
         ge=0,
@@ -678,6 +655,7 @@ class ManagementSettings(BaseModel):
             data.pop("rev_as_exit", None)
             data.pop("rev_as_exit_skip_gates", None)
             data.pop("rev_exit_outside_windows", None)
+            data.pop("restrictions", None)
             # Migrate close_trades_at_end_of_rth → close_trades_before_on_session
             # (runs before the older allow_extended_hours shim so the more-recent
             # explicit key wins if both somehow coexist).
@@ -712,14 +690,10 @@ class ProfileSettings(BaseModel):
 
     **Entry** (when to enter):
     - Qualification: confidence thresholds, level context, time adjustments
-    - Restrictions: price/time conditions that require manual approval if not met
 
     **Exit** (when to exit):
     - long_exit_settings: Take profit, stop loss, breakeven for bullish trades
     - short_exit_settings: Take profit, stop loss, breakeven for bearish trades
-
-    Note: "Entry" settings are split between qualification and management.restrictions
-    in the data model, but presented together in the UI.
 
     IMPORTANT: When renaming or restructuring fields in this model (or any nested model
     it references), also update the `path` props on `<Label>` components in

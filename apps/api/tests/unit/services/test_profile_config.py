@@ -5,7 +5,6 @@ Tests the profile configuration service including:
 - Loading active profile from database
 - In-memory caching (cache hit, invalidation, override precedence)
 - Merging system config with profile settings
-- Retrieving restrictions from active profile
 
 Tests mock _get_active_profile() to simulate DB responses.
 """
@@ -51,41 +50,8 @@ def base_exit_settings():
 
 
 @pytest.fixture
-def profile_with_restrictions(base_exit_settings):
-    """Profile with auto-trade restrictions."""
-    return {
-        "name": "TEST_PROFILE",
-        "is_active": True,
-        "is_system": False,
-        "settings": {
-            "position": {"ticker": "MES", "quantity": 1},
-            "qualification": {},
-            "management": {
-                "exit_settings": base_exit_settings,
-                "max_open_contracts_rth": 3,
-                "restrictions": [
-                    {
-                        "id": "r1",
-                        "type": "price",
-                        "operator": "above",
-                        "ticker": "SPX",
-                        "value": 6000,
-                    },
-                    {
-                        "id": "r2",
-                        "type": "time",
-                        "operator": "after",
-                        "value": "09:00",
-                    },
-                ],
-            },
-        },
-    }
-
-
-@pytest.fixture
-def profile_without_restrictions(base_exit_settings):
-    """Profile without any restrictions."""
+def base_profile(base_exit_settings):
+    """Standard active profile."""
     return {
         "name": "DEFAULT",
         "is_active": True,
@@ -102,121 +68,6 @@ def profile_without_restrictions(base_exit_settings):
 
 
 # =============================================================================
-# get_restrictions() Tests
-# =============================================================================
-
-
-class TestGetRestrictions:
-    """Tests for ProfileConfigService.get_restrictions()."""
-
-    @pytest.mark.asyncio
-    async def test_returns_restrictions_when_profile_has_them(
-        self, mock_db_pool, system_config, profile_with_restrictions
-    ):
-        """Should return list of RestrictionCriterion from active profile."""
-        service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=profile_with_restrictions)
-
-        restrictions = await service.get_restrictions()
-
-        assert len(restrictions) == 2
-        # RestrictionCriterion is a Pydantic model, use attribute access
-        assert restrictions[0].type == "price"
-        assert restrictions[0].operator == "above"
-        assert restrictions[0].ticker == "SPX"
-        assert restrictions[0].value == 6000
-        assert restrictions[1].type == "time"
-        assert restrictions[1].operator == "after"
-        assert restrictions[1].value == "09:00"
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_list_when_no_restrictions(
-        self, mock_db_pool, system_config, profile_without_restrictions
-    ):
-        """Should return empty list when profile has no restrictions."""
-        service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=profile_without_restrictions)
-
-        restrictions = await service.get_restrictions()
-
-        assert restrictions == []
-
-    @pytest.mark.asyncio
-    async def test_raises_error_when_no_active_profile(self, mock_db_pool, system_config):
-        """Should raise ProfileValidationError when no active profile is loaded."""
-        from services.profile_config import ProfileValidationError
-
-        service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=None)
-
-        with pytest.raises(ProfileValidationError):
-            await service.get_restrictions()
-
-
-# =============================================================================
-# has_restrictions() Tests
-# =============================================================================
-
-
-class TestHasRestrictions:
-    """Tests for ProfileConfigService.has_restrictions()."""
-
-    @pytest.mark.asyncio
-    async def test_returns_true_when_restrictions_exist(
-        self, mock_db_pool, system_config, profile_with_restrictions
-    ):
-        """Should return True when profile has restrictions."""
-        service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=profile_with_restrictions)
-
-        assert await service.has_restrictions() is True
-
-    @pytest.mark.asyncio
-    async def test_returns_false_when_no_restrictions(
-        self, mock_db_pool, system_config, profile_without_restrictions
-    ):
-        """Should return False when profile has no restrictions."""
-        service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=profile_without_restrictions)
-
-        assert await service.has_restrictions() is False
-
-    @pytest.mark.asyncio
-    async def test_raises_error_when_no_active_profile(self, mock_db_pool, system_config):
-        """Should raise ProfileValidationError when no active profile is loaded."""
-        from services.profile_config import ProfileValidationError
-
-        service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=None)
-
-        with pytest.raises(ProfileValidationError):
-            await service.has_restrictions()
-
-    @pytest.mark.asyncio
-    async def test_returns_false_when_restrictions_list_is_empty(
-        self, mock_db_pool, system_config, base_exit_settings
-    ):
-        """Should return False when restrictions list is explicitly empty."""
-        service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(
-            return_value={
-                "name": "EMPTY_RESTRICTIONS",
-                "settings": {
-                    "position": {"ticker": "MES", "quantity": 1},
-                    "qualification": {},
-                    "management": {
-                        "exit_settings": base_exit_settings,
-                        "max_open_contracts_rth": 3,
-                        "restrictions": [],
-                    },
-                },
-            }
-        )
-
-        assert await service.has_restrictions() is False
-
-
-# =============================================================================
 # load_active_profile() Tests
 # =============================================================================
 
@@ -226,19 +77,19 @@ class TestLoadActiveProfile:
 
     @pytest.mark.asyncio
     async def test_loads_active_profile_from_database(
-        self, mock_db_pool, system_config, profile_with_restrictions
+        self, mock_db_pool, system_config, base_profile
     ):
         """Should load active profile from database."""
         service = ProfileConfigService(mock_db_pool, system_config)
 
         # Mock the repository
         mock_repo = AsyncMock()
-        mock_repo.get_active.return_value = profile_with_restrictions
+        mock_repo.get_active.return_value = base_profile
         service._profile_repo = mock_repo
 
         result = await service.load_active_profile()
 
-        assert result == profile_with_restrictions
+        assert result == base_profile
         mock_repo.get_active.assert_called_once()
 
     @pytest.mark.asyncio
@@ -317,12 +168,10 @@ class TestProfileSettingsCache:
     """
 
     @pytest.mark.asyncio
-    async def test_second_call_uses_cache(
-        self, mock_db_pool, system_config, profile_without_restrictions
-    ):
+    async def test_second_call_uses_cache(self, mock_db_pool, system_config, base_profile):
         """Second call to get_profile_settings() should not hit the DB."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=profile_without_restrictions)
+        service._get_active_profile = AsyncMock(return_value=base_profile)
 
         first = await service.get_profile_settings()
         second = await service.get_profile_settings()
@@ -334,11 +183,11 @@ class TestProfileSettingsCache:
 
     @pytest.mark.asyncio
     async def test_invalidate_cache_forces_db_lookup(
-        self, mock_db_pool, system_config, profile_without_restrictions
+        self, mock_db_pool, system_config, base_profile
     ):
         """After invalidate_cache(), next call must re-query the DB."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=profile_without_restrictions)
+        service._get_active_profile = AsyncMock(return_value=base_profile)
 
         await service.get_profile_settings()
         assert service._get_active_profile.call_count == 1
@@ -387,7 +236,7 @@ class TestProfileSettingsCache:
 
     @pytest.mark.asyncio
     async def test_backtest_override_takes_precedence_over_cache(
-        self, mock_db_pool, system_config, profile_without_restrictions
+        self, mock_db_pool, system_config, base_profile
     ):
         """Backtest override should be returned even when cache is populated."""
         from schemas.trading_profiles import (
@@ -400,7 +249,7 @@ class TestProfileSettingsCache:
         )
 
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=profile_without_restrictions)
+        service._get_active_profile = AsyncMock(return_value=base_profile)
 
         # Populate cache
         cached = await service.get_profile_settings()
@@ -424,7 +273,7 @@ class TestProfileSettingsCache:
 
     @pytest.mark.asyncio
     async def test_cache_restored_after_backtest_override_cleared(
-        self, mock_db_pool, system_config, profile_without_restrictions
+        self, mock_db_pool, system_config, base_profile
     ):
         """After clearing backtest override, cache is still valid."""
         from schemas.trading_profiles import (
@@ -437,7 +286,7 @@ class TestProfileSettingsCache:
         )
 
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=profile_without_restrictions)
+        service._get_active_profile = AsyncMock(return_value=base_profile)
 
         # Populate cache
         await service.get_profile_settings()
@@ -460,12 +309,10 @@ class TestProfileSettingsCache:
         service._get_active_profile.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_downstream_methods_use_cache(
-        self, mock_db_pool, system_config, profile_without_restrictions
-    ):
+    async def test_downstream_methods_use_cache(self, mock_db_pool, system_config, base_profile):
         """get_management_settings() and other methods benefit from the cache."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._get_active_profile = AsyncMock(return_value=profile_without_restrictions)
+        service._get_active_profile = AsyncMock(return_value=base_profile)
 
         await service.get_management_settings()
         await service.get_position_settings()

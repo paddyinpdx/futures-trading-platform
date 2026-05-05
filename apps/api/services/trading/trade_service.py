@@ -219,8 +219,7 @@ class TradeService:
 
         This is the main entry point for opening trades. It:
         1. Processes the alert through qualification pipeline
-        2. Checks profile restrictions
-        3. Opens a trade or creates a pending order
+        2. Opens a trade or creates a pending order
 
         Args:
             alert: Alert data dictionary
@@ -264,36 +263,6 @@ class TradeService:
             if result.alert_id is None:
                 raise ValueError("ready_to_trade action requires alert_id")
             alert_id = result.alert_id
-
-            # FIRST: Check profile restrictions (short-circuit to pending if restricted)
-            restrictions_apply = await self.check_restrictions()
-
-            if restrictions_apply:
-                # Restrictions not met - create pending order with approval_required=True
-                alert_price = alert.get("price")
-                current_price = float(alert_price) if alert_price is not None else 0.0
-                trade = await self.create_pending_trade(
-                    alert_id,
-                    alert,
-                    limit_price=current_price,
-                    trade_alert_qualification_id=result.trade_alert_qualification_id,
-                    account_name=account_name,
-                    approval_required=True,
-                    time_context=time_context,
-                    position_config=position_config,
-                    profile_name=profile_name,
-                    backtest_run_id=backtest_run_id,
-                )
-                return {
-                    "action": "approval_required",
-                    "trade_id": str(trade["id"]),
-                    "alert_id": str(alert_id),
-                    "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
-                    if result.trade_alert_qualification_id
-                    else None,
-                    "trade": trade,
-                    "reason": "profile restrictions",
-                }
 
             # Open the trade
             try:
@@ -374,35 +343,6 @@ class TradeService:
         Returns:
             Result dict with action, trade info, etc.
         """
-        # Check profile restrictions
-        restrictions_apply = await self.check_restrictions()
-
-        if restrictions_apply:
-            # Restrictions not met - create pending order with approval_required=True
-            current_price = float(alert.get("price") or 0)
-            trade = await self.create_pending_trade(
-                alert_id,
-                alert,
-                limit_price=current_price,
-                trade_alert_qualification_id=trade_alert_qualification_id,
-                account_name=account_name,
-                approval_required=True,
-                time_context=time_context,
-                position_config=position_config,
-                profile_name=profile_name,
-                backtest_run_id=backtest_run_id,
-            )
-            return {
-                "action": "approval_required",
-                "trade_id": str(trade["id"]),
-                "alert_id": str(alert_id),
-                "trade_alert_qualification_id": str(trade_alert_qualification_id)
-                if trade_alert_qualification_id
-                else None,
-                "trade": trade,
-                "reason": "profile restrictions",
-            }
-
         # Open the trade
         try:
             trade = await self._create_trade(
@@ -448,7 +388,6 @@ class TradeService:
         ticker: Optional[str] = None,
         targets: Optional[list[TargetDict]] = None,
         price_stop_loss: Optional[float] = None,
-        approval_required: bool = False,
         time_context: Optional[TimeContext] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
@@ -550,7 +489,6 @@ class TradeService:
             "quantity": trade_quantity,
             # ExitSettingsDict is JSON-serializable, cast for TradeCreateInput
             "exit_settings": cast(JsonValue, exit_settings) if exit_settings else None,
-            "approval_required": approval_required,
             "opened_at": simulation_timestamp,
             "alert_source": alert.get("source"),
         }
@@ -2081,89 +2019,6 @@ class TradeService:
         return await self.trade_repo.get_trades_by_run(
             CLOSED_STATUSES, run_id, day_start=day_start, day_end=day_end
         )
-
-    # =========================================================================
-    # PUBLIC API - Utilities
-    # =========================================================================
-
-    async def check_restrictions(self) -> bool:
-        """
-        Check if any auto-trade restrictions are not met.
-
-        Evaluates profile restrictions against current prices and time.
-        If ANY restriction is not met, returns True (approval required).
-
-        Returns:
-            True if trade requires approval (restrictions not met)
-            False if auto-trading is allowed (all restrictions pass or no restrictions)
-        """
-        config_service = get_profile_config_service()
-        if not config_service:
-            return False
-
-        restrictions = await config_service.get_restrictions()
-        if not restrictions:
-            return False
-
-        current_time_pt = self._now()
-
-        for restriction in restrictions:
-            restriction_type = restriction.type
-            operator = restriction.operator
-            value = restriction.value
-
-            if restriction_type == "price":
-                ticker = restriction.ticker
-                if not ticker:
-                    log_warning("Price restriction missing ticker field - skipping")
-                    continue
-
-                # Get current price from DB
-                current_price = None
-                if self.price_provider:
-                    current_price = await self.price_provider.get_price(ticker)
-
-                if current_price is None:
-                    log_warning(f"Cannot check price restriction: no price for {ticker}")
-                    return True
-
-                threshold = float(value)
-                if operator == "above" and current_price <= threshold:
-                    log_info(
-                        f"Restriction triggered: {ticker} ${current_price:.2f} must be "
-                        f"above ${threshold:.2f} for auto-trading"
-                    )
-                    return True
-                elif operator == "below" and current_price >= threshold:
-                    log_info(
-                        f"Restriction triggered: {ticker} ${current_price:.2f} must be "
-                        f"below ${threshold:.2f} for auto-trading"
-                    )
-                    return True
-
-            elif restriction_type == "time":
-                try:
-                    time_parts = str(value).split(":")
-                    threshold_time = time(int(time_parts[0]), int(time_parts[1]))
-                    current_time_only = current_time_pt.time()
-
-                    if operator == "after" and current_time_only <= threshold_time:
-                        log_info(
-                            f"Restriction triggered: time {current_time_only.strftime('%H:%M')} "
-                            f"must be after {threshold_time.strftime('%H:%M')} PT for auto-trading"
-                        )
-                        return True
-                    elif operator == "before" and current_time_only >= threshold_time:
-                        log_info(
-                            f"Restriction triggered: time {current_time_only.strftime('%H:%M')} "
-                            f"must be before {threshold_time.strftime('%H:%M')} PT for auto-trading"
-                        )
-                        return True
-                except (ValueError, IndexError) as e:
-                    log_error(f"Invalid time restriction value '{value}': {e}")
-                    return True
-
-        return False
 
     # =========================================================================
     # PRIVATE - Trade Creation

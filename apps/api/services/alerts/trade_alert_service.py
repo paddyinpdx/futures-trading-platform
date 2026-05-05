@@ -8,7 +8,7 @@ Event-Driven Flow:
     1. Handler calls TradeAlertService.store_trade_alert()
     2. TradeAlertService stores alert → publishes TradeAlertStoredEvent
     3. AlertQualifierSubscriber qualifies → publishes TradeAlertQualifiedEvent
-    4. TradeOpeningSubscriber checks restrictions → calls TradeManagementService.open_trade()
+    4. TradeOpeningSubscriber → calls TradeManagementService.open_trade()
 
 Usage:
     from services.alerts import TradeAlertService

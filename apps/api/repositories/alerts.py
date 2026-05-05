@@ -220,11 +220,6 @@ class AlertRepository(BaseRepository):
                 EXISTS (
                     SELECT 1 FROM trades t
                     {traded_filter}
-                      AND t.status = 'pending' AND t.approval_required = true
-                ) as trade_approval_required,
-                EXISTS (
-                    SELECT 1 FROM trades t
-                    {traded_filter}
                       AND t.status IN ('open', 'closed', 'closing')
                 ) as traded,
                 -- For FVGREV alerts: resolve zone DB id from zone TVID

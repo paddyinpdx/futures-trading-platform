@@ -12,7 +12,6 @@ export type { EditableTarget, PartialExit, Position, PositionsPnL, Target } from
 export type {
   ExitSettings,
   PositionSettings,
-  RestrictionCriterion,
   TimeWindow,
   TradingProfile,
   TradingProfileCreate,

@@ -144,9 +144,6 @@ class TestCheckBacktestRequirements:
         profile_settings = {
             "position": {"ticker": "MES"},
             "management": {
-                "restrictions": [
-                    {"type": "price", "ticker": "SPX", "operator": "above", "value": 6000}
-                ],
                 "exit_on_loss_of_ema": {"ema": 8},
             },
         }
@@ -165,7 +162,6 @@ class TestCheckBacktestRequirements:
         assert "2025-01-15" in summary
 
         # Should have priority sections
-        assert "Restrictions" in summary
         assert "Position" in summary
         assert "Exit Conditions" in summary
 
@@ -244,10 +240,6 @@ class TestExtractRequirementsIntegration:
             "position": {"ticker": "MES", "quantity": 2},
             "qualification": {},
             "management": {
-                "restrictions": [
-                    {"type": "price", "ticker": "SPX", "operator": "above", "value": 6000},
-                    {"type": "time", "operator": "after", "value": "09:30"},
-                ],
                 "exit_settings": {
                     "stop_loss": {"initial": 15.0},  # Points against trade (always positive)
                 },

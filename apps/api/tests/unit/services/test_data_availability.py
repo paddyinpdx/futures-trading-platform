@@ -91,11 +91,8 @@ class TestExtractRequirementsFromProfile:
         assert len(alert_reqs) == 1
         assert alert_reqs[0].priority == Priority.TRADE_ALERTS
 
-    def test_restrictions_not_extracted_for_prices(self):
-        """Restrictions should NOT add price requirements - only position ticker matters."""
-        # NOTE: restrictions field is deprecated and not used by ProfileSettings
-        # This test now just verifies that a different ticker in exit settings
-        # doesn't create additional price requirements
+    def test_only_position_ticker_extracted_for_prices(self):
+        """Only position ticker should produce price requirements."""
         profile = _make_profile()
         requirements = extract_requirements_from_profile(profile)
 

@@ -1,5 +1,5 @@
 import { api } from '@/api/client'
-import type { RestrictionCriterion, TradingProfile, TradingProfileSettings } from '@/api/types'
+import type { TradingProfile, TradingProfileSettings } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { Check, Copy, Info, Play, Plus, Trash2, X } from 'lucide-react'
+import { Check, Copy, Info, Play, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -24,7 +24,6 @@ export function TradingProfiles() {
   const [loading, setLoading] = useState(true)
   const [selectedProfile, setSelectedProfile] = useState<TradingProfile | null>(null)
   const [editedSettings, setEditedSettings] = useState<TradingProfileSettings | null>(null)
-  const [restrictions, setRestrictions] = useState<RestrictionCriterion[]>([])
   const [hasChanges, setHasChanges] = useState(false)
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false)
   const [duplicateSource, setDuplicateSource] = useState<string | null>(null)
@@ -82,16 +81,14 @@ export function TradingProfiles() {
     }
 
     setEditedSettings(settings)
-    setRestrictions(profile.settings.management?.restrictions || [])
     setHasChanges(migrated) // Mark dirty if settings were migrated
   }
 
   const handleActivate = async (name: string) => {
     try {
       const profile = await api.activateTradingProfile(name)
-      const restrictions = profile.settings?.management?.restrictions || []
       const ticker = profile.settings?.position?.ticker ?? null
-      setActiveProfile(profile.name, restrictions.length > 0, ticker)
+      setActiveProfile(profile.name, ticker)
       await fetchProfiles()
     } catch (error) {
       console.error('Failed to activate profile:', error)
@@ -115,7 +112,6 @@ export function TradingProfiles() {
         position: positionWithoutType as unknown as TradingProfileSettings['position'],
         management: {
           ...editedSettings.management,
-          restrictions,
           exit_settings: editedSettings.management?.exit_settings,
         },
       }
@@ -124,9 +120,8 @@ export function TradingProfiles() {
         description: selectedProfile.description || undefined,
       })
       if (updated.is_active) {
-        const restrictions = updated.settings?.management?.restrictions || []
         const ticker = updated.settings?.position?.ticker ?? null
-        setActiveProfile(updated.name, restrictions.length > 0, ticker)
+        setActiveProfile(updated.name, ticker)
       }
       setHasChanges(false)
       await fetchProfiles()
@@ -193,28 +188,6 @@ export function TradingProfiles() {
       ...editedSettings,
       qualification: { ...editedSettings.qualification, ...updates },
     })
-    setHasChanges(true)
-  }
-
-  const addRestriction = () => {
-    const newRestriction: RestrictionCriterion = {
-      id: crypto.randomUUID(),
-      type: 'price',
-      operator: 'above',
-      ticker: 'SPX',
-      value: 6000,
-    }
-    setRestrictions([...restrictions, newRestriction])
-    setHasChanges(true)
-  }
-
-  const removeRestriction = (id: string) => {
-    setRestrictions(restrictions.filter((r) => r.id !== id))
-    setHasChanges(true)
-  }
-
-  const updateRestriction = (id: string, updates: Partial<RestrictionCriterion>) => {
-    setRestrictions(restrictions.map((r) => (r.id === id ? { ...r, ...updates } : r)))
     setHasChanges(true)
   }
 
@@ -554,41 +527,6 @@ export function TradingProfiles() {
                       placeholder='Off'
                     />
                   </div>
-                </div>
-              </Section>
-
-              {/* Auto-Trade Restrictions (above Entry Settings per Part C) */}
-              <Section
-                title='Auto-Trade Restrictions'
-                action={
-                  <Button size='sm' variant='outline' onClick={addRestriction}>
-                    <Plus size={14} className='mr-1' />
-                    Add
-                  </Button>
-                }
-              >
-                <div className='space-y-2'>
-                  <span className='text-sm text-muted-foreground'>
-                    When restrictions are not met, trades require manual approval
-                  </span>
-                  {restrictions.length === 0
-                    ? (
-                      <div className='text-sm text-muted-foreground italic'>
-                        No restrictions. All qualified trades auto-execute.
-                      </div>
-                    )
-                    : (
-                      <div className='space-y-2'>
-                        {restrictions.map((r) => (
-                          <RestrictionRow
-                            key={r.id}
-                            restriction={r}
-                            onUpdate={(updates) => updateRestriction(r.id, updates)}
-                            onRemove={() => removeRestriction(r.id)}
-                          />
-                        ))}
-                      </div>
-                    )}
                 </div>
               </Section>
 
@@ -1483,93 +1421,5 @@ function Label(
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
-  )
-}
-
-// Restriction Row Component
-function RestrictionRow({
-  restriction,
-  onUpdate,
-  onRemove,
-}: {
-  restriction: RestrictionCriterion
-  onUpdate: (updates: Partial<RestrictionCriterion>) => void
-  onRemove: () => void
-}) {
-  return (
-    <div className='flex items-center gap-2 p-2 border rounded-md bg-card'>
-      <select
-        value={restriction.type}
-        onChange={(e) => {
-          const type = e.target.value as 'price' | 'time'
-          onUpdate({
-            type,
-            operator: type === 'price' ? 'above' : 'after',
-            ticker: type === 'price' ? 'SPX' : undefined,
-            value: type === 'price' ? 6000 : '09:00',
-          })
-        }}
-        className='px-2 py-1 border rounded bg-background text-sm'
-      >
-        <option value='price'>Price</option>
-        <option value='time'>Time</option>
-      </select>
-
-      {restriction.type === 'price'
-        ? (
-          <>
-            <select
-              value={restriction.ticker || 'SPX'}
-              onChange={(e) => onUpdate({ ticker: e.target.value })}
-              className='px-2 py-1 border rounded bg-background text-sm'
-            >
-              {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
-            </select>
-            <select
-              value={restriction.operator}
-              onChange={(e) => onUpdate({ operator: e.target.value as 'above' | 'below' })}
-              className='px-2 py-1 border rounded bg-background text-sm'
-            >
-              <option value='above'>above</option>
-              <option value='below'>below</option>
-            </select>
-            <input
-              type='number'
-              value={typeof restriction.value === 'number' ? restriction.value : 6000}
-              onChange={(e) => onUpdate({ value: parseFloat(e.target.value) || 0 })}
-              className='w-24 px-2 py-1 border rounded bg-background text-sm'
-            />
-          </>
-        )
-        : (
-          <>
-            <span className='text-sm text-muted-foreground'>Time</span>
-            <select
-              value={restriction.operator}
-              onChange={(e) => onUpdate({ operator: e.target.value as 'after' | 'before' })}
-              className='px-2 py-1 border rounded bg-background text-sm'
-            >
-              <option value='after'>after</option>
-              <option value='before'>before</option>
-            </select>
-            <input
-              type='time'
-              value={typeof restriction.value === 'string' ? restriction.value : '09:00'}
-              onChange={(e) => onUpdate({ value: e.target.value })}
-              className='px-2 py-1 border rounded bg-background text-sm'
-            />
-            <span className='text-sm text-muted-foreground'>PT</span>
-          </>
-        )}
-
-      <Button
-        size='sm'
-        variant='ghost'
-        onClick={onRemove}
-        className='ml-auto text-red-500 hover:text-red-600 hover:bg-red-500/10'
-      >
-        <X size={14} />
-      </Button>
-    </div>
   )
 }

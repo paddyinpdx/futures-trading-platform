@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict RfiyXQmPAnAFRY052JP2vrkKhDLJBeAky8HkdMv3UrTwbRxsZW5uVBZ8ABVSIP2
+\restrict tyDEO3o3NXgDRdvbQgEegEIuRvZAWKFns6kE3Ut5EQghsnd6W6Dnt8MGV4T8Iog
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -841,7 +841,6 @@ CREATE TABLE public.trades (
     ema_reclaimed boolean DEFAULT false,
     ema_reclaim_start timestamp with time zone,
     backtest_run_id uuid,
-    approval_required boolean DEFAULT false NOT NULL,
     quantity integer DEFAULT 1 NOT NULL,
     exit_settings jsonb,
     ema_at_open numeric(10,2),
@@ -1012,13 +1011,6 @@ COMMENT ON COLUMN public.trades.ema_reclaim_start IS 'When price first crossed t
 --
 
 COMMENT ON COLUMN public.trades.backtest_run_id IS 'Reference to backtest run that generated this trade (NULL for live trades)';
-
-
---
--- Name: COLUMN trades.approval_required; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.approval_required IS 'True when pending order was created due to profile auto-trade restrictions';
 
 
 --
@@ -1975,5 +1967,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict RfiyXQmPAnAFRY052JP2vrkKhDLJBeAky8HkdMv3UrTwbRxsZW5uVBZ8ABVSIP2
+\unrestrict tyDEO3o3NXgDRdvbQgEegEIuRvZAWKFns6kE3Ut5EQghsnd6W6Dnt8MGV4T8Iog
 

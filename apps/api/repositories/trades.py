@@ -142,7 +142,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
                     t.get("stop_order_id"),
                     t.get("ema_reclaimed", False),
                     t.get("ema_reclaim_start"),
-                    t.get("approval_required", False),
                     t.get("fvgrev_invalid_price"),
                     t.get("expires_at"),
                     t.get("limit_price"),
@@ -178,7 +177,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
             "stop_order_id",
             "ema_reclaimed",
             "ema_reclaim_start",
-            "approval_required",
             "fvgrev_invalid_price",
             "expires_at",
             "limit_price",
@@ -1683,7 +1681,6 @@ class TradeRepository(BaseRepository):
                     "ema_reclaimed": False,
                     "ema_reclaim_start": None,
                     "backtest_run_id": trade_data.get("backtest_run_id"),
-                    "approval_required": False,
                     "ema_at_open": trade_data.get("ema_at_open"),
                     "fvgrev_invalid_price": trade_data.get("fvgrev_invalid_price"),
                     "expires_at": trade_data.get("expires_at"),
@@ -1785,7 +1782,6 @@ class TradeRepository(BaseRepository):
                     "limit_price": trade_data.get("limit_price"),
                     "trading_account": trade_data.get("trading_account"),
                     "exit_settings": trade_data.get("exit_settings"),  # Keep as dict
-                    "approval_required": trade_data.get("approval_required", False),
                     "opened_at": trade_data.get("opened_at") or datetime.now(timezone.utc),
                     "fvgrev_invalid_price": trade_data.get("fvgrev_invalid_price"),
                     "expires_at": trade_data.get("expires_at"),
@@ -1827,14 +1823,14 @@ class TradeRepository(BaseRepository):
                 trade_alert_qualification_id, ticker, direction, quantity,
                 initial_quantity, remaining_quantity,
                 entry_price, status, limit_price,
-                trading_account, exit_settings, approval_required,
+                trading_account, exit_settings,
                 opened_at, fvgrev_invalid_price, expires_at, backtest_run_id
             ) VALUES (
                 $1, $2, $3, $4,
                 $4, $4,
                 $5, 'pending', $6,
-                $7, $8, $9,
-                COALESCE($10, NOW()), $11, $12, $13
+                $7, $8,
+                COALESCE($9, NOW()), $10, $11, $12
             ) RETURNING id
         """,
             trade_data.get("trade_alert_qualification_id"),
@@ -1845,7 +1841,6 @@ class TradeRepository(BaseRepository):
             trade_data.get("limit_price"),
             trade_data.get("trading_account"),
             exit_settings,  # JSONB serialized to JSON string
-            trade_data.get("approval_required", False),
             trade_data.get("opened_at"),  # For backtesting with simulation timestamp
             trade_data.get("fvgrev_invalid_price"),  # Price that invalidates pending order
             trade_data.get("expires_at"),  # Time-based expiration (e.g., 30 min for REV retrace)
@@ -1968,9 +1963,6 @@ class TradeRepository(BaseRepository):
         """
         Get pending limit orders that should be cancelled at market close.
 
-        Returns only manual limit orders (approval_required = FALSE or NULL),
-        NOT pending orders that require approval (those persist until approved/rejected).
-
         Returns:
             List of PendingOrderSummaryDict with id, direction, limit_price
         """
@@ -1980,7 +1972,6 @@ class TradeRepository(BaseRepository):
                 """
             SELECT id, direction, limit_price FROM trades
             WHERE status = 'pending'
-            AND (approval_required IS NULL OR approval_required = FALSE)
             """
             ),
         )

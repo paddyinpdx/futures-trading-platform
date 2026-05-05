@@ -473,7 +473,7 @@ def transform_pending_trade(trade: TradeRowWithContext) -> dict[str, Any]:
 
     Reuses transform_base_trade_fields + transform_target_fields so pending
     orders share the same data shape as open/closed trades, with pending-specific
-    fields (limit_price, approval_required, exit_reason) added on top.
+    fields (limit_price, exit_reason) added on top.
     """
     position = transform_base_trade_fields(trade)
     position.update(transform_target_fields(trade))
@@ -481,7 +481,6 @@ def transform_pending_trade(trade: TradeRowWithContext) -> dict[str, Any]:
     # Pending-specific fields
     position["status"] = trade.get("status", "pending")
     position["limit_price"] = safe_float(trade.get("limit_price"))
-    position["approval_required"] = trade.get("approval_required", False)
     position["exit_reason"] = (
         trade["status"] if trade["status"] in ("cancelled", "expired", "invalidated") else None
     )

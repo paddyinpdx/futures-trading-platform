@@ -146,67 +146,6 @@ class TestTradingProfilesCRUD:
         await client.delete(f"/trading-profiles/{profile_name}")
 
 
-class TestTradingProfilesWithRestrictions:
-    """Tests for trading profiles with auto-trade restrictions."""
-
-    @pytest.mark.asyncio
-    async def test_create_profile_with_restrictions(self, client):
-        """POST /trading-profiles - create profile with restrictions"""
-        profile_name = "TEST_RESTRICTIONS_PROFILE"
-
-        # Clean up first
-        await client.delete(f"/trading-profiles/{profile_name}")
-
-        profile_data = {
-            "name": profile_name,
-            "settings": {
-                "position": {"ticker": "MES", "quantity": 1},
-                "qualification": {},
-                "management": {
-                    "max_open_contracts_rth": 3,
-                    "exit_settings": {
-                        "stop_loss": {"initial": 10.0},
-                    },
-                    "restrictions": [
-                        {
-                            "id": "r1",
-                            "type": "price",
-                            "operator": "above",
-                            "ticker": "SPX",
-                            "value": 6000,
-                        }
-                    ],
-                },
-            },
-            "description": "Test profile with restrictions",
-        }
-
-        response = await client.post("/trading-profiles", json=profile_data)
-        assert response.status_code == 201, f"Failed: {response.json()}"
-
-        data = response.json()
-        assert data["name"] == profile_name
-        # Check if restrictions are stored
-        if "restrictions" in data["settings"].get("management", {}):
-            assert len(data["settings"]["management"]["restrictions"]) == 1
-            assert data["settings"]["management"]["restrictions"][0]["type"] == "price"
-
-        # Clean up
-        await client.delete(f"/trading-profiles/{profile_name}")
-
-    @pytest.mark.asyncio
-    async def test_profile_restrictions_returned_in_list(self, client):
-        """GET /trading-profiles - restrictions included in profile list"""
-        response = await client.get("/trading-profiles")
-
-        assert response.status_code == 200
-        data = response.json()
-
-        # Each profile should have settings
-        for profile in data["profiles"]:
-            assert "settings" in profile
-
-
 class TestTradingProfilesActivation:
     """Tests for profile activation."""
 

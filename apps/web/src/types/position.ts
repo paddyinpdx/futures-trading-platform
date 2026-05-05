@@ -96,7 +96,6 @@ export interface Position {
   status?: 'pending' | 'open' | 'closing' | 'closed' | 'cancelled' | 'expired' | 'invalidated'
   // Pending order fields
   limit_price?: number | null
-  approval_required?: boolean
   backtest_run_id?: string | null
   trade_mode?: 'live' | 'paper' | 'sim'
   // Server-computed carry-over flag (trade opened on a prior trading day)

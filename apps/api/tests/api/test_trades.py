@@ -143,14 +143,14 @@ class TestPendingTradesDataTypes:
 
     INSERT_PENDING = """
         INSERT INTO trades (id, opened_at, ticker, direction, entry_price, status,
-            trading_account, price_source, manual, approval_required,
+            trading_account, price_source, manual,
             quantity, initial_quantity, remaining_quantity, limit_price, exit_settings)
         VALUES
             ($1, $3, 'MES', 'long', 6000.00, 'pending', 'TestAccount', 'simulated',
-             FALSE, FALSE, 2, 2, 2, 6000.00,
+             FALSE, 2, 2, 2, 6000.00,
              '{"stop_loss": {"price": 5990.00, "initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}'),
             ($2, $3, 'MES', 'short', 6050.00, 'cancelled', 'TestAccount', 'simulated',
-             FALSE, FALSE, 1, 1, 1, 6050.00,
+             FALSE, 1, 1, 1, 6050.00,
              '{"stop_loss": {"price": 6060.00, "initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}')
     """
 
@@ -417,11 +417,11 @@ class TestUpdatePendingTrade:
 
     INSERT_PENDING = """
         INSERT INTO trades (id, opened_at, ticker, direction, entry_price, status,
-            trading_account, price_source, manual, approval_required,
+            trading_account, price_source, manual,
             quantity, initial_quantity, remaining_quantity, limit_price, exit_settings)
         VALUES
             ($1, NOW(), 'MNQ', 'long', 23000.00, 'pending', 'TestAccount', 'simulated',
-             FALSE, FALSE, 1, 1, 1, 23000.00,
+             FALSE, 1, 1, 1, 23000.00,
              '{"stop_loss": {"price": 22950.00, "initial": 50.0}, "take_profit": {"remainder": {"enabled": true, "points": 100.0}}}')
     """
 

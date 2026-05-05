@@ -54,12 +54,11 @@ export function MainView() {
   // Fetch active profile on mount
   useEffect(() => {
     api.getActiveProfile().then((profile) => {
-      const restrictions = profile.settings?.management?.restrictions || []
       const ticker = profile.settings?.position?.ticker ?? null
-      setActiveProfile(profile.name, restrictions.length > 0, ticker)
+      setActiveProfile(profile.name, ticker)
     }).catch((err) => {
       console.error('Failed to fetch active profile:', err)
-      setActiveProfile(null, false)
+      setActiveProfile(null)
     })
   }, [setActiveProfile])
 

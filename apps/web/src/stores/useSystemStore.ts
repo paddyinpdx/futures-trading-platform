@@ -46,7 +46,6 @@ interface SystemStore {
   gaps: Gap[]
   activeProfileName: string | null
   activeProfileTicker: string | null
-  hasRestrictions: boolean
   globalDate: string // YYYY-MM-DD format, used by tabs that show historical data
 
   // Market status - SINGLE SOURCE OF TRUTH for market open/closed
@@ -72,7 +71,7 @@ interface SystemStore {
   setAudioEnabled: (enabled: boolean) => void
   setActiveTab: (tab: TabType) => void
   setGaps: (gaps: Gap[]) => void
-  setActiveProfile: (name: string | null, hasRestrictions: boolean, ticker?: string | null) => void
+  setActiveProfile: (name: string | null, ticker?: string | null) => void
   setGlobalDate: (date: string) => void
   resetGlobalDate: () => void
   isGlobalDateToday: () => boolean
@@ -102,7 +101,6 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   gaps: [],
   activeProfileName: null,
   activeProfileTicker: null,
-  hasRestrictions: false,
   globalDate: getTradingDate(),
 
   // Market status - SINGLE SOURCE OF TRUTH
@@ -184,8 +182,8 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
     set({ gaps })
   },
 
-  setActiveProfile: (name, hasRestrictions, ticker) => {
-    set({ activeProfileName: name, activeProfileTicker: ticker ?? null, hasRestrictions })
+  setActiveProfile: (name, ticker) => {
+    set({ activeProfileName: name, activeProfileTicker: ticker ?? null })
   },
 
   setGlobalDate: (date) => {

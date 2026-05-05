@@ -45,14 +45,6 @@ export interface ExitSettings {
   take_profit?: TakeProfitSettings
 }
 
-export interface RestrictionCriterion {
-  id: string // UUID for UI key
-  type: 'price' | 'time'
-  operator: 'above' | 'below' | 'after' | 'before'
-  ticker?: string // For price type: 'SPX', 'MES', 'MNQ'
-  value: number | string // Price number or time string "HH:MM" in PT
-}
-
 export interface TimeWindow {
   enabled?: boolean // Whether this window is active (default true for backward compat)
   start: string // "HH:MM" PT (inclusive)
@@ -109,7 +101,6 @@ export interface TradingProfileSettings {
     close_trades_before_on_session?: boolean
     go_flat_friday?: boolean
     last_entry_time_during_rth?: string | null
-    restrictions?: RestrictionCriterion[]
   }
 }
 

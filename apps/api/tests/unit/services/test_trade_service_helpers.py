@@ -4,7 +4,6 @@ Unit tests for TradeService helper methods.
 Tests cover:
 - partial_close_trade: Scale-out partial position closing (real DB)
 - check_and_apply_exits: Exit application logic
-- check_restrictions: Trading restriction validation
 - Cross-ticker trade scenarios
 """
 
@@ -416,396 +415,6 @@ class TestPartialCloseTrade:
 
 
 # =============================================================================
-# Test: check_restrictions
-# =============================================================================
-
-
-class TestCheckRestrictions:
-    """Test check_restrictions for trading restriction validation."""
-
-    @pytest.fixture
-    def mock_config_service(self):
-        """Create mock profile config service."""
-        service = AsyncMock()
-        service.get_restrictions = AsyncMock(return_value=[])
-        return service
-
-    @pytest.mark.asyncio
-    async def test_no_restrictions_returns_false(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """No restrictions configured should allow auto-trading."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-
-        # Mock the global config service function
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            mock_config.get_restrictions = AsyncMock(return_value=[])
-            mock_get_config.return_value = mock_config
-
-            result = await service.check_restrictions()
-
-        assert result is False  # No restrictions = auto-trading allowed
-
-    @pytest.mark.asyncio
-    async def test_no_config_service_returns_false(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """Missing config service should allow auto-trading."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_get_config.return_value = None
-
-            result = await service.check_restrictions()
-
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_price_restriction_above_met(
-        self, mock_db_pool, mock_system_config, mock_repos, mock_price_provider
-    ):
-        """Price restriction 'above' should pass when price is above threshold."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.price_provider = mock_price_provider
-
-        # Price is 6950, restriction says must be above 6940
-        mock_price_provider.get_price = AsyncMock(return_value=6950.0)
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(
-                        id="r1", type="price", ticker="MES", operator="above", value=6940.0
-                    )
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            result = await service.check_restrictions()
-
-        assert result is False  # Restriction met, auto-trading allowed
-
-    @pytest.mark.asyncio
-    async def test_price_restriction_above_not_met(
-        self, mock_db_pool, mock_system_config, mock_repos, mock_price_provider
-    ):
-        """Price restriction 'above' should require approval when price is below."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.price_provider = mock_price_provider
-
-        # Price is 6930, restriction says must be above 6940
-        mock_price_provider.get_price = AsyncMock(return_value=6930.0)
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(
-                        id="r1", type="price", ticker="MES", operator="above", value=6940.0
-                    )
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            result = await service.check_restrictions()
-
-        assert result is True  # Restriction not met, approval required
-
-    @pytest.mark.asyncio
-    async def test_price_restriction_below_met(
-        self, mock_db_pool, mock_system_config, mock_repos, mock_price_provider
-    ):
-        """Price restriction 'below' should pass when price is below threshold."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.price_provider = mock_price_provider
-
-        # Price is 6930, restriction says must be below 6940
-        mock_price_provider.get_price = AsyncMock(return_value=6930.0)
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(
-                        id="r1", type="price", ticker="MES", operator="below", value=6940.0
-                    )
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            result = await service.check_restrictions()
-
-        assert result is False  # Restriction met
-
-    @pytest.mark.asyncio
-    async def test_price_restriction_below_not_met(
-        self, mock_db_pool, mock_system_config, mock_repos, mock_price_provider
-    ):
-        """Price restriction 'below' should require approval when price is above."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.price_provider = mock_price_provider
-
-        # Price is 6950, restriction says must be below 6940
-        mock_price_provider.get_price = AsyncMock(return_value=6950.0)
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(
-                        id="r1", type="price", ticker="MES", operator="below", value=6940.0
-                    )
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            result = await service.check_restrictions()
-
-        assert result is True  # Restriction not met
-
-    @pytest.mark.asyncio
-    async def test_price_restriction_no_price_available(
-        self, mock_db_pool, mock_system_config, mock_repos, mock_price_provider
-    ):
-        """No price available should require approval (fail safe)."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.price_provider = mock_price_provider
-
-        mock_price_provider.get_price = AsyncMock(return_value=None)
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(
-                        id="r1", type="price", ticker="MES", operator="above", value=6940.0
-                    )
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            result = await service.check_restrictions()
-
-        assert result is True  # Fail safe - require approval
-
-    @pytest.mark.asyncio
-    async def test_time_restriction_after_met(self, mock_db_pool, mock_system_config, mock_repos):
-        """Time restriction 'after' should pass when current time is after threshold."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-
-        # Mock current time to be 10:00 AM
-        pt_tz = PT_TZ
-        mock_now = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            # Restriction: must be after 9:30 AM
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(id="r1", type="time", operator="after", value="09:30")
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            with patch.object(service, "_now", return_value=mock_now):
-                result = await service.check_restrictions()
-
-        assert result is False  # 10:00 AM is after 9:30 AM
-
-    @pytest.mark.asyncio
-    async def test_time_restriction_after_not_met(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """Time restriction 'after' should require approval when time is before."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-
-        # Mock current time to be 9:00 AM
-        pt_tz = PT_TZ
-        mock_now = pt_tz.localize(datetime(2026, 1, 23, 9, 0, 0))
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            # Restriction: must be after 9:30 AM
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(id="r1", type="time", operator="after", value="09:30")
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            with patch.object(service, "_now", return_value=mock_now):
-                result = await service.check_restrictions()
-
-        assert result is True  # 9:00 AM is not after 9:30 AM
-
-    @pytest.mark.asyncio
-    async def test_time_restriction_before_met(self, mock_db_pool, mock_system_config, mock_repos):
-        """Time restriction 'before' should pass when time is before threshold."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-
-        # Mock current time to be 12:00 PM
-        pt_tz = PT_TZ
-        mock_now = pt_tz.localize(datetime(2026, 1, 23, 12, 0, 0))
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            # Restriction: must be before 1:00 PM
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(id="r1", type="time", operator="before", value="13:00")
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            with patch.object(service, "_now", return_value=mock_now):
-                result = await service.check_restrictions()
-
-        assert result is False  # 12:00 PM is before 1:00 PM
-
-    @pytest.mark.asyncio
-    async def test_time_restriction_before_not_met(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """Time restriction 'before' should require approval when time is after."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-
-        # Mock current time to be 1:30 PM
-        pt_tz = PT_TZ
-        mock_now = pt_tz.localize(datetime(2026, 1, 23, 13, 30, 0))
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            # Restriction: must be before 1:00 PM
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(id="r1", type="time", operator="before", value="13:00")
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            with patch.object(service, "_now", return_value=mock_now):
-                result = await service.check_restrictions()
-
-        assert result is True  # 1:30 PM is not before 1:00 PM
-
-    @pytest.mark.asyncio
-    async def test_multiple_restrictions_all_must_pass(
-        self, mock_db_pool, mock_system_config, mock_repos, mock_price_provider
-    ):
-        """All restrictions must pass for auto-trading."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.price_provider = mock_price_provider
-
-        # Price is 6950, time is 10:00 AM
-        mock_price_provider.get_price = AsyncMock(return_value=6950.0)
-        pt_tz = PT_TZ
-        mock_now = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(
-                        id="r1", type="price", ticker="MES", operator="above", value=6940.0
-                    ),  # Met
-                    RestrictionCriterion(
-                        id="r1", type="time", operator="after", value="09:30"
-                    ),  # Met
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            with patch.object(service, "_now", return_value=mock_now):
-                result = await service.check_restrictions()
-
-        assert result is False  # Both restrictions met
-
-    @pytest.mark.asyncio
-    async def test_multiple_restrictions_one_fails(
-        self, mock_db_pool, mock_system_config, mock_repos, mock_price_provider
-    ):
-        """If any restriction fails, approval is required."""
-        from schemas.trading_profiles import RestrictionCriterion
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.price_provider = mock_price_provider
-
-        # Price is 6930 (below 6940), time is 10:00 AM
-        mock_price_provider.get_price = AsyncMock(return_value=6930.0)
-        pt_tz = PT_TZ
-        mock_now = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
-
-        with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
-            mock_config = AsyncMock()
-            mock_config.get_restrictions = AsyncMock(
-                return_value=[
-                    RestrictionCriterion(
-                        id="r1", type="price", ticker="MES", operator="above", value=6940.0
-                    ),  # NOT met
-                    RestrictionCriterion(
-                        id="r1", type="time", operator="after", value="09:30"
-                    ),  # Met
-                ]
-            )
-            mock_get_config.return_value = mock_config
-
-            with patch.object(service, "_now", return_value=mock_now):
-                result = await service.check_restrictions()
-
-        assert result is True  # Price restriction not met
-
-
-# =============================================================================
 # Test: open_trade_from_qualified_alert
 # =============================================================================
 
@@ -832,18 +441,15 @@ class TestOpenTradeFromQualifiedAlert:
         return PositionSettings(ticker="MES", quantity=2)
 
     @pytest.mark.asyncio
-    async def test_open_trade_no_restrictions(
+    async def test_open_trade(
         self, mock_db_pool, mock_system_config, mock_repos, sample_alert, sample_position_config
     ):
-        """Trade should open when no restrictions apply."""
+        """Trade should open via _create_trade."""
         from services.trading.trade_service import TradeService
 
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
         service.trade_repo = mock_repos.trades
-
-        # Mock check_restrictions to allow auto-trading
-        service.check_restrictions = AsyncMock(return_value=False)
 
         # Mock _create_trade
         created_trade = {
@@ -867,41 +473,6 @@ class TestOpenTradeFromQualifiedAlert:
         service._create_trade.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_open_trade_with_restrictions_creates_pending(
-        self, mock_db_pool, mock_system_config, mock_repos, sample_alert, sample_position_config
-    ):
-        """Trade should be pending when restrictions apply."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
-
-        # Mock check_restrictions to require approval
-        service.check_restrictions = AsyncMock(return_value=True)
-
-        # Mock create_pending_trade
-        pending_trade = {
-            "id": uuid4(),
-            "ticker": "MES",
-            "direction": "bullish",
-            "entry_price": Decimal("6950.00"),
-            "status": "pending",
-        }
-        service.create_pending_trade = AsyncMock(return_value=pending_trade)
-
-        alert_id = uuid4()
-        result = await service.open_trade_from_qualified_alert(
-            alert_id=alert_id,
-            alert=sample_alert,
-            position_config=sample_position_config,
-        )
-
-        assert result["action"] == "approval_required"
-        assert result["reason"] == "profile restrictions"
-        service.create_pending_trade.assert_called_once()
-
-    @pytest.mark.asyncio
     async def test_open_trade_with_qualification_result(
         self, mock_db_pool, mock_system_config, mock_repos, sample_alert, sample_position_config
     ):
@@ -911,7 +482,6 @@ class TestOpenTradeFromQualifiedAlert:
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
         service.trade_repo = mock_repos.trades
-        service.check_restrictions = AsyncMock(return_value=False)
 
         created_trade = {
             "id": uuid4(),
@@ -952,7 +522,6 @@ class TestOpenTradeFromQualifiedAlert:
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
         service.trade_repo = mock_repos.trades
-        service.check_restrictions = AsyncMock(return_value=False)
 
         created_trade = {
             "id": uuid4(),
@@ -1295,7 +864,6 @@ class TestCrossTickerScenarios:
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
         service.trade_repo = mock_repos.trades
-        service.check_restrictions = AsyncMock(return_value=False)
 
         created_trade = {"id": uuid4(), "ticker": "MES", "status": "open"}
         service._create_trade = AsyncMock(return_value=created_trade)
