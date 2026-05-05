@@ -396,10 +396,13 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     # Legacy REV / FVGREV fields
     fvgrev_invalid_price: float  # Extreme low/high that invalidates setup
     confirm_time: str  # HH:MM in PT (FVGREV, e.g. "09:45") or ISO datetime (REV legacy)
-    # FVGREV source TF (from fvgrev-monitor.pine field 12): "15m"/"30m"/"1H"/"4H".
-    # Used to compare backtest performance across multiple monitors run at
-    # different htfInput values. Absent for FVGREV from fvg-detector.pine.
+    # FVGREV source TF: "15m"/"30m"/"1H"/"4H". Lets us compare backtest
+    # performance across runs at different htfInput values.
     source_tf: str
+    # FVGREV chart TF: the TradingView chart resolution the indicator was
+    # running on (e.g. "1m" live, "5m" backfill). Lets us distinguish live
+    # alerts from backfilled ones at the same source_tf.
+    chart_tf: str
     # TVID for chart-to-Keryx correlation
     tvid: str  # 6-digit zero-padded ID from TradingView indicator
 

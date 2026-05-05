@@ -41,6 +41,12 @@ from utils.ticker import normalize_ticker
 
 # TVID detection regex: exactly 6 digits
 _TVID_RE = re.compile(r"^\d{6}$")
+# TF labels emitted by FVG indicators: "1m", "5m", "15m", "30m", "1H", "4H".
+_TF_RE = re.compile(r"^\d+[mH]$")
+
+
+def _opt_tf(p: list[str], idx: int) -> str | None:
+    return p[idx] if len(p) > idx and _TF_RE.match(p[idx]) else None
 
 
 def _detect_tvid(parts: list[str]) -> tuple[str, list[str]]:
@@ -705,30 +711,35 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
 
             # Parse based on source type
             if result["source"] == "FVGREV" and len(p) >= 8:
-                # FVGREV format: TICKER|DIR|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME
-                # ZONE_LOW/ZONE_HIGH (p[5], p[6]) are skipped — zone TVID links to zones table
+                # FVGREV format (after alert-TVID extraction):
+                #   p[0]=TICKER, p[1]=DIR, p[2]=ENTRY, p[3]=REASON, p[4]=EXTREME,
+                #   p[5]=ZONE_LOW, p[6]=ZONE_HIGH, p[7]=CONFIRM_TIME,
+                #   p[8]=ZONE_TVID (optional), p[9]=SOURCE_TF (optional),
+                #   p[10]=phase suffix ("initial"/"final"),
+                #   p[11]=CHART_TF (optional, fvg.pine only).
                 result["direction"] = p[1].lower()
-                result["pattern_type"] = p[3]  # Reason text
+                result["pattern_type"] = p[3]
                 try:
-                    result["price"] = float(p[2])  # Entry price
+                    result["price"] = float(p[2])
                 except (ValueError, TypeError):
                     pass
-                # Store FVGREV-specific data in metadata
                 try:
                     fvg_meta: TradeAlertMetadataDict = {
-                        "fvgrev_invalid_price": float(p[4]),  # Extreme (stop reference)
+                        "fvgrev_invalid_price": float(p[4]),
                         "confirm_time": p[7],
                     }
                     if tvid != "000000":
                         fvg_meta["tvid"] = tvid
+                    if source_tf := _opt_tf(p, 9):
+                        fvg_meta["source_tf"] = source_tf
+                    if chart_tf := _opt_tf(p, 11):
+                        fvg_meta["chart_tf"] = chart_tf
                     result["metadata"] = fvg_meta
                 except (ValueError, TypeError):
                     log_warning(f"FVGREV parse error: could not parse zone data from {parts}")
-                # Extract zone_tvid from last field of original message
-                last_field = parts[-1].strip()
-                if _TVID_RE.match(last_field):
-                    result["zone_tvid"] = last_field
-                return result  # Fully parsed, no need for fallback parsing
+                if len(p) > 8 and _TVID_RE.match(p[8].strip()):
+                    result["zone_tvid"] = p[8].strip()
+                return result
 
             elif result["source"] in ("PWR", "PIN", "VREV", "RCLM", "CMB") and len(p) >= 11:
                 # power-move.pine payload (after TVID extraction):
