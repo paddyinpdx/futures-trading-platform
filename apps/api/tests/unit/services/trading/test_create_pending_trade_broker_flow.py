@@ -1,0 +1,238 @@
+"""Tests for the broker-aware create_pending_trade flow.
+
+Covers:
+- Backtest mode is a no-op at the broker (no place_parent_order call).
+- Live mode without a resolved stop_loss.price raises and cancels the row
+  rather than placing a broker order with an unbuildable bracket.
+- Live mode where submit_bracket fails raises and the row ends cancelled
+  (no Keryx-only zombie pending row).
+- Live mode success places the parent and re-fetches the row so the second
+  TradePendingEvent carries entry_order_id + bracket_state='awaiting_entry'.
+
+Real DB via testcontainers, real BracketController + TradeRepository,
+mock IBKRClient — the only true external boundary.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID, uuid4
+
+import pytest
+
+from schemas.system_config import SystemConfig
+from schemas.trading_profiles import PositionSettings
+from services.trading.trade_logger import disable_skip_mode, enable_skip_mode
+from services.trading.trade_service import TradeService
+
+_CONFIG = SystemConfig()
+
+
+@pytest.fixture(autouse=True)
+def _skip_trade_logs():
+    enable_skip_mode()
+    yield
+    disable_skip_mode()
+
+
+@pytest.fixture
+def mock_ibkr():
+    ibkr = MagicMock()
+    ibkr.is_connected = MagicMock(return_value=True)
+    ibkr.place_parent_order = AsyncMock(
+        return_value={"ok": True, "entry_order_id": 12345, "error": None}
+    )
+    ibkr.place_oca_exits = AsyncMock()
+    ibkr.cancel_order = AsyncMock(return_value=True)
+    ibkr.get_order_status = AsyncMock()
+    ibkr.get_positions = AsyncMock(side_effect=RuntimeError("guard fails open"))
+    ibkr.get_contract_ticker = MagicMock(return_value="MESM6")
+    return ibkr
+
+
+def _alert_dict():
+    return {
+        "ticker": "MES",
+        "direction": "long",
+        "price": 6000.0,
+        "source": "MANUAL",
+    }
+
+
+@pytest.mark.asyncio
+async def test_backtest_skips_broker_placement(db, mock_ibkr):
+    """backtest_run_id is not None → no place_parent_order call, row stays pending."""
+    service = TradeService(db, _CONFIG, ibkr_client=mock_ibkr)
+
+    # Set up a backtest_runs row to satisfy the FK on trades.backtest_run_id.
+    run_id = uuid4()
+    await db.execute(
+        """
+        INSERT INTO backtest_runs (id, config_snapshot, date_range_start, date_range_end)
+        VALUES ($1, '{}'::jsonb, NOW(), NOW())
+        """,
+        run_id,
+    )
+
+    config_svc = MagicMock()
+    config_svc.get_position_settings = AsyncMock(
+        return_value=PositionSettings(ticker="MES", quantity=1)
+    )
+    with (
+        patch(
+            "services.trading.trade_service.get_profile_config_service",
+            return_value=config_svc,
+        ),
+        patch(
+            "services.trading.trade_service.get_trading_account_label",
+            return_value="Backtest",
+        ),
+        patch("services.trading.trade_service.get_event_bus") as mock_bus,
+    ):
+        mock_bus.return_value = AsyncMock()
+        trade = await service.create_pending_trade(
+            alert_id=uuid4(),
+            alert=_alert_dict(),
+            limit_price=5995.0,
+            account_name="Backtest",
+            ticker="MES",
+            price_stop_loss=5990.0,
+            backtest_run_id=str(run_id),
+            quantity_override=1,
+        )
+
+    mock_ibkr.place_parent_order.assert_not_called()
+    row = await db.fetchrow("SELECT status, entry_order_id FROM trades WHERE id = $1", trade["id"])
+    assert row["status"] == "pending"
+    assert row["entry_order_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_live_missing_stop_raises_before_insert(db, mock_ibkr):
+    """No resolved stop_loss.price in exit_settings → ValueError before insert.
+    enforce_bracket_invariant runs pre-insert in live mode, so the row never
+    even hits the DB. A fill on a row with no buildable bracket would land us
+    in degraded or naked territory; reject at validation time."""
+    service = TradeService(db, _CONFIG, ibkr_client=mock_ibkr)
+
+    config_svc = MagicMock()
+    config_svc.get_position_settings = AsyncMock(
+        return_value=PositionSettings(ticker="MES", quantity=1)
+    )
+
+    bad_exit_settings = {"targets": [{"points": 10, "quantity": 1, "level": "manual"}]}
+
+    with (
+        patch(
+            "services.trading.trade_service.get_profile_config_service",
+            return_value=config_svc,
+        ),
+        patch(
+            "services.trading.trade_service.get_trading_account_label",
+            return_value="Paper",
+        ),
+        patch("services.trading.trade_service.get_event_bus") as mock_bus,
+    ):
+        mock_bus.return_value = AsyncMock()
+        with pytest.raises(ValueError, match="stop"):
+            await service.create_pending_trade(
+                alert_id=uuid4(),
+                alert=_alert_dict(),
+                limit_price=5995.0,
+                ticker="MES",
+                exit_settings_override=bad_exit_settings,  # type: ignore[arg-type]
+                quantity_override=1,
+            )
+
+    mock_ibkr.place_parent_order.assert_not_called()
+    rows = await db.fetch("SELECT status FROM trades WHERE ticker = 'MES'")
+    assert len(rows) == 0
+
+
+@pytest.mark.asyncio
+async def test_live_submit_failure_raises_and_cancels_row(db, mock_ibkr):
+    """submit_bracket fails (broker rejects parent) → RuntimeError + cancelled row.
+    submit_bracket already marks the row cancelled internally; this verifies the
+    higher-level surface (no zombie row, error surfaces to caller)."""
+    mock_ibkr.place_parent_order = AsyncMock(
+        return_value={"ok": False, "entry_order_id": None, "error": "rejected"}
+    )
+    service = TradeService(db, _CONFIG, ibkr_client=mock_ibkr)
+
+    config_svc = MagicMock()
+    config_svc.get_position_settings = AsyncMock(
+        return_value=PositionSettings(ticker="MES", quantity=1)
+    )
+
+    with (
+        patch(
+            "services.trading.trade_service.get_profile_config_service",
+            return_value=config_svc,
+        ),
+        patch(
+            "services.trading.trade_service.get_trading_account_label",
+            return_value="Paper",
+        ),
+        patch("services.trading.trade_service.get_event_bus") as mock_bus,
+    ):
+        mock_bus.return_value = AsyncMock()
+        with pytest.raises(RuntimeError, match="Failed to place pending order"):
+            await service.create_pending_trade(
+                alert_id=uuid4(),
+                alert=_alert_dict(),
+                limit_price=5995.0,
+                ticker="MES",
+                price_stop_loss=5990.0,
+                quantity_override=1,
+            )
+
+    mock_ibkr.place_parent_order.assert_awaited_once()
+    rows = await db.fetch("SELECT status, bracket_state FROM trades WHERE ticker = 'MES'")
+    assert any(r["status"] == "cancelled" and r["bracket_state"] == "cancelled" for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_live_success_places_parent_and_publishes_second_event(db, mock_ibkr):
+    """Happy path: parent placed → entry_order_id set, bracket_state='awaiting_entry',
+    two TradePendingEvent publishes (one before submit, one after carrying the new
+    broker fields)."""
+    service = TradeService(db, _CONFIG, ibkr_client=mock_ibkr)
+
+    config_svc = MagicMock()
+    config_svc.get_position_settings = AsyncMock(
+        return_value=PositionSettings(ticker="MES", quantity=1)
+    )
+
+    with (
+        patch(
+            "services.trading.trade_service.get_profile_config_service",
+            return_value=config_svc,
+        ),
+        patch(
+            "services.trading.trade_service.get_trading_account_label",
+            return_value="Paper",
+        ),
+        patch("services.trading.trade_service.get_event_bus") as mock_bus,
+    ):
+        bus_instance = AsyncMock()
+        mock_bus.return_value = bus_instance
+        trade = await service.create_pending_trade(
+            alert_id=uuid4(),
+            alert=_alert_dict(),
+            limit_price=5995.0,
+            ticker="MES",
+            price_stop_loss=5990.0,
+            quantity_override=1,
+        )
+
+        # Two publishes: pre-submit (immediate UI feedback) and post-submit.
+        assert bus_instance.publish.await_count == 2
+
+    mock_ibkr.place_parent_order.assert_awaited_once()
+    row = await db.fetchrow(
+        "SELECT status, bracket_state, entry_order_id FROM trades WHERE id = $1",
+        UUID(str(trade["id"])),
+    )
+    assert row["status"] == "pending"
+    assert row["bracket_state"] == "awaiting_entry"
+    assert row["entry_order_id"] == "12345"

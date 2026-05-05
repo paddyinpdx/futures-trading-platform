@@ -368,6 +368,82 @@ class TestOnEntryFill:
 
         assert controller.is_halted() is True
 
+    async def test_manual_pending_row_status_flips_to_open(self, controller, mock_ibkr, db):
+        """A row that came in via the manual-pending path (status='pending',
+        bracket_state='awaiting_entry') has its status flipped to 'open' in the
+        same UPDATE that moves bracket_state. No externally-visible window
+        where bracket_state has advanced but status is still 'pending'.
+        """
+        trade_id = await _insert_trade(
+            db,
+            bracket_state="awaiting_entry",
+            status="pending",
+            entry_order_id="100",
+            quantity=2,
+        )
+
+        mock_ibkr.place_oca_exits.return_value = {
+            "ok": True,
+            "stop_order_id": 200,
+            "tp_order_ids": {
+                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
+                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
+            },
+            "error": None,
+        }
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={
+                "status": "Submitted",
+                "filled": 0,
+                "remaining": 1,
+                "avgFillPrice": 0.0,
+            }
+        )
+
+        await controller.on_entry_fill(trade_id, 2, 6000.0)
+
+        after = await _trade_state(db, trade_id)
+        assert after["status"] == "open"
+        assert after["bracket_state"] == "open"
+
+    async def test_direct_alert_row_status_unchanged(self, controller, mock_ibkr, db):
+        """A row that came in via the direct-alert path (status='open' from
+        creation, bracket_state='awaiting_entry') keeps status='open' through
+        the fill — the CASE clause in activate_pending_to_open is a no-op for
+        rows that aren't 'pending'.
+        """
+        trade_id = await _insert_trade(
+            db,
+            bracket_state="awaiting_entry",
+            status="open",
+            entry_order_id="100",
+            quantity=2,
+        )
+
+        mock_ibkr.place_oca_exits.return_value = {
+            "ok": True,
+            "stop_order_id": 200,
+            "tp_order_ids": {
+                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
+                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
+            },
+            "error": None,
+        }
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={
+                "status": "Submitted",
+                "filled": 0,
+                "remaining": 1,
+                "avgFillPrice": 0.0,
+            }
+        )
+
+        await controller.on_entry_fill(trade_id, 2, 6000.0)
+
+        after = await _trade_state(db, trade_id)
+        assert after["status"] == "open"
+        assert after["bracket_state"] == "open"
+
 
 # =============================================================================
 # request_modify — cancel-and-replace pattern

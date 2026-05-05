@@ -996,6 +996,66 @@ class TradeRepository(BaseRepository):
             row = await self.fetchrow(query, new_state, trade_id)
         return cast(TradeRow, row) if row else None
 
+    async def activate_pending_to_open(self, trade_id: UUID) -> Optional[TradeRow]:
+        """Atomic entry-fill transition: bracket_state awaiting_entry → placing_exits,
+        and (for manual-pending rows) status pending → open in the same UPDATE.
+
+        Single UPDATE so the reconciler can never observe a window where
+        bracket_state has advanced but status is still 'pending'. The CASE on
+        status is a no-op for direct-alert rows that started at status='open'.
+
+        Returns the updated row, or None if the CAS guard didn't match.
+        """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached is None or cached.get("bracket_state") != "awaiting_entry":
+                return None
+            cached["bracket_state"] = "placing_exits"
+            if cached.get("status") == "pending":
+                cached["status"] = "open"
+            _bump_generation()
+            return cast(TradeRow, cached)
+
+        query = """
+            UPDATE trades
+            SET bracket_state = 'placing_exits',
+                status = CASE WHEN status = 'pending' THEN 'open' ELSE status END
+            WHERE id = $1 AND bracket_state = 'awaiting_entry'
+            RETURNING *
+        """
+        row = await self.fetchrow(query, trade_id)
+        return cast(TradeRow, row) if row else None
+
+    async def reset_pending_for_resubmit(self, trade_id: UUID) -> Optional[TradeRow]:
+        """Atomic reset for the edit cancel-and-recreate flow.
+
+        After bracket.request_close has cancelled the parent (leaving the row
+        in bracket_state='cancelled'), this clears entry_order_id and moves
+        bracket_state back to 'pending' so a fresh submit_bracket will accept
+        the row. CAS-guarded on bracket_state IN ('cancelled','pending') so a
+        racing flow that already advanced the row cannot be clobbered.
+
+        Returns the updated row, or None if the CAS didn't match.
+        """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached is None or cached.get("bracket_state") not in ("cancelled", "pending"):
+                return None
+            cached["bracket_state"] = "pending"
+            cached["entry_order_id"] = None
+            _bump_generation()
+            return cast(TradeRow, cached)
+
+        query = """
+            UPDATE trades
+            SET bracket_state = 'pending',
+                entry_order_id = NULL
+            WHERE id = $1 AND bracket_state IN ('cancelled', 'pending')
+            RETURNING *
+        """
+        row = await self.fetchrow(query, trade_id)
+        return cast(TradeRow, row) if row else None
+
     async def get_trades_by_bracket_state(
         self, states: list[str], trading_account: Optional[str] = None
     ) -> List[TradeRow]:

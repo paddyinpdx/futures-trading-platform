@@ -214,9 +214,7 @@ class BracketController:
         must surface that loudly because the position is now open at the
         broker but Keryx will not place exits — leaving a naked position.
         """
-        transitioned = await self._trade_repo.update_bracket_state(
-            trade_id, "placing_exits", expected_state="awaiting_entry"
-        )
+        transitioned = await self._trade_repo.activate_pending_to_open(trade_id)
         if transitioned is None:
             current = await self._trade_repo.get_trade_by_id(trade_id)
             actual = current.get("bracket_state") if current else "<missing>"

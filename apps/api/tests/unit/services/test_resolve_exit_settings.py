@@ -539,6 +539,7 @@ class TestProfileNameRequired:
         mock_trade_service.system_config = MagicMock()
         mock_trade_service.system_config.live_trading = False
         mock_trade_service.db = MagicMock()
+        mock_trade_service._ibkr = None
         mock_trade_service._ibkr_mode = False
 
         # Mock _resolve_exit_settings to capture profile_name
@@ -552,10 +553,11 @@ class TestProfileNameRequired:
 
         # Mock trade_repo for the insert
         trade_id = uuid4()
+        trade_dict = {"id": trade_id, "ticker": "MES", "direction": "long"}
         mock_trade_service.trade_repo = AsyncMock()
-        mock_trade_service.trade_repo.create_pending_trade = AsyncMock(
-            return_value={"id": trade_id, "ticker": "MES", "direction": "long"}
-        )
+        mock_trade_service.trade_repo.create_pending_trade = AsyncMock(return_value=trade_dict)
+        # Second event publish in create_pending_trade re-fetches the row.
+        mock_trade_service.trade_repo.get_trade_by_id = AsyncMock(return_value=trade_dict)
 
         from unittest.mock import patch
 

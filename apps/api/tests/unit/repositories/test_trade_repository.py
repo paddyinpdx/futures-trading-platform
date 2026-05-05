@@ -2608,3 +2608,148 @@ class TestGetTradesUnified:
             date_field="closed_at",
         )
         assert [t["id"] for t in direct] == [t["id"] for t in wrapper]
+
+
+class TestActivatePendingToOpen:
+    """Tests for activate_pending_to_open — the single-UPDATE atomic transition
+    used by on_entry_fill (replaces the prior update_bracket_state CAS)."""
+
+    @pytest.mark.asyncio
+    async def test_manual_pending_flips_status_and_bracket_state_atomically(self, db):
+        """Row that came in via the manual-pending path: status='pending',
+        bracket_state='awaiting_entry' → flip BOTH fields in one UPDATE."""
+        repo = TradeRepository(db)
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                                status, opened_at, bracket_state)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'awaiting_entry')
+            """,
+            trade_id,
+        )
+
+        result = await repo.activate_pending_to_open(trade_id)
+
+        assert result is not None
+        assert result["status"] == "open"
+        assert result["bracket_state"] == "placing_exits"
+
+        row = await db.fetchrow("SELECT status, bracket_state FROM trades WHERE id = $1", trade_id)
+        assert row["status"] == "open"
+        assert row["bracket_state"] == "placing_exits"
+
+    @pytest.mark.asyncio
+    async def test_direct_alert_row_status_unchanged(self, db):
+        """Row created with status='open' (direct alert path) keeps status='open'
+        — only bracket_state moves. The CASE clause is a no-op."""
+        repo = TradeRepository(db)
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                                status, opened_at, bracket_state)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', NOW(), 'awaiting_entry')
+            """,
+            trade_id,
+        )
+
+        result = await repo.activate_pending_to_open(trade_id)
+
+        assert result is not None
+        assert result["status"] == "open"
+        assert result["bracket_state"] == "placing_exits"
+
+    @pytest.mark.asyncio
+    async def test_cas_rejects_when_bracket_state_is_not_awaiting_entry(self, db):
+        """CAS guard: returns None if bracket_state isn't 'awaiting_entry'."""
+        repo = TradeRepository(db)
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                                status, opened_at, bracket_state)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'pending')
+            """,
+            trade_id,
+        )
+
+        result = await repo.activate_pending_to_open(trade_id)
+        assert result is None
+
+        row = await db.fetchrow("SELECT status, bracket_state FROM trades WHERE id = $1", trade_id)
+        assert row["status"] == "pending"
+        assert row["bracket_state"] == "pending"
+
+
+class TestResetPendingForResubmit:
+    """Tests for reset_pending_for_resubmit — atomic broker-state reset used
+    by the edit cancel-and-recreate flow."""
+
+    @pytest.mark.asyncio
+    async def test_resets_cancelled_row_to_pending(self, db):
+        """After bracket.request_close cancels the parent (bracket_state='cancelled'),
+        the reset clears entry_order_id and moves bracket_state back to 'pending'
+        so submit_bracket's CAS will accept the row."""
+        repo = TradeRepository(db)
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                                status, opened_at, bracket_state, entry_order_id)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'cancelled', '999')
+            """,
+            trade_id,
+        )
+
+        result = await repo.reset_pending_for_resubmit(trade_id)
+
+        assert result is not None
+        assert result["bracket_state"] == "pending"
+        assert result["entry_order_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_idempotent_on_already_pending_row(self, db):
+        """A row that's already pending (no broker order ever placed) accepts
+        the reset as a no-op equivalent — entry_order_id was already NULL."""
+        repo = TradeRepository(db)
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                                status, opened_at, bracket_state)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'pending')
+            """,
+            trade_id,
+        )
+
+        result = await repo.reset_pending_for_resubmit(trade_id)
+
+        assert result is not None
+        assert result["bracket_state"] == "pending"
+        assert result["entry_order_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_cas_rejects_when_bracket_state_is_advanced(self, db):
+        """If a concurrent flow already moved the row to 'awaiting_entry'
+        (e.g., racing reconciler), reset must NOT clobber it."""
+        repo = TradeRepository(db)
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                                status, opened_at, bracket_state, entry_order_id)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'awaiting_entry', '777')
+            """,
+            trade_id,
+        )
+
+        result = await repo.reset_pending_for_resubmit(trade_id)
+
+        assert result is None
+
+        row = await db.fetchrow(
+            "SELECT bracket_state, entry_order_id FROM trades WHERE id = $1", trade_id
+        )
+        assert row["bracket_state"] == "awaiting_entry"
+        assert row["entry_order_id"] == "777"

@@ -478,6 +478,22 @@ class TradeService:
             exit_settings, limit_price, direction, ticker, trade_quantity, time_context
         )
 
+        # Bracket invariant: live trades require a stop and exactly 2 qty>0 TPs
+        # at insert time so submit_bracket can build the bracket from the row's
+        # exit_settings without further normalization. Pad with placeholders if
+        # fewer than 2 real targets were resolved. Backtests don't go to broker
+        # and skip this normalization.
+        if self._ibkr and not backtest_run_id:
+            if not exit_settings:
+                raise ValueError(
+                    "Bracket invariant: exit_settings required for live pending orders "
+                    "(missing stop_loss + TP targets)"
+                )
+            exit_settings = cast(
+                ExitSettingsDict,
+                enforce_bracket_invariant(cast(dict[str, object], exit_settings), trade_quantity),
+            )
+
         # Build trade data for repository
         trade_data: TradeCreateInput = {
             "trade_alert_qualification_id": trade_alert_qualification_id,
@@ -517,8 +533,8 @@ class TradeService:
             pending_context_time,
         )
 
-        # Publish TradePendingEvent (subscribers handle WebSocket broadcast, TTS, positions snapshot)
-        # Skip during backtesting to avoid noise
+        # First publish gives the FE immediate visibility even if broker
+        # placement is slow. Skipped during backtest replay to keep noise down.
         is_backtest = account_name == "Backtest"
         if not is_backtest:
             await get_event_bus().publish(
@@ -531,7 +547,65 @@ class TradeService:
                 ),
             )
 
-        return trade
+        if backtest_run_id is not None:
+            return trade
+
+        # Live mode places a real LMT at IBKR. Any failure cancels the row and
+        # raises — never silently fall back to Keryx-only tracking, which would
+        # leave the user thinking they have a working order at the broker.
+        stop_loss_dict = (exit_settings or {}).get("stop_loss") or {}
+        stop_loss_price = stop_loss_dict.get("price")
+        if stop_loss_price is None or float(stop_loss_price) <= 0:
+            await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
+            raise ValueError(
+                f"create_pending_trade: cannot place broker order — "
+                f"exit_settings.stop_loss.price missing or invalid (got {stop_loss_price!r}). "
+                f"Trade {trade['id']} marked cancelled."
+            )
+
+        entry_oid = await self._place_broker_orders_for_trade(
+            trade,
+            stop_price=float(stop_loss_price),
+            entry_limit_price=float(limit_price),
+        )
+        if entry_oid is None:
+            # Broker unreachable OR submit_bracket itself failed. The latter
+            # already marks the row cancelled; the former leaves it 'pending',
+            # so cancel it here to ensure no zombie remains.
+            refetched = await self.trade_repo.get_trade_by_id(trade["id"])
+            if refetched and refetched.get("status") not in ("cancelled",):
+                await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
+            log_error(
+                f"create_pending_trade: broker placement failed for trade {trade['id']}; "
+                "row marked cancelled."
+            )
+            raise RuntimeError(
+                f"Failed to place pending order at broker; trade {trade['id']} cancelled."
+            )
+
+        # Re-fetch so the second event carries entry_order_id + awaiting_entry.
+        refreshed = await self.trade_repo.get_trade_by_id(trade["id"])
+        if refreshed is None:
+            raise RuntimeError(
+                f"create_pending_trade: trade {trade['id']} disappeared after broker placement"
+            )
+
+        log_info(
+            f"Manual pending placed at IBKR: trade={str(trade['id'])[:8]} "
+            f"entry_order_id={entry_oid} limit=${limit_price:.2f}"
+        )
+
+        await get_event_bus().publish(
+            "TradePendingEvent",
+            TradePendingEvent(
+                trade=refreshed,
+                timestamp=simulation_timestamp or datetime.now(pytz.UTC),
+                time_context=time_context,
+                alert_source=alert.get("source"),
+            ),
+        )
+
+        return refreshed
 
     async def open_manual_trade(
         self,
@@ -1539,6 +1613,10 @@ class TradeService:
                 should_trigger = True
 
             if should_trigger:
+                # If the limit is queued at the broker, IBKR drives the fill
+                # via on_entry_fill — do not double-place via _create_trade.
+                if pending.get("entry_order_id"):
+                    continue
                 decisions.append(
                     PendingTradeDecision(
                         pending_trade=pending,  # TradeRow, no dict() wrapping needed
@@ -1570,8 +1648,20 @@ class TradeService:
             time_context.current_time if time_context and time_context.current_time else None
         )
 
-        # Handle invalidations
+        # Handle invalidations and expirations. For rows whose LMT is queued at
+        # the broker, cancel the parent at IBKR before marking the row terminal —
+        # otherwise the LMT remains live and could fill against an order Keryx
+        # has already given up on.
         for pending in invalidations:
+            pending_entry_oid = pending.get("entry_order_id")
+            if pending_entry_oid and self.bracket is not None:
+                try:
+                    await self.bracket.request_close(pending)
+                except Exception as e:  # noqa: BLE001 — invalidation must not raise
+                    log_error(
+                        f"trigger_pending_orders: bracket.request_close failed for "
+                        f"trade {pending['id']}: {e}; cancelling row anyway"
+                    )
             await self.trade_repo.cancel_trade(
                 pending["id"], status="invalidated", closed_at=sim_closed_at
             )

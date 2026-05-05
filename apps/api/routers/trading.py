@@ -84,7 +84,7 @@ from services.trading._placeholder_tp import (
     to_manual_target,
 )
 from services.trading.trade_logger import TradeLogger
-from utils.transformers import transform_pending_trade
+from utils.transformers import safe_jsonb, transform_pending_trade
 from utils.validation import parse_uuid
 
 router = APIRouter(prefix="/trades", tags=["Trades"])
@@ -783,11 +783,30 @@ async def get_pending_trades(
 
 @router.post("/{trade_id}/cancel", response_model=CancelTradeResponse)
 async def cancel_pending_trade(
-    trade_id: str, repos: Repositories = Depends(get_repositories)
+    trade_id: str,
+    repos: Repositories = Depends(get_repositories),
+    engine=Depends(get_trading_engine),
 ) -> CancelTradeResponse:
-    """Cancel a pending limit order."""
+    """Cancel a pending limit order.
+
+    If the LMT is queued at the broker (entry_order_id set), the broker parent
+    is cancelled first; only on broker confirmation does the row's status flip
+    to 'cancelled'. If the broker cancel fails, the row is left untouched and
+    the error surfaced — the reconciler will reattempt on the next sweep.
+    """
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
+
+    if trade.get("entry_order_id") and engine.bracket is not None:
+        ok = await engine.bracket.request_close(trade)
+        if not ok:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Broker rejected cancel for trade {trade_uuid}. "
+                    "Pending order remains live at IBKR; reconciler will retry."
+                ),
+            )
 
     await repos.trades.cancel_trade(trade_uuid)
 
@@ -1051,12 +1070,32 @@ async def update_pending_trade(
     trade_id: str,
     body: PendingTradeUpdate,
     repos: Repositories = Depends(get_repositories),
+    engine=Depends(get_trading_engine),
 ):
-    """Update a pending limit order."""
+    """Update a pending limit order.
+
+    For TP/stop-only edits (no parent-relevant change), the row's
+    exit_settings are updated and the IBKR LMT continues unchanged — the
+    new stop/TP values are applied when the parent fills and exits get built.
+
+    For parent-relevant edits (limit_price, quantity, direction) on a row
+    whose LMT is queued at the broker, performs cancel-and-recreate at IBKR:
+    cancel the existing LMT, atomically reset the row's broker state, apply
+    the field updates, place a fresh LMT. If the resubmit fails, the row is
+    marked cancelled and a 502 is surfaced — there is no silent fallback to
+    Keryx-only tracking.
+    """
     from domain.types import PendingTradeUpdateInput
 
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    await get_trade_or_error(repos, trade_uuid, required_status="pending")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
+
+    parent_relevant = (
+        body.direction is not None or body.limit_price is not None or body.quantity is not None
+    )
+    needs_broker_recreate = (
+        parent_relevant and bool(trade.get("entry_order_id")) and engine.bracket is not None
+    )
 
     updates = PendingTradeUpdateInput()
     if body.direction is not None:
@@ -1082,13 +1121,87 @@ async def update_pending_trade(
     if not updates:
         raise ValidationError("No updates provided", code="NO_UPDATES")
 
-    updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)
+    if needs_broker_recreate:
+        cancel_ok = await engine.bracket.request_close(trade)
+        if not cancel_ok:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Broker rejected cancel for trade {trade_uuid}. "
+                    "Edit aborted; original pending order remains; reconciler will retry."
+                ),
+            )
 
-    if not updated_trade:
-        raise TradeNotFoundError(str(trade_uuid))
+        reset_row = await repos.trades.reset_pending_for_resubmit(trade_uuid)
+        if reset_row is None:
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    f"Trade {trade_uuid} could not be reset for resubmit. Broker order was "
+                    "cancelled; row may be in an inconsistent state — operator review required."
+                ),
+            )
 
-    limit_price = updated_trade.get("limit_price")
-    log_info(f"Updated pending order: limit=${float(limit_price) if limit_price else 0:.2f}")
+        updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)
+        if not updated_trade:
+            raise TradeNotFoundError(str(trade_uuid))
+
+        stop_loss_dict = (safe_jsonb(updated_trade.get("exit_settings")) or {}).get(
+            "stop_loss"
+        ) or {}
+        stop_loss_price = stop_loss_dict.get("price")
+        new_limit_val = updated_trade.get("limit_price")
+        new_limit = float(new_limit_val) if new_limit_val is not None else None
+
+        if (
+            stop_loss_price is None
+            or float(stop_loss_price) <= 0
+            or new_limit is None
+            or new_limit <= 0
+        ):
+            await repos.trades.cancel_trade(trade_uuid, status="cancelled")
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Edit produced invalid stop_loss.price ({stop_loss_price!r}) or "
+                    f"limit_price ({new_limit!r}); trade {trade_uuid} cancelled."
+                ),
+            )
+
+        new_entry_oid = await engine._place_broker_orders_for_trade(
+            updated_trade,
+            stop_price=float(stop_loss_price),
+            entry_limit_price=new_limit,
+        )
+        if new_entry_oid is None:
+            # Fail loud rather than fall back to Keryx-only tracking — the
+            # original LMT is already cancelled, so the user must re-issue.
+            refetched = await repos.trades.get_trade_by_id(trade_uuid)
+            if refetched and refetched.get("status") not in ("cancelled",):
+                await repos.trades.cancel_trade(trade_uuid, status="cancelled")
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Broker rejected resubmit for trade {trade_uuid}; row marked cancelled. "
+                    "Original LMT was cancelled before resubmit. Please re-create the order."
+                ),
+            )
+
+        updated_trade = await repos.trades.get_trade_by_id(trade_uuid)
+        if not updated_trade:
+            raise TradeNotFoundError(str(trade_uuid))
+
+        log_info(
+            f"Pending trade edit: trade={str(trade_uuid)[:8]} "
+            f"new_entry_order_id={new_entry_oid} new_limit=${new_limit:.2f}"
+        )
+    else:
+        updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)
+        if not updated_trade:
+            raise TradeNotFoundError(str(trade_uuid))
+
+        limit_price = updated_trade.get("limit_price")
+        log_info(f"Updated pending order: limit=${float(limit_price) if limit_price else 0:.2f}")
 
     # Publish pending trade update event (triggers positions broadcast)
     await get_event_bus().publish(

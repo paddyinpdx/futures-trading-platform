@@ -597,3 +597,130 @@ class TestFVGREVInvalidation:
 
         row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
         assert row["status"] == "invalidated"
+
+
+# =============================================================================
+# Tests: Broker-aware branches (post-#2: pending → IBKR LMTs)
+# =============================================================================
+
+
+class TestBrokerAwareBranches:
+    """When the LMT lives at IBKR (entry_order_id set), Keryx must NOT
+    delete-and-recreate on price hit — the broker drives the fill via the
+    fill listener. Invalidation and expiration must cancel the parent at the
+    broker before marking the row terminal so we don't leave a live LMT
+    against a row Keryx has given up on.
+    """
+
+    @pytest.mark.asyncio
+    async def test_trigger_skipped_when_entry_order_id_set(self, db):
+        """Live mode: row has entry_order_id → broker drives the fill, Keryx skips."""
+        service = TradeService(db, _CONFIG)
+
+        trade_id = await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6945.0,
+            limit_price=6945.0,
+            status="pending",
+            exit_settings='{"stop_loss": {"price": 6900.0}}',
+            entry_order_id="555",
+        )
+
+        service._create_trade = AsyncMock()
+
+        with patch("services.trading.trade_service.get_event_bus") as mock_bus:
+            mock_bus.return_value = AsyncMock()
+            await service.trigger_pending_orders(
+                ticker="MES", current_price=6940.0, time_context=None
+            )
+
+        service._create_trade.assert_not_called()
+
+        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
+        assert row["status"] == "pending"
+
+    @pytest.mark.asyncio
+    async def test_trigger_runs_when_no_entry_order_id(self, db):
+        """Backtest path regression: no entry_order_id → delete-and-recreate runs."""
+        service = TradeService(db, _CONFIG)
+
+        await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6945.0,
+            limit_price=6945.0,
+            status="pending",
+            exit_settings='{"stop_loss": {"price": 6900.0}}',
+        )
+
+        service._create_trade = AsyncMock(return_value={"id": "new", "status": "open"})
+
+        with patch("services.trading.trade_service.get_event_bus") as mock_bus:
+            mock_bus.return_value = AsyncMock()
+            await service.trigger_pending_orders(
+                ticker="MES", current_price=6940.0, time_context=None
+            )
+
+        service._create_trade.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_invalidation_cancels_broker_when_entry_order_id_set(self, db):
+        """fvgrev_invalid violation while LMT working → bracket.request_close called."""
+        service = TradeService(db, _CONFIG)
+        bracket = AsyncMock()
+        bracket.request_close = AsyncMock(return_value=True)
+        service.bracket = bracket  # type: ignore[assignment]
+
+        trade_id = await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6010.0,
+            limit_price=6005.0,
+            fvgrev_invalid_price=6000.0,
+            status="pending",
+            exit_settings='{"stop_loss": {"price": 5950.0}}',
+            entry_order_id="777",
+        )
+
+        with patch("services.trading.trade_service.get_event_bus") as mock_bus:
+            mock_bus.return_value = AsyncMock()
+            await service.trigger_pending_orders(
+                ticker="MES", current_price=5998.0, time_context=None
+            )
+
+        bracket.request_close.assert_awaited_once()
+        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
+        assert row["status"] == "invalidated"
+
+    @pytest.mark.asyncio
+    async def test_invalidation_marks_row_even_if_broker_cancel_raises(self, db):
+        """If bracket.request_close raises, the row still gets marked invalidated.
+        Losing the row to silence would be worse than an orphan LMT — the
+        reconciler will pick up the LMT on the next sweep.
+        """
+        service = TradeService(db, _CONFIG)
+        bracket = AsyncMock()
+        bracket.request_close = AsyncMock(side_effect=RuntimeError("broker offline"))
+        service.bracket = bracket  # type: ignore[assignment]
+
+        trade_id = await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6010.0,
+            limit_price=6005.0,
+            fvgrev_invalid_price=6000.0,
+            status="pending",
+            exit_settings='{"stop_loss": {"price": 5950.0}}',
+            entry_order_id="777",
+        )
+
+        with patch("services.trading.trade_service.get_event_bus") as mock_bus:
+            mock_bus.return_value = AsyncMock()
+            await service.trigger_pending_orders(
+                ticker="MES", current_price=5998.0, time_context=None
+            )
+
+        bracket.request_close.assert_awaited_once()
+        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
+        assert row["status"] == "invalidated"
