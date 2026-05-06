@@ -1,0 +1,549 @@
+//@version=6
+indicator("PB FVG Swing", overlay=true, max_boxes_count=500, max_labels_count=500)
+
+import paddyinpdx/PBUtilsLib/35 as utils
+import paddyinpdx/PBFVGLib/5 as fvg
+
+// ============================================================================
+// Swing-trading clone of indicators/fvg-detector.pine.
+// Differences vs the Keryx (futures, 1H) version:
+//   - Alerts fire on the chart's timeframe (no is1H gate). Designed for 5m+.
+//   - Reversal detection is bar-level: sweep into zone + close back outside +
+//     bullish/bearish body. No 1m intrabar request.security_lower_tf.
+//   - No NQ point-scaling, no RTH gate, no midnight reset, no direction lock.
+//   - Alerted-zone tracking persists until the bar's extreme is exceeded
+//     (price would have stopped out the alert), at which point the zone is
+//     eligible to re-alert.
+// ============================================================================
+
+// ============================================================================
+// UDT DEFINITIONS
+// ============================================================================
+type ZoneVis
+    int   bar
+    box   fvgBox
+    box   penBox
+    label lbl
+    label lblBot
+
+type PendingZone
+    float low
+    float high
+    int bar
+    int detectTime
+
+type AlertedZone
+    float low
+    float high
+    float extreme
+
+type DebugEvent
+    string event
+    string tvid
+    string zoneTvid
+    string zone
+    string detail
+    color clr
+    int eventTime
+
+// ============================================================================
+// SETTINGS
+// ============================================================================
+indicator_version = input.string("v0.1.0", "Indicator Version", group="Settings",
+    tooltip="Version tag for this indicator configuration")
+
+enableLogging = input.bool(false, "Debug Logging", group="Settings")
+revShowDebug = input.bool(false, "Debug Markers", group="Settings",
+    tooltip="Show numbered markers on chart for reversal lifecycle events")
+tableAlertsOnly = input.bool(true, "Table: Alerts Only", group="Settings",
+    tooltip="Filter the event table to show only ALERT rows")
+showZonesTable = input.bool(true, "Show Zones Table", group="Settings",
+    tooltip="Display a table of tracked FVG zones in the lower right corner.")
+showFilledInTable = input.bool(true, "Show Filled Zones in Table", group="Settings",
+    tooltip="Include filled/mitigated zones in the zones table (dimmed).")
+zonesTableRows = input.int(25, "Zones Table Rows", group="Settings", minval=5, maxval=50)
+alertTableRows = input.int(25, "Alert Table Rows", group="Settings", minval=5, maxval=50)
+showFilledZones = input.bool(false, "Show Recent Filled Zones", group="Settings",
+    tooltip="Keep the most recent filled zones visible (dashed border).")
+maxFilledZones = input.int(20, "Max Filled Zones", group="Settings", minval=1, maxval=100)
+
+group_csv = "CSV Logging"
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
+    tooltip="Enable to generate downloadable CSV from Pine Logs")
+
+// Sized in absolute price points — tune per symbol / timeframe.
+minZoneSize = input.float(2.0, "Min Zone Size (price points)", group="Settings", minval=0.0,
+    tooltip="Minimum gap width in price points for FVG to be tracked. Adjust per symbol — e.g., 1.0 for SMH on D, 0.3 for SPY on 5m, 5.0 for higher-priced names.")
+fvgFillPct = input.float(90.0, "Fill Threshold (%)", group="Settings", minval=10.0, maxval=100.0,
+    tooltip="Percentage of zone that must be traversed before marking as filled.")
+
+bullColor = input.color(color.new(color.green, 85), "Bullish FVG", group="Colors")
+bullBorder = input.color(color.new(color.green, 60), "Bullish Border", group="Colors")
+bearColor = input.color(color.new(color.red, 85), "Bearish FVG", group="Colors")
+bearBorder = input.color(color.new(color.red, 60), "Bearish Border", group="Colors")
+
+group_rev = "FVG Reversal Alerts"
+enableFvgReversal = input.bool(true, "Enable FVG Reversal Alerts", group=group_rev,
+    tooltip="Generate trade alerts when a bar sweeps a zone and closes back outside with a strong body. 5m and higher.")
+revZoneEntry = input.float(0.0, "Zone Entry Depth (price points)", group=group_rev, minval=0.0,
+    tooltip="0 = first touch of zone boundary; >0 = require this depth past boundary before tracking.")
+revBodyMinPct = input.float(40.0, "Min Bar Body % of Range", group=group_rev, minval=0.0, maxval=100.0,
+    tooltip="Reversal bar body |close-open| must be >= this % of bar range (high-low). Filters doji/weak bars.")
+revBullColor = input.color(color.new(color.teal, 30), "Long Signal", group=group_rev)
+revBearColor = input.color(color.new(color.orange, 30), "Short Signal", group=group_rev)
+revOppZoneBuffer = input.float(2.0, "Opposing Zone Buffer (price points)", group=group_rev, minval=0.0,
+    tooltip="Suppress alert if entry close is within this many points of an opposing FVG zone. 0 to disable.")
+
+if barstate.isfirst
+    var string settings_str = na
+    settings_str := "min_size=" + str.tostring(minZoneSize) + ",fill_pct=" + str.tostring(fvgFillPct) + ",body_pct=" + str.tostring(revBodyMinPct)
+    utils.log_settings(indicator_version, settings_str)
+
+// 5m and higher
+isValidRevTimeframe = timeframe.in_seconds() >= 300
+
+// ============================================================================
+// ZONE STORAGE
+// ============================================================================
+var array<PendingZone>  pendingBullZones = array.new<PendingZone>()
+var array<PendingZone>  pendingBearZones = array.new<PendingZone>()
+var array<fvg.FvgZone>  bullishZones     = array.new<fvg.FvgZone>()
+var array<ZoneVis>      bullVis          = array.new<ZoneVis>()
+var array<fvg.FvgZone>  bearishZones     = array.new<fvg.FvgZone>()
+var array<ZoneVis>      bearVis          = array.new<ZoneVis>()
+var array<fvg.FvgZone>  filledZones      = array.new<fvg.FvgZone>()
+var array<box>          filledBoxes      = array.new<box>()
+var array<label>        filledLabels     = array.new<label>()
+
+// ============================================================================
+// DEBUG EVENTS
+// ============================================================================
+var table debugTable = na
+var table zonesTable = na
+var array<DebugEvent> debugEventList = array.new<DebugEvent>()
+maxDebugRows = alertTableRows
+
+debugClrTrack     = color.blue
+debugClrCapture   = color.purple
+debugClrAlert     = color.green
+debugClrInvalid   = color.red
+debugClrSuppress  = #5DADE2
+debugClrFailedFvg = color.orange
+debugClrPending   = color.yellow
+
+f_addDebugEvent(event, zone, detail, clr, tvid, zoneTvid) =>
+    if event == "ALERT" or barstate.islast
+        array.push(debugEventList, DebugEvent.new(event, tvid, zoneTvid, zone, detail, clr, time))
+
+f_rebuildDebugTable() =>
+    table.clear(debugTable, 0, 0, 4, maxDebugRows + 1)
+    table.cell(debugTable, 0, 0, "Event",  text_color=color.black, text_size=size.small, bgcolor=color.gray)
+    table.cell(debugTable, 1, 0, "Date",   text_color=color.black, text_size=size.small, bgcolor=color.gray)
+    table.cell(debugTable, 2, 0, "TID",    text_color=color.black, text_size=size.small, bgcolor=color.gray)
+    table.cell(debugTable, 3, 0, "ZID",    text_color=color.black, text_size=size.small, bgcolor=color.gray)
+    table.cell(debugTable, 4, 0, "Detail", text_color=color.black, text_size=size.small, bgcolor=color.gray)
+    row = 0
+    if array.size(debugEventList) > 0
+        for i = array.size(debugEventList) - 1 to 0
+            if row >= maxDebugRows
+                break
+            e = array.get(debugEventList, i)
+            if tableAlertsOnly and e.event != "ALERT"
+                continue
+            row += 1
+            eDate = na(e.eventTime) ? "—" : str.format_time(e.eventTime, "yy/MM/dd HH:mm", "America/Los_Angeles")
+            table.cell(debugTable, 0, row, e.event, text_color=e.clr, text_size=size.small)
+            table.cell(debugTable, 1, row, eDate, text_color=color.new(color.black, 30), text_size=size.small)
+            table.cell(debugTable, 2, row, e.tvid, text_color=color.new(color.black, 30), text_size=size.small)
+            table.cell(debugTable, 3, row, e.zoneTvid, text_color=color.new(color.black, 30), text_size=size.small)
+            detailClr = str.startswith(e.detail, "Short") ? color.red : str.startswith(e.detail, "Long") ? color.green : color.new(color.black, 30)
+            table.cell(debugTable, 4, row, e.detail, text_color=detailClr, text_size=size.small)
+
+if barstate.isfirst
+    debugTable := table.new(position.top_right, 5, maxDebugRows + 2, bgcolor=color.white, border_width=1, border_color=color.new(color.gray, 60), frame_width=1, frame_color=color.new(color.gray, 60))
+    if showZonesTable
+        zonesTable := table.new(position.bottom_right, 7, zonesTableRows + 1, bgcolor=color.white, border_width=1, border_color=color.new(color.gray, 60), frame_width=1, frame_color=color.new(color.gray, 60))
+
+// ============================================================================
+// FVG DETECTION
+// ============================================================================
+// Suppress false FVGs caused by session gaps (weekend, halts). Auto-scales by TF.
+expectedSpanMs = timeframe.in_seconds() * 1000 * 3
+isSessionGap = (time - time[2]) > expectedSpanMs * 2
+
+if not isSessionGap and low > high[2]
+    fvgLow = high[2]
+    fvgHigh = low
+    fvgWidth = fvgHigh - fvgLow
+    if fvgWidth >= minZoneSize
+        array.push(pendingBullZones, PendingZone.new(fvgLow, fvgHigh, bar_index, time))
+        if enableLogging
+            log.info(">>> PENDING DEMAND ZONE: " + str.tostring(fvgLow, "#.##") + "-" + str.tostring(fvgHigh, "#.##"))
+        f_addDebugEvent("PENDING FVG", str.tostring(fvgLow, "#.1") + "-" + str.tostring(fvgHigh, "#.1"), "demand", debugClrPending, "", "")
+
+if not isSessionGap and high < low[2]
+    fvgLow = high
+    fvgHigh = low[2]
+    fvgWidth = fvgHigh - fvgLow
+    if fvgWidth >= minZoneSize
+        array.push(pendingBearZones, PendingZone.new(fvgLow, fvgHigh, bar_index, time))
+        if enableLogging
+            log.info(">>> PENDING SUPPLY ZONE: " + str.tostring(fvgLow, "#.##") + "-" + str.tostring(fvgHigh, "#.##"))
+        f_addDebugEvent("PENDING FVG", str.tostring(fvgLow, "#.1") + "-" + str.tostring(fvgHigh, "#.1"), "supply", debugClrPending, "", "")
+
+// Clear pending if filled before confirmation
+if array.size(pendingBullZones) > 0
+    for i = array.size(pendingBullZones) - 1 to 0
+        pz = array.get(pendingBullZones, i)
+        pFillLevel = pz.high - (pz.high - pz.low) * (fvgFillPct / 100)
+        if low <= pFillLevel
+            f_addDebugEvent("FAILED FVG", str.tostring(pz.low, "#.1") + "-" + str.tostring(pz.high, "#.1"), "demand filled before confirm", debugClrFailedFvg, "", "")
+            array.remove(pendingBullZones, i)
+
+if array.size(pendingBearZones) > 0
+    for i = array.size(pendingBearZones) - 1 to 0
+        pz = array.get(pendingBearZones, i)
+        pFillLevel = pz.low + (pz.high - pz.low) * (fvgFillPct / 100)
+        if high >= pFillLevel
+            f_addDebugEvent("FAILED FVG", str.tostring(pz.low, "#.1") + "-" + str.tostring(pz.high, "#.1"), "supply filled before confirm", debugClrFailedFvg, "", "")
+            array.remove(pendingBearZones, i)
+
+// Confirm pending zones — fire FVGNEW alert and create visuals
+if array.size(pendingBullZones) > 0
+    for i = array.size(pendingBullZones) - 1 to 0
+        pz = array.get(pendingBullZones, i)
+        zoneTvid = utils.generate_tvid_seeded(float(pz.detectTime))
+        alertMsg = "FVGNEW|" + zoneTvid + "|" + syminfo.ticker + "|demand|" + str.tostring(pz.high) + "|" + str.tostring(pz.low)
+        alert(alertMsg, alert.freq_once_per_bar)
+        utils.log_trade_alert(use_csv_logging, "All", 0, 0, alertMsg, pz.detectTime)
+        fvgBox = box.new(pz.bar - 2, pz.high, bar_index, pz.low, border_color=bullBorder, bgcolor=bullColor, border_width=1, extend=extend.right)
+        tvidLbl = label.new(bar_index, pz.high, zoneTvid + "-T", color=na, textcolor=color.black, style=label.style_label_right, size=size.tiny)
+        tvidLblBot = label.new(bar_index, pz.low, zoneTvid + "-B", color=na, textcolor=color.black, style=label.style_label_right, size=size.tiny)
+        array.push(bullishZones, fvg.new_zone(pz.low, pz.high, pz.detectTime, zoneTvid, false))
+        array.push(bullVis, ZoneVis.new(pz.bar, fvgBox, na, tvidLbl, tvidLblBot))
+        array.remove(pendingBullZones, i)
+
+if array.size(pendingBearZones) > 0
+    for i = array.size(pendingBearZones) - 1 to 0
+        pz = array.get(pendingBearZones, i)
+        zoneTvid = utils.generate_tvid_seeded(float(pz.detectTime))
+        alertMsg = "FVGNEW|" + zoneTvid + "|" + syminfo.ticker + "|supply|" + str.tostring(pz.high) + "|" + str.tostring(pz.low)
+        alert(alertMsg, alert.freq_once_per_bar)
+        utils.log_trade_alert(use_csv_logging, "All", 0, 0, alertMsg, pz.detectTime)
+        fvgBox = box.new(pz.bar - 2, pz.high, bar_index, pz.low, border_color=bearBorder, bgcolor=bearColor, border_width=1, extend=extend.right)
+        tvidLbl = label.new(bar_index, pz.high, zoneTvid + "-T", color=na, textcolor=color.black, style=label.style_label_right, size=size.tiny)
+        tvidLblBot = label.new(bar_index, pz.low, zoneTvid + "-B", color=na, textcolor=color.black, style=label.style_label_right, size=size.tiny)
+        array.push(bearishZones, fvg.new_zone(pz.low, pz.high, pz.detectTime, zoneTvid, true))
+        array.push(bearVis, ZoneVis.new(pz.bar, fvgBox, na, tvidLbl, tvidLblBot))
+        array.remove(pendingBearZones, i)
+
+// ============================================================================
+// FVG REVERSAL DETECTION (bar-level — runs on confirmed bar)
+// ============================================================================
+// Pattern: a single bar sweeps INTO an unfilled zone, then closes back OUTSIDE
+// the zone with a strong body in the recovery direction. No multi-bar tracking,
+// no LTF intrabar data — works on any timeframe >= 5m.
+
+var array<AlertedZone> alertedDemandZones = array.new<AlertedZone>()
+var array<AlertedZone> alertedSupplyZones = array.new<AlertedZone>()
+var int fvgrevAlertCounter = 0
+
+// Reset alerted-zone tracking when extreme exceeded (price would have stopped
+// out the alert — re-evaluate the zone).
+if array.size(alertedDemandZones) > 0
+    for i = array.size(alertedDemandZones) - 1 to 0
+        az = array.get(alertedDemandZones, i)
+        if low < az.extreme
+            if enableLogging
+                log.info(">>> DEMAND ALERT RESET: low=" + str.tostring(low, "#.##") + " < extreme=" + str.tostring(az.extreme, "#.##"))
+            array.remove(alertedDemandZones, i)
+
+if array.size(alertedSupplyZones) > 0
+    for i = array.size(alertedSupplyZones) - 1 to 0
+        az = array.get(alertedSupplyZones, i)
+        if high > az.extreme
+            if enableLogging
+                log.info(">>> SUPPLY ALERT RESET: high=" + str.tostring(high, "#.##") + " > extreme=" + str.tostring(az.extreme, "#.##"))
+            array.remove(alertedSupplyZones, i)
+
+f_zone_already_alerted(_zones, _zoneLow, _zoneHigh) =>
+    result = false
+    if array.size(_zones) > 0
+        for i = 0 to array.size(_zones) - 1
+            az = array.get(_zones, i)
+            if math.abs(az.low - _zoneLow) < 0.01 and math.abs(az.high - _zoneHigh) < 0.01
+                result := true
+                break
+    result
+
+f_persist_deepest(_zones, _zoneLow, _zoneHigh, _extreme, _isSupply) =>
+    if array.size(_zones) > 0
+        for i = 0 to array.size(_zones) - 1
+            z = array.get(_zones, i)
+            if math.abs(z.low - _zoneLow) < 0.01 and math.abs(z.high - _zoneHigh) < 0.01
+                if _isSupply
+                    if na(z.deepest) or _extreme > z.deepest
+                        z.deepest := _extreme
+                else
+                    if na(z.deepest) or _extreme < z.deepest
+                        z.deepest := _extreme
+                break
+
+f_entry_near_opposing_zone(_zones, _price, _buffer) =>
+    result = false
+    if array.size(_zones) > 0
+        for i = 0 to array.size(_zones) - 1
+            z = array.get(_zones, i)
+            if not z.filled
+                if _price >= z.low - _buffer and _price <= z.high + _buffer
+                    result := true
+                    break
+    result
+
+if enableFvgReversal and isValidRevTimeframe and barstate.isconfirmed
+    barRange = high - low
+    barBody = math.abs(close - open)
+    bodyPct = barRange > 0 ? barBody / barRange * 100 : 0.0
+    isBullBar = close > open and bodyPct >= revBodyMinPct
+    isBearBar = close < open and bodyPct >= revBodyMinPct
+
+    // DEMAND (Long): bar swept into demand zone, closed above zone with bullish body.
+    if array.size(bullishZones) > 0
+        for i = 0 to array.size(bullishZones) - 1
+            z = array.get(bullishZones, i)
+            if z.filled
+                continue
+            if f_zone_already_alerted(alertedDemandZones, z.low, z.high)
+                continue
+            entryThreshold = z.entry_threshold(revZoneEntry)
+            if low <= entryThreshold and close > z.high and isBullBar
+                if f_entry_near_opposing_zone(bearishZones, close, revOppZoneBuffer)
+                    f_addDebugEvent("SUPPRESS", str.tostring(z.low, "#.1") + "-" + str.tostring(z.high, "#.1"), "Long " + str.tostring(close, "#.1") + " near opp zone", debugClrSuppress, "", z.tvid)
+                    if revShowDebug
+                        label.new(bar_index, close, str.tostring(array.size(debugEventList)), color=debugClrSuppress, textcolor=color.white, style=label.style_label_up, size=size.tiny)
+                else
+                    fvgrevTvid = utils.generate_tvid()
+                    confirmTimeStr = str.format_time(time, "yy/MM/dd HH:mm", "America/Los_Angeles")
+                    array.push(alertedDemandZones, AlertedZone.new(z.low, z.high, low))
+                    f_persist_deepest(bullishZones, z.low, z.high, low, false)
+                    alertMsg = "FVGREV|" + fvgrevTvid + "|" + syminfo.ticker + "|bullish|" + str.tostring(close, "#.##") + "|Demand zone reversal|" + str.tostring(low, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + str.tostring(z.high, "#.##") + "|" + confirmTimeStr + "|" + z.tvid
+                    alert(alertMsg, alert.freq_once_per_bar)
+                    utils.log_trade_alert(use_csv_logging, "All", 0, 0, alertMsg, time)
+                    fvgrevAlertCounter += 1
+                    f_addDebugEvent("ALERT", str.tostring(z.low, "#.1") + "-" + str.tostring(z.high, "#.1"), "Long " + str.tostring(close, "#.1") + " ext=" + str.tostring(low, "#.1") + " body=" + str.tostring(bodyPct, "#") + "%", debugClrAlert, fvgrevTvid, z.tvid)
+                    box.new(bar_index, close, bar_index + 4, low, border_color=revBullColor, bgcolor=color.new(revBullColor, 85), border_width=2)
+                    label.new(bar_index + 3, (close + low) / 2, fvgrevTvid, color=na, textcolor=revBullColor, style=label.style_label_left, size=size.tiny)
+                    if enableLogging
+                        log.info(">>> LONG ALERT FIRED tvid=" + fvgrevTvid + " zone=" + str.tostring(z.low, "#.##") + "-" + str.tostring(z.high, "#.##") + " entry=" + str.tostring(close, "#.##") + " ext=" + str.tostring(low, "#.##"))
+                    break
+
+    // SUPPLY (Short): bar swept into supply zone, closed below zone with bearish body.
+    if array.size(bearishZones) > 0
+        for i = 0 to array.size(bearishZones) - 1
+            z = array.get(bearishZones, i)
+            if z.filled
+                continue
+            if f_zone_already_alerted(alertedSupplyZones, z.low, z.high)
+                continue
+            entryThreshold = z.entry_threshold(revZoneEntry)
+            if high >= entryThreshold and close < z.low and isBearBar
+                if f_entry_near_opposing_zone(bullishZones, close, revOppZoneBuffer)
+                    f_addDebugEvent("SUPPRESS", str.tostring(z.low, "#.1") + "-" + str.tostring(z.high, "#.1"), "Short " + str.tostring(close, "#.1") + " near opp zone", debugClrSuppress, "", z.tvid)
+                    if revShowDebug
+                        label.new(bar_index, close, str.tostring(array.size(debugEventList)), color=debugClrSuppress, textcolor=color.white, style=label.style_label_down, size=size.tiny)
+                else
+                    fvgrevTvid = utils.generate_tvid()
+                    confirmTimeStr = str.format_time(time, "yy/MM/dd HH:mm", "America/Los_Angeles")
+                    array.push(alertedSupplyZones, AlertedZone.new(z.low, z.high, high))
+                    f_persist_deepest(bearishZones, z.low, z.high, high, true)
+                    alertMsg = "FVGREV|" + fvgrevTvid + "|" + syminfo.ticker + "|bearish|" + str.tostring(close, "#.##") + "|Supply zone reversal|" + str.tostring(high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + str.tostring(z.high, "#.##") + "|" + confirmTimeStr + "|" + z.tvid
+                    alert(alertMsg, alert.freq_once_per_bar)
+                    utils.log_trade_alert(use_csv_logging, "All", 0, 0, alertMsg, time)
+                    fvgrevAlertCounter += 1
+                    f_addDebugEvent("ALERT", str.tostring(z.low, "#.1") + "-" + str.tostring(z.high, "#.1"), "Short " + str.tostring(close, "#.1") + " ext=" + str.tostring(high, "#.1") + " body=" + str.tostring(bodyPct, "#") + "%", debugClrAlert, fvgrevTvid, z.tvid)
+                    box.new(bar_index, high, bar_index + 4, close, border_color=color.red, bgcolor=color.new(color.red, 85), border_width=2)
+                    label.new(bar_index + 3, (high + close) / 2, fvgrevTvid, color=na, textcolor=color.red, style=label.style_label_left, size=size.tiny)
+                    if enableLogging
+                        log.info(">>> SHORT ALERT FIRED tvid=" + fvgrevTvid + " zone=" + str.tostring(z.low, "#.##") + "-" + str.tostring(z.high, "#.##") + " entry=" + str.tostring(close, "#.##") + " ext=" + str.tostring(high, "#.##"))
+                    break
+
+// ============================================================================
+// ZONE FILL PROCESSING
+// ============================================================================
+if array.size(bullishZones) > 0
+    for i = array.size(bullishZones) - 1 to 0
+        z = array.get(bullishZones, i)
+        v = array.get(bullVis, i)
+        if z.filled
+            continue
+        prevDeepest = z.deepest
+        justFilled = z.update(low, high, fvgFillPct)
+        deepestChanged = (na(prevDeepest) and not na(z.deepest)) or (not na(prevDeepest) and z.deepest < prevDeepest)
+        if deepestChanged and barstate.islast
+            box.set_top(v.fvgBox, z.deepest)
+            if na(v.penBox)
+                v.penBox := box.new(math.max(v.bar - 2, bar_index - 328), z.high, bar_index, z.deepest, border_color=bullBorder, bgcolor=color.new(color.green, 95), border_width=1, border_style=line.style_dashed, extend=extend.right)
+            else
+                box.set_bottom(v.penBox, z.deepest)
+        if justFilled
+            utils.log_trade_alert(use_csv_logging, "All", 0, 0, "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(z.high) + "|" + str.tostring(z.low))
+            if not na(v.penBox)
+                box.delete(v.penBox)
+            if showFilledZones
+                box.set_top(v.fvgBox, z.high)
+                box.set_border_style(v.fvgBox, line.style_dashed)
+                box.set_bgcolor(v.fvgBox, color.new(color.green, 95))
+                box.set_extend(v.fvgBox, extend.none)
+                box.set_right(v.fvgBox, bar_index)
+                array.push(filledBoxes, v.fvgBox)
+                if not na(v.lbl)
+                    label.set_size(v.lbl, size.tiny)
+                    array.push(filledLabels, v.lbl)
+                if not na(v.lblBot)
+                    label.set_size(v.lblBot, size.tiny)
+                    array.push(filledLabels, v.lblBot)
+                while array.size(filledBoxes) > maxFilledZones
+                    box.delete(array.shift(filledBoxes))
+                while array.size(filledLabels) > maxFilledZones
+                    label.delete(array.shift(filledLabels))
+            else
+                box.delete(v.fvgBox)
+                label.delete(v.lbl)
+                label.delete(v.lblBot)
+            z.filled := true
+            array.push(filledZones, z)
+            while array.size(filledZones) > 20
+                array.shift(filledZones)
+            array.remove(bullishZones, i)
+            array.remove(bullVis, i)
+
+if array.size(bearishZones) > 0
+    for i = array.size(bearishZones) - 1 to 0
+        z = array.get(bearishZones, i)
+        v = array.get(bearVis, i)
+        if z.filled
+            continue
+        prevDeepest = z.deepest
+        justFilled = z.update(low, high, fvgFillPct)
+        deepestChanged = (na(prevDeepest) and not na(z.deepest)) or (not na(prevDeepest) and z.deepest > prevDeepest)
+        if deepestChanged and barstate.islast
+            box.set_bottom(v.fvgBox, z.deepest)
+            if na(v.penBox)
+                v.penBox := box.new(math.max(v.bar - 2, bar_index - 328), z.deepest, bar_index, z.low, border_color=bearBorder, bgcolor=color.new(color.red, 95), border_width=1, border_style=line.style_dashed, extend=extend.right)
+            else
+                box.set_top(v.penBox, z.deepest)
+        if justFilled
+            utils.log_trade_alert(use_csv_logging, "All", 0, 0, "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(z.high) + "|" + str.tostring(z.low))
+            if not na(v.penBox)
+                box.delete(v.penBox)
+            if showFilledZones
+                box.set_bottom(v.fvgBox, z.low)
+                box.set_border_style(v.fvgBox, line.style_dashed)
+                box.set_bgcolor(v.fvgBox, color.new(color.red, 95))
+                box.set_extend(v.fvgBox, extend.none)
+                box.set_right(v.fvgBox, bar_index)
+                array.push(filledBoxes, v.fvgBox)
+                if not na(v.lbl)
+                    label.set_size(v.lbl, size.tiny)
+                    array.push(filledLabels, v.lbl)
+                if not na(v.lblBot)
+                    label.set_size(v.lblBot, size.tiny)
+                    array.push(filledLabels, v.lblBot)
+                while array.size(filledBoxes) > maxFilledZones
+                    box.delete(array.shift(filledBoxes))
+                while array.size(filledLabels) > maxFilledZones
+                    label.delete(array.shift(filledLabels))
+            else
+                box.delete(v.fvgBox)
+                label.delete(v.lbl)
+                label.delete(v.lblBot)
+            z.filled := true
+            array.push(filledZones, z)
+            while array.size(filledZones) > 20
+                array.shift(filledZones)
+            array.remove(bearishZones, i)
+            array.remove(bearVis, i)
+
+// ============================================================================
+// VISUAL UPDATES + TABLES (last bar only)
+// ============================================================================
+if barstate.islast
+    if array.size(bullVis) > 0
+        for i = 0 to array.size(bullVis) - 1
+            v = array.get(bullVis, i)
+            if not na(v.lbl)
+                label.set_x(v.lbl, bar_index)
+            if not na(v.lblBot)
+                label.set_x(v.lblBot, bar_index)
+    if array.size(bearVis) > 0
+        for i = 0 to array.size(bearVis) - 1
+            v = array.get(bearVis, i)
+            if not na(v.lbl)
+                label.set_x(v.lbl, bar_index)
+            if not na(v.lblBot)
+                label.set_x(v.lblBot, bar_index)
+    if showZonesTable and not na(zonesTable)
+        table.clear(zonesTable, 0, 0, 6, zonesTableRows)
+        table.cell(zonesTable, 0, 0, "ZID", text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        table.cell(zonesTable, 1, 0, "Date", text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        table.cell(zonesTable, 2, 0, "Type", text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        table.cell(zonesTable, 3, 0, "Upper", text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        table.cell(zonesTable, 4, 0, "Lower", text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        table.cell(zonesTable, 5, 0, "Height", text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        table.cell(zonesTable, 6, 0, "Pen Depth", text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        bullIdx = array.size(bullishZones) - 1
+        bearIdx = array.size(bearishZones) - 1
+        fillIdx = showFilledInTable ? array.size(filledZones) - 1 : -1
+        dimText = color.new(color.black, 60)
+        dimGreen = color.new(color.green, 60)
+        dimRed = color.new(color.red, 60)
+        filledBg = color.new(color.red, 90)
+        activeText = color.new(color.black, 30)
+        row = 0
+        while row < zonesTableRows and (bullIdx >= 0 or bearIdx >= 0 or fillIdx >= 0)
+            bullBar = bullIdx >= 0 ? array.get(bullishZones, bullIdx).detectTime : -1
+            bearBar = bearIdx >= 0 ? array.get(bearishZones, bearIdx).detectTime : -1
+            fillBar = fillIdx >= 0 ? array.get(filledZones, fillIdx).detectTime : -1
+            if bullBar >= bearBar and bullBar >= fillBar
+                z = array.get(bullishZones, bullIdx)
+                bullIdx -= 1
+                row += 1
+                zDate = na(z.detectTime) ? "—" : str.format_time(z.detectTime, "yy/MM/dd HH:mm", "America/Los_Angeles")
+                zidShort = str.length(z.tvid) > 8 ? str.substring(z.tvid, 0, 8) : z.tvid
+                table.cell(zonesTable, 0, row, zidShort, text_color=activeText, text_size=size.small)
+                table.cell(zonesTable, 1, row, zDate, text_color=activeText, text_size=size.small)
+                table.cell(zonesTable, 2, row, "Demand", text_color=color.green, text_size=size.small)
+                table.cell(zonesTable, 3, row, str.tostring(z.high, "#.##"), text_color=activeText, text_size=size.small)
+                table.cell(zonesTable, 4, row, str.tostring(z.low, "#.##"), text_color=activeText, text_size=size.small)
+                table.cell(zonesTable, 5, row, str.tostring(z.high - z.low, "#.#"), text_color=activeText, text_size=size.small)
+                table.cell(zonesTable, 6, row, na(z.deepest) ? "—" : str.tostring(z.high - z.deepest, "#.#"), text_color=activeText, text_size=size.small)
+            else if bearBar >= bullBar and bearBar >= fillBar
+                z = array.get(bearishZones, bearIdx)
+                bearIdx -= 1
+                row += 1
+                zDate = na(z.detectTime) ? "—" : str.format_time(z.detectTime, "yy/MM/dd HH:mm", "America/Los_Angeles")
+                zidShort = str.length(z.tvid) > 8 ? str.substring(z.tvid, 0, 8) : z.tvid
+                table.cell(zonesTable, 0, row, zidShort, text_color=activeText, text_size=size.small)
+                table.cell(zonesTable, 1, row, zDate, text_color=activeText, text_size=size.small)
+                table.cell(zonesTable, 2, row, "Supply", text_color=color.red, text_size=size.small)
+                table.cell(zonesTable, 3, row, str.tostring(z.high, "#.##"), text_color=activeText, text_size=size.small)
+                table.cell(zonesTable, 4, row, str.tostring(z.low, "#.##"), text_color=activeText, text_size=size.small)
+                table.cell(zonesTable, 5, row, str.tostring(z.high - z.low, "#.#"), text_color=activeText, text_size=size.small)
+                table.cell(zonesTable, 6, row, na(z.deepest) ? "—" : str.tostring(z.deepest - z.low, "#.#"), text_color=activeText, text_size=size.small)
+            else
+                z = array.get(filledZones, fillIdx)
+                fillIdx -= 1
+                row += 1
+                zDate = na(z.detectTime) ? "—" : str.format_time(z.detectTime, "yy/MM/dd HH:mm", "America/Los_Angeles")
+                zidShort = str.length(z.tvid) > 8 ? str.substring(z.tvid, 0, 8) : z.tvid
+                typeStr = z.isSupply ? "Supply" : "Demand"
+                typeClr = z.isSupply ? dimRed : dimGreen
+                penStr = na(z.deepest) ? "—" : (z.isSupply ? str.tostring(z.deepest - z.low, "#.#") : str.tostring(z.high - z.deepest, "#.#"))
+                table.cell(zonesTable, 0, row, zidShort, text_color=dimText, text_size=size.small, bgcolor=filledBg)
+                table.cell(zonesTable, 1, row, zDate, text_color=dimText, text_size=size.small, bgcolor=filledBg)
+                table.cell(zonesTable, 2, row, typeStr, text_color=typeClr, text_size=size.small, bgcolor=filledBg)
+                table.cell(zonesTable, 3, row, str.tostring(z.high, "#.##"), text_color=dimText, text_size=size.small, bgcolor=filledBg)
+                table.cell(zonesTable, 4, row, str.tostring(z.low, "#.##"), text_color=dimText, text_size=size.small, bgcolor=filledBg)
+                table.cell(zonesTable, 5, row, str.tostring(z.high - z.low, "#.#"), text_color=dimText, text_size=size.small, bgcolor=filledBg)
+                table.cell(zonesTable, 6, row, penStr, text_color=dimText, text_size=size.small, bgcolor=filledBg)
+    f_rebuildDebugTable()

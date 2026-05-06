@@ -1,0 +1,429 @@
+//@version=6
+// PBSignalLib — single-source-of-truth signal detection used by:
+//   - power-move.pine
+//   - pb-reversal-correlator.pine
+//
+// Detects PWR / VREV / UTURN / PIN / RCLM patterns. Tracks per-call-context
+// state for cooldown and RCLM anchors so the same library function can run
+// inside multiple request.security calls (each context maintains its own
+// state independently).
+//
+// Publish workflow:
+//   1. Edit this file locally for source-control diffs.
+//   2. Copy to TradingView Pine editor → Save as Library → Publish.
+//   3. Bump version on every behavior-affecting change. Importers reference
+//      paddyinpdx/PBSignalLib/N with the chosen version.
+
+library("PBSignalLib", overlay=false)
+
+// ============================================================================
+// SignalConfig UDT — all tunable detection params with sane defaults matching
+// power-move.pine v0.24. Construct with `SignalConfig.new()` for defaults, or
+// override specific fields: `SignalConfig.new(kBody = 3.0, kUturnLb = 5)`.
+// ============================================================================
+export type SignalConfig
+    // PWR detection
+    int   n              = 10
+    float kBody          = 2.5
+    float kTail          = 0.20
+    bool  useRangeGate   = false
+    float kRange         = 2.5
+    int   cooldownBars   = 10
+    bool  cooldownReset  = true
+    bool  requireDisp    = true
+    bool  requireConsol  = true
+    float kConsol        = 1.5
+    bool  enableChoch    = true
+    int   kEngulfN       = 5
+    // VREV
+    bool  enableVrev     = true
+    float kVrevReclaim   = 0.95
+    float kVrevMid       = 0.30
+    float kVrevInit      = 1.2
+    float kVrevMinPtsMes = 7.0
+    // UTURN
+    bool  enableUturn         = true
+    int   kUturnLb            = 4
+    float kUturnConsP         = 35.0
+    float kUturnReclP         = 100.0
+    float kUturnMinTgMes      = 4.0
+    // Middle-wick containment: middle bars' wicks may pierce past the
+    // target bar's open by up to this % of target body. Default 20% gives
+    // a little slack — strict 0% means wicks cannot pass tOpen at all.
+    // For bear reversal (bullish target, open at bottom), middle.low must
+    // be >= tOpen - X% × tBody. For bull reversal (bearish target, open at
+    // top), middle.high must be <= tOpen + X% × tBody. Set to a large value
+    // (e.g. 1000) to effectively disable the gate.
+    float kUturnMidWickSlackPct = 20.0
+    // Final-open proximity: the final (reversal) bar must open within this
+    // percent of the target bar's body, measured from the target's close.
+    // Default 20% — keeps the reversal "tight" against the target's
+    // closing extreme rather than starting from a much pulled-back level.
+    float kUturnFinalOpenPct  = 20.0
+    // PIN
+    bool  enablePin      = true
+    float kPinTail       = 0.60
+    float kPinBody       = 0.33
+    float kPinRange      = 1.0
+    float kPinMinWickMes = 8.0
+    // RCLM
+    bool  enableRclm     = true
+    int   kRclmAnchor    = 5
+    // SOLDIERS (S) — Three Roman Soldiers / Three Black Crows.
+    // Three consecutive same-direction bars with strong bodies and low
+    // aggregate wick. Continuation/momentum pattern (NOT a reversal — sits
+    // outside the U/E/VREV/RCLM funnel).
+    bool  enableSoldiers       = true
+    float kSoldiersMinBodyMes  = 5.0   // per-bar body floor in MES points
+    float kSoldiersWickPct     = 55.0  // per-bar (upper+lower wick) / body must be <
+
+// ============================================================================
+// detect_signals(cfg) — Returns a tuple of 17 values:
+//   [pwrUp, pwrDn, vrevUp, vrevDn, uturnUp, uturnDn, eUp, eDn,
+//    pinUp, pinDn, rclmUp, rclmDn, soldiersUp, soldiersDn,
+//    negationUp, negationDn, time]
+//
+// Funnel priority for the reclaim family (most precise wins):
+//   U > E > VREV > RCLM. If a bar qualifies as U bull, E/VREV/RCLM bull
+//   are suppressed for that bar (same direction only). PWR, PIN, and
+//   SOLDIERS are independent of the funnel and may fire alongside any
+//   reclaim. (In practice SOLDIERS conflicts only with PWR — its
+//   3-bar same-direction shape is structurally incompatible with U/E,
+//   PIN, RCLM, and CMB on the same bar.)
+//
+// Negation: negationUp is true when this bar fires any bull signal AND
+// the prior confirmed bar in this context fired any bear signal. Mirror
+// for negationDn. Consumers double the directional score when set.
+//
+// `time` is the bar's open time, used by callers for HTF close-edge
+// detection (pulse mode).
+//
+// Per-call-context state (cooldown, RCLM anchors, prior-bar negation
+// memory) is maintained automatically when this function is invoked
+// inside multiple request.security calls.
+// ============================================================================
+export detect_signals(SignalConfig cfg) =>
+    // Symbol/TF scaling — applied per-call so MNQ ×2.5 and TF power-law
+    // floors evaluate correctly regardless of where this function is called.
+    mnqMult         = syminfo.root == "MNQ" ? 2.5 : 1.0
+    tfMult          = math.pow(timeframe.in_seconds() / 300.0, 0.41)
+    kVrevMinPts     = cfg.kVrevMinPtsMes  * mnqMult * tfMult
+    kUturnMinTgPts  = cfg.kUturnMinTgMes  * mnqMult * tfMult
+    kPinMinWickPts  = cfg.kPinMinWickMes  * mnqMult * tfMult
+
+    UTURN_TGT_FR    = 0.5  // hardcoded — target range ≥ 50% of current body
+
+    // Bar primitives
+    rng       = high - low
+    body      = math.abs(close - open)
+    isUp      = close > open
+    isDn      = close < open
+    closeTail = isUp ? high - close : isDn ? close - low : 0.0
+
+    medianRange = ta.median(rng,  cfg.n)[1]
+    medianBody  = ta.median(body, cfg.n)[1]
+
+    rangeOk = not cfg.useRangeGate or (not na(medianRange) and medianRange > 0 and rng >= cfg.kRange * medianRange)
+    bodyOk  = not na(medianBody) and medianBody > 0 and body >= cfg.kBody * medianBody
+    tailOk  = rng > 0 and (closeTail / rng) <= cfg.kTail
+
+    // PWR cooldown state
+    var int _lastSigBar = na
+    var int _lastSigDir = 0
+    currentDir     = isUp ? 1 : (isDn ? -1 : 0)
+    cooldownActive = not na(_lastSigBar) and bar_index - _lastSigBar < cfg.cooldownBars
+    sameDir        = _lastSigDir != 0 and _lastSigDir == currentDir
+    cooldownOk     = cfg.cooldownBars == 0 or not cooldownActive or (cfg.cooldownReset and not sameDir)
+
+    // Displacement
+    priorHigh = ta.highest(high, cfg.n)[1]
+    priorLow  = ta.lowest(low,   cfg.n)[1]
+    displaces = (isUp and close > priorHigh) or (isDn and close < priorLow)
+    dispOk    = not cfg.requireDisp or displaces
+
+    // Consolidation pre-context
+    priorNRange = priorHigh - priorLow
+    consolRatio = rng > 0 ? priorNRange / rng : 999.0
+    consolOk    = not cfg.requireConsol or (rng > 0 and consolRatio <= cfg.kConsol)
+
+    // CHoCH override
+    bodyTop       = math.max(open, close)
+    bodyBot       = math.min(open, close)
+    bodyTopPriorN = ta.highest(math.max(open, close), cfg.kEngulfN)[1]
+    bodyBotPriorN = ta.lowest(math.min(open, close),  cfg.kEngulfN)[1]
+    chochOverride = cfg.enableChoch and not na(bodyTopPriorN) and not na(bodyBotPriorN) and bodyTop >= bodyTopPriorN and bodyBot <= bodyBotPriorN and (isUp or isDn)
+
+    isPwrSignal = chochOverride or (bodyOk and tailOk and rangeOk and cooldownOk and dispOk and consolOk and (isUp or isDn))
+
+    if isPwrSignal
+        _lastSigBar := bar_index
+        _lastSigDir := currentDir
+
+    // VREV
+    vrevMedianOk   = not na(medianBody) and medianBody > 0
+    vrevCompleteOk = vrevMedianOk and body >= cfg.kVrevInit * medianBody and body >= kVrevMinPts and tailOk
+
+    initBodyBb   = math.abs(close[1] - open[1])
+    vrevInitBbOk = vrevMedianOk and initBodyBb >= cfg.kVrevInit * medianBody and initBodyBb >= kVrevMinPts
+    reclaimBb    = close[1] + cfg.kVrevReclaim * (open[1] - close[1])
+    vrevBbBull   = isUp and close[1] < open[1] and vrevInitBbOk and vrevCompleteOk and close >= reclaimBb
+    vrevBbBear   = isDn and close[1] > open[1] and vrevInitBbOk and vrevCompleteOk and close <= reclaimBb
+
+    initBodySw   = math.abs(close[2] - open[2])
+    midBodySw    = math.abs(close[1] - open[1])
+    midSmall     = initBodySw > 0 and midBodySw <= cfg.kVrevMid * initBodySw
+    vrevInitSwOk = vrevMedianOk and initBodySw >= cfg.kVrevInit * medianBody and initBodySw >= kVrevMinPts
+    reclaimSw    = close[2] + cfg.kVrevReclaim * (open[2] - close[2])
+    vrevSwBull   = isUp and close[2] < open[2] and midSmall and vrevInitSwOk and vrevCompleteOk and close >= reclaimSw
+    vrevSwBear   = isDn and close[2] > open[2] and midSmall and vrevInitSwOk and vrevCompleteOk and close <= reclaimSw
+
+    isVrevUp = cfg.enableVrev and (vrevBbBull or vrevSwBull)
+    isVrevDn = cfg.enableVrev and (vrevBbBear or vrevSwBear)
+
+    // UTURN
+    uturnBull = false
+    uturnBear = false
+    if cfg.enableUturn and isUp
+        for lookback = 2 to cfg.kUturnLb
+            tOpen  = open[lookback]
+            tClose = close[lookback]
+            tBody  = math.abs(tClose - tOpen)
+            tRange = high[lookback] - low[lookback]
+            tIsBear = tClose < tOpen
+            if not tIsBear
+                continue
+            if tRange < body * UTURN_TGT_FR
+                continue
+            if tBody < kUturnMinTgPts
+                continue
+            // Combined consol + middle-wick containment scan over middle bars.
+            // For bull reversal, target is bearish (open > close, open is the
+            // TOP of target body) — middle high may exceed tOpen by up to
+            // kUturnMidWickSlackPct% of target body, no further.
+            midWickMax = tOpen + (cfg.kUturnMidWickSlackPct / 100.0) * tBody
+            allConsol = true
+            for j = 1 to lookback - 1
+                iBody = math.abs(close[j] - open[j])
+                consPct = tRange > 0 ? (iBody / tRange) * 100.0 : 100.0
+                if consPct > cfg.kUturnConsP
+                    allConsol := false
+                    break
+                if high[j] > midWickMax
+                    allConsol := false
+                    break
+            if not allConsol
+                continue
+            // Final-open proximity to target close (within X% of target body).
+            finalOpenDelta = math.abs(open - tClose)
+            finalOpenOk = tBody == 0 ? true : finalOpenDelta <= (cfg.kUturnFinalOpenPct / 100.0) * tBody
+            if not finalOpenOk
+                continue
+            // Price-based reclaim: how far the current close has retraced
+            // into the target's bear body, expressed as % of target body.
+            // 100% = close has reached target.open (full reclaim).
+            cov = tBody > 0 ? ((close - tClose) / tBody) * 100.0 : 0.0
+            if cov >= cfg.kUturnReclP
+                uturnBull := true
+                break
+    if cfg.enableUturn and isDn and not uturnBull
+        for lookback = 2 to cfg.kUturnLb
+            tOpen  = open[lookback]
+            tClose = close[lookback]
+            tBody  = math.abs(tClose - tOpen)
+            tRange = high[lookback] - low[lookback]
+            tIsBull = tClose > tOpen
+            if not tIsBull
+                continue
+            if tRange < body * UTURN_TGT_FR
+                continue
+            if tBody < kUturnMinTgPts
+                continue
+            // Combined consol + middle-wick containment scan over middle bars.
+            // For bear reversal, target is bullish (close > open, open is the
+            // BOTTOM of target body) — middle low may drop below tOpen by up
+            // to kUturnMidWickSlackPct% of target body, no further.
+            midWickMin = tOpen - (cfg.kUturnMidWickSlackPct / 100.0) * tBody
+            allConsol = true
+            for j = 1 to lookback - 1
+                iBody = math.abs(close[j] - open[j])
+                consPct = tRange > 0 ? (iBody / tRange) * 100.0 : 100.0
+                if consPct > cfg.kUturnConsP
+                    allConsol := false
+                    break
+                if low[j] < midWickMin
+                    allConsol := false
+                    break
+            if not allConsol
+                continue
+            // Final-open proximity to target close (within X% of target body).
+            finalOpenDelta = math.abs(open - tClose)
+            finalOpenOk = tBody == 0 ? true : finalOpenDelta <= (cfg.kUturnFinalOpenPct / 100.0) * tBody
+            if not finalOpenOk
+                continue
+            // Price-based reclaim: how far the current close has retraced
+            // into the target's bull body, expressed as % of target body.
+            // 100% = close has reached target.open (full reclaim).
+            cov = tBody > 0 ? ((tClose - close) / tBody) * 100.0 : 0.0
+            if cov >= cfg.kUturnReclP
+                uturnBear := true
+                break
+
+    // ENGULFING (E) — back-to-back full reclaim.
+    // E is U with no middle bars: target at offset 1, opposite direction,
+    // same target sizing as U (range >= 50% of current body, body >= absolute
+    // floor), final-open proximity gate, body coverage >= kUturnReclP.
+    // Funnel priority will suppress E if U also fires this bar.
+    eRawUp = false
+    eRawDn = false
+    if cfg.enableUturn  // E gated by same enable flag as U (both reclaim variants)
+        // Bull E: current bullish, target [1] bearish
+        if isUp
+            tOpenE  = open[1]
+            tCloseE = close[1]
+            tBodyE  = math.abs(tCloseE - tOpenE)
+            tRangeE = high[1] - low[1]
+            if tCloseE < tOpenE and tRangeE >= body * UTURN_TGT_FR and tBodyE >= kUturnMinTgPts
+                finalOpenDeltaE = math.abs(open - tCloseE)
+                finalOpenOkE = tBodyE == 0 ? true : finalOpenDeltaE <= (cfg.kUturnFinalOpenPct / 100.0) * tBodyE
+                if finalOpenOkE
+                    // Price-based reclaim into target's bear body (bull E).
+                    covE = tBodyE > 0 ? ((close - tCloseE) / tBodyE) * 100.0 : 0.0
+                    if covE >= cfg.kUturnReclP
+                        eRawUp := true
+        // Bear E: current bearish, target [1] bullish
+        if isDn
+            tOpenE  = open[1]
+            tCloseE = close[1]
+            tBodyE  = math.abs(tCloseE - tOpenE)
+            tRangeE = high[1] - low[1]
+            if tCloseE > tOpenE and tRangeE >= body * UTURN_TGT_FR and tBodyE >= kUturnMinTgPts
+                finalOpenDeltaE = math.abs(open - tCloseE)
+                finalOpenOkE = tBodyE == 0 ? true : finalOpenDeltaE <= (cfg.kUturnFinalOpenPct / 100.0) * tBodyE
+                if finalOpenOkE
+                    // Price-based reclaim into target's bull body (bear E).
+                    covE = tBodyE > 0 ? ((tCloseE - close) / tBodyE) * 100.0 : 0.0
+                    if covE >= cfg.kUturnReclP
+                        eRawDn := true
+
+    // SOLDIERS (S) — Three Roman Soldiers / Three Black Crows.
+    // Captures "steady, unhesitating" directional movement:
+    //   - 3 consecutive same-direction bars
+    //   - each body >= absolute floor (kSoldiersMinBodyMes, scaled)
+    //   - each candle's combined wick (upper + lower) < kSoldiersWickPct%
+    //     of its own body (low hesitation at edges)
+    //   - progressive closes (each bar makes new ground)
+    //   - monotone-advancing opens (bull: open >= open[1] >= open[2];
+    //     bear mirrored) — no retreat at the open; small gap-ups in a
+    //     strong run are allowed (even welcomed)
+    soldiersUp = false
+    soldiersDn = false
+    if cfg.enableSoldiers
+        kSoldMinBodyPts = cfg.kSoldiersMinBodyMes * mnqMult * tfMult
+        body0S = body
+        body1S = math.abs(close[1] - open[1])
+        body2S = math.abs(close[2] - open[2])
+        wick0S = (high    - math.max(open,    close))    + (math.min(open,    close)    - low)
+        wick1S = (high[1] - math.max(open[1], close[1])) + (math.min(open[1], close[1]) - low[1])
+        wick2S = (high[2] - math.max(open[2], close[2])) + (math.min(open[2], close[2]) - low[2])
+        bodiesOkS = body0S >= kSoldMinBodyPts and body1S >= kSoldMinBodyPts and body2S >= kSoldMinBodyPts
+        wickLimit = cfg.kSoldiersWickPct / 100.0
+        wickOkS   = body0S > 0 and body1S > 0 and body2S > 0 and (wick0S / body0S) < wickLimit and (wick1S / body1S) < wickLimit and (wick2S / body2S) < wickLimit
+        threeBull = isUp and close[1] > open[1] and close[2] > open[2]
+        threeBear = isDn and close[1] < open[1] and close[2] < open[2]
+        // Progressive closes — each bar advances; ties allowed = false.
+        progressBull = close > close[1] and close[1] > close[2]
+        progressBear = close < close[1] and close[1] < close[2]
+        // Monotone opens — each open advances (or holds) in the trend
+        // direction. Allows small gap-ups in a strong bull run (and
+        // gap-downs in a strong bear run); blocks any retreat at the open.
+        openAdvBull = open >= open[1] and open[1] >= open[2]
+        openAdvBear = open <= open[1] and open[1] <= open[2]
+        soldiersUp := threeBull and bodiesOkS and wickOkS and progressBull and openAdvBull
+        soldiersDn := threeBear and bodiesOkS and wickOkS and progressBear and openAdvBear
+
+    // PIN
+    upperTail      = high - math.max(open, close)
+    lowerTail      = math.min(open, close) - low
+    pinRangeOk     = not na(medianRange) and medianRange > 0 and rng >= cfg.kPinRange * medianRange
+    pinBodyOk      = rng > 0 and (body / rng) <= cfg.kPinBody
+    lowerTailFr    = rng > 0 ? lowerTail / rng : 0.0
+    upperTailFr    = rng > 0 ? upperTail / rng : 0.0
+    pinConfirmBull = cfg.enablePin and pinRangeOk and pinBodyOk and lowerTailFr >= cfg.kPinTail and lowerTailFr > upperTailFr and lowerTail >= kPinMinWickPts
+    pinConfirmBear = cfg.enablePin and pinRangeOk and pinBodyOk and upperTailFr >= cfg.kPinTail and upperTailFr > lowerTailFr and upperTail >= kPinMinWickPts
+
+    // RCLM anchors (per-call-context var arrays).
+    // Anchors seed off any reversal-shaped fired signal: PWR (when directional),
+    // VREV, UTURN, E, PIN. So a new E or U seeds an opposing-side anchor that
+    // a later RCLM can reclaim.
+    var array<int>   bearAnchorBars  = array.new<int>()
+    var array<float> bearAnchorOpens = array.new<float>()
+    var array<int>   bullAnchorBars  = array.new<int>()
+    var array<float> bullAnchorOpens = array.new<float>()
+
+    hasCurrentBearSig = ((isPwrSignal or isVrevDn) and isDn) or pinConfirmBear or uturnBear or eRawDn
+    hasCurrentBullSig = ((isPwrSignal or isVrevUp) and isUp) or pinConfirmBull or uturnBull or eRawUp
+
+    if hasCurrentBearSig
+        array.push(bearAnchorBars, bar_index)
+        array.push(bearAnchorOpens, open)
+    if hasCurrentBullSig
+        array.push(bullAnchorBars, bar_index)
+        array.push(bullAnchorOpens, open)
+
+    while array.size(bearAnchorBars) > 0 and bar_index - array.get(bearAnchorBars, 0) > cfg.kRclmAnchor
+        array.shift(bearAnchorBars)
+        array.shift(bearAnchorOpens)
+    while array.size(bullAnchorBars) > 0 and bar_index - array.get(bullAnchorBars, 0) > cfg.kRclmAnchor
+        array.shift(bullAnchorBars)
+        array.shift(bullAnchorOpens)
+
+    bullReclaimed = false
+    if cfg.enableRclm and not hasCurrentBearSig and array.size(bearAnchorBars) > 0
+        for i = array.size(bearAnchorBars) - 1 to 0
+            if close >= array.get(bearAnchorOpens, i)
+                array.remove(bearAnchorBars, i)
+                array.remove(bearAnchorOpens, i)
+                bullReclaimed := true
+
+    bearReclaimed = false
+    if cfg.enableRclm and not hasCurrentBullSig and array.size(bullAnchorBars) > 0
+        for i = array.size(bullAnchorBars) - 1 to 0
+            if close <= array.get(bullAnchorOpens, i)
+                array.remove(bullAnchorBars, i)
+                array.remove(bullAnchorOpens, i)
+                bearReclaimed := true
+
+    // ========================================================================
+    // FUNNEL PRIORITY GATING — most precise wins (same direction only).
+    //   U > E > VREV > RCLM   (PWR and PIN are independent of the funnel)
+    // ========================================================================
+    finalUturnUp = uturnBull
+    finalUturnDn = uturnBear
+    finalEUp     = eRawUp and not finalUturnUp
+    finalEDn     = eRawDn and not finalUturnDn
+    finalVrevUp  = isVrevUp and not finalUturnUp and not finalEUp
+    finalVrevDn  = isVrevDn and not finalUturnDn and not finalEDn
+    finalRclmUp  = bullReclaimed and not finalUturnUp and not finalEUp and not finalVrevUp
+    finalRclmDn  = bearReclaimed and not finalUturnDn and not finalEDn and not finalVrevDn
+
+    pwrUp_  = isPwrSignal and isUp
+    pwrDn_  = isPwrSignal and isDn
+
+    // ========================================================================
+    // NEGATION — true when this bar fires any signal of one direction AND
+    // the prior confirmed bar in this context fired any signal of the
+    // opposite direction. Per-call-context state via var.
+    // ========================================================================
+    var bool _prevAnyBullSig = false
+    var bool _prevAnyBearSig = false
+
+    currentAnyBullSig = pwrUp_ or finalUturnUp or finalEUp or finalVrevUp or pinConfirmBull or finalRclmUp or soldiersUp
+    currentAnyBearSig = pwrDn_ or finalUturnDn or finalEDn or finalVrevDn or pinConfirmBear or finalRclmDn or soldiersDn
+
+    negationUp = currentAnyBullSig and _prevAnyBearSig
+    negationDn = currentAnyBearSig and _prevAnyBullSig
+
+    _prevAnyBullSig := currentAnyBullSig
+    _prevAnyBearSig := currentAnyBearSig
+
+    [pwrUp_, pwrDn_, finalVrevUp, finalVrevDn, finalUturnUp, finalUturnDn, finalEUp, finalEDn, pinConfirmBull, pinConfirmBear, finalRclmUp, finalRclmDn, soldiersUp, soldiersDn, negationUp, negationDn, time]
