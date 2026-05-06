@@ -40,7 +40,12 @@ def mock_ibkr():
     ibkr = MagicMock()
     ibkr.is_connected = MagicMock(return_value=True)
     ibkr.place_parent_order = AsyncMock(
-        return_value={"ok": True, "entry_order_id": 12345, "error": None}
+        return_value={
+            "ok": True,
+            "entry_order_id": 12345,
+            "stop_order_id": 12346,
+            "error": None,
+        }
     )
     ibkr.place_oca_exits = AsyncMock()
     ibkr.cancel_order = AsyncMock(return_value=True)
@@ -155,7 +160,12 @@ async def test_live_submit_failure_raises_and_cancels_row(db, mock_ibkr):
     submit_bracket already marks the row cancelled internally; this verifies the
     higher-level surface (no zombie row, error surfaces to caller)."""
     mock_ibkr.place_parent_order = AsyncMock(
-        return_value={"ok": False, "entry_order_id": None, "error": "rejected"}
+        return_value={
+            "ok": False,
+            "entry_order_id": None,
+            "stop_order_id": None,
+            "error": "rejected",
+        }
     )
     service = TradeService(db, _CONFIG, ibkr_client=mock_ibkr)
 

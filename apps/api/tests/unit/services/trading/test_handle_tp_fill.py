@@ -39,7 +39,12 @@ def _make_ibkr() -> MagicMock:
     ibkr.is_connected = MagicMock(return_value=True)
     ibkr.place_market_order = AsyncMock(return_value=999)
     ibkr.place_parent_order = AsyncMock(
-        return_value={"ok": True, "entry_order_id": 100, "error": None}
+        return_value={
+            "ok": True,
+            "entry_order_id": 100,
+            "stop_order_id": 150,
+            "error": None,
+        }
     )
     ibkr.place_oca_exits = AsyncMock(
         return_value={

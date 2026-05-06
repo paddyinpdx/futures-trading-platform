@@ -34,6 +34,7 @@ from tests.tws._helpers import (
     fetch_trade,
     find_orders_by_id,
     insert_trade_row_default,
+    stop_price_from,
     wait_for_bracket_state,
 )
 
@@ -214,7 +215,9 @@ async def test_full_lifecycle_from_default_state(tws_harness, tws_clean):
             f"(pre-#138); got {before['bracket_state']!r}"
         )
 
-        entry_oid = await tws_harness.bracket.submit_bracket(before)
+        entry_oid = await tws_harness.bracket.submit_bracket(
+            before, stop_price=stop_price_from(before)
+        )
         assert entry_oid is not None, "submit_bracket returned None — parent placement failed"
 
         after = await wait_for_bracket_state(pool, trade_id, "open", timeout=20.0)

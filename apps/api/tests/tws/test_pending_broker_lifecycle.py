@@ -31,6 +31,7 @@ from tests.tws._helpers import (
     cleanup_trade_rows,
     fetch_trade,
     find_orders_by_id,
+    stop_price_from,
     wait_for_bracket_state,
 )
 
@@ -181,7 +182,9 @@ async def test_pending_lmt_placed_and_cancelled_via_request_close(tws_harness, t
         assert before["bracket_state"] == "pending"
         assert before["entry_order_id"] is None
 
-        entry_oid = await tws_harness.bracket.submit_bracket(before, entry_limit_price=limit_price)
+        entry_oid = await tws_harness.bracket.submit_bracket(
+            before, stop_price=stop_price_from(before), entry_limit_price=limit_price
+        )
         assert entry_oid is not None, "submit_bracket returned None — parent placement failed"
 
         # Row should show awaiting_entry + entry_order_id persisted.
@@ -258,7 +261,7 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
         # Step 1: place initial LMT.
         before = await fetch_trade(pool, trade_id)
         old_entry_oid = await tws_harness.bracket.submit_bracket(
-            before, entry_limit_price=old_limit
+            before, stop_price=stop_price_from(before), entry_limit_price=old_limit
         )
         assert old_entry_oid is not None
         await _wait_status_at_ibkr(ibkr, old_entry_oid, ALIVE_STATUSES, timeout=5.0)
@@ -294,7 +297,7 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
         edited = await fetch_trade(pool, trade_id)
 
         new_entry_oid = await tws_harness.bracket.submit_bracket(
-            edited, entry_limit_price=new_limit
+            edited, stop_price=stop_price_from(edited), entry_limit_price=new_limit
         )
         assert new_entry_oid is not None, "resubmit returned None"
         assert new_entry_oid != old_entry_oid, (
@@ -371,7 +374,7 @@ async def test_pending_marketable_lmt_fills_and_activates_to_open(tws_harness, t
         assert before["status"] == "pending"
 
         entry_oid = await tws_harness.bracket.submit_bracket(
-            before, entry_limit_price=marketable_limit
+            before, stop_price=stop_price_from(before), entry_limit_price=marketable_limit
         )
         assert entry_oid is not None
 

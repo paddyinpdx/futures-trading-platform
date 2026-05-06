@@ -125,13 +125,18 @@ class BracketController:
     async def submit_bracket(
         self,
         trade: TradeRow,
+        stop_price: float,
         entry_limit_price: Optional[float] = None,
     ) -> Optional[int]:
-        """Phase 1 of bracket submit: place the parent order.
+        """Phase 1 of bracket submit: place parent + attached guard stop atomically.
 
-        After the parent fills, the fill listener calls on_entry_fill which
-        runs phase 2 (place_oca_exits). The trade transitions through
-        bracket_state values: pending → awaiting_entry → placing_exits → open.
+        IBKR holds the stop server-side until the parent fills, then activates
+        it the same instant — no Keryx-side window where the position is naked.
+
+        After the parent fills, the fill listener calls on_entry_fill which runs
+        phase 2 (place_oca_exits) for the OCA stop+TPs. Once those land and
+        verify protective, the guard stop is cancelled — the OCA stop is the
+        protective leg from then on, preserving the existing scale-out semantics.
 
         Returns the entry orderId on success, None on failure.
         On failure, the trade's bracket_state is set to 'cancelled' and the
@@ -143,6 +148,10 @@ class BracketController:
         quantity = trade.get("quantity", 0)
         if quantity <= 0:
             raise ValueError(f"submit_bracket: trade {trade_id} has invalid quantity {quantity}")
+        if stop_price <= 0:
+            raise ValueError(
+                f"submit_bracket: trade {trade_id} requires positive stop_price (got {stop_price})"
+            )
 
         entry_type = "limit" if entry_limit_price is not None else "market"
 
@@ -178,12 +187,13 @@ class BracketController:
             direction=direction,
             quantity=quantity,
             entry_type=entry_type,
+            stop_price=stop_price,
             entry_limit_price=entry_limit_price,
         )
 
         if not result["ok"] or result["entry_order_id"] is None:
             log_error(
-                f"BracketController.submit_bracket: parent placement failed for {trade_id} — "
+                f"BracketController.submit_bracket: parent+stop placement failed for {trade_id} — "
                 f"{result.get('error')}"
             )
             await self._trade_logger.log_broker_error(
@@ -195,7 +205,17 @@ class BracketController:
             return None
 
         entry_oid = int(result["entry_order_id"])
-        await self._trade_repo.update_broker_order_ids(trade_id, entry_order_id=str(entry_oid))
+        guard_stop_oid_raw = result.get("stop_order_id")
+        guard_stop_oid = int(guard_stop_oid_raw) if guard_stop_oid_raw is not None else None
+
+        # Persist both IDs immediately. The guard stop is the trade's protective
+        # leg until phase-2 OCA exits land — stop_order_id must reflect it so the
+        # reconciler and close-path see a live stop reference.
+        await self._trade_repo.update_broker_order_ids(
+            trade_id,
+            entry_order_id=str(entry_oid),
+            stop_order_id=str(guard_stop_oid) if guard_stop_oid is not None else None,
+        )
         await self._trade_logger.log_broker_entry_order(
             trade_id,
             "BUY" if direction in ("long", "bullish") else "SELL",
@@ -203,6 +223,12 @@ class BracketController:
             entry_oid,
             entry_limit_price,
         )
+        if guard_stop_oid is not None:
+            await self._trade_logger.log(
+                trade_id,
+                f"GUARD STOP ATTACHED: orderId={guard_stop_oid} @ ${stop_price:.2f} "
+                f"(held until parent fills)",
+            )
         return entry_oid
 
     async def on_entry_fill(self, trade_id: UUID, fill_qty: int, fill_price: float) -> None:
@@ -354,22 +380,36 @@ class BracketController:
         Tier 2: on failure, wait 1s and retry.
         Tier 3: on second failure, place emergency stop alone. State → degraded.
         Tier 4: emergency stop fails → kill switch trips. State stays placing_exits.
+
+        On Tier 1/2 success, the guard stop placed alongside the parent at submit
+        time is cancelled — the new OCA stop replaces it as the protective leg,
+        keeping the OCA REDUCE_WITH_BLOCK cascade for scale-out semantics. The
+        guard's only job was bridging the naked window; once the OCA stop verifies
+        protective at IBKR, the guard is redundant.
         """
         trade_id = trade["id"]
         ticker = trade["ticker"]
+
+        # Captured before _persist_exit_orderids overwrites stop_order_id with the OCA stop.
+        guard_stop_oid_raw = trade.get("stop_order_id")
+        guard_stop_oid = int(guard_stop_oid_raw) if guard_stop_oid_raw else None
 
         try:
             stop_price, tp_slots = self._build_exit_legs(trade, fill_qty, fill_price)
         except Exception as e:  # noqa: BLE001
             log_error(f"_place_exits_with_defense: failed to build exits for {trade_id}: {e}")
             await self._trade_logger.log_broker_error(trade_id, "build exits", str(e))
-            await self._handle_exits_total_failure(trade, stop_price=None)
+            await self._handle_exits_total_failure(
+                trade, stop_price=None, guard_stop_oid=guard_stop_oid
+            )
             return
 
         adjusted = await self._marketability_adjust(trade, stop_price, tp_slots)
         if adjusted is None:
             log_error(f"_place_exits_with_defense: marketability check failed for {trade_id}")
-            await self._handle_exits_total_failure(trade, stop_price=stop_price)
+            await self._handle_exits_total_failure(
+                trade, stop_price=stop_price, guard_stop_oid=guard_stop_oid
+            )
             return
         stop_price, tp_slots = adjusted
 
@@ -385,6 +425,8 @@ class BracketController:
             )
             if result["ok"]:
                 await self._persist_exit_orderids(trade, result, tp_slots)
+                if guard_stop_oid is not None:
+                    await self._cancel_guard_stop(trade_id, guard_stop_oid)
                 await self._trade_repo.update_bracket_state(trade_id, "open")
                 await self._trade_logger.log(trade_id, "BRACKET COMPLETED")
                 return
@@ -400,18 +442,56 @@ class BracketController:
             if attempt == 1:
                 await asyncio.sleep(1.0)
 
-        await self._handle_exits_total_failure(trade, stop_price=stop_price)
+        await self._handle_exits_total_failure(
+            trade, stop_price=stop_price, guard_stop_oid=guard_stop_oid
+        )
 
     async def _handle_exits_total_failure(
-        self, trade: TradeRow, stop_price: Optional[float]
+        self,
+        trade: TradeRow,
+        stop_price: Optional[float],
+        guard_stop_oid: Optional[int] = None,
     ) -> None:
-        """OCA exits failed twice. Attempt emergency-stop fallback."""
+        """OCA TPs placement failed.
+
+        The guard stop placed alongside the parent at submit time is still active
+        — it's been the protective leg the whole time and remains so. We just
+        need to transition to degraded so an operator knows TPs are missing.
+
+        Defensive fallback: if no guard exists for some reason (shouldn't happen
+        post-submit_bracket, but covered here for resilience), place an emergency
+        stop. This preserves the never-naked invariant even if upstream wiring
+        breaks.
+        """
         trade_id = trade["id"]
         ticker = trade["ticker"]
         direction = trade["direction"]
         qty_val = trade.get("remaining_quantity") or trade.get("quantity")
         quantity = int(qty_val) if qty_val is not None else 0
 
+        guard_alive = False
+        if guard_stop_oid is not None:
+            status = await self._ibkr.get_order_status(guard_stop_oid)
+            guard_alive = bool(status and status.get("status") in _ALIVE_STATUSES)
+
+        if guard_alive:
+            await self._trade_repo.update_bracket_state(trade_id, "degraded")
+            await self._trade_logger.log(
+                trade_id,
+                f"TPs MISSING — guard stop still active (orderId={guard_stop_oid})",
+            )
+            await send_push(
+                title="CRITICAL: TPs missing — guard stop active",
+                message=(
+                    f"Trade {str(trade_id)[:8]} ({ticker}) — TPs missing, "
+                    f"guard stop @ ${stop_price:.2f} active. Operator review required."
+                ),
+                priority=2,
+                sound="siren",
+            )
+            return
+
+        # Fallback: no guard alive — place an emergency stop the legacy way.
         if stop_price is None or quantity <= 0:
             await self._trip_kill_switch(
                 f"OCA exits failed and no stop_price/quantity for emergency stop on {trade_id}"
@@ -443,6 +523,33 @@ class BracketController:
             priority=2,
             sound="siren",
         )
+
+    async def _cancel_guard_stop(self, trade_id: UUID, guard_stop_oid: int) -> None:
+        """Cancel the guard stop after OCA exits have verified protective.
+
+        Best-effort: a failed cancel leaves the guard alive at IBKR. With the
+        OCA stop now also live (same price), the position is doubly protected.
+        If both fire on the same price tick, IBKR rejects the second when the
+        position is flat — safe, just noisy. Worth alerting so an operator
+        cleans up the orphan.
+        """
+        try:
+            cancelled = await self._ibkr.cancel_order(guard_stop_oid)
+            if cancelled:
+                await self._trade_logger.log(
+                    trade_id, f"GUARD STOP CANCELLED (orderId={guard_stop_oid})"
+                )
+            else:
+                log_warning(
+                    f"_cancel_guard_stop: cancel returned False for guard {guard_stop_oid} "
+                    f"on trade {trade_id} — guard may still be live alongside OCA stop"
+                )
+                await self._trade_logger.log(
+                    trade_id,
+                    f"GUARD STOP CANCEL FAILED: orderId={guard_stop_oid} (OCA stop also live)",
+                )
+        except Exception as e:  # noqa: BLE001
+            log_warning(f"_cancel_guard_stop: exception for guard {guard_stop_oid}: {e}")
 
     async def _trip_kill_switch(self, reason: str) -> None:
         log_error(f"BracketController KILL SWITCH TRIPPED: {reason}")

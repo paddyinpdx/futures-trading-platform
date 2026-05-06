@@ -135,10 +135,16 @@ class BracketTPSlot(TypedDict):
 
 
 class ParentOrderResult(TypedDict):
-    """Return shape from IBKRClient.place_parent_order (entry only, no children)."""
+    """Return shape from IBKRClient.place_parent_order (entry + attached guard stop).
+
+    The stop is parented to the entry (parentId chain) so IBKR holds it server-side
+    until the entry fills, then activates it the same instant. Closes the naked-position
+    window between entry-fill detection and Keryx-side stop placement.
+    """
 
     ok: bool
     entry_order_id: Optional[int]
+    stop_order_id: Optional[int]
     error: Optional[str]
 
 

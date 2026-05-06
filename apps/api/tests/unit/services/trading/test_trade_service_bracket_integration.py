@@ -73,7 +73,12 @@ def mock_ibkr():
         return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
 
     ibkr.place_parent_order = AsyncMock(
-        return_value={"ok": True, "entry_order_id": 100, "error": None}
+        return_value={
+            "ok": True,
+            "entry_order_id": 100,
+            "stop_order_id": 150,
+            "error": None,
+        }
     )
     ibkr.place_oca_exits = AsyncMock(
         return_value={

@@ -763,59 +763,6 @@ class TestIBKRClientPlaceStopOrder:
 
 
 # =============================================================================
-# place_limit_order() Tests
-# =============================================================================
-
-
-class TestIBKRClientPlaceLimitOrder:
-    """Tests for IBKRClient.place_limit_order()."""
-
-    @pytest.mark.asyncio
-    async def test_success(self, connected_client, mock_ib):
-        """Place limit order → returns order ID."""
-        ib_trade = make_ib_trade(order_id=60)
-        mock_ib.placeOrder.return_value = ib_trade
-
-        result = await connected_client.place_limit_order("MES", "SELL", 1, 6050.0)
-
-        assert result == 60
-        assert 60 in connected_client._orders
-
-    @pytest.mark.asyncio
-    async def test_failure_returns_none(self, connected_client, mock_ib):
-        """placeOrder raises → returns None."""
-        mock_ib.placeOrder.side_effect = Exception("Invalid limit price")
-
-        result = await connected_client.place_limit_order("MES", "SELL", 1, 6050.0)
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_not_connected_returns_none(self, client):
-        """Not connected → returns None."""
-        client._connected = False
-
-        result = await client.place_limit_order("MES", "SELL", 1, 6050.0)
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_oca_disabled_on_standalone_limit(self, connected_client, mock_ib):
-        """Standalone limit (no bracket) → ocaGroup="", ocaType=0 (no group)."""
-        mock_ib.placeOrder.return_value = make_ib_trade(order_id=61)
-
-        with patch("brokers.ibkr.client.LimitOrder") as mock_limit_order:
-            mock_limit_order.return_value = MagicMock()
-            await connected_client.place_limit_order("MES", "SELL", 1, 6050.0)
-
-        kwargs = mock_limit_order.call_args.kwargs
-        assert kwargs["ocaGroup"] == ""
-        assert kwargs["ocaType"] == 0
-        assert kwargs["outsideRth"] is True
-        assert kwargs["tif"] == "GTC"
-
-
-# =============================================================================
 # modify_stop_order() Tests
 # =============================================================================
 
@@ -865,70 +812,111 @@ def patched_orders():
 
 
 class TestIBKRClientPlaceParentOrder:
-    """Tests for IBKRClient.place_parent_order() — phase 1 of bracket flow."""
+    """Tests for IBKRClient.place_parent_order() — parent + attached guard stop."""
 
     @pytest.mark.asyncio
     async def test_market_entry_success(self, connected_client, mock_ib, patched_orders):
-        """Market entry: parent placed, no OCA group, no children, transmit=True."""
+        """Market entry: parent (transmit=False) + attached stop (parentId, transmit=True)."""
         mock_ib.placeOrder.side_effect = lambda contract, order: make_ib_trade(order.orderId)
-        mock_ib.client.getReqId = MagicMock(return_value=42)
+        mock_ib.client.getReqId = MagicMock(side_effect=[42, 43])
 
         result = await connected_client.place_parent_order(
-            ticker="MES", direction="long", quantity=2, entry_type="market"
+            ticker="MES", direction="long", quantity=2, entry_type="market", stop_price=5950.0
         )
 
-        assert result == {"ok": True, "entry_order_id": 42, "error": None}
-        mock_ib.placeOrder.assert_called_once()
-        order_arg = mock_ib.placeOrder.call_args.args[1]
-        # Phase 1 parent must NOT carry OCA — those are exits-only fields.
-        assert order_arg.ocaGroup is None
-        # No parentId — empirically confirmed to break multi-TP scale-out.
-        assert order_arg.parentId in (0, None)
-        assert order_arg.transmit is True
-        assert order_arg.tif == "GTC"
-        assert order_arg.action == "BUY"
-        assert order_arg.totalQuantity == 2
+        assert result == {
+            "ok": True,
+            "entry_order_id": 42,
+            "stop_order_id": 43,
+            "error": None,
+        }
+        # Two placeOrder calls: parent first (held), then stop (transmits the chain).
+        assert mock_ib.placeOrder.call_count == 2
+
+        parent_arg = mock_ib.placeOrder.call_args_list[0].args[1]
+        assert parent_arg.ocaGroup is None
+        assert parent_arg.parentId in (0, None)
+        # Parent must be held (transmit=False) so the stop transmits the chain atomically.
+        assert parent_arg.transmit is False
+        assert parent_arg.action == "BUY"
+        assert parent_arg.totalQuantity == 2
+
+        stop_arg = mock_ib.placeOrder.call_args_list[1].args[1]
+        assert stop_arg.parentId == 42
+        assert stop_arg.transmit is True
+        # Stop reverses parent direction; qty equals parent qty (always safe).
+        assert stop_arg.action == "SELL"
+        assert stop_arg.totalQuantity == 2
+        assert stop_arg.auxPrice == 5950.0
+        assert stop_arg.tif == "GTC"
+        assert stop_arg.outsideRth is True
+        # Stop is NOT in an OCA group — it's protected by parentId attachment until
+        # phase 2 adds the OCA group with its own stop.
+        assert stop_arg.ocaGroup is None
+
         assert 42 in connected_client._orders
+        assert 43 in connected_client._orders
 
     @pytest.mark.asyncio
     async def test_limit_entry_uses_limit_price(self, connected_client, mock_ib, patched_orders):
         """Limit entry: passes the limit price to ib_async LimitOrder construction."""
         mock_ib.placeOrder.side_effect = lambda contract, order: make_ib_trade(order.orderId)
-        mock_ib.client.getReqId = MagicMock(return_value=43)
+        mock_ib.client.getReqId = MagicMock(side_effect=[43, 44])
 
         result = await connected_client.place_parent_order(
             ticker="MES",
             direction="long",
             quantity=1,
             entry_type="limit",
+            stop_price=5950.0,
             entry_limit_price=6050.0,
         )
 
         assert result["ok"] is True
-        order_arg = mock_ib.placeOrder.call_args.args[1]
-        assert order_arg.lmtPrice == 6050.0
-        assert order_arg.tif == "GTC"
-        assert order_arg.outsideRth is True
-        assert order_arg.orderType == "LMT"
+        parent_arg = mock_ib.placeOrder.call_args_list[0].args[1]
+        assert parent_arg.lmtPrice == 6050.0
+        assert parent_arg.tif == "GTC"
+        assert parent_arg.outsideRth is True
+        assert parent_arg.orderType == "LMT"
+        assert parent_arg.transmit is False
 
     @pytest.mark.asyncio
-    async def test_short_direction_sells(self, connected_client, mock_ib, patched_orders):
-        """Short trade → entry action = SELL."""
+    async def test_short_direction_sells_entry_buys_stop(
+        self, connected_client, mock_ib, patched_orders
+    ):
+        """Short trade → entry action = SELL, stop action = BUY (reverses to flatten)."""
         mock_ib.placeOrder.side_effect = lambda contract, order: make_ib_trade(order.orderId)
-        mock_ib.client.getReqId = MagicMock(return_value=44)
+        mock_ib.client.getReqId = MagicMock(side_effect=[44, 45])
 
         await connected_client.place_parent_order(
-            ticker="MES", direction="short", quantity=1, entry_type="market"
+            ticker="MES", direction="short", quantity=1, entry_type="market", stop_price=6100.0
         )
 
-        assert mock_ib.placeOrder.call_args.args[1].action == "SELL"
+        assert mock_ib.placeOrder.call_args_list[0].args[1].action == "SELL"
+        assert mock_ib.placeOrder.call_args_list[1].args[1].action == "BUY"
 
     @pytest.mark.asyncio
     async def test_limit_without_price_raises(self, connected_client):
         """entry_type='limit' without entry_limit_price → ValueError."""
         with pytest.raises(ValueError, match="requires entry_limit_price"):
             await connected_client.place_parent_order(
-                ticker="MES", direction="long", quantity=1, entry_type="limit"
+                ticker="MES",
+                direction="long",
+                quantity=1,
+                entry_type="limit",
+                stop_price=5950.0,
+            )
+
+    @pytest.mark.asyncio
+    async def test_missing_stop_raises(self, connected_client):
+        """stop_price is required — every trade must have a stop."""
+        with pytest.raises(ValueError, match="positive stop_price"):
+            await connected_client.place_parent_order(
+                ticker="MES",
+                direction="long",
+                quantity=1,
+                entry_type="market",
+                stop_price=0.0,
             )
 
     @pytest.mark.asyncio
@@ -936,34 +924,66 @@ class TestIBKRClientPlaceParentOrder:
         """Not connected → ok=False with error='not_connected'."""
         client._connected = False
         result = await client.place_parent_order(
-            ticker="MES", direction="long", quantity=1, entry_type="market"
+            ticker="MES", direction="long", quantity=1, entry_type="market", stop_price=5950.0
         )
         assert result["ok"] is False
         assert result["entry_order_id"] is None
+        assert result["stop_order_id"] is None
         assert result["error"] == "not_connected"
 
     @pytest.mark.asyncio
     async def test_no_qualified_contract_returns_failure(self, connected_client):
         """Ticker not in _qualified_contracts → ok=False with error='no_contract'."""
         result = await connected_client.place_parent_order(
-            ticker="UNKNOWN", direction="long", quantity=1, entry_type="market"
+            ticker="UNKNOWN",
+            direction="long",
+            quantity=1,
+            entry_type="market",
+            stop_price=5950.0,
         )
         assert result["ok"] is False
         assert result["error"] == "no_contract"
 
     @pytest.mark.asyncio
-    async def test_placement_exception_returns_error(
+    async def test_parent_placement_exception_returns_error(
         self, connected_client, mock_ib, patched_orders
     ):
-        """ib_async raises → ok=False with error containing the exception text."""
+        """First placeOrder (parent) raises → ok=False, no orphan parent left behind."""
         mock_ib.placeOrder.side_effect = Exception("rejected")
-        mock_ib.client.getReqId = MagicMock(return_value=45)
+        mock_ib.client.getReqId = MagicMock(side_effect=[45, 46])
 
         result = await connected_client.place_parent_order(
-            ticker="MES", direction="long", quantity=1, entry_type="market"
+            ticker="MES", direction="long", quantity=1, entry_type="market", stop_price=5950.0
+        )
+        assert result["ok"] is False
+        assert result["entry_order_id"] is None
+        assert "placement_error" in result["error"]
+        # No parent reached the broker, so no cancellation needed.
+        mock_ib.cancelOrder.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_stop_placement_exception_cancels_parent(
+        self, connected_client, mock_ib, patched_orders
+    ):
+        """Parent placed but stop placement fails → parent must be cancelled.
+
+        Otherwise the parent sits at IBKR with transmit=False and would surface as
+        an orphan; worse, if anything later promotes it to transmit=True the user
+        could get a naked entry. Cancel-on-orphan is the never-naked invariant.
+        """
+        mock_ib.placeOrder.side_effect = [
+            make_ib_trade(46),  # parent succeeds
+            Exception("stop rejected"),  # stop fails
+        ]
+        mock_ib.client.getReqId = MagicMock(side_effect=[46, 47])
+
+        result = await connected_client.place_parent_order(
+            ticker="MES", direction="long", quantity=1, entry_type="market", stop_price=5950.0
         )
         assert result["ok"] is False
         assert "placement_error" in result["error"]
+        # Parent was placed but stop failed → parent must be cancelled.
+        mock_ib.cancelOrder.assert_called_once()
 
 
 class TestIBKRClientPlaceOcaExits:

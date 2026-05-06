@@ -2846,7 +2846,9 @@ class TradeService:
         ):
             return None
 
-        return await self.bracket.submit_bracket(trade, entry_limit_price=entry_limit_price)
+        return await self.bracket.submit_bracket(
+            trade, stop_price=float(stop_price), entry_limit_price=entry_limit_price
+        )
 
     async def _guard_open_against_ibkr_position(
         self,

@@ -104,6 +104,18 @@ async def fetch_trade(pool: asyncpg.Pool, trade_id: UUID) -> dict[str, Any] | No
     return dict(row) if row else None
 
 
+def stop_price_from(trade: dict[str, Any]) -> float:
+    """Extract exit_settings.stop_loss.price from a trade row for submit_bracket calls.
+
+    submit_bracket requires stop_price; the value lives on the trade row's
+    exit_settings JSONB. Reading it once at the test boundary keeps the call
+    sites compact.
+    """
+    raw = trade["exit_settings"]
+    settings = json.loads(raw) if isinstance(raw, str) else raw
+    return float(settings["stop_loss"]["price"])
+
+
 async def wait_for_bracket_state(
     pool: asyncpg.Pool,
     trade_id: UUID,
