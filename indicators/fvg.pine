@@ -149,11 +149,15 @@ method reset_alert(RevState this) =>
     this.alertBar := -1
     this.alertTvid := na
 
-// Try to enter a tracking state. Returns true if newly entered.
+// Try to enter a bullish tracking state. Returns true if newly entered.
+// Direction-scoped: only checks bullishZones. Paired with try_enter_bear so
+// demand and supply tracking proceed independently — restores the parallel
+// trackers the archived fvg-detector.pine had before the unified RevState
+// model collapsed them. See plans/fvg-parallel-trackers.md.
 // NOTE: this.alertActive is intentionally NOT a precondition — a new tracking
 // can begin alongside an active alert. If the new tracking confirms,
 // commit_alert() will overwrite the previous alert (replacement semantics).
-method try_enter(RevState this, array<FvgZone> bullishZones, array<FvgZone> bearishZones, float currLow, float currHigh, float zoneEntry, float minZoneSize) =>
+method try_enter_bull(RevState this, array<FvgZone> bullishZones, float currLow, float currHigh, float zoneEntry, float minZoneSize) =>
     bool entered = false
     if this.dir == 0 and not this.confirmPending
         bullZone = find_entry_zone(bullishZones, currLow, currHigh, zoneEntry, minZoneSize)
@@ -166,17 +170,21 @@ method try_enter(RevState this, array<FvgZone> bullishZones, array<FvgZone> bear
             this.setupLevel := na
             this.setupBar := -1
             entered := true
-        else
-            bearZone = find_entry_zone(bearishZones, currLow, currHigh, zoneEntry, minZoneSize)
-            if not na(bearZone)
-                this.dir := -1
-                this.zoneLow := bearZone.low
-                this.zoneHigh := bearZone.high
-                this.zoneTvid := bearZone.tvid
-                this.extreme := currHigh
-                this.setupLevel := na
-                this.setupBar := -1
-                entered := true
+    entered
+
+method try_enter_bear(RevState this, array<FvgZone> bearishZones, float currLow, float currHigh, float zoneEntry, float minZoneSize) =>
+    bool entered = false
+    if this.dir == 0 and not this.confirmPending
+        bearZone = find_entry_zone(bearishZones, currLow, currHigh, zoneEntry, minZoneSize)
+        if not na(bearZone)
+            this.dir := -1
+            this.zoneLow := bearZone.low
+            this.zoneHigh := bearZone.high
+            this.zoneTvid := bearZone.tvid
+            this.extreme := currHigh
+            this.setupLevel := na
+            this.setupBar := -1
+            entered := true
     entered
 
 // Update tracking state. Returns event code:
@@ -195,6 +203,12 @@ method update_tracking(RevState this, float currLow, float currHigh, float currC
             else
                 if currLow < this.extreme
                     this.extreme := currLow
+                // setupLevel is anchored at the high of the bar where 2/2
+                // first confirmed. It only resets when the EMA streak breaks
+                // (close back below 8 EMA) — not on new extremes. This keeps
+                // the "Confirms long with close above X" target stable while
+                // the 2/2 holds, instead of drifting up each new bar.
+                if not na(this.setupLevel) and currClose <= ema8
                     this.setupLevel := na
                     this.setupBar := -1
                 if na(this.setupLevel)
@@ -214,6 +228,7 @@ method update_tracking(RevState this, float currLow, float currHigh, float currC
             else
                 if currHigh > this.extreme
                     this.extreme := currHigh
+                if not na(this.setupLevel) and currClose >= ema8
                     this.setupLevel := na
                     this.setupBar := -1
                 if na(this.setupLevel)
@@ -385,11 +400,14 @@ var array<ZoneVis>     bull15mVis   = array.new<ZoneVis>()
 var array<FvgZone> bear15mZones = array.new<FvgZone>()
 var array<ZoneVis>     bear15mVis   = array.new<ZoneVis>()
 
-var RevState state = new_state()
-// Carry the prior LTF 1m close across chart-bar boundaries. The state
-// machine's update_tracking() needs prevClose to evaluate the
-// "2 consecutive 1m closes above/below EMA" rule. Without this, the first
-// LTF bar of every chart bar would have prevClose = na and lose continuity.
+// Parallel direction trackers. Each handles its own direction's zones; they
+// share only day-level dedup state (alertedZones, todayDirection) and the
+// previous LTF close. See plans/fvg-parallel-trackers.md for the rationale.
+var RevState bullState = new_state()
+var RevState bearState = new_state()
+// Carry the prior LTF 1m close across chart-bar boundaries. update_tracking()
+// needs prevClose for the "2 consecutive 1m closes above/below EMA" rule.
+// Direction-agnostic — both states use the same prev close.
 var float prevLtfClose = na
 
 // Detector parity: one-per-zone-per-day dedup + direction lock per day.
@@ -427,30 +445,47 @@ f_register_alert(array<AlertedZone> _zones, float _zoneLow, float _zoneHigh, flo
     if not found
         array.push(_zones, AlertedZone.new(_zoneLow, _zoneHigh, _extreme, 1))
 
-// Active alert visuals
-var line   entryLine    = na
-var line   extremeLine  = na
-var label  entryLbl     = na
-var label  extremeLbl   = na
-var label  alertMarker  = na
-var string alertId      = na  // generated locally on commit; informational
+// Active alert visuals — paired per direction.
+var line   bullEntryLine    = na
+var line   bullExtremeLine  = na
+var label  bullEntryLbl     = na
+var label  bullExtremeLbl   = na
+var label  bullAlertMarker  = na
+var string bullAlertId      = na
+
+var line   bearEntryLine    = na
+var line   bearExtremeLine  = na
+var label  bearEntryLbl     = na
+var label  bearExtremeLbl   = na
+var label  bearAlertMarker  = na
+var string bearAlertId      = na
 
 // Pending alert visuals — light-blue Entry line + label at state.setupLevel,
 // faded-purple Extreme line + label at state.extreme. Entry line created on
 // SETUP event (depends on setupLevel); Extreme line tracks state.extreme from
 // tracking entry onward. Both cleared on INVALIDATE/CONFIRM events or when
-// the tracked zone fills.
-var line   pendingEntryLine    = na
-var label  pendingEntryLbl     = na
-var line   pendingExtremeLine  = na
-var label  pendingExtremeLbl   = na
+// the tracked zone fills. Paired per direction.
+var line   bullPendingEntryLine    = na
+var label  bullPendingEntryLbl     = na
+var line   bullPendingExtremeLine  = na
+var label  bullPendingExtremeLbl   = na
+
+var line   bearPendingEntryLine    = na
+var label  bearPendingEntryLbl     = na
+var line   bearPendingExtremeLine  = na
+var label  bearPendingExtremeLbl   = na
 
 // Detection-time tracking — captured when entering a zone so we can show
-// "Zone detected at HH:mm" in the table for the active alert.
-var int trackingDetectTime = na
-var int alertDetectTime    = na
-var int alertCommitTime    = na  // wall-clock time of the most recent commit
-var int trackingStartBar   = na  // bar_index when state.dir last transitioned to non-zero (used to gate the EMA-count lookback to bars at/after tracking start)
+// "Zone detected at HH:mm" in the table for the active alert. Per direction.
+var int bullTrackingDetectTime = na
+var int bullAlertDetectTime    = na
+var int bullAlertCommitTime    = na
+var int bullTrackingStartBar   = na
+
+var int bearTrackingDetectTime = na
+var int bearAlertDetectTime    = na
+var int bearAlertCommitTime    = na
+var int bearTrackingStartBar   = na
 
 // Gap-detection timestamps — the chart bar where each pending zone was first
 // detected (the impulse 1m candle). Used as the confirmed box's left-edge
@@ -462,6 +497,13 @@ var int pending5mBullDetectTime   = na
 var int pending5mBearDetectTime   = na
 var int pending15mBullDetectTime  = na
 var int pending15mBearDetectTime  = na
+
+// Pending zone TVID — captured once when the pending box is first created,
+// then reused everywhere (chart label + status table) so the displayed TVID
+// stays consistent. utils.generate_tvid_seeded() depends on bar_index in
+// addition to the seed, so recomputing it on each render produces a
+// different value than the one baked into the label text on creation.
+var string pendingHtfTvid = na
 
 
 // ============================================================================
@@ -675,6 +717,7 @@ if isNewHtfBar
     pendingHtfBearLblB := f_clear_label(pendingHtfBearLblB)
     pendingHtfBullDetectTime := na
     pendingHtfBearDetectTime := na
+    pendingHtfTvid := na
 if isNew5mBar
     pending5mBullBx := f_clear_box(pending5mBullBx)
     pending5mBearBx := f_clear_box(pending5mBearBx)
@@ -690,7 +733,11 @@ if isNew15mBar
 if barstate.isconfirmed
     // ---- HTF (source TF) ----
     if not isNewHtfBar
-        pendingTvid = utils.generate_tvid_seeded(float(htfTime0))
+        // Compute pending tvid once per HTF bar (when the zone first forms)
+        // and stash it. Subsequent ticks read the stashed value so the label
+        // text and the table cell stay in lockstep.
+        if na(pendingHtfTvid)
+            pendingHtfTvid := utils.generate_tvid_seeded(float(htfTime0))
         bullGapH = close - htfHigh1
         if not na(htfHigh1) and bullGapH >= minZoneSize
             if na(pendingHtfBullBx)
@@ -698,9 +745,9 @@ if barstate.isconfirmed
                      border_color=bullBorder, bgcolor=color.new(color.green, 92),
                      border_width=1, border_style=line.style_dashed,
                      extend=extend.right, xloc=xloc.bar_time)
-                pendingHtfBullLblT := label.new(time, close, htfLabel + " - " + pendingTvid + " - DT", color=na, textcolor=color.orange,
+                pendingHtfBullLblT := label.new(time, close, htfLabel + " - " + pendingHtfTvid + " - DT", color=na, textcolor=color.orange,
                      style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-                pendingHtfBullLblB := label.new(time, htfHigh1, htfLabel + " - " + pendingTvid + " - DB", color=na, textcolor=color.orange,
+                pendingHtfBullLblB := label.new(time, htfHigh1, htfLabel + " - " + pendingHtfTvid + " - DB", color=na, textcolor=color.orange,
                      style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
                 pendingHtfBullDetectTime := time
             else
@@ -720,9 +767,9 @@ if barstate.isconfirmed
                      border_color=bearBorder, bgcolor=color.new(color.red, 92),
                      border_width=1, border_style=line.style_dashed,
                      extend=extend.right, xloc=xloc.bar_time)
-                pendingHtfBearLblT := label.new(time, htfLow1, htfLabel + " - " + pendingTvid + " - ST", color=na, textcolor=color.orange,
+                pendingHtfBearLblT := label.new(time, htfLow1, htfLabel + " - " + pendingHtfTvid + " - ST", color=na, textcolor=color.orange,
                      style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-                pendingHtfBearLblB := label.new(time, close, htfLabel + " - " + pendingTvid + " - SB", color=na, textcolor=color.orange,
+                pendingHtfBearLblB := label.new(time, close, htfLabel + " - " + pendingHtfTvid + " - SB", color=na, textcolor=color.orange,
                      style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
                 pendingHtfBearDetectTime := time
             else
@@ -841,24 +888,24 @@ if barstate.isconfirmed
                 array.remove(bullVis, i)
                 if enableLogging
                     log.info(">>> ZONE FILL bullish tvid=" + z.tvid + " bullCount=" + str.tostring(array.size(bullishZones)))
-                // Drop pending state if it was tracking this filled zone.
-                if state.dir == 1 and state.zoneTvid == z.tvid
+                // Drop pending bullish tracking if it was tracking this filled zone.
+                if bullState.dir == 1 and bullState.zoneTvid == z.tvid
                     if enableLogging
                         log.info(">>> PENDING DROPPED (zone filled) tvid=" + z.tvid)
-                    state.dir := 0
-                    trackingDetectTime := na
-                    if not na(pendingEntryLine)
-                        line.delete(pendingEntryLine)
-                        pendingEntryLine := na
-                    if not na(pendingEntryLbl)
-                        label.delete(pendingEntryLbl)
-                        pendingEntryLbl := na
-                    if not na(pendingExtremeLine)
-                        line.delete(pendingExtremeLine)
-                        pendingExtremeLine := na
-                    if not na(pendingExtremeLbl)
-                        label.delete(pendingExtremeLbl)
-                        pendingExtremeLbl := na
+                    bullState.dir := 0
+                    bullTrackingDetectTime := na
+                    if not na(bullPendingEntryLine)
+                        line.delete(bullPendingEntryLine)
+                        bullPendingEntryLine := na
+                    if not na(bullPendingEntryLbl)
+                        label.delete(bullPendingEntryLbl)
+                        bullPendingEntryLbl := na
+                    if not na(bullPendingExtremeLine)
+                        line.delete(bullPendingExtremeLine)
+                        bullPendingExtremeLine := na
+                    if not na(bullPendingExtremeLbl)
+                        label.delete(bullPendingExtremeLbl)
+                        bullPendingExtremeLbl := na
     if array.size(bearishZones) > 0
         for i = array.size(bearishZones) - 1 to 0
             z = array.get(bearishZones, i)
@@ -885,23 +932,23 @@ if barstate.isconfirmed
                 array.remove(bearVis, i)
                 if enableLogging
                     log.info(">>> ZONE FILL bearish tvid=" + z.tvid + " bearCount=" + str.tostring(array.size(bearishZones)))
-                if state.dir == -1 and state.zoneTvid == z.tvid
+                if bearState.dir == -1 and bearState.zoneTvid == z.tvid
                     if enableLogging
                         log.info(">>> PENDING DROPPED (zone filled) tvid=" + z.tvid)
-                    state.dir := 0
-                    trackingDetectTime := na
-                    if not na(pendingEntryLine)
-                        line.delete(pendingEntryLine)
-                        pendingEntryLine := na
-                    if not na(pendingEntryLbl)
-                        label.delete(pendingEntryLbl)
-                        pendingEntryLbl := na
-                    if not na(pendingExtremeLine)
-                        line.delete(pendingExtremeLine)
-                        pendingExtremeLine := na
-                    if not na(pendingExtremeLbl)
-                        label.delete(pendingExtremeLbl)
-                        pendingExtremeLbl := na
+                    bearState.dir := 0
+                    bearTrackingDetectTime := na
+                    if not na(bearPendingEntryLine)
+                        line.delete(bearPendingEntryLine)
+                        bearPendingEntryLine := na
+                    if not na(bearPendingEntryLbl)
+                        label.delete(bearPendingEntryLbl)
+                        bearPendingEntryLbl := na
+                    if not na(bearPendingExtremeLine)
+                        line.delete(bearPendingExtremeLine)
+                        bearPendingExtremeLine := na
+                    if not na(bearPendingExtremeLbl)
+                        label.delete(bearPendingExtremeLbl)
+                        bearPendingExtremeLbl := na
     // 5m zones use the same fill processing
     if array.size(bull5mZones) > 0
         for i = array.size(bull5mZones) - 1 to 0
@@ -1023,228 +1070,316 @@ if barstate.isconfirmed
 
             prevClose = na(prevLtfClose) ? bClose : prevLtfClose
 
-            dirBefore = state.dir
-            state.try_enter(bullishZones, bearishZones, bLow, bHigh, revZoneEntry, minZoneSize)
-            if dirBefore == 0 and state.dir != 0
-                // Capture the entered zone's detection time by tvid lookup
-                zonesArr = state.dir == 1 ? bullishZones : bearishZones
-                if array.size(zonesArr) > 0
-                    for zi = 0 to array.size(zonesArr) - 1
-                        z = array.get(zonesArr, zi)
-                        if z.tvid == state.zoneTvid
-                            trackingDetectTime := z.detectTime
+            // ================================================================
+            // BULLISH STATE — demand zone tracking, runs independently of bear.
+            // ================================================================
+            bullDirBefore = bullState.dir
+            bullState.try_enter_bull(bullishZones, bLow, bHigh, revZoneEntry, minZoneSize)
+            if bullDirBefore == 0 and bullState.dir != 0
+                if array.size(bullishZones) > 0
+                    for zi = 0 to array.size(bullishZones) - 1
+                        z = array.get(bullishZones, zi)
+                        if z.tvid == bullState.zoneTvid
+                            bullTrackingDetectTime := z.detectTime
                             break
-                trackingStartBar := bar_index
+                bullTrackingStartBar := bar_index
                 if enableLogging
-                    log.info(">>> TRY_ENTER ok dir=" + str.tostring(state.dir) + " zoneTvid=" + state.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(state.zoneLow, "#.##") + " zoneHigh=" + str.tostring(state.zoneHigh, "#.##") + " extreme=" + str.tostring(state.extreme, "#.##"))
+                    log.info(">>> TRY_ENTER ok dir=1 zoneTvid=" + bullState.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(bullState.zoneLow, "#.##") + " zoneHigh=" + str.tostring(bullState.zoneHigh, "#.##") + " extreme=" + str.tostring(bullState.extreme, "#.##"))
                 if alertOnPending
-                    // Suppress pending TTS for zones that have already hit the
-                    // daily attempt cap — no point alerting on a setup that
-                    // would be suppressed at commit anyway.
-                    pendingZonesArr = state.dir == 1 ? alertedDemandZones : alertedSupplyZones
-                    pendingAtCap = maxAttemptsPerZonePerDay > 0 and f_zone_alert_count(pendingZonesArr, state.zoneLow, state.zoneHigh) >= maxAttemptsPerZonePerDay
-                    // Only fire between 05:30 and 13:00 Pacific (RTH-aligned window).
+                    pendingAtCap = maxAttemptsPerZonePerDay > 0 and f_zone_alert_count(alertedDemandZones, bullState.zoneLow, bullState.zoneHigh) >= maxAttemptsPerZonePerDay
                     ptMinutes = hour(bTime, "America/Los_Angeles") * 60 + minute(bTime, "America/Los_Angeles")
                     if ptMinutes >= 330 and ptMinutes < 780 and not pendingAtCap
-                        pendingDir   = state.dir == 1 ? "long" : "short"
-                        pendingZone  = state.dir == 1 ? "demand" : "supply"
-                        pendingPrice = state.dir == 1 ? state.zoneHigh : state.zoneLow
-                        alert("Pending " + syminfo.ticker + " FVGREV " + pendingDir + " at " + str.tostring(pendingPrice, "#.##") + " from " + htfLabel + " " + pendingZone + " zone.", alert.freq_once_per_bar)
+                        alert("Pending " + syminfo.ticker + " FVGREV long at " + str.tostring(bullState.zoneHigh, "#.##") + " from " + htfLabel + " demand zone.", alert.freq_once_per_bar)
 
-            event = state.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
-            if event != 0 and enableLogging
-                evLbl = event == 1 ? "INVALIDATED" : event == 2 ? "SETUP" : "CONFIRM"
-                log.info(">>> EVENT " + evLbl + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " setupLevel=" + (na(state.setupLevel) ? "na" : str.tostring(state.setupLevel, "#.##")) + " confirmEntry=" + (na(state.confirmEntry) ? "na" : str.tostring(state.confirmEntry, "#.##")) + " extreme=" + (na(state.extreme) ? "na" : str.tostring(state.extreme, "#.##")))
+            bullEvent = bullState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
+            if bullEvent != 0 and enableLogging
+                evLbl = bullEvent == 1 ? "INVALIDATED" : bullEvent == 2 ? "SETUP" : "CONFIRM"
+                log.info(">>> EVENT " + evLbl + " dir=1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " setupLevel=" + (na(bullState.setupLevel) ? "na" : str.tostring(bullState.setupLevel, "#.##")) + " confirmEntry=" + (na(bullState.confirmEntry) ? "na" : str.tostring(bullState.confirmEntry, "#.##")) + " extreme=" + (na(bullState.extreme) ? "na" : str.tostring(bullState.extreme, "#.##")))
 
-            // INVALIDATED or CONFIRM — clear pending visuals
-            if event == 1 or event == 3
-                if not na(pendingEntryLine)
-                    line.delete(pendingEntryLine)
-                    pendingEntryLine := na
-                if not na(pendingEntryLbl)
-                    label.delete(pendingEntryLbl)
-                    pendingEntryLbl := na
-                if not na(pendingExtremeLine)
-                    line.delete(pendingExtremeLine)
-                    pendingExtremeLine := na
-                if not na(pendingExtremeLbl)
-                    label.delete(pendingExtremeLbl)
-                    pendingExtremeLbl := na
+            if bullEvent == 1 or bullEvent == 3
+                if not na(bullPendingEntryLine)
+                    line.delete(bullPendingEntryLine)
+                    bullPendingEntryLine := na
+                if not na(bullPendingEntryLbl)
+                    label.delete(bullPendingEntryLbl)
+                    bullPendingEntryLbl := na
+                if not na(bullPendingExtremeLine)
+                    line.delete(bullPendingExtremeLine)
+                    bullPendingExtremeLine := na
+                if not na(bullPendingExtremeLbl)
+                    label.delete(bullPendingExtremeLbl)
+                    bullPendingExtremeLbl := na
 
-            // Refresh the pending Extreme line whenever tracking is alive.
-            if state.dir != 0 and not na(state.extreme)
-                if not na(pendingExtremeLine)
-                    line.delete(pendingExtremeLine)
-                pendingExtremeLine := line.new(bar_index, state.extreme, bar_index + 1, state.extreme,
+            if bullState.dir != 0 and not na(bullState.extreme)
+                if not na(bullPendingExtremeLine)
+                    line.delete(bullPendingExtremeLine)
+                bullPendingExtremeLine := line.new(bar_index, bullState.extreme, bar_index + 1, bullState.extreme,
                      color=color.new(extremeColor, 40), width=2, extend=extend.right)
 
-            if event == 3
-                // Detector-parity gates (mirrors fvg-detector.pine):
-                //   1) Direction lock — once a long fires today, block shorts (and vice versa).
-                //   2) One-per-zone-per-day — same zone can't re-fire unless extreme is breached
-                //      (which removes it from alertedZones via the daily reset block above).
-                //   3) Opposing zone proximity — suppress if entry is too close to an unfilled
-                //      opposing FVG.
-                suppressed = false
-                suppressReason = ""
-                // (1) Direction lock
-                if state.dir == 1 and todayDirection == -1
-                    suppressed := true
-                    suppressReason := "direction_lock_short"
-                else if state.dir == -1 and todayDirection == 1
-                    suppressed := true
-                    suppressReason := "direction_lock_long"
-                // (2) Daily attempt cap per zone (0 = unlimited)
-                if not suppressed and maxAttemptsPerZonePerDay > 0
-                    alertedZonesArr = state.dir == 1 ? alertedDemandZones : alertedSupplyZones
-                    if f_zone_alert_count(alertedZonesArr, state.zoneLow, state.zoneHigh) >= maxAttemptsPerZonePerDay
-                        suppressed := true
-                        suppressReason := "max_attempts_per_zone_reached"
-                // (3) Opposing zone proximity
-                if not suppressed and revOppZoneBuffer > 0
-                    oppZones = state.dir == 1 ? bearishZones : bullishZones
-                    if array.size(oppZones) > 0
-                        for oi = 0 to array.size(oppZones) - 1
-                            oz = array.get(oppZones, oi)
-                            if not oz.filled
-                                oppBoundary = state.dir == 1 ? oz.low : oz.high
-                                if math.abs(state.confirmEntry - oppBoundary) < revOppZoneBuffer
-                                    suppressed := true
-                                    suppressReason := "opposing_zone_proximity"
-                                    break
-                if suppressed
+            if bullEvent == 3
+                bullSuppressed = false
+                bullSuppressReason = ""
+                if todayDirection == -1
+                    bullSuppressed := true
+                    bullSuppressReason := "direction_lock_short"
+                if not bullSuppressed and maxAttemptsPerZonePerDay > 0
+                    if f_zone_alert_count(alertedDemandZones, bullState.zoneLow, bullState.zoneHigh) >= maxAttemptsPerZonePerDay
+                        bullSuppressed := true
+                        bullSuppressReason := "max_attempts_per_zone_reached"
+                if not bullSuppressed and revOppZoneBuffer > 0 and array.size(bearishZones) > 0
+                    for oi = 0 to array.size(bearishZones) - 1
+                        oz = array.get(bearishZones, oi)
+                        if not oz.filled
+                            if math.abs(bullState.confirmEntry - oz.low) < revOppZoneBuffer
+                                bullSuppressed := true
+                                bullSuppressReason := "opposing_zone_proximity"
+                                break
+                if bullSuppressed
                     if enableLogging
-                        log.info(">>> CONFIRM SUPPRESSED (" + suppressReason + ") entry=" + str.tostring(state.confirmEntry, "#.##"))
-                    state.reset_confirm()
-                    state.reset_tracking()
+                        log.info(">>> CONFIRM SUPPRESSED dir=1 (" + bullSuppressReason + ") entry=" + str.tostring(bullState.confirmEntry, "#.##"))
+                    bullState.reset_confirm()
+                    bullState.reset_tracking()
                 else
-                    // Confirm — commit immediately and draw visuals. Replacement
-                    // semantics: if an alert was already active, clear it first.
-                    if not na(entryLine)
-                        line.delete(entryLine)
-                        entryLine := na
-                    if not na(extremeLine)
-                        line.delete(extremeLine)
-                        extremeLine := na
-                    if not na(entryLbl)
-                        label.delete(entryLbl)
-                        entryLbl := na
-                    if not na(extremeLbl)
-                        label.delete(extremeLbl)
-                        extremeLbl := na
-                    if not na(alertMarker)
-                        label.delete(alertMarker)
-                        alertMarker := na
-                    prevAlertTvid = state.alertTvid
-                    state.commit_alert()
-                    alertId := utils.generate_tvid()
-                    alertDetectTime := trackingDetectTime
-                    alertCommitTime := bTime
-                    trackingDetectTime := na
+                    if not na(bullEntryLine)
+                        line.delete(bullEntryLine)
+                        bullEntryLine := na
+                    if not na(bullExtremeLine)
+                        line.delete(bullExtremeLine)
+                        bullExtremeLine := na
+                    if not na(bullEntryLbl)
+                        label.delete(bullEntryLbl)
+                        bullEntryLbl := na
+                    if not na(bullExtremeLbl)
+                        label.delete(bullExtremeLbl)
+                        bullExtremeLbl := na
+                    if not na(bullAlertMarker)
+                        label.delete(bullAlertMarker)
+                        bullAlertMarker := na
+                    bullPrevAlertTvid = bullState.alertTvid
+                    bullState.commit_alert()
+                    bullAlertId := utils.generate_tvid()
+                    bullAlertDetectTime := bullTrackingDetectTime
+                    bullAlertCommitTime := bTime
+                    bullTrackingDetectTime := na
                     if enableLogging
-                        log.info(">>> COMMIT_ALERT new tvid=" + state.alertTvid + " prevTvid=" + (na(prevAlertTvid) ? "na" : prevAlertTvid) + " alertDir=" + str.tostring(state.alertDir) + " alertEntry=" + str.tostring(state.alertEntry, "#.##") + " alertExtreme=" + str.tostring(state.alertExtreme, "#.##"))
-                    // FVGREV alert — same pipe format as legacy detector/monitor,
-                    // with source_tf at field 12 and |final suffix.
-                    revDir       = state.alertDir == 1 ? "bullish" : "bearish"
-                    revReason    = state.alertDir == 1 ? "Demand zone reversal" : "Supply zone reversal"
-                    revConfirmTs = str.format_time(bTime, "HH:mm", "America/Los_Angeles")
-                    revPayload = "FVGREV|" + alertId + "|" + syminfo.ticker + "|" + revDir + "|" + str.tostring(state.alertEntry, "#.##") + "|" + revReason + "|" + str.tostring(state.alertExtreme, "#.##") + "|" + str.tostring(state.alertZoneLow, "#.##") + "|" + str.tostring(state.alertZoneHigh, "#.##") + "|" + revConfirmTs + "|" + state.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel
-                    alert(revPayload, alert.freq_once_per_bar)
-                    utils.log_trade_alert(use_csv_logging, "All", 0, 0, revPayload, bTime)
-                    // Register attempt: increment count or push new entry. The
-                    // entry persists through extreme breaches (count must survive
-                    // for the daily cap to work). Direction lock set as before.
-                    if state.alertDir == 1
-                        f_register_alert(alertedDemandZones, state.alertZoneLow, state.alertZoneHigh, state.alertExtreme)
-                        todayDirection := 1
-                    else
-                        f_register_alert(alertedSupplyZones, state.alertZoneLow, state.alertZoneHigh, state.alertExtreme)
-                        todayDirection := -1
-                    // Marker visualization
-                    markerBg = color.new(color.green, 60)
-                    markerArrowClr = state.alertDir == 1 ? #006400 : color.red
-                    markerStyle = state.alertDir == 1 ? label.style_label_up : label.style_label_down
-                    markerText = state.alertDir == 1 ? "↑" : "↓"
-                    entryLine := line.new(bar_index, state.alertEntry, bar_index + 1, state.alertEntry,
+                        log.info(">>> COMMIT_ALERT new tvid=" + bullState.alertTvid + " prevTvid=" + (na(bullPrevAlertTvid) ? "na" : bullPrevAlertTvid) + " alertDir=1 alertEntry=" + str.tostring(bullState.alertEntry, "#.##") + " alertExtreme=" + str.tostring(bullState.alertExtreme, "#.##"))
+                    bullRevConfirmTs = str.format_time(bTime, "HH:mm", "America/Los_Angeles")
+                    bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + str.tostring(bullState.alertZoneLow, "#.##") + "|" + str.tostring(bullState.alertZoneHigh, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel
+                    alert(bullRevPayload, alert.freq_once_per_bar)
+                    utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bTime)
+                    f_register_alert(alertedDemandZones, bullState.alertZoneLow, bullState.alertZoneHigh, bullState.alertExtreme)
+                    todayDirection := 1
+                    bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry,
                          color=entryColor, width=2, extend=extend.right)
-                    extremeLine := line.new(bar_index, state.alertExtreme, bar_index + 1, state.alertExtreme,
+                    bullExtremeLine := line.new(bar_index, bullState.alertExtreme, bar_index + 1, bullState.alertExtreme,
                          color=extremeColor, width=2, extend=extend.right)
-                    // 2 MES pts of whitespace between confirm line and marker,
-                    // capped at 40% of entry→extreme distance.
-                    riskSpan = math.abs(state.alertEntry - state.alertExtreme)
-                    markerOffset = math.min(2 * pointScale, riskSpan * 0.4)
-                    markerY = state.alertDir == 1 ? state.alertEntry - markerOffset : state.alertEntry + markerOffset
-                    alertMarker := label.new(bar_index, markerY, markerText,
-                         color=markerBg, textcolor=markerArrowClr, style=markerStyle, size=size.normal)
+                    bullRiskSpan = math.abs(bullState.alertEntry - bullState.alertExtreme)
+                    bullMarkerOffset = math.min(2 * pointScale, bullRiskSpan * 0.4)
+                    bullMarkerY = bullState.alertEntry - bullMarkerOffset
+                    bullAlertMarker := label.new(bar_index, bullMarkerY, "↑",
+                         color=color.new(color.green, 60), textcolor=#006400, style=label.style_label_up, size=size.normal)
+
+            // ================================================================
+            // BEARISH STATE — supply zone tracking, runs independently of bull.
+            // ================================================================
+            bearDirBefore = bearState.dir
+            bearState.try_enter_bear(bearishZones, bLow, bHigh, revZoneEntry, minZoneSize)
+            if bearDirBefore == 0 and bearState.dir != 0
+                if array.size(bearishZones) > 0
+                    for zi = 0 to array.size(bearishZones) - 1
+                        z = array.get(bearishZones, zi)
+                        if z.tvid == bearState.zoneTvid
+                            bearTrackingDetectTime := z.detectTime
+                            break
+                bearTrackingStartBar := bar_index
+                if enableLogging
+                    log.info(">>> TRY_ENTER ok dir=-1 zoneTvid=" + bearState.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(bearState.zoneLow, "#.##") + " zoneHigh=" + str.tostring(bearState.zoneHigh, "#.##") + " extreme=" + str.tostring(bearState.extreme, "#.##"))
+                if alertOnPending
+                    pendingAtCapBear = maxAttemptsPerZonePerDay > 0 and f_zone_alert_count(alertedSupplyZones, bearState.zoneLow, bearState.zoneHigh) >= maxAttemptsPerZonePerDay
+                    ptMinutesBear = hour(bTime, "America/Los_Angeles") * 60 + minute(bTime, "America/Los_Angeles")
+                    if ptMinutesBear >= 330 and ptMinutesBear < 780 and not pendingAtCapBear
+                        alert("Pending " + syminfo.ticker + " FVGREV short at " + str.tostring(bearState.zoneLow, "#.##") + " from " + htfLabel + " supply zone.", alert.freq_once_per_bar)
+
+            bearEvent = bearState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
+            if bearEvent != 0 and enableLogging
+                evLblBear = bearEvent == 1 ? "INVALIDATED" : bearEvent == 2 ? "SETUP" : "CONFIRM"
+                log.info(">>> EVENT " + evLblBear + " dir=-1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " setupLevel=" + (na(bearState.setupLevel) ? "na" : str.tostring(bearState.setupLevel, "#.##")) + " confirmEntry=" + (na(bearState.confirmEntry) ? "na" : str.tostring(bearState.confirmEntry, "#.##")) + " extreme=" + (na(bearState.extreme) ? "na" : str.tostring(bearState.extreme, "#.##")))
+
+            if bearEvent == 1 or bearEvent == 3
+                if not na(bearPendingEntryLine)
+                    line.delete(bearPendingEntryLine)
+                    bearPendingEntryLine := na
+                if not na(bearPendingEntryLbl)
+                    label.delete(bearPendingEntryLbl)
+                    bearPendingEntryLbl := na
+                if not na(bearPendingExtremeLine)
+                    line.delete(bearPendingExtremeLine)
+                    bearPendingExtremeLine := na
+                if not na(bearPendingExtremeLbl)
+                    label.delete(bearPendingExtremeLbl)
+                    bearPendingExtremeLbl := na
+
+            if bearState.dir != 0 and not na(bearState.extreme)
+                if not na(bearPendingExtremeLine)
+                    line.delete(bearPendingExtremeLine)
+                bearPendingExtremeLine := line.new(bar_index, bearState.extreme, bar_index + 1, bearState.extreme,
+                     color=color.new(extremeColor, 40), width=2, extend=extend.right)
+
+            if bearEvent == 3
+                bearSuppressed = false
+                bearSuppressReason = ""
+                if todayDirection == 1
+                    bearSuppressed := true
+                    bearSuppressReason := "direction_lock_long"
+                if not bearSuppressed and maxAttemptsPerZonePerDay > 0
+                    if f_zone_alert_count(alertedSupplyZones, bearState.zoneLow, bearState.zoneHigh) >= maxAttemptsPerZonePerDay
+                        bearSuppressed := true
+                        bearSuppressReason := "max_attempts_per_zone_reached"
+                if not bearSuppressed and revOppZoneBuffer > 0 and array.size(bullishZones) > 0
+                    for oi = 0 to array.size(bullishZones) - 1
+                        oz = array.get(bullishZones, oi)
+                        if not oz.filled
+                            if math.abs(bearState.confirmEntry - oz.high) < revOppZoneBuffer
+                                bearSuppressed := true
+                                bearSuppressReason := "opposing_zone_proximity"
+                                break
+                if bearSuppressed
+                    if enableLogging
+                        log.info(">>> CONFIRM SUPPRESSED dir=-1 (" + bearSuppressReason + ") entry=" + str.tostring(bearState.confirmEntry, "#.##"))
+                    bearState.reset_confirm()
+                    bearState.reset_tracking()
+                else
+                    if not na(bearEntryLine)
+                        line.delete(bearEntryLine)
+                        bearEntryLine := na
+                    if not na(bearExtremeLine)
+                        line.delete(bearExtremeLine)
+                        bearExtremeLine := na
+                    if not na(bearEntryLbl)
+                        label.delete(bearEntryLbl)
+                        bearEntryLbl := na
+                    if not na(bearExtremeLbl)
+                        label.delete(bearExtremeLbl)
+                        bearExtremeLbl := na
+                    if not na(bearAlertMarker)
+                        label.delete(bearAlertMarker)
+                        bearAlertMarker := na
+                    bearPrevAlertTvid = bearState.alertTvid
+                    bearState.commit_alert()
+                    bearAlertId := utils.generate_tvid()
+                    bearAlertDetectTime := bearTrackingDetectTime
+                    bearAlertCommitTime := bTime
+                    bearTrackingDetectTime := na
+                    if enableLogging
+                        log.info(">>> COMMIT_ALERT new tvid=" + bearState.alertTvid + " prevTvid=" + (na(bearPrevAlertTvid) ? "na" : bearPrevAlertTvid) + " alertDir=-1 alertEntry=" + str.tostring(bearState.alertEntry, "#.##") + " alertExtreme=" + str.tostring(bearState.alertExtreme, "#.##"))
+                    bearRevConfirmTs = str.format_time(bTime, "HH:mm", "America/Los_Angeles")
+                    bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + str.tostring(bearState.alertZoneLow, "#.##") + "|" + str.tostring(bearState.alertZoneHigh, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel
+                    alert(bearRevPayload, alert.freq_once_per_bar)
+                    utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bTime)
+                    f_register_alert(alertedSupplyZones, bearState.alertZoneLow, bearState.alertZoneHigh, bearState.alertExtreme)
+                    todayDirection := -1
+                    bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry,
+                         color=entryColor, width=2, extend=extend.right)
+                    bearExtremeLine := line.new(bar_index, bearState.alertExtreme, bar_index + 1, bearState.alertExtreme,
+                         color=extremeColor, width=2, extend=extend.right)
+                    bearRiskSpan = math.abs(bearState.alertEntry - bearState.alertExtreme)
+                    bearMarkerOffset = math.min(2 * pointScale, bearRiskSpan * 0.4)
+                    bearMarkerY = bearState.alertEntry + bearMarkerOffset
+                    bearAlertMarker := label.new(bar_index, bearMarkerY, "↓",
+                         color=color.new(color.green, 60), textcolor=color.red, style=label.style_label_down, size=size.normal)
 
             prevLtfClose := bClose
 
-    // Drop the active alert when its underlying zone has been filled AND price
-    // exceeds the extreme. Per design: extreme is advisory; while zone is alive,
-    // we leave the alert intact even on extreme breach.
-    if state.alertActive
-        zonesArr = state.alertDir == 1 ? bullishZones : bearishZones
-        zoneStillAlive = false
-        if array.size(zonesArr) > 0
-            for i = 0 to array.size(zonesArr) - 1
-                if array.get(zonesArr, i).tvid == state.alertTvid
-                    zoneStillAlive := true
+    // Drop active alerts when their underlying zone has been filled AND price
+    // exceeds the extreme. Per-direction; extreme is advisory while zone alive.
+    if bullState.alertActive
+        bullZoneAlive = false
+        if array.size(bullishZones) > 0
+            for i = 0 to array.size(bullishZones) - 1
+                if array.get(bullishZones, i).tvid == bullState.alertTvid
+                    bullZoneAlive := true
                     break
-        if not zoneStillAlive
-            extremeBreached = state.alertDir == 1 ? low < state.alertExtreme : high > state.alertExtreme
-            if extremeBreached
+        if not bullZoneAlive
+            if low < bullState.alertExtreme
                 if enableLogging
-                    log.info(">>> ACTIVE ALERT DROPPED tvid=" + state.alertTvid + " (zone filled + extreme breached) low=" + str.tostring(low, "#.##") + " high=" + str.tostring(high, "#.##") + " extreme=" + str.tostring(state.alertExtreme, "#.##"))
-                if not na(entryLine)
-                    line.delete(entryLine)
-                    entryLine := na
-                if not na(extremeLine)
-                    line.delete(extremeLine)
-                    extremeLine := na
-                if not na(entryLbl)
-                    label.delete(entryLbl)
-                    entryLbl := na
-                if not na(extremeLbl)
-                    label.delete(extremeLbl)
-                    extremeLbl := na
-                if not na(alertMarker)
-                    label.delete(alertMarker)
-                    alertMarker := na
-                state.alertActive := false
+                    log.info(">>> ACTIVE ALERT DROPPED tvid=" + bullState.alertTvid + " dir=1 (zone filled + extreme breached) low=" + str.tostring(low, "#.##") + " extreme=" + str.tostring(bullState.alertExtreme, "#.##"))
+                if not na(bullEntryLine)
+                    line.delete(bullEntryLine)
+                    bullEntryLine := na
+                if not na(bullExtremeLine)
+                    line.delete(bullExtremeLine)
+                    bullExtremeLine := na
+                if not na(bullEntryLbl)
+                    label.delete(bullEntryLbl)
+                    bullEntryLbl := na
+                if not na(bullExtremeLbl)
+                    label.delete(bullExtremeLbl)
+                    bullExtremeLbl := na
+                if not na(bullAlertMarker)
+                    label.delete(bullAlertMarker)
+                    bullAlertMarker := na
+                bullState.alertActive := false
+    if bearState.alertActive
+        bearZoneAlive = false
+        if array.size(bearishZones) > 0
+            for i = 0 to array.size(bearishZones) - 1
+                if array.get(bearishZones, i).tvid == bearState.alertTvid
+                    bearZoneAlive := true
+                    break
+        if not bearZoneAlive
+            if high > bearState.alertExtreme
+                if enableLogging
+                    log.info(">>> ACTIVE ALERT DROPPED tvid=" + bearState.alertTvid + " dir=-1 (zone filled + extreme breached) high=" + str.tostring(high, "#.##") + " extreme=" + str.tostring(bearState.alertExtreme, "#.##"))
+                if not na(bearEntryLine)
+                    line.delete(bearEntryLine)
+                    bearEntryLine := na
+                if not na(bearExtremeLine)
+                    line.delete(bearExtremeLine)
+                    bearExtremeLine := na
+                if not na(bearEntryLbl)
+                    label.delete(bearEntryLbl)
+                    bearEntryLbl := na
+                if not na(bearExtremeLbl)
+                    label.delete(bearExtremeLbl)
+                    bearExtremeLbl := na
+                if not na(bearAlertMarker)
+                    label.delete(bearAlertMarker)
+                    bearAlertMarker := na
+                bearState.alertActive := false
 
 // ============================================================================
 // LABEL POSITIONING — keep labels at right edge each tick on the visible bar
 // ============================================================================
-// Single source of truth for alert state — used by labels (extreme/entry)
-// and the status table to keep their PENDING/ACTIVE rendering in lockstep.
-//   isPending      — pending tracking is alive (pre-commit, OR alongside an
-//                    existing active alert as a sub-block)
-//   isActive       — a committed alert is live
-//   hasPendingSub  — both conditions true: an active alert with new pending
-//                    tracking developing alongside it
-isPending     = state.dir != 0
-isActive      = state.alertActive
-hasPendingSub = isActive and isPending
+// Per-direction status flags. Either direction can be ACTIVE (committed alert
+// alive), PENDING (tracking but not yet committed), or both simultaneously
+// (replacement-pending sub-block on the same direction).
+isBullPendingState  = bullState.dir != 0
+isBullActiveState   = bullState.alertActive
+isBearPendingState  = bearState.dir != 0
+isBearActiveState   = bearState.alertActive
 
-// EMA streak count (also rendered in the table). 2/2 means the lib will set
-// state.setupLevel on the next bar close. Computed here (before render block)
-// so the same value drives both the table row and the preview setupLevel.
-barsSinceTracking = na(trackingStartBar) ? 0 : bar_index - trackingStartBar
-above2 = close > ema8 ? (barsSinceTracking >= 1 and close[1] > ema8[1] ? 2 : 1) : 0
-below2 = close < ema8 ? (barsSinceTracking >= 1 and close[1] < ema8[1] ? 2 : 1) : 0
+// EMA streak count, per direction. 2/2 means update_tracking will lock the
+// state's setupLevel on the next bar close. The state machine only checks
+// "above 8 EMA" for bull tracking and "below 8 EMA" for bear, so each
+// direction's count is independent.
+bullBarsSinceTracking = na(bullTrackingStartBar) ? 0 : bar_index - bullTrackingStartBar
+bearBarsSinceTracking = na(bearTrackingStartBar) ? 0 : bar_index - bearTrackingStartBar
+above2 = close > ema8 ? (bullBarsSinceTracking >= 1 and close[1] > ema8[1] ? 2 : 1) : 0
+below2 = close < ema8 ? (bearBarsSinceTracking >= 1 and close[1] < ema8[1] ? 2 : 1) : 0
 
-// Preview setupLevel mid-bar. The lib only locks state.setupLevel at bar close
-// (update_tracking is gated on barstate.isconfirmed), but the EMA streak count
-// flips to 2/2 the moment the live tick brings close above EMA. Preview the
-// would-be setupLevel so the "Close above" line/label/table row stay in sync
-// with the table's EMA streak.
-previewSetupLevel = float(na)
-if state.dir != 0 and na(state.setupLevel)
-    if state.dir == 1 and above2 == 2
-        previewSetupLevel := high
-    else if state.dir == -1 and below2 == 2
-        previewSetupLevel := low
-effectiveSetupLevel = na(state.setupLevel) ? previewSetupLevel : state.setupLevel
+// Preview setupLevel mid-bar. update_tracking is gated on barstate.isconfirmed
+// so state.setupLevel only locks at bar close; the EMA streak flips to 2/2 on
+// the live tick. Preview the would-be setupLevel so the "Close above"
+// line/label stays in sync with the table's EMA streak.
+bullPreviewSetupLevel = float(na)
+if bullState.dir == 1 and na(bullState.setupLevel) and above2 == 2
+    bullPreviewSetupLevel := high
+bullEffectiveSetupLevel = na(bullState.setupLevel) ? bullPreviewSetupLevel : bullState.setupLevel
+
+bearPreviewSetupLevel = float(na)
+if bearState.dir == -1 and na(bearState.setupLevel) and below2 == 2
+    bearPreviewSetupLevel := low
+bearEffectiveSetupLevel = na(bearState.setupLevel) ? bearPreviewSetupLevel : bearState.setupLevel
 
 if barstate.islast
     // Keep pending HTF labels at the right edge of the extending box.
@@ -1286,83 +1421,135 @@ if barstate.islast
             v = array.get(bear15mVis, i)
             label.set_x(v.lblT, time)
             label.set_x(v.lblB, time)
-    if isActive
+
+    // ---- BULL active alert labels ----
+    if isBullActiveState
         rightEdge = bar_index + 5
-        if not na(entryLbl)
-            label.delete(entryLbl)
-        if not na(extremeLbl)
-            label.delete(extremeLbl)
-        dirLabel = state.alertDir == 1 ? "long" : "short"
-        entryLbl := label.new(rightEdge, state.alertEntry, "Confirmed " + dirLabel + " with close " + (state.alertDir == -1 ? "below " : "above ") + str.tostring(state.alertEntry, "#.##"),
+        if not na(bullEntryLbl)
+            label.delete(bullEntryLbl)
+        if not na(bullExtremeLbl)
+            label.delete(bullExtremeLbl)
+        bullEntryLbl := label.new(rightEdge, bullState.alertEntry, "Confirmed long with close above " + str.tostring(bullState.alertEntry, "#.##"),
              color=na, textcolor=entryColor, style=label.style_label_lower_left, size=size.small)
-        extremeLbl := label.new(rightEdge, state.alertExtreme, "Extreme " + str.tostring(state.alertExtreme, "#.##") + " for current " + dirLabel,
+        bullExtremeLbl := label.new(rightEdge, bullState.alertExtreme, "Extreme " + str.tostring(bullState.alertExtreme, "#.##") + " for current long",
              color=na, textcolor=extremeColor, style=label.style_label_upper_left, size=size.small)
     else
-        // Stale-visual cleanup. Whenever status is not ACTIVE (PENDING or
-        // IDLE), drop any committed-alert lines/labels/markers so they can't
-        // overlap pending-tracking visuals or persist past midnight reset.
-        if not na(entryLine)
-            line.delete(entryLine)
-            entryLine := na
-        if not na(extremeLine)
-            line.delete(extremeLine)
-            extremeLine := na
-        if not na(entryLbl)
-            label.delete(entryLbl)
-            entryLbl := na
-        if not na(extremeLbl)
-            label.delete(extremeLbl)
-            extremeLbl := na
-        if not na(alertMarker)
-            label.delete(alertMarker)
-            alertMarker := na
-    // Pending confirm-trigger line + label — light blue. Both rendered/refreshed
-    // every tick using effectiveSetupLevel (state.setupLevel post bar-close, OR
-    // a live preview of currHigh/currLow when EMA streak is 2/2 mid-bar).
-    if state.dir != 0 and not na(effectiveSetupLevel)
-        rightEdgeP = bar_index + 5
-        if not na(pendingEntryLine)
-            line.set_y1(pendingEntryLine, effectiveSetupLevel)
-            line.set_y2(pendingEntryLine, effectiveSetupLevel)
+        if not na(bullEntryLine)
+            line.delete(bullEntryLine)
+            bullEntryLine := na
+        if not na(bullExtremeLine)
+            line.delete(bullExtremeLine)
+            bullExtremeLine := na
+        if not na(bullEntryLbl)
+            label.delete(bullEntryLbl)
+            bullEntryLbl := na
+        if not na(bullExtremeLbl)
+            label.delete(bullExtremeLbl)
+            bullExtremeLbl := na
+        if not na(bullAlertMarker)
+            label.delete(bullAlertMarker)
+            bullAlertMarker := na
+
+    // ---- BEAR active alert labels ----
+    if isBearActiveState
+        rightEdgeBe = bar_index + 5
+        if not na(bearEntryLbl)
+            label.delete(bearEntryLbl)
+        if not na(bearExtremeLbl)
+            label.delete(bearExtremeLbl)
+        bearEntryLbl := label.new(rightEdgeBe, bearState.alertEntry, "Confirmed short with close below " + str.tostring(bearState.alertEntry, "#.##"),
+             color=na, textcolor=entryColor, style=label.style_label_lower_left, size=size.small)
+        bearExtremeLbl := label.new(rightEdgeBe, bearState.alertExtreme, "Extreme " + str.tostring(bearState.alertExtreme, "#.##") + " for current short",
+             color=na, textcolor=extremeColor, style=label.style_label_upper_left, size=size.small)
+    else
+        if not na(bearEntryLine)
+            line.delete(bearEntryLine)
+            bearEntryLine := na
+        if not na(bearExtremeLine)
+            line.delete(bearExtremeLine)
+            bearExtremeLine := na
+        if not na(bearEntryLbl)
+            label.delete(bearEntryLbl)
+            bearEntryLbl := na
+        if not na(bearExtremeLbl)
+            label.delete(bearExtremeLbl)
+            bearExtremeLbl := na
+        if not na(bearAlertMarker)
+            label.delete(bearAlertMarker)
+            bearAlertMarker := na
+
+    // ---- BULL pending confirm-trigger line + label ----
+    if bullState.dir == 1 and not na(bullEffectiveSetupLevel)
+        rightEdgeBP = bar_index + 5
+        if not na(bullPendingEntryLine)
+            line.set_y1(bullPendingEntryLine, bullEffectiveSetupLevel)
+            line.set_y2(bullPendingEntryLine, bullEffectiveSetupLevel)
         else
-            pendingEntryLine := line.new(bar_index, effectiveSetupLevel, bar_index + 1, effectiveSetupLevel,
+            bullPendingEntryLine := line.new(bar_index, bullEffectiveSetupLevel, bar_index + 1, bullEffectiveSetupLevel,
                  color=color.new(color.blue, 40), width=2, extend=extend.right)
-        if not na(pendingEntryLbl)
-            label.delete(pendingEntryLbl)
-        pendingEntryClr = color.new(color.blue, 40)
-        pendingEntryLbl := label.new(rightEdgeP, effectiveSetupLevel, "Confirms " + (state.dir == 1 ? "long" : "short") + " with close " + (state.dir == -1 ? "below " : "above ") + str.tostring(effectiveSetupLevel, "#.##") + ". Resets if new Extreme.",
-             color=na, textcolor=pendingEntryClr, style=label.style_label_lower_left, size=size.small)
+        if not na(bullPendingEntryLbl)
+            label.delete(bullPendingEntryLbl)
+        bullPendingEntryLbl := label.new(rightEdgeBP, bullEffectiveSetupLevel, "Confirms long with close above " + str.tostring(bullEffectiveSetupLevel, "#.##") + ". Resets if close back below 8 EMA.",
+             color=na, textcolor=color.new(color.blue, 40), style=label.style_label_lower_left, size=size.small)
     else
-        if not na(pendingEntryLine)
-            line.delete(pendingEntryLine)
-            pendingEntryLine := na
-        if not na(pendingEntryLbl)
-            label.delete(pendingEntryLbl)
-            pendingEntryLbl := na
-    // Pending-extreme tracking label — faded purple. Renders whenever
-    // tracking is active (state.dir != 0): pure PENDING, or pending sub-block
-    // alongside an ACTIVE alert. The post-commit `extremeLbl` separately
-    // renders the active alert's extreme — this label always shows the
-    // pending tracking's extreme, so prefix is always "Pending extreme".
-    if state.dir != 0 and not na(state.extreme)
-        rightEdgeE = bar_index + 5
-        if not na(pendingExtremeLbl)
-            label.delete(pendingExtremeLbl)
-        pendingExtremeClr = color.new(extremeColor, 40)
-        pDirLabel = state.dir == 1 ? "long" : "short"
-        pendingExtremeLbl := label.new(rightEdgeE, state.extreme, "Pending extreme " + str.tostring(state.extreme, "#.##") + " for " + pDirLabel,
-             color=na, textcolor=pendingExtremeClr, style=label.style_label_upper_left, size=size.small)
+        if not na(bullPendingEntryLine)
+            line.delete(bullPendingEntryLine)
+            bullPendingEntryLine := na
+        if not na(bullPendingEntryLbl)
+            label.delete(bullPendingEntryLbl)
+            bullPendingEntryLbl := na
+
+    // ---- BEAR pending confirm-trigger line + label ----
+    if bearState.dir == -1 and not na(bearEffectiveSetupLevel)
+        rightEdgeBeP = bar_index + 5
+        if not na(bearPendingEntryLine)
+            line.set_y1(bearPendingEntryLine, bearEffectiveSetupLevel)
+            line.set_y2(bearPendingEntryLine, bearEffectiveSetupLevel)
+        else
+            bearPendingEntryLine := line.new(bar_index, bearEffectiveSetupLevel, bar_index + 1, bearEffectiveSetupLevel,
+                 color=color.new(color.blue, 40), width=2, extend=extend.right)
+        if not na(bearPendingEntryLbl)
+            label.delete(bearPendingEntryLbl)
+        bearPendingEntryLbl := label.new(rightEdgeBeP, bearEffectiveSetupLevel, "Confirms short with close below " + str.tostring(bearEffectiveSetupLevel, "#.##") + ". Resets if close back above 8 EMA.",
+             color=na, textcolor=color.new(color.blue, 40), style=label.style_label_lower_left, size=size.small)
     else
-        if not na(pendingExtremeLbl)
-            label.delete(pendingExtremeLbl)
-            pendingExtremeLbl := na
+        if not na(bearPendingEntryLine)
+            line.delete(bearPendingEntryLine)
+            bearPendingEntryLine := na
+        if not na(bearPendingEntryLbl)
+            label.delete(bearPendingEntryLbl)
+            bearPendingEntryLbl := na
+
+    // ---- BULL pending-extreme label (faded purple) ----
+    if bullState.dir == 1 and not na(bullState.extreme)
+        rightEdgeBE = bar_index + 5
+        if not na(bullPendingExtremeLbl)
+            label.delete(bullPendingExtremeLbl)
+        bullPendingExtremeLbl := label.new(rightEdgeBE, bullState.extreme, "Pending extreme " + str.tostring(bullState.extreme, "#.##") + " for long",
+             color=na, textcolor=color.new(extremeColor, 40), style=label.style_label_upper_left, size=size.small)
+    else
+        if not na(bullPendingExtremeLbl)
+            label.delete(bullPendingExtremeLbl)
+            bullPendingExtremeLbl := na
+
+    // ---- BEAR pending-extreme label (faded purple) ----
+    if bearState.dir == -1 and not na(bearState.extreme)
+        rightEdgeBeE = bar_index + 5
+        if not na(bearPendingExtremeLbl)
+            label.delete(bearPendingExtremeLbl)
+        bearPendingExtremeLbl := label.new(rightEdgeBeE, bearState.extreme, "Pending extreme " + str.tostring(bearState.extreme, "#.##") + " for short",
+             color=na, textcolor=color.new(extremeColor, 40), style=label.style_label_upper_left, size=size.small)
+    else
+        if not na(bearPendingExtremeLbl)
+            label.delete(bearPendingExtremeLbl)
+            bearPendingExtremeLbl := na
 
 // ============================================================================
 // STATUS TABLE
 // ============================================================================
 var table monitorTable = na
 if barstate.isfirst
-    monitorTable := table.new(position.top_right, 2, 35, bgcolor=color.white,
+    monitorTable := table.new(position.top_right, 2, 50, bgcolor=color.white,
          border_width=1, border_color=color.new(color.gray, 60),
          frame_width=1, frame_color=color.new(color.gray, 60))
 
@@ -1373,146 +1560,198 @@ f_fmt_time(int t) =>
 dividerBg = color.new(color.gray, 80)
 
 if barstate.islast and not na(monitorTable)
-    table.clear(monitorTable, 0, 0, 1, 34)
+    table.clear(monitorTable, 0, 0, 1, 49)
 
-    // Direction-aware EMA labels — long shows closes ABOVE EMA, short shows closes BELOW.
-    isShort = isActive ? state.alertDir == -1 : state.dir == -1
-    emaLabel = isShort ? "Close < 8 EMA" : "Close > 8 EMA"
-    emaCount = isShort ? below2 : above2
-    emaCountStr = str.tostring(emaCount) + "/2"
-    emaCountClr = emaCount == 2 ? color.green : color.new(color.black, 30)
+    // State summary flags. Bull and bear states are independent; either or
+    // both can be ACTIVE/PENDING simultaneously.
+    isBullActive  = bullState.alertActive
+    isBullPending = bullState.dir != 0
+    isBearActive  = bearState.alertActive
+    isBearPending = bearState.dir != 0
+    hasBullPendingHtf = not na(pendingHtfBullBx)
+    hasBearPendingHtf = not na(pendingHtfBearBx)
+    hasBullZone       = array.size(bullishZones) > 0
+    hasBearZone       = array.size(bearishZones) > 0
 
-    // Zone state inputs.
-    hasBullPending = not na(pendingHtfBullBx)
-    hasBearPending = not na(pendingHtfBearBx)
-    hasBullZone    = array.size(bullishZones) > 0
-    hasBearZone    = array.size(bearishZones) > 0
+    bullSectionRows = isBullActive or isBullPending ? 12 : 0
+    bearSectionRows = isBearActive or isBearPending ? 12 : 0
+    anyAlertActivity = isBullActive or isBullPending or isBearActive or isBearPending
 
-    // FORMING section is rendered at the BOTTOM of the table (below the alert
-    // section) when an HTF zone is developing alongside an ACTIVE alert or
-    // PENDING tracking. Stacking is by confirm time ascending — the older,
-    // already-confirmed alert zone goes on top; the youngest (not-yet-confirmed)
-    // forming zone goes on the bottom. In IDLE state, the IDLE branch below
-    // renders its own FORMING/ACTIVE/Idle Zone Status at row 0 directly.
-    showForming = (isActive or isPending) and (hasBullPending or hasBearPending)
-    formingOffset = 0
-
-    // Zone Status (row 0) for the alert section. Reflects the zone displayed
-    // in rows 1-5.
-    //   ACTIVE alert / PENDING tracking → ACTIVE (the alert's zone)
-    //   IDLE + confirmed zones exist     → ACTIVE
-    //   IDLE + nothing                   → Idle
-    // (IDLE + FORMING is handled inside the IDLE branch below.)
+    // Zone Status header (row 0). FORMING in IDLE state replaces the header
+    // value but keeps the same row.
     zoneStatusText = "Idle"
     zoneStatusBg   = color.new(color.gray, 60)
-    if isActive or isPending
+    if anyAlertActivity
         zoneStatusText := "ACTIVE"
         zoneStatusBg := color.new(color.green, 60)
+    else if hasBullPendingHtf or hasBearPendingHtf
+        // IDLE + FORMING — header reflects the developing zone directly.
+        formingBarsToGo = math.ceil((htfTime0 + htfSeconds * 1000 - time) / (timeframe.in_seconds() * 1000))
+        zoneStatusText := "FORMING (" + str.tostring(formingBarsToGo) + "b to go)"
+        zoneStatusBg := color.new(color.orange, 60)
     else if hasBullZone or hasBearZone
         zoneStatusText := "ACTIVE"
         zoneStatusBg := color.new(color.green, 60)
     table.cell(monitorTable, 0, 0, "Zone Status", text_size=size.small)
     table.cell(monitorTable, 1, 0, zoneStatusText, text_color=color.black, bgcolor=zoneStatusBg, text_size=size.small)
 
-    if isActive
-        // ACTIVE — no Close rows, drop them (per spec).
-        riskPts = state.alertDir == 1 ? state.alertEntry - state.alertExtreme : state.alertExtreme - state.alertEntry
-        zoneHeight = state.alertZoneHigh - state.alertZoneLow
-        aStatusText = "ACTIVE"
-        aStatusClr = color.new(color.green, 60)
-        aDirText = state.alertDir == 1 ? "Long" : "Short"
-        aDirClr = state.alertDir == 1 ? color.green : color.red
-        aRiskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
+    int rowCursor = 1
 
-        table.cell(monitorTable, 0, formingOffset + 1, htfLabel + " Zone TVID", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 1, state.alertTvid, bgcolor=state.alertDir == 1 ? color.new(color.green, 60) : color.new(color.red, 60), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 2, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 2, f_fmt_time(alertDetectTime), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 3, htfLabel + " Zone Upper", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 3, str.tostring(state.alertZoneHigh, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 4, htfLabel + " Zone Lower", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 4, str.tostring(state.alertZoneLow, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 5, htfLabel + " Zone Height", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 5, str.tostring(zoneHeight, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 6, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 6, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 7, "Alert Status", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 7, aStatusText, text_color=color.black, bgcolor=aStatusClr, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 8, "Direction", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 8, aDirText, text_color=color.white, bgcolor=aDirClr, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 9, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 9, f_fmt_time(alertCommitTime), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 10, "Closed " + (state.alertDir == -1 ? "below" : "above"), text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 10, str.tostring(state.alertEntry, "#.##"), text_color=entryColor, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 11, "Extreme", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 11, str.tostring(state.alertExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 12, "Risk Points", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 12, str.tostring(riskPts, "#.##"), text_color=aRiskClr, text_size=size.small)
-    else if isPending
-        // PENDING — full layout with Close rows.
-        zoneHeight = state.zoneHigh - state.zoneLow
-        riskPts = na(effectiveSetupLevel) or na(state.extreme) ? na : (state.dir == 1 ? effectiveSetupLevel - state.extreme : state.extreme - effectiveSetupLevel)
-        peStatusText = "PENDING"
-        peStatusClr = color.new(color.blue, 60)
-        peDirText = state.dir == 1 ? "Long" : "Short"
-        peDirClr = state.dir == 1 ? color.green : color.red
-        peRiskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
-
-        table.cell(monitorTable, 0, formingOffset + 1, htfLabel + " Zone TVID", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 1, state.zoneTvid, bgcolor=state.dir == 1 ? color.new(color.green, 60) : color.new(color.red, 60), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 2, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 2, f_fmt_time(trackingDetectTime), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 3, htfLabel + " Zone Upper", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 3, str.tostring(state.zoneHigh, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 4, htfLabel + " Zone Lower", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 4, str.tostring(state.zoneLow, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 5, htfLabel + " Zone Height", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 5, str.tostring(zoneHeight, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 6, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 6, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 7, "Alert Status", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 7, peStatusText, text_color=color.black, bgcolor=peStatusClr, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 8, "Direction", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 8, peDirText, text_color=color.white, bgcolor=peDirClr, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 9, emaLabel, text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 9, emaCountStr, text_color=emaCountClr, text_size=size.small)
-        // Risk Points depends on setupLevel and only becomes meaningful once
-        // setup fires (or is previewed mid-bar via effectiveSetupLevel).
-        if not na(effectiveSetupLevel)
-            table.cell(monitorTable, 0, formingOffset + 10, "Close " + (isShort ? "below" : "above"), text_size=size.small)
-            table.cell(monitorTable, 1, formingOffset + 10, str.tostring(effectiveSetupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
-            table.cell(monitorTable, 0, formingOffset + 11, "Extreme", text_size=size.small)
-            table.cell(monitorTable, 1, formingOffset + 11, str.tostring(state.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-            table.cell(monitorTable, 0, formingOffset + 12, "Risk Points", text_size=size.small)
-            table.cell(monitorTable, 1, formingOffset + 12, str.tostring(riskPts, "#.##"), text_color=peRiskClr, text_size=size.small)
+    // ---- BULL section ----
+    if isBullActive
+        riskPts = bullState.alertEntry - bullState.alertExtreme
+        zoneHeight = bullState.alertZoneHigh - bullState.alertZoneLow
+        riskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
+        table.cell(monitorTable, 0, rowCursor,     htfLabel + " Zone TVID", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor,     bullState.alertTvid, bgcolor=color.new(color.green, 60), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 1, "Confirmed at", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 1, f_fmt_time(bullAlertDetectTime), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone Upper", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 2, str.tostring(bullState.alertZoneHigh, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Lower", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bullState.alertZoneLow, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Height", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(zoneHeight, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 6, "Alert Status", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 6, "ACTIVE", text_color=color.black, bgcolor=color.new(color.green, 60), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 7, "Direction", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 7, "Long", text_color=color.white, bgcolor=color.green, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 8, "Confirmed at", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 8, f_fmt_time(bullAlertCommitTime), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 9, "Closed above", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bullState.alertEntry, "#.##"), text_color=entryColor, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullState.alertExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
+        rowCursor := rowCursor + 12
+    else if isBullPending
+        zoneHeight = bullState.zoneHigh - bullState.zoneLow
+        riskPts = na(bullEffectiveSetupLevel) or na(bullState.extreme) ? na : bullEffectiveSetupLevel - bullState.extreme
+        riskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
+        emaCountStr = str.tostring(above2) + "/2"
+        emaCountClr = above2 == 2 ? color.green : color.new(color.black, 30)
+        table.cell(monitorTable, 0, rowCursor,     htfLabel + " Zone TVID", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor,     bullState.zoneTvid, bgcolor=color.new(color.green, 60), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 1, "Confirmed at", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 1, f_fmt_time(bullTrackingDetectTime), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone Upper", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 2, str.tostring(bullState.zoneHigh, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Lower", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bullState.zoneLow, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Height", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(zoneHeight, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 6, "Alert Status", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 6, "PENDING", text_color=color.black, bgcolor=color.new(color.blue, 60), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 7, "Direction", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 7, "Long", text_color=color.white, bgcolor=color.green, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 8, "Close > 8 EMA", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 8, emaCountStr, text_color=emaCountClr, text_size=size.small)
+        if not na(bullEffectiveSetupLevel)
+            table.cell(monitorTable, 0, rowCursor + 9, "Close above", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bullEffectiveSetupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
         else
-            table.cell(monitorTable, 0, formingOffset + 10, "Close " + (isShort ? "below" : "above"), text_size=size.small)
-            table.cell(monitorTable, 1, formingOffset + 10, "—", text_color=entryColor, text_size=size.small)
-            table.cell(monitorTable, 0, formingOffset + 11, "Extreme", text_size=size.small)
-            table.cell(monitorTable, 1, formingOffset + 11, str.tostring(state.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-    else
-        // IDLE — show the most relevant source-TF zone:
-        //   FORMING → pending zone exists during a developing HTF bar
-        //   ACTIVE  → at least one confirmed zone exists, but reversal entry hasn't happened
-        //   Idle    → no zones at all
-        // (hasBullPending/hasBearPending/hasBullZone/hasBearZone declared above.)
-        if hasBullPending or hasBearPending
-            isBullPending = hasBullPending
-            zoneUpper     = isBullPending ? close : htfLow1
-            zoneLower     = isBullPending ? htfHigh1 : close
+            table.cell(monitorTable, 0, rowCursor + 9, "Close above", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 9, "—", text_color=entryColor, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+        rowCursor := rowCursor + 12
+
+    // Divider between bull and bear sections (only if both rendered).
+    if bullSectionRows > 0 and bearSectionRows > 0
+        table.cell(monitorTable, 0, rowCursor, "", bgcolor=dividerBg, text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor, "", bgcolor=dividerBg, text_size=size.small)
+        rowCursor := rowCursor + 1
+
+    // ---- BEAR section ----
+    if isBearActive
+        riskPts = bearState.alertExtreme - bearState.alertEntry
+        zoneHeight = bearState.alertZoneHigh - bearState.alertZoneLow
+        riskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
+        table.cell(monitorTable, 0, rowCursor,     htfLabel + " Zone TVID", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor,     bearState.alertTvid, bgcolor=color.new(color.red, 60), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 1, "Confirmed at", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 1, f_fmt_time(bearAlertDetectTime), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone Upper", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 2, str.tostring(bearState.alertZoneHigh, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Lower", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bearState.alertZoneLow, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Height", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(zoneHeight, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 6, "Alert Status", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 6, "ACTIVE", text_color=color.black, bgcolor=color.new(color.green, 60), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 7, "Direction", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 7, "Short", text_color=color.white, bgcolor=color.red, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 8, "Confirmed at", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 8, f_fmt_time(bearAlertCommitTime), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 9, "Closed below", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bearState.alertEntry, "#.##"), text_color=entryColor, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearState.alertExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
+        rowCursor := rowCursor + 12
+    else if isBearPending
+        zoneHeight = bearState.zoneHigh - bearState.zoneLow
+        riskPts = na(bearEffectiveSetupLevel) or na(bearState.extreme) ? na : bearState.extreme - bearEffectiveSetupLevel
+        riskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
+        emaCountStr = str.tostring(below2) + "/2"
+        emaCountClr = below2 == 2 ? color.green : color.new(color.black, 30)
+        table.cell(monitorTable, 0, rowCursor,     htfLabel + " Zone TVID", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor,     bearState.zoneTvid, bgcolor=color.new(color.red, 60), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 1, "Confirmed at", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 1, f_fmt_time(bearTrackingDetectTime), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone Upper", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 2, str.tostring(bearState.zoneHigh, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Lower", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bearState.zoneLow, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Height", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(zoneHeight, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 6, "Alert Status", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 6, "PENDING", text_color=color.black, bgcolor=color.new(color.blue, 60), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 7, "Direction", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 7, "Short", text_color=color.white, bgcolor=color.red, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 8, "Close < 8 EMA", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 8, emaCountStr, text_color=emaCountClr, text_size=size.small)
+        if not na(bearEffectiveSetupLevel)
+            table.cell(monitorTable, 0, rowCursor + 9, "Close below", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bearEffectiveSetupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
+        else
+            table.cell(monitorTable, 0, rowCursor + 9, "Close below", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 9, "—", text_color=entryColor, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+        rowCursor := rowCursor + 12
+
+    // ---- IDLE fallback — no active/pending in either direction ----
+    if not anyAlertActivity
+        if hasBullPendingHtf or hasBearPendingHtf
+            // FORMING zone — header already shows FORMING (set above);
+            // populate zone details directly under it.
+            isBullForming = hasBullPendingHtf
+            zoneUpper     = isBullForming ? close : htfLow1
+            zoneLower     = isBullForming ? htfHigh1 : close
             zoneHeight    = zoneUpper - zoneLower
-            zoneTvid      = utils.generate_tvid_seeded(float(htfTime0))
-            formingClr    = color.new(color.orange, 60)
-            barsToGo      = math.ceil((htfTime0 + htfSeconds * 1000 - time) / (timeframe.in_seconds() * 1000))
-            formingText   = "FORMING (" + str.tostring(barsToGo) + "b to go)"
-            table.cell(monitorTable, 0, 0, "Zone Status", text_size=size.small)
-            table.cell(monitorTable, 1, 0, formingText, text_color=color.black, bgcolor=formingClr, text_size=size.small)
+            zoneTvid      = na(pendingHtfTvid) ? utils.generate_tvid_seeded(float(htfTime0)) : pendingHtfTvid
+            formingSinceT = isBullForming ? (na(pendingHtfBullDetectTime) ? htfTime0 : pendingHtfBullDetectTime) : (na(pendingHtfBearDetectTime) ? htfTime0 : pendingHtfBearDetectTime)
             table.cell(monitorTable, 0, 1, htfLabel + " Zone TVID", text_size=size.small)
-            table.cell(monitorTable, 1, 1, zoneTvid, bgcolor=isBullPending ? color.new(color.green, 60) : color.new(color.red, 60), text_size=size.small)
-            // "Forming since" = time of the 1m bar that first detected the
-            // pending zone (impulse candle), not the start of the HTF bar.
-            // Falls back to htfTime0 if detect time isn't tracked yet.
-            formingSinceT = isBullPending ? (na(pendingHtfBullDetectTime) ? htfTime0 : pendingHtfBullDetectTime) : (na(pendingHtfBearDetectTime) ? htfTime0 : pendingHtfBearDetectTime)
+            table.cell(monitorTable, 1, 1, zoneTvid, bgcolor=isBullForming ? color.new(color.green, 60) : color.new(color.red, 60), text_size=size.small)
             table.cell(monitorTable, 0, 2, "Forming since", text_size=size.small)
             table.cell(monitorTable, 1, 2, f_fmt_time(formingSinceT), text_size=size.small)
             table.cell(monitorTable, 0, 3, htfLabel + " Zone Upper", text_size=size.small)
@@ -1522,15 +1761,12 @@ if barstate.islast and not na(monitorTable)
             table.cell(monitorTable, 0, 5, htfLabel + " Zone Height", text_size=size.small)
             table.cell(monitorTable, 1, 5, str.tostring(zoneHeight, "#.##"), text_size=size.small)
         else if hasBullZone or hasBearZone
-            // Pick the most recently detected source-TF zone across both directions.
+            // Most recently detected zone summary.
             bullLastT = hasBullZone ? array.get(bullishZones, array.size(bullishZones) - 1).detectTime : 0
             bearLastT = hasBearZone ? array.get(bearishZones, array.size(bearishZones) - 1).detectTime : 0
             useBull = hasBullZone and bullLastT >= bearLastT
             zd = useBull ? array.get(bullishZones, array.size(bullishZones) - 1) : array.get(bearishZones, array.size(bearishZones) - 1)
             detectedHeight = zd.high - zd.low
-            detectedClr    = color.new(color.green, 60)
-            table.cell(monitorTable, 0, 0, "Zone Status", text_size=size.small)
-            table.cell(monitorTable, 1, 0, "ACTIVE", text_color=color.black, bgcolor=detectedClr, text_size=size.small)
             table.cell(monitorTable, 0, 1, htfLabel + " Zone TVID", text_size=size.small)
             table.cell(monitorTable, 1, 1, zd.tvid, bgcolor=zd.isSupply ? color.new(color.red, 60) : color.new(color.green, 60), text_size=size.small)
             table.cell(monitorTable, 0, 2, "Confirmed at", text_size=size.small)
@@ -1541,74 +1777,17 @@ if barstate.islast and not na(monitorTable)
             table.cell(monitorTable, 1, 4, str.tostring(zd.low, "#.##"), text_size=size.small)
             table.cell(monitorTable, 0, 5, htfLabel + " Zone Height", text_size=size.small)
             table.cell(monitorTable, 1, 5, str.tostring(detectedHeight, "#.##"), text_size=size.small)
-        else
-            table.cell(monitorTable, 0, 0, "Zone Status", text_size=size.small)
-            table.cell(monitorTable, 1, 0, "Idle", text_color=color.black, bgcolor=color.new(color.gray, 60), text_size=size.small)
 
-    // PENDING SUB-BLOCK — rendered under ACTIVE when a new pending direction
-    // is developing alongside an existing active alert. On confirm, commit_alert()
-    // replaces the active alert (see line 340).
-    if hasPendingSub
-        pIsShort = state.dir == -1
-        pZoneHeight = state.zoneHigh - state.zoneLow
-        pEmaLabel = pIsShort ? "Close < 8 EMA" : "Close > 8 EMA"
-        pEmaCount = pIsShort ? below2 : above2
-        pEmaCountStr = str.tostring(pEmaCount) + "/2"
-        pEmaCountClr = pEmaCount == 2 ? color.green : color.new(color.black, 30)
-        pRiskPts = na(effectiveSetupLevel) or na(state.extreme) ? na : (state.dir == 1 ? effectiveSetupLevel - state.extreme : state.extreme - effectiveSetupLevel)
-        pStatusText = "PENDING"
-        pStatusClr = color.new(color.blue, 60)
-        pDirText = state.dir == 1 ? "Long" : "Short"
-        pDirClr = state.dir == 1 ? color.green : color.red
-        pRiskClr = na(pRiskPts) ? color.new(color.black, 30) : (pRiskPts > 24 * pointScale ? color.red : (pRiskPts > 16 * pointScale ? color.blue : color.green))
-
-        // Block separator between ACTIVE alert and this PENDING alert.
-        table.cell(monitorTable, 0, formingOffset + 13, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 13, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 14, htfLabel + " Zone TVID", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 14, state.zoneTvid, bgcolor=state.dir == 1 ? color.new(color.green, 60) : color.new(color.red, 60), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 15, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 15, f_fmt_time(trackingDetectTime), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 16, htfLabel + " Zone Upper", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 16, str.tostring(state.zoneHigh, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 17, htfLabel + " Zone Lower", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 17, str.tostring(state.zoneLow, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 18, htfLabel + " Zone Height", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 18, str.tostring(pZoneHeight, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 19, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 19, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 20, "Alert Status", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 20, pStatusText, text_color=color.black, bgcolor=pStatusClr, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 21, "Direction", text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 21, pDirText, text_color=color.white, bgcolor=pDirClr, text_size=size.small)
-        table.cell(monitorTable, 0, formingOffset + 22, pEmaLabel, text_size=size.small)
-        table.cell(monitorTable, 1, formingOffset + 22, pEmaCountStr, text_color=pEmaCountClr, text_size=size.small)
-        // Risk Points only becomes meaningful once setupLevel is set
-        // (or is previewed mid-bar via effectiveSetupLevel).
-        if not na(effectiveSetupLevel)
-            table.cell(monitorTable, 0, formingOffset + 23, "Close " + (pIsShort ? "below" : "above"), text_size=size.small)
-            table.cell(monitorTable, 1, formingOffset + 23, str.tostring(effectiveSetupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
-            table.cell(monitorTable, 0, formingOffset + 24, "Extreme", text_size=size.small)
-            table.cell(monitorTable, 1, formingOffset + 24, str.tostring(state.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-            table.cell(monitorTable, 0, formingOffset + 25, "Risk Points", text_size=size.small)
-            table.cell(monitorTable, 1, formingOffset + 25, str.tostring(pRiskPts, "#.##"), text_color=pRiskClr, text_size=size.small)
-        else
-            table.cell(monitorTable, 0, formingOffset + 23, "Close " + (pIsShort ? "below" : "above"), text_size=size.small)
-            table.cell(monitorTable, 1, formingOffset + 23, "—", text_color=entryColor, text_size=size.small)
-            table.cell(monitorTable, 0, formingOffset + 24, "Extreme", text_size=size.small)
-            table.cell(monitorTable, 1, formingOffset + 24, str.tostring(state.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-
-    // BOTTOM FORMING section — youngest (not-yet-confirmed) zone, stacked
-    // below the alert section. Only rendered when an HTF zone is developing
-    // alongside an ACTIVE alert or PENDING tracking. Row position depends on
-    // which alert sections precede it.
-    if showForming
-        formingTopRow = hasPendingSub ? 26 : 13
-        isBullPending = hasBullPending
-        fZoneUpper    = isBullPending ? close : htfLow1
-        fZoneLower    = isBullPending ? htfHigh1 : close
+    // ---- BOTTOM FORMING block — only when alerts active alongside a
+    // developing HTF zone. (IDLE+FORMING is handled in the header path above.)
+    showBottomForming = anyAlertActivity and (hasBullPendingHtf or hasBearPendingHtf)
+    if showBottomForming
+        formingTopRow = rowCursor
+        isBullForming = hasBullPendingHtf
+        fZoneUpper    = isBullForming ? close : htfLow1
+        fZoneLower    = isBullForming ? htfHigh1 : close
         fZoneHeight   = fZoneUpper - fZoneLower
-        fZoneTvid     = utils.generate_tvid_seeded(float(htfTime0))
+        fZoneTvid     = na(pendingHtfTvid) ? utils.generate_tvid_seeded(float(htfTime0)) : pendingHtfTvid
         formingClr    = color.new(color.orange, 60)
         fBarsToGo     = math.ceil((htfTime0 + htfSeconds * 1000 - time) / (timeframe.in_seconds() * 1000))
         fFormingText  = "FORMING (" + str.tostring(fBarsToGo) + "b to go)"
@@ -1617,7 +1796,7 @@ if barstate.islast and not na(monitorTable)
         table.cell(monitorTable, 0, formingTopRow + 1, "Zone Status", text_size=size.small)
         table.cell(monitorTable, 1, formingTopRow + 1, fFormingText, text_color=color.black, bgcolor=formingClr, text_size=size.small)
         table.cell(monitorTable, 0, formingTopRow + 2, htfLabel + " Zone TVID", text_size=size.small)
-        table.cell(monitorTable, 1, formingTopRow + 2, fZoneTvid, bgcolor=isBullPending ? color.new(color.green, 60) : color.new(color.red, 60), text_size=size.small)
+        table.cell(monitorTable, 1, formingTopRow + 2, fZoneTvid, bgcolor=isBullForming ? color.new(color.green, 60) : color.new(color.red, 60), text_size=size.small)
         table.cell(monitorTable, 0, formingTopRow + 3, "Forming since", text_size=size.small)
         table.cell(monitorTable, 1, formingTopRow + 3, f_fmt_time(htfTime0), text_size=size.small)
         table.cell(monitorTable, 0, formingTopRow + 4, htfLabel + " Zone Upper", text_size=size.small)
