@@ -298,7 +298,10 @@ def _format_settings_summary(settings: "ProfileSettings") -> str:
     mgmt = settings.management
     sl = mgmt.exit_settings.stop_loss.initial if mgmt.exit_settings.stop_loss else None
     sl_str = f"{sl:.0f}pts" if sl is not None else "off"
-    eth = "yes" if mgmt.allow_opening_trades_during_extended_hours else "no"
+    if mgmt.allow_opening_trades_during_extended_hours:
+        eth = "post_1500" if mgmt.extended_hours_start == "post_1500" else "yes"
+    else:
+        eth = "no"
     eod = "yes" if mgmt.close_trades_before_on_session else "no"
     dll = f"${mgmt.daily_loss_limit:.0f}" if mgmt.daily_loss_limit is not None else "off"
 
@@ -878,12 +881,14 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
     to use BacktestRunConfig directly.
     """
     allow_opening_ext = False
+    extended_hours_start = "post_1300"
     close_at_eod = True
     go_flat_friday = True
     if run_config.config_settings:
         allow_opening_ext = (
             run_config.config_settings.management.allow_opening_trades_during_extended_hours
         )
+        extended_hours_start = run_config.config_settings.management.extended_hours_start
         close_at_eod = run_config.config_settings.management.close_trades_before_on_session
         go_flat_friday = run_config.config_settings.management.go_flat_friday
 
@@ -899,6 +904,7 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
         "trade_alert_qualification": run_config.qualification,
         "skip_qualification": run_config.skip_qualification,
         "allow_opening_trades_during_extended_hours": allow_opening_ext,
+        "extended_hours_start": extended_hours_start,
         "close_trades_before_on_session": close_at_eod,
         "go_flat_friday": go_flat_friday,
     }
@@ -949,13 +955,21 @@ async def _run_single_day_impl(
     allow_opening_trades_during_extended_hours = bool(
         params.get("allow_opening_trades_during_extended_hours", False)
     )
+    extended_hours_start = str(params.get("extended_hours_start", "post_1300"))
     close_trades_before_on_session = bool(params.get("close_trades_before_on_session", True))
     go_flat_friday = bool(params.get("go_flat_friday", True))
 
+    ext_hours_label = ""
+    if allow_opening_trades_during_extended_hours:
+        ext_hours_label = (
+            " [ext hours opening: post_1500]"
+            if extended_hours_start == "post_1500"
+            else " [ext hours opening]"
+        )
     log_debug(
         f"Backtest: trading {trade_ticker} ({instrument_type})"
         + (f" [multiplier: ${futures_multiplier}/pt]" if futures_multiplier else "")
-        + (" [ext hours opening]" if allow_opening_trades_during_extended_hours else "")
+        + ext_hours_label
         + (" [no pre-ON flat]" if not close_trades_before_on_session else "")
     )
 

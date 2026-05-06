@@ -1086,6 +1086,7 @@ class AlertQualifierSubscriber:
             opposing_contracts=opposing_contracts,
             is_overnight=is_overnight,
             allow_opening_trades_during_extended_hours=settings.management.allow_opening_trades_during_extended_hours,
+            extended_hours_start=settings.management.extended_hours_start,
             allowed_windows=allowed_windows_minutes,
         )
 

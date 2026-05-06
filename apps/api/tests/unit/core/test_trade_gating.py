@@ -234,6 +234,105 @@ class TestStage8MarketHours:
         assert steps_by_check["Market Hours"]["effect"] == "Open for MES"
 
 
+class TestStage8aExtendedHoursStart:
+    """Stage 8a: Extended-hours start window — gates 13:00-15:00 PT entries
+    when ext-hours opening is on AND the user picked 'post_1500'.
+
+    The default 'post_1300' preserves prior behavior (no extra blocking).
+    'post_1500' is opt-in: skip the pre-ON window, allow only the ON session.
+    """
+
+    def test_post_1500_blocks_pre_on_window(self, qualifier):
+        """post_1500: alert at 13:30 PT (pre-ON window) is blocked."""
+        pt_tz = PT_TZ
+        pre_on = pt_tz.localize(datetime(2026, 1, 6, 13, 30))  # Tuesday 1:30 PM PT
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=pre_on,
+            allow_opening_trades_during_extended_hours=True,
+            extended_hours_start="post_1500",
+        )
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=pre_on, gating_context=ctx
+        )
+
+        assert result.action == "skip"
+        assert result.skip_reason == "extended_hours_pre_on_skipped"
+
+    def test_post_1500_allows_on_session(self, qualifier):
+        """post_1500: alert at 15:30 PT (ON session) passes."""
+        pt_tz = PT_TZ
+        on_session = pt_tz.localize(datetime(2026, 1, 6, 15, 30))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=on_session,
+            allow_opening_trades_during_extended_hours=True,
+            extended_hours_start="post_1500",
+        )
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=on_session, gating_context=ctx
+        )
+
+        assert result.action == "trade"
+
+    def test_post_1500_allows_rth(self, qualifier):
+        """post_1500 only gates the pre-ON window; RTH (e.g., 8 AM PT) is unaffected."""
+        pt_tz = PT_TZ
+        rth = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=rth,
+            allow_opening_trades_during_extended_hours=True,
+            extended_hours_start="post_1500",
+        )
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=rth, gating_context=ctx
+        )
+
+        assert result.action == "trade"
+
+    def test_post_1300_default_allows_pre_on_window(self, qualifier):
+        """post_1300 (default): alert at 13:30 PT passes — current behavior preserved."""
+        pt_tz = PT_TZ
+        pre_on = pt_tz.localize(datetime(2026, 1, 6, 13, 30))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=pre_on,
+            allow_opening_trades_during_extended_hours=True,
+            # extended_hours_start defaults to "post_1300"
+        )
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=pre_on, gating_context=ctx
+        )
+
+        assert result.action == "trade"
+
+    def test_ext_hours_disabled_means_no_post_1500_gating(self, qualifier):
+        """post_1500 has no effect when ext-hours opening is off — RTH-only mode
+        already blocks 13:30 PT via Stage 8 (Market Hours).
+        """
+        pt_tz = PT_TZ
+        pre_on = pt_tz.localize(datetime(2026, 1, 6, 13, 30))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=pre_on,
+            allow_opening_trades_during_extended_hours=False,
+            extended_hours_start="post_1500",
+        )
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=pre_on, gating_context=ctx
+        )
+
+        assert result.action == "skip"
+        # Stage 8 (Market Hours) blocks first; never reaches Stage 8a
+        assert result.skip_reason == "outside_market_hours"
+
+
 class TestStage8bAllowedWindows:
     """Stage 8b: Allowed trading windows check."""
 

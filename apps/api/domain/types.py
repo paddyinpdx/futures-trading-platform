@@ -1118,6 +1118,7 @@ class BacktestParamsDict(TypedDict, total=False):
     exit_on_loss_of_ema: JsonValue
     # Management settings
     allow_opening_trades_during_extended_hours: bool
+    extended_hours_start: str  # Literal["post_1300", "post_1500"]
     close_trades_before_on_session: bool
     go_flat_friday: bool
 

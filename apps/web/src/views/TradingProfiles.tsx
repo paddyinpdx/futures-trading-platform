@@ -388,6 +388,8 @@ export function TradingProfiles() {
                       placeholder='Off'
                     />
                   </div>
+                </div>
+                <div className='flex flex-col gap-y-2 mt-2'>
                   <div
                     className='flex items-center gap-2'
                     title='Block new auto-trades after this time during RTH (PT). Does not apply during extended hours. Leave empty to disable.'
@@ -405,8 +407,6 @@ export function TradingProfiles() {
                       className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
                     />
                   </div>
-                </div>
-                <div className='flex flex-wrap gap-x-6 gap-y-2 mt-2'>
                   <div
                     className='flex items-center gap-2'
                     title='When enabled, new trades can be opened outside RTH (up to 14:15 PT, after 15:00 PT). Extended hours alerts are visible in the Alerts view.'
@@ -429,6 +429,46 @@ export function TradingProfiles() {
                       Allow opening trades during extended hours
                     </Label>
                   </div>
+                  {editedSettings.management.allow_opening_trades_during_extended_hours && (
+                    <div
+                      className='ml-6 flex items-center gap-4'
+                      title='Choose when ext-hours entries become active. After 1300 PT = current behavior (allow 13:00-14:15 + overnight). After 1500 PT = skip the 13:00-15:00 pre-ON window, allow only the ON session.'
+                    >
+                      <div className='flex items-center gap-2'>
+                        <input
+                          type='radio'
+                          id='extended_hours_start_post_1300'
+                          name='extended_hours_start'
+                          checked={(editedSettings.management.extended_hours_start
+                            ?? 'post_1300') === 'post_1300'}
+                          onChange={() => updateManagement({ extended_hours_start: 'post_1300' })}
+                          className='h-4 w-4'
+                        />
+                        <Label
+                          htmlFor='extended_hours_start_post_1300'
+                          path='management.extended_hours_start'
+                        >
+                          After 13:00 PT
+                        </Label>
+                      </div>
+                      <div className='flex items-center gap-2'>
+                        <input
+                          type='radio'
+                          id='extended_hours_start_post_1500'
+                          name='extended_hours_start'
+                          checked={editedSettings.management.extended_hours_start === 'post_1500'}
+                          onChange={() => updateManagement({ extended_hours_start: 'post_1500' })}
+                          className='h-4 w-4'
+                        />
+                        <Label
+                          htmlFor='extended_hours_start_post_1500'
+                          path='management.extended_hours_start'
+                        >
+                          After 15:00 PT (skip pre-ON)
+                        </Label>
+                      </div>
+                    </div>
+                  )}
                   <div
                     className='flex items-center gap-2'
                     title='From 13:00 PT, best-effort move stops to break-even on in-profit trades (5pt MES / 12.5pt MNQ buffer). At 14:15 PT force-close anything still open so the account is flat before the CME maintenance window. Disable to let trades carry through the ON session.'

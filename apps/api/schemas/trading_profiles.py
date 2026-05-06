@@ -616,6 +616,16 @@ class ManagementSettings(BaseModel):
         description="Allow opening new trades outside RTH. Extends futures hours to 14:15 PT / 15:00+ PT "
         "and shows extended hours alerts in UI.",
     )
+    extended_hours_start: Literal["post_1300", "post_1500"] = Field(
+        default="post_1300",
+        description=(
+            "When extended-hours opening is enabled, choose when ext-hours entries become "
+            "active. 'post_1300' = current behavior (allow 13:00-14:15 pre-ON window + "
+            "overnight). 'post_1500' = skip 13:00-15:00, allow only the ON session "
+            "(15:00 PT onward). Ignored when allow_opening_trades_during_extended_hours "
+            "is False."
+        ),
+    )
     close_trades_before_on_session: bool = Field(
         default=True,
         description="Manage open trades into the pre-ON window: from 13:00 PT, "

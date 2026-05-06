@@ -1225,6 +1225,7 @@ async def open_manual_trade(
     Does not create alert or confidence entries.
     """
     allow_extended = False
+    extended_hours_start = "post_1300"
     from services.profile_config import get_profile_config_service
 
     pcs = get_profile_config_service()
@@ -1235,6 +1236,7 @@ async def open_manual_trade(
             mgmt = await pcs.get_management_settings()
             if mgmt:
                 allow_extended = mgmt.allow_opening_trades_during_extended_hours
+                extended_hours_start = mgmt.extended_hours_start
         except Exception:  # noqa: BLE001 - graceful fallback
             log_debug("Failed to load extended hours setting, using default")
     if not is_market_open(body.ticker, allow_extended_hours=allow_extended):
@@ -1242,6 +1244,17 @@ async def open_manual_trade(
             "Cannot open trades outside market hours",
             code="MARKET_CLOSED",
         )
+    # Mirror qualifier Stage 8a: when ext-hours opening is on with post_1500,
+    # block manual entries during the 13:00-15:00 PT pre-ON window.
+    if allow_extended and extended_hours_start == "post_1500":
+        from constants.market import GLOBEX_MAINTENANCE_END, PT_TZ, RTH_CLOSE_TIME
+
+        now_pt = datetime.now(PT_TZ).time()
+        if RTH_CLOSE_TIME <= now_pt < GLOBEX_MAINTENANCE_END:
+            raise ValidationError(
+                "Profile set to post_1500: manual opens blocked 13:00-15:00 PT (pre-ON window)",
+                code="EXTENDED_HOURS_PRE_ON_SKIPPED",
+            )
 
     if pcs:
         try:

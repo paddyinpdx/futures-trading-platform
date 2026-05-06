@@ -10,9 +10,9 @@ No scoring pipeline — just: did the indicator see a pattern? Are any gates blo
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import datetime, time, tzinfo
-from typing import Callable, Optional, cast
+from typing import Callable, Literal, Optional, cast
 
-from constants.market import PT_TZ, RTH_OPEN_TIME
+from constants.market import GLOBEX_MAINTENANCE_END, PT_TZ, RTH_CLOSE_TIME, RTH_OPEN_TIME
 from utils.instruments import is_market_open
 
 from domain.types import (
@@ -214,6 +214,7 @@ class TradeGatingContext:
     opposing_contracts: int = 0  # Contracts in opposite direction to alert
     is_overnight: bool = False  # True when outside RTH — margin limit applies to total contracts
     allow_opening_trades_during_extended_hours: bool = False  # From profile management settings
+    extended_hours_start: Literal["post_1300", "post_1500"] = "post_1300"  # gates pre-ON entries
     allowed_windows: list[tuple[int, int]] = field(
         default_factory=list
     )  # Pre-computed (start_minutes, end_minutes) pairs from profile
@@ -711,6 +712,26 @@ class TradeAlertQualifier:
             return _make_result("skip", reason, "disqualified"), None
 
         trace.add_step("Market Hours", f"Open for {ticker}")
+
+        # === Stage 8a: Extended-hours start window ===
+        # When ext-hours opening is on AND the user picked "post_1500", block
+        # entries during 13:00-15:00 PT (RTH close → ON open). Orthogonal to
+        # close_trades_before_on_session, which manages existing positions in
+        # the same window — this only gates *new* entries.
+        if (
+            ctx.allow_opening_trades_during_extended_hours
+            and ctx.extended_hours_start == "post_1500"
+        ):
+            current_time_pt = ctx.current_time.astimezone(PT_TZ).time()
+            if RTH_CLOSE_TIME <= current_time_pt < GLOBEX_MAINTENANCE_END:
+                reason = "extended_hours_pre_on_skipped"
+                trace.add_blocker(
+                    "Extended Hours Start",
+                    f"Profile set to post_1500; blocked {_format_time_pt(ctx.current_time)} "
+                    f"(13:00-15:00 PT pre-ON window)",
+                )
+                return _make_result("skip", reason, "disqualified"), None
+            trace.add_step("Extended Hours Start", "post_1500: outside pre-ON window")
 
         # === Stage 8b: Allowed trading windows ===
         # Window enforcement is handled entirely by the subscriber
