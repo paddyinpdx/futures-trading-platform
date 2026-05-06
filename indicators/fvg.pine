@@ -303,7 +303,9 @@ chartTfLabel = timeframe.period == "1"   ? "1m" :
 enableLogging = input.bool(false, "Debug Logging", group="Detection",
     tooltip="Emit log.info messages on every state transition (zone detection, entry, setup, confirm, invalidation, commit, fill). Use the Pine Logs panel.")
 alertOnPending = input.bool(true, "Fire alert on pending entry", group="Detection",
-    tooltip="Fire a TradingView alert when tracking transitions to PENDING (try_enter found a zone). Routed to Keryx as a manual alert and TTS'd as a heads-up to monitor for confirmation.")
+    tooltip="Fire a TradingView alert when a 2/2-above-EMA setup establishes (setupLevel set; price now poised to confirm). Routed to Keryx as a manual alert and TTS'd as a heads-up to monitor for confirmation.")
+pendingAlertPerSetup = input.bool(true, "Pending alert per setup", group="Detection",
+    tooltip="When on (default), fire a pending alert at every fresh 2/2-above-EMA setup. Within a single tracking session, setupLevel can reset (close back below 8 EMA) and re-establish multiple times — each fresh setup re-alerts. When off, fire only on the first setup per zone-tracking session.")
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="Detection",
     tooltip="When on, FVGREV alerts at confirm are also written to Pine Logs in the format consumed by the Keryx CSV backfill tool — used to replay alerts into a backtest.")
 
@@ -486,6 +488,11 @@ var int bearTrackingDetectTime = na
 var int bearAlertDetectTime    = na
 var int bearAlertCommitTime    = na
 var int bearTrackingStartBar   = na
+
+// Set when SETUP pending alert fires; suppresses re-alerts within the same
+// tracking session when pendingAlertPerSetup is off. Reset on each new try_enter.
+var bool bullPendingSetupAlerted = false
+var bool bearPendingSetupAlerted = false
 
 // Gap-detection timestamps — the chart bar where each pending zone was first
 // detected (the impulse 1m candle). Used as the confirmed box's left-edge
@@ -1083,18 +1090,21 @@ if barstate.isconfirmed
                             bullTrackingDetectTime := z.detectTime
                             break
                 bullTrackingStartBar := bar_index
+                bullPendingSetupAlerted := false
                 if enableLogging
                     log.info(">>> TRY_ENTER ok dir=1 zoneTvid=" + bullState.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(bullState.zoneLow, "#.##") + " zoneHigh=" + str.tostring(bullState.zoneHigh, "#.##") + " extreme=" + str.tostring(bullState.extreme, "#.##"))
-                if alertOnPending
-                    pendingAtCap = maxAttemptsPerZonePerDay > 0 and f_zone_alert_count(alertedDemandZones, bullState.zoneLow, bullState.zoneHigh) >= maxAttemptsPerZonePerDay
-                    ptMinutes = hour(bTime, "America/Los_Angeles") * 60 + minute(bTime, "America/Los_Angeles")
-                    if ptMinutes >= 330 and ptMinutes < 780 and not pendingAtCap
-                        alert("Pending " + syminfo.ticker + " FVGREV long at " + str.tostring(bullState.zoneHigh, "#.##") + " from " + htfLabel + " demand zone.", alert.freq_once_per_bar)
 
             bullEvent = bullState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
             if bullEvent != 0 and enableLogging
                 evLbl = bullEvent == 1 ? "INVALIDATED" : bullEvent == 2 ? "SETUP" : "CONFIRM"
                 log.info(">>> EVENT " + evLbl + " dir=1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " setupLevel=" + (na(bullState.setupLevel) ? "na" : str.tostring(bullState.setupLevel, "#.##")) + " confirmEntry=" + (na(bullState.confirmEntry) ? "na" : str.tostring(bullState.confirmEntry, "#.##")) + " extreme=" + (na(bullState.extreme) ? "na" : str.tostring(bullState.extreme, "#.##")))
+
+            if bullEvent == 2 and alertOnPending and (pendingAlertPerSetup or not bullPendingSetupAlerted)
+                bullPendingAtCap = maxAttemptsPerZonePerDay > 0 and f_zone_alert_count(alertedDemandZones, bullState.zoneLow, bullState.zoneHigh) >= maxAttemptsPerZonePerDay
+                bullPendingPtMinutes = hour(bTime, "America/Los_Angeles") * 60 + minute(bTime, "America/Los_Angeles")
+                if bullPendingPtMinutes >= 330 and bullPendingPtMinutes < 780 and not bullPendingAtCap
+                    alert("Pending " + syminfo.ticker + " FVGREV long, confirms above " + str.tostring(bullState.setupLevel, "#.##") + " from " + htfLabel + " demand zone.", alert.freq_once_per_bar)
+                    bullPendingSetupAlerted := true
 
             if bullEvent == 1 or bullEvent == 3
                 if not na(bullPendingEntryLine)
@@ -1192,18 +1202,21 @@ if barstate.isconfirmed
                             bearTrackingDetectTime := z.detectTime
                             break
                 bearTrackingStartBar := bar_index
+                bearPendingSetupAlerted := false
                 if enableLogging
                     log.info(">>> TRY_ENTER ok dir=-1 zoneTvid=" + bearState.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(bearState.zoneLow, "#.##") + " zoneHigh=" + str.tostring(bearState.zoneHigh, "#.##") + " extreme=" + str.tostring(bearState.extreme, "#.##"))
-                if alertOnPending
-                    pendingAtCapBear = maxAttemptsPerZonePerDay > 0 and f_zone_alert_count(alertedSupplyZones, bearState.zoneLow, bearState.zoneHigh) >= maxAttemptsPerZonePerDay
-                    ptMinutesBear = hour(bTime, "America/Los_Angeles") * 60 + minute(bTime, "America/Los_Angeles")
-                    if ptMinutesBear >= 330 and ptMinutesBear < 780 and not pendingAtCapBear
-                        alert("Pending " + syminfo.ticker + " FVGREV short at " + str.tostring(bearState.zoneLow, "#.##") + " from " + htfLabel + " supply zone.", alert.freq_once_per_bar)
 
             bearEvent = bearState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
             if bearEvent != 0 and enableLogging
                 evLblBear = bearEvent == 1 ? "INVALIDATED" : bearEvent == 2 ? "SETUP" : "CONFIRM"
                 log.info(">>> EVENT " + evLblBear + " dir=-1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " setupLevel=" + (na(bearState.setupLevel) ? "na" : str.tostring(bearState.setupLevel, "#.##")) + " confirmEntry=" + (na(bearState.confirmEntry) ? "na" : str.tostring(bearState.confirmEntry, "#.##")) + " extreme=" + (na(bearState.extreme) ? "na" : str.tostring(bearState.extreme, "#.##")))
+
+            if bearEvent == 2 and alertOnPending and (pendingAlertPerSetup or not bearPendingSetupAlerted)
+                bearPendingAtCap = maxAttemptsPerZonePerDay > 0 and f_zone_alert_count(alertedSupplyZones, bearState.zoneLow, bearState.zoneHigh) >= maxAttemptsPerZonePerDay
+                bearPendingPtMinutes = hour(bTime, "America/Los_Angeles") * 60 + minute(bTime, "America/Los_Angeles")
+                if bearPendingPtMinutes >= 330 and bearPendingPtMinutes < 780 and not bearPendingAtCap
+                    alert("Pending " + syminfo.ticker + " FVGREV short, confirms below " + str.tostring(bearState.setupLevel, "#.##") + " from " + htfLabel + " supply zone.", alert.freq_once_per_bar)
+                    bearPendingSetupAlerted := true
 
             if bearEvent == 1 or bearEvent == 3
                 if not na(bearPendingEntryLine)
