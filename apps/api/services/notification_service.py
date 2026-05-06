@@ -4,6 +4,7 @@ Use from any component to send TTS notifications.
 All notifications are throttled to prevent spam.
 """
 
+import os
 import threading
 import time
 from typing import Optional
@@ -60,6 +61,22 @@ class _NotificationThrottler:
 _throttler = _NotificationThrottler()
 
 
+def _should_suppress() -> bool:
+    """Bail out before the cross-process POST during tests / when TTS is off.
+
+    notify() POSTs to the dev API (a different process), so checks inside
+    tts_service._should_suppress_tts don't apply. PYTEST_CURRENT_TEST is set
+    automatically by pytest, so the test runner doesn't need to export anything.
+    """
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return True
+    if os.environ.get("KERYX_ENVIRONMENT") == "test":
+        return True
+    if os.environ.get("DISABLE_TTS", "").lower() in ("true", "1", "yes"):
+        return True
+    return False
+
+
 def notify(message: str, voice: Optional[str] = None) -> None:
     """
     Send a TTS notification via the webhook.
@@ -69,6 +86,9 @@ def notify(message: str, voice: Optional[str] = None) -> None:
         message: Text to speak
         voice: Optional voice override
     """
+    if _should_suppress():
+        return
+
     if not _throttler.is_allowed(message):
         return
 
