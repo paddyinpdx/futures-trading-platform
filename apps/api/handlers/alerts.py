@@ -227,16 +227,20 @@ async def handle_trade_alert(
         parsed["price"] = extract_price_from_message(message)
 
     parsed_ticker = parsed.get("ticker")
-    if not parsed_ticker:
+    source = parsed.get("source")
+    icons = select_icons(message)
+
+    # Manual TV alerts (no source) don't need a ticker — they just TTS.
+    # Source-routed alerts (FVGREV, PWR, etc.) do require ticker for storage
+    # and routing.
+    if source and not parsed_ticker:
         log_error(f"Alert missing ticker, cannot process: {message}")
         return {
             "status": "ok",
             "parsed": parsed,
             "trade": {"action": "skipped", "reason": "missing ticker"},
         }
-    ticker = normalize_ticker(str(parsed_ticker))
-    icons = select_icons(message)
-    source = parsed.get("source")
+    ticker = normalize_ticker(str(parsed_ticker)) if parsed_ticker else ""
 
     result: dict[str, str] | ProximityAlertResultDict = {
         "action": "skipped",
@@ -255,6 +259,12 @@ async def handle_trade_alert(
             log_info(f"Manual TV alert received: {message}")
             if await tts_enabled("tts_manual_alerts"):
                 announce(message, icons="📌")
+            # Pending FVGREV/etc. alerts get a pushover notification too —
+            # they're heads-up notices that don't go through the trade path.
+            if message.startswith("Pending "):
+                from services.pushover_service import send_push
+
+                await send_push(title="Pending Alert", message=message)
             result = {"action": "announced", "reason": "manual TV alert"}
 
         elif source.upper() in (
