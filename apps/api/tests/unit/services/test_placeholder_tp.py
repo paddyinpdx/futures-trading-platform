@@ -87,31 +87,32 @@ class TestPadOneReal:
         assert ph_slot["quantity"] == 1
         assert ph_slot["points"] == PLACEHOLDER_TP_POINTS[1]
 
-    def test_one_real_full_qty_on_multi_contract_preserves_full_qty(self):
-        # pos=2, user's single TP wants full qty 2 → real preserved at qty=2,
-        # placeholder qty=1 (non-partition). Bracket controller's trim drops
-        # the placeholder; OCA ends up as stop + 1 TP at full position qty.
+    def test_one_real_full_qty_on_multi_contract_shaves_to_runner(self):
+        # pos=2, user's single TP wants full qty 2 → shave real to qty=1,
+        # placeholder qty=1 (partition, both real bracket children at IBKR).
+        # When real TP fills, OCA REDUCE_WITH_BLOCK cancels the placeholder
+        # and resizes the stop, leaving the second contract protected only
+        # by the resized stop — the "runner."
         out = pad_targets_with_placeholders([_real(30.0, 2)], 2)
         assert len(out) == 2
-        assert out[0]["quantity"] == 2
+        assert out[0]["quantity"] == 1
         assert out[0]["points"] == 30.0
         assert out[0]["origin"] == "auto"
         assert out[1]["quantity"] == 1
         assert out[1]["origin"] == PLACEHOLDER_ORIGIN
         assert out[1]["points"] == PLACEHOLDER_TP_POINTS[1]
 
-    def test_one_real_over_qty_capped_at_position_qty(self):
-        # Defensive: caller passes qty > position. Cap at position_qty so we
-        # never persist a TP that asks IBKR to close more than we hold.
+    def test_one_real_over_qty_clamped_via_runner_shave(self):
+        # Defensive: caller passes qty > position. Same shave path collapses
+        # the over-qty into position_qty - 1; placeholder takes the remaining 1.
         out = pad_targets_with_placeholders([_real(30.0, 5)], 2)
-        assert out[0]["quantity"] == 2
+        assert out[0]["quantity"] == 1
         assert out[1]["origin"] == PLACEHOLDER_ORIGIN
         assert out[1]["quantity"] == 1
 
     def test_one_real_on_single_contract_non_partition(self):
         # pos=1: both slots qty=1 (IBKR bracket OCA-reduces on fill).
-        # Same code path as full-qty multi-contract above — preserved here
-        # to document that 1-contract trades remain unchanged.
+        # 1-contract trades can't carve a runner so this stays non-partition.
         out = pad_targets_with_placeholders([_real(30.0, 1)], 1)
         assert len(out) == 2
         assert out[0]["quantity"] == 1
