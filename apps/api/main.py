@@ -234,6 +234,9 @@ async def get_db_pool():
                     asyncio.create_task(_initial_order_sync())
                     log_info("IBKR execution service initialized")
 
+                    from repositories.trade_executions_ibkr import (
+                        TradeExecutionIBKRRepository as _TradeExecsIBKR,
+                    )
                     from repositories.trades import TradeRepository as _TradeRepo
                     from services.ibkr_reconciliation_service import (
                         IBKRReconciliationService as _IBKRReconService,
@@ -241,7 +244,10 @@ async def get_db_pool():
 
                     global ibkr_reconciliation_service
                     ibkr_reconciliation_service = _IBKRReconService(
-                        ibkr_client, _TradeRepo(db_pool)
+                        ibkr_client,
+                        _TradeRepo(db_pool),
+                        executions_repo=_TradeExecsIBKR(db_pool),
+                        trade_service=trading_engine,
                     )
 
                     _te = trading_engine  # Capture for closure

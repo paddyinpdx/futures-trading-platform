@@ -26,6 +26,7 @@ def make_trade(
     *,
     trade_id=None,
     ticker="MNQ",
+    contract_ticker="MNQM6",
     direction="long",
     status="open",
     bracket_state="open",
@@ -36,10 +37,12 @@ def make_trade(
     exit_order_ids=None,
     tp_order_ids=None,
     backtest_run_id=None,
+    opened_at=None,
 ):
     return {
         "id": trade_id or uuid4(),
         "ticker": ticker,
+        "contract_ticker": contract_ticker,
         "direction": direction,
         "status": status,
         "bracket_state": bracket_state,
@@ -50,6 +53,7 @@ def make_trade(
         "exit_order_ids": exit_order_ids or [],
         "tp_order_ids": tp_order_ids or {},
         "backtest_run_id": backtest_run_id,
+        "opened_at": opened_at or datetime(2026, 5, 6, 14, 0, tzinfo=timezone.utc),
     }
 
 
@@ -284,6 +288,59 @@ class TestOrphanOrders:
 
         issues = await service.run_once()
         assert [i for i in issues if i.kind == "orphan_order"] == []
+
+    @pytest.mark.asyncio
+    async def test_manual_order_does_not_orphan_flag(self, service, mock_ibkr, mock_trade_repo):
+        """Orders placed by the user via IBKR Mobile / TWS arrive with client_id=0.
+
+        These should NOT be flagged as orphans even though they don't match
+        any Keryx-tracked order_id — the user placed them deliberately, and
+        flagging them generates noise instead of signal.
+        """
+        mock_trade_repo.get_active_trades.return_value = []
+        mock_ibkr.get_open_orders.return_value = [
+            BrokerOpenOrderDict(
+                order_id=99,
+                client_id=0,  # manual order
+                status="Submitted",
+                action="SELL",
+                quantity=2,
+                ticker="MNQ",
+                contract_ticker="MNQM6",
+                order_type="LMT",
+                limit_price=27366.0,
+                aux_price=None,
+            )
+        ]
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "orphan_order"] == []
+
+    @pytest.mark.asyncio
+    async def test_keryx_order_with_explicit_client_id_still_flagged(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        """An untracked order with client_id=1 (Keryx-issued) is still an orphan."""
+        mock_trade_repo.get_active_trades.return_value = []
+        mock_ibkr.get_open_orders.return_value = [
+            BrokerOpenOrderDict(
+                order_id=99,
+                client_id=1,
+                status="Submitted",
+                action="SELL",
+                quantity=2,
+                ticker="MNQ",
+                contract_ticker="MNQM6",
+                order_type="LMT",
+                limit_price=27366.0,
+                aux_price=None,
+            )
+        ]
+
+        issues = await service.run_once()
+        orphans = [i for i in issues if i.kind == "orphan_order"]
+        assert len(orphans) == 1
+        assert orphans[0].signature == "orphan_order:99"
 
     @pytest.mark.asyncio
     async def test_bracket_fill_no_orphans_or_stale_refs(self, service, mock_ibkr, mock_trade_repo):
@@ -881,3 +938,237 @@ class TestConfirmGracePeriod:
         service._stop_event.set()
         confirmed = await service._confirm_issues([issue], delay_seconds=0)
         assert confirmed == []
+
+
+# =============================================================================
+# Auto-close on confirmed-flat
+# =============================================================================
+
+
+def make_fill(
+    *,
+    fill_id=None,
+    quantity=2.0,
+    price=28430.0,
+    side="SLD",
+    executed_at=None,
+):
+    return {
+        "id": fill_id or uuid4(),
+        "quantity": quantity,
+        "price": price,
+        "side": side,
+        "executed_at": executed_at or datetime(2026, 5, 6, 14, 17, 0, tzinfo=timezone.utc),
+    }
+
+
+@pytest.fixture
+def mock_executions_repo():
+    repo = MagicMock()
+    repo.get_unattributed_close_fills = AsyncMock(return_value=[])
+    return repo
+
+
+@pytest.fixture
+def mock_trade_service():
+    svc = MagicMock()
+    svc.close_from_manual_fills = AsyncMock(return_value={"id": uuid4(), "status": "closed"})
+    return svc
+
+
+@pytest.fixture
+def auto_close_service(mock_ibkr, mock_trade_repo, mock_executions_repo, mock_trade_service):
+    return IBKRReconciliationService(
+        mock_ibkr,
+        mock_trade_repo,
+        executions_repo=mock_executions_repo,
+        trade_service=mock_trade_service,
+    )
+
+
+class TestAutoCloseOnFlat:
+    @pytest.mark.asyncio
+    async def test_first_sighting_does_not_trigger_close(
+        self, auto_close_service, mock_ibkr, mock_trade_repo, mock_trade_service
+    ):
+        """A flat-IBKR ghost trade on its first poll should fire alerts only —
+        the 15s confirm window is the safety floor before any auto-close write."""
+        trade = make_trade()
+        mock_trade_repo.get_active_trades.return_value = [trade]
+        mock_ibkr.get_positions.return_value = []  # IBKR flat
+
+        await auto_close_service.run_once()
+
+        mock_trade_service.close_from_manual_fills.assert_not_called()
+        # Tracker recorded the first sighting.
+        assert trade["id"] in auto_close_service._flat_first_seen_at
+
+    @pytest.mark.asyncio
+    async def test_within_window_does_not_trigger_close(
+        self, auto_close_service, mock_ibkr, mock_trade_repo, mock_trade_service
+    ):
+        """A flat-IBKR ghost trade observed for 5s (under the 15s window) should
+        not trigger auto-close yet."""
+        trade = make_trade()
+        mock_trade_repo.get_active_trades.return_value = [trade]
+        mock_ibkr.get_positions.return_value = []
+        # Backdate first-seen to 5s ago (still within window).
+        auto_close_service._flat_first_seen_at[trade["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=5)
+
+        await auto_close_service.run_once()
+
+        mock_trade_service.close_from_manual_fills.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_after_window_with_clean_match_triggers_close(
+        self,
+        auto_close_service,
+        mock_ibkr,
+        mock_trade_repo,
+        mock_executions_repo,
+        mock_trade_service,
+    ):
+        """Single open trade + qty matches → auto-close fires and ghost_trade /
+        position_mismatch / unprotected_position alerts are suppressed."""
+        trade = make_trade()
+        mock_trade_repo.get_active_trades.return_value = [trade]
+        mock_ibkr.get_positions.return_value = []
+        mock_executions_repo.get_unattributed_close_fills.return_value = [
+            make_fill(quantity=2.0, price=28430.0, side="SLD"),
+        ]
+        # Backdate first-seen to 16s ago (past the 15s window).
+        auto_close_service._flat_first_seen_at[trade["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=16)
+
+        issues = await auto_close_service.run_once()
+
+        mock_trade_service.close_from_manual_fills.assert_awaited_once()
+        # Suppressed alert kinds — auto-close resolved the underlying state.
+        kinds = {i.kind for i in issues}
+        assert "ghost_trade" not in kinds
+        assert "position_mismatch" not in kinds
+        # Tracker cleared after success.
+        assert trade["id"] not in auto_close_service._flat_first_seen_at
+
+    @pytest.mark.asyncio
+    async def test_after_window_with_qty_mismatch_emits_specific_alert(
+        self,
+        auto_close_service,
+        mock_ibkr,
+        mock_trade_repo,
+        mock_executions_repo,
+        mock_trade_service,
+    ):
+        """Trade qty=2 but only 1 contract worth of fills → qty_mismatch alert.
+        This is the 'bug, want to know' path — never auto-close on qty mismatch."""
+        trade = make_trade(quantity=2)
+        mock_trade_repo.get_active_trades.return_value = [trade]
+        mock_ibkr.get_positions.return_value = []
+        mock_executions_repo.get_unattributed_close_fills.return_value = [
+            make_fill(quantity=1.0),  # only 1, expected 2
+        ]
+        auto_close_service._flat_first_seen_at[trade["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=16)
+
+        issues = await auto_close_service.run_once()
+
+        mock_trade_service.close_from_manual_fills.assert_not_called()
+        qty_mismatch = [i for i in issues if i.kind == "auto_close_qty_mismatch"]
+        assert len(qty_mismatch) == 1
+
+    @pytest.mark.asyncio
+    async def test_after_window_with_no_fills_emits_no_fills_alert(
+        self,
+        auto_close_service,
+        mock_ibkr,
+        mock_trade_repo,
+        mock_executions_repo,
+        mock_trade_service,
+    ):
+        """No matching unattributed fills found → no_fills alert."""
+        trade = make_trade()
+        mock_trade_repo.get_active_trades.return_value = [trade]
+        mock_ibkr.get_positions.return_value = []
+        mock_executions_repo.get_unattributed_close_fills.return_value = []
+        auto_close_service._flat_first_seen_at[trade["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=16)
+
+        issues = await auto_close_service.run_once()
+
+        mock_trade_service.close_from_manual_fills.assert_not_called()
+        no_fills = [i for i in issues if i.kind == "auto_close_no_fills"]
+        assert len(no_fills) == 1
+
+    @pytest.mark.asyncio
+    async def test_multiple_open_trades_same_ticker_emits_ambiguous_alert(
+        self,
+        auto_close_service,
+        mock_ibkr,
+        mock_trade_repo,
+        mock_executions_repo,
+        mock_trade_service,
+    ):
+        """Multiple Keryx open trades on the same ticker → ambiguous, never
+        auto-close (FIFO attribution is too risky for P&L). Alert + manual fix."""
+        t1 = make_trade(trade_id=uuid4())
+        t2 = make_trade(trade_id=uuid4())
+        mock_trade_repo.get_active_trades.return_value = [t1, t2]
+        mock_ibkr.get_positions.return_value = []
+        # Even with fills available, ambiguous case must skip the close path.
+        mock_executions_repo.get_unattributed_close_fills.return_value = [make_fill()]
+        for tid in (t1["id"], t2["id"]):
+            auto_close_service._flat_first_seen_at[tid] = datetime.now(timezone.utc) - timedelta(
+                seconds=16
+            )
+
+        issues = await auto_close_service.run_once()
+
+        mock_trade_service.close_from_manual_fills.assert_not_called()
+        ambiguous = [i for i in issues if i.kind == "auto_close_ambiguous"]
+        assert len(ambiguous) >= 1
+
+    @pytest.mark.asyncio
+    async def test_position_returns_clears_tracker(
+        self,
+        auto_close_service,
+        mock_ibkr,
+        mock_trade_repo,
+        mock_trade_service,
+    ):
+        """If IBKR position reappears (e.g. user opened a new manual position on
+        the same ticker), drop the tracker so a future flat re-starts the 15s
+        window from scratch."""
+        trade = make_trade()
+        mock_trade_repo.get_active_trades.return_value = [trade]
+        # First call: flat → tracker recorded.
+        mock_ibkr.get_positions.return_value = []
+        await auto_close_service.run_once()
+        assert trade["id"] in auto_close_service._flat_first_seen_at
+
+        # Second call: position reappears → tracker cleared.
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=28430, unrealized_pnl=0)
+        ]
+        await auto_close_service.run_once()
+        assert trade["id"] not in auto_close_service._flat_first_seen_at
+
+    @pytest.mark.asyncio
+    async def test_no_auto_close_when_dependencies_missing(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        """Reconciler constructed without executions_repo/trade_service must NOT
+        attempt auto-close — backward-compat with main.py wiring drift."""
+        trade = make_trade()
+        mock_trade_repo.get_active_trades.return_value = [trade]
+        mock_ibkr.get_positions.return_value = []
+
+        issues = await service.run_once()
+        # Existing alerts still fire; no auto_close_* kinds emitted.
+        kinds = {i.kind for i in issues}
+        assert not any(k.startswith("auto_close_") for k in kinds)
+        assert not service._flat_first_seen_at  # tracker untouched

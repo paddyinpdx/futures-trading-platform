@@ -60,19 +60,20 @@ class TradeExecutionIBKRRepository(BaseRepository):
             INSERT INTO trade_executions_ibkr (
                 trade_id, exec_id, order_id, perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
-                exchange, order_ref, commission, commission_currency,
+                exchange, order_ref, client_id, commission, commission_currency,
                 realized_pnl, executed_at, contract_ticker
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10, $11,
-                $12, $13, $14, $15,
-                $16, $17, $18
+                $12, $13, $14, $15, $16,
+                $17, $18, $19
             )
             ON CONFLICT (exec_id) DO UPDATE SET
                 commission = COALESCE(EXCLUDED.commission, trade_executions_ibkr.commission),
                 commission_currency = COALESCE(EXCLUDED.commission_currency, trade_executions_ibkr.commission_currency),
                 realized_pnl = COALESCE(EXCLUDED.realized_pnl, trade_executions_ibkr.realized_pnl),
-                trade_id = COALESCE(EXCLUDED.trade_id, trade_executions_ibkr.trade_id)
+                trade_id = COALESCE(EXCLUDED.trade_id, trade_executions_ibkr.trade_id),
+                client_id = COALESCE(EXCLUDED.client_id, trade_executions_ibkr.client_id)
             RETURNING id
             """,
             data.get("trade_id"),
@@ -88,6 +89,7 @@ class TradeExecutionIBKRRepository(BaseRepository):
             data["cum_qty"],
             data["exchange"],
             data.get("order_ref"),
+            data.get("client_id"),
             data.get("commission"),
             data.get("commission_currency"),
             data.get("realized_pnl"),
@@ -151,13 +153,87 @@ class TradeExecutionIBKRRepository(BaseRepository):
         count = int(result.split()[-1])
         return count
 
+    async def get_unattributed_close_fills(
+        self,
+        *,
+        contract_ticker: Optional[str],
+        ticker: str,
+        direction: str,
+        since: datetime,
+    ) -> list[TradeExecutionIBKRRow]:
+        """Find unattributed fills that close a position (trade_id IS NULL).
+
+        Used by the reconciler's auto-close-on-flat path: when a user manually
+        flattens at IBKR, the closing fills land here with trade_id=NULL because
+        Keryx didn't issue the order. This query finds candidates for attribution
+        to a Keryx open trade.
+
+        Filters:
+        - trade_id IS NULL (unattributed)
+        - matches contract_ticker if provided, else ticker
+        - opposite side (long trade closes via SLD, short closes via BOT)
+        - executed_at >= since (typically the trade's opened_at)
+        - client_id != 1 OR client_id IS NULL (manual or pre-migration historical)
+
+        client_id filter rationale: once Keryx clientId capture is in place
+        (migration 141), Keryx-issued fills carry client_id=1. Manual orders
+        from TWS / IBKR Mobile come through with client_id=0. NULL is treated
+        as candidate for backward-compat with rows captured before migration.
+        """
+        opening_side = "BOT" if direction in ("long", "bullish") else "SLD"
+        closing_side = "SLD" if opening_side == "BOT" else "BOT"
+
+        rows = await self.fetch(
+            """
+            SELECT id, trade_id, exec_id, order_id, perm_id, acct_number,
+                   ticker, side, quantity, price, avg_price, cum_qty,
+                   exchange, order_ref, client_id, commission, commission_currency,
+                   realized_pnl, executed_at, created_at
+            FROM trade_executions_ibkr
+            WHERE trade_id IS NULL
+              AND (contract_ticker = $1 OR ($1 IS NULL AND ticker = $2))
+              AND side = $3
+              AND executed_at >= $4
+              AND (client_id IS NULL OR client_id <> 1)
+            ORDER BY executed_at ASC
+            """,
+            contract_ticker,
+            ticker,
+            closing_side,
+            since,
+        )
+        return cast(list[TradeExecutionIBKRRow], rows)
+
+    async def attribute_fills_to_trade(self, trade_id: UUID, fill_ids: list[UUID]) -> int:
+        """Claim unattributed fills for a trade by setting trade_id.
+
+        Used by the auto-close path AFTER matching. Atomic update: only claims
+        rows that are still unattributed at write time, so two concurrent
+        callers can't both attribute the same fill.
+
+        Returns: number of fills actually claimed.
+        """
+        if not fill_ids:
+            return 0
+        result = await self.execute(
+            """
+            UPDATE trade_executions_ibkr
+            SET trade_id = $1
+            WHERE id = ANY($2)
+              AND trade_id IS NULL
+            """,
+            trade_id,
+            fill_ids,
+        )
+        return int(result.split()[-1])
+
     async def get_by_trade_id(self, trade_id: UUID) -> list[TradeExecutionIBKRRow]:
         """Get all executions for a trade, ordered by executed_at."""
         rows = await self.fetch(
             """
             SELECT id, trade_id, exec_id, order_id, perm_id, acct_number,
                    ticker, side, quantity, price, avg_price, cum_qty,
-                   exchange, order_ref, commission, commission_currency,
+                   exchange, order_ref, client_id, commission, commission_currency,
                    realized_pnl, executed_at, created_at
             FROM trade_executions_ibkr
             WHERE trade_id = $1
@@ -173,7 +249,7 @@ class TradeExecutionIBKRRepository(BaseRepository):
             f"""
             SELECT e.id, e.trade_id, e.exec_id, e.order_id, e.perm_id, e.acct_number,
                    e.ticker, e.side, e.quantity, e.price, e.avg_price, e.cum_qty,
-                   e.exchange, e.order_ref, e.commission, e.commission_currency,
+                   e.exchange, e.order_ref, e.client_id, e.commission, e.commission_currency,
                    e.realized_pnl, e.executed_at, e.created_at,
                    t.direction AS trade_direction
             FROM trade_executions_ibkr e

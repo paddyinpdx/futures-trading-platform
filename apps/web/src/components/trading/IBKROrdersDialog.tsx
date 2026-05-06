@@ -20,12 +20,19 @@ interface IBKROrder {
   parent_order_id: number | null
   transmit: boolean | null
   outside_rth: boolean | null
+  client_id: number | null
   status: string
   filled_qty: number
   remaining_qty: number
   avg_fill_price: number | null
   submitted_at: string
   last_status_at: string
+}
+
+function sourceLabel(clientId: number | null): { text: string; className: string } {
+  if (clientId === null) return { text: '—', className: 'text-muted-foreground' }
+  if (clientId === 1) return { text: 'Keryx', className: 'text-foreground' }
+  return { text: 'Manual', className: 'text-amber-400' }
 }
 
 interface IBKROrdersDialogProps {
@@ -217,6 +224,7 @@ export function IBKROrdersDialog({ isOpen, onClose, date }: IBKROrdersDialogProp
                       <th className='py-2 pr-3 text-right'>Filled</th>
                       <th className='py-2 pr-3 text-right'>Avg Fill</th>
                       <th className='py-2 pr-3'>OCA</th>
+                      <th className='py-2 pr-3'>Source</th>
                       <th className='py-2'>Trade</th>
                     </tr>
                   </thead>
@@ -248,6 +256,11 @@ export function IBKROrdersDialog({ isOpen, onClose, date }: IBKROrdersDialogProp
                         </td>
                         <td className='py-1.5 pr-3 text-muted-foreground text-xs'>
                           {o.oca_group ? o.oca_group.replace(/^kx_/, '') : '-'}
+                        </td>
+                        <td
+                          className={`py-1.5 pr-3 text-xs ${sourceLabel(o.client_id).className}`}
+                        >
+                          {sourceLabel(o.client_id).text}
                         </td>
                         <td className='py-1.5 text-muted-foreground text-xs'>
                           {o.trade_id ? o.trade_id.substring(0, 8) : '-'}

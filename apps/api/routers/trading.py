@@ -1646,6 +1646,7 @@ async def get_trade_executions(
                 "exchange": ex["exchange"],
                 "commission": float(commission) if commission is not None else None,
                 "realized_pnl": float(realized_pnl) if realized_pnl is not None else None,
+                "client_id": ex.get("client_id"),
                 "executed_at": ex["executed_at"].isoformat(),
                 "trade_direction": trade.get("direction"),
             }

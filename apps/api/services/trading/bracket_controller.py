@@ -777,6 +777,25 @@ class BracketController:
         log_error(f"_cancel_parent_only: failed to cancel parent {entry_oid} for {trade_id}")
         return False
 
+    async def cancel_protective_orders(self, trade: TradeRow) -> bool:
+        """Cancel a trade's bracket / parent stop without placing a market exit.
+
+        Used by the auto-close-on-flat path: when IBKR position is already flat
+        (user manually closed via TWS / IBKR Mobile), there's no position left
+        to flatten — only stale exits to clean up so the reconciler stops
+        firing orphan_order alerts on them.
+
+        Differs from request_close in that it does NOT send a market exit and
+        does NOT transition bracket_state. Caller (TradeService.close_from_manual_fills)
+        owns the state transition via _execute_close.
+        """
+        bracket_state = str(trade.get("bracket_state") or "open")
+        if bracket_state == "awaiting_entry":
+            return await self._cancel_parent_only(trade)
+        if bracket_state in TERMINAL_STATES:
+            return True
+        return await self._cancel_oca_group(trade)
+
     async def _cancel_oca_group(self, trade: TradeRow) -> bool:
         """Cancel one OCA member; broker cascades to siblings.
 

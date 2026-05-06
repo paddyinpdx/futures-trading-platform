@@ -49,6 +49,7 @@ from domain.types import (
     TradeActionResultDict,
     TradeAlertWithQualification,
     TradeCreateInput,
+    TradeExecutionIBKRRow,
     TradeRow,
     TradeRowWithContext,
     ZoneLikeDict,
@@ -774,6 +775,86 @@ class TradeService:
         return await self._execute_close(
             trade, exit_price, reason, time_context, closed_at, closed_by_ref=closed_by_ref
         )
+
+    async def close_from_manual_fills(
+        self,
+        trade_id: UUID,
+        fills: list[TradeExecutionIBKRRow],
+    ) -> Optional[TradeRow]:
+        """Auto-close a trade using fills from a manual IBKR-side flatten.
+
+        Distinct from `close_trade` (which places a closing order at the broker)
+        and `finalize_close` (which expects the trade to already be in 'closing'):
+        here the position is already flat at IBKR via a non-Keryx-issued order,
+        so we cancel the stale OCA exits, claim the fills, and finalize.
+
+        Race guard: re-fetches under status='open'. If a concurrent TP fill or
+        another auto-close attempt has already moved the trade, bail cleanly
+        without writing.
+        """
+        if not fills:
+            log_warning(f"close_from_manual_fills: no fills provided for trade {trade_id}")
+            return None
+
+        trade = await self.trade_repo.get_trade_by_id(trade_id)
+        if not trade or trade.get("status") != "open":
+            log_info(
+                f"close_from_manual_fills: trade {trade_id} not in 'open' state "
+                f"(status={trade.get('status') if trade else 'not found'}) — bailing"
+            )
+            return None
+
+        if self.bracket is not None:
+            cancel_ok = await self.bracket.cancel_protective_orders(trade)
+            if not cancel_ok:
+                log_error(
+                    f"close_from_manual_fills: failed to cancel protective orders "
+                    f"for trade {trade_id} — leaving trade open for next reconciler poll"
+                )
+                return None
+
+        fill_ids = [f["id"] for f in fills]
+        claimed = await self.repos.trade_executions_ibkr.attribute_fills_to_trade(
+            trade_id, fill_ids
+        )
+        if claimed != len(fill_ids):
+            log_error(
+                f"close_from_manual_fills: attributed {claimed}/{len(fill_ids)} fills "
+                f"for trade {trade_id} — another path may have claimed them. Bailing."
+            )
+            return None
+
+        total_qty = sum(float(f["quantity"]) for f in fills)
+        notional = sum(float(f["quantity"]) * float(f["price"]) for f in fills)
+        if total_qty <= 0:
+            log_error(f"close_from_manual_fills: zero qty across fills for trade {trade_id}")
+            return None
+        exit_price = notional / total_qty
+        closed_at = max(f["executed_at"] for f in fills)
+
+        log_info(
+            f"close_from_manual_fills: closing trade {str(trade_id)[:8]} from "
+            f"{len(fills)} manual fill(s), VWAP=${exit_price:.2f}, "
+            f"closed_at={closed_at.isoformat()}"
+        )
+
+        result = await self._execute_close(
+            trade,
+            exit_price,
+            "manual_intervention",
+            closed_at=closed_at,
+            closed_by_ref="reconciler:auto-close",
+        )
+
+        if result:
+            event = TradeClosedEvent(
+                trade=result,
+                exit_reason="manual_intervention",
+                timestamp=datetime.now(pytz.UTC),
+            )
+            await get_event_bus().publish("TradeClosedEvent", event)
+
+        return result
 
     async def finalize_close(self, trade_id: UUID, fill_price: float) -> Optional[TradeRow]:
         """

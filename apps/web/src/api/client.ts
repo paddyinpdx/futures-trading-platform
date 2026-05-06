@@ -784,6 +784,7 @@ class KeryxAPI {
       exchange: string
       commission: number | null
       realized_pnl: number | null
+      client_id: number | null
       executed_at: string
     }>
   }> {
@@ -805,6 +806,7 @@ class KeryxAPI {
       exchange: string
       commission: number | null
       realized_pnl: number | null
+      client_id: number | null
       executed_at: string
       trade_direction: string | null
     }>
@@ -838,6 +840,7 @@ class KeryxAPI {
       parent_order_id: number | null
       transmit: boolean | null
       outside_rth: boolean | null
+      client_id: number | null
       status: string
       filled_qty: number
       remaining_qty: number

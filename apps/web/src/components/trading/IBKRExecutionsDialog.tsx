@@ -17,8 +17,15 @@ interface IBKRExecution {
   exchange: string
   commission: number | null
   realized_pnl: number | null
+  client_id: number | null
   executed_at: string
   trade_direction: string | null
+}
+
+function sourceLabel(clientId: number | null): { text: string; className: string } {
+  if (clientId === null) return { text: '—', className: 'text-muted-foreground' }
+  if (clientId === 1) return { text: 'Keryx', className: 'text-foreground' }
+  return { text: 'Manual', className: 'text-amber-400' }
 }
 
 interface OpenPositionFill {
@@ -315,6 +322,7 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date }: IBKRExecutionsDi
                       <th className='py-2 pr-3 text-right'>Avg Price</th>
                       <th className='py-2 pr-3 text-right'>Commission</th>
                       <th className='py-2 pr-3 text-right'>P&L</th>
+                      <th className='py-2 pr-3'>Source</th>
                       <th className='py-2'>Trade</th>
                     </tr>
                   </thead>
@@ -354,6 +362,11 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date }: IBKRExecutionsDi
                             : ex.realized_pnl != null
                             ? `$${ex.realized_pnl.toFixed(2)}`
                             : '-'}
+                        </td>
+                        <td
+                          className={`py-1.5 pr-3 text-xs ${sourceLabel(ex.client_id).className}`}
+                        >
+                          {sourceLabel(ex.client_id).text}
                         </td>
                         <td className='py-1.5 text-muted-foreground text-xs'>
                           {ex.trade_id ? ex.trade_id.substring(0, 8) : '-'}

@@ -212,6 +212,7 @@ async def get_broker_executions(
                 "exchange": ex["exchange"],
                 "commission": float(commission) if commission is not None else None,
                 "realized_pnl": float(realized_pnl) if realized_pnl is not None else None,
+                "client_id": ex.get("client_id"),
                 "executed_at": ex["executed_at"].isoformat(),
                 "trade_direction": ex.get("trade_direction"),
             }
@@ -275,6 +276,7 @@ def _to_order_item(row: TradeOrderIbkrRow) -> BrokerOrderItem:
         parent_order_id=row.get("parent_order_id"),
         transmit=row.get("transmit"),
         outside_rth=row.get("outside_rth"),
+        client_id=row.get("client_id"),
         status=row["status"],
         filled_qty=float(row["filled_qty"]),
         remaining_qty=float(row["remaining_qty"]),

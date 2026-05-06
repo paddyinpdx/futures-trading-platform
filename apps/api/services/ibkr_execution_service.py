@@ -123,6 +123,7 @@ class IBKRExecutionService:
         # Resolve trade_id from order_id
         trade_id = await self._resolve_trade_id(execution.orderId)
 
+        client_id_raw = getattr(execution, "clientId", None)
         data: TradeExecutionIBKRInput = {
             "trade_id": trade_id,
             "exec_id": execution.execId,
@@ -137,6 +138,7 @@ class IBKRExecutionService:
             "cum_qty": execution.cumQty,
             "exchange": execution.exchange,
             "order_ref": execution.orderRef or None,
+            "client_id": int(client_id_raw) if client_id_raw is not None else None,
             "executed_at": execution.time or datetime.now(timezone.utc),
             "contract_ticker": contract_ticker,
         }
@@ -486,6 +488,7 @@ class IBKRExecutionService:
         submitted_at = log_entries[0].time if log_entries else (derived_submitted_at or now)
         last_status_at = log_entries[-1].time if log_entries else now
 
+        client_id_raw = getattr(order, "clientId", None)
         data: TradeOrderIbkrInput = {
             "perm_id": perm_id,
             "order_id": order_id,
@@ -503,6 +506,7 @@ class IBKRExecutionService:
             "parent_order_id": int(getattr(order, "parentId", 0) or 0) or None,
             "transmit": bool(getattr(order, "transmit", True)),
             "outside_rth": bool(getattr(order, "outsideRth", False)),
+            "client_id": int(client_id_raw) if client_id_raw is not None else None,
             "status": status_str,
             "filled_qty": filled_qty,
             "remaining_qty": remaining_qty,

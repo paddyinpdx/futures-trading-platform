@@ -42,6 +42,7 @@ class TradeOrderIbkrRow(TypedDict, total=False):
     parent_order_id: Optional[int]
     transmit: Optional[bool]
     outside_rth: Optional[bool]
+    client_id: Optional[int]
     status: str
     filled_qty: Decimal
     remaining_qty: Decimal
@@ -71,6 +72,7 @@ class TradeOrderIbkrInput(TypedDict, total=False):
     parent_order_id: Optional[int]
     transmit: Optional[bool]
     outside_rth: Optional[bool]
+    client_id: Optional[int]
     status: str
     filled_qty: float
     remaining_qty: float
@@ -96,18 +98,19 @@ class TradeOrderIbkrRepository(BaseRepository):
                 perm_id, order_id, trade_id, ticker, contract_ticker,
                 action, order_type, quantity, limit_price, aux_price,
                 tif, oca_group, oca_type, parent_order_id, transmit, outside_rth,
-                status, filled_qty, remaining_qty, avg_fill_price,
+                client_id, status, filled_qty, remaining_qty, avg_fill_price,
                 submitted_at, last_status_at, updated_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13, $14, $15, $16,
-                $17, $18, $19, $20,
-                $21, $22, NOW()
+                $17, $18, $19, $20, $21,
+                $22, $23, NOW()
             )
             ON CONFLICT (perm_id) DO UPDATE SET
                 order_id = EXCLUDED.order_id,
                 trade_id = COALESCE(EXCLUDED.trade_id, trade_orders_ibkr.trade_id),
+                client_id = COALESCE(EXCLUDED.client_id, trade_orders_ibkr.client_id),
                 quantity = EXCLUDED.quantity,
                 limit_price = EXCLUDED.limit_price,
                 aux_price = EXCLUDED.aux_price,
@@ -135,6 +138,7 @@ class TradeOrderIbkrRepository(BaseRepository):
             data.get("parent_order_id"),
             data.get("transmit"),
             data.get("outside_rth"),
+            data.get("client_id"),
             data["status"],
             data["filled_qty"],
             data["remaining_qty"],
@@ -151,7 +155,7 @@ class TradeOrderIbkrRepository(BaseRepository):
             SELECT id, perm_id, order_id, trade_id, ticker, contract_ticker,
                    action, order_type, quantity, limit_price, aux_price,
                    tif, oca_group, oca_type, parent_order_id, transmit, outside_rth,
-                   status, filled_qty, remaining_qty, avg_fill_price,
+                   client_id, status, filled_qty, remaining_qty, avg_fill_price,
                    submitted_at, last_status_at, created_at, updated_at
             FROM trade_orders_ibkr
             WHERE trade_id = $1
@@ -168,7 +172,7 @@ class TradeOrderIbkrRepository(BaseRepository):
             SELECT id, perm_id, order_id, trade_id, ticker, contract_ticker,
                    action, order_type, quantity, limit_price, aux_price,
                    tif, oca_group, oca_type, parent_order_id, transmit, outside_rth,
-                   status, filled_qty, remaining_qty, avg_fill_price,
+                   client_id, status, filled_qty, remaining_qty, avg_fill_price,
                    submitted_at, last_status_at, created_at, updated_at
             FROM trade_orders_ibkr
             WHERE DATE(submitted_at AT TIME ZONE '{TIMEZONE_PT}') = $1

@@ -687,6 +687,10 @@ class TradeExecutionItem(BaseModel):
     exchange: str = Field(description="Exchange where filled")
     commission: Optional[float] = Field(default=None, description="Commission charged")
     realized_pnl: Optional[float] = Field(default=None, description="Realized P&L")
+    client_id: Optional[int] = Field(
+        default=None,
+        description="IBKR API client that placed the order (Keryx=1, manual TWS/Mobile=0)",
+    )
     executed_at: str = Field(description="Fill timestamp (ISO 8601)")
     trade_direction: Optional[TradeDirection] = Field(
         default=None, description="Linked trade direction (long/short), null if unlinked"
@@ -735,6 +739,10 @@ class BrokerOrderItem(BaseModel):
     parent_order_id: Optional[int] = Field(default=None)
     transmit: Optional[bool] = Field(default=None)
     outside_rth: Optional[bool] = Field(default=None)
+    client_id: Optional[int] = Field(
+        default=None,
+        description="IBKR API client that placed the order (Keryx=1, manual TWS/Mobile=0)",
+    )
     status: str = Field(description="Latest IBKR status")
     filled_qty: float = Field(description="Quantity filled so far")
     remaining_qty: float = Field(description="Quantity still working")

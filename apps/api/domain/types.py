@@ -115,6 +115,7 @@ class BrokerOpenOrderDict(TypedDict):
     """IBKR currently-live order returned by IBKRClient.get_open_orders()."""
 
     order_id: int
+    client_id: NotRequired[Optional[int]]  # IBKR API client (Keryx=1, manual=0)
     status: str  # "Submitted", "PreSubmitted", "PendingSubmit", etc.
     action: str  # "BUY" or "SELL"
     quantity: float
@@ -903,6 +904,7 @@ class TradeExecutionIBKRRow(TypedDict, total=False):
     cum_qty: Decimal
     exchange: str
     order_ref: Optional[str]
+    client_id: Optional[int]
     commission: Optional[Decimal]
     commission_currency: Optional[str]
     realized_pnl: Optional[Decimal]
@@ -956,6 +958,7 @@ class TradeExecutionIBKRInput(TypedDict, total=False):
     cum_qty: float
     exchange: str
     order_ref: Optional[str]
+    client_id: Optional[int]
     commission: Optional[float]
     commission_currency: Optional[str]
     realized_pnl: Optional[float]

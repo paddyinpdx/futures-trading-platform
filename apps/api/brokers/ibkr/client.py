@@ -958,9 +958,11 @@ class IBKRClient:
                 order_type = getattr(order, "orderType", "") or ""
                 lmt = getattr(order, "lmtPrice", None)
                 aux = getattr(order, "auxPrice", None)
+                client_id_raw = getattr(order, "clientId", None)
                 result.append(
                     BrokerOpenOrderDict(
                         order_id=int(order.orderId),
+                        client_id=int(client_id_raw) if client_id_raw is not None else None,
                         status=status,
                         action=str(order.action),
                         quantity=float(order.totalQuantity),

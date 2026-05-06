@@ -48,6 +48,7 @@ def _make_ib_trade(
     parent_id: int = 0,
     transmit: bool = True,
     outside_rth: bool = False,
+    client_id: int | None = 1,
     status: str = "Submitted",
     filled: float = 0.0,
     remaining: float = 1.0,
@@ -76,6 +77,7 @@ def _make_ib_trade(
         parentId=parent_id,
         transmit=transmit,
         outsideRth=outside_rth,
+        clientId=client_id,
     )
     contract = SimpleNamespace(symbol=symbol, localSymbol=local_symbol)
     order_status = SimpleNamespace(
@@ -421,6 +423,51 @@ class TestStoreOrderEvent:
         # Both upserts carry the cached trade_id.
         for call in service._orders_repo.upsert.await_args_list:
             assert call[0][0]["trade_id"] == trade_id
+
+    @pytest.mark.asyncio
+    async def test_keryx_client_id_captured(self, service):
+        """Keryx-issued orders carry clientId=1 from the IBKR connection."""
+        ib_trade = _make_ib_trade(
+            perm_id=8001,
+            order_id=900,
+            client_id=1,
+            log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
+        )
+
+        await service._store_order_event(ib_trade)
+
+        data = service._orders_repo.upsert.await_args[0][0]
+        assert data["client_id"] == 1
+
+    @pytest.mark.asyncio
+    async def test_manual_client_id_captured(self, service):
+        """Manual orders from IBKR Mobile / TWS arrive with clientId=0."""
+        ib_trade = _make_ib_trade(
+            perm_id=8002,
+            order_id=901,
+            client_id=0,
+            log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
+        )
+
+        await service._store_order_event(ib_trade)
+
+        data = service._orders_repo.upsert.await_args[0][0]
+        assert data["client_id"] == 0
+
+    @pytest.mark.asyncio
+    async def test_missing_client_id_is_none(self, service):
+        """If clientId attribute is absent (older ib_async events), store NULL."""
+        ib_trade = _make_ib_trade(
+            perm_id=8003,
+            order_id=902,
+            client_id=None,
+            log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
+        )
+
+        await service._store_order_event(ib_trade)
+
+        data = service._orders_repo.upsert.await_args[0][0]
+        assert data["client_id"] is None
 
 
 class TestSyncOrders:

@@ -26,16 +26,28 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Iterable, Literal, Optional
+from typing import TYPE_CHECKING, Iterable, Literal, Optional
+from uuid import UUID
 
 from brokers.ibkr.client import IBKRClient
 from domain.types import BrokerOpenOrderDict, BrokerPositionDict, TradeRow, parse_tp_order_ids
+from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
 from repositories.trades import TradeRepository
 from services.pushover_service import send_push
 from utils.logger import log_error, log_info
 
+if TYPE_CHECKING:
+    from services.trading.trade_service import TradeService
+
 IssueKind = Literal[
-    "position_mismatch", "ghost_trade", "orphan_order", "stale_ref", "unprotected_position"
+    "position_mismatch",
+    "ghost_trade",
+    "orphan_order",
+    "stale_ref",
+    "unprotected_position",
+    "auto_close_qty_mismatch",
+    "auto_close_ambiguous",
+    "auto_close_no_fills",
 ]
 
 # IBKR statuses that mean "the order is currently working/protective at the broker."
@@ -63,6 +75,13 @@ DEFAULT_ALERT_CADENCE_SECONDS = 1800
 # 2026-04-30 trade 6e97dd46: stale_ref + unprotected_position fired during the
 # ~ms gap between status=closed and bracket_state=closed writes.
 DEFAULT_CONFIRM_DELAY_SECONDS = 3
+# Auto-close confirm window: when an open Keryx trade matches a flat IBKR
+# position (user manually closed via TWS / IBKR Mobile), wait this long before
+# auto-closing the trade row from the manual fills. Separate from the 3s alert
+# confirm — auto-close is a higher-stakes write (closes a trade with real P&L,
+# cancels broker orders) and benefits from extra time for in-flight IBKR fill
+# events to land in trade_executions_ibkr (so VWAP across slices is complete).
+DEFAULT_AUTO_CLOSE_CONFIRM_SECONDS = 15
 
 
 class IBKRReconciliationService:
@@ -71,6 +90,9 @@ class IBKRReconciliationService:
         ibkr_client: IBKRClient,
         trade_repo: TradeRepository,
         contracts: Iterable[str] = DEFAULT_CONTRACTS,
+        *,
+        executions_repo: Optional[TradeExecutionIBKRRepository] = None,
+        trade_service: Optional["TradeService"] = None,
     ) -> None:
         self._ibkr = ibkr_client
         self._trade_repo = trade_repo
@@ -79,6 +101,9 @@ class IBKRReconciliationService:
         self._acked_until: dict[str, datetime] = {}
         self._stop_event = asyncio.Event()
         self._task: Optional[asyncio.Task[None]] = None
+        self._executions_repo = executions_repo
+        self._trade_service = trade_service
+        self._flat_first_seen_at: dict[UUID, datetime] = {}
 
     async def run_once(self) -> list[ReconciliationIssue]:
         """Run all checks once; return the set of currently-active issues."""
@@ -106,6 +131,9 @@ class IBKRReconciliationService:
         issues.extend(self._check_orphan_orders(active_trades, ibkr_orders))
         issues.extend(await self._check_stale_references(open_trades))
         issues.extend(await self._check_unprotected_positions(open_trades))
+
+        if self._can_auto_close():
+            issues = await self._maybe_auto_close(open_trades, ibkr_positions, issues)
         return issues
 
     def ack(self, signature: str, minutes: int) -> datetime:
@@ -305,6 +333,13 @@ class IBKRReconciliationService:
         known_oids = self._collect_known_order_ids(open_trades)
         issues: list[ReconciliationIssue] = []
         for o in ibkr_orders:
+            # Only flag Keryx-issued orders (client_id=1). Manual orders from
+            # IBKR Mobile / TWS aren't supposed to match a Keryx trade. NULL
+            # client_id is treated as Keryx for backward-compat with rows
+            # captured before migration 141.
+            cid = o.get("client_id")
+            if cid is not None and cid != 1:
+                continue
             oid = str(o["order_id"])
             if oid in known_oids:
                 continue
@@ -430,6 +465,174 @@ class IBKRReconciliationService:
                 )
             )
         return issues
+
+    def _can_auto_close(self) -> bool:
+        """True iff both auto-close dependencies were wired at construction."""
+        return self._executions_repo is not None and self._trade_service is not None
+
+    async def _maybe_auto_close(
+        self,
+        open_trades: list[TradeRow],
+        ibkr_positions: list[BrokerPositionDict],
+        issues: list[ReconciliationIssue],
+    ) -> list[ReconciliationIssue]:
+        """Drive the 15s-confirmed auto-close path for ghost trades.
+
+        For each Keryx open trade that has no matching IBKR position:
+        - First sighting: record _flat_first_seen_at[trade_id], let alerts fire.
+        - After 15s of confirmed flatness: attempt match + auto-close.
+          Successful close suppresses the now-stale ghost_trade /
+          position_mismatch / unprotected_position alerts for this trade.
+          Failed match emits a specific auto_close_* alert instead.
+
+        Trades whose IBKR position reappears clear from the tracker so a
+        subsequent flatness re-starts the 15s window from scratch.
+        """
+        ibkr_qty_by_ticker = {p["ticker"]: int(p.get("quantity") or 0) for p in ibkr_positions}
+
+        flat_trades: list[TradeRow] = []
+        ticker_open_count: dict[str, int] = {}
+        for t in open_trades:
+            ticker = t.get("ticker") or ""
+            if ticker not in self._contracts:
+                continue
+            ticker_open_count[ticker] = ticker_open_count.get(ticker, 0) + 1
+            if ibkr_qty_by_ticker.get(ticker, 0) == 0:
+                flat_trades.append(t)
+
+        active_flat_ids = {t["id"] for t in flat_trades}
+        for tid in list(self._flat_first_seen_at.keys()):
+            if tid not in active_flat_ids:
+                del self._flat_first_seen_at[tid]
+
+        now = datetime.now(timezone.utc)
+        suppressed_signatures: set[str] = set()
+        new_issues: list[ReconciliationIssue] = []
+
+        for t in flat_trades:
+            tid = t["id"]
+            first_seen = self._flat_first_seen_at.setdefault(tid, now)
+            elapsed = (now - first_seen).total_seconds()
+            if elapsed < DEFAULT_AUTO_CLOSE_CONFIRM_SECONDS:
+                continue
+
+            ticker = t.get("ticker") or ""
+            tid_short = str(tid)[:8]
+            if ticker_open_count.get(ticker, 0) > 1:
+                new_issues.append(
+                    ReconciliationIssue(
+                        kind="auto_close_ambiguous",
+                        signature=f"auto_close_ambiguous:{ticker}",
+                        summary=(
+                            f"Auto-close blocked: {ticker_open_count[ticker]} open trades on "
+                            f"{ticker}, can't safely attribute manual fills"
+                        ),
+                        detail=(
+                            f"Multiple open Keryx trades on {ticker} while IBKR is flat. "
+                            f"Trade {tid_short} not auto-closed to avoid misattribution. "
+                            f"Manual reconciliation needed."
+                        ),
+                    )
+                )
+                continue
+
+            outcome = await self._try_auto_close_one(t)
+            if outcome is None:
+                suppressed_signatures.update(
+                    {
+                        f"ghost_trade:{tid_short}",
+                        f"unprotected_position:{tid_short}",
+                        f"position_mismatch:{ticker}",
+                    }
+                )
+                self._flat_first_seen_at.pop(tid, None)
+            else:
+                new_issues.append(outcome)
+
+        if suppressed_signatures:
+            issues = [i for i in issues if i.signature not in suppressed_signatures]
+
+        return issues + new_issues
+
+    async def _try_auto_close_one(self, trade: TradeRow) -> Optional[ReconciliationIssue]:
+        """Match unattributed fills and close the trade.
+
+        Returns None on success (caller suppresses related alerts).
+        Returns a specific auto_close_* issue when the path can't safely
+        complete (qty mismatch, no fills found, broker cancel failure).
+        """
+        assert self._executions_repo is not None
+        assert self._trade_service is not None
+
+        tid = trade["id"]
+        tid_short = str(tid)[:8]
+        ticker = str(trade.get("ticker") or "")
+        contract_ticker = trade.get("contract_ticker")
+        direction = str(trade.get("direction") or "")
+        opened_at = trade.get("opened_at")
+        if not isinstance(opened_at, datetime):
+            log_error(
+                f"_try_auto_close_one: trade {tid_short} missing opened_at; cannot bound fill query"
+            )
+            return ReconciliationIssue(
+                kind="auto_close_no_fills",
+                signature=f"auto_close_no_fills:{tid_short}",
+                summary=f"Auto-close blocked: trade {tid_short} missing opened_at",
+                detail="Cannot run fill query without trade.opened_at.",
+            )
+
+        fills = await self._executions_repo.get_unattributed_close_fills(
+            contract_ticker=contract_ticker if isinstance(contract_ticker, str) else None,
+            ticker=ticker,
+            direction=direction,
+            since=opened_at,
+        )
+        if not fills:
+            return ReconciliationIssue(
+                kind="auto_close_no_fills",
+                signature=f"auto_close_no_fills:{tid_short}",
+                summary=f"Auto-close blocked: no manual fills found for trade {tid_short}",
+                detail=(
+                    f"Trade {tid_short} ({ticker} {direction}) has been flat at IBKR for "
+                    f">{DEFAULT_AUTO_CLOSE_CONFIRM_SECONDS}s but no unattributed closing "
+                    f"fills found in trade_executions_ibkr. Manual SQL needed."
+                ),
+            )
+
+        expected_qty = int(trade.get("remaining_quantity") or trade.get("quantity") or 0)
+        actual_qty = sum(float(f["quantity"]) for f in fills)
+        if abs(actual_qty - expected_qty) > 0.0001:
+            return ReconciliationIssue(
+                kind="auto_close_qty_mismatch",
+                signature=f"auto_close_qty_mismatch:{tid_short}",
+                summary=(
+                    f"Auto-close blocked: qty mismatch on trade {tid_short} "
+                    f"(expected {expected_qty}, fills sum {actual_qty:g})"
+                ),
+                detail=(
+                    f"Trade {tid_short} expects {expected_qty} contracts to close but "
+                    f"unattributed fills sum to {actual_qty:g}. This is unexpected and "
+                    f"likely indicates a bug — investigate before manual reconciliation."
+                ),
+            )
+
+        result = await self._trade_service.close_from_manual_fills(tid, fills)
+        if result is None:
+            return ReconciliationIssue(
+                kind="auto_close_no_fills",
+                signature=f"auto_close_no_fills:{tid_short}",
+                summary=f"Auto-close failed for trade {tid_short}",
+                detail=(
+                    "Match found but TradeService.close_from_manual_fills returned None. "
+                    "Likely race or broker-cancel failure; check API logs."
+                ),
+            )
+
+        log_info(
+            f"Auto-closed trade {tid_short} from {len(fills)} manual fill(s) — "
+            f"reconciler self-healed after user manually flattened at IBKR"
+        )
+        return None
 
     async def _order_is_alive(self, order_id: str | int | None) -> bool:
         """True iff IBKR reports order_id as currently working/protective."""
