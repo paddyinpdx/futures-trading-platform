@@ -73,17 +73,8 @@ class AlertTypeConfig(BaseModel):
 
 
 class FVGREVAlertTypeConfig(AlertTypeConfig):
-    """Configuration for FVGREV (FVG zone reversal) alert type.
+    """Configuration for FVGREV (FVG zone reversal) alert type."""
 
-    Extends AlertTypeConfig with FVGREV-specific exit controls:
-    - power_dc_exit_enabled: allow PWR direction_change to close FVGREV trades
-    """
-
-    power_dc_exit_enabled: bool = Field(
-        False,
-        description="Allow PWR direction_change alerts to close opposing FVGREV trades. "
-        "Keep disabled for FVGREV-only profiles until backtest validates.",
-    )
     stale_trade_be: Optional["StaleTradeBESettings"] = Field(
         None,
         description="Move stop to BE if trade stalls. "
@@ -96,6 +87,7 @@ class FVGREVAlertTypeConfig(AlertTypeConfig):
         """Silently drop removed FVGREV fields from stored JSONB."""
         if isinstance(data, dict):
             data.pop("rev_dc_exit_enabled", None)
+            data.pop("power_dc_exit_enabled", None)
         return data
 
 
@@ -175,11 +167,10 @@ class AlertTypesSettings(BaseModel):
     Alert types (field names = lowercase source acronyms):
     - fvgrev (FVGREV): FVG zone reversal alerts
     - bbrev (BBREV): BB %B crossover reversal alerts (computed server-side)
-    - pwr (PWR): Power move alerts from power-move.pine
 
-    PIN, VREV, and RCLM are also emitted by power-move.pine but are
-    TTS/visibility only — no profile toggle exists. See TTS_ONLY_SOURCES in
-    services/data_availability.py.
+    All sources from power-move.pine (PWR, PIN, VREV, RCLM, CMB, S, E,
+    U5/U15/U30) are advisory only — stored for TTS/visibility, never open
+    trades. See TTS_ONLY_SOURCES in services/data_availability.py.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -191,10 +182,6 @@ class AlertTypesSettings(BaseModel):
     bbrev: BBREVAlertTypeConfig = Field(
         default_factory=lambda: BBREVAlertTypeConfig(enabled=False),
         description="BB %B crossover reversal alerts (BBREV)",
-    )
-    pwr: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=False),
-        description="Power move alerts from power-move.pine (PWR path)",
     )
 
     @model_validator(mode="before")
@@ -212,6 +199,8 @@ class AlertTypesSettings(BaseModel):
                 "vrev",
                 "rclm",
                 "pin",
+                "pwr",
+                "uturn",
             ):
                 data.pop(key, None)
         return data
@@ -219,7 +208,6 @@ class AlertTypesSettings(BaseModel):
     @field_validator(
         "fvgrev",
         "bbrev",
-        "pwr",
         mode="before",
     )
     @classmethod
@@ -244,7 +232,6 @@ class AlertTypesSettings(BaseModel):
             [
                 self.fvgrev.enabled,
                 self.bbrev.enabled,
-                self.pwr.enabled,
             ]
         )
         if enabled_count == 0:

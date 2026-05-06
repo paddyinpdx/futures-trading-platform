@@ -103,8 +103,8 @@ class TestBacktestRunAPI:
         assert response.status_code == 200
 
     @pytest.mark.asyncio
-    async def test_backtest_validator_accepts_pwr_only_profile(self, client):
-        """Validator must accept profiles with PWR enabled and other types disabled."""
+    async def test_backtest_validator_accepts_bbrev_only_profile(self, client):
+        """Validator must accept profiles with BBREV enabled and other types disabled."""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post(
             "backtest",
@@ -112,25 +112,22 @@ class TestBacktestRunAPI:
                 "date": yesterday,
                 "trade_alert_qualification": {
                     "alert_types": {
-                        "rev": {"enabled": False},
                         "fvgrev": {"enabled": False},
-                        "bbrev": {"enabled": False},
-                        "mac": {"enabled": False},
-                        "pwr": {"enabled": True},
+                        "bbrev": {"enabled": True},
                     },
                 },
             },
         )
 
         # Validator must NOT reject this. Body might still be 200 with
-        # backtest-internal errors (no PWR alerts in test data, etc.) — what
+        # backtest-internal errors (no BBREV alerts in test data, etc.) — what
         # matters is we don't get the 422 "at least one alert type" error.
         assert response.status_code in (200, 400), response.text
         if response.status_code == 422:
             errors = response.json().get("detail", {}).get("errors", [])
             for err in errors:
                 assert "at least one alert type" not in err.lower(), (
-                    f"Validator rejected pwr-only profile: {err}"
+                    f"Validator rejected bbrev-only profile: {err}"
                 )
 
     @pytest.mark.asyncio

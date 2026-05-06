@@ -14,7 +14,6 @@ import pytest
 pydantic = pytest.importorskip("pydantic", reason="pydantic required")
 
 from services.alerts._parser import parse_trade_alert
-from subscribers.alert_subscriber import _power_candle_passes_body_gate
 
 
 class TestPwrPayload:
@@ -78,26 +77,3 @@ class TestRclmPayload:
         assert result["source"] == "RCLM"
         assert result["direction"] == "bullish"
         assert result["price"] == pytest.approx(25505.00)
-
-
-class TestPowerBodyGate:
-    """_power_candle_passes_body_gate uses OHLC at parts[8-11] and a 0.70 threshold."""
-
-    def test_strong_body_passes(self):
-        # o=100 c=120 h=121 l=99 → body 20, range 22 → 0.909
-        msg = "PWR|123456|MES1!|bullish|3.0|3.0|0.05|y|100.00|121.00|99.00|120.00|0"
-        assert _power_candle_passes_body_gate(msg) is True
-
-    def test_wicky_body_fails(self):
-        # o=100 c=105 h=120 l=95 → body 5, range 25 → 0.20
-        msg = "PWR|123456|MES1!|bullish|3.0|3.0|0.05|y|100.00|120.00|95.00|105.00|0"
-        assert _power_candle_passes_body_gate(msg) is False
-
-    def test_borderline_body_at_threshold(self):
-        # body 7, range 10 → 0.70 (exactly threshold, inclusive)
-        msg = "PWR|123456|MES1!|bullish|3.0|3.0|0.05|y|100.00|110.00|100.00|107.00|0"
-        assert _power_candle_passes_body_gate(msg) is True
-
-    def test_malformed_allows_by_default(self):
-        # Short message — can't parse OHLC, gate allows
-        assert _power_candle_passes_body_gate("PWR|123|MES|bullish|2.5") is True

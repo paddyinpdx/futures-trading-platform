@@ -170,12 +170,10 @@ class TestWebhookRouting:
 
     def test_bbrev_sources_in_handler_routing(self):
         """BBREV_CROSS_SPX and BBREV_DIV_SPX should be in the trade alert routing list."""
-        from pathlib import Path
+        from shared.alert_constants import TRADE_ALERT_SOURCES
 
-        handler_path = Path(__file__).parent.parent.parent.parent / "handlers" / "alerts.py"
-        handler_source = handler_path.read_text()
-        assert "BBREV_CROSS_SPX" in handler_source
-        assert "BBREV_DIV_SPX" in handler_source
+        assert "BBREV_CROSS_SPX" in TRADE_ALERT_SOURCES
+        assert "BBREV_DIV_SPX" in TRADE_ALERT_SOURCES
 
     @pytest.mark.parametrize(
         "message",

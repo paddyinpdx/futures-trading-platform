@@ -1964,44 +1964,6 @@ class TradeService:
             today_start=today_start,
         )
 
-    async def close_opposing_for_power_exit(
-        self,
-        ticker: str,
-        direction: Optional[str],
-        source: Optional[str],
-        time_context: Optional[TimeContext] = None,
-        backtest_run_id: Optional[str] = None,
-        include_fvgrev: bool = False,
-        closed_by_ref: Optional[str] = None,
-    ) -> int:
-        """
-        Close opposing trades for PWR-as-exit (close-only mode).
-
-        Always closes opposing POWER_FAMILY trades. Optionally closes opposing
-        FVGREV trades — gated by fvgrev.power_dc_exit_enabled profile config.
-
-        Args:
-            include_fvgrev: If True, also close opposing FVGREV trades.
-                Controlled by fvgrev.power_dc_exit_enabled profile config.
-            closed_by_ref: Reference to the alert that caused this exit (e.g. "alert:{id}").
-
-        Returns:
-            Number of trades closed.
-        """
-        from constants.market import POWER_FAMILY
-
-        source_filter = POWER_FAMILY | frozenset({"FVGREV"}) if include_fvgrev else POWER_FAMILY
-        closed_ids = await self._close_opposing_trades(
-            ticker,
-            direction,
-            time_context,
-            backtest_run_id,
-            source_filter=source_filter,
-            reason="power_direction_change",
-            closed_by_ref=closed_by_ref,
-        )
-        return len(closed_ids)
-
     async def _close_opposing_trades(
         self,
         ticker: str,
@@ -2271,13 +2233,11 @@ class TradeService:
                     )
 
         # Close opposite direction trades before opening new one.
+        # Same-family only: only the new trade's own source closes its own
+        # prior opposing trades. PWR/U-variants are TTS-only and don't reach
+        # this path.
         alert_source = alert.get("source", "")
-        # Source-aware: only close trades from the same "family" as the new trade.
-        # The subscriber already handles cross-family closes (e.g. PWR closing
-        # FVGREV via power_dc_exit_enabled), so this second pass must be
-        # same-family only — otherwise it would re-close trades the subscriber
-        # intentionally spared.
-        from constants.market import POWER_FAMILY, is_bbrev_source
+        from constants.market import is_bbrev_source
 
         create_source_filter: frozenset[str] | None
         if alert_source and is_bbrev_source(alert_source):
@@ -2286,9 +2246,6 @@ class TradeService:
         elif alert_source == "FVGREV":
             create_source_filter = frozenset({"FVGREV"})
             create_reason = "fvgrev_direction_change"
-        elif alert_source in POWER_FAMILY:
-            create_source_filter = POWER_FAMILY
-            create_reason = "power_direction_change"
         else:
             create_source_filter = None  # Unknown source: close all
             create_reason = "direction_change"

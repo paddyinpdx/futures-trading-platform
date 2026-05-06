@@ -39,6 +39,13 @@ from utils.instruments import round_price_for_ticker
 from utils.logger import log_debug, log_warning
 from utils.ticker import normalize_ticker
 
+# Sources that emit power-move.pine's pipe payload shape
+# (TICKER|DIR|RM|BM|TR|DISP|O|H|L|C[|VREV_GAP]). Module-local because the
+# API container doesn't have apps/shared on its path.
+_POWER_MOVE_PAYLOAD_SOURCES = frozenset(
+    {"PWR", "PIN", "VREV", "RCLM", "CMB", "S", "E", "U5", "U15", "U30"}
+)
+
 # TVID detection regex: exactly 6 digits
 _TVID_RE = re.compile(r"^\d{6}$")
 # TF labels emitted by FVG indicators: "1m", "5m", "15m", "30m", "1H", "4H".
@@ -167,21 +174,26 @@ def is_context_alert(message: str) -> bool:
     parts = message.split("|")
     alert_type = parts[0].strip().upper()
 
-    # Whitelist of indicators that generate trade alerts
-    # All other indicators generate context alerts
+    # Whitelist of indicators that generate trade alerts.
+    # Inline (not imported from shared) because the API container doesn't
+    # have apps/shared on its path. Mirrors TRADE_ALERT_SOURCES.
     trade_alert_sources = {
-        "PWR",  # Power move alerts
-        "PIN",  # Pin-bar alerts (TTS-only)
-        "VREV",  # V-reversal alerts (TTS-only)
-        "RCLM",  # Reclaim alerts (TTS-only)
-        "CMB",  # Volman combi breakout alerts (TTS-only)
-        "FVGREV",  # FVG Reversal alerts (demand/supply zone reversals)
-        "BBREV_CROSS",  # BB %B crossover reversals
-        "BBREV_CROSS_SPX",  # SPX 0DTE BB crossover (TTS-only)
-        "BBREV_DIV_SPX",  # SPX 0DTE BB divergence (TTS-only)
+        "PWR",
+        "PIN",
+        "VREV",
+        "RCLM",
+        "CMB",
+        "S",
+        "E",
+        "FVGREV",
+        "BBREV_CROSS",
+        "BBREV_CROSS_SPX",
+        "BBREV_DIV_SPX",
+        "U5",
+        "U15",
+        "U30",
     }
 
-    # If from a trade alert source, this is NOT a context alert
     if alert_type in trade_alert_sources:
         return False
 
@@ -741,10 +753,12 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["zone_tvid"] = p[8].strip()
                 return result
 
-            elif result["source"] in ("PWR", "PIN", "VREV", "RCLM", "CMB") and len(p) >= 11:
+            elif result["source"] in _POWER_MOVE_PAYLOAD_SOURCES and len(p) >= 10:
                 # power-move.pine payload (after TVID extraction):
-                # TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP
+                # TICKER|DIR|RM|BM|TR|DISP|O|H|L|C[|VREV_GAP]
                 # Price = signal candle close (reference price for downstream trade opening).
+                # VREV_GAP is present on PWR and U5/U15/U30 alerts; absent on S/E
+                # and 12-field PWR rows. Branch handles both shapes.
                 result["direction"] = p[1].lower()
                 try:
                     alert_candle_open = float(p[6])
@@ -757,12 +771,13 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                         "body_multiple": float(p[3]),
                         "tail_ratio": float(p[4]),
                         "displacement": p[5].strip().lower() == "y",
-                        "vrev_gap": int(float(p[10])),
                         "alert_candle_open": alert_candle_open,
                         "alert_candle_high": alert_candle_high,
                         "alert_candle_low": alert_candle_low,
                         "alert_candle_close": alert_candle_close,
                     }
+                    if len(p) >= 11:
+                        power_meta["vrev_gap"] = int(float(p[10]))
                     if tvid != "000000":
                         power_meta["tvid"] = tvid
                     result["metadata"] = power_meta

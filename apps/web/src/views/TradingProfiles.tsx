@@ -218,26 +218,7 @@ export function TradingProfiles() {
     return config?.enabled ?? false
   }
 
-  // Helper to update alert type enabled state (preserves other fields like allowed_windows)
-  const updateAlertType = (alertType: string, enabled: boolean) => {
-    const existing = editedSettings.qualification.alert_types
-      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
-    const base = typeof existing === 'object' && existing !== null ? existing : {}
-    updateQualification({
-      alert_types: {
-        ...editedSettings.qualification.alert_types,
-        [alertType]: { ...base, enabled },
-      },
-    })
-  }
-
   // FVGREV helpers
-  const getFvgrevConfig = () => {
-    const config = editedSettings.qualification.alert_types?.fvgrev
-    if (!config || typeof config === 'boolean') return null
-    return config
-  }
-
   const updateFvgrevConfig = (updates: Record<string, unknown>) => {
     const existing = editedSettings.qualification.alert_types?.fvgrev
     const base = typeof existing === 'object' && existing !== null
@@ -784,34 +765,6 @@ export function TradingProfiles() {
                           </Tooltip>
                         </TooltipProvider>
                       </div>
-                      {getAlertTypeEnabled('fvgrev') && (
-                        <div className='flex flex-col gap-2 pl-7'>
-                          <div className='flex items-center gap-2 text-sm'>
-                            <input
-                              type='checkbox'
-                              checked={getFvgrevConfig()?.power_dc_exit_enabled ?? false}
-                              onChange={(e) =>
-                                updateFvgrevConfig({ power_dc_exit_enabled: e.target.checked })}
-                              className='h-4 w-4'
-                            />
-                            <Label path='qualification.alert_types.fvgrev.power_dc_exit_enabled'>
-                              PWR trade alert may also close FVGREV trades
-                            </Label>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className='flex items-center gap-3 text-sm'>
-                      <input
-                        type='checkbox'
-                        checked={getAlertTypeEnabled('pwr')}
-                        onChange={(e) => updateAlertType('pwr', e.target.checked)}
-                        className='h-4 w-4'
-                      />
-                      <Label path='qualification.alert_types.pwr' className='text-sm'>
-                        Power Move (PWR)
-                      </Label>
                     </div>
                   </div>
                 </div>

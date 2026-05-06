@@ -125,66 +125,49 @@ class TestAlertTypesSettings:
 
         assert settings.fvgrev.enabled is True
         assert settings.bbrev.enabled is False
-        assert settings.pwr.enabled is False
 
     def test_backward_compat_boolean_true(self):
         """Should accept boolean True and convert to AlertTypeConfig."""
-        settings = AlertTypesSettings(pwr=True)
+        settings = AlertTypesSettings(fvgrev=True)
 
-        assert isinstance(settings.pwr, AlertTypeConfig)
-        assert settings.pwr.enabled is True
+        assert isinstance(settings.fvgrev, AlertTypeConfig)
+        assert settings.fvgrev.enabled is True
 
     def test_backward_compat_boolean_false(self):
-        """Should accept boolean False and convert to AlertTypeConfig."""
-        settings = AlertTypesSettings(fvgrev=False, pwr=True)
+        """Should accept boolean False alongside another enabled type."""
+        settings = AlertTypesSettings(fvgrev=False, bbrev=True)
 
         assert settings.fvgrev.enabled is False
+        assert settings.bbrev.enabled is True
 
     def test_dict_format_conversion(self):
         """Should accept dict format (from JSON parsing)."""
-        settings = AlertTypesSettings(pwr={"enabled": True})
+        settings = AlertTypesSettings(fvgrev={"enabled": True})
 
-        assert settings.pwr.enabled is True
+        assert settings.fvgrev.enabled is True
 
     def test_serialization_roundtrip(self):
         """Settings should serialize and deserialize correctly."""
         original = AlertTypesSettings(
             fvgrev={"enabled": True},
-            pwr={"enabled": False},
+            bbrev={"enabled": False},
         )
 
         data = original.model_dump()
         restored = AlertTypesSettings(**data)
 
         assert restored.fvgrev.enabled == original.fvgrev.enabled
-        assert restored.pwr.enabled == original.pwr.enabled
+        assert restored.bbrev.enabled == original.bbrev.enabled
 
 
-class TestPowerAlertTypeDefaults:
-    """PWR is the only power-move.pine source configurable on a profile.
-
-    PIN, VREV, RCLM are TTS-only (see TTS_ONLY_SOURCES) — the profile schema
-    has no fields for them, and legacy JSONB with those keys drops them silently
-    via strip_removed_alert_types.
+class TestRemovedAlertTypeStripping:
+    """Profile JSONB may carry keys for alert types that no longer exist
+    on the schema (rev/mac/pin/vrev/rclm/pwr/uturn/etc). They must drop
+    silently via strip_removed_alert_types so existing profiles still load.
     """
 
-    def test_pwr_default_disabled(self):
-        """PWR defaults disabled — opt-in trade-alert path."""
-        s = AlertTypesSettings()
-        assert s.pwr.enabled is False
-        assert isinstance(s.pwr, AlertTypeConfig)
-
-    def test_pwr_only_profile_validates(self):
-        """A profile with ONLY pwr enabled satisfies at_least_one_enabled."""
-        s = AlertTypesSettings(
-            fvgrev={"enabled": False},
-            pwr={"enabled": True},
-        )
-        assert s.pwr.enabled is True
-        assert s.fvgrev.enabled is False
-
     def test_removed_alert_type_keys_silently_dropped(self):
-        """Legacy JSONB with rev/mac/pin/vrev/rclm keys loads cleanly."""
+        """Legacy JSONB with all removed keys (including pwr/uturn) loads cleanly."""
         raw = {
             "fvgrev": {"enabled": True},
             "rev": {"enabled": True},
@@ -192,6 +175,8 @@ class TestPowerAlertTypeDefaults:
             "pin": {"enabled": True},
             "vrev": {"enabled": True},
             "rclm": {"enabled": False},
+            "pwr": {"enabled": True},
+            "uturn": {"enabled": True},
         }
         s = AlertTypesSettings.model_validate(raw)
         assert s.fvgrev.enabled is True
@@ -201,6 +186,8 @@ class TestPowerAlertTypeDefaults:
         assert not hasattr(s, "pin")
         assert not hasattr(s, "vrev")
         assert not hasattr(s, "rclm")
+        assert not hasattr(s, "pwr")
+        assert not hasattr(s, "uturn")
 
     def test_no_alert_types_enabled_raises(self):
         """All-disabled raises (validator enforces at-least-one-enabled)."""
@@ -209,47 +196,25 @@ class TestPowerAlertTypeDefaults:
         with pytest.raises(ValueError, match="At least one alert type"):
             AlertTypesSettings(
                 fvgrev={"enabled": False},
-                pwr={"enabled": False},
+                bbrev={"enabled": False},
             )
 
-    def test_pwr_accepts_dict(self):
-        """Dict format works (matches DB JSONB load path)."""
-        s = AlertTypesSettings(fvgrev=False, pwr={"enabled": True, "allowed_windows": []})
-        assert s.pwr.enabled is True
-        assert s.pwr.allowed_windows == []
 
+class TestFvgrevLegacyKeyStripping:
+    """FVGREVAlertTypeConfig drops removed keys (rev_dc_exit_enabled,
+    power_dc_exit_enabled) from stored JSONB so old profiles still load."""
 
-class TestFvgrevPowerDcExitFlag:
-    """FVGREVAlertTypeConfig.power_dc_exit_enabled flag."""
-
-    def test_default_false(self):
-        """Defaults to False — opt-in only after backtest validation."""
-        from schemas.trading_profiles import FVGREVAlertTypeConfig
-
-        cfg = FVGREVAlertTypeConfig()
-        assert cfg.power_dc_exit_enabled is False
-
-    def test_can_enable(self):
-        """Profile can opt in by setting True."""
-        from schemas.trading_profiles import FVGREVAlertTypeConfig
-
-        cfg = FVGREVAlertTypeConfig(power_dc_exit_enabled=True)
-        assert cfg.power_dc_exit_enabled is True
-
-    def test_serialization_includes_flag(self):
-        """Roundtrip preserves power_dc_exit_enabled."""
-        from schemas.trading_profiles import FVGREVAlertTypeConfig
-
-        original = FVGREVAlertTypeConfig(enabled=True, power_dc_exit_enabled=True)
-        restored = FVGREVAlertTypeConfig(**original.model_dump())
-        assert restored.power_dc_exit_enabled is True
-
-    def test_stored_rev_dc_exit_enabled_silently_dropped(self):
-        """Legacy JSONB with rev_dc_exit_enabled is silently stripped."""
+    def test_legacy_rev_dc_exit_enabled_silently_dropped(self):
         from schemas.trading_profiles import FVGREVAlertTypeConfig
 
         cfg = FVGREVAlertTypeConfig.model_validate({"enabled": True, "rev_dc_exit_enabled": False})
         assert not hasattr(cfg, "rev_dc_exit_enabled")
+
+    def test_legacy_power_dc_exit_enabled_silently_dropped(self):
+        from schemas.trading_profiles import FVGREVAlertTypeConfig
+
+        cfg = FVGREVAlertTypeConfig.model_validate({"enabled": True, "power_dc_exit_enabled": True})
+        assert not hasattr(cfg, "power_dc_exit_enabled")
 
 
 class TestQualificationSettings:
@@ -260,7 +225,7 @@ class TestQualificationSettings:
         settings = QualificationSettings()
 
         assert settings.alert_types.fvgrev.enabled is True
-        assert settings.alert_types.pwr.enabled is False
+        assert settings.alert_types.bbrev.enabled is False
 
 
 class TestProfileSettingsIntegration:
@@ -273,7 +238,7 @@ class TestProfileSettingsIntegration:
             qualification={
                 "alert_types": {
                     "fvgrev": {"enabled": True},
-                    "pwr": {"enabled": False},
+                    "bbrev": {"enabled": False},
                 },
             },
             management={
@@ -286,7 +251,7 @@ class TestProfileSettingsIntegration:
 
         assert settings.position.ticker == "MES"
         assert settings.qualification.alert_types.fvgrev.enabled is True
-        assert settings.qualification.alert_types.pwr.enabled is False
+        assert settings.qualification.alert_types.bbrev.enabled is False
 
     def test_backward_compat_full_profile(self):
         """Profile with old boolean alert_types format should still work."""
@@ -295,7 +260,7 @@ class TestProfileSettingsIntegration:
             qualification={
                 "alert_types": {
                     "fvgrev": True,
-                    "pwr": False,
+                    "bbrev": False,
                 },
             },
             management={

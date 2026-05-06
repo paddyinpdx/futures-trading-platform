@@ -76,7 +76,6 @@ export function Alerts() {
     const SOURCE_TO_CONFIG_KEY: Record<string, string> = {
       FVGREV: 'fvgrev',
       BBREV_CROSS: 'bbrev',
-      PWR: 'pwr',
     }
 
     const disabled = new Set<string>()

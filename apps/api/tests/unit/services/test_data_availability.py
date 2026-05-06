@@ -463,7 +463,7 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "fvgrev": {"enabled": True},
-                        "pwr": {"enabled": True},
+                        "bbrev": {"enabled": True},
                     },
                 },
             }
@@ -471,7 +471,7 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(profile, "MES")
 
         assert ("FVGREV", "MES") in pairs
-        assert ("PWR", "MES") in pairs
+        assert ("BBREV_CROSS", "MES") in pairs
         assert ("FVGREV", "SPX") not in pairs
 
     def test_stale_trade_alert_ticker_ignored(self):
@@ -501,7 +501,7 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "fvgrev": {"enabled": False},
-                        "pwr": {"enabled": True},
+                        "bbrev": {"enabled": True},
                     },
                 },
             }
@@ -509,7 +509,7 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(profile, "MES")
 
         assert ("FVGREV", "MES") not in pairs
-        assert ("PWR", "MES") in pairs
+        assert ("BBREV_CROSS", "MES") in pairs
 
     def test_all_enabled_types_use_same_ticker(self):
         """All enabled types use the position ticker — no per-type ticker config."""
@@ -520,7 +520,7 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "fvgrev": {"enabled": True},
-                        "pwr": {"enabled": True},
+                        "bbrev": {"enabled": True},
                     },
                 },
             }
@@ -528,7 +528,7 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(profile, "MES")
 
         assert ("FVGREV", "MES") in pairs
-        assert ("PWR", "MES") in pairs
+        assert ("BBREV_CROSS", "MES") in pairs
 
 
 class TestGetEnabledSourceTickerPairs:
@@ -565,7 +565,7 @@ class TestGetEnabledSourceTickerPairs:
                 "qualification": {
                     "alert_types": {
                         "fvgrev": {"enabled": True},
-                        "pwr": {"enabled": True},
+                        "bbrev": {"enabled": True},
                     },
                 },
             }
@@ -573,7 +573,7 @@ class TestGetEnabledSourceTickerPairs:
         pairs = get_enabled_source_ticker_pairs(profile)
 
         assert ("FVGREV", "MES") in pairs
-        assert ("PWR", "MES") in pairs
+        assert ("BBREV_CROSS", "MES") in pairs
 
     def test_disabled_types_excluded(self):
         """Disabled alert types should not appear in pairs."""
@@ -584,7 +584,7 @@ class TestGetEnabledSourceTickerPairs:
                 "qualification": {
                     "alert_types": {
                         "fvgrev": {"enabled": True},
-                        "pwr": {"enabled": False},
+                        "bbrev": {"enabled": False},
                     },
                 },
             }
@@ -592,7 +592,7 @@ class TestGetEnabledSourceTickerPairs:
         pairs = get_enabled_source_ticker_pairs(profile)
 
         assert ("FVGREV", "MES") in pairs
-        assert ("PWR", "MES") not in pairs
+        assert ("BBREV_CROSS", "MES") not in pairs
 
 
 # =============================================================================

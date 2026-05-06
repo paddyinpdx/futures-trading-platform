@@ -93,7 +93,7 @@ function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): Bac
   return results
 }
 
-const ALERT_TYPE_ORDER = ['rev', 'fvgrev', 'bbrev', 'pwr', 'mac']
+const ALERT_TYPE_ORDER = ['fvgrev', 'bbrev']
 
 /** Extract enabled alert type acronyms from a run's config_snapshot. */
 function getEnabledAlertTypes(configSnapshot: Record<string, unknown>): string[] {

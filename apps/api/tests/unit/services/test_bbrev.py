@@ -93,19 +93,19 @@ class TestBBREVAlertTypeConfig:
 
 
 class TestFVGREVAlertTypeConfig:
-    """FVGREVAlertTypeConfig: power_dc_exit_enabled toggle."""
+    """FVGREVAlertTypeConfig: legacy power_dc_exit_enabled key drops silently."""
 
     def test_defaults(self):
         from schemas.trading_profiles import FVGREVAlertTypeConfig
 
         cfg = FVGREVAlertTypeConfig()
-        assert cfg.power_dc_exit_enabled is False
+        assert cfg.enabled is True
 
-    def test_custom_toggles(self):
+    def test_legacy_power_dc_exit_dropped(self):
         from schemas.trading_profiles import FVGREVAlertTypeConfig
 
-        cfg = FVGREVAlertTypeConfig(power_dc_exit_enabled=True)
-        assert cfg.power_dc_exit_enabled is True
+        cfg = FVGREVAlertTypeConfig.model_validate({"enabled": True, "power_dc_exit_enabled": True})
+        assert not hasattr(cfg, "power_dc_exit_enabled")
 
 
 class TestConvertBoolToConfig:
@@ -114,10 +114,9 @@ class TestConvertBoolToConfig:
     def test_bool_true_becomes_enabled_dict(self):
         from schemas.trading_profiles import AlertTypesSettings
 
-        settings = AlertTypesSettings(fvgrev=True, bbrev=True, pwr=False)
+        settings = AlertTypesSettings(fvgrev=True, bbrev=True)
         assert settings.fvgrev.enabled is True
         assert settings.bbrev.enabled is True
-        assert settings.pwr.enabled is False
 
     def test_base_alerttypeconfig_converted_to_subclass(self):
         """When stored JSONB has base AlertTypeConfig (no subclass fields),
@@ -206,21 +205,6 @@ class TestIsBBREVSource:
         assert is_bbrev_source("BBREV_F") is False
 
 
-class TestSameSourceFamily:
-    """same_source_family groups BBREV_CROSS with itself."""
-
-    def test_bbrev_c60_same_family(self):
-        from constants.market import same_source_family
-
-        assert same_source_family("BBREV_CROSS", "BBREV_CROSS") is True
-
-    def test_bbrev_not_pwr(self):
-        from constants.market import same_source_family
-
-        assert same_source_family("BBREV_CROSS", "PWR") is False
-        assert same_source_family("BBREV_CROSS", "FVGREV") is False
-
-
 class TestGetAlertTypeKey:
     """_get_alert_type_key maps BBREV_CROSS to 'bbrev'."""
 
@@ -228,7 +212,8 @@ class TestGetAlertTypeKey:
         from subscribers.alert_subscriber import _get_alert_type_key
 
         assert _get_alert_type_key("FVGREV") == "fvgrev"
-        assert _get_alert_type_key("PWR") == "pwr"
+        # PWR is TTS-only — not in ALERT_TYPE_TO_SOURCES, returns None
+        assert _get_alert_type_key("PWR") is None
 
     def test_bbrev_c60(self):
         from subscribers.alert_subscriber import _get_alert_type_key
@@ -302,11 +287,12 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(settings, "MNQ")
         assert ("BBREV_CROSS", "MNQ") not in pairs
 
-    def test_fvgrev_and_pwr_coexist(self):
-        """FVGREV and PWR alert types should both show up in pairs."""
+    def test_fvgrev_and_bbrev_coexist(self):
+        """FVGREV and BBREV alert types should both show up in pairs."""
         from schemas.trading_profiles import (
             AlertTypeConfig,
             AlertTypesSettings,
+            BBREVAlertTypeConfig,
             ExitSettings,
             ManagementSettings,
             PositionSettings,
@@ -321,7 +307,7 @@ class TestBuildUsableAlertPairs:
             qualification=QualificationSettings(
                 alert_types=AlertTypesSettings(
                     fvgrev=AlertTypeConfig(enabled=True),
-                    pwr=AlertTypeConfig(enabled=True),
+                    bbrev=BBREVAlertTypeConfig(enabled=True, source="BBREV_CROSS"),
                 ),
             ),
             management=ManagementSettings(
@@ -331,7 +317,7 @@ class TestBuildUsableAlertPairs:
         )
         pairs = _build_usable_alert_pairs(settings, "MES")
         assert ("FVGREV", "MES") in pairs
-        assert ("PWR", "MES") in pairs
+        assert ("BBREV_CROSS", "MES") in pairs
 
 
 # =============================================================================
@@ -599,11 +585,9 @@ class TestBBREVCrossWebhookRouting:
     """BBREV_CROSS is routed as a trade alert at every stage of the pipeline."""
 
     def test_bbrev_cross_in_handler_routing(self):
-        from pathlib import Path
+        from shared.alert_constants import TRADE_ALERT_SOURCES
 
-        handler_path = Path(__file__).parent.parent.parent.parent / "handlers" / "alerts.py"
-        handler_source = handler_path.read_text()
-        assert "BBREV_CROSS" in handler_source
+        assert "BBREV_CROSS" in TRADE_ALERT_SOURCES
 
     def test_bbrev_cross_in_backfill_routing(self):
         from routers.alerts_backfill import SOURCE_TO_TYPE

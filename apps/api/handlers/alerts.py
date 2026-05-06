@@ -273,10 +273,15 @@ async def handle_trade_alert(
             "VREV",
             "RCLM",
             "CMB",
+            "S",
+            "E",
             "FVGREV",
             "BBREV_CROSS",
             "BBREV_CROSS_SPX",
             "BBREV_DIV_SPX",
+            "U5",
+            "U15",
+            "U30",
         ):
             direction = parsed.get("direction")
             price = parsed.get("price")

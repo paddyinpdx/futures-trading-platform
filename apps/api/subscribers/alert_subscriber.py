@@ -92,34 +92,6 @@ def _get_alert_type_key(source: str) -> str | None:
     return result
 
 
-# Minimum body ratio for PWR direction_change exits.
-# Full-bodied candles (≥70%) have significantly better exit behavior.
-_POWER_EXIT_MIN_BODY_RATIO = 0.70
-
-
-def _power_candle_passes_body_gate(message: str) -> bool:
-    """Check if a PWR alert's signal candle meets the body ratio threshold.
-
-    PWR payload (v0.20) after TVID:
-      SRC|TVID|TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP
-    """
-    parts = message.split("|")
-    if len(parts) < 12:
-        return True  # Unexpected format — allow by default
-    try:
-        candle_open = float(parts[8])
-        candle_high = float(parts[9])
-        candle_low = float(parts[10])
-        candle_close = float(parts[11])
-    except (ValueError, IndexError):
-        return True
-    candle_range = candle_high - candle_low
-    if candle_range <= 0:
-        return True
-    body_ratio = abs(candle_close - candle_open) / candle_range
-    return body_ratio >= _POWER_EXIT_MIN_BODY_RATIO
-
-
 def _extract_bbrev_bbr(message: str) -> float | None:
     """Extract the BB %B value from a BBREV alert message.
 
@@ -1187,56 +1159,7 @@ class TradeOpeningSubscriber:
                 "trade": None,
             }
 
-        from constants.market import POWER_FAMILY, is_bbrev_source
-
-        # POWER EXIT: close opposing POWER_FAMILY trades (body-gated).
-        # Closes opposing FVGREV only when fvgrev.power_dc_exit_enabled is set.
-        if event.source in POWER_FAMILY:
-            if _power_candle_passes_body_gate(event.message):
-                power_dc_includes_fvgrev = False
-                profile_config_svc = self.get_profile_config_service()
-                if profile_config_svc:
-                    try:
-                        power_exit_settings = await profile_config_svc.get_profile_settings()
-                        if power_exit_settings:
-                            from schemas.trading_profiles import FVGREVAlertTypeConfig
-
-                            fvgrev_cfg = power_exit_settings.qualification.alert_types.fvgrev
-                            if isinstance(fvgrev_cfg, FVGREVAlertTypeConfig):
-                                power_dc_includes_fvgrev = getattr(
-                                    fvgrev_cfg, "power_dc_exit_enabled", False
-                                )
-                    except Exception:  # noqa: BLE001
-                        log_warning("Failed to load FVGREV config for POWER DC exit")
-
-                closed_count = await trading_engine.close_opposing_for_power_exit(
-                    ticker=ticker,
-                    direction=event.direction,
-                    source=event.source,
-                    time_context=effective_time_context,
-                    backtest_run_id=effective_backtest_run_id,
-                    include_fvgrev=power_dc_includes_fvgrev,
-                    closed_by_ref=f"alert:{alert_id}",
-                )
-                if closed_count > 0:
-                    log_info(
-                        f"POWER exit: closed {closed_count} opposing trade(s) "
-                        f"for {event.source} {event.direction}"
-                    )
-            else:
-                log_debug(
-                    f"POWER exit blocked by body ratio gate: {event.source} {event.direction}"
-                )
-
-            qd = event.qualification_details or {}
-            if qd.get("action", "trade") == "exit_only":
-                skip_reason = str(qd.get("skip_reason", "power_exit_only"))
-                await self._set_skip_reason(alert_id, skip_reason, effective_backtest_run_id)
-                return {
-                    "action": "close_only",
-                    "reason": skip_reason,
-                    "trade": None,
-                }
+        from constants.market import is_bbrev_source
 
         try:
             settings: Optional[ProfileSettings] = None

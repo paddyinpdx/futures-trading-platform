@@ -59,9 +59,7 @@ export interface AlertTypeConfig {
 }
 
 // FVGREV alert type config
-export interface FVGREVAlertTypeConfig extends AlertTypeConfig {
-  power_dc_exit_enabled?: boolean
-}
+export type FVGREVAlertTypeConfig = AlertTypeConfig
 
 // BBREV alert type config
 export interface BBREVAlertTypeConfig extends AlertTypeConfig {
@@ -77,7 +75,6 @@ export interface TradingProfileSettings {
     alert_types?: {
       fvgrev?: FVGREVAlertTypeConfig | boolean // FVG zone reversal alerts
       bbrev?: BBREVAlertTypeConfig | boolean // BB %B crossover alerts
-      pwr?: AlertTypeConfig | boolean // Power move alerts
     }
     gates?: {
       level_congestion?: {

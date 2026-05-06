@@ -54,13 +54,6 @@ PRE_ON_BE_BUFFER_POINTS: dict[str, float] = {
     "MNQ": 12.5,
 }
 
-# Source families — sources that are considered equivalent for direction_change logic.
-# POWER_FAMILY: sources emitted by indicators/power-move.pine that participate
-# in same-family opposing-exit closes. PIN is a separate trade-opening source
-# but is NOT in POWER_FAMILY — it has no mutual-exit relationship with PWR.
-# VREV/RCLM are TTS-only (see TTS_ONLY_SOURCES in services/data_availability.py).
-POWER_FAMILY: frozenset[str] = frozenset({"PWR"})
-
 # Prevents opening trades that will be immediately closed by the monitoring
 # CB on the first adverse tick (production incident 2026-04-07)
 CB_ENTRY_BUFFER_FACTOR: float = 0.90
@@ -69,15 +62,6 @@ CB_ENTRY_BUFFER_FACTOR: float = 0.90
 def is_bbrev_source(source: str | None) -> bool:
     """Check if a source is BBREV_CROSS."""
     return source is not None and source == "BBREV_CROSS"
-
-
-def same_source_family(s1: str | None, s2: str | None) -> bool:
-    """Check if two alert sources belong to the same source family."""
-    if s1 in POWER_FAMILY and s2 in POWER_FAMILY:
-        return True
-    if is_bbrev_source(s1) and is_bbrev_source(s2):
-        return True
-    return s1 == s2
 
 
 def date_to_utc_range(

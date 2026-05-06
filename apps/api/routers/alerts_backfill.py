@@ -192,18 +192,24 @@ def _clean_price(raw: str) -> Decimal:
 # Type definitions
 DataType = Literal["trade_alerts", "levels", "zones", "level_alerts", "auto"]
 
-# Source prefix to data type mapping for smart routing
+# Source prefix to data type mapping for smart routing.
 SOURCE_TO_TYPE: dict[str, DataType] = {
-    # Trade alerts
+    # Trade alerts (mirrors TRADE_ALERT_SOURCES — apps/shared isn't on the
+    # API container's path so we list inline here).
     "PWR": "trade_alerts",
     "PIN": "trade_alerts",
     "VREV": "trade_alerts",
     "RCLM": "trade_alerts",
     "CMB": "trade_alerts",
+    "S": "trade_alerts",
+    "E": "trade_alerts",
     "FVGREV": "trade_alerts",
     "BBREV_CROSS": "trade_alerts",
     "BBREV_CROSS_SPX": "trade_alerts",
     "BBREV_DIV_SPX": "trade_alerts",
+    "U5": "trade_alerts",
+    "U15": "trade_alerts",
+    "U30": "trade_alerts",
     # Levels
     "MA": "levels",
     "KDL": "levels",

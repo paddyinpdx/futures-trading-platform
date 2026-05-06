@@ -20,10 +20,15 @@ TRADE_ALERT_SOURCES = {
     "VREV",
     "RCLM",
     "CMB",
+    "S",
+    "E",
     "FVGREV",
     "BBREV_CROSS",
     "BBREV_CROSS_SPX",
     "BBREV_DIV_SPX",
+    "U5",
+    "U15",
+    "U30",
 }
 
 # Context alert source prefixes - these provide market context data
