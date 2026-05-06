@@ -55,8 +55,13 @@ def _make_ib_trade(
     symbol: str = "MES",
     local_symbol: str = "MESM6",
     log_times: list[datetime] | None = None,
+    fills: list[tuple[float, float, datetime]] | None = None,
 ):
-    """Build a SimpleNamespace mimicking ib_async's Trade(order, contract, orderStatus, log)."""
+    """Build a SimpleNamespace mimicking ib_async's Trade(order, contract, orderStatus, log, fills).
+
+    ``fills`` is a list of ``(shares, price, time)`` tuples populating
+    ``trade.fills[].execution`` for sync-pulled order tests.
+    """
     order = SimpleNamespace(
         permId=perm_id,
         orderId=order_id,
@@ -80,7 +85,13 @@ def _make_ib_trade(
         avgFillPrice=avg_fill_price,
     )
     log = [SimpleNamespace(time=t) for t in (log_times or [])]
-    return SimpleNamespace(order=order, contract=contract, orderStatus=order_status, log=log)
+    fill_objs = [
+        SimpleNamespace(execution=SimpleNamespace(shares=s, price=p, time=t))
+        for s, p, t in (fills or [])
+    ]
+    return SimpleNamespace(
+        order=order, contract=contract, orderStatus=order_status, log=log, fills=fill_objs
+    )
 
 
 class TestStoreOrderEvent:
@@ -186,6 +197,117 @@ class TestStoreOrderEvent:
         assert data["filled_qty"] == 1.0
         assert data["remaining_qty"] == 0.0
         assert data["avg_fill_price"] == 6005.25
+
+    @pytest.mark.asyncio
+    async def test_sync_pulled_filled_order_derives_from_fills(self, service):
+        """Sync-pulled orders (reqCompletedOrders/reqAllOpenOrders) arrive with
+        empty orderStatus.filled/avgFillPrice and totalQuantity=0; execution
+        detail lives on trade.fills[]. Without the fallback, the Orders modal
+        renders 'Qty 0, Avg Fill —' for filled orders Keryx didn't capture
+        via live status events (the user's 2026-05-06 manual close).
+        """
+        fill_t0 = datetime(2026, 5, 6, 14, 17, 30, tzinfo=timezone.utc)
+        fill_t1 = datetime(2026, 5, 6, 14, 17, 31, tzinfo=timezone.utc)
+        ib_trade = _make_ib_trade(
+            perm_id=7001,
+            order_id=800,
+            action="BUY",
+            order_type="MKT",
+            quantity=0.0,
+            lmt_price=None,
+            status="Filled",
+            filled=0.0,
+            remaining=0.0,
+            avg_fill_price=0.0,
+            log_times=[],
+            fills=[(1.0, 28430.0, fill_t1), (1.0, 28431.0, fill_t0)],
+        )
+
+        await service._store_order_event(ib_trade)
+
+        data = service._orders_repo.upsert.await_args[0][0]
+        assert data["status"] == "Filled"
+        assert data["quantity"] == 2.0
+        assert data["filled_qty"] == 2.0
+        assert data["avg_fill_price"] == pytest.approx(28430.5)
+        assert data["submitted_at"] == fill_t0  # earliest fill time, not now()
+
+    @pytest.mark.asyncio
+    async def test_sync_pulled_filled_order_debounces_on_repeated_poll(self, service):
+        """A second sync_orders call returning the same IBTrade must hit the
+        debounce cache, not re-derive + re-upsert.
+
+        Regression guard: cache keying on raw orderStatus.filled (always 0 for
+        sync) while storing the derived value (e.g. 2.0) would cause every
+        sync poll to look like a state change.
+        """
+        fill_t = datetime(2026, 5, 6, 14, 17, 30, tzinfo=timezone.utc)
+        ib_trade = _make_ib_trade(
+            perm_id=7002,
+            order_id=801,
+            quantity=0.0,
+            status="Filled",
+            filled=0.0,
+            remaining=0.0,
+            avg_fill_price=0.0,
+            log_times=[],
+            fills=[(2.0, 28430.0, fill_t)],
+        )
+
+        await service._store_order_event(ib_trade)
+        await service._store_order_event(ib_trade)
+
+        assert service._orders_repo.upsert.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_sync_pulled_filled_order_prefers_log_submitted_at(self, service):
+        """When the sync result still carries a log entry (rare but possible),
+        log[0].time wins over the fills-derived earliest execution time.
+        Live event parity: log_entries always seeds submitted_at.
+        """
+        log_t = datetime(2026, 5, 6, 14, 17, 0, tzinfo=timezone.utc)
+        fill_t = datetime(2026, 5, 6, 14, 17, 30, tzinfo=timezone.utc)
+        ib_trade = _make_ib_trade(
+            perm_id=7003,
+            order_id=802,
+            quantity=0.0,
+            status="Filled",
+            filled=0.0,
+            remaining=0.0,
+            log_times=[log_t],
+            fills=[(2.0, 28430.0, fill_t)],
+        )
+
+        await service._store_order_event(ib_trade)
+
+        data = service._orders_repo.upsert.await_args[0][0]
+        assert data["submitted_at"] == log_t
+        assert data["filled_qty"] == 2.0  # fills still derive qty
+
+    @pytest.mark.asyncio
+    async def test_live_filled_event_does_not_use_fills_fallback(self, service):
+        """Live orderStatus events have populated filled/avgFillPrice; the
+        fills[] fallback must NOT trigger and override them. (Trigger condition
+        is filled_qty == 0; this guards against accidental scope creep.)
+        """
+        ib_trade = _make_ib_trade(
+            perm_id=7004,
+            order_id=803,
+            quantity=2.0,
+            status="Filled",
+            filled=2.0,
+            remaining=0.0,
+            avg_fill_price=28000.0,
+            log_times=[datetime(2026, 5, 6, 14, 17, 0, tzinfo=timezone.utc)],
+            fills=[(99.0, 99999.0, datetime(2026, 1, 1, tzinfo=timezone.utc))],
+        )
+
+        await service._store_order_event(ib_trade)
+
+        data = service._orders_repo.upsert.await_args[0][0]
+        assert data["quantity"] == 2.0
+        assert data["filled_qty"] == 2.0
+        assert data["avg_fill_price"] == 28000.0
 
     @pytest.mark.asyncio
     async def test_oca_stop_order_projects_aux_price(self, service):

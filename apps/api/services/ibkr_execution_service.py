@@ -426,6 +426,42 @@ class IBKRExecutionService:
         filled_qty = float(getattr(status, "filled", 0) or 0)
         remaining_qty = float(getattr(status, "remaining", 0) or 0)
 
+        def _coerce_price(val: object) -> Optional[float]:
+            try:
+                f = float(val)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return None
+            if math.isnan(f) or f == 0.0:
+                return None
+            return f
+
+        # IBKR's reqCompletedOrders / reqAllOpenOrders returns sync-pulled
+        # orders with empty orderStatus.filled/avgFillPrice and (sometimes)
+        # totalQuantity=0; the actual execution detail lives on trade.fills[].
+        # Derive these BEFORE the cache check so the (status, filled, remaining)
+        # tuple matches what was stored — otherwise sync-pulled rows would
+        # re-derive + re-upsert on every poll.
+        fills = list(getattr(trade, "fills", None) or [])
+        quantity = float(getattr(order, "totalQuantity", 0) or 0)
+        avg_fill_price = _coerce_price(getattr(status, "avgFillPrice", None))
+        derived_submitted_at: Optional[datetime] = None
+        if fills and status_str == "Filled" and filled_qty == 0:
+            shares_total = sum(float(getattr(f.execution, "shares", 0) or 0) for f in fills)
+            notional = sum(
+                float(getattr(f.execution, "shares", 0) or 0)
+                * float(getattr(f.execution, "price", 0) or 0)
+                for f in fills
+            )
+            if shares_total > 0:
+                filled_qty = shares_total
+                if quantity == 0:
+                    quantity = shares_total
+                if avg_fill_price is None:
+                    avg_fill_price = notional / shares_total
+                exec_times = [f.execution.time for f in fills if getattr(f.execution, "time", None)]
+                if exec_times:
+                    derived_submitted_at = min(exec_times)
+
         cached = self._order_event_cache.get(perm_id)
         cached_trade_id = cached[3] if cached else None
         if cached and cached[:3] == (status_str, filled_qty, remaining_qty):
@@ -447,17 +483,8 @@ class IBKRExecutionService:
 
         log_entries = trade.log or []
         now = datetime.now(timezone.utc)
-        submitted_at = log_entries[0].time if log_entries else now
+        submitted_at = log_entries[0].time if log_entries else (derived_submitted_at or now)
         last_status_at = log_entries[-1].time if log_entries else now
-
-        def _coerce_price(val: object) -> Optional[float]:
-            try:
-                f = float(val)  # type: ignore[arg-type]
-            except (TypeError, ValueError):
-                return None
-            if math.isnan(f) or f == 0.0:
-                return None
-            return f
 
         data: TradeOrderIbkrInput = {
             "perm_id": perm_id,
@@ -467,7 +494,7 @@ class IBKRExecutionService:
             "contract_ticker": contract_ticker,
             "action": str(getattr(order, "action", "") or ""),
             "order_type": str(getattr(order, "orderType", "") or ""),
-            "quantity": float(getattr(order, "totalQuantity", 0) or 0),
+            "quantity": quantity,
             "limit_price": _coerce_price(getattr(order, "lmtPrice", None)),
             "aux_price": _coerce_price(getattr(order, "auxPrice", None)),
             "tif": str(getattr(order, "tif", "") or "") or None,
@@ -479,7 +506,7 @@ class IBKRExecutionService:
             "status": status_str,
             "filled_qty": filled_qty,
             "remaining_qty": remaining_qty,
-            "avg_fill_price": _coerce_price(getattr(status, "avgFillPrice", None)),
+            "avg_fill_price": avg_fill_price,
             "submitted_at": submitted_at,
             "last_status_at": last_status_at,
         }
