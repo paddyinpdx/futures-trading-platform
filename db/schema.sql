@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict t7EChmf4jUUuhVO6Ytiwk2JhxIfip6OaweK6eAgpJiQzlJeS2a5KO3hETPoYeAG
+\restrict GkDhHGI3ZgioprVhvJnJzSQO1jCvJvbaej2Jy6ZuYB64YbBtnZjXEnAfEaZVdGr
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -709,7 +709,8 @@ CREATE TABLE public.trade_executions_ibkr (
     realized_pnl numeric(10,4),
     executed_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now(),
-    contract_ticker text
+    contract_ticker text,
+    client_id integer
 );
 
 
@@ -844,7 +845,8 @@ CREATE TABLE public.trade_orders_ibkr (
     submitted_at timestamp with time zone NOT NULL,
     last_status_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    client_id integer
 );
 
 
@@ -1779,6 +1781,13 @@ CREATE INDEX idx_trade_exec_ibkr_trade_id ON public.trade_executions_ibkr USING 
 
 
 --
+-- Name: idx_trade_executions_ibkr_client_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_executions_ibkr_client_id ON public.trade_executions_ibkr USING btree (client_id);
+
+
+--
 -- Name: idx_trade_exits_exit_order_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1804,6 +1813,13 @@ CREATE INDEX idx_trade_logs_context_time ON public.trade_logs USING btree (trade
 --
 
 CREATE INDEX idx_trade_logs_trade_id ON public.trade_logs USING btree (trade_id);
+
+
+--
+-- Name: idx_trade_orders_ibkr_client_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_orders_ibkr_client_id ON public.trade_orders_ibkr USING btree (client_id);
 
 
 --
@@ -2047,5 +2063,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict t7EChmf4jUUuhVO6Ytiwk2JhxIfip6OaweK6eAgpJiQzlJeS2a5KO3hETPoYeAG
+\unrestrict GkDhHGI3ZgioprVhvJnJzSQO1jCvJvbaej2Jy6ZuYB64YbBtnZjXEnAfEaZVdGr
 
