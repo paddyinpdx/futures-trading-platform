@@ -1679,6 +1679,24 @@ class TradeRepository(BaseRepository):
         """
         return cast(List[TradeRow], await self.fetch("SELECT * FROM trades WHERE status = 'open'"))
 
+    async def get_active_trades(self) -> List[TradeRow]:
+        """Open + pending trades — every row whose IBKR order IDs may be live.
+
+        Reconciliation's orphan-order check needs the broader set: a pending
+        trade has a working entry LMT (and, post-attached-stop, a server-held
+        guard stop) at IBKR before its parent fills, so its entry_order_id
+        and stop_order_id must be in the known-orders set. ``get_all_open_trades``
+        only returns status='open', which lets the orphan check false-flag
+        Keryx's own working LMTs.
+
+        Excludes 'closing' (mid-exit divergence is expected) and pre-submit
+        states ('cancelled', 'expired', 'invalidated', 'closed').
+        """
+        return cast(
+            List[TradeRow],
+            await self.fetch("SELECT * FROM trades WHERE status IN ('open', 'pending')"),
+        )
+
     async def create_trade(self, trade_data: TradeCreateInput) -> TradeRow:
         """
         Create a new open trade.

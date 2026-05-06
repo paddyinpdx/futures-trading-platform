@@ -85,12 +85,17 @@ class IBKRReconciliationService:
         if not self._ibkr or not self._ibkr.is_connected():
             return []
 
-        all_open = await self._trade_repo.get_all_open_trades()
+        all_active = await self._trade_repo.get_active_trades()
         # Exclude backtest trades and trades currently mid-close (in-flight
         # exit fill is expected divergence we shouldn't page on).
-        open_trades = [
-            t for t in all_open if not t.get("backtest_run_id") and t.get("status") != "closing"
+        active_trades = [
+            t for t in all_active if not t.get("backtest_run_id") and t.get("status") != "closing"
         ]
+        # Position/ghost/stale/unprotected checks need filled positions only;
+        # a pending trade has no IBKR position yet and would manufacture
+        # position_mismatch + ghost_trade alerts. The orphan-order check still
+        # gets active_trades (see get_active_trades docstring).
+        open_trades = [t for t in active_trades if t.get("status") == "open"]
 
         ibkr_positions = await self._ibkr.get_positions()
         ibkr_orders = await self._ibkr.get_open_orders()
@@ -98,7 +103,7 @@ class IBKRReconciliationService:
         issues: list[ReconciliationIssue] = []
         issues.extend(self._check_position_mismatch(open_trades, ibkr_positions))
         issues.extend(self._check_ghost_trades(open_trades, ibkr_positions))
-        issues.extend(self._check_orphan_orders(open_trades, ibkr_orders))
+        issues.extend(self._check_orphan_orders(active_trades, ibkr_orders))
         issues.extend(await self._check_stale_references(open_trades))
         issues.extend(await self._check_unprotected_positions(open_trades))
         return issues
