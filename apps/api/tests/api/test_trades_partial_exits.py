@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.conftest import in_session_now
+from tests.conftest import in_session_now, in_session_open_close
 
 
 class TestOpenTradesPartialExits:
@@ -345,8 +345,7 @@ class TestClosedTradesPartialExits:
             '{"tags": [], "action": "trade"}',
         )
 
-        opened_at = in_session_now()
-        close_time = opened_at + timedelta(minutes=45)
+        opened_at, close_time = in_session_open_close(duration_minutes=45)
         await db_pool.execute(
             """
             INSERT INTO trades (
@@ -493,8 +492,7 @@ class TestClosedTradesPartialExits:
             '{"tags": [], "action": "trade"}',
         )
 
-        opened_at = in_session_now()
-        close_time = opened_at + timedelta(minutes=15)
+        opened_at, close_time = in_session_open_close(duration_minutes=15)
         await db_pool.execute(
             """
             INSERT INTO trades (
@@ -1007,8 +1005,7 @@ class TestShortPositionPartialExits:
             '{"tags": [], "action": "trade"}',
         )
 
-        opened_at = in_session_now()
-        close_time = opened_at + timedelta(minutes=45)
+        opened_at, close_time = in_session_open_close(duration_minutes=45)
         await db_pool.execute(
             """
             INSERT INTO trades (

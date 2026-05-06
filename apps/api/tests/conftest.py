@@ -35,7 +35,7 @@ import pytest
 from httpx import AsyncClient
 
 
-def in_session_now() -> datetime:
+def in_session_now(headroom_minutes: int = 60) -> datetime:
     """Return a UTC timestamp guaranteed to fall within the current trading session window.
 
     Use this in tests (instead of ``datetime.now(timezone.utc)``) when inserting
@@ -43,14 +43,35 @@ def in_session_now() -> datetime:
     queries. On weekend/holiday gaps when no session is active (e.g. Sat 3 PM PT
     through Sun 3 PM PT), ``session_range_utc(trading_date_for(now))`` returns
     a future window — wall-clock ``now()`` falls outside it and rows get filtered.
+
+    ``headroom_minutes`` (default 60) shifts the returned timestamp earlier
+    when the session is about to end, so callers adding ``returned + delta``
+    for downstream timestamps keep both endpoints in the same session. The
+    60-min default safely handles the typical test pattern of opening at
+    ``now`` and closing 5-45 minutes later. Callers needing a larger
+    extension should pass an explicit ``headroom_minutes``. For paired
+    ``(opened_at, closed_at)`` see ``in_session_open_close()``.
     """
     from utils.time import now_pt, session_range_utc, trading_date_for
 
     now_utc = datetime.now(timezone.utc)
     start_utc, end_utc = session_range_utc(trading_date_for(now_pt()))
-    if start_utc <= now_utc < end_utc:
+    safe_end = end_utc - timedelta(minutes=headroom_minutes)
+    if start_utc <= now_utc < safe_end:
         return now_utc
     return start_utc + timedelta(minutes=1)
+
+
+def in_session_open_close(duration_minutes: int) -> tuple[datetime, datetime]:
+    """Return ``(opened_at, closed_at)`` UTC timestamps both in the current session.
+
+    The pair is ``duration_minutes`` apart. Headroom is added so the close
+    can't spill into the next session even when the test runs near today's
+    15:00 PT boundary. Tests need only specify the duration once; the
+    helper handles the boundary math.
+    """
+    opened_at = in_session_now(headroom_minutes=duration_minutes + 5)
+    return opened_at, opened_at + timedelta(minutes=duration_minutes)
 
 
 # ============= Configuration =============
