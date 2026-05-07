@@ -77,6 +77,7 @@ from events import (
     TradeOpenedEvent,
     TradePendingEvent,
     TradePartialCloseEvent,
+    TradeSettingsChangedEvent,
     TradeTriggeredEvent,
     get_event_bus,
 )
@@ -1396,6 +1397,18 @@ class TradeService:
                 else:
                     await self._trade_logger.log_broker_error(
                         trade_id, "modify stop (tighter)", f"target=${stop_price:.2f}"
+                    )
+
+            if time_context is None:
+                refreshed = await self.trade_repo.get_trade_by_id(trade_id)
+                if refreshed:
+                    await get_event_bus().publish(
+                        "TradeSettingsChangedEvent",
+                        TradeSettingsChangedEvent(
+                            trade=refreshed,
+                            timestamp=datetime.now(pytz.UTC),
+                            changed_fields=["stop_loss", "tighter_stop_triggered"],
+                        ),
                     )
 
         # Execute partial close exits
