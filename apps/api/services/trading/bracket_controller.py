@@ -647,7 +647,20 @@ class BracketController:
 
         # Build new exit legs from updated exit_settings.
         if new_stop_price is not None:
-            await self._trade_repo.update_trade_stop_price(trade_id, new_stop_price)
+            # Preserve existing stop level/tvid — _perform_modify only changes
+            # price. update_trade_stop_price strips level/tvid when called
+            # without them, which would wipe the label the caller just wrote
+            # and render the trade card stop as "Custom".
+            exit_raw = safe_jsonb(trade.get("exit_settings"))
+            sl = exit_raw.get("stop_loss") if isinstance(exit_raw, dict) else None
+            existing_level = sl.get("level") if isinstance(sl, dict) else None
+            existing_tvid = sl.get("tvid") if isinstance(sl, dict) else None
+            await self._trade_repo.update_trade_stop_price(
+                trade_id,
+                new_stop_price,
+                stop_level=existing_level,
+                stop_tvid=existing_tvid,
+            )
             trade = await self._trade_repo.get_trade_by_id(trade_id) or trade
         if new_tp_prices is not None:
             await self._update_tp_prices_in_settings(trade_id, new_tp_prices)
