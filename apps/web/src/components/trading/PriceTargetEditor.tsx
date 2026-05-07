@@ -389,6 +389,12 @@ export function PriceTargetEditor({
           const fallbackPrice = Math.round(computedPrice * 100) / 100
           const level = t.level ?? 'custom'
 
+          // Synthetic bracket-padding slot — not user-configurable. Skipping
+          // here prevents the editor from re-submitting it as a real target
+          // (which would cause the backend to pad another placeholder, leaving
+          // duplicate +1500 entries in exit_settings.targets).
+          if (level === 'placeholder') continue
+
           if (level === 'remainder') {
             hasRemainder = true
             setRemainderEnabled(true)

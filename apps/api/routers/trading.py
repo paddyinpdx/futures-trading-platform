@@ -875,7 +875,10 @@ async def update_trade_price_profit_target(
 
     user_real: list[TargetDict] = []
     if body.targets is not None:
-        non_zero = [t for t in body.targets if t.quantity > 0]
+        # level='placeholder' is a server-only sentinel for bracket padding.
+        # If the client echoes one back (stale state), drop it before padding
+        # to avoid duplicating the +1500 slot.
+        non_zero = [t for t in body.targets if t.quantity > 0 and t.level != "placeholder"]
         if len(non_zero) > 2:
             raise HTTPException(
                 status_code=422,

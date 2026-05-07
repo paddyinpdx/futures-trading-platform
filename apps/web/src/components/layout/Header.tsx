@@ -4,7 +4,6 @@ import { AudioPlayer } from '@/components/common/AudioPlayer'
 import { ConnectionStatus } from '@/components/common/ConnectionStatus'
 import { TTSSettingsDialog } from '@/components/common/TTSSettingsDialog'
 import { TickerDisplay } from '@/components/layout/TickerDisplay'
-import { IBKRExecutionsDialog } from '@/components/trading/IBKRExecutionsDialog'
 import { IBKROrdersDialog } from '@/components/trading/IBKROrdersDialog'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -22,7 +21,6 @@ const formatDate = (dateStr: string): string => {
 }
 
 export function Header() {
-  const [showFills, setShowFills] = useState(false)
   const [showOrders, setShowOrders] = useState(false)
   const [showTTSSettings, setShowTTSSettings] = useState(false)
   const {
@@ -106,12 +104,6 @@ export function Header() {
             {ibkrPnl !== null && (
               <div className='flex items-center gap-3'>
                 <button
-                  onClick={() => setShowFills(true)}
-                  className='text-xs px-2.5 py-1 rounded border border-blue-500/30 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 hover:text-blue-300 transition-colors font-medium mt-[15px]'
-                >
-                  Fills
-                </button>
-                <button
                   onClick={() => setShowOrders(true)}
                   className='text-xs px-2.5 py-1 rounded border border-blue-500/30 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 hover:text-blue-300 transition-colors font-medium mt-[15px]'
                 >
@@ -133,7 +125,7 @@ export function Header() {
                           >
                             <p className='text-xs'>
                               {unlinkedFillCount} fill{unlinkedFillCount !== 1 ? 's' : ''}{' '}
-                              not linked to a Keryx trade. Open Fills to inspect, then sync or
+                              not linked to a Keryx trade. Open Orders to inspect, then sync or
                               manually link them.
                             </p>
                           </TooltipContent>
@@ -169,11 +161,6 @@ export function Header() {
         </div>
       </div>
       <TTSSettingsDialog open={showTTSSettings} onOpenChange={setShowTTSSettings} />
-      <IBKRExecutionsDialog
-        isOpen={showFills}
-        onClose={() => setShowFills(false)}
-        date={dateParam}
-      />
       <IBKROrdersDialog
         isOpen={showOrders}
         onClose={() => setShowOrders(false)}
