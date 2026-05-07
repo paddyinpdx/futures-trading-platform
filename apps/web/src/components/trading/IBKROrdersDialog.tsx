@@ -481,16 +481,20 @@ export function IBKROrdersDialog({ isOpen, onClose, date }: IBKROrdersDialogProp
 
                 {(totalCommission > 0 || totalPnl !== 0) && (
                   <div className='flex gap-6 pt-3 border-t text-sm font-mono'>
-                    {totalCommission > 0 && (
-                      <span className='text-muted-foreground'>
-                        Total commission: ${formatPrice(totalCommission)}
-                      </span>
-                    )}
-                    {totalPnl !== 0 && (
-                      <span className={totalPnl >= 0 ? 'text-green-400' : 'text-red-400'}>
-                        Total P&L: ${formatPrice(totalPnl)}
-                      </span>
-                    )}
+                    <span className={totalPnl >= 0 ? 'text-green-400' : 'text-red-400'}>
+                      Gross P&L: ${formatPrice(totalPnl)}
+                    </span>
+                    <span className='text-muted-foreground'>
+                      Commissions: ${formatPrice(totalCommission)}
+                    </span>
+                    {(() => {
+                      const net = totalPnl - totalCommission
+                      return (
+                        <span className={net >= 0 ? 'text-green-400' : 'text-red-400'}>
+                          Net P&L: ${formatPrice(net)}
+                        </span>
+                      )
+                    })()}
                   </div>
                 )}
               </div>
