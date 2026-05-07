@@ -1569,7 +1569,7 @@ if barstate.islast
 // ============================================================================
 var table monitorTable = na
 if barstate.isfirst
-    monitorTable := table.new(position.top_right, 2, 50, bgcolor=color.white,
+    monitorTable := table.new(position.top_right, 2, 64, bgcolor=color.white,
          border_width=1, border_color=color.new(color.gray, 60),
          frame_width=1, frame_color=color.new(color.gray, 60))
 
@@ -1580,7 +1580,7 @@ f_fmt_time(int t) =>
 dividerBg = color.new(color.gray, 80)
 
 if barstate.islast and not na(monitorTable)
-    table.clear(monitorTable, 0, 0, 1, 49)
+    table.clear(monitorTable, 0, 0, 1, 63)
 
     // State summary flags. Bull and bear states are independent; either or
     // both can be ACTIVE/PENDING simultaneously.
@@ -1588,6 +1588,12 @@ if barstate.islast and not na(monitorTable)
     isBullPending = bullState.dir != 0
     isBearActive  = bearState.alertActive
     isBearPending = bearState.dir != 0
+    // Sub-block: a new pending tracking developing alongside an active alert.
+    // The lib allows try_enter to fire while alertActive=true (replacement
+    // semantics on confirm) — render the new tracking as a separate section
+    // under the ACTIVE block instead of letting the if/else hide it.
+    hasBullPendingSub = isBullActive and isBullPending
+    hasBearPendingSub = isBearActive and isBearPending
     hasBullPendingHtf = not na(pendingHtfBullBx)
     hasBearPendingHtf = not na(pendingHtfBearBx)
     hasBullZone       = array.size(bullishZones) > 0
@@ -1647,6 +1653,45 @@ if barstate.islast and not na(monitorTable)
         table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
         table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
         rowCursor := rowCursor + 12
+        if hasBullPendingSub
+            subZoneHeight = bullState.zoneHigh - bullState.zoneLow
+            subRiskPts = na(bullEffectiveSetupLevel) or na(bullState.extreme) ? na : bullEffectiveSetupLevel - bullState.extreme
+            subRiskClr = na(subRiskPts) ? color.new(color.black, 30) : (subRiskPts > 24 * pointScale ? color.red : (subRiskPts > 16 * pointScale ? color.blue : color.green))
+            subEmaCountStr = str.tostring(above2) + "/2"
+            subEmaCountClr = above2 == 2 ? color.green : color.new(color.black, 30)
+            table.cell(monitorTable, 0, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 1, htfLabel + " Zone TVID", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 1, bullState.zoneTvid, bgcolor=color.new(color.green, 60), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 2, "Confirmed at", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 2, f_fmt_time(bullTrackingDetectTime), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Upper", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bullState.zoneHigh, "#.##"), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Lower", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 4, str.tostring(bullState.zoneLow, "#.##"), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 5, htfLabel + " Zone Height", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 5, str.tostring(subZoneHeight, "#.##"), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 6, "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 6, "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 7, "Alert Status", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 7, "PENDING", text_color=color.black, bgcolor=color.new(color.blue, 60), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 8, "Direction", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 8, "Long", text_color=color.white, bgcolor=color.green, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 9, "Close > 8 EMA", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 9, subEmaCountStr, text_color=subEmaCountClr, text_size=size.small)
+            if not na(bullEffectiveSetupLevel)
+                table.cell(monitorTable, 0, rowCursor + 10, "Close above", text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullEffectiveSetupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
+                table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+                table.cell(monitorTable, 0, rowCursor + 12, "Risk Points", text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 12, str.tostring(subRiskPts, "#.##"), text_color=subRiskClr, text_size=size.small)
+            else
+                table.cell(monitorTable, 0, rowCursor + 10, "Close above", text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 10, "—", text_color=entryColor, text_size=size.small)
+                table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+            rowCursor := rowCursor + 13
     else if isBullPending
         zoneHeight = bullState.zoneHigh - bullState.zoneLow
         riskPts = na(bullEffectiveSetupLevel) or na(bullState.extreme) ? na : bullEffectiveSetupLevel - bullState.extreme
@@ -1721,6 +1766,45 @@ if barstate.islast and not na(monitorTable)
         table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
         table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
         rowCursor := rowCursor + 12
+        if hasBearPendingSub
+            subZoneHeight = bearState.zoneHigh - bearState.zoneLow
+            subRiskPts = na(bearEffectiveSetupLevel) or na(bearState.extreme) ? na : bearState.extreme - bearEffectiveSetupLevel
+            subRiskClr = na(subRiskPts) ? color.new(color.black, 30) : (subRiskPts > 24 * pointScale ? color.red : (subRiskPts > 16 * pointScale ? color.blue : color.green))
+            subEmaCountStr = str.tostring(below2) + "/2"
+            subEmaCountClr = below2 == 2 ? color.green : color.new(color.black, 30)
+            table.cell(monitorTable, 0, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 1, htfLabel + " Zone TVID", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 1, bearState.zoneTvid, bgcolor=color.new(color.red, 60), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 2, "Confirmed at", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 2, f_fmt_time(bearTrackingDetectTime), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Upper", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bearState.zoneHigh, "#.##"), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Lower", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 4, str.tostring(bearState.zoneLow, "#.##"), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 5, htfLabel + " Zone Height", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 5, str.tostring(subZoneHeight, "#.##"), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 6, "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 6, "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 7, "Alert Status", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 7, "PENDING", text_color=color.black, bgcolor=color.new(color.blue, 60), text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 8, "Direction", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 8, "Short", text_color=color.white, bgcolor=color.red, text_size=size.small)
+            table.cell(monitorTable, 0, rowCursor + 9, "Close < 8 EMA", text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 9, subEmaCountStr, text_color=subEmaCountClr, text_size=size.small)
+            if not na(bearEffectiveSetupLevel)
+                table.cell(monitorTable, 0, rowCursor + 10, "Close below", text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearEffectiveSetupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
+                table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+                table.cell(monitorTable, 0, rowCursor + 12, "Risk Points", text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 12, str.tostring(subRiskPts, "#.##"), text_color=subRiskClr, text_size=size.small)
+            else
+                table.cell(monitorTable, 0, rowCursor + 10, "Close below", text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 10, "—", text_color=entryColor, text_size=size.small)
+                table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+            rowCursor := rowCursor + 13
     else if isBearPending
         zoneHeight = bearState.zoneHigh - bearState.zoneLow
         riskPts = na(bearEffectiveSetupLevel) or na(bearState.extreme) ? na : bearState.extreme - bearEffectiveSetupLevel
