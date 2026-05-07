@@ -108,9 +108,12 @@ class TradeOrderIbkrRepository(BaseRepository):
                 $22, $23, NOW()
             )
             ON CONFLICT (perm_id) DO UPDATE SET
-                order_id = EXCLUDED.order_id,
+                -- Sync-pulled completed orders return order_id=0 / client_id=0 for orders
+                -- that finished in a prior session. Don't let those zero sentinels clobber
+                -- a real value captured earlier from a real-time event.
+                order_id = COALESCE(NULLIF(EXCLUDED.order_id, 0), trade_orders_ibkr.order_id),
                 trade_id = COALESCE(EXCLUDED.trade_id, trade_orders_ibkr.trade_id),
-                client_id = COALESCE(EXCLUDED.client_id, trade_orders_ibkr.client_id),
+                client_id = COALESCE(NULLIF(EXCLUDED.client_id, 0), trade_orders_ibkr.client_id),
                 quantity = EXCLUDED.quantity,
                 limit_price = EXCLUDED.limit_price,
                 aux_price = EXCLUDED.aux_price,

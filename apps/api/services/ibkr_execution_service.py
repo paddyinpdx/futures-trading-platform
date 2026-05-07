@@ -474,6 +474,31 @@ class IBKRExecutionService:
         contract_ticker = contract.localSymbol if contract else None
 
         order_id = int(getattr(order, "orderId", 0) or 0)
+        client_id_raw = getattr(order, "clientId", None)
+        client_id_int = int(client_id_raw) if client_id_raw is not None else None
+
+        # Sync-pulled completed orders return orderId=0 / clientId=0 for orders that
+        # finished in a prior session. Each Fill carries its own execution.orderId /
+        # clientId though — fall back to those so per-order joins to executions still
+        # resolve and the row attributes the order to the right client.
+        if (order_id == 0 or client_id_int in (None, 0)) and fills:
+            for f in fills:
+                ex = getattr(f, "execution", None)
+                if ex is None:
+                    continue
+                if order_id == 0:
+                    fill_oid = int(getattr(ex, "orderId", 0) or 0)
+                    if fill_oid:
+                        order_id = fill_oid
+                if client_id_int in (None, 0):
+                    fill_cid_raw = getattr(ex, "clientId", None)
+                    if fill_cid_raw is not None:
+                        fill_cid = int(fill_cid_raw)
+                        if fill_cid:
+                            client_id_int = fill_cid
+                if order_id and client_id_int:
+                    break
+
         # Reuse a cached trade_id if we've already resolved it — avoids a
         # find_by_order_id round-trip on every status event for linked orders.
         if cached_trade_id is not None:
@@ -487,8 +512,6 @@ class IBKRExecutionService:
         now = datetime.now(timezone.utc)
         submitted_at = log_entries[0].time if log_entries else (derived_submitted_at or now)
         last_status_at = log_entries[-1].time if log_entries else now
-
-        client_id_raw = getattr(order, "clientId", None)
         data: TradeOrderIbkrInput = {
             "perm_id": perm_id,
             "order_id": order_id,
@@ -506,7 +529,7 @@ class IBKRExecutionService:
             "parent_order_id": int(getattr(order, "parentId", 0) or 0) or None,
             "transmit": bool(getattr(order, "transmit", True)),
             "outside_rth": bool(getattr(order, "outsideRth", False)),
-            "client_id": int(client_id_raw) if client_id_raw is not None else None,
+            "client_id": client_id_int,
             "status": status_str,
             "filled_qty": filled_qty,
             "remaining_qty": remaining_qty,

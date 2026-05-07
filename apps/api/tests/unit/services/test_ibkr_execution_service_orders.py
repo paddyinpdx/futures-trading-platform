@@ -235,6 +235,36 @@ class TestStoreOrderEvent:
         assert data["submitted_at"] == fill_t0  # earliest fill time, not now()
 
     @pytest.mark.asyncio
+    async def test_sync_pulled_order_recovers_order_id_and_client_id_from_fills(self, service):
+        """reqCompletedOrders returns order.orderId=0/clientId=0 for orders that
+        finished in a prior session, but each Fill carries the real values on
+        execution.orderId/clientId. Without this fallback, the row is stored
+        with order_id=0 (no executions can join to it for Comm./P&L) and
+        client_id=0 (rendered as 'Manual' in the dialog).
+        """
+        fill_t = datetime(2026, 5, 6, 14, 17, 30, tzinfo=timezone.utc)
+        ib_trade = _make_ib_trade(
+            perm_id=7003,
+            order_id=0,
+            client_id=0,
+            quantity=0.0,
+            status="Filled",
+            filled=0.0,
+            remaining=0.0,
+            avg_fill_price=0.0,
+            log_times=[],
+            fills=[(2.0, 28430.0, fill_t)],
+        )
+        ib_trade.fills[0].execution.orderId = 84
+        ib_trade.fills[0].execution.clientId = 1
+
+        await service._store_order_event(ib_trade)
+
+        data = service._orders_repo.upsert.await_args[0][0]
+        assert data["order_id"] == 84
+        assert data["client_id"] == 1
+
+    @pytest.mark.asyncio
     async def test_sync_pulled_filled_order_debounces_on_repeated_poll(self, service):
         """A second sync_orders call returning the same IBTrade must hit the
         debounce cache, not re-derive + re-upsert.
