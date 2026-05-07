@@ -317,12 +317,19 @@ minZoneSize = input.float(3.0, "Min Zone Size (MES base pts)", group="Detection"
 fvgFillPct = input.float(100.0, "Fill Threshold (%)", group="Detection", minval=10.0, maxval=100.0,
     tooltip="Fill % at which a zone is considered closed (and excluded from tracking). 100 retains zones until fully filled; lower values close zones earlier. Validated 2026-05-05: 100 outperformed 90 by +$567 / +0.8pp WR over the 1H source TF window — gained 12 new trades at 75% WR vs 9 displaced at 55.6% WR.")
 
-revZoneEntry = input.float(0.0, "Zone Entry Depth (MES base pts)", group="Reversal", minval=0.0) * pointScale
+// Zone entry tolerance: price can tag within 1 MNQ pt OUTSIDE the boundary and
+// still start tracking (catches near-miss wicks that would otherwise be ignored).
+// Hardcoded for MNQ; the negative value flips the threshold check in
+// entry_threshold() so demand triggers at high+1 and supply at low-1.
+revZoneEntry = -1.0
 revOppZoneBuffer = input.float(0.0, "Opposing Zone Buffer (MES base pts)", group="Reversal", minval=0.0,
     tooltip="If a reversal entry would be within N points of an unfilled opposing FVG zone, suppress the alert. 0 = disabled.") * pointScale
 
 maxAttemptsPerZonePerDay = input.int(2, "Max FVGREV attempts per zone per day", group="Reversal", minval=0,
     tooltip="Hard cap on FVGREV alerts per (zone, day). The 1st attempt is the initial reversal; subsequent attempts fire after extreme-breach unlocks the zone. Backtests show attempts 3+ have PF < 1.5 — capping at 2 cuts the long tail without losing meaningful P&L. 0 = unlimited (legacy behavior). 1 = no re-entries at all.")
+
+enableDirectionLock = input.bool(false, "Enable Direction Lock (one direction per day)", group="Reversal",
+    tooltip="When ON, once a long fires no further longs can fire today until price breaches that alert's extreme low (and vice versa for shorts). When OFF (default), both directions can alert freely. Default is OFF — backtest 2026-01-20→2026-04-30 on MNQ showed lock-off netted +$811 / +202 pts vs lock-on, with comparable WR and identical drawdown.")
 
 show5mZones = input.bool(false, "Show 5m Zones Overlay", group="Detection",
     tooltip="Detect and render 5m FVG zones for additional context. Visual only — not used for trade detection.")
@@ -1129,7 +1136,7 @@ if barstate.isconfirmed
             if bullEvent == 3
                 bullSuppressed = false
                 bullSuppressReason = ""
-                if todayDirection == -1
+                if enableDirectionLock and todayDirection == -1
                     bullSuppressed := true
                     bullSuppressReason := "direction_lock_short"
                 if not bullSuppressed and maxAttemptsPerZonePerDay > 0
@@ -1241,7 +1248,7 @@ if barstate.isconfirmed
             if bearEvent == 3
                 bearSuppressed = false
                 bearSuppressReason = ""
-                if todayDirection == 1
+                if enableDirectionLock and todayDirection == 1
                     bearSuppressed := true
                     bearSuppressReason := "direction_lock_long"
                 if not bearSuppressed and maxAttemptsPerZonePerDay > 0
