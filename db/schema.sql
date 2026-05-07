@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict GkDhHGI3ZgioprVhvJnJzSQO1jCvJvbaej2Jy6ZuYB64YbBtnZjXEnAfEaZVdGr
+\restrict EsqTJY1ewgITCof0vCgfUhylZ03mOzRIOAdNJ4xiVOeg0n7MqlAjgkDCUzXAOL9
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -683,6 +683,80 @@ COMMENT ON COLUMN public.trade_alerts.internal_source IS 'For internally generat
 --
 
 COMMENT ON COLUMN public.trade_alerts.metadata IS 'Alert-specific metadata (FVGREV: cancel_pending_price, zone_low, zone_high)';
+
+
+--
+-- Name: trade_brackets; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.trade_brackets (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    trade_id uuid NOT NULL,
+    target_index integer NOT NULL,
+    quantity integer NOT NULL,
+    entry_order_id text,
+    stop_order_id text,
+    tp_order_id text,
+    parent_status text,
+    stop_status text,
+    tp_status text,
+    bracket_state text DEFAULT 'pending'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT trade_brackets_bracket_state_check CHECK ((bracket_state = ANY (ARRAY['pending'::text, 'awaiting_entry'::text, 'placing_exits'::text, 'open'::text, 'modifying'::text, 'degraded'::text, 'closing'::text, 'closed'::text, 'closed_emergency'::text, 'cancelled'::text]))),
+    CONSTRAINT trade_brackets_quantity_check CHECK ((quantity > 0))
+);
+
+
+ALTER TABLE public.trade_brackets OWNER TO keryx;
+
+--
+-- Name: TABLE trade_brackets; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.trade_brackets IS 'One row per native IBKR bracket (parent+SL+TP). N rows per Keryx trade — one per TP slot.';
+
+
+--
+-- Name: COLUMN trade_brackets.target_index; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_brackets.target_index IS 'Which TP slot this bracket serves (0 or 1 in the current 2-TP invariant).';
+
+
+--
+-- Name: COLUMN trade_brackets.quantity; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_brackets.quantity IS 'Contracts on this bracket. parent_qty == sl_qty == tp_qty within a bracket.';
+
+
+--
+-- Name: COLUMN trade_brackets.entry_order_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_brackets.entry_order_id IS 'IBKR orderId for the parent (entry) order of this bracket.';
+
+
+--
+-- Name: COLUMN trade_brackets.stop_order_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_brackets.stop_order_id IS 'IBKR orderId for this bracket''s stop loss leg.';
+
+
+--
+-- Name: COLUMN trade_brackets.tp_order_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_brackets.tp_order_id IS 'IBKR orderId for this bracket''s take-profit leg.';
+
+
+--
+-- Name: COLUMN trade_brackets.bracket_state; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_brackets.bracket_state IS 'Per-bracket lifecycle state. Trade-level state aggregates from these.';
 
 
 --
@@ -1401,6 +1475,22 @@ ALTER TABLE ONLY public.trade_alerts
 
 
 --
+-- Name: trade_brackets trade_brackets_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_brackets
+    ADD CONSTRAINT trade_brackets_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: trade_brackets trade_brackets_trade_id_target_index_key; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_brackets
+    ADD CONSTRAINT trade_brackets_trade_id_target_index_key UNIQUE (trade_id, target_index);
+
+
+--
 -- Name: trade_executions_ibkr trade_executions_ibkr_exec_id_key; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1760,6 +1850,20 @@ CREATE INDEX idx_trade_alerts_timestamp ON public.trade_alerts USING btree (crea
 
 
 --
+-- Name: idx_trade_brackets_active_state; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_brackets_active_state ON public.trade_brackets USING btree (bracket_state) WHERE (bracket_state <> ALL (ARRAY['closed'::text, 'closed_emergency'::text, 'cancelled'::text]));
+
+
+--
+-- Name: idx_trade_brackets_trade_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_brackets_trade_id ON public.trade_brackets USING btree (trade_id);
+
+
+--
 -- Name: idx_trade_exec_ibkr_executed_at; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1997,6 +2101,14 @@ ALTER TABLE ONLY public.trade_alerts
 
 
 --
+-- Name: trade_brackets trade_brackets_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_brackets
+    ADD CONSTRAINT trade_brackets_trade_id_fkey FOREIGN KEY (trade_id) REFERENCES public.trades(id) ON DELETE CASCADE;
+
+
+--
 -- Name: trade_executions_ibkr trade_executions_ibkr_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -2063,5 +2175,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict GkDhHGI3ZgioprVhvJnJzSQO1jCvJvbaej2Jy6ZuYB64YbBtnZjXEnAfEaZVdGr
+\unrestrict EsqTJY1ewgITCof0vCgfUhylZ03mOzRIOAdNJ4xiVOeg0n7MqlAjgkDCUzXAOL9
 

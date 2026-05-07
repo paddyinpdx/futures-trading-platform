@@ -159,6 +159,26 @@ class OcaExitsResult(TypedDict):
     error: Optional[str]
 
 
+class NativeBracketResult(TypedDict):
+    """Return shape from IBKRClient.place_native_bracket.
+
+    A native IBKR bracket: parent (entry) + SL child + TP child, glued by
+    parentId chain. transmit=True only on the TP so all three submit as a
+    single batch. IBKR's bracket primitive auto-cancels the sibling on
+    fill — no OCA group, no Keryx-side cleanup required for that path.
+
+    On partial-placement failure, already-placed legs are cancelled before
+    returning ok=False, so a False result implies no live orders at IBKR
+    for this bracket.
+    """
+
+    ok: bool
+    entry_order_id: Optional[int]
+    stop_order_id: Optional[int]
+    tp_order_id: Optional[int]
+    error: Optional[str]
+
+
 class TradeRow(TypedDict, total=False):
     """Raw database row from trades table."""
 

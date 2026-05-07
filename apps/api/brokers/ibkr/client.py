@@ -37,6 +37,7 @@ from domain.types import (
     BracketTPSlot,
     BrokerOpenOrderDict,
     BrokerPositionDict,
+    NativeBracketResult,
     OcaExitsResult,
     OrderStatusDict,
     ParentOrderResult,
@@ -230,10 +231,11 @@ class IBKRClient:
         """
         Place a market order. EXIT USE ONLY — never call this to open a position.
 
-        Opening orders go through `place_parent_order`, which atomically attaches a
-        guard stop. A standalone market order has no stop, which violates the
-        never-naked invariant. Callers in production are partial-close-exit and
-        the bracket controller's market-exit path; both reduce existing positions.
+        Opening orders go through `place_native_bracket`, which atomically
+        attaches SL+TP children. A standalone market order has no stop, which
+        violates the never-naked invariant. Callers in production are
+        partial-close-exit and the bracket controller's close-path; both
+        reduce existing positions.
 
         Args:
             ticker: Internal ticker (e.g., "MES")
@@ -601,6 +603,179 @@ class IBKRClient:
             "error": None,
         }
 
+    async def place_native_bracket(
+        self,
+        *,
+        ticker: str,
+        direction: str,
+        parent_type: str,
+        quantity: int,
+        sl_price: float,
+        tp_price: float,
+        parent_limit_price: Optional[float] = None,
+    ) -> NativeBracketResult:
+        """Place a native IBKR bracket: parent + SL child + TP child as one batch.
+
+        The three orders share a parentId chain:
+          - parent: transmit=False, no parentId — entry order
+          - SL:     transmit=False, parentId=parent_oid — protective stop
+          - TP:     transmit=True,  parentId=parent_oid — profit target
+
+        IBKR holds parent+children server-side until parent fills, then
+        activates SL and TP atomically. On either child filling, the broker
+        auto-cancels the sibling (native bracket cleanup). No OCA group and
+        no Keryx-side coordination required for the cleanup-on-fill path —
+        contrast with `place_oca_exits`, which uses an explicit OCA group
+        because it has to glue an N-leg structure (1 stop + N TPs) that
+        IBKR can't represent natively.
+
+        parent qty == sl qty == tp qty by construction. This is the design
+        precondition that lets us use parentId for the SL+TP (the qty
+        equality the legacy place_parent_order docstring discusses) — the
+        new design pre-splits multi-TP trades into N single-qty brackets,
+        so no leg ever has a different qty than its siblings.
+
+        Caller is responsible for the marketability check on sl_price and
+        tp_price. A marketable price will fill before the bracket finishes
+        submission and trip the same race conditions place_oca_exits warns
+        about.
+
+        On partial placement failure, already-placed legs are cancelled
+        before returning ok=False, so an ok=False result means no live
+        orders at IBKR for this bracket.
+
+        Args:
+            ticker: Internal ticker (e.g., "MNQ").
+            direction: "long"/"bullish" or "short"/"bearish".
+            parent_type: "market" or "limit".
+            quantity: Contracts on this bracket. Applies to all three legs.
+            sl_price: Absolute stop trigger price.
+            tp_price: Absolute TP limit price.
+            parent_limit_price: Required when parent_type="limit".
+
+        Returns:
+            NativeBracketResult. On success, ok=True with all three order_ids populated.
+        """
+        if parent_type not in ("market", "limit"):
+            raise ValueError(f"parent_type must be 'market' or 'limit' (got {parent_type!r})")
+        if parent_type == "limit" and parent_limit_price is None:
+            raise ValueError("parent_type='limit' requires parent_limit_price")
+        if quantity <= 0:
+            raise ValueError(f"place_native_bracket requires positive quantity (got {quantity})")
+        if sl_price is None or sl_price <= 0:
+            raise ValueError(f"place_native_bracket requires positive sl_price (got {sl_price})")
+        if tp_price is None or tp_price <= 0:
+            raise ValueError(f"place_native_bracket requires positive tp_price (got {tp_price})")
+
+        empty: NativeBracketResult = {
+            "ok": False,
+            "entry_order_id": None,
+            "stop_order_id": None,
+            "tp_order_id": None,
+            "error": None,
+        }
+
+        if not self.is_connected():
+            log_warning(f"Cannot place native bracket: not connected (ticker={ticker})")
+            empty["error"] = "not_connected"
+            return empty
+
+        contract = self._qualified_contracts.get(ticker)
+        if not contract:
+            log_error(f"No qualified contract for {ticker}")
+            empty["error"] = "no_contract"
+            return empty
+
+        from utils.instruments import round_price_for_ticker
+
+        is_long = direction in ("long", "bullish")
+        entry_action = "BUY" if is_long else "SELL"
+        exit_action = "SELL" if is_long else "BUY"
+
+        rounded_parent_limit = (
+            round_price_for_ticker(float(parent_limit_price), ticker)
+            if parent_limit_price is not None
+            else None
+        )
+        rounded_sl = round_price_for_ticker(float(sl_price), ticker)
+        rounded_tp = round_price_for_ticker(float(tp_price), ticker)
+
+        parent_oid = self._ib.client.getReqId()
+        sl_oid = self._ib.client.getReqId()
+        tp_oid = self._ib.client.getReqId()
+
+        parent_order: Order
+        if parent_type == "limit":
+            assert rounded_parent_limit is not None
+            parent_order = LimitOrder(
+                entry_action,
+                quantity,
+                rounded_parent_limit,
+                orderId=parent_oid,
+                transmit=False,
+                outsideRth=True,
+                tif="GTC",
+            )
+        else:
+            parent_order = MarketOrder(
+                entry_action,
+                quantity,
+                orderId=parent_oid,
+                transmit=False,
+                tif="GTC",
+            )
+
+        sl_order = StopOrder(
+            exit_action,
+            quantity,
+            rounded_sl,
+            orderId=sl_oid,
+            parentId=parent_oid,
+            transmit=False,
+            outsideRth=True,
+            tif="GTC",
+        )
+        tp_order = LimitOrder(
+            exit_action,
+            quantity,
+            rounded_tp,
+            orderId=tp_oid,
+            parentId=parent_oid,
+            transmit=True,
+            outsideRth=True,
+            tif="GTC",
+        )
+
+        placed: list[IBTrade] = []
+        try:
+            for order in (parent_order, sl_order, tp_order):
+                ib_trade = self._ib.placeOrder(contract, order)
+                placed.append(ib_trade)
+                self._orders[int(order.orderId)] = ib_trade
+        except Exception as e:  # noqa: BLE001 — IBKR placement failure
+            log_error(f"Native bracket placement failed for {ticker}: {e}")
+            for ib_trade in placed:
+                try:
+                    self._ib.cancelOrder(ib_trade.order)
+                except Exception as ce:  # noqa: BLE001 — cleanup is best-effort
+                    log_warning(f"Cleanup cancel failed for orderId={ib_trade.order.orderId}: {ce}")
+            empty["error"] = f"placement_error:{e}"
+            return empty
+
+        entry_desc = f"LMT @ ${rounded_parent_limit:.2f}" if parent_type == "limit" else "MKT"
+        log_info(
+            f"IBKR native bracket placed: {entry_action} {quantity} {ticker} {entry_desc} "
+            f"(parent={parent_oid}, sl={sl_oid} @ ${rounded_sl:.2f}, "
+            f"tp={tp_oid} @ ${rounded_tp:.2f})"
+        )
+        return {
+            "ok": True,
+            "entry_order_id": parent_oid,
+            "stop_order_id": sl_oid,
+            "tp_order_id": tp_oid,
+            "error": None,
+        }
+
     async def place_emergency_stop(
         self,
         ticker: str,
@@ -648,6 +823,87 @@ class IBKRClient:
         except Exception as e:  # noqa: BLE001 — IBKR placement failure
             log_error(f"Emergency stop placement failed for {ticker}: {e}")
             return None
+
+    async def modify_order(
+        self,
+        order_id: int,
+        *,
+        new_aux_price: Optional[float] = None,
+        new_limit_price: Optional[float] = None,
+        new_quantity: Optional[int] = None,
+    ) -> bool:
+        """Modify an existing order in place via ib_async's same-orderId placeOrder.
+
+        Mutates the tracked Order's fields then re-submits with the same orderId.
+        IBKR treats this as a true modify — the order does not transition through
+        Cancelled, the orderId is preserved, and (verified empirically by
+        test_native_bracket_modify_preserves_oca on 2026-05-07) the parent-child
+        bracket relationship is preserved across the modify.
+
+        At least one of (new_aux_price, new_limit_price, new_quantity) must be
+        provided. Modifying nothing is a programming bug, not a runtime path.
+
+        Returns True if the modify request was submitted to ib_async; False if
+        the order isn't tracked, the client isn't connected, or placeOrder
+        raised. A True result does NOT guarantee IBKR has accepted the modify
+        — caller must observe orderStatus to confirm.
+
+        Args:
+            order_id: IBKR order ID to modify. Must already be tracked
+                (placed via this client).
+            new_aux_price: New stop trigger price for STP / STP_LMT orders.
+            new_limit_price: New limit price for LMT orders.
+            new_quantity: New totalQuantity (contracts).
+
+        Returns:
+            True on submitted modify request, False on failure.
+        """
+        if new_aux_price is None and new_limit_price is None and new_quantity is None:
+            raise ValueError(
+                "modify_order: must provide at least one of "
+                "new_aux_price, new_limit_price, new_quantity"
+            )
+        if new_quantity is not None and new_quantity <= 0:
+            raise ValueError(f"modify_order: new_quantity must be positive (got {new_quantity})")
+        if new_aux_price is not None and new_aux_price <= 0:
+            raise ValueError(f"modify_order: new_aux_price must be positive (got {new_aux_price})")
+        if new_limit_price is not None and new_limit_price <= 0:
+            raise ValueError(
+                f"modify_order: new_limit_price must be positive (got {new_limit_price})"
+            )
+
+        if not self.is_connected():
+            log_warning(f"Cannot modify order: not connected (orderId={order_id})")
+            return False
+
+        ib_trade = self._orders.get(order_id)
+        if not ib_trade:
+            log_error(f"modify_order: orderId={order_id} not found in tracked orders")
+            return False
+
+        order = ib_trade.order
+        if new_aux_price is not None:
+            order.auxPrice = new_aux_price
+        if new_limit_price is not None:
+            order.lmtPrice = new_limit_price
+        if new_quantity is not None:
+            order.totalQuantity = new_quantity
+
+        try:
+            self._ib.placeOrder(ib_trade.contract, order)
+        except Exception as e:  # noqa: BLE001 — IBKR placement failure
+            log_error(f"modify_order: placeOrder raised for orderId={order_id}: {e}")
+            return False
+
+        changes: list[str] = []
+        if new_aux_price is not None:
+            changes.append(f"aux=${new_aux_price:.2f}")
+        if new_limit_price is not None:
+            changes.append(f"lmt=${new_limit_price:.2f}")
+        if new_quantity is not None:
+            changes.append(f"qty={new_quantity}")
+        log_info(f"IBKR order modified: orderId={order_id} ({', '.join(changes)})")
+        return True
 
     async def cancel_order(self, order_id: int) -> bool:
         """
