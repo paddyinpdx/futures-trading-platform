@@ -4,20 +4,25 @@ main.py registers BracketController.on_entry_fill as the entry-fill callback
 on IBKRExecutionService. Each side has its own unit tests, but their
 *signatures* could drift independently and the unit tests would still pass.
 This test pins the contract: hand the real BracketController.on_entry_fill
-to IBKRExecutionService.set_entry_fill_callback, simulate a fill, and verify
-the bracket controller actually places exits.
+to IBKRExecutionService.set_entry_fill_callback, simulate a per-bracket
+fill, and verify the bracket controller transitions the bracket to 'open'.
 
 Why this matters: if the callback signature drifts (e.g., one side adds an
 arg, the other doesn't), live trading fails silently — the parent order
-fills but no exits get placed, and the position sits at IBKR with no stop.
-The kill-switch trips eventually but only after 3 trades have lost their
-brackets. We catch this here instead.
+fills but no exits get tracked, and the position sits at IBKR with no Keryx
+state. The kill-switch trips eventually but only after multiple trades
+have lost their bracket lifecycle. We catch this here instead.
+
+Under the new design (parallel-native-brackets), each Keryx trade has N
+brackets. Each bracket's parent fills independently; exec_service dispatches
+on the bracket's `entry_order_id` and passes that order_id to the callback.
 """
 
 from __future__ import annotations
 
 import json
 from decimal import Decimal
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -45,22 +50,24 @@ def _skip_trade_logs():
 def mock_ibkr():
     ibkr = MagicMock()
     ibkr.is_connected = MagicMock(return_value=True)
-    # get_price is consulted by the marketability check; must return a real number,
-    # not a MagicMock, to avoid TypeError on comparisons.
     ibkr.get_price = MagicMock(return_value=6050.0)
-    ibkr.place_oca_exits = AsyncMock(
-        return_value={
+
+    counter = {"n": 1000}
+
+    async def _place_native_bracket(**kwargs: Any) -> dict[str, Any]:
+        n = counter["n"]
+        counter["n"] += 10
+        return {
             "ok": True,
-            "stop_order_id": 200,
-            "tp_order_ids": {
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
+            "entry_order_id": n,
+            "stop_order_id": n + 1,
+            "tp_order_id": n + 2,
             "error": None,
         }
-    )
-    ibkr.place_emergency_stop = AsyncMock(return_value=999)
-    # verify-after-place: every queried order reports alive with remaining > 0.
+
+    ibkr.place_native_bracket = AsyncMock(side_effect=_place_native_bracket)
+    ibkr.modify_order = AsyncMock(return_value=True)
+    ibkr.cancel_order = AsyncMock(return_value=True)
     ibkr.get_order_status = AsyncMock(
         return_value={
             "status": "Submitted",
@@ -69,12 +76,12 @@ def mock_ibkr():
             "avgFillPrice": 0.0,
         }
     )
-    ibkr.cancel_order = AsyncMock(return_value=True)
+    ibkr.place_market_order = AsyncMock(return_value=99999)
     return ibkr
 
 
-async def _insert_awaiting_entry_trade(db, *, entry_order_id: str = "100", quantity: int = 2):
-    """Insert a trade in 'awaiting_entry' state — parent placed, waiting for fill."""
+async def _insert_pending_trade(db, *, quantity: int = 2):
+    """Insert a trade in 'pending' state for submit_bracket to drive."""
     trade_id = uuid4()
     targets = [
         {
@@ -98,90 +105,95 @@ async def _insert_awaiting_entry_trade(db, *, entry_order_id: str = "100", quant
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
             quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state,
-            entry_order_id
+            opened_at, exit_settings, bracket_state
         ) VALUES (
             $1, 'MES', 'long', $2, 'Test', 'open',
-            $3, $3, $3, NOW(), $4::jsonb, 'awaiting_entry', $5
+            $3, $3, $3, NOW(), $4::jsonb, 'pending'
         )
         """,
         trade_id,
         Decimal("6050.0"),
         quantity,
         exit_settings,
-        entry_order_id,
     )
     return trade_id
 
 
-# =============================================================================
-# Wiring contract
-# =============================================================================
-
-
 class TestEntryFillCallbackWiring:
-    """The signature contract between IBKRExecutionService and BracketController.
+    """Locks the signature contract between IBKRExecutionService and BracketController.
 
     main.py does:
         ibkr_execution_service.set_entry_fill_callback(
             trading_engine.bracket.on_entry_fill
         )
 
-    If either side's signature changes, this binding silently breaks live
-    trading. These tests use both REAL classes to lock the contract.
+    If either side's signature changes, the binding silently breaks live
+    trading. These tests use both REAL classes against testcontainers DB.
     """
 
     @pytest.mark.asyncio
-    async def test_full_entry_fill_drives_bracket_to_open(self, db, mock_ibkr):
-        """A full parent fill → callback fires → bracket places OCA + transitions to 'open'."""
-        trade_id = await _insert_awaiting_entry_trade(db, entry_order_id="100", quantity=2)
+    async def test_full_bracket_entry_fill_drives_bracket_to_open(self, db, mock_ibkr):
+        """A full parent fill on a bracket → callback fires → bracket → 'open'."""
+        trade_id = await _insert_pending_trade(db, quantity=2)
 
-        # Real BracketController; mock the broker only.
         repo = TradeRepository(db)
         repos = Repositories(db)
         logger = TradeLogger(repos)
         bracket = BracketController(mock_ibkr, repo, logger)
 
-        # Real IBKRExecutionService; bracket on_entry_fill is the registered callback.
+        # Place native brackets so trade_brackets rows exist with order IDs.
+        trade = await repo.get_trade_by_id(trade_id)
+        assert trade is not None
+        await bracket.submit_bracket(trade, stop_price=6040.0)
+
+        brackets = await repo.get_brackets_for_trade(trade_id)
+        assert len(brackets) == 2
+        first_parent_oid = int(brackets[0]["entry_order_id"])
+
         exec_service = IBKRExecutionService(db)
         exec_service._trade_repo = repo
         exec_service._exec_repo = MagicMock()
         exec_service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
         exec_service.set_entry_fill_callback(bracket.on_entry_fill)
 
-        # Simulate a fill arriving from IBKR for the parent order (id=100).
-        # cum_qty == quantity → callback fires.
+        # Simulate a fill on the first bracket's parent.
+        # cum_qty == bracket.quantity (1) → callback fires.
         await exec_service._reconcile_exit_fill(
-            trade_id, 100, 6050.0, cum_qty=2.0, avg_price=6050.25
+            trade_id, first_parent_oid, 6050.0, cum_qty=1.0, avg_price=6050.25
         )
 
-        # The full chain: callback → bracket.on_entry_fill → place_oca_exits → DB update.
-        mock_ibkr.place_oca_exits.assert_awaited_once()
+        # After fill: first bracket → open, sibling still awaiting.
+        brackets_after = await repo.get_brackets_for_trade(trade_id)
+        assert brackets_after[0]["bracket_state"] == "open"
+        assert brackets_after[1]["bracket_state"] == "awaiting_entry"
 
-        row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
-        assert row["bracket_state"] == "open", (
-            "After the callback fires, bracket should have transitioned out of "
-            "awaiting_entry into 'open' (exits placed)"
-        )
-        assert row["stop_order_id"] == "200"
-        tp_ids = row["tp_order_ids"]
-        if isinstance(tp_ids, str):
-            tp_ids = json.loads(tp_ids)
-        assert set(tp_ids.keys()) == {"201", "202"}
+        # Trade-level state stays at awaiting_entry until all brackets fill.
+        trade_after = await repo.get_trade_by_id(trade_id)
+        assert trade_after is not None
+        assert trade_after["bracket_state"] == "awaiting_entry"
 
     @pytest.mark.asyncio
-    async def test_partial_fill_does_not_invoke_bracket(self, db, mock_ibkr):
-        """Partial fill (cum_qty < quantity) → no callback → bracket stays 'awaiting_entry'.
-
-        Premature exit placement on partial fills would create a smaller-than-position
-        OCA group; remaining contracts would be unprotected.
-        """
-        trade_id = await _insert_awaiting_entry_trade(db, entry_order_id="100", quantity=2)
+    async def test_partial_fill_on_a_bracket_does_not_invoke_callback(self, db, mock_ibkr):
+        """cum_qty < bracket.quantity → callback must NOT fire. Premature
+        firing would advance the bracket state before the parent fully fills."""
+        trade_id = await _insert_pending_trade(db, quantity=2)
 
         repo = TradeRepository(db)
         repos = Repositories(db)
         logger = TradeLogger(repos)
         bracket = BracketController(mock_ibkr, repo, logger)
+
+        trade = await repo.get_trade_by_id(trade_id)
+        assert trade is not None
+        await bracket.submit_bracket(trade, stop_price=6040.0)
+
+        # Tamper: make this bracket's qty=2 so a cum_qty=1 fill is partial.
+        brackets = await repo.get_brackets_for_trade(trade_id)
+        await db.execute(
+            "UPDATE trade_brackets SET quantity = 2 WHERE id = $1",
+            brackets[0]["id"],
+        )
+        first_parent_oid = int(brackets[0]["entry_order_id"])
 
         exec_service = IBKRExecutionService(db)
         exec_service._trade_repo = repo
@@ -189,11 +201,10 @@ class TestEntryFillCallbackWiring:
         exec_service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
         exec_service.set_entry_fill_callback(bracket.on_entry_fill)
 
-        # Partial: cum=1 of 2. Callback must NOT fire.
+        # cum_qty=1, bracket.quantity=2 → callback gated, no transition.
         await exec_service._reconcile_exit_fill(
-            trade_id, 100, 6050.0, cum_qty=1.0, avg_price=6050.0
+            trade_id, first_parent_oid, 6050.0, cum_qty=1.0, avg_price=6050.0
         )
 
-        mock_ibkr.place_oca_exits.assert_not_awaited()
-        row = await db.fetchrow("SELECT bracket_state FROM trades WHERE id = $1", trade_id)
-        assert row["bracket_state"] == "awaiting_entry"
+        brackets_after = await repo.get_brackets_for_trade(trade_id)
+        assert brackets_after[0]["bracket_state"] == "awaiting_entry"

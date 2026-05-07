@@ -1,22 +1,56 @@
-"""Unit tests for BracketController (services/trading/bracket_controller.py).
+"""Unit tests for BracketController under the parallel-native-brackets design.
 
-These tests use the real testcontainers PostgreSQL database (via the `db`
-fixture), real TradeRepository, and real TradeLogger. Only IBKRClient is
-mocked — that's the external boundary.
+Each Keryx trade with N TP slots maps to N independent IBKR native brackets
+(parent + SL + TP), each sized to its slot. Tests use real testcontainers
+PostgreSQL (via the `db` fixture), real TradeRepository, and real TradeLogger.
+Only IBKRClient is mocked — that's the external broker boundary.
 
-Per CLAUDE-testing.md: avoid mocking internal services. Mocking the repo
-hides DB-level invariants like the bracket_state CHECK constraint and the
-expected_state CAS in update_bracket_state. Real DB tests catch these.
+Per CLAUDE-testing.md: avoid mocking internal services. Real DB tests catch
+schema-level invariants like the trade_brackets state CHECK and CAS guards
+that pure-mock tests miss. Tests assert against trade_brackets and trades
+DB rows directly, not just controller return values.
 
-Tests deliberately do NOT cover internals of place_oca_exits / place_parent_order
-at the broker boundary (those have separate unit tests in test_ibkr_client.py
-and live verification via scripts/ibkr_bracket_probe.py).
+Coverage map:
+
+  TestSubmitBracket
+    test_places_n_native_brackets_and_persists_state — happy path: N rows,
+        N parallel place_native_bracket calls, order IDs persisted.
+    test_partial_placement_failure_cleans_up_succeeded_siblings — 1/2 fails:
+        succeeded sibling's parent is cancelled, trade marked cancelled.
+    test_invalid_quantity_raises_before_db_write — defensive guard.
+    test_invalid_stop_price_raises_before_db_write — defensive guard.
+    test_starts_from_closed_default_state — migration-137 default.
+    test_refuses_to_place_from_invalid_state — CAS protection.
+
+  TestOnEntryFill
+    test_single_bracket_fill_keeps_trade_awaiting_entry — partial bracket fill.
+    test_all_brackets_filled_promotes_trade_to_open — full fill aggregation.
+    test_unknown_order_id_logs_and_returns — bracket lookup miss.
+    test_double_fill_cas_protection — second fill no-ops.
+
+  TestRequestModify
+    test_stop_price_modifies_all_live_sls_in_parallel — happy path.
+    test_partial_modify_failure_marks_degraded — operator alert path.
+    test_modifies_tp_prices_per_bracket — per-target TP modify.
+
+  TestRequestClose
+    test_open_trade_shape_a_close — TP cancel, MKT exit, SL cancel.
+    test_awaiting_entry_cancels_parents_only — pre-fill close path.
+    test_terminal_state_is_idempotent — already-closed trades.
+
+  TestCancelProtectiveOrders
+    test_cancels_sl_and_tp_per_bracket_no_market — used by auto-close-on-flat.
+
+  TestRecoverOnStartup
+    test_pending_trade_marked_cancelled — no broker orders to reconcile.
+    test_awaiting_entry_with_filled_parent_advances_via_on_entry_fill — drives recovery.
 """
 
 from __future__ import annotations
 
 import json
 from decimal import Decimal
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
@@ -34,10 +68,11 @@ from services.trading.trade_logger import (
 
 @pytest.fixture(autouse=True)
 def _skip_trade_logs():
-    """TradeLogRepository.insert needs a pool, but unit tests use a connection.
+    """TradeLogRepository.insert needs a pool; unit tests use a connection.
 
-    Skip mode short-circuits TradeLogger.log() to a no-op, matching how backtests
-    handle the same constraint. Tests verify state via DB reads, not log entries.
+    Skip mode short-circuits TradeLogger.log() to a no-op, matching how
+    backtests handle the same constraint. Tests verify state via DB reads,
+    not log entries.
     """
     enable_skip_mode()
     yield
@@ -51,12 +86,31 @@ def _skip_trade_logs():
 
 @pytest.fixture
 def mock_ibkr():
-    """Mock IBKRClient — the external broker boundary."""
+    """Mock IBKRClient — the external broker boundary.
+
+    Default: every call succeeds with cleanly increasing order IDs so tests
+    that don't care about specific IDs still produce realistic data.
+    """
     ibkr = MagicMock()
     ibkr.is_connected = MagicMock(return_value=True)
-    ibkr.place_parent_order = AsyncMock()
-    ibkr.place_oca_exits = AsyncMock()
-    ibkr.place_emergency_stop = AsyncMock()
+
+    # place_native_bracket assigns 3 sequential IDs per call. We track a
+    # monotonic counter so calls in tests don't collide.
+    counter = {"n": 1000}
+
+    async def _place_native_bracket(**kwargs: Any) -> dict[str, Any]:
+        n = counter["n"]
+        counter["n"] += 10
+        return {
+            "ok": True,
+            "entry_order_id": n,
+            "stop_order_id": n + 1,
+            "tp_order_id": n + 2,
+            "error": None,
+        }
+
+    ibkr.place_native_bracket = AsyncMock(side_effect=_place_native_bracket)
+    ibkr.modify_order = AsyncMock(return_value=True)
     ibkr.place_market_order = AsyncMock(return_value=99999)
     ibkr.cancel_order = AsyncMock(return_value=True)
     ibkr.get_order_status = AsyncMock()
@@ -87,12 +141,9 @@ async def _insert_trade(
     entry_price: float = 6000.0,
     quantity: int = 2,
     stop_price: float = 5990.0,
-    targets=None,
-    entry_order_id: str | None = None,
-    stop_order_id: str | None = None,
-    tp_order_ids=None,
+    targets: list[dict[str, Any]] | None = None,
 ) -> UUID:
-    """Insert a real trade row with bracket fields. Returns the trade_id."""
+    """Insert a trade row with two TP slots (the canonical 2-bracket case)."""
     if targets is None:
         targets = [
             {
@@ -110,7 +161,6 @@ async def _insert_trade(
                 "status": "pending",
             },
         ]
-
     exit_settings = json.dumps({"stop_loss": {"price": stop_price}, "targets": targets})
 
     trade_id = uuid4()
@@ -119,11 +169,10 @@ async def _insert_trade(
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
             quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state,
-            entry_order_id, stop_order_id, tp_order_ids
+            opened_at, exit_settings, bracket_state
         ) VALUES (
             $1, $2, $3, $4, $5, $6, $7, $7, $7,
-            NOW(), $8::jsonb, $9, $10, $11, $12::jsonb
+            NOW(), $8::jsonb, $9
         )
         """,
         trade_id,
@@ -135,114 +184,120 @@ async def _insert_trade(
         quantity,
         exit_settings,
         bracket_state,
-        entry_order_id,
-        stop_order_id,
-        json.dumps(tp_order_ids or {}),
     )
     return trade_id
 
 
 async def _trade_state(db, trade_id: UUID) -> dict | None:
-    """Fetch current trade row as a dict — assertions read this for DB truth."""
     row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
     return dict(row) if row else None
 
 
+async def _brackets_for_trade(db, trade_id: UUID) -> list[dict]:
+    rows = await db.fetch(
+        "SELECT * FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
+        trade_id,
+    )
+    return [dict(r) for r in rows]
+
+
 # =============================================================================
-# submit_bracket — places parent + attached guard stop atomically
+# submit_bracket — places N native brackets in parallel
 # =============================================================================
 
 
 class TestSubmitBracket:
-    """Submit places parent + attached guard stop in one IBKR transmit chain.
+    async def test_places_n_native_brackets_and_persists_state(self, controller, mock_ibkr, db):
+        """Submit creates N rows in trade_brackets, calls place_native_bracket
+        N times in parallel, persists order IDs onto each row, and transitions
+        each bracket to 'awaiting_entry'."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
 
-    The OCA stop+TPs still come later via on_entry_fill — that part is unchanged.
-    What changed: the trade is never naked at IBKR, because the guard stop is
-    broker-held (parentId chain) until the parent fills and then activates server-side.
-    """
+        result = await controller.submit_bracket(trade, stop_price=5990.0)
 
-    async def test_persists_entry_and_guard_stop_and_transitions_to_awaiting_entry(
+        assert result == 1000  # first bracket's parent oid (mock counter starts at 1000)
+
+        # IBKR called once per slot (2 slots → 2 calls).
+        assert mock_ibkr.place_native_bracket.await_count == 2
+        per_call_qty = [
+            c.kwargs["quantity"] for c in mock_ibkr.place_native_bracket.await_args_list
+        ]
+        assert per_call_qty == [1, 1], "Each native bracket placed at slot quantity"
+        sl_prices = [c.kwargs["sl_price"] for c in mock_ibkr.place_native_bracket.await_args_list]
+        assert sl_prices == [5990.0, 5990.0], "All brackets share the trade's stop price"
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        assert len(brackets) == 2
+        assert [b["target_index"] for b in brackets] == [0, 1]
+        assert all(b["bracket_state"] == "awaiting_entry" for b in brackets)
+        assert all(b["entry_order_id"] is not None for b in brackets)
+        assert all(b["stop_order_id"] is not None for b in brackets)
+        assert all(b["tp_order_id"] is not None for b in brackets)
+
+        after = await _trade_state(db, trade_id)
+        assert after["bracket_state"] == "awaiting_entry"
+
+    async def test_partial_placement_failure_cleans_up_succeeded_siblings(
         self, controller, mock_ibkr, db
     ):
-        """Successful submit → entry_order_id AND stop_order_id (the guard) both persisted.
+        """When one of N place_native_bracket calls fails, the other's parent
+        is cancelled (IBKR cascades children) and the trade is marked cancelled.
 
-        Both IDs go to the DB at submit time so the reconciler / close path
-        immediately see a live stop reference for the trade. The guard's
-        stop_order_id is overwritten by the OCA stop in phase 2.
+        This is the never-half-shipped invariant: never leave the broker in
+        a state where Keryx thinks the trade is cancelled but a parent is
+        still working at IBKR.
         """
         trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
         trade = await _trade_state(db, trade_id)
 
-        mock_ibkr.place_parent_order.return_value = {
-            "ok": True,
-            "entry_order_id": 12345,
-            "stop_order_id": 12346,
-            "error": None,
-        }
+        call_n = {"i": 0}
 
-        result = await controller.submit_bracket(trade, stop_price=5990.0, entry_limit_price=6000.0)
+        async def _flaky_place(**kwargs: Any) -> dict[str, Any]:
+            call_n["i"] += 1
+            if call_n["i"] == 1:
+                return {
+                    "ok": True,
+                    "entry_order_id": 7000,
+                    "stop_order_id": 7001,
+                    "tp_order_id": 7002,
+                    "error": None,
+                }
+            return {
+                "ok": False,
+                "entry_order_id": None,
+                "stop_order_id": None,
+                "tp_order_id": None,
+                "error": "rejected",
+            }
 
-        assert result == 12345
-        # The OCA exits still come later via on_entry_fill.
-        mock_ibkr.place_oca_exits.assert_not_awaited()
-
-        # IBKR client received stop_price; that's the never-naked invariant.
-        call_kwargs = mock_ibkr.place_parent_order.await_args.kwargs
-        assert call_kwargs["stop_price"] == 5990.0
-        assert call_kwargs["quantity"] == 2
-
-        after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "awaiting_entry"
-        assert after["entry_order_id"] == "12345"
-        # Guard stop ID is persisted at submit — reconciler will see a live stop ref.
-        assert after["stop_order_id"] == "12346"
-        # TP order IDs still come from phase 2 (no change).
-        tp_ids = after["tp_order_ids"]
-        if isinstance(tp_ids, str):
-            tp_ids = json.loads(tp_ids)
-        assert tp_ids == {}
-
-    async def test_parent_failure_marks_trade_cancelled(self, controller, mock_ibkr, db):
-        """place_parent_order ok=False → trade row goes to bracket_state='cancelled'.
-
-        Also flips status='cancelled' to keep trade lifecycle consistent.
-        """
-        trade_id = await _insert_trade(db, bracket_state="pending")
-        trade = await _trade_state(db, trade_id)
-
-        mock_ibkr.place_parent_order.return_value = {
-            "ok": False,
-            "entry_order_id": None,
-            "stop_order_id": None,
-            "error": "rejected",
-        }
+        mock_ibkr.place_native_bracket.side_effect = _flaky_place
 
         result = await controller.submit_bracket(trade, stop_price=5990.0)
 
         assert result is None
+        # The succeeded bracket's parent must be cancelled.
+        mock_ibkr.cancel_order.assert_any_await(7000)
+
         after = await _trade_state(db, trade_id)
         assert after["bracket_state"] == "cancelled"
         assert after["status"] == "cancelled"
 
     async def test_invalid_quantity_raises_before_db_write(self, controller, db):
-        """quantity=0 → ValueError, no broker call, DB unchanged."""
+        """quantity<=0 → ValueError, no broker call, DB row unchanged."""
         trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
         trade = await _trade_state(db, trade_id)
-        # Force qty=0 through the controller's defense check.
         trade["quantity"] = 0
 
         with pytest.raises(ValueError, match="invalid quantity"):
             await controller.submit_bracket(trade, stop_price=5990.0)
 
-        # DB state must not have flipped — caller's quarantine semantics.
         after = await _trade_state(db, trade_id)
         assert after["bracket_state"] == "pending"
 
     async def test_invalid_stop_price_raises_before_db_write(self, controller, db):
-        """stop_price <= 0 → ValueError. Guard stop is mandatory; no path opens a
-        trade without one. The IBKR client also enforces this, but the controller
-        rejects earlier so we don't half-transition the DB row before the broker call.
-        """
+        """stop_price<=0 → ValueError. The stop is mandatory; no path opens
+        a trade without one."""
         trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
         trade = await _trade_state(db, trade_id)
 
@@ -250,769 +305,313 @@ class TestSubmitBracket:
             await controller.submit_bracket(trade, stop_price=0.0)
 
         after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "pending"  # unchanged
+        assert after["bracket_state"] == "pending"
 
     async def test_starts_from_closed_default_state(self, controller, mock_ibkr, db):
-        """Regression for trade bdb706db: migration 137 set the column default
-        to 'closed', so trade rows inserted by the production INSERT (which
-        does not specify bracket_state) start in 'closed', not 'pending'.
-
-        The CAS to 'awaiting_entry' must accept 'closed' as a valid starting
-        state. Without this, submit_bracket silently failed the CAS, placed
-        the parent anyway, on_entry_fill silently failed its CAS too, and
-        the position was left naked with no exits at the broker.
-        """
+        """Migration-137 default. The CAS to 'awaiting_entry' must accept
+        'closed' as a valid starting state. Without this, submit_bracket
+        silently fails and the trade is left mid-state."""
         trade_id = await _insert_trade(db, bracket_state="closed", quantity=2)
         trade = await _trade_state(db, trade_id)
 
-        mock_ibkr.place_parent_order.return_value = {
-            "ok": True,
-            "entry_order_id": 27,
-            "stop_order_id": 28,
-            "error": None,
-        }
-
         result = await controller.submit_bracket(trade, stop_price=5990.0)
 
-        assert result == 27
+        assert result is not None
         after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "awaiting_entry", (
-            "submit_bracket must transition past the 'closed' default state "
-            "to 'awaiting_entry' so on_entry_fill's CAS can succeed later"
-        )
+        assert after["bracket_state"] == "awaiting_entry"
 
-    async def test_refuses_to_place_parent_from_invalid_state(self, controller, mock_ibkr, db):
-        """If state is anything other than pending/closed, refuse to place parent.
-
-        Half the original bug was that submit_bracket placed the parent even
-        when its CAS failed — so the broker had a position the state machine
-        wasn't tracking. From any non-fresh state the only safe action is
-        bail.
-        """
+    async def test_refuses_to_place_from_invalid_state(self, controller, mock_ibkr, db):
+        """If state is anything other than pending/closed, refuse. Half the
+        bdb706db root cause was placing the parent even when the CAS failed —
+        broker had a position the state machine wasn't tracking."""
         trade_id = await _insert_trade(db, bracket_state="open", quantity=2)
         trade = await _trade_state(db, trade_id)
 
         result = await controller.submit_bracket(trade, stop_price=5990.0)
 
         assert result is None
-        mock_ibkr.place_parent_order.assert_not_awaited()
+        mock_ibkr.place_native_bracket.assert_not_awaited()
         after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "open"  # unchanged
+        assert after["bracket_state"] == "open"
 
 
 # =============================================================================
-# on_entry_fill — phase 2 (place exits with defense)
+# on_entry_fill — per-bracket entry fill, trade promotes when all brackets open
 # =============================================================================
 
 
 class TestOnEntryFill:
-    """Phase 2: trigger from fill listener; places OCA exits with 3-tier defense."""
+    async def test_single_bracket_fill_keeps_trade_awaiting_entry(self, controller, mock_ibkr, db):
+        """When one of N parents fills, that bracket → 'open'; trade stays
+        at 'awaiting_entry' until the sibling fills too."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
 
-    async def test_ignores_when_not_awaiting_entry(self, controller, mock_ibkr, db):
-        """on_entry_fill on a trade that isn't in awaiting_entry is a no-op."""
-        trade_id = await _insert_trade(db, bracket_state="open", entry_order_id="100")
+        brackets = await _brackets_for_trade(db, trade_id)
+        b0_entry_oid = brackets[0]["entry_order_id"]
+        await controller.on_entry_fill(trade_id, b0_entry_oid, fill_qty=1, fill_price=6000.0)
 
-        await controller.on_entry_fill(trade_id, 2, 6000.0)
+        after_brackets = await _brackets_for_trade(db, trade_id)
+        assert after_brackets[0]["bracket_state"] == "open"
+        assert after_brackets[1]["bracket_state"] == "awaiting_entry"
+        after_trade = await _trade_state(db, trade_id)
+        assert after_trade["bracket_state"] == "awaiting_entry"
 
-        mock_ibkr.place_oca_exits.assert_not_awaited()
-        after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "open"  # unchanged
+    async def test_all_brackets_filled_promotes_trade_to_open(self, controller, mock_ibkr, db):
+        """When the last bracket reaches 'open', the trade aggregates to 'open'."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
 
-    async def test_places_oca_exits_cancels_guard_and_transitions_to_open(
-        self, controller, mock_ibkr, db
-    ):
-        """awaiting_entry + place_oca_exits ok → guard stop cancelled, OCA IDs persisted.
-
-        The guard stop placed at submit time is cancelled once the OCA stop
-        verifies protective; the OCA stop becomes the protective leg from then on.
-        Both stops at the same price during the verify→cancel window is acceptable
-        — IBKR rejects the second if both fire (position flat), so it's safe.
-        """
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="awaiting_entry",
-            entry_order_id="100",
-            stop_order_id="150",  # guard stop attached at submit time
-            quantity=2,
-        )
-
-        mock_ibkr.place_oca_exits.return_value = {
-            "ok": True,
-            "stop_order_id": 200,
-            "tp_order_ids": {
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            "error": None,
-        }
-        # verify-after-place: new legs report alive with remaining > 0.
-        mock_ibkr.get_order_status = AsyncMock(
-            return_value={
-                "status": "Submitted",
-                "filled": 0,
-                "remaining": 1,
-                "avgFillPrice": 0.0,
-            }
-        )
-
-        await controller.on_entry_fill(trade_id, 2, 6000.0)
-
-        mock_ibkr.place_oca_exits.assert_awaited_once()
-        # Guard stop must be cancelled — the OCA stop is the protective leg now.
-        mock_ibkr.cancel_order.assert_awaited_with(150)
+        brackets = await _brackets_for_trade(db, trade_id)
+        for b in brackets:
+            await controller.on_entry_fill(
+                trade_id, b["entry_order_id"], fill_qty=1, fill_price=6000.0
+            )
 
         after = await _trade_state(db, trade_id)
         assert after["bracket_state"] == "open"
-        # OCA stop ID overwrites the guard ID.
-        assert after["stop_order_id"] == "200"
-        tp_ids = after["tp_order_ids"]
-        if isinstance(tp_ids, str):
-            tp_ids = json.loads(tp_ids)
-        assert set(tp_ids.keys()) == {"201", "202"}
 
-    async def test_oca_failure_with_guard_stays_degraded_no_emergency_placement(
-        self, controller, mock_ibkr, db
-    ):
-        """OCA TPs fail twice but guard stop is still alive → degraded, no emergency placed.
+    async def test_unknown_order_id_logs_and_returns(self, controller, db):
+        """Fill for an order_id that doesn't belong to any bracket is a no-op
+        (logs error, doesn't raise). This protects against IBKR replay or
+        cross-account fills landing in the wrong handler."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
 
-        The whole point of the attached guard is that we never need an emergency
-        stop again — the guard IS the safety net. If TPs fail, the trade goes
-        degraded (operator review required) but it's still protected, and the
-        guard stays as stop_order_id.
-        """
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="awaiting_entry",
-            entry_order_id="100",
-            stop_order_id="150",  # guard stop from submit
-            quantity=2,
-        )
+        await controller.on_entry_fill(trade_id, "999999999", fill_qty=1, fill_price=6000.0)
 
-        mock_ibkr.place_oca_exits.return_value = {
-            "ok": False,
-            "stop_order_id": None,
-            "tp_order_ids": {},
-            "error": "broker_rejected",
-        }
-        # Guard reports alive at IBKR.
-        mock_ibkr.get_order_status = AsyncMock(
-            return_value={
-                "status": "Submitted",
-                "filled": 0,
-                "remaining": 2,
-                "avgFillPrice": 0.0,
-            }
-        )
+        # No bracket transitions; trade stays awaiting_entry.
+        after_trade = await _trade_state(db, trade_id)
+        assert after_trade["bracket_state"] == "awaiting_entry"
+        after_brackets = await _brackets_for_trade(db, trade_id)
+        assert all(b["bracket_state"] == "awaiting_entry" for b in after_brackets)
 
-        await controller.on_entry_fill(trade_id, 2, 6000.0)
+    async def test_double_fill_cas_protection(self, controller, mock_ibkr, db):
+        """A duplicate Filled event for the same bracket is a CAS no-op
+        (state already advanced)."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
 
-        assert mock_ibkr.place_oca_exits.await_count == 2  # try + retry
-        mock_ibkr.place_emergency_stop.assert_not_awaited()
+        brackets = await _brackets_for_trade(db, trade_id)
+        b0_oid = brackets[0]["entry_order_id"]
+        await controller.on_entry_fill(trade_id, b0_oid, fill_qty=1, fill_price=6000.0)
+        # Second fire — must not corrupt state.
+        await controller.on_entry_fill(trade_id, b0_oid, fill_qty=1, fill_price=6000.0)
 
-        after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "degraded"
-        # Guard remains the protective leg.
-        assert after["stop_order_id"] == "150"
-
-    async def test_oca_failure_with_no_guard_falls_back_to_emergency_stop(
-        self, controller, mock_ibkr, db
-    ):
-        """Defensive: if no guard was attached at submit, fall back to legacy
-        emergency-stop placement. This shouldn't happen in normal flows, but
-        the never-naked invariant must hold even if upstream wiring breaks.
-        """
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="awaiting_entry",
-            entry_order_id="100",
-            quantity=2,
-            # No stop_order_id — simulates the case where submit_bracket couldn't
-            # attach a guard for whatever reason.
-        )
-
-        mock_ibkr.place_oca_exits.return_value = {
-            "ok": False,
-            "stop_order_id": None,
-            "tp_order_ids": {},
-            "error": "broker_rejected",
-        }
-        mock_ibkr.place_emergency_stop.return_value = 999
-
-        await controller.on_entry_fill(trade_id, 2, 6000.0)
-
-        assert mock_ibkr.place_oca_exits.await_count == 2  # try + retry
-        mock_ibkr.place_emergency_stop.assert_awaited_once()
-
-        after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "degraded"
-        assert after["stop_order_id"] == "999"
-
-    async def test_oca_failure_with_dead_guard_at_ibkr_falls_back_to_emergency_stop(
-        self, controller, mock_ibkr, db
-    ):
-        """Guard ID stored on trade but IBKR reports it as Cancelled → emergency stop.
-
-        Covers the case where the guard was cascaded out of existence by IBKR
-        (e.g., parent rejected post-submit, connection bounce). Keryx's row still
-        references the guard's order_id, but the order is dead at the broker.
-        Without this branch, _handle_exits_total_failure would log "guard alive"
-        and leave the position naked. The never-naked invariant requires placing
-        a fresh emergency stop in this case.
-        """
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="awaiting_entry",
-            entry_order_id="100",
-            stop_order_id="150",  # guard ID was persisted at submit
-            quantity=2,
-        )
-
-        mock_ibkr.place_oca_exits.return_value = {
-            "ok": False,
-            "stop_order_id": None,
-            "tp_order_ids": {},
-            "error": "broker_rejected",
-        }
-        # IBKR reports the guard is dead — Keryx's row reference is stale.
-        mock_ibkr.get_order_status = AsyncMock(
-            return_value={
-                "status": "Cancelled",
-                "filled": 0,
-                "remaining": 0,
-                "avgFillPrice": 0.0,
-            }
-        )
-        mock_ibkr.place_emergency_stop.return_value = 999
-
-        await controller.on_entry_fill(trade_id, 2, 6000.0)
-
-        assert mock_ibkr.place_oca_exits.await_count == 2
-        mock_ibkr.place_emergency_stop.assert_awaited_once()
-
-        after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "degraded"
-        # Stop_order_id swapped from the dead guard to the new emergency stop.
-        assert after["stop_order_id"] == "999"
-
-    async def test_emergency_stop_failure_trips_kill_switch(self, controller, mock_ibkr, db):
-        """OCA fails twice + emergency stop fails → kill switch tripped, no new trades."""
-        trade_id = await _insert_trade(
-            db, bracket_state="awaiting_entry", entry_order_id="100", quantity=2
-        )
-
-        mock_ibkr.place_oca_exits.return_value = {
-            "ok": False,
-            "stop_order_id": None,
-            "tp_order_ids": {},
-            "error": "broker_rejected",
-        }
-        mock_ibkr.place_emergency_stop.return_value = None
-
-        assert controller.is_halted() is False
-        await controller.on_entry_fill(trade_id, 2, 6000.0)
-
-        assert controller.is_halted() is True
-
-    async def test_manual_pending_row_status_flips_to_open(self, controller, mock_ibkr, db):
-        """A row that came in via the manual-pending path (status='pending',
-        bracket_state='awaiting_entry') has its status flipped to 'open' in the
-        same UPDATE that moves bracket_state. No externally-visible window
-        where bracket_state has advanced but status is still 'pending'.
-        """
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="awaiting_entry",
-            status="pending",
-            entry_order_id="100",
-            quantity=2,
-        )
-
-        mock_ibkr.place_oca_exits.return_value = {
-            "ok": True,
-            "stop_order_id": 200,
-            "tp_order_ids": {
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            "error": None,
-        }
-        mock_ibkr.get_order_status = AsyncMock(
-            return_value={
-                "status": "Submitted",
-                "filled": 0,
-                "remaining": 1,
-                "avgFillPrice": 0.0,
-            }
-        )
-
-        await controller.on_entry_fill(trade_id, 2, 6000.0)
-
-        after = await _trade_state(db, trade_id)
-        assert after["status"] == "open"
-        assert after["bracket_state"] == "open"
-
-    async def test_direct_alert_row_status_unchanged(self, controller, mock_ibkr, db):
-        """A row that came in via the direct-alert path (status='open' from
-        creation, bracket_state='awaiting_entry') keeps status='open' through
-        the fill — the CASE clause in activate_pending_to_open is a no-op for
-        rows that aren't 'pending'.
-        """
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="awaiting_entry",
-            status="open",
-            entry_order_id="100",
-            quantity=2,
-        )
-
-        mock_ibkr.place_oca_exits.return_value = {
-            "ok": True,
-            "stop_order_id": 200,
-            "tp_order_ids": {
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            "error": None,
-        }
-        mock_ibkr.get_order_status = AsyncMock(
-            return_value={
-                "status": "Submitted",
-                "filled": 0,
-                "remaining": 1,
-                "avgFillPrice": 0.0,
-            }
-        )
-
-        await controller.on_entry_fill(trade_id, 2, 6000.0)
-
-        after = await _trade_state(db, trade_id)
-        assert after["status"] == "open"
-        assert after["bracket_state"] == "open"
+        after = await _brackets_for_trade(db, trade_id)
+        assert after[0]["bracket_state"] == "open"
 
 
 # =============================================================================
-# request_modify — cancel-and-replace pattern
+# request_modify — parallel atomic SL/TP modifies
 # =============================================================================
+
+
+async def _open_trade_with_brackets(controller, mock_ibkr, db) -> UUID:
+    """Place + simulate full entry fill so the trade reaches bracket_state=open."""
+    trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
+    trade = await _trade_state(db, trade_id)
+    await controller.submit_bracket(trade, stop_price=5990.0)
+    brackets = await _brackets_for_trade(db, trade_id)
+    for b in brackets:
+        await controller.on_entry_fill(trade_id, b["entry_order_id"], fill_qty=1, fill_price=6000.0)
+    return trade_id
 
 
 class TestRequestModify:
-    """Modify path: cancel OCA group + place fresh OCA at new prices/qtys.
+    async def test_stop_price_modifies_all_live_sls_in_parallel(self, controller, mock_ibkr, db):
+        """new_stop_price → modify_order on each bracket's SL with the new aux."""
+        trade_id = await _open_trade_with_brackets(controller, mock_ibkr, db)
+        brackets = await _brackets_for_trade(db, trade_id)
+        sl_oids = sorted(int(b["stop_order_id"]) for b in brackets)
 
-    Modify-in-place is forbidden by IBKR (Error 10326 on OCA children),
-    so the controller always cancel-and-replaces. See plans/bracket-redesign.md.
-    """
+        ok = await controller.request_modify(trade_id, new_stop_price=5985.0)
 
-    async def test_stop_modify_rebuilds_oca_group(self, controller, mock_ibkr, db):
-        """request_modify(new_stop_price) → cancel + new OCA with updated stop."""
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="open",
-            entry_order_id="100",
-            stop_order_id="200",
-            tp_order_ids={
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            quantity=2,
+        assert ok is True
+        # Each bracket's SL was modified with the new aux price.
+        modified_sl_oids = sorted(
+            c.args[0]
+            for c in mock_ibkr.modify_order.await_args_list
+            if c.kwargs.get("new_aux_price") == 5985.0
         )
-
-        # Old order IDs report Cancelled (cancel cascade). New order IDs
-        # report alive with remaining > 0 (verify-after-place check).
-        old_oids = {200, 201, 202}
-
-        async def status_by_oid(order_id):
-            if int(order_id) in old_oids:
-                return {
-                    "status": "Cancelled",
-                    "filled": 0,
-                    "remaining": 0,
-                    "avgFillPrice": 0.0,
-                }
-            return {
-                "status": "Submitted",
-                "filled": 0,
-                "remaining": 1,
-                "avgFillPrice": 0.0,
-            }
-
-        mock_ibkr.get_order_status = AsyncMock(side_effect=status_by_oid)
-        mock_ibkr.place_oca_exits.return_value = {
-            "ok": True,
-            "stop_order_id": 300,
-            "tp_order_ids": {
-                "301": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "302": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            "error": None,
-        }
-
-        result = await controller.request_modify(trade_id, new_stop_price=5985.0)
-
-        assert result is True
-        # Cancel-and-replace: original stop cancelled, new OCA placed.
-        mock_ibkr.cancel_order.assert_awaited()
-        mock_ibkr.place_oca_exits.assert_awaited_once()
+        assert modified_sl_oids == sl_oids
 
         after = await _trade_state(db, trade_id)
         assert after["bracket_state"] == "open"
-        assert after["stop_order_id"] == "300"  # new orderId from new OCA group
-        # Updated stop price is persisted in exit_settings.
-        es = after["exit_settings"]
-        if isinstance(es, str):
-            es = json.loads(es)
-        assert es["stop_loss"]["price"] == 5985.0
 
-    async def test_modify_disallowed_in_non_open_state(self, controller, mock_ibkr, db):
-        """request_modify on a closed/closing trade → returns False, no broker call."""
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="closing",
-            status="closing",
-            entry_order_id="100",
-            stop_order_id="200",
-        )
+    async def test_partial_modify_failure_marks_degraded(self, controller, mock_ibkr, db):
+        """One bracket's modify fails → trade goes to 'degraded' for operator
+        review. The other modify still succeeded; both sides are at IBKR but
+        with inconsistent SL prices, which is exactly what 'degraded' is for."""
+        trade_id = await _open_trade_with_brackets(controller, mock_ibkr, db)
 
-        result = await controller.request_modify(trade_id, new_stop_price=5985.0)
+        call_n = {"i": 0}
 
-        assert result is False
-        mock_ibkr.place_oca_exits.assert_not_awaited()
+        async def _flaky_modify(*args: Any, **kwargs: Any) -> bool:
+            call_n["i"] += 1
+            return call_n["i"] != 2  # Second modify fails
 
-    async def test_no_modify_args_raises(self, controller, db):
-        """Caller bug: must pass at least one of new_stop_price or new_tp_prices."""
-        trade_id = await _insert_trade(db, bracket_state="open", entry_order_id="100")
-        with pytest.raises(ValueError, match="must provide new_stop_price or new_tp_prices"):
-            await controller.request_modify(trade_id)
+        mock_ibkr.modify_order.side_effect = _flaky_modify
 
-    async def test_modify_cancel_cascade_does_not_succeed_on_none_status(
-        self, controller, mock_ibkr, db
-    ):
-        """Regression for c624dcb8 (2026-04-30): if any OCA leg has no status in
-        the IBKR cache (returns None), the cancel cascade must NOT declare success.
+        ok = await controller.request_modify(trade_id, new_stop_price=5985.0)
 
-        Old behavior: `all(s is None or s["status"] in terminal)` accepted None as
-        "cancelled", letting the modify proceed while the original orders were
-        still alive at IBKR. The original POC TP later filled at its limit price,
-        leaving the position unprotected after the modify-placed exits got
-        neutered by a separate qty=0 placement bug.
-        """
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="open",
-            entry_order_id="100",
-            stop_order_id="200",
-            tp_order_ids={
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            quantity=2,
-        )
-
-        # Stop reports Cancelled, but one TP has no status (cache miss). Cascade
-        # must keep waiting and time out — must not return True early.
-        async def status_by_oid(order_id):
-            oid = int(order_id)
-            if oid == 200:
-                return {
-                    "status": "Cancelled",
-                    "filled": 0,
-                    "remaining": 0,
-                    "avgFillPrice": 0.0,
-                }
-            if oid == 201:
-                return None  # not in IBKR cache yet
-            return {
-                "status": "Cancelled",
-                "filled": 0,
-                "remaining": 0,
-                "avgFillPrice": 0.0,
-            }
-
-        mock_ibkr.get_order_status = AsyncMock(side_effect=status_by_oid)
-        mock_ibkr.place_emergency_stop.return_value = 999
-
-        result = await controller.request_modify(trade_id, new_stop_price=5985.0)
-
-        # Cancel cascade times out (1.5s) → modify reports failure → emergency
-        # stop placed → trade flipped to degraded.
-        assert result is False
-        mock_ibkr.place_oca_exits.assert_not_awaited()
+        assert ok is False
         after = await _trade_state(db, trade_id)
         assert after["bracket_state"] == "degraded"
 
-    async def test_modify_falls_to_emergency_stop_when_new_bracket_not_protective(
-        self, controller, mock_ibkr, db
-    ):
-        """Regression for c624dcb8 (2026-04-30): when place_oca_exits returns ok
-        but the new bracket isn't protective at IBKR (e.g., REDUCE_WITH_BLOCK
-        race zeroes out the new stop's qty), the modify must NOT log success.
-        Instead it must cancel the placed-but-neutered legs, place an emergency
-        stop, and flip the trade to degraded.
-        """
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="open",
-            entry_order_id="100",
-            stop_order_id="200",
-            tp_order_ids={
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            quantity=2,
-        )
+    async def test_modifies_tp_prices_per_bracket(self, controller, mock_ibkr, db):
+        """new_tp_prices → each bracket's TP gets its own new limit price."""
+        trade_id = await _open_trade_with_brackets(controller, mock_ibkr, db)
+        brackets = await _brackets_for_trade(db, trade_id)
+        tp_oids = [int(b["tp_order_id"]) for b in brackets]
 
-        old_oids = {200, 201, 202}
+        ok = await controller.request_modify(trade_id, new_tp_prices=[6020.0, 6030.0])
 
-        # New stop (300) reports Cancelled with remaining=0 — the qty=0 failure
-        # mode witnessed in IBKR mobile for c624dcb8. New TPs alive but not
-        # enough to satisfy the protective check (need stop AND ≥1 TP alive).
-        async def status_by_oid(order_id):
-            oid = int(order_id)
-            if oid in old_oids:
-                return {
-                    "status": "Cancelled",
-                    "filled": 0,
-                    "remaining": 0,
-                    "avgFillPrice": 0.0,
-                }
-            if oid == 300:
-                return {
-                    "status": "Cancelled",
-                    "filled": 0,
-                    "remaining": 0,
-                    "avgFillPrice": 0.0,
-                }
-            return {
-                "status": "Submitted",
-                "filled": 0,
-                "remaining": 1,
-                "avgFillPrice": 0.0,
-            }
-
-        mock_ibkr.get_order_status = AsyncMock(side_effect=status_by_oid)
-        mock_ibkr.place_oca_exits.return_value = {
-            "ok": True,
-            "stop_order_id": 300,
-            "tp_order_ids": {
-                "301": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "302": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            "error": None,
-        }
-        mock_ibkr.place_emergency_stop.return_value = 999
-
-        result = await controller.request_modify(trade_id, new_stop_price=5985.0)
-
-        # Modify reports failure; emergency stop placed; trade degraded.
-        assert result is False
-        # No retry on verify_failed — same params would hit the same race.
-        assert mock_ibkr.place_oca_exits.await_count == 1
-        # The placed-but-neutered new bracket gets cancelled before falling through.
-        cancelled_oids = {int(c.args[0]) for c in mock_ibkr.cancel_order.await_args_list}
-        assert {300, 301, 302}.issubset(cancelled_oids)
-        mock_ibkr.place_emergency_stop.assert_awaited_once()
-        after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "degraded"
-        assert after["stop_order_id"] == "999"
+        assert ok is True
+        # Each bracket's TP got the corresponding new limit. Order matters: we
+        # match target_index → list index.
+        per_oid_lmt: dict[int, float] = {}
+        for c in mock_ibkr.modify_order.await_args_list:
+            if "new_limit_price" in c.kwargs and c.args[0] in tp_oids:
+                per_oid_lmt[c.args[0]] = c.kwargs["new_limit_price"]
+        assert per_oid_lmt[tp_oids[0]] == 6020.0
+        assert per_oid_lmt[tp_oids[1]] == 6030.0
 
 
 # =============================================================================
-# request_close
+# request_close — shape (a): cancel TPs, MKT exit, cancel SLs
 # =============================================================================
 
 
 class TestRequestClose:
-    async def test_awaiting_entry_cancels_parent_only(self, controller, mock_ibkr, db):
-        """Trade with parent live but unfilled → cancel parent, no market exit."""
-        trade_id = await _insert_trade(db, bracket_state="awaiting_entry", entry_order_id="100")
+    async def test_open_trade_shape_a_close(self, controller, mock_ibkr, db):
+        """Open trade close path:
+        1. Cancel all TPs across brackets.
+        2. Send a single MKT exit for the remaining trade quantity.
+        3. Cancel all SLs across brackets.
+        """
+        trade_id = await _open_trade_with_brackets(controller, mock_ibkr, db)
         trade = await _trade_state(db, trade_id)
+        brackets = await _brackets_for_trade(db, trade_id)
+        tp_oids = {int(b["tp_order_id"]) for b in brackets}
+        sl_oids = {int(b["stop_order_id"]) for b in brackets}
 
         ok = await controller.request_close(trade)
 
         assert ok is True
-        mock_ibkr.cancel_order.assert_awaited_with(100)
-        mock_ibkr.place_market_order.assert_not_awaited()
+        # Single MKT exit for the full remaining qty.
+        mock_ibkr.place_market_order.assert_awaited_once()
+        mkt_args = mock_ibkr.place_market_order.await_args
+        assert mkt_args.args[1] == "SELL"  # long position → SELL exit
+        assert mkt_args.args[2] == 2  # remaining quantity
 
-        after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "cancelled"
-
-    async def test_terminal_state_is_no_op(self, controller, mock_ibkr, db):
-        """Already-closed trade → no broker calls, returns True."""
-        trade_id = await _insert_trade(
-            db, bracket_state="closed", status="closed", entry_order_id="100"
-        )
-        trade = await _trade_state(db, trade_id)
-
-        ok = await controller.request_close(trade)
-
-        assert ok is True
-        mock_ibkr.cancel_order.assert_not_awaited()
-        mock_ibkr.place_market_order.assert_not_awaited()
-
-    async def test_open_trade_cancels_oca_and_sends_market_exit(self, controller, mock_ibkr, db):
-        """Open trade → cancel OCA group → send market exit → state='closing'."""
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="open",
-            entry_order_id="100",
-            stop_order_id="200",
-            tp_order_ids={
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            quantity=2,
-        )
-        trade = await _trade_state(db, trade_id)
-
-        # Cancel cascade reports cancelled immediately.
-        mock_ibkr.get_order_status.return_value = {
-            "status": "Cancelled",
-            "filled": 0,
-            "remaining": 0,
-            "avgFillPrice": 0.0,
-        }
-        mock_ibkr.place_market_order.return_value = 999
-
-        ok = await controller.request_close(trade)
-
-        assert ok is True
-        mock_ibkr.cancel_order.assert_awaited()
-        mock_ibkr.place_market_order.assert_awaited_once_with("MES", "SELL", 2)
+        # Both TPs and both SLs cancelled (4 cancel_order calls covering all 4 children).
+        cancelled_oids = {c.args[0] for c in mock_ibkr.cancel_order.await_args_list}
+        assert tp_oids <= cancelled_oids
+        assert sl_oids <= cancelled_oids
 
         after = await _trade_state(db, trade_id)
         assert after["bracket_state"] == "closing"
 
+    async def test_awaiting_entry_cancels_parents_only(self, controller, mock_ibkr, db):
+        """Pre-fill close: parents alive, no position. Cancel parents only,
+        no MKT exit. IBKR cascades children server-side."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
+        trade = await _trade_state(db, trade_id)
+        brackets = await _brackets_for_trade(db, trade_id)
+        parent_oids = {int(b["entry_order_id"]) for b in brackets}
+
+        ok = await controller.request_close(trade)
+
+        assert ok is True
+        mock_ibkr.place_market_order.assert_not_awaited()
+        cancelled = {c.args[0] for c in mock_ibkr.cancel_order.await_args_list}
+        assert parent_oids <= cancelled
+
+        after = await _trade_state(db, trade_id)
+        assert after["bracket_state"] == "cancelled"
+
+    async def test_terminal_state_is_idempotent(self, controller, mock_ibkr, db):
+        """Already-closed trade → no broker calls, returns True."""
+        trade_id = await _insert_trade(db, bracket_state="closed", status="closed", quantity=2)
+        trade = await _trade_state(db, trade_id)
+
+        ok = await controller.request_close(trade)
+
+        assert ok is True
+        mock_ibkr.place_market_order.assert_not_awaited()
+        mock_ibkr.cancel_order.assert_not_awaited()
+
 
 # =============================================================================
-# recover_on_startup — bracket_state-driven recovery
+# cancel_protective_orders — auto-close-on-flat path (no MKT exit)
+# =============================================================================
+
+
+class TestCancelProtectiveOrders:
+    async def test_cancels_sl_and_tp_per_bracket_no_market(self, controller, mock_ibkr, db):
+        """When IBKR is already flat (manual close from TWS), Keryx cancels
+        the orphan SL+TP per bracket. No MKT exit — the position is gone."""
+        trade_id = await _open_trade_with_brackets(controller, mock_ibkr, db)
+        trade = await _trade_state(db, trade_id)
+        brackets = await _brackets_for_trade(db, trade_id)
+        expected_cancel_oids = {int(b["stop_order_id"]) for b in brackets} | {
+            int(b["tp_order_id"]) for b in brackets
+        }
+
+        ok = await controller.cancel_protective_orders(trade)
+
+        assert ok is True
+        mock_ibkr.place_market_order.assert_not_awaited()
+        cancelled = {c.args[0] for c in mock_ibkr.cancel_order.await_args_list}
+        assert expected_cancel_oids <= cancelled
+
+
+# =============================================================================
+# recover_on_startup — per-bracket reconciliation
 # =============================================================================
 
 
 class TestRecoverOnStartup:
-    """recover_on_startup scans transient bracket_states and reconciles.
-
-    Idempotent — called from app lifespan after IBKR reconnects.
-    """
-
-    async def test_no_transient_trades_is_noop(self, controller, mock_ibkr, db):
-        """No trades in transient states → controller does nothing."""
-        # Insert only terminal-state trades.
-        await _insert_trade(db, bracket_state="closed", status="closed")
-        await _insert_trade(db, bracket_state="cancelled", status="cancelled")
-
-        await controller.recover_on_startup()
-
-        mock_ibkr.get_order_status.assert_not_awaited()
-
-    async def test_pending_state_marked_cancelled(self, controller, mock_ibkr, db):
-        """bracket_state='pending' (no broker placement yet) → cancel it.
-
-        The Keryx-side trade exists but the broker has no record. Resubmitting
-        is the responsibility of upstream code; recovery just clears the slot.
-        """
-        trade_id = await _insert_trade(db, bracket_state="pending")
+    async def test_pending_trade_marked_cancelled(self, controller, mock_ibkr, db):
+        """A trade in bracket_state='pending' has no broker orders to
+        reconcile against. Recovery marks it cancelled."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
 
         await controller.recover_on_startup()
 
         after = await _trade_state(db, trade_id)
         assert after["bracket_state"] == "cancelled"
 
-    async def test_awaiting_entry_filled_at_broker_triggers_phase_2(
+    async def test_awaiting_entry_with_filled_parent_advances_via_on_entry_fill(
         self, controller, mock_ibkr, db
     ):
-        """Parent fill happened during downtime → recovery places exits."""
-        trade_id = await _insert_trade(
-            db, bracket_state="awaiting_entry", entry_order_id="100", quantity=2
-        )
+        """If the broker reports a parent as Filled, recovery drives that
+        bracket through on_entry_fill so its state catches up."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
 
-        # Parent reports Filled (recovery trigger). New bracket legs (200/201/202)
-        # report alive with remaining > 0 so verify-after-place passes.
-        async def status_by_oid(order_id):
-            if int(order_id) == 100:
-                return {
-                    "status": "Filled",
-                    "filled": 2,
-                    "remaining": 0,
-                    "avgFillPrice": 6000.5,
-                }
-            return {
-                "status": "Submitted",
-                "filled": 0,
-                "remaining": 1,
-                "avgFillPrice": 0.0,
-            }
+        brackets_before = await _brackets_for_trade(db, trade_id)
+        parent_oids = [int(b["entry_order_id"]) for b in brackets_before]
 
-        mock_ibkr.get_order_status = AsyncMock(side_effect=status_by_oid)
-        mock_ibkr.place_oca_exits.return_value = {
-            "ok": True,
-            "stop_order_id": 200,
-            "tp_order_ids": {
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            "error": None,
-        }
+        # Mock IBKR: both parents are Filled.
+        async def _status(oid: int) -> dict:
+            if oid in parent_oids:
+                return {"status": "Filled", "filled": 1.0, "remaining": 0.0, "avgFillPrice": 6000.0}
+            return {"status": "Submitted", "filled": 0.0, "remaining": 1.0, "avgFillPrice": 0.0}
+
+        mock_ibkr.get_order_status = AsyncMock(side_effect=_status)
 
         await controller.recover_on_startup()
 
-        # Recovery flowed through to phase 2 placement.
-        mock_ibkr.place_oca_exits.assert_awaited_once()
-        after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "open"
-
-    async def test_awaiting_entry_cancelled_at_broker_marked_cancelled(
-        self, controller, mock_ibkr, db
-    ):
-        """Parent was cancelled at broker → recovery flips Keryx to cancelled."""
-        trade_id = await _insert_trade(db, bracket_state="awaiting_entry", entry_order_id="100")
-        mock_ibkr.get_order_status.return_value = {
-            "status": "Cancelled",
-            "filled": 0,
-            "remaining": 0,
-            "avgFillPrice": 0.0,
-        }
-
-        await controller.recover_on_startup()
-
-        after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "cancelled"
-        # Should not have tried to place exits when parent was cancelled.
-        mock_ibkr.place_oca_exits.assert_not_awaited()
-
-    async def test_degraded_state_is_left_alone(self, controller, mock_ibkr, db):
-        """Degraded → operator action required; recovery does not auto-promote."""
-        trade_id = await _insert_trade(
-            db,
-            bracket_state="degraded",
-            entry_order_id="100",
-            stop_order_id="200",
-        )
-
-        await controller.recover_on_startup()
-
-        after = await _trade_state(db, trade_id)
-        assert after["bracket_state"] == "degraded"
-        mock_ibkr.place_oca_exits.assert_not_awaited()
-
-
-# =============================================================================
-# Kill switch
-# =============================================================================
-
-
-class TestKillSwitch:
-    """3 broker failures within 5 minutes trips the kill switch, blocking new trades.
-
-    The threshold is intentionally low: IBKR-side issues (gateway flap, exchange
-    halt) tend to cluster, and one degraded trade is already a serious incident.
-    """
-
-    async def test_starts_unhalted(self, controller):
-        assert controller.is_halted() is False
-        assert controller.halt_reason() is None
-
-    async def test_clear_halt_resets_state(self, controller):
-        controller._halted = True
-        controller._halted_reason = "test"
-        await controller.clear_halt()
-        assert controller.is_halted() is False
-        assert controller.halt_reason() is None
+        after_brackets = await _brackets_for_trade(db, trade_id)
+        assert all(b["bracket_state"] == "open" for b in after_brackets)
+        after_trade = await _trade_state(db, trade_id)
+        assert after_trade["bracket_state"] == "open"

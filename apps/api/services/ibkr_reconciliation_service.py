@@ -30,7 +30,13 @@ from typing import TYPE_CHECKING, Iterable, Literal, Optional
 from uuid import UUID
 
 from brokers.ibkr.client import IBKRClient
-from domain.types import BrokerOpenOrderDict, BrokerPositionDict, TradeRow, parse_tp_order_ids
+from domain.types import (
+    BracketRow,
+    BrokerOpenOrderDict,
+    BrokerPositionDict,
+    TradeRow,
+    parse_tp_order_ids,
+)
 from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
 from repositories.trades import TradeRepository
 from services.pushover_service import send_push
@@ -125,12 +131,21 @@ class IBKRReconciliationService:
         ibkr_positions = await self._ibkr.get_positions()
         ibkr_orders = await self._ibkr.get_open_orders()
 
+        # One-shot per-trade bracket fetch reused across the three checks
+        # that need it. Without this, each check re-queries trade_brackets
+        # and we'd do 3× the DB work per tick.
+        brackets_by_trade: dict[UUID, list[BracketRow]] = {}
+        for t in active_trades:
+            tid = t.get("id")
+            if isinstance(tid, UUID):
+                brackets_by_trade[tid] = await self._trade_repo.get_brackets_for_trade(tid)
+
         issues: list[ReconciliationIssue] = []
         issues.extend(self._check_position_mismatch(open_trades, ibkr_positions))
         issues.extend(self._check_ghost_trades(open_trades, ibkr_positions))
-        issues.extend(self._check_orphan_orders(active_trades, ibkr_orders))
-        issues.extend(await self._check_stale_references(open_trades))
-        issues.extend(await self._check_unprotected_positions(open_trades))
+        issues.extend(self._check_orphan_orders(active_trades, ibkr_orders, brackets_by_trade))
+        issues.extend(await self._check_stale_references(open_trades, brackets_by_trade))
+        issues.extend(await self._check_unprotected_positions(open_trades, brackets_by_trade))
 
         if self._can_auto_close():
             issues = await self._maybe_auto_close(open_trades, ibkr_positions, issues)
@@ -329,8 +344,9 @@ class IBKRReconciliationService:
         self,
         open_trades: list[TradeRow],
         ibkr_orders: list[BrokerOpenOrderDict],
+        brackets_by_trade: dict[UUID, list[BracketRow]],
     ) -> list[ReconciliationIssue]:
-        known_oids = self._collect_known_order_ids(open_trades)
+        known_oids = self._collect_known_order_ids(open_trades, brackets_by_trade)
         issues: list[ReconciliationIssue] = []
         for o in ibkr_orders:
             # Only flag Keryx-issued orders (client_id=1). Manual orders from
@@ -364,51 +380,72 @@ class IBKRReconciliationService:
         return issues
 
     async def _check_stale_references(
-        self, open_trades: list[TradeRow]
+        self,
+        open_trades: list[TradeRow],
+        brackets_by_trade: dict[UUID, list[BracketRow]],
     ) -> list[ReconciliationIssue]:
+        """Per-bracket stale-ref check. For each open trade, walk its
+        trade_brackets rows and verify each non-terminal bracket's SL and TP
+        are alive at IBKR. SL+TP statuses are fetched in parallel per bracket."""
+        terminal_per_bracket = ("closed", "closed_emergency", "cancelled")
         issues: list[ReconciliationIssue] = []
         for t in open_trades:
-            tid_short = str(t.get("id"))[:8]
-            stop_oid = t.get("stop_order_id")
-            if stop_oid:
-                status = await self._ibkr.get_order_status(int(stop_oid))
-                if status and status.get("status") in ("Cancelled", "Filled"):
+            tid = t.get("id")
+            if not isinstance(tid, UUID):
+                continue
+            tid_short = str(tid)[:8]
+            for b in brackets_by_trade.get(tid, []):
+                if str(b.get("bracket_state") or "") in terminal_per_bracket:
+                    continue
+                stop_oid = b.get("stop_order_id")
+                tp_oid = b.get("tp_order_id")
+                stop_status, tp_status = await asyncio.gather(
+                    self._ibkr.get_order_status(int(stop_oid)) if stop_oid else _none_status(),
+                    self._ibkr.get_order_status(int(tp_oid)) if tp_oid else _none_status(),
+                )
+                if (
+                    stop_oid
+                    and stop_status is not None
+                    and stop_status.get("status") in ("Cancelled", "Filled")
+                ):
                     issues.append(
                         ReconciliationIssue(
                             kind="stale_ref",
                             signature=f"stale_ref:{tid_short}:stop:{stop_oid}",
                             summary=(
-                                f"Trade {tid_short} stop order {stop_oid} is "
-                                f"{status['status']} but trade still open"
+                                f"Trade {tid_short} bracket stop {stop_oid} is "
+                                f"{stop_status['status']} but trade still open"
                             ),
                             detail=(
-                                f"Keryx trade {tid_short} references "
+                                f"Keryx trade {tid_short} bracket "
+                                f"target_index={b.get('target_index')} tracks "
                                 f"stop_order_id={stop_oid} as live, but IBKR "
-                                f"reports it {status['status']}."
+                                f"reports it {stop_status['status']}."
                             ),
                         )
                     )
-            for oid in _safe_tp_oids(t.get("tp_order_ids")):
-                status = await self._ibkr.get_order_status(int(oid))
-                if status and status.get("status") == "Cancelled":
+                if tp_oid and tp_status is not None and tp_status.get("status") == "Cancelled":
                     issues.append(
                         ReconciliationIssue(
                             kind="stale_ref",
-                            signature=f"stale_ref:{tid_short}:tp:{oid}",
+                            signature=f"stale_ref:{tid_short}:tp:{tp_oid}",
                             summary=(
-                                f"Trade {tid_short} TP {oid} is Cancelled "
-                                f"but still tracked in tp_order_ids"
+                                f"Trade {tid_short} bracket TP {tp_oid} is "
+                                f"Cancelled but still tracked"
                             ),
                             detail=(
-                                f"Keryx trade {tid_short} tracks tp_order_id={oid} "
-                                f"but IBKR reports it Cancelled."
+                                f"Keryx trade {tid_short} bracket "
+                                f"target_index={b.get('target_index')} tracks "
+                                f"tp_order_id={tp_oid} but IBKR reports Cancelled."
                             ),
                         )
                     )
         return issues
 
     async def _check_unprotected_positions(
-        self, open_trades: list[TradeRow]
+        self,
+        open_trades: list[TradeRow],
+        brackets_by_trade: dict[UUID, list[BracketRow]],
     ) -> list[ReconciliationIssue]:
         """Open trade in bracket_state=open with no live stop AND no live TPs.
 
@@ -435,32 +472,71 @@ class IBKRReconciliationService:
             if remaining <= 0:
                 continue
 
-            stop_oid = t.get("stop_order_id")
-            stop_alive = await self._order_is_alive(stop_oid) if stop_oid else False
-            tp_oids = _safe_tp_oids(t.get("tp_order_ids"))
-            any_tp_alive = False
-            for oid in tp_oids:
-                if await self._order_is_alive(oid):
-                    any_tp_alive = True
-                    break
+            # Per-bracket protection: every open bracket must have a live SL
+            # or TP at IBKR. A trade with no open brackets at all is itself
+            # naked — that's the bdb706db pattern (trade open, exits never
+            # placed). Aggregate to a single per-trade alert.
+            tid = t.get("id")
+            if not isinstance(tid, UUID):
+                continue
+            tid_short = str(tid)[:8]
+            brackets = brackets_by_trade.get(tid, [])
+            open_brackets = [b for b in brackets if str(b.get("bracket_state") or "") == "open"]
 
-            if stop_alive or any_tp_alive:
+            if not open_brackets:
+                # No bracket protecting the position — naked outright.
+                issues.append(
+                    ReconciliationIssue(
+                        kind="unprotected_position",
+                        signature=f"unprotected_position:{tid_short}",
+                        summary=(
+                            f"Trade {tid_short} ({ticker}) {t.get('direction')} "
+                            f"qty={remaining} — NO WORKING EXITS AT IBKR"
+                        ),
+                        detail=(
+                            f"Trade {tid_short} is bracket_state=open with "
+                            f"remaining_quantity={remaining}, but no open brackets "
+                            f"exist for this trade. Position is naked."
+                        ),
+                    )
+                )
                 continue
 
-            tid_short = str(t.get("id"))[:8]
+            # Check each open bracket's SL+TP in parallel.
+            alive_results = await asyncio.gather(
+                *(
+                    asyncio.gather(
+                        self._order_is_alive(b.get("stop_order_id")),
+                        self._order_is_alive(b.get("tp_order_id")),
+                    )
+                    for b in open_brackets
+                )
+            )
+            unprotected: list[dict[str, object]] = [
+                {
+                    "target_index": b.get("target_index"),
+                    "stop_order_id": b.get("stop_order_id"),
+                    "tp_order_id": b.get("tp_order_id"),
+                }
+                for b, (stop_alive, tp_alive) in zip(open_brackets, alive_results, strict=True)
+                if not stop_alive and not tp_alive
+            ]
+            if not unprotected:
+                continue
+
             issues.append(
                 ReconciliationIssue(
                     kind="unprotected_position",
                     signature=f"unprotected_position:{tid_short}",
                     summary=(
                         f"Trade {tid_short} ({ticker}) {t.get('direction')} "
-                        f"qty={remaining} — NO WORKING EXITS AT IBKR"
+                        f"qty={remaining} — NO WORKING EXITS AT IBKR ({len(unprotected)} naked bracket(s))"
                     ),
                     detail=(
                         f"Trade {tid_short} is bracket_state=open with "
-                        f"remaining_quantity={remaining}, but neither its "
-                        f"stop_order_id ({stop_oid}) nor any of its tp_order_ids "
-                        f"({tp_oids or '[]'}) is alive at IBKR. Position is naked."
+                        f"remaining_quantity={remaining}, but {len(unprotected)} "
+                        f"of {len(open_brackets)} open brackets have neither SL "
+                        f"nor TP alive at IBKR: {unprotected}"
                     ),
                 )
             )
@@ -641,10 +717,21 @@ class IBKRReconciliationService:
         status = await self._ibkr.get_order_status(int(order_id))
         return bool(status and status.get("status") in _ALIVE_STATUSES)
 
-    @staticmethod
-    def _collect_known_order_ids(open_trades: list[TradeRow]) -> set[str]:
+    def _collect_known_order_ids(
+        self,
+        open_trades: list[TradeRow],
+        brackets_by_trade: dict[UUID, list[BracketRow]],
+    ) -> set[str]:
+        """All IBKR order IDs Keryx considers 'owned' across open trades.
+
+        Pulls per-bracket order IDs from `brackets_by_trade` (new path) plus
+        the legacy denormalized fields on the trade row (kept until Chunk 9
+        drops them) and exit_order_ids (Keryx-issued MKT exits).
+        """
         known: set[str] = set()
         for t in open_trades:
+            # Legacy fields — empty for new-design trades but present for
+            # whatever might still flow through the old path.
             for k in ("entry_order_id", "stop_order_id"):
                 v = t.get(k)
                 if v:
@@ -653,7 +740,21 @@ class IBKRReconciliationService:
                 if v:
                     known.add(str(v))
             known.update(_safe_tp_oids(t.get("tp_order_ids")))
+            # Per-bracket order IDs (the new design).
+            tid = t.get("id")
+            if isinstance(tid, UUID):
+                for b in brackets_by_trade.get(tid, []):
+                    for key in ("entry_order_id", "stop_order_id", "tp_order_id"):
+                        v = b.get(key)
+                        if v:
+                            known.add(str(v))
         return known
+
+
+async def _none_status() -> None:
+    """Awaitable that resolves to None — gather-friendly placeholder for
+    the absent leg in `_check_stale_references`'s paired SL/TP lookup."""
+    return None
 
 
 def _safe_tp_oids(raw: object) -> list[str]:

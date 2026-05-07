@@ -954,13 +954,19 @@ class TradeService:
             level_tvid=None,
         )
 
-        # Remove the filled TP order from tracking only when fully done at IBKR
+        # Mark this bracket closed at the DB level — the native bracket's SL
+        # has already been auto-cancelled by IBKR (sibling cleanup-on-fill),
+        # so there's no broker-side action needed.
         if is_final:
+            bracket = await self.trade_repo.find_bracket_by_order_id(order_id)
+            if bracket is not None and bracket.get("trade_id") == trade_id:
+                await self.trade_repo.update_bracket_state_row(
+                    bracket["id"], "closed", expected_state="open"
+                )
+            # Legacy column upkeep — harmless no-op on new-design trades because
+            # tp_order_ids on the trade row is empty for them.
             await self.trade_repo.remove_tp_order_id(trade_id, order_id)
 
-        # OCA reduce-with-block (ocaType=2) auto-reduces the sibling stop's
-        # remaining qty on IBKR's side when this TP fills; no client-side
-        # cache-sync is needed in the new bracket architecture.
         remaining = partial_result["remaining_quantity"]
 
         # Publish partial close event

@@ -42,59 +42,19 @@ def _skip_trade_logs():
 
 @pytest.fixture
 def mock_ibkr():
-    """IBKR mock with OCA-aware cancel cascade and verify-after-place support.
+    """IBKR mock for the native-bracket modify path.
 
-    State:
-    - oca_membership maps each OID to the frozenset of its OCA siblings.
-    - cancelled_ids tracks OIDs that have been cancelled (directly or via cascade).
-
-    Behavior:
-    - cancel_order(oid) marks oid AND all its OCA siblings as cancelled,
-      simulating IBKR's cascade.
-    - get_order_status reports Cancelled for any cancelled_ids entry; otherwise
-      Submitted with remaining=1 (alive).
-    - register_oca(stop, tps) lets tests register OCA groups (the default
-      bracket 200/201/202 is registered automatically).
+    request_modify(new_stop_price) → calls modify_order on each bracket's SL.
+    Each modify is independently atomic at IBKR; the queue serialization is
+    a Keryx-side construct (per-trade asyncio.Queue worker).
     """
     ibkr = MagicMock()
     ibkr.is_connected = MagicMock(return_value=True)
-    cancelled_ids: set[int] = set()
-    oca_membership: dict[int, frozenset[int]] = {}
-
-    def register_oca(stop_oid: int, tp_oids: list[int]) -> None:
-        members = frozenset({int(stop_oid), *(int(t) for t in tp_oids)})
-        for m in members:
-            oca_membership[m] = members
-
-    # Default bracket placed by _insert_open_trade.
-    register_oca(200, [201, 202])
-
-    async def tracking_cancel(oid):
-        oid = int(oid)
-        members = oca_membership.get(oid, frozenset({oid}))
-        cancelled_ids.update(members)
-        return True
-
-    async def status_by_state(order_id):
-        if int(order_id) in cancelled_ids:
-            return {"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
-        return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
-
-    ibkr.cancel_order = AsyncMock(side_effect=tracking_cancel)
-    ibkr.get_order_status = AsyncMock(side_effect=status_by_state)
-    ibkr.register_oca = register_oca
-    ibkr.place_oca_exits = AsyncMock(
-        return_value={
-            "ok": True,
-            "stop_order_id": 200,
-            "tp_order_ids": {
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            "error": None,
-        }
+    ibkr.modify_order = AsyncMock(return_value=True)
+    ibkr.cancel_order = AsyncMock(return_value=True)
+    ibkr.get_order_status = AsyncMock(
+        return_value={"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
     )
-    ibkr.place_emergency_stop = AsyncMock(return_value=999)
     ibkr.place_market_order = AsyncMock(return_value=999)
     ibkr.get_price = MagicMock(return_value=6050.0)
     return ibkr
@@ -109,6 +69,11 @@ async def controller(db, mock_ibkr):
 
 
 async def _insert_open_trade(db) -> UUID:
+    """Insert a fully-open trade with 2 trade_brackets rows in 'open' state.
+
+    Mirrors what submit_bracket + on_entry_fill produce after both parents
+    fill. request_modify can then iterate the brackets' SL order IDs.
+    """
     trade_id = uuid4()
     targets = [
         {
@@ -132,20 +97,31 @@ async def _insert_open_trade(db) -> UUID:
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
             quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state,
-            entry_order_id, stop_order_id, tp_order_ids
+            opened_at, exit_settings, bracket_state
         ) VALUES (
             $1, 'MES', 'long', $2, 'Test', 'open',
-            2, 2, 2, NOW(), $3::jsonb, 'open',
-            '100', '200',
-            '{"201": {"target_index": 0, "level": "tp1", "quantity": 1},
-              "202": {"target_index": 1, "level": "tp2", "quantity": 1}}'::jsonb
+            2, 2, 2, NOW(), $3::jsonb, 'open'
         )
         """,
         trade_id,
         Decimal("6050.0"),
         exit_settings,
     )
+    # Two brackets, each (parent=100+i, sl=200+i, tp=300+i), open.
+    for i in range(2):
+        await db.execute(
+            """
+            INSERT INTO trade_brackets (
+                trade_id, target_index, quantity,
+                entry_order_id, stop_order_id, tp_order_id, bracket_state
+            ) VALUES ($1, $2, 1, $3, $4, $5, 'open')
+            """,
+            trade_id,
+            i,
+            str(100 + i),
+            str(200 + i),
+            str(300 + i),
+        )
     return trade_id
 
 
@@ -162,53 +138,44 @@ class TestModifyQueueSerialization:
     """
 
     async def test_concurrent_modifies_run_sequentially_per_trade(self, controller, mock_ibkr, db):
-        """Two parallel request_modify calls produce two sequential broker submissions."""
+        """Two parallel request_modify calls produce two sequential modify
+        rounds (each round modifies all live SLs in parallel via modify_order).
+        Capture invocation order to assert serialization.
+        """
         trade_id = await _insert_open_trade(db)
 
-        # Track the order in which place_oca_exits sees state changes.
-        observed_stops: list[float] = []
+        observed_aux: list[float] = []
+        order: list[tuple[int, float]] = []
 
-        # New orders use the 1000+ range to avoid colliding with old bracket
-        # IDs (200/201/202). Each new bracket is registered as its own OCA
-        # group so the cancel cascade for the *next* modify can cascade
-        # through all its siblings.
-        async def capture_stop_price(*, stop_price, **_):
-            observed_stops.append(float(stop_price))
-            seq = len(observed_stops)
-            stop_oid = 1000 + seq
-            tp1_oid = 2000 + seq
-            tp2_oid = 3000 + seq
-            mock_ibkr.register_oca(stop_oid, [tp1_oid, tp2_oid])
-            return {
-                "ok": True,
-                "stop_order_id": stop_oid,
-                "tp_order_ids": {
-                    str(tp1_oid): {
-                        "target_index": 0,
-                        "level": "tp1",
-                        "quantity": 1,
-                    },
-                    str(tp2_oid): {
-                        "target_index": 1,
-                        "level": "tp2",
-                        "quantity": 1,
-                    },
-                },
-                "error": None,
-            }
+        async def capture_modify(oid, **kwargs):
+            aux = kwargs.get("new_aux_price")
+            if aux is not None:
+                observed_aux.append(float(aux))
+                order.append((int(oid), float(aux)))
+            return True
 
-        mock_ibkr.place_oca_exits.side_effect = capture_stop_price
+        mock_ibkr.modify_order.side_effect = capture_modify
 
-        # Fire two concurrent modifies — they should execute sequentially.
         results = await asyncio.gather(
             controller.request_modify(trade_id, new_stop_price=6045.0),
             controller.request_modify(trade_id, new_stop_price=6047.0),
         )
 
         assert all(results), f"Both modifies should succeed: {results}"
-        assert len(observed_stops) == 2, "Each modify should produce one place_oca_exits call"
-        # Both stops were processed; the queue serialized them.
-        assert sorted(observed_stops) == [6045.0, 6047.0]
+        # Two brackets × two modify rounds = 4 modify_order calls with new aux.
+        assert len(observed_aux) == 4
+        # Serialization: all calls for the first round complete before the
+        # second round starts. Every consecutive pair of calls in `order`
+        # has the same aux for the first 2, then the same aux for the last 2.
+        first_round = {observed_aux[0], observed_aux[1]}
+        second_round = {observed_aux[2], observed_aux[3]}
+        assert first_round == {observed_aux[0]}, (
+            "First two modify_order calls must share an aux (parallel within round)"
+        )
+        assert second_round == {observed_aux[2]}, (
+            "Last two modify_order calls must share an aux (parallel within round)"
+        )
+        assert {observed_aux[0], observed_aux[2]} == {6045.0, 6047.0}
 
     async def test_modify_in_terminal_state_returns_false(self, controller, mock_ibkr, db):
         """request_modify on a closed trade returns False without broker calls."""
@@ -221,7 +188,7 @@ class TestModifyQueueSerialization:
         ok = await controller.request_modify(trade_id, new_stop_price=6045.0)
 
         assert ok is False
-        mock_ibkr.place_oca_exits.assert_not_awaited()
+        mock_ibkr.modify_order.assert_not_awaited()
 
 
 # =============================================================================

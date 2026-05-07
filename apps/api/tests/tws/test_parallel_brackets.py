@@ -815,19 +815,95 @@ async def test_tighter_stop_modify_two_brackets(tws_harness, tws_clean):
     both modifies atomic per-bracket.
 
     Why this matters: the new design's tighter-stop path issues N modifies
-    in parallel. Worst-case window = inter-modify gap. We want to know it.
+    in parallel via the production `IBKRClient.modify_order` primitive.
+    Worst-case window = inter-modify gap. We want to know it.
 
     Method:
-      1. Place 2 parallel qty=1 native brackets; wait for both fills.
+      1. Place 2 parallel qty=1 native brackets via
+         `IBKRClient.place_native_bracket`; wait for both fills.
       2. Capture t0.
-      3. Issue modifyOrder on bracket A's SL and bracket B's SL via
-         asyncio.gather.
-      4. Capture t1 when both modifies have observable status updates at
-         IBKR (poll for new auxPrice on each).
-      5. Print t1-t0; assert it's under 1s.
-      6. Verify both SLs are Submitted with the new auxPrice.
+      3. Issue `modify_order` on each bracket's SL via asyncio.gather, each
+         setting a tighter (closer-to-market) auxPrice.
+      4. Wait for both auxPrices to update at IBKR; capture t1.
+      5. Verify both SLs alive (not terminal) with the new auxPrice.
+      6. Print t1-t0 for latency budget visibility; assert < 2s.
     """
-    pytest.skip("Needs ib_async native-bracket probe helper in _helpers.py")
+    ibkr = tws_harness.ibkr
+    ticker = "MNQ"
+
+    market = await wait_for_price(ibkr, ticker)
+    sl_aux_initial = round((market - 100.0) * 4) / 4
+    sl_aux_tighter = round((market - 60.0) * 4) / 4
+    tp_lmt = round((market + 100.0) * 4) / 4
+
+    a = await ibkr.place_native_bracket(
+        ticker=ticker,
+        direction="long",
+        parent_type="market",
+        quantity=1,
+        sl_price=sl_aux_initial,
+        tp_price=tp_lmt,
+    )
+    b = await ibkr.place_native_bracket(
+        ticker=ticker,
+        direction="long",
+        parent_type="market",
+        quantity=1,
+        sl_price=sl_aux_initial,
+        tp_price=tp_lmt,
+    )
+    assert a["ok"] and b["ok"], (
+        f"native bracket placement failed: a={a.get('error')!r} b={b.get('error')!r}"
+    )
+    a_parent, a_sl = int(a["entry_order_id"]), int(a["stop_order_id"])  # type: ignore[arg-type]
+    b_parent, b_sl = int(b["entry_order_id"]), int(b["stop_order_id"])  # type: ignore[arg-type]
+
+    await _wait_parent_filled(ibkr, a_parent)
+    await _wait_parent_filled(ibkr, b_parent)
+    await _wait_children_alive(ibkr, [a_sl, b_sl])
+
+    t0 = asyncio.get_event_loop().time()
+    a_ok, b_ok = await asyncio.gather(
+        ibkr.modify_order(a_sl, new_aux_price=sl_aux_tighter),
+        ibkr.modify_order(b_sl, new_aux_price=sl_aux_tighter),
+    )
+    assert a_ok and b_ok, f"modify_order returned False: a={a_ok} b={b_ok}"
+
+    deadline = asyncio.get_event_loop().time() + 5.0
+    while asyncio.get_event_loop().time() < deadline:
+        by_id = find_orders_by_id(ibkr, [a_sl, b_sl])
+        if {a_sl, b_sl} <= by_id.keys():
+            a_aux = float(by_id[a_sl].order.auxPrice or 0)
+            b_aux = float(by_id[b_sl].order.auxPrice or 0)
+            if a_aux == pytest.approx(sl_aux_tighter, abs=0.01) and b_aux == pytest.approx(
+                sl_aux_tighter, abs=0.01
+            ):
+                break
+        await asyncio.sleep(0.05)
+    t1 = asyncio.get_event_loop().time()
+    elapsed_ms = (t1 - t0) * 1000
+
+    by_id = find_orders_by_id(ibkr, [a_sl, b_sl])
+    a_status = by_id[a_sl].orderStatus.status if a_sl in by_id else "<missing>"
+    b_status = by_id[b_sl].orderStatus.status if b_sl in by_id else "<missing>"
+    a_aux_final = float(by_id[a_sl].order.auxPrice or 0) if a_sl in by_id else 0.0
+    b_aux_final = float(by_id[b_sl].order.auxPrice or 0) if b_sl in by_id else 0.0
+
+    print(
+        f"\n[parallel-modify] t1-t0={elapsed_ms:.0f}ms "
+        f"a: status={a_status} aux={a_aux_final} | "
+        f"b: status={b_status} aux={b_aux_final}"
+    )
+
+    assert a_status in ALIVE_STATUSES, f"A SL expected alive after modify, got {a_status}"
+    assert b_status in ALIVE_STATUSES, f"B SL expected alive after modify, got {b_status}"
+    assert a_aux_final == pytest.approx(sl_aux_tighter, abs=0.01), (
+        f"A SL auxPrice not updated: expected {sl_aux_tighter}, got {a_aux_final}"
+    )
+    assert b_aux_final == pytest.approx(sl_aux_tighter, abs=0.01), (
+        f"B SL auxPrice not updated: expected {sl_aux_tighter}, got {b_aux_final}"
+    )
+    assert elapsed_ms < 2000, f"Parallel modify took {elapsed_ms:.0f}ms, exceeding 2s budget"
 
 
 # =============================================================================

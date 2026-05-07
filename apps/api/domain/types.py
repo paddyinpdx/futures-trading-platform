@@ -159,6 +159,29 @@ class OcaExitsResult(TypedDict):
     error: Optional[str]
 
 
+class BracketRow(TypedDict, total=False):
+    """A row from `trade_brackets` — one IBKR native bracket per Keryx trade-slot.
+
+    Each row represents (parent + SL + TP) for one TP slot of one trade.
+    Trade.quantity = sum of bracket quantities. parent qty == sl qty == tp qty
+    within a bracket. See plans/parallel-native-brackets.md.
+    """
+
+    id: UUID
+    trade_id: UUID
+    target_index: int
+    quantity: int
+    entry_order_id: Optional[str]
+    stop_order_id: Optional[str]
+    tp_order_id: Optional[str]
+    parent_status: Optional[str]
+    stop_status: Optional[str]
+    tp_status: Optional[str]
+    bracket_state: str
+    created_at: datetime
+    updated_at: datetime
+
+
 class NativeBracketResult(TypedDict):
     """Return shape from IBKRClient.place_native_bracket.
 

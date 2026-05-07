@@ -51,6 +51,57 @@ def service(mock_db):
     svc._trade_repo.reconcile_latest_partial_exit = AsyncMock()
     svc._exec_repo = MagicMock()
     svc._exec_repo.get_order_vwap = AsyncMock(return_value=None)
+
+    # Default: synthesize a bracket lookup from the active trade. Tests that
+    # set get_trade_by_id with a trade whose stop_order_id matches the queried
+    # orderId get a bracket back; otherwise None. This mirrors what the real
+    # repository does for trades placed through the new BracketController.
+    async def _fake_find_bracket_by_order_id(order_id_str: str):
+        # AsyncMock.return_value is the resolved value; pull it directly so
+        # the synthesized bracket reflects whatever trade the test set up.
+        cur_trade = svc._trade_repo.get_trade_by_id.return_value
+        if cur_trade is None:
+            return None
+        # Entry brackets reflect the original trade quantity; tests that need
+        # finer-grained slicing should override find_bracket_by_order_id directly.
+        bracket_qty = int(cur_trade.get("quantity") or 1)
+        if cur_trade.get("entry_order_id") == order_id_str:
+            return {
+                "id": uuid4(),
+                "trade_id": cur_trade["id"],
+                "target_index": 0,
+                "quantity": bracket_qty,
+                "entry_order_id": order_id_str,
+                "stop_order_id": cur_trade.get("stop_order_id"),
+                "tp_order_id": None,
+                "bracket_state": "awaiting_entry",
+            }
+        if cur_trade.get("stop_order_id") == order_id_str:
+            return {
+                "id": uuid4(),
+                "trade_id": cur_trade["id"],
+                "target_index": 0,
+                "quantity": bracket_qty,
+                "entry_order_id": cur_trade.get("entry_order_id"),
+                "stop_order_id": order_id_str,
+                "tp_order_id": None,
+                "bracket_state": "open",
+            }
+        tp_oids = cur_trade.get("tp_order_ids") or {}
+        if order_id_str in tp_oids:
+            return {
+                "id": uuid4(),
+                "trade_id": cur_trade["id"],
+                "target_index": int(tp_oids[order_id_str].get("target_index", 0)),
+                "quantity": int(tp_oids[order_id_str].get("quantity", 1)),
+                "entry_order_id": None,
+                "stop_order_id": None,
+                "tp_order_id": order_id_str,
+                "bracket_state": "open",
+            }
+        return None
+
+    svc._trade_repo.find_bracket_by_order_id = AsyncMock(side_effect=_fake_find_bracket_by_order_id)
     return svc
 
 
@@ -192,7 +243,8 @@ class TestReconcileExitFillClosed:
         # Full fill (cum=2, expected=2) → callback fires with avg fill price.
         await service._reconcile_exit_fill(trade_id, 100, 6050.00, cum_qty=2.0, avg_price=6050.25)
 
-        callback.assert_awaited_once_with(trade_id, 2, 6050.25)
+        # New callback signature: (trade_id, entry_order_id, fill_qty, fill_price)
+        callback.assert_awaited_once_with(trade_id, "100", 2, 6050.25)
         # Entry fill must not also try to reconcile as an exit.
         service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 

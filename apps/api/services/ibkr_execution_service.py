@@ -14,7 +14,7 @@ from uuid import UUID
 from ib_async import CommissionReport, Fill
 from ib_async import Trade as IBTrade
 
-from domain.types import TradeExecutionIBKRInput, parse_tp_order_ids
+from domain.types import TradeExecutionIBKRInput
 from repositories.base import DbConnection
 from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
 from repositories.trade_orders_ibkr import TradeOrderIbkrInput, TradeOrderIbkrRepository
@@ -27,8 +27,8 @@ from utils.logger import log_debug, log_error, log_info
 FinalizeCallback = Callable[[UUID, float], Awaitable[object]]
 # TP limit fill: (trade_id, fill_price, order_id, slice_qty, is_final) -> None
 TpFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
-# Entry parent fill: (trade_id, fill_qty, fill_price) -> None
-EntryFillCallback = Callable[[UUID, int, float], Awaitable[object]]
+# Entry parent fill: (trade_id, entry_order_id, fill_qty, fill_price) -> None
+EntryFillCallback = Callable[[UUID, str, int, float], Awaitable[object]]
 
 # Reverse map: IB symbol → Keryx ticker
 _IB_TO_KERYX: dict[str, str] = {"MES": "MES", "MNQ": "MNQ"}
@@ -240,31 +240,36 @@ class IBKRExecutionService:
 
             order_id_str = str(order_id)
 
-            # Entry parent fill: trigger phase 2 (place exits) once the
-            # broker reports cumulative qty ≥ trade quantity. Cumulative
-            # protects against being woken on a partial fill.
-            if order_id_str == trade.get("entry_order_id"):
+            # Per-bracket lookup. The new design routes fills via trade_brackets:
+            # any orderId belongs to at most one bracket, in one of three roles
+            # (parent/stop/tp). Each role triggers a different downstream path.
+            bracket = await self._trade_repo.find_bracket_by_order_id(order_id_str)
+
+            is_bracket_entry = bracket is not None and bracket.get("entry_order_id") == order_id_str
+            is_bracket_tp = bracket is not None and bracket.get("tp_order_id") == order_id_str
+            is_bracket_stop = bracket is not None and bracket.get("stop_order_id") == order_id_str
+
+            # Bracket parent fill: each bracket activates when its OWN parent
+            # fills (qty=1 in the typical 2-bracket case). The on_entry_fill
+            # callback then transitions the bracket to 'open'.
+            if is_bracket_entry:
                 if self._entry_fill_callback is None:
                     return
-                expected_qty = int(trade.get("quantity") or 0)
-                if expected_qty <= 0:
+                assert bracket is not None
+                bracket_qty = int(bracket.get("quantity") or 0)
+                if bracket_qty <= 0:
                     return
-                if cum_qty < expected_qty:
-                    return
+                if cum_qty < bracket_qty:
+                    return  # Partial fill on this bracket — wait for full.
                 fill_avg = avg_price if avg_price > 0 else fill_price
-                await self._entry_fill_callback(trade_id, expected_qty, float(fill_avg))
+                await self._entry_fill_callback(
+                    trade_id, order_id_str, bracket_qty, float(fill_avg)
+                )
                 return
 
-            # Check if this is a TP limit order fill
-            tp_oids = parse_tp_order_ids(trade.get("tp_order_ids"))
-            is_tp = order_id_str in tp_oids
-
-            if is_tp and self._tp_fill_callback:
-                tp_meta = tp_oids[order_id_str]
-                planned_qty = int(tp_meta.get("quantity", 0))
-                # Drive close off IBKR's actual fill qty, not the planned slot.
-                # Native bracket children can over-fill (resized to parent qty);
-                # using planned_qty would orphan extra slices.
+            if is_bracket_tp and self._tp_fill_callback:
+                assert bracket is not None
+                planned_qty = int(bracket.get("quantity") or 0)
                 effective_slice = int(round(slice_qty)) if slice_qty > 0 else planned_qty
                 if effective_slice <= 0:
                     log_info(
@@ -280,8 +285,8 @@ class IBKRExecutionService:
                 tp_vwap_computed = await self._compute_order_vwap(order_id, trade_id=trade_id)
                 tp_vwap = tp_vwap_computed or (avg_price if avg_price > 0 else fill_price)
                 log_info(
-                    f"TP limit fill slice for trade {trade_id}: "
-                    f"orderId={order_id}, level={tp_meta.get('level')}, "
+                    f"TP fill slice for trade {trade_id}: orderId={order_id}, "
+                    f"target_index={bracket.get('target_index')}, "
                     f"slice_qty={effective_slice}, cum_qty={cum_qty}, "
                     f"price=${tp_vwap:.2f}, final={is_final}"
                 )
@@ -290,10 +295,9 @@ class IBKRExecutionService:
                 )
                 return
 
-            # Reconcile stop order fills (slippage) and exit order fills
-            is_stop = order_id_str == trade.get("stop_order_id")
+            # Reconcile stop / exit fills.
             is_exit = order_id_str in (trade.get("exit_order_ids") or [])
-
+            is_stop = is_bracket_stop
             if not (is_stop or is_exit):
                 return
 

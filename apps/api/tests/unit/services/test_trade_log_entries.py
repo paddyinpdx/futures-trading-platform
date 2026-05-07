@@ -39,6 +39,33 @@ def _make_mock_logger():
     return mock_logger
 
 
+def _attach_bracket_synth(service: IBKRExecutionService, trade: dict) -> None:
+    """Wire `service._trade_repo.find_bracket_by_order_id` to return a synthesized
+    bracket dict when the queried order_id matches the trade's stop or a TP.
+
+    Mirrors the new exec_service fill-routing path (find_bracket_by_order_id →
+    is_bracket_stop / is_bracket_entry / is_bracket_tp) without requiring a
+    real DB. Tests that already mock `_trade_repo` should call this after
+    setting up `get_trade_by_id`.
+    """
+
+    async def _fake_find_bracket(order_id_str: str):
+        if trade.get("stop_order_id") == order_id_str:
+            return {
+                "id": uuid4(),
+                "trade_id": trade["id"],
+                "target_index": 0,
+                "quantity": int(trade.get("quantity") or 1),
+                "entry_order_id": trade.get("entry_order_id"),
+                "stop_order_id": order_id_str,
+                "tp_order_id": None,
+                "bracket_state": "open",
+            }
+        return None
+
+    service._trade_repo.find_bracket_by_order_id = AsyncMock(side_effect=_fake_find_bracket)
+
+
 # =============================================================================
 # Tests: Pending Order Lifecycle Logging
 # =============================================================================
@@ -331,6 +358,7 @@ class TestExitReconciliationLogs:
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=old_exit_price)
         service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=updated)
+        _attach_bracket_synth(service, trade)
         service._exec_repo = MagicMock()
         service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
 
@@ -382,6 +410,7 @@ class TestExitReconciliationLogs:
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6060.00"))
         service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=updated)
+        _attach_bracket_synth(service, trade)
         service._exec_repo = MagicMock()
         service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
 

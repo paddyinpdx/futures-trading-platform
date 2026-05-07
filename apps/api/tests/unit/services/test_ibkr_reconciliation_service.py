@@ -71,6 +71,74 @@ def mock_ibkr():
 def mock_trade_repo():
     repo = MagicMock()
     repo.get_active_trades = AsyncMock(return_value=[])
+
+    # Reconciler reads per-bracket order IDs via trade_brackets in the new
+    # design. These tests historically stamp legacy fields directly on the
+    # trade row (stop_order_id, tp_order_ids); synthesize bracket rows from
+    # those legacy fields so the new code path sees the same picture without
+    # forcing every test to construct bracket dicts explicitly.
+    async def _synth_brackets(trade_id):
+        active = await repo.get_active_trades.return_value if False else None  # noqa: F841
+        # AsyncMock.return_value is the resolved list; iterate it to find the trade.
+        trades = repo.get_active_trades.return_value or []
+        target = next((t for t in trades if t.get("id") == trade_id), None)
+        if target is None:
+            return []
+        # If the test set explicit brackets via repo.get_brackets_for_trade.return_value,
+        # honor that. Otherwise synthesize from legacy fields.
+        explicit = (
+            repo.get_brackets_for_trade.return_value
+            if not callable(getattr(repo.get_brackets_for_trade, "side_effect", None))
+            else None
+        )
+        if explicit:
+            return explicit
+        stop_oid = target.get("stop_order_id")
+        tp_oids_raw = target.get("tp_order_ids") or {}
+        # Some legacy tests stash this as a JSON string (asyncpg JSONB pattern).
+        # Decode here so the bracket synthesis doesn't blow up on non-dict input.
+        if isinstance(tp_oids_raw, str):
+            import json as _json
+
+            try:
+                tp_oids_dict = _json.loads(tp_oids_raw) or {}
+            except ValueError:
+                tp_oids_dict = {}
+        else:
+            tp_oids_dict = tp_oids_raw
+        if not stop_oid and not tp_oids_dict:
+            return []
+        # One bracket per TP slot, all sharing the trade's stop. If only stop
+        # exists (no TPs), emit a single TP-less bracket so unprotected checks
+        # observe the stop's status.
+        if tp_oids_dict:
+            return [
+                {
+                    "id": uuid4(),
+                    "trade_id": trade_id,
+                    "target_index": int(meta.get("target_index", i)),
+                    "quantity": int(meta.get("quantity", 1)),
+                    "entry_order_id": target.get("entry_order_id"),
+                    "stop_order_id": stop_oid,
+                    "tp_order_id": tp_oid,
+                    "bracket_state": "open",
+                }
+                for i, (tp_oid, meta) in enumerate(tp_oids_dict.items())
+            ]
+        return [
+            {
+                "id": uuid4(),
+                "trade_id": trade_id,
+                "target_index": 0,
+                "quantity": int(target.get("quantity") or 1),
+                "entry_order_id": target.get("entry_order_id"),
+                "stop_order_id": stop_oid,
+                "tp_order_id": None,
+                "bracket_state": "open",
+            }
+        ]
+
+    repo.get_brackets_for_trade = AsyncMock(side_effect=_synth_brackets)
     return repo
 
 

@@ -62,11 +62,10 @@ def _mock_ibkr() -> MagicMock:
 async def _setup_open_bracket(db_pool, trade_uuid, *, stop_order_id="200", tp_order_ids=None):
     """Wire a real trade row up to look like a fully-bracketed open trade.
 
-    bracket_state must be 'open' for request_modify / request_close to engage —
-    test_data.create_trade defaults to 'closed' (matches the migration default
-    for new rows that haven't been bracketed by the controller yet). Also adds
-    placeholder TP targets to exit_settings so any subsequent request_modify
-    can rebuild the OCA group.
+    Sets the trade-level state to 'open' AND inserts trade_brackets rows
+    (one per TP slot) so request_modify / request_close drive the new
+    native-bracket flow. Legacy denormalized fields are also stamped for
+    callers that still read them; Chunk 9 will drop those columns.
     """
     import json as _json
 
@@ -105,6 +104,22 @@ async def _setup_open_bracket(db_pool, trade_uuid, *, stop_order_id="200", tp_or
         _json.dumps(targets),
         trade_uuid,
     )
+    # Mirror the trade-level setup as per-bracket rows. The new request_modify /
+    # request_close iterate trade_brackets to find live SLs and TPs.
+    for i, (tp_oid, _meta) in enumerate(tp_order_ids.items()):
+        await db_pool.execute(
+            """
+            INSERT INTO trade_brackets (
+                trade_id, target_index, quantity,
+                entry_order_id, stop_order_id, tp_order_id, bracket_state
+            ) VALUES ($1, $2, 1, $3, $4, $5, 'open')
+            """,
+            trade_uuid,
+            i,
+            "100",
+            stop_order_id,
+            tp_oid,
+        )
 
 
 # =============================================================================
@@ -283,13 +298,13 @@ class TestCheckLiveOrdersDB:
         assert float(row["entry_price"]) == 6050.50
 
     @pytest.mark.asyncio
-    async def test_fill_price_correction_rebuilds_oca_at_new_stop(self, db_pool, test_data):
-        """Fill price correction shifts the stop via cancel-and-replace OCA group.
+    async def test_fill_price_correction_modifies_each_bracket_sl(self, db_pool, test_data):
+        """Fill price correction shifts the stop via per-bracket modify_order.
 
-        New architecture: trade_service computes the new stop, persists it, then
-        calls bracket.request_modify(new_stop_price=...) which cancels the OCA
-        and places a fresh one. No more in-place modify_stop_order — that broke
-        OCA siblings (Error 10326). See plans/bracket-redesign.md.
+        New architecture: trade_service computes the new stop, persists it,
+        then calls bracket.request_modify(new_stop_price=...) which atomically
+        modifies each live bracket's SL via IBKRClient.modify_order. No
+        cancel-and-replace — that semantic was OCA-specific.
         """
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
@@ -299,48 +314,28 @@ class TestCheckLiveOrdersDB:
         )
         await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="501")
 
-        # Track cancellations to simulate OCA cascade. Old bracket = 501/201/202.
-        # New bracket placed by modify = 700/701/702 (distinct from old IDs so
-        # verify-after-place sees them alive while old IDs report Cancelled).
-        cancelled_ids: set[int] = set()
-
         def status_side_effect(order_id):
             if order_id == 500:
                 # Entry filled at 6050.50 instead of expected 6050.0 → 0.50 slippage.
                 return {"status": "Filled", "avgFillPrice": 6050.50, "filled": 1, "remaining": 0}
-            if order_id in cancelled_ids:
-                return {"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
-            # Fresh orders (post-modify) — alive with remaining > 0 so
-            # verify-after-place succeeds.
             return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
-
-        async def tracking_cancel(oid):
-            # Simulate OCA cascade: cancelling any old leg cascades to all old legs.
-            cancelled_ids.update({501, 201, 202})
-            return True
 
         ibkr = _mock_ibkr()
         ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
-        ibkr.cancel_order = AsyncMock(side_effect=tracking_cancel)
-        # New bracket uses non-colliding IDs (700/701/702).
-        ibkr.place_oca_exits = AsyncMock(
-            return_value={
-                "ok": True,
-                "stop_order_id": 700,
-                "tp_order_ids": {
-                    "701": {"target_index": 0, "level": "tp1", "quantity": 1},
-                    "702": {"target_index": 1, "level": "tp2", "quantity": 1},
-                },
-                "error": None,
-            }
-        )
+        ibkr.modify_order = AsyncMock(return_value=True)
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         await svc.check_live_orders("MES")
 
-        # Cancel-and-replace: original stop (501) cancelled, new OCA placed.
-        ibkr.cancel_order.assert_any_await(501)
-        ibkr.place_oca_exits.assert_awaited()
+        # Per-bracket modify: each bracket's SL gets a modify_order call with
+        # the new aux. _setup_open_bracket creates 2 brackets sharing the same
+        # stop_order_id (501), so we expect 2 modify calls on oid 501.
+        modifies = [
+            c
+            for c in ibkr.modify_order.await_args_list
+            if c.args and c.args[0] == 501 and c.kwargs.get("new_aux_price") is not None
+        ]
+        assert len(modifies) == 2, f"Expected 2 SL modifies (one per bracket), got {len(modifies)}"
 
         # exit_settings has stop_loss.initial=15.0 → new stop = 6050.50 - 15 = 6035.50.
         # That price is in exit_settings.stop_loss.price after the modify.

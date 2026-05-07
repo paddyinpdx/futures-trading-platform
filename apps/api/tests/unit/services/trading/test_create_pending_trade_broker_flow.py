@@ -39,19 +39,29 @@ def _skip_trade_logs():
 def mock_ibkr():
     ibkr = MagicMock()
     ibkr.is_connected = MagicMock(return_value=True)
-    ibkr.place_parent_order = AsyncMock(
-        return_value={
+
+    # Native-bracket placement: monotonic counter so each call gets fresh IDs.
+    counter = {"n": 12345}
+
+    async def _place_native_bracket(**kwargs):
+        n = counter["n"]
+        counter["n"] += 10
+        return {
             "ok": True,
-            "entry_order_id": 12345,
-            "stop_order_id": 12346,
+            "entry_order_id": n,
+            "stop_order_id": n + 1,
+            "tp_order_id": n + 2,
             "error": None,
         }
-    )
-    ibkr.place_oca_exits = AsyncMock()
+
+    ibkr.place_native_bracket = AsyncMock(side_effect=_place_native_bracket)
+    ibkr.modify_order = AsyncMock(return_value=True)
     ibkr.cancel_order = AsyncMock(return_value=True)
     ibkr.get_order_status = AsyncMock()
     ibkr.get_positions = AsyncMock(side_effect=RuntimeError("guard fails open"))
     ibkr.get_contract_ticker = MagicMock(return_value="MESM6")
+    ibkr.place_market_order = AsyncMock(return_value=99999)
+    ibkr.get_price = MagicMock(return_value=5995.0)
     return ibkr
 
 
@@ -159,11 +169,12 @@ async def test_live_submit_failure_raises_and_cancels_row(db, mock_ibkr):
     """submit_bracket fails (broker rejects parent) → RuntimeError + cancelled row.
     submit_bracket already marks the row cancelled internally; this verifies the
     higher-level surface (no zombie row, error surfaces to caller)."""
-    mock_ibkr.place_parent_order = AsyncMock(
+    mock_ibkr.place_native_bracket = AsyncMock(
         return_value={
             "ok": False,
             "entry_order_id": None,
             "stop_order_id": None,
+            "tp_order_id": None,
             "error": "rejected",
         }
     )
@@ -196,7 +207,7 @@ async def test_live_submit_failure_raises_and_cancels_row(db, mock_ibkr):
                 quantity_override=1,
             )
 
-    mock_ibkr.place_parent_order.assert_awaited_once()
+    mock_ibkr.place_native_bracket.assert_awaited()
     rows = await db.fetch("SELECT status, bracket_state FROM trades WHERE ticker = 'MES'")
     assert any(r["status"] == "cancelled" and r["bracket_state"] == "cancelled" for r in rows)
 
@@ -238,11 +249,19 @@ async def test_live_success_places_parent_and_publishes_second_event(db, mock_ib
         # Two publishes: pre-submit (immediate UI feedback) and post-submit.
         assert bus_instance.publish.await_count == 2
 
-    mock_ibkr.place_parent_order.assert_awaited_once()
+    mock_ibkr.place_native_bracket.assert_awaited()
     row = await db.fetchrow(
         "SELECT status, bracket_state, entry_order_id FROM trades WHERE id = $1",
         UUID(str(trade["id"])),
     )
     assert row["status"] == "pending"
     assert row["bracket_state"] == "awaiting_entry"
+    # First bracket's parent orderId is recorded on the trade-level legacy field
+    # too (for callers still reading it). Bracket rows hold the per-bracket IDs.
     assert row["entry_order_id"] == "12345"
+    brackets = await db.fetch(
+        "SELECT entry_order_id FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
+        UUID(str(trade["id"])),
+    )
+    assert len(brackets) == 1, "qty=1 trade → 1 bracket"
+    assert brackets[0]["entry_order_id"] == "12345"

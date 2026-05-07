@@ -13,6 +13,7 @@ from typing import Dict, List, Literal, Optional, Union, cast
 from uuid import UUID, uuid4
 
 from domain.types import (
+    BracketRow,
     ExitSettingsDict,
     PendingOrderSummaryDict,
     PendingTradeUpdateInput,
@@ -446,7 +447,9 @@ class TradeRepository(BaseRepository):
 
     async def find_by_order_id(self, order_id: str) -> Optional[TradeRow]:
         """
-        Find a trade by IBKR order ID (entry, stop, or exit).
+        Find a trade by IBKR order ID — checks both per-bracket order IDs in
+        `trade_brackets` (new path) and the legacy denormalized fields on
+        `trades` (left in place until Chunk 9 drops them).
 
         Args:
             order_id: IBKR order ID string
@@ -460,14 +463,22 @@ class TradeRepository(BaseRepository):
         # the rare same-session case.
         row = await self.fetchrow(
             """
-            SELECT * FROM trades
-            WHERE (entry_order_id = $1
-               OR stop_order_id = $1
-               OR $1 = ANY(exit_order_ids)
-               OR tp_order_ids ? $1)
-              AND status IN ('open', 'closing', 'pending', 'closed')
-            ORDER BY opened_at DESC,
-                     CASE status
+            SELECT t.* FROM trades t
+            WHERE (
+                t.id IN (
+                    SELECT trade_id FROM trade_brackets
+                    WHERE entry_order_id = $1
+                       OR stop_order_id = $1
+                       OR tp_order_id = $1
+                )
+                OR $1 = ANY(t.exit_order_ids)
+                OR t.entry_order_id = $1
+                OR t.stop_order_id = $1
+                OR t.tp_order_ids ? $1
+            )
+            AND t.status IN ('open', 'closing', 'pending', 'closed')
+            ORDER BY t.opened_at DESC,
+                     CASE t.status
                          WHEN 'open' THEN 0
                          WHEN 'closing' THEN 1
                          WHEN 'pending' THEN 2
@@ -478,6 +489,158 @@ class TradeRepository(BaseRepository):
             order_id,
         )
         return cast(TradeRow, row) if row else None
+
+    # ------------------------------------------------------------------
+    # trade_brackets CRUD (parallel-native-brackets redesign)
+    # ------------------------------------------------------------------
+
+    async def create_brackets_for_trade(
+        self,
+        trade_id: UUID,
+        slots: list[tuple[int, int]],
+    ) -> list[BracketRow]:
+        """Insert N bracket rows for a trade. Returns the inserted rows.
+
+        Args:
+            trade_id: parent trade UUID.
+            slots: list of (target_index, quantity) pairs. One row per pair.
+        """
+        if not slots:
+            raise ValueError("create_brackets_for_trade: slots must be non-empty")
+
+        rows: list[BracketRow] = []
+        for target_index, quantity in slots:
+            if quantity <= 0:
+                raise ValueError(
+                    f"create_brackets_for_trade: target_index={target_index} "
+                    f"has non-positive quantity={quantity}"
+                )
+            row = await self.fetchrow(
+                """
+                INSERT INTO trade_brackets (trade_id, target_index, quantity)
+                VALUES ($1, $2, $3)
+                RETURNING *
+                """,
+                trade_id,
+                target_index,
+                quantity,
+            )
+            if row is None:
+                raise RuntimeError(
+                    f"create_brackets_for_trade: insert returned no row for "
+                    f"trade_id={trade_id}, target_index={target_index}"
+                )
+            rows.append(cast(BracketRow, row))
+        return rows
+
+    async def get_brackets_for_trade(self, trade_id: UUID) -> list[BracketRow]:
+        """All brackets for a trade, ordered by target_index."""
+        results = await self.fetch(
+            """
+            SELECT * FROM trade_brackets
+            WHERE trade_id = $1
+            ORDER BY target_index
+            """,
+            trade_id,
+        )
+        return [cast(BracketRow, r) for r in results]
+
+    async def get_bracket_by_id(self, bracket_id: UUID) -> Optional[BracketRow]:
+        row = await self.fetchrow(
+            "SELECT * FROM trade_brackets WHERE id = $1",
+            bracket_id,
+        )
+        return cast(BracketRow, row) if row else None
+
+    async def update_bracket_order_ids(
+        self,
+        bracket_id: UUID,
+        *,
+        entry_order_id: Optional[str] = None,
+        stop_order_id: Optional[str] = None,
+        tp_order_id: Optional[str] = None,
+    ) -> None:
+        """Set whichever order-id columns were provided. None means "don't change."
+
+        Pass empty string to explicitly clear (rare).
+        """
+        sets: list[str] = []
+        args: list[object] = [bracket_id]
+        idx = 2
+        if entry_order_id is not None:
+            sets.append(f"entry_order_id = ${idx}")
+            args.append(entry_order_id or None)
+            idx += 1
+        if stop_order_id is not None:
+            sets.append(f"stop_order_id = ${idx}")
+            args.append(stop_order_id or None)
+            idx += 1
+        if tp_order_id is not None:
+            sets.append(f"tp_order_id = ${idx}")
+            args.append(tp_order_id or None)
+            idx += 1
+        if not sets:
+            return
+        sets.append("updated_at = now()")
+        await self.execute(
+            f"UPDATE trade_brackets SET {', '.join(sets)} WHERE id = $1",
+            *args,
+        )
+
+    async def update_bracket_state_row(
+        self,
+        bracket_id: UUID,
+        new_state: str,
+        *,
+        expected_state: Optional[str] = None,
+    ) -> Optional[BracketRow]:
+        """Update a bracket's state. CAS variant when expected_state is given.
+
+        Returns the updated row, or None if the CAS check failed.
+        Named `_row` to avoid colliding with the trade-level `update_bracket_state`.
+        """
+        if expected_state is None:
+            row = await self.fetchrow(
+                """
+                UPDATE trade_brackets
+                SET bracket_state = $2, updated_at = now()
+                WHERE id = $1
+                RETURNING *
+                """,
+                bracket_id,
+                new_state,
+            )
+        else:
+            row = await self.fetchrow(
+                """
+                UPDATE trade_brackets
+                SET bracket_state = $2, updated_at = now()
+                WHERE id = $1 AND bracket_state = $3
+                RETURNING *
+                """,
+                bracket_id,
+                new_state,
+                expected_state,
+            )
+        return cast(BracketRow, row) if row else None
+
+    async def find_bracket_by_order_id(self, order_id: str) -> Optional[BracketRow]:
+        """Locate the bracket whose parent / stop / TP matches `order_id`.
+
+        Used by the execution service to figure out which leg of which
+        bracket a fill belongs to. Returns None if no bracket holds it.
+        """
+        row = await self.fetchrow(
+            """
+            SELECT * FROM trade_brackets
+            WHERE entry_order_id = $1
+               OR stop_order_id = $1
+               OR tp_order_id = $1
+            LIMIT 1
+            """,
+            order_id,
+        )
+        return cast(BracketRow, row) if row else None
 
     async def append_exit_order_id(self, trade_id: UUID, order_id: str) -> None:
         """Append an exit order ID to the trade's exit_order_ids array."""
