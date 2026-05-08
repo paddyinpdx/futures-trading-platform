@@ -586,6 +586,155 @@ class TestPartialCloseTradeConcurrency:
 
 
 # =============================================================================
+# Test: close_from_existing_exits — race-stuck recovery
+# =============================================================================
+
+
+class TestCloseFromExistingExits:
+    """Defense-in-depth recovery for trades stuck open with full bookkeeping.
+
+    The atomic-decrement fix (commit 7209e7e4) closes the race that left
+    trade 3645652c at remaining_quantity=1 / status='open'. This class
+    covers the safety net for any future regression of the same shape:
+    ``trade_exits`` rows already cover ``initial_quantity`` but the trade
+    never finalized.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _skip_trade_logs(self):
+        enable_skip_mode()
+        yield
+        disable_skip_mode()
+
+    @pytest.mark.asyncio
+    async def test_finalizes_race_stuck_trade(self, db):
+        """Trade with remaining=1 + exits summing to initial → closes cleanly.
+
+        Verifies: (a) status transitions to 'closed', (b) remaining_quantity
+        drains to 0, (c) NO new trade_exits row is inserted (count stays at 2),
+        (d) exit_price is the VWAP of existing exits.
+        """
+        import json
+
+        trade_id = await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6000.0,
+            quantity=2,
+            initial_quantity=2,
+            remaining_quantity=1,  # race-stuck
+        )
+        # Two partial exits already on file (total qty=2 == initial)
+        await db.execute(
+            """
+            INSERT INTO trade_exits (
+                trade_id, exit_sequence, quantity, exit_price,
+                exit_reason, pnl_points, closed_at
+            ) VALUES ($1, 1, 1, 6010.0, 'tp:remainder', 10.0,
+                      '2026-04-01 14:00:00+00')
+            """,
+            UUID(trade_id),
+        )
+        await db.execute(
+            """
+            INSERT INTO trade_exits (
+                trade_id, exit_sequence, quantity, exit_price,
+                exit_reason, pnl_points, closed_at
+            ) VALUES ($1, 2, 1, 6020.0, 'tp:remainder', 20.0,
+                      '2026-04-01 14:05:00+00')
+            """,
+            UUID(trade_id),
+        )
+
+        service = TradeService(db, _CONFIG)
+        result = await service.close_from_existing_exits(UUID(trade_id))
+
+        assert result is not None, "race-stuck trade must be recovered"
+
+        row = await db.fetchrow(
+            "SELECT status, remaining_quantity, exit_price FROM trades WHERE id = $1",
+            UUID(trade_id),
+        )
+        assert row["status"] == "closed"
+        assert row["remaining_quantity"] == 0
+        # VWAP = (1*6010 + 1*6020) / 2 = 6015
+        assert float(row["exit_price"]) == 6015.0, (
+            f"exit_price must be VWAP of existing exits; got {row['exit_price']}"
+        )
+
+        exits_count = await db.fetchval(
+            "SELECT COUNT(*) FROM trade_exits WHERE trade_id = $1", UUID(trade_id)
+        )
+        assert exits_count == 2, (
+            f"recovery must NOT insert a new exit row (already covered by partials); "
+            f"got {exits_count}"
+        )
+
+        # Sanity: pre-existing close_from_manual_fills should not have run
+        exit_reason = await db.fetchval(
+            "SELECT exit_reason FROM trade_exits WHERE trade_id = $1 ORDER BY exit_sequence",
+            UUID(trade_id),
+        )
+        assert exit_reason == "tp:remainder", (
+            f"existing exit reasons must be preserved; got {exit_reason}"
+        )
+        # Verify json round-trip didn't break anything
+        json.loads("{}")  # noop placeholder so we keep the explicit json import
+
+    @pytest.mark.asyncio
+    async def test_returns_none_when_sum_below_initial(self, db):
+        """Recovery is a no-op when partial exits don't cover initial.
+
+        State A from the original race (only 1 exit row recorded for a 2-bracket
+        trade) requires reconciliation from broker fills, not this path.
+        """
+        trade_id = await insert_test_trade(
+            db, direction="long", quantity=2, initial_quantity=2, remaining_quantity=1
+        )
+        await db.execute(
+            """
+            INSERT INTO trade_exits (
+                trade_id, exit_sequence, quantity, exit_price,
+                exit_reason, pnl_points, closed_at
+            ) VALUES ($1, 1, 1, 6010.0, 'tp:remainder', 10.0, NOW())
+            """,
+            UUID(trade_id),
+        )
+
+        service = TradeService(db, _CONFIG)
+        result = await service.close_from_existing_exits(UUID(trade_id))
+        assert result is None, "must not finalize when exits sum < initial"
+
+        row = await db.fetchrow(
+            "SELECT status, remaining_quantity FROM trades WHERE id = $1", UUID(trade_id)
+        )
+        assert row["status"] == "open", f"trade must stay open; got {row['status']}"
+        assert row["remaining_quantity"] == 1
+
+    @pytest.mark.asyncio
+    async def test_returns_none_for_already_closed_trade(self, db):
+        """Idempotent: re-running on a closed trade is a no-op."""
+        trade_id = await insert_test_trade(
+            db,
+            direction="long",
+            quantity=1,
+            initial_quantity=1,
+            remaining_quantity=0,
+            status="closed",
+        )
+
+        service = TradeService(db, _CONFIG)
+        result = await service.close_from_existing_exits(UUID(trade_id))
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_returns_none_for_unknown_trade(self, db):
+        service = TradeService(db, _CONFIG)
+        result = await service.close_from_existing_exits(uuid4())
+        assert result is None
+
+
+# =============================================================================
 # Test: open_trade_from_qualified_alert
 # =============================================================================
 

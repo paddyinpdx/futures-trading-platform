@@ -776,6 +776,84 @@ class TradeService:
             trade, exit_price, reason, time_context, closed_at, closed_by_ref=closed_by_ref
         )
 
+    async def close_from_existing_exits(self, trade_id: UUID) -> Optional[TradeRow]:
+        """Finalize a race-stuck-open trade from existing ``trade_exits`` rows.
+
+        Defense-in-depth recovery for the bookkeeping race that left trade
+        3645652c at remaining_quantity=1 / status='open' on 2026-05-08.
+        The atomic decrement (migration 144 + ``decrement_remaining_quantity``)
+        prevents that specific race; this method catches future regressions
+        of the same shape: ``SUM(trade_exits.quantity) >= initial_quantity``
+        but the trade never finalized.
+
+        No new exit row is written — partial closes are already recorded.
+        Cancels any alive protective orders, forces remaining_quantity to 0,
+        and finalizes from VWAP of the existing exits.
+
+        Returns the closed trade row on success, None when no recovery is
+        warranted (already closed, no exits, sum < initial).
+        """
+        trade = await self.trade_repo.get_trade_by_id(trade_id)
+        if not trade or trade.get("status") != "open":
+            return None
+
+        initial_qty = int(trade.get("initial_quantity") or trade.get("quantity") or 0)
+        exits = await self.trade_repo.get_exits_for_trade(trade_id)
+        exits_sum = int(sum(int(e.get("quantity") or 0) for e in exits))
+        if initial_qty <= 0 or exits_sum < initial_qty:
+            return None
+
+        if self.bracket is not None:
+            cancel_ok = await self.bracket.cancel_protective_orders(trade)
+            if not cancel_ok:
+                log_error(
+                    f"close_from_existing_exits: failed to cancel protective orders "
+                    f"for trade {trade_id} — leaving trade open for next reconciler poll"
+                )
+                return None
+
+        # Drain remaining_quantity to 0 atomically so _execute_close skips
+        # the final-exit-row insert (the rows are already in trade_exits).
+        current_remaining = int(trade.get("remaining_quantity") or 0)
+        if current_remaining > 0:
+            zeroed = await self.trade_repo.decrement_remaining_quantity(trade_id, current_remaining)
+            if zeroed is None:
+                # Concurrent finalize won the race — recovery isn't needed.
+                return None
+
+        notional = sum(
+            float(e.get("quantity") or 0) * float(e.get("exit_price") or 0) for e in exits
+        )
+        total_qty = float(exits_sum)
+        exit_price = notional / total_qty if total_qty > 0 else float(trade.get("entry_price") or 0)
+        closed_at = max((e.get("closed_at") for e in exits if e.get("closed_at")), default=None)
+
+        log_info(
+            f"close_from_existing_exits: finalizing race-stuck trade {str(trade_id)[:8]} "
+            f"from {len(exits)} existing exit row(s), VWAP=${exit_price:.2f}"
+        )
+
+        fresh = await self.trade_repo.get_trade_by_id(trade_id)
+        if fresh is None:
+            return None
+        result = await self._execute_close(
+            fresh,
+            exit_price,
+            "race_stuck_recovery",
+            closed_at=closed_at,
+            closed_by_ref="reconciler:race-stuck-recovery",
+        )
+
+        if result:
+            event = TradeClosedEvent(
+                trade=result,
+                exit_reason="race_stuck_recovery",
+                timestamp=datetime.now(pytz.UTC),
+            )
+            await get_event_bus().publish("TradeClosedEvent", event)
+
+        return result
+
     async def close_from_manual_fills(
         self,
         trade_id: UUID,

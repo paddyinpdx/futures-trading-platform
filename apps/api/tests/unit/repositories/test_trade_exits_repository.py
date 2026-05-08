@@ -353,6 +353,59 @@ class TestExitSequenceUniqueConstraint:
 
 
 # =============================================================================
+# Tests: sum_exit_quantities — defense-in-depth race-stuck recovery
+# =============================================================================
+
+
+class TestSumExitQuantities:
+    """``sum_exit_quantities`` is read by the reconciler's race-stuck branch
+    to decide whether Keryx-tracked partial exits already cover the full
+    initial quantity.
+    """
+
+    @pytest.mark.asyncio
+    async def test_no_exits_returns_zero(self, trade_repo, sample_trade):
+        total = await trade_repo.sum_exit_quantities(sample_trade)
+        assert total == 0
+
+    @pytest.mark.asyncio
+    async def test_sums_across_multiple_exits(self, trade_repo, sample_trade_with_partial_exits):
+        """Two exit rows of qty=3 each → sum=6."""
+        total = await trade_repo.sum_exit_quantities(sample_trade_with_partial_exits)
+        assert total == 6
+
+    @pytest.mark.asyncio
+    async def test_isolated_per_trade(self, trade_repo, sample_trade, db):
+        """Exits on a different trade don't leak into the sum."""
+        from uuid import uuid4
+
+        other_trade = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (
+                id, ticker, direction, entry_price, trading_account, status,
+                quantity, initial_quantity, remaining_quantity,
+                tighter_stop_triggered, manual, tags, opened_at
+            ) VALUES ($1, 'MES', 'long', 6000, 'Paper', 'open',
+                      5, 5, 5, FALSE, TRUE, 'iso', NOW())
+            """,
+            other_trade,
+        )
+        await db.execute(
+            """
+            INSERT INTO trade_exits (
+                trade_id, exit_sequence, quantity, exit_price,
+                exit_reason, pnl_points, closed_at
+            ) VALUES ($1, 1, 4, 6010.0, 'tp:remainder', 10.0, NOW())
+            """,
+            other_trade,
+        )
+
+        total = await trade_repo.sum_exit_quantities(sample_trade)
+        assert total == 0, f"sample_trade has no exits; got {total}"
+
+
+# =============================================================================
 # Tests: activate_tighter_stop
 # =============================================================================
 

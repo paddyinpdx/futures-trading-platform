@@ -140,6 +140,10 @@ def mock_trade_repo():
         ]
 
     repo.get_brackets_for_trade = AsyncMock(side_effect=_synth_brackets)
+    # Race-stuck recovery branch reads sum(trade_exits.quantity); default 0
+    # so the reconciler falls through to the existing fills-based path
+    # unless a test sets it explicitly.
+    repo.sum_exit_quantities = AsyncMock(return_value=0)
     return repo
 
 
@@ -1042,6 +1046,9 @@ def mock_executions_repo():
 def mock_trade_service():
     svc = MagicMock()
     svc.close_from_manual_fills = AsyncMock(return_value={"id": uuid4(), "status": "closed"})
+    # Race-stuck recovery: default returns None so the path is a no-op
+    # unless the test wires a successful close.
+    svc.close_from_existing_exits = AsyncMock(return_value=None)
     return svc
 
 
@@ -1241,3 +1248,107 @@ class TestAutoCloseOnFlat:
         kinds = {i.kind for i in issues}
         assert not any(k.startswith("auto_close_") for k in kinds)
         assert not service._flat_first_seen_at  # tracker untouched
+
+    @pytest.mark.asyncio
+    async def test_race_stuck_recovery_fires_when_exits_cover_initial(
+        self,
+        auto_close_service,
+        mock_ibkr,
+        mock_trade_repo,
+        mock_executions_repo,
+        mock_trade_service,
+    ):
+        """Defense-in-depth: when ``trade_exits`` already cover the full initial
+        quantity (sum >= initial_quantity) and IBKR is flat, the reconciler
+        finalizes from existing exits instead of querying broker fills.
+
+        Catches the future regression of the partial-close race (closed at
+        the source by commit 7209e7e4): trade_exits rows are recorded but
+        the trade-level finalize was lost.
+        """
+        trade = make_trade(quantity=2)
+        trade["initial_quantity"] = 2
+        mock_trade_repo.get_active_trades.return_value = [trade]
+        mock_ibkr.get_positions.return_value = []
+        mock_trade_repo.sum_exit_quantities.return_value = 2  # full coverage
+        mock_trade_service.close_from_existing_exits.return_value = {
+            "id": trade["id"],
+            "status": "closed",
+        }
+        auto_close_service._flat_first_seen_at[trade["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=16)
+
+        issues = await auto_close_service.run_once()
+
+        mock_trade_service.close_from_existing_exits.assert_awaited_once_with(trade["id"])
+        # Race-stuck path takes precedence — fills-based close must NOT fire.
+        mock_trade_service.close_from_manual_fills.assert_not_called()
+        # Tracker cleared after success; alerts suppressed.
+        assert trade["id"] not in auto_close_service._flat_first_seen_at
+        assert not any(i.kind == "ghost_trade" for i in issues)
+
+    @pytest.mark.asyncio
+    async def test_race_stuck_recovery_falls_through_when_recovery_fails(
+        self,
+        auto_close_service,
+        mock_ibkr,
+        mock_trade_repo,
+        mock_executions_repo,
+        mock_trade_service,
+    ):
+        """If close_from_existing_exits returns None (e.g. trade no longer open),
+        the reconciler falls through to the existing fills-based path. Lets the
+        operator choose either recovery without locking the alert pipeline.
+        """
+        trade = make_trade(quantity=2)
+        trade["initial_quantity"] = 2
+        mock_trade_repo.get_active_trades.return_value = [trade]
+        mock_ibkr.get_positions.return_value = []
+        mock_trade_repo.sum_exit_quantities.return_value = 2
+        # Recovery returns None — fall through.
+        mock_trade_service.close_from_existing_exits.return_value = None
+        # Fills path is wired with a clean match.
+        mock_executions_repo.get_attributable_close_fills.return_value = [
+            make_fill(quantity=2.0, side="SLD"),
+        ]
+        auto_close_service._flat_first_seen_at[trade["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=16)
+
+        await auto_close_service.run_once()
+
+        mock_trade_service.close_from_existing_exits.assert_awaited_once_with(trade["id"])
+        # Fills path runs as fallback.
+        mock_trade_service.close_from_manual_fills.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_race_stuck_recovery_skipped_when_sum_below_initial(
+        self,
+        auto_close_service,
+        mock_ibkr,
+        mock_trade_repo,
+        mock_executions_repo,
+        mock_trade_service,
+    ):
+        """Partial trade_exits coverage (sum < initial) is the wrong shape for
+        race-stuck recovery — that's State A from the original race, where
+        a fill went missing. The fills-based path must drive the close instead.
+        """
+        trade = make_trade(quantity=2)
+        trade["initial_quantity"] = 2
+        mock_trade_repo.get_active_trades.return_value = [trade]
+        mock_ibkr.get_positions.return_value = []
+        mock_trade_repo.sum_exit_quantities.return_value = 1  # partial only
+        mock_executions_repo.get_attributable_close_fills.return_value = [
+            make_fill(quantity=2.0, side="SLD"),
+        ]
+        auto_close_service._flat_first_seen_at[trade["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=16)
+
+        await auto_close_service.run_once()
+
+        # Race-stuck branch must not even attempt — sum is below initial.
+        mock_trade_service.close_from_existing_exits.assert_not_called()
+        mock_trade_service.close_from_manual_fills.assert_awaited_once()

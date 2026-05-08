@@ -2509,6 +2509,26 @@ class TradeRepository(BaseRepository):
         )
         return [cast(TradeExitRow, dict(row)) for row in rows]
 
+    async def sum_exit_quantities(self, trade_id: UUID) -> int:
+        """
+        Sum ``quantity`` across all ``trade_exits`` rows for this trade.
+
+        Used by the race-stuck-recovery path to decide whether Keryx-tracked
+        partial exits already cover the full initial quantity. Mismatch
+        between this sum and ``trade.remaining_quantity`` indicates the
+        decrement / exit-insert pair completed but the trade-level finalize
+        was lost (e.g., a future regression of the partial-close race).
+        """
+        if _bt_exits is not None:
+            exits = _bt_exits.get(str(trade_id), [])
+            return int(sum(int(e.get("quantity", 0)) for e in exits))
+
+        result = await self.fetchval(
+            "SELECT COALESCE(SUM(quantity), 0)::int FROM trade_exits WHERE trade_id = $1",
+            trade_id,
+        )
+        return int(result or 0)
+
     async def get_partial_exits_pnl(self, trade_id: UUID, contract_multiplier: int) -> float:
         """
         Get total P&L (in dollars) from all partial exits for a trade.

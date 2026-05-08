@@ -656,6 +656,24 @@ class IBKRReconciliationService:
                 detail="Cannot run fill query without trade.opened_at.",
             )
 
+        # Defense-in-depth: race-stuck recovery.
+        # When Keryx-tracked partial exits already cover the full initial
+        # quantity but the trade itself never finalized (e.g. a future
+        # regression of the partial-close race that #1+#2 closed in
+        # commit 7209e7e4), finalize from the existing trade_exits without
+        # consulting trade_executions_ibkr at all.
+        initial_qty = int(trade.get("initial_quantity") or trade.get("quantity") or 0)
+        exits_sum = await self._trade_repo.sum_exit_quantities(tid)
+        if initial_qty > 0 and exits_sum >= initial_qty:
+            recovered = await self._trade_service.close_from_existing_exits(tid)
+            if recovered is not None:
+                log_info(
+                    f"Auto-closed trade {tid_short} from existing trade_exits — "
+                    f"race-stuck recovery (sum={exits_sum}, initial={initial_qty})"
+                )
+                return None
+            # Fall through to the fills path if recovery couldn't finalize.
+
         fills = await self._executions_repo.get_attributable_close_fills(
             trade_id=tid,
             contract_ticker=contract_ticker if isinstance(contract_ticker, str) else None,
