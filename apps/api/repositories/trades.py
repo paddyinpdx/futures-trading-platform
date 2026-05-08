@@ -642,13 +642,30 @@ class TradeRepository(BaseRepository):
 
         Used by the execution service to figure out which leg of which
         bracket a fill belongs to. Returns None if no bracket holds it.
+
+        ORDER BY ``opened_at DESC`` mirrors ``find_by_order_id``: TWS
+        recycles orderIds across sessions, and closed brackets retain
+        their old order-id columns. Without the ordering, a fresh fill
+        on a reused orderId can match a stale bracket from a prior trade
+        — observed on 2026-05-08 when trade aac28ad7's `on_entry_fill`
+        failed because the stale match's `trade_id` didn't agree with
+        the resolved trade.
         """
         row = await self.fetchrow(
             """
-            SELECT * FROM trade_brackets
-            WHERE entry_order_id = $1
-               OR stop_order_id = $1
-               OR tp_order_id = $1
+            SELECT b.* FROM trade_brackets b
+            JOIN trades t ON t.id = b.trade_id
+            WHERE b.entry_order_id = $1
+               OR b.stop_order_id = $1
+               OR b.tp_order_id = $1
+            ORDER BY t.opened_at DESC,
+                     CASE t.status
+                         WHEN 'open' THEN 0
+                         WHEN 'closing' THEN 1
+                         WHEN 'pending' THEN 2
+                         WHEN 'closed' THEN 3
+                         ELSE 4
+                     END
             LIMIT 1
             """,
             order_id,

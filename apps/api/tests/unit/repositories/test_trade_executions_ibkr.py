@@ -806,6 +806,78 @@ class TestFindByOrderId:
         assert str(trade["id"]) == new_id
 
 
+class TestFindBracketByOrderId:
+    """Tests for TradeRepository.find_bracket_by_order_id().
+
+    The 2026-05-08 incident on trade aac28ad7 confirmed that without
+    ORDER BY, a fresh fill on a TWS-recycled orderId could match a
+    stale bracket from a prior trade — `on_entry_fill` then refused to
+    promote bracket_state because the stale match's trade_id disagreed
+    with the resolved trade.
+    """
+
+    @pytest.mark.asyncio
+    async def test_finds_bracket_by_entry_order_id(self, db):
+        trade_id_str = await insert_test_trade(db, entry_order_id="12345")
+        repo = TradeRepository(db)
+
+        bracket = await repo.find_bracket_by_order_id("12345")
+        assert bracket is not None
+        assert str(bracket["trade_id"]) == trade_id_str
+        assert bracket["entry_order_id"] == "12345"
+
+    @pytest.mark.asyncio
+    async def test_returns_none_for_unknown_order_id(self, db):
+        repo = TradeRepository(db)
+        bracket = await repo.find_bracket_by_order_id("99999")
+        assert bracket is None
+
+    @pytest.mark.asyncio
+    async def test_prefers_newer_trade_when_orderid_collides_across_sessions(self, db):
+        """REGRESSION: 2026-05-08 prod bug on trade aac28ad7.
+
+        TWS recycled orderId 9 / 12 on a new session. Without ORDER BY
+        opened_at DESC, the lookup matched a stale bracket whose
+        ``trade_id`` belonged to a closed trade from a prior session,
+        so ``on_entry_fill``'s consistency check
+        (``bracket['trade_id'] != passed_trade_id``) fired and the
+        bracket never advanced from awaiting_entry.
+        """
+        old_opened = datetime(2026, 3, 26, 14, 41, tzinfo=timezone.utc)
+        new_opened = datetime(2026, 4, 24, 4, 7, tzinfo=timezone.utc)
+        # Old (closed) trade with the same orderId — would shadow without ordering
+        await insert_test_trade(db, entry_order_id="9", status="closed", opened_at=old_opened)
+        new_id = await insert_test_trade(
+            db, entry_order_id="9", status="open", opened_at=new_opened
+        )
+        repo = TradeRepository(db)
+
+        bracket = await repo.find_bracket_by_order_id("9")
+        assert bracket is not None
+        assert str(bracket["trade_id"]) == new_id, (
+            f"must return the most-recent bracket holding orderId=9; "
+            f"got trade_id={bracket['trade_id']}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_prefers_newer_trade_even_when_older_still_open(self, db):
+        """Recency beats status — even if the old trade is somehow still
+        marked 'open' (stale state from an unrelated bug), the newer
+        trade owns the freshly-recycled orderId.
+        """
+        old_opened = datetime(2026, 3, 26, 14, 41, tzinfo=timezone.utc)
+        new_opened = datetime(2026, 5, 8, 17, 2, tzinfo=timezone.utc)
+        await insert_test_trade(db, entry_order_id="12", status="open", opened_at=old_opened)
+        new_id = await insert_test_trade(
+            db, entry_order_id="12", status="open", opened_at=new_opened
+        )
+        repo = TradeRepository(db)
+
+        bracket = await repo.find_bracket_by_order_id("12")
+        assert bracket is not None
+        assert str(bracket["trade_id"]) == new_id
+
+
 class TestAppendExitOrderId:
     """Tests for TradeRepository.append_exit_order_id()."""
 
