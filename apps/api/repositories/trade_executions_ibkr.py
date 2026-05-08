@@ -153,32 +153,32 @@ class TradeExecutionIBKRRepository(BaseRepository):
         count = int(result.split()[-1])
         return count
 
-    async def get_unattributed_close_fills(
+    async def get_attributable_close_fills(
         self,
         *,
+        trade_id: UUID,
         contract_ticker: Optional[str],
         ticker: str,
         direction: str,
         since: datetime,
     ) -> list[TradeExecutionIBKRRow]:
-        """Find unattributed fills that close a position (trade_id IS NULL).
+        """Find close-side fills that the reconciler should claim for ``trade_id``.
 
-        Used by the reconciler's auto-close-on-flat path: when a user manually
-        flattens at IBKR, the closing fills land here with trade_id=NULL because
-        Keryx didn't issue the order. This query finds candidates for attribution
-        to a Keryx open trade.
+        Returns fills that are EITHER unattributed (``trade_id IS NULL``) OR
+        already eagerly attributed to this trade by ``IBKRExecutionService.
+        _resolve_trade_id_from_fill``. The two-source union is what lets the
+        eager-attribution path pre-link manual TWS exits without breaking the
+        reconciler's auto-close-on-flat sweep.
 
         Filters:
-        - trade_id IS NULL (unattributed)
         - matches contract_ticker if provided, else ticker
         - opposite side (long trade closes via SLD, short closes via BOT)
         - executed_at >= since (typically the trade's opened_at)
         - client_id != 1 OR client_id IS NULL (manual or pre-migration historical)
 
-        client_id filter rationale: once Keryx clientId capture is in place
-        (migration 141), Keryx-issued fills carry client_id=1. Manual orders
-        from TWS / IBKR Mobile come through with client_id=0. NULL is treated
-        as candidate for backward-compat with rows captured before migration.
+        client_id filter rationale: Keryx-issued fills carry client_id=1 (after
+        migration 141). Manual orders from TWS / IBKR Mobile come through with
+        client_id=0. NULL is treated as candidate for rows captured before that.
         """
         opening_side = "BOT" if direction in ("long", "bullish") else "SLD"
         closing_side = "SLD" if opening_side == "BOT" else "BOT"
@@ -190,13 +190,14 @@ class TradeExecutionIBKRRepository(BaseRepository):
                    exchange, order_ref, client_id, commission, commission_currency,
                    realized_pnl, executed_at, created_at
             FROM trade_executions_ibkr
-            WHERE trade_id IS NULL
-              AND (contract_ticker = $1 OR ($1 IS NULL AND ticker = $2))
-              AND side = $3
-              AND executed_at >= $4
+            WHERE (trade_id IS NULL OR trade_id = $1)
+              AND (contract_ticker = $2 OR ($2 IS NULL AND ticker = $3))
+              AND side = $4
+              AND executed_at >= $5
               AND (client_id IS NULL OR client_id <> 1)
             ORDER BY executed_at ASC
             """,
+            trade_id,
             contract_ticker,
             ticker,
             closing_side,
@@ -205,27 +206,34 @@ class TradeExecutionIBKRRepository(BaseRepository):
         return cast(list[TradeExecutionIBKRRow], rows)
 
     async def attribute_fills_to_trade(self, trade_id: UUID, fill_ids: list[UUID]) -> int:
-        """Claim unattributed fills for a trade by setting trade_id.
+        """Claim fills for a trade by setting trade_id; idempotent for already-
+        attributed-to-this-trade rows.
 
-        Used by the auto-close path AFTER matching. Atomic update: only claims
-        rows that are still unattributed at write time, so two concurrent
-        callers can't both attribute the same fill.
+        Atomic at write time: only claims rows that are still unattributed
+        OR already claimed by this same trade. A row attributed to a
+        DIFFERENT trade is never overwritten — that's a hard race and the
+        caller will see ``returned < requested`` and bail.
 
-        Returns: number of fills actually claimed.
+        Returns: number of fills now attributed to this trade (sum of
+        newly-claimed and already-claimed-correctly).
         """
         if not fill_ids:
             return 0
-        result = await self.execute(
+        row = await self.fetchrow(
             """
-            UPDATE trade_executions_ibkr
-            SET trade_id = $1
-            WHERE id = ANY($2)
-              AND trade_id IS NULL
+            WITH updated AS (
+                UPDATE trade_executions_ibkr
+                SET trade_id = $1
+                WHERE id = ANY($2)
+                  AND (trade_id IS NULL OR trade_id = $1)
+                RETURNING id
+            )
+            SELECT COUNT(*)::int AS attributed FROM updated
             """,
             trade_id,
             fill_ids,
         )
-        return int(result.split()[-1])
+        return int(row["attributed"]) if row else 0
 
     async def get_by_trade_id(self, trade_id: UUID) -> list[TradeExecutionIBKRRow]:
         """Get all executions for a trade, ordered by executed_at."""

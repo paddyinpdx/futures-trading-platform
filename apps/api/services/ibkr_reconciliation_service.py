@@ -656,7 +656,8 @@ class IBKRReconciliationService:
                 detail="Cannot run fill query without trade.opened_at.",
             )
 
-        fills = await self._executions_repo.get_unattributed_close_fills(
+        fills = await self._executions_repo.get_attributable_close_fills(
+            trade_id=tid,
             contract_ticker=contract_ticker if isinstance(contract_ticker, str) else None,
             ticker=ticker,
             direction=direction,

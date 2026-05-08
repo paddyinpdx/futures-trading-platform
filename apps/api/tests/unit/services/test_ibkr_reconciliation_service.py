@@ -1034,7 +1034,7 @@ def make_fill(
 @pytest.fixture
 def mock_executions_repo():
     repo = MagicMock()
-    repo.get_unattributed_close_fills = AsyncMock(return_value=[])
+    repo.get_attributable_close_fills = AsyncMock(return_value=[])
     return repo
 
 
@@ -1104,7 +1104,7 @@ class TestAutoCloseOnFlat:
         trade = make_trade()
         mock_trade_repo.get_active_trades.return_value = [trade]
         mock_ibkr.get_positions.return_value = []
-        mock_executions_repo.get_unattributed_close_fills.return_value = [
+        mock_executions_repo.get_attributable_close_fills.return_value = [
             make_fill(quantity=2.0, price=28430.0, side="SLD"),
         ]
         # Backdate first-seen to 16s ago (past the 15s window).
@@ -1136,7 +1136,7 @@ class TestAutoCloseOnFlat:
         trade = make_trade(quantity=2)
         mock_trade_repo.get_active_trades.return_value = [trade]
         mock_ibkr.get_positions.return_value = []
-        mock_executions_repo.get_unattributed_close_fills.return_value = [
+        mock_executions_repo.get_attributable_close_fills.return_value = [
             make_fill(quantity=1.0),  # only 1, expected 2
         ]
         auto_close_service._flat_first_seen_at[trade["id"]] = datetime.now(
@@ -1162,7 +1162,7 @@ class TestAutoCloseOnFlat:
         trade = make_trade()
         mock_trade_repo.get_active_trades.return_value = [trade]
         mock_ibkr.get_positions.return_value = []
-        mock_executions_repo.get_unattributed_close_fills.return_value = []
+        mock_executions_repo.get_attributable_close_fills.return_value = []
         auto_close_service._flat_first_seen_at[trade["id"]] = datetime.now(
             timezone.utc
         ) - timedelta(seconds=16)
@@ -1189,7 +1189,7 @@ class TestAutoCloseOnFlat:
         mock_trade_repo.get_active_trades.return_value = [t1, t2]
         mock_ibkr.get_positions.return_value = []
         # Even with fills available, ambiguous case must skip the close path.
-        mock_executions_repo.get_unattributed_close_fills.return_value = [make_fill()]
+        mock_executions_repo.get_attributable_close_fills.return_value = [make_fill()]
         for tid in (t1["id"], t2["id"]):
             auto_close_service._flat_first_seen_at[tid] = datetime.now(timezone.utc) - timedelta(
                 seconds=16

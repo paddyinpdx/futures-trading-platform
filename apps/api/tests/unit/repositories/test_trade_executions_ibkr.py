@@ -1934,3 +1934,212 @@ class TestGetOpenTradeFills:
         repo = TradeExecutionIBKRRepository(db)
         fills = await repo.get_open_trade_fills()
         assert fills == []
+
+
+# =============================================================================
+# Tests: attribute_fills_to_trade — idempotent attribution
+# =============================================================================
+
+
+class TestAttributeFillsToTrade:
+    """``attribute_fills_to_trade`` claims unattributed fills and is idempotent
+    for fills already attributed to the same trade. Fills attributed to
+    OTHER trades are never overwritten — that's a hard race the caller
+    detects via ``returned < requested``.
+    """
+
+    @pytest.mark.asyncio
+    async def test_claims_unattributed_fills(self, db):
+        """Newly attributing NULL trade_id fills returns the count claimed."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db, status="open"))
+
+        row_id_a = await repo.upsert(_make_execution_data(exec_id="ex-A", order_id=900))
+        row_id_b = await repo.upsert(_make_execution_data(exec_id="ex-B", order_id=901))
+        assert row_id_a is not None and row_id_b is not None
+
+        claimed = await repo.attribute_fills_to_trade(trade_id, [row_id_a, row_id_b])
+        assert claimed == 2, f"both unattributed fills must be claimed; got {claimed}"
+
+        rows = await db.fetch(
+            "SELECT trade_id FROM trade_executions_ibkr WHERE id = ANY($1)",
+            [row_id_a, row_id_b],
+        )
+        assert all(r["trade_id"] == trade_id for r in rows), (
+            f"both rows must now be attributed to {trade_id}; got {[r['trade_id'] for r in rows]}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_idempotent_for_same_trade(self, db):
+        """Re-attributing fills already linked to this trade returns full count.
+
+        The eager-fill path attributes at fill time; the reconciler later
+        calls attribute_fills_to_trade on the same set during auto-close.
+        Without idempotent semantics that second call would return 0,
+        and the caller's strict equality check would bail.
+        """
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db, status="open"))
+
+        row_id = await repo.upsert(
+            _make_execution_data(trade_id=trade_id, exec_id="ex-pre", order_id=910)
+        )
+        assert row_id is not None
+
+        claimed = await repo.attribute_fills_to_trade(trade_id, [row_id])
+        assert claimed == 1, (
+            f"already-attributed-to-this-trade fill must count as claimed; got {claimed}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_does_not_overwrite_other_trade_attribution(self, db):
+        """Fills attributed to a DIFFERENT trade are never re-claimed."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_a = UUID(await insert_test_trade(db, status="open"))
+        trade_b = UUID(await insert_test_trade(db, status="open"))
+
+        row_id = await repo.upsert(
+            _make_execution_data(trade_id=trade_a, exec_id="ex-conflict", order_id=920)
+        )
+        assert row_id is not None
+
+        claimed = await repo.attribute_fills_to_trade(trade_b, [row_id])
+        assert claimed == 0, f"must not overwrite trade_a attribution; got {claimed}"
+
+        row = await db.fetchrow("SELECT trade_id FROM trade_executions_ibkr WHERE id = $1", row_id)
+        assert row["trade_id"] == trade_a, (
+            f"original attribution must be preserved; got {row['trade_id']}"
+        )
+
+
+# =============================================================================
+# Tests: get_attributable_close_fills — query covers eager-attributed + null
+# =============================================================================
+
+
+class TestGetAttributableCloseFills:
+    """``get_attributable_close_fills`` returns close-side fills the reconciler
+    should consider for ``trade_id``: unattributed candidates plus fills
+    already eagerly attributed to this same trade.
+    """
+
+    @pytest.mark.asyncio
+    async def test_returns_unattributed_candidate(self, db):
+        """An unattributed SLD fill on the right ticker since opened_at returns."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db, direction="long", status="open"))
+
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="ex-null",
+                order_id=930,
+                ticker="MES",
+                side="SLD",
+                quantity=1.0,
+                executed_at=datetime(2026, 2, 11, 14, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_attributable_close_fills(
+            trade_id=trade_id,
+            contract_ticker=None,
+            ticker="MES",
+            direction="long",
+            since=datetime(2026, 2, 10, 0, 0, 0, tzinfo=timezone.utc),
+        )
+        assert len(fills) == 1, f"unattributed candidate must be returned; got {fills}"
+        assert fills[0]["exec_id"] == "ex-null"
+        assert fills[0]["trade_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_returns_eagerly_attributed_to_this_trade(self, db):
+        """Fills already attributed to this trade are still in the result set.
+
+        Without this, the eager-attribution path would hide manual fills from
+        the reconciler's auto-close-on-flat sweep.
+        """
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db, direction="long", status="open"))
+
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="ex-eager",
+                order_id=940,
+                ticker="MES",
+                side="SLD",
+                quantity=1.0,
+                executed_at=datetime(2026, 2, 11, 14, 5, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_attributable_close_fills(
+            trade_id=trade_id,
+            contract_ticker=None,
+            ticker="MES",
+            direction="long",
+            since=datetime(2026, 2, 10, 0, 0, 0, tzinfo=timezone.utc),
+        )
+        assert len(fills) == 1, (
+            f"eagerly-attributed fill must be returned for the same trade; got {fills}"
+        )
+        assert fills[0]["exec_id"] == "ex-eager"
+        assert fills[0]["trade_id"] == trade_id
+
+    @pytest.mark.asyncio
+    async def test_excludes_fills_attributed_to_other_trade(self, db):
+        """Fills attributed to a different open trade do NOT leak into our result."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_a = UUID(await insert_test_trade(db, direction="long", status="open"))
+        trade_b = UUID(await insert_test_trade(db, direction="long", status="open"))
+
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_b,
+                exec_id="ex-other",
+                order_id=950,
+                ticker="MES",
+                side="SLD",
+                quantity=1.0,
+                executed_at=datetime(2026, 2, 11, 14, 10, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_attributable_close_fills(
+            trade_id=trade_a,
+            contract_ticker=None,
+            ticker="MES",
+            direction="long",
+            since=datetime(2026, 2, 10, 0, 0, 0, tzinfo=timezone.utc),
+        )
+        assert fills == [], f"trade_a query must not see fills attributed to trade_b; got {fills}"
+
+    @pytest.mark.asyncio
+    async def test_excludes_keryx_issued_fills(self, db):
+        """``client_id = 1`` (Keryx-issued) fills are filtered out."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db, direction="long", status="open"))
+
+        # Keryx-issued (client_id=1) — must NOT match
+        await db.execute(
+            """
+            INSERT INTO trade_executions_ibkr (
+                exec_id, order_id, perm_id, acct_number, ticker, side, quantity,
+                price, avg_price, cum_qty, exchange, executed_at, client_id, trade_id
+            ) VALUES ($1, $2, $3, 'DU', 'MES', 'SLD', 1.0, 6010, 6010, 1.0, 'CME',
+                      $4, 1, NULL)
+            """,
+            "ex-keryx",
+            960,
+            961,
+            datetime(2026, 2, 11, 14, 15, 0, tzinfo=timezone.utc),
+        )
+
+        fills = await repo.get_attributable_close_fills(
+            trade_id=trade_id,
+            contract_ticker=None,
+            ticker="MES",
+            direction="long",
+            since=datetime(2026, 2, 10, 0, 0, 0, tzinfo=timezone.utc),
+        )
+        assert fills == [], f"Keryx-issued fills (client_id=1) must be filtered out; got {fills}"

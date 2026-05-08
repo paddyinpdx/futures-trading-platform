@@ -120,8 +120,16 @@ class IBKRExecutionService:
         keryx_ticker = _IB_TO_KERYX.get(symbol, symbol)
         contract_ticker = fill.contract.localSymbol if fill.contract else None
 
-        # Resolve trade_id from order_id
+        # Resolve trade_id from order_id; for unattributed fills, fall back to
+        # ticker+side+qty matching against open Keryx trades. Catches manual
+        # TWS exits that the live listener can't link by orderId.
         trade_id = await self._resolve_trade_id(execution.orderId)
+        if trade_id is None:
+            trade_id = await self._resolve_trade_id_from_fill(
+                ticker=keryx_ticker,
+                side=str(execution.side or ""),
+                quantity=float(execution.shares or 0),
+            )
 
         client_id_raw = getattr(execution, "clientId", None)
         data: TradeExecutionIBKRInput = {
@@ -213,6 +221,55 @@ class IBKRExecutionService:
         except Exception as e:  # noqa: BLE001 - resolution failure is non-fatal
             log_debug(f"Could not resolve trade_id for orderId={order_id}: {e}")
         return None
+
+    async def _resolve_trade_id_from_fill(
+        self,
+        *,
+        ticker: str,
+        side: str,
+        quantity: float,
+    ) -> Optional[UUID]:
+        """Fallback resolver for fills the orderId-based path can't link.
+
+        Manual exits placed at TWS arrive without a Keryx orderRef, so
+        ``find_by_order_id`` returns None and the fill lands with
+        ``trade_id=NULL``. This shortcuts the 15s+ wait for the
+        auto-close-on-flat reconciler to attribute the fill: when the
+        side is the closing side of exactly one open Keryx trade on this
+        ticker, with quantity that fits, attribute eagerly.
+
+        Returns None for ambiguous (>1 candidate) and unsafe (qty doesn't
+        fit) cases — those still flow through the reconciler.
+        """
+        if quantity <= 0 or not ticker or not side:
+            return None
+        closing_dirs_for: dict[str, tuple[str, ...]] = {
+            "SLD": ("long", "bullish"),
+            "BOT": ("short", "bearish"),
+        }
+        target_dirs = closing_dirs_for.get(side)
+        if target_dirs is None:
+            return None
+
+        try:
+            open_trades = await self._trade_repo.get_open_trades_by_ticker(ticker)
+        except Exception as e:  # noqa: BLE001 - resolution failure is non-fatal
+            log_debug(f"Eager fill resolver: open-trades lookup failed for {ticker}: {e}")
+            return None
+
+        candidates = [t for t in open_trades if t.get("direction") in target_dirs]
+        if len(candidates) != 1:
+            return None
+        trade = candidates[0]
+        remaining = int(trade.get("remaining_quantity") or trade.get("quantity") or 0)
+        if remaining <= 0 or quantity > remaining:
+            return None
+
+        log_info(
+            f"Eager fill attribution: linking unattributed {side} {quantity:g} {ticker} "
+            f"fill to trade {str(trade['id'])[:8]} (remaining={remaining})"
+        )
+        return trade["id"]
 
     async def _reconcile_exit_fill(
         self,

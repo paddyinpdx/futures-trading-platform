@@ -1036,3 +1036,125 @@ class TestReconcileOpenStopSetClosing:
 
         service._trade_repo.set_closing.assert_not_called()
         finalize.assert_not_called()
+
+
+# =============================================================================
+# Eager fallback: _resolve_trade_id_from_fill
+# =============================================================================
+
+
+class TestResolveTradeIdFromFill:
+    """Manual TWS exits arrive without a Keryx orderRef so the orderId-based
+    resolver can't match them. ``_resolve_trade_id_from_fill`` is the safety
+    net that uses ticker + closing-side + qty fit to attribute the fill to
+    a unique open trade.
+    """
+
+    @pytest.mark.asyncio
+    async def test_resolves_unique_long_trade_for_sell_fill(self, service):
+        """One open MES long, manual SLD fill with matching qty → resolved."""
+        trade_id = uuid4()
+        service._trade_repo.get_open_trades_by_ticker = AsyncMock(
+            return_value=[
+                {"id": trade_id, "direction": "long", "remaining_quantity": 2, "quantity": 2}
+            ]
+        )
+
+        result = await service._resolve_trade_id_from_fill(ticker="MES", side="SLD", quantity=2.0)
+        assert result == trade_id
+
+    @pytest.mark.asyncio
+    async def test_resolves_unique_short_trade_for_buy_fill(self, service):
+        """One open MNQ short, manual BOT fill with matching qty → resolved."""
+        trade_id = uuid4()
+        service._trade_repo.get_open_trades_by_ticker = AsyncMock(
+            return_value=[
+                {"id": trade_id, "direction": "short", "remaining_quantity": 1, "quantity": 1}
+            ]
+        )
+
+        result = await service._resolve_trade_id_from_fill(ticker="MNQ", side="BOT", quantity=1.0)
+        assert result == trade_id
+
+    @pytest.mark.asyncio
+    async def test_returns_none_when_no_open_trade(self, service):
+        """Zero open trades on this ticker → None (cannot attribute)."""
+        service._trade_repo.get_open_trades_by_ticker = AsyncMock(return_value=[])
+
+        result = await service._resolve_trade_id_from_fill(ticker="MES", side="SLD", quantity=1.0)
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_returns_none_when_ambiguous(self, service):
+        """Two open longs on this ticker → None; reconciler must handle.
+
+        Eagerly attributing here would risk closing the wrong trade. The
+        reconciler's auto_close_ambiguous path surfaces this as an alert.
+        """
+        service._trade_repo.get_open_trades_by_ticker = AsyncMock(
+            return_value=[
+                {"id": uuid4(), "direction": "long", "remaining_quantity": 1, "quantity": 1},
+                {"id": uuid4(), "direction": "long", "remaining_quantity": 1, "quantity": 1},
+            ]
+        )
+
+        result = await service._resolve_trade_id_from_fill(ticker="MES", side="SLD", quantity=1.0)
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_returns_none_for_opposite_side_open_trade(self, service):
+        """Long trade open + BOT fill → None (BOT is the OPENING side for a long).
+
+        Without this guard, a manual BOT fill (e.g., a stacked-direction
+        manual order at TWS) would be misattributed to the existing long.
+        """
+        service._trade_repo.get_open_trades_by_ticker = AsyncMock(
+            return_value=[
+                {"id": uuid4(), "direction": "long", "remaining_quantity": 1, "quantity": 1}
+            ]
+        )
+
+        result = await service._resolve_trade_id_from_fill(ticker="MES", side="BOT", quantity=1.0)
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_returns_none_when_qty_exceeds_remaining(self, service):
+        """Fill qty > trade remaining → None (qty mismatch is unsafe)."""
+        service._trade_repo.get_open_trades_by_ticker = AsyncMock(
+            return_value=[
+                {"id": uuid4(), "direction": "long", "remaining_quantity": 1, "quantity": 1}
+            ]
+        )
+
+        result = await service._resolve_trade_id_from_fill(ticker="MES", side="SLD", quantity=2.0)
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_partial_qty_resolves(self, service):
+        """Fill qty ≤ remaining → resolved (partial close attribution).
+
+        A 1-of-2 partial manual close is still safely attributable to the
+        unique candidate; the reconciler will wait for the full position
+        to flatten before driving the close.
+        """
+        trade_id = uuid4()
+        service._trade_repo.get_open_trades_by_ticker = AsyncMock(
+            return_value=[
+                {"id": trade_id, "direction": "long", "remaining_quantity": 2, "quantity": 2}
+            ]
+        )
+
+        result = await service._resolve_trade_id_from_fill(ticker="MES", side="SLD", quantity=1.0)
+        assert result == trade_id
+
+    @pytest.mark.asyncio
+    async def test_returns_none_for_zero_quantity(self, service):
+        """Defensive: zero or negative qty → None."""
+        service._trade_repo.get_open_trades_by_ticker = AsyncMock(
+            return_value=[
+                {"id": uuid4(), "direction": "long", "remaining_quantity": 1, "quantity": 1}
+            ]
+        )
+
+        result = await service._resolve_trade_id_from_fill(ticker="MES", side="SLD", quantity=0.0)
+        assert result is None
