@@ -156,7 +156,22 @@ class BracketController:
             )
 
         parent_type = "limit" if entry_limit_price is not None else "market"
-        ref_price = float(entry_limit_price) if entry_limit_price is not None else 0.0
+        # ref_price is what target_abs_price() adds the per-target `points`
+        # offset to when a target has no resolved `level_price`. For LMT
+        # entries it's the limit price. For MKT entries we MUST NOT default
+        # to 0.0: a points-only target (e.g. fallback_pts=100, no
+        # level_price) would resolve to an absolute price of $100 and submit
+        # as an instantly-marketable TP. Use the trade's stored entry_price
+        # (the alert price at trade creation) as the best pre-fill estimate.
+        if entry_limit_price is not None:
+            ref_price = float(entry_limit_price)
+        else:
+            ref_price = float(trade.get("entry_price") or 0.0)
+            if ref_price <= 0:
+                raise ValueError(
+                    f"submit_bracket: MKT entry trade {trade_id} missing entry_price; "
+                    "cannot resolve TP absolute prices"
+                )
 
         try:
             tp_slots = self._build_tp_slots(trade, ref_price, quantity)

@@ -283,6 +283,44 @@ class TestSubmitBracket:
         assert after["bracket_state"] == "cancelled"
         assert after["status"] == "cancelled"
 
+    async def test_mkt_entry_resolves_tp_against_trade_entry_price(self, controller, mock_ibkr, db):
+        """Regression for trade 3645652c (2026-05-08): a points-only target
+        on a MKT entry was placed at the literal `points` value as an
+        absolute price (e.g. SELL LMT $100 against a $29137 MNQ market) and
+        filled instantly at a loss.
+
+        For MKT entries the bracket must resolve TP absolute price against
+        the trade's stored entry_price (alert price), not 0.
+        """
+        # Points-only targets — no level_price. Mirrors fallback_pts profile path.
+        targets = [
+            {"level": "fallback", "points": 100.0, "quantity": 1, "status": "pending"},
+            {"level": "fallback", "points": 140.0, "quantity": 1, "status": "pending"},
+        ]
+        trade_id = await _insert_trade(
+            db,
+            bracket_state="pending",
+            quantity=2,
+            entry_price=29139.50,
+            stop_price=29079.50,
+            targets=targets,
+        )
+        trade = await _trade_state(db, trade_id)
+
+        # No entry_limit_price → MKT entry path.
+        result = await controller.submit_bracket(trade, stop_price=29079.50)
+        assert result is not None
+
+        tp_prices = [c.kwargs["tp_price"] for c in mock_ibkr.place_native_bracket.await_args_list]
+        # Must be entry-relative, not raw `points` values.
+        assert all(tp > 29000 for tp in tp_prices), (
+            f"TP prices {tp_prices} are not relative to entry; would be instantly "
+            "marketable as SELL LMT against a $29139 long position"
+        )
+        assert sorted(tp_prices) == [29239.50, 29279.50], (
+            f"Expected TPs at entry_price + points, got {tp_prices}"
+        )
+
     async def test_invalid_quantity_raises_before_db_write(self, controller, db):
         """quantity<=0 → ValueError, no broker call, DB row unchanged."""
         trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
