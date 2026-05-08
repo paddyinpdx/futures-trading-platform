@@ -455,6 +455,35 @@ class TargetItem(BaseModel):
         }
 
 
+class BracketItem(BaseModel):
+    """One IBKR native bracket (parent + SL + TP) backing a slot of a Keryx trade.
+
+    A trade has one row per take-profit slot. Frontend joins ``target_index``
+    back to the trade's ``targets[]`` for the TP price and reads
+    ``stop.price`` for the SL price; the order IDs and ``bracket_state``
+    here describe the live IBKR side of that slot.
+    """
+
+    id: str = Field(description="Bracket UUID")
+    target_index: int = Field(description="Which TP slot this bracket serves (0 or 1)")
+    quantity: int = Field(description="Contracts on this bracket's parent leg")
+    entry_order_id: Optional[str] = Field(default=None, description="IBKR parent (entry) order id")
+    stop_order_id: Optional[str] = Field(default=None, description="IBKR stop child order id")
+    tp_order_id: Optional[str] = Field(default=None, description="IBKR TP child order id")
+    parent_status: Optional[str] = Field(default=None, description="IBKR parent leg status")
+    stop_status: Optional[str] = Field(default=None, description="IBKR stop leg status")
+    tp_status: Optional[str] = Field(default=None, description="IBKR TP leg status")
+    bracket_state: str = Field(
+        description=(
+            "Lifecycle state of this bracket: pending, awaiting_entry, open, "
+            "modifying, closing, degraded, closed, cancelled"
+        )
+    )
+
+    class Config:
+        extra = "forbid"
+
+
 # --- Trade List Responses ---
 
 
@@ -574,6 +603,10 @@ class PendingTradeItem(BaseModel):
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     stop: Optional[StopInfo] = Field(default=None, description="Stop loss info")
     targets: Optional[list["TargetItem"]] = Field(default=None, description="Tiered TP targets")
+    brackets: Optional[list[BracketItem]] = Field(
+        default=None,
+        description="Per-slot IBKR native brackets (parent + SL + TP). One row per target_index.",
+    )
 
     class Config:
         extra = "allow"
@@ -1278,6 +1311,12 @@ class OpenPosition(BaseModel):
         default=None, description="IBKR resolved contract ticker (e.g., MNQM6)"
     )
 
+    # Native brackets (Chunk 7): one row per TP slot
+    brackets: Optional[list[BracketItem]] = Field(
+        default=None,
+        description="Per-slot IBKR native brackets (parent + SL + TP). One row per target_index.",
+    )
+
     class Config:
         extra = "forbid"
 
@@ -1378,6 +1417,12 @@ class ClosedPosition(BaseModel):
     # IBKR contract ticker
     contract_ticker: Optional[str] = Field(
         default=None, description="IBKR resolved contract ticker (e.g., MNQM6)"
+    )
+
+    # Native brackets (Chunk 7): one row per TP slot
+    brackets: Optional[list[BracketItem]] = Field(
+        default=None,
+        description="Per-slot IBKR native brackets (parent + SL + TP). One row per target_index.",
     )
 
     class Config:

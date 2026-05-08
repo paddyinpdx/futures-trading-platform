@@ -1,5 +1,5 @@
 import { api } from '@/api/client'
-import type { PartialExit, Position, Target } from '@/api/types'
+import type { Bracket, PartialExit, Position, Target } from '@/api/types'
 import { PriceAge } from '@/components/common/PriceAge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -82,6 +82,85 @@ function ExitRow(
         {exit.points >= 0 ? '+' : ''}
         {exit.points.toFixed(2)} pts
       </span>
+    </div>
+  )
+}
+
+/** Color a bracket_state for the small badge in BracketRows. */
+function bracketStateColor(state: string): string {
+  switch (state) {
+    case 'open':
+      return 'text-green-500 border-green-500/30 bg-green-500/10'
+    case 'awaiting_entry':
+    case 'modifying':
+      return 'text-yellow-500 border-yellow-500/30 bg-yellow-500/10'
+    case 'closed':
+      return 'text-slate-400 border-slate-500/30 bg-slate-500/10'
+    case 'cancelled':
+      return 'text-slate-500 border-slate-600/30 bg-slate-700/20'
+    case 'degraded':
+      return 'text-amber-500 border-amber-500/30 bg-amber-500/10'
+    case 'closing':
+      return 'text-blue-400 border-blue-500/30 bg-blue-500/10'
+    default:
+      return 'text-muted-foreground border-slate-600/30 bg-slate-700/10'
+  }
+}
+
+/** Sub-bracket rows under each open trade. One per IBKR native bracket
+ * (parent + SL + TP). Shows bracket_state, SL price + order id, and
+ * TP price + order id. Read-only/informational — edits still go through
+ * the trade-level Target/Stop blocks above.
+ */
+function BracketRows(
+  { brackets, targets, stopPrice }: {
+    brackets: Bracket[]
+    targets?: Target[]
+    stopPrice?: number | null
+  },
+) {
+  return (
+    <div className='pt-1 pb-[5px] text-xs space-y-0.5'>
+      <div className='text-muted-foreground'>Brackets:</div>
+      {brackets.map((b, i) => {
+        const tp = targets?.[b.target_index]
+        const tpPrice = tp?.price
+        return (
+          <div key={b.id} className='flex items-center gap-2'>
+            <span className='text-muted-foreground w-6 shrink-0'>#{i + 1}</span>
+            <span
+              className={cn(
+                'px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap',
+                bracketStateColor(b.bracket_state),
+              )}
+              title={`parent: ${b.parent_status ?? '—'} · stop: ${b.stop_status ?? '—'} · tp: ${
+                b.tp_status ?? '—'
+              }`}
+            >
+              {b.bracket_state}
+            </span>
+            <span className='text-muted-foreground'>{b.quantity}×</span>
+            <span className='flex items-center gap-1'>
+              <span className='text-red-500'>SL</span>
+              <span className='font-medium'>
+                {stopPrice != null ? `$${formatPrice(stopPrice)}` : '—'}
+              </span>
+              <span className='text-muted-foreground font-mono'>
+                {b.stop_order_id ? `#${b.stop_order_id}` : '—'}
+              </span>
+            </span>
+            <span className='flex items-center gap-1'>
+              <span className='text-green-600'>TP</span>
+              <span className='font-medium'>
+                {tpPrice != null ? `$${formatPrice(tpPrice)}` : '—'}
+              </span>
+              <span className='text-muted-foreground font-mono'>
+                {b.tp_order_id ? `#${b.tp_order_id}` : '—'}
+              </span>
+            </span>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -906,6 +985,19 @@ export function PositionCard({
                   </>
                 )}
             </div>
+          )}
+
+          {
+            /* Per-slot IBKR brackets (parallel-native-brackets, Chunk 7).
+              Shown for any position the API returned brackets for — open trades
+              and pending LMTs both have rows in trade_brackets once submitted. */
+          }
+          {!isClosed && position.brackets && position.brackets.length > 0 && (
+            <BracketRows
+              brackets={position.brackets}
+              targets={position.targets}
+              stopPrice={position.stop?.price ?? null}
+            />
           )}
 
           {/* Pending: Edit/Cancel buttons */}

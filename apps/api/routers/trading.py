@@ -485,6 +485,7 @@ async def get_open_trades(
     """
     from utils.transformers import (
         transform_base_trade_fields,
+        transform_brackets,
         transform_partial_exit_fields,
         transform_target_fields,
     )
@@ -493,6 +494,7 @@ async def get_open_trades(
 
     trade_ids = [trade["id"] for trade in trades]
     exits_by_trade = await repos.trades.get_exits_for_trades(trade_ids)
+    brackets_by_trade = await repos.trades.get_brackets_for_trades(trade_ids)
 
     result_trades = []
     total_pnl_pct = 0.0
@@ -541,6 +543,8 @@ async def get_open_trades(
 
         position.update(transform_partial_exit_fields(trade, partial_exits))
 
+        position["brackets"] = transform_brackets(brackets_by_trade.get(trade["id"], []))
+
         result_trades.append(position)
 
     return OpenTradesResponse(
@@ -577,6 +581,7 @@ async def get_closed_trades(
     """
     from utils.transformers import (
         transform_base_trade_fields,
+        transform_brackets,
         transform_closed_position,
         transform_partial_exit,
         transform_partial_exit_fields,
@@ -631,6 +636,7 @@ async def get_closed_trades(
     carried_in_ids = [t["id"] for t in ctx.carried_in_from_prior]
     all_ids = trade_ids + carried_ids + carried_in_ids
     exits_by_trade = await repos.trades.get_exits_for_trades(all_ids)
+    brackets_by_trade = await repos.trades.get_brackets_for_trades(all_ids)
 
     # Adjust exit prices for non-backtest trades (same offset as entry)
     for trade_list in all_trade_lists:
@@ -654,6 +660,7 @@ async def get_closed_trades(
             ticker = trade.get("ticker", "")
             mult = get_contract_multiplier(ticker) if ticker else 1
             result["exits"] = [transform_partial_exit(e, mult) for e in exits]
+        result["brackets"] = transform_brackets(brackets_by_trade.get(trade["id"], []))
         return result
 
     # Session end for this trading date (15:00 PT) — used for CO badge.
@@ -702,6 +709,7 @@ async def get_closed_trades(
         position.update(transform_target_fields(trade))
         partial_exits = exits_by_trade.get(trade["id"], [])
         position.update(transform_partial_exit_fields(trade, partial_exits))
+        position["brackets"] = transform_brackets(brackets_by_trade.get(trade["id"], []))
 
         ticker = trade.get("ticker", "")
         multiplier = get_contract_multiplier(ticker) if ticker else 1
@@ -737,11 +745,14 @@ async def get_closed_trades(
     stuck_closing = []
     if exclude_backtest:
         stuck_closing_raw = await repos.trades.get_stuck_closing_trades(older_than_seconds=60)
+        stuck_ids = [t["id"] for t in stuck_closing_raw]
+        stuck_brackets = await repos.trades.get_brackets_for_trades(stuck_ids) if stuck_ids else {}
         for trade in stuck_closing_raw:
             position = transform_base_trade_fields(trade)
             position.update(transform_target_fields(trade))
             partial_exits = exits_by_trade.get(trade["id"], [])
             position.update(transform_partial_exit_fields(trade, partial_exits))
+            position["brackets"] = transform_brackets(stuck_brackets.get(trade["id"], []))
             # Add P&L fields so PositionCard can render without crashing
             peak_pts = float(trade.get("peak_pnl_pts", 0) or 0)
             dd_pts = float(trade.get("max_drawdown_pts", 0) or 0)
@@ -774,10 +785,17 @@ async def get_pending_trades(
 ) -> PendingTradesResponse:
     """Pending limit orders for today."""
     from utils.time import session_range_utc, trading_date_for, now_pt
+    from utils.transformers import transform_brackets
 
     today_start, _ = session_range_utc(trading_date_for(now_pt()))
     pending_raw = await repos.trades.get_pending_trades(today_start)
-    pending = [transform_pending_trade(p) for p in pending_raw]
+    pending_ids = [p["id"] for p in pending_raw]
+    brackets_by_trade = await repos.trades.get_brackets_for_trades(pending_ids)
+    pending = []
+    for p in pending_raw:
+        item = transform_pending_trade(p)
+        item["brackets"] = transform_brackets(brackets_by_trade.get(p["id"], []))
+        pending.append(item)
     return PendingTradesResponse(pending_trades=pending, count=len(pending))
 
 

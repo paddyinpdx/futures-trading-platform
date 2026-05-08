@@ -44,6 +44,23 @@ export interface Target {
   status: string // "pending" or "filled"
 }
 
+/** One IBKR native bracket (parent + SL + TP) backing a slot of a Keryx trade.
+ * Trades have one row per take-profit slot; the trade card joins
+ * target_index back to targets[] for the TP price and reads stop.price for SL.
+ */
+export interface Bracket {
+  id: string
+  target_index: number
+  quantity: number
+  entry_order_id: string | null
+  stop_order_id: string | null
+  tp_order_id: string | null
+  parent_status: string | null
+  stop_status: string | null
+  tp_status: string | null
+  bracket_state: string
+}
+
 /** A target as edited in the dialog/editor — flatter than Target. */
 export interface EditableTarget {
   points: number
@@ -102,6 +119,8 @@ export interface Position {
   is_carried_over?: boolean
   // IBKR resolved contract ticker (e.g., "MNQM6")
   contract_ticker?: string | null
+  // Per-slot IBKR native brackets (parent + SL + TP)
+  brackets?: Bracket[]
 }
 
 export interface PositionsPnL {

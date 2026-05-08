@@ -2630,6 +2630,25 @@ class TradeRepository(BaseRepository):
 
         return db_result
 
+    async def get_brackets_for_trades(self, trade_ids: List[UUID]) -> Dict[UUID, List[BracketRow]]:
+        """Batch fetch trade_brackets for multiple trades, ordered by target_index."""
+        if not trade_ids:
+            return {}
+
+        rows = await self.fetch(
+            """
+            SELECT * FROM trade_brackets
+            WHERE trade_id = ANY($1)
+            ORDER BY trade_id, target_index ASC
+            """,
+            trade_ids,
+        )
+
+        result: Dict[UUID, List[BracketRow]] = {tid: [] for tid in trade_ids}
+        for row in rows:
+            result[row["trade_id"]].append(cast(BracketRow, dict(row)))
+        return result
+
     async def get_trades_with_remaining_quantity(
         self, ticker: str, account_name: Optional[str] = None
     ) -> List[TradeRow]:

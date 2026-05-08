@@ -12,6 +12,7 @@ from typing import Any, Optional, cast
 from uuid import UUID
 
 from domain.types import (
+    BracketRow,
     PartialExitDict,
     PartialExitFieldsDict,
     StopLossSettingsDict,
@@ -386,6 +387,30 @@ def compute_points(entry_price: float, compare_price: float, direction: str) -> 
     if direction in ("short", "bearish"):
         points = -points
     return round(points, 2)
+
+
+def transform_brackets(brackets: list[BracketRow]) -> list[dict[str, Any]]:
+    """Serialize trade_brackets rows for the trade-card sub-bracket display.
+
+    One row per IBKR native bracket (parent + SL + TP). The frontend joins
+    target_index back to the trade's targets[] for the TP price and reads
+    stop.price for the SL price.
+    """
+    return [
+        {
+            "id": str(b["id"]),
+            "target_index": b.get("target_index", 0),
+            "quantity": b.get("quantity", 0),
+            "entry_order_id": b.get("entry_order_id"),
+            "stop_order_id": b.get("stop_order_id"),
+            "tp_order_id": b.get("tp_order_id"),
+            "parent_status": b.get("parent_status"),
+            "stop_status": b.get("stop_status"),
+            "tp_status": b.get("tp_status"),
+            "bracket_state": b.get("bracket_state", "pending"),
+        }
+        for b in brackets
+    ]
 
 
 def transform_pnl_from_trade(
