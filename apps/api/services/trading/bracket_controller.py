@@ -62,6 +62,14 @@ MODIFY_TOTAL_TIMEOUT_MS = 5000
 KILL_SWITCH_THRESHOLD = 3
 KILL_SWITCH_WINDOW = timedelta(minutes=5)
 
+# Option A first-fill-wins for LMT entries. Manual LMT trades with qty>=2
+# decompose into N parents at qty=1; when the first fills, we cancel the
+# remaining parents to lock in actual fill count. The brief delay gives
+# co-fired Filled events (same-tick fills) time to advance their own
+# bracket state to 'open' before we decide whether to cancel — without
+# this we'd race-cancel a parent that just filled.
+LMT_FIRST_FILL_CANCEL_DELAY_MS = 200
+
 _ALIVE_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
 _TERMINAL_STATUSES = ("Cancelled", "ApiCancelled", "Filled", "Inactive")
 
@@ -335,22 +343,81 @@ class BracketController:
             f"qty={fill_qty} @ ${fill_price:.2f} (orderId={entry_order_id})",
         )
 
+        await self._maybe_cancel_lmt_siblings(trade_id, this_bracket_id=bracket["id"])
         await self._maybe_promote_trade_to_open(trade_id)
 
+    async def _maybe_cancel_lmt_siblings(self, trade_id: UUID, *, this_bracket_id: UUID) -> None:
+        """Option A first-fill-wins for LMT entries: cancel sibling parents
+        that haven't filled yet.
+
+        For MKT-entry trades this is a no-op — parents fill at submission time
+        and there are no "still pending" siblings to cancel. For LMT trades,
+        we wait briefly so co-fired Filled events advance their own bracket
+        state to 'open' before we decide; only siblings still at
+        'awaiting_entry' get cancelled.
+        """
+        trade = await self._trade_repo.get_trade_by_id(trade_id)
+        if trade is None:
+            return
+        if trade.get("limit_price") is None:
+            return  # MKT entry — Option A doesn't apply.
+
+        await asyncio.sleep(LMT_FIRST_FILL_CANCEL_DELAY_MS / 1000.0)
+
+        siblings = await self._trade_repo.get_brackets_for_trade(trade_id)
+        cancelled_qty = 0
+        for sib in siblings:
+            if sib["id"] == this_bracket_id:
+                continue
+            if str(sib.get("bracket_state") or "") != "awaiting_entry":
+                continue
+            entry_oid = sib.get("entry_order_id")
+            if not entry_oid:
+                continue
+            try:
+                ok = await self._ibkr.cancel_order(int(entry_oid))
+            except Exception as e:  # noqa: BLE001 — best-effort; reconciler will catch leftovers
+                log_warning(
+                    f"LMT first-fill: cancel sibling parent {entry_oid} on trade "
+                    f"{trade_id} raised: {e}"
+                )
+                continue
+            if not ok:
+                continue
+            transitioned = await self._trade_repo.update_bracket_state_row(
+                sib["id"], "cancelled", expected_state="awaiting_entry"
+            )
+            if transitioned is None:
+                continue
+            cancelled_qty += int(sib.get("quantity") or 0)
+            await self._trade_logger.log(
+                trade_id,
+                f"LMT FIRST-FILL: cancelled sibling parent oid={entry_oid} "
+                f"target_index={sib.get('target_index')} (parent never filled)",
+            )
+
+        if cancelled_qty > 0:
+            await self._trade_repo.adjust_quantity_after_cancel(trade_id, cancelled_qty)
+
     async def _maybe_promote_trade_to_open(self, trade_id: UUID) -> None:
-        """Move trade.bracket_state to 'open' when all brackets are at least open."""
+        """Move trade.bracket_state to 'open' when every bracket is settled
+        (open/closing/closed) or cancelled, and at least one is alive."""
         brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
         if not brackets:
             return
-        if all(str(b.get("bracket_state") or "") in AT_OR_PAST_OPEN_STATES for b in brackets):
-            trade = await self._trade_repo.get_trade_by_id(trade_id)
-            if trade is None:
-                return
-            current = str(trade.get("bracket_state") or "")
-            if current == "awaiting_entry":
-                await self._trade_repo.update_bracket_state(
-                    trade_id, "open", expected_state="awaiting_entry"
-                )
+        states = [str(b.get("bracket_state") or "") for b in brackets]
+        any_live = any(s in AT_OR_PAST_OPEN_STATES for s in states)
+        all_settled = all(s in AT_OR_PAST_OPEN_STATES or s == "cancelled" for s in states)
+        if not (any_live and all_settled):
+            return
+        trade = await self._trade_repo.get_trade_by_id(trade_id)
+        if trade is None:
+            return
+        current = str(trade.get("bracket_state") or "")
+        if current == "awaiting_entry":
+            await self._trade_repo.update_bracket_state(
+                trade_id, "open", expected_state="awaiting_entry"
+            )
 
     # ------------------------------------------------------------------
     # Modify: parallel atomic SL / TP modifies

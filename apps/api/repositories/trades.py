@@ -2410,6 +2410,45 @@ class TradeRepository(BaseRepository):
             ),
         )
 
+    async def adjust_quantity_after_cancel(self, trade_id: UUID, removed_qty: int) -> Optional[int]:
+        """Reduce ``initial_quantity`` and ``remaining_quantity`` on a still-open
+        trade by ``removed_qty``. Used by the LMT first-fill-wins path: when a
+        sibling parent is cancelled before fill, the trade's effective size
+        shrinks to match what actually filled.
+
+        Returns the new ``remaining_quantity`` on success, or None if the trade
+        is not open / not found.
+        """
+        if removed_qty <= 0:
+            raise ValueError(f"removed_qty must be positive, got {removed_qty}")
+
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached is None or cached.get("status") != "open":
+                return None
+            cached["initial_quantity"] = max(
+                int(cached.get("initial_quantity") or 0) - removed_qty, 0
+            )
+            new_remaining = max(int(cached.get("remaining_quantity") or 0) - removed_qty, 0)
+            cached["remaining_quantity"] = new_remaining
+            return new_remaining
+
+        return cast(
+            Optional[int],
+            await self.fetchval(
+                """
+                UPDATE trades
+                   SET initial_quantity = GREATEST(initial_quantity - $1, 0),
+                       remaining_quantity = GREATEST(remaining_quantity - $1, 0)
+                 WHERE id = $2
+                   AND status = 'open'
+             RETURNING remaining_quantity
+                """,
+                removed_qty,
+                trade_id,
+            ),
+        )
+
     async def mark_target_filled(self, trade_id: UUID, points: float, level: str) -> None:
         """
         Mark a specific target as filled in exit_settings.targets[].

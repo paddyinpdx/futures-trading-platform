@@ -142,6 +142,7 @@ async def _insert_trade(
     quantity: int = 2,
     stop_price: float = 5990.0,
     targets: list[dict[str, Any]] | None = None,
+    limit_price: float | None = None,
 ) -> UUID:
     """Insert a trade row with two TP slots (the canonical 2-bracket case)."""
     if targets is None:
@@ -169,10 +170,10 @@ async def _insert_trade(
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
             quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state
+            opened_at, exit_settings, bracket_state, limit_price
         ) VALUES (
             $1, $2, $3, $4, $5, $6, $7, $7, $7,
-            NOW(), $8::jsonb, $9
+            NOW(), $8::jsonb, $9, $10
         )
         """,
         trade_id,
@@ -184,6 +185,7 @@ async def _insert_trade(
         quantity,
         exit_settings,
         bracket_state,
+        Decimal(str(limit_price)) if limit_price is not None else None,
     )
     return trade_id
 
@@ -442,6 +444,172 @@ class TestOnEntryFill:
 
         after = await _brackets_for_trade(db, trade_id)
         assert after[0]["bracket_state"] == "open"
+
+
+# =============================================================================
+# on_entry_fill — Option A LMT first-fill-wins
+# =============================================================================
+
+
+@pytest.fixture(autouse=False)
+def _fast_lmt_cancel_delay(monkeypatch):
+    """Shrink the LMT first-fill cancel-delay constant so tests don't pay
+    the production-default 200ms on every assertion path.
+    """
+    from services.trading import bracket_controller as bc
+
+    monkeypatch.setattr(bc, "LMT_FIRST_FILL_CANCEL_DELAY_MS", 1)
+
+
+class TestLmtFirstFillCancellation:
+    """Manual LMT trades with qty>=2 decompose into N parents at qty=1.
+    When the first parent fills, Keryx cancels remaining parents to lock
+    the trade at actual fill count. MKT-entry trades skip this entirely.
+    """
+
+    async def test_mkt_entry_skips_sibling_cancel(
+        self, controller, mock_ibkr, db, _fast_lmt_cancel_delay
+    ):
+        """No limit_price → MKT entry → cancel-siblings logic is a no-op."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2, limit_price=None)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        await controller.on_entry_fill(
+            trade_id, brackets[0]["entry_order_id"], fill_qty=1, fill_price=6000.0
+        )
+
+        mock_ibkr.cancel_order.assert_not_called()
+        after = await _brackets_for_trade(db, trade_id)
+        assert after[1]["bracket_state"] == "awaiting_entry"
+
+    async def test_lmt_first_fill_cancels_pending_sibling(
+        self, controller, mock_ibkr, db, _fast_lmt_cancel_delay
+    ):
+        """LMT trade, only first parent fills → second parent cancelled,
+        trade promotes to open with reduced quantity."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2, limit_price=5995.0)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0, entry_limit_price=5995.0)
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        sib_oid = brackets[1]["entry_order_id"]
+
+        await controller.on_entry_fill(
+            trade_id, brackets[0]["entry_order_id"], fill_qty=1, fill_price=5995.0
+        )
+
+        # Sibling parent cancel was issued.
+        mock_ibkr.cancel_order.assert_awaited_once_with(int(sib_oid))
+
+        after = await _brackets_for_trade(db, trade_id)
+        assert after[0]["bracket_state"] == "open"
+        assert after[1]["bracket_state"] == "cancelled"
+
+        # Trade promotes to open and quantities shrink to actual fill count.
+        after_trade = await _trade_state(db, trade_id)
+        assert after_trade["bracket_state"] == "open"
+        assert after_trade["initial_quantity"] == 1
+        assert after_trade["remaining_quantity"] == 1
+
+    async def test_lmt_no_cancel_when_sibling_already_open(
+        self, controller, mock_ibkr, db, _fast_lmt_cancel_delay
+    ):
+        """Same-tick fill case (from the TWS test ``test_lmt_both_fill_normal_case``):
+        when both LMT parents fill within the cancel-delay window, both
+        on_entry_fill calls promote their bracket to ``open`` before either
+        helper runs — by the time A's helper checks B's state, B is already
+        ``open`` rather than ``awaiting_entry``. We simulate that ordering
+        by promoting B in the DB before triggering A's fill handler.
+        """
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2, limit_price=5995.0)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0, entry_limit_price=5995.0)
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        # Simulate B's on_entry_fill having already CAS'd B → open before
+        # A's helper checks siblings (the production same-tick case).
+        await db.execute(
+            "UPDATE trade_brackets SET bracket_state = 'open' WHERE id = $1",
+            brackets[1]["id"],
+        )
+
+        await controller.on_entry_fill(
+            trade_id, brackets[0]["entry_order_id"], fill_qty=1, fill_price=5995.0
+        )
+
+        mock_ibkr.cancel_order.assert_not_called()
+        after = await _brackets_for_trade(db, trade_id)
+        assert all(b["bracket_state"] == "open" for b in after)
+        after_trade = await _trade_state(db, trade_id)
+        assert after_trade["bracket_state"] == "open"
+        assert after_trade["initial_quantity"] == 2
+        assert after_trade["remaining_quantity"] == 2
+
+    async def test_lmt_cancel_failure_leaves_sibling_alive(
+        self, controller, mock_ibkr, db, _fast_lmt_cancel_delay
+    ):
+        """If cancel_order returns False (broker rejected, race lost, etc.)
+        the sibling stays at awaiting_entry and trade quantities are not
+        adjusted. The reconciler will catch any IBKR-side leftovers."""
+        mock_ibkr.cancel_order = AsyncMock(return_value=False)
+
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2, limit_price=5995.0)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0, entry_limit_price=5995.0)
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        await controller.on_entry_fill(
+            trade_id, brackets[0]["entry_order_id"], fill_qty=1, fill_price=5995.0
+        )
+
+        after = await _brackets_for_trade(db, trade_id)
+        assert after[1]["bracket_state"] == "awaiting_entry"
+        after_trade = await _trade_state(db, trade_id)
+        assert after_trade["initial_quantity"] == 2  # unchanged
+        assert after_trade["remaining_quantity"] == 2
+
+    async def test_lmt_cancel_exception_isolated_to_one_sibling(
+        self, controller, mock_ibkr, db, _fast_lmt_cancel_delay
+    ):
+        """If cancel_order raises, the helper logs and continues — does not
+        propagate up into the entry-fill handler."""
+        mock_ibkr.cancel_order = AsyncMock(side_effect=RuntimeError("boom"))
+
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2, limit_price=5995.0)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0, entry_limit_price=5995.0)
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        # Must not raise.
+        await controller.on_entry_fill(
+            trade_id, brackets[0]["entry_order_id"], fill_qty=1, fill_price=5995.0
+        )
+
+        after = await _brackets_for_trade(db, trade_id)
+        assert after[0]["bracket_state"] == "open"
+        # Sibling untouched — exception path skips the CAS to cancelled.
+        assert after[1]["bracket_state"] == "awaiting_entry"
+
+
+class TestPromoteWithCancelledSibling:
+    async def test_trade_promotes_when_one_bracket_open_and_one_cancelled(
+        self, controller, mock_ibkr, db, _fast_lmt_cancel_delay
+    ):
+        """The promote rule treats cancelled brackets as settled. A trade with
+        one filled and one cancelled bracket aggregates to ``open``."""
+        trade_id = await _insert_trade(db, bracket_state="pending", quantity=2, limit_price=5995.0)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0, entry_limit_price=5995.0)
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        await controller.on_entry_fill(
+            trade_id, brackets[0]["entry_order_id"], fill_qty=1, fill_price=5995.0
+        )
+
+        after_trade = await _trade_state(db, trade_id)
+        assert after_trade["bracket_state"] == "open"
 
 
 # =============================================================================
