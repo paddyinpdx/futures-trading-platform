@@ -449,11 +449,11 @@ class TestRequestModify:
         with inconsistent SL prices, which is exactly what 'degraded' is for."""
         trade_id = await _open_trade_with_brackets(controller, mock_ibkr, db)
 
-        call_n = {"i": 0}
+        call_n: dict[str, int] = {"i": 0}
 
         async def _flaky_modify(*args: Any, **kwargs: Any) -> bool:
             call_n["i"] += 1
-            return call_n["i"] != 2  # Second modify fails
+            return bool(call_n["i"] != 2)  # Second modify fails
 
         mock_ibkr.modify_order.side_effect = _flaky_modify
 
