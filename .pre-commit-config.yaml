@@ -85,7 +85,7 @@ repos:
         name: mypy (type checking)
         args: [ --config-file=apps/api/pyproject.toml ]
         files: ^apps/api/
-        exclude: ^apps/api/(scripts|tests)/
+        exclude: ^apps/api/scripts/
         additional_dependencies:
           - pydantic>=2.0
           - types-pytz

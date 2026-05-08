@@ -70,7 +70,7 @@ async def _await_status(ibkr, oid: int, statuses: tuple[str, ...], timeout: floa
     while asyncio.get_event_loop().time() < deadline:
         by_id = find_orders_by_id(ibkr, [oid])
         if oid in by_id:
-            last = by_id[oid].orderStatus.status
+            last = str(by_id[oid].orderStatus.status)
             if last in statuses:
                 return last
         await asyncio.sleep(0.05)
@@ -420,11 +420,8 @@ async def _wait_parent_filled(ibkr, parent_oid: int, timeout: float = 30.0) -> N
         if parent_oid in by_id and by_id[parent_oid].orderStatus.status == "Filled":
             return
         await asyncio.sleep(0.2)
-    last = (
-        find_orders_by_id(ibkr, [parent_oid]).get(parent_oid).orderStatus.status
-        if parent_oid in find_orders_by_id(ibkr, [parent_oid])
-        else "<not-found>"
-    )
+    by_id = find_orders_by_id(ibkr, [parent_oid])
+    last = str(by_id[parent_oid].orderStatus.status) if parent_oid in by_id else "<not-found>"
     raise AssertionError(
         f"Parent {parent_oid} did not fill within {timeout}s (last status={last!r})"
     )
@@ -454,7 +451,7 @@ async def _wait_status(ibkr, oid: int, statuses: tuple[str, ...], timeout: float
     while asyncio.get_event_loop().time() < deadline:
         by_id = find_orders_by_id(ibkr, [oid])
         if oid in by_id:
-            last = by_id[oid].orderStatus.status
+            last = str(by_id[oid].orderStatus.status)
             if last in statuses:
                 return last
         await asyncio.sleep(0.05)
@@ -855,8 +852,8 @@ async def test_tighter_stop_modify_two_brackets(tws_harness, tws_clean):
     assert a["ok"] and b["ok"], (
         f"native bracket placement failed: a={a.get('error')!r} b={b.get('error')!r}"
     )
-    a_parent, a_sl = int(a["entry_order_id"]), int(a["stop_order_id"])  # type: ignore[arg-type]
-    b_parent, b_sl = int(b["entry_order_id"]), int(b["stop_order_id"])  # type: ignore[arg-type]
+    a_parent, a_sl = int(a["entry_order_id"]), int(a["stop_order_id"])
+    b_parent, b_sl = int(b["entry_order_id"]), int(b["stop_order_id"])
 
     await _wait_parent_filled(ibkr, a_parent)
     await _wait_parent_filled(ibkr, b_parent)
