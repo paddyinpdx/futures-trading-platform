@@ -324,3 +324,194 @@ class TestHandleTpFill:
             assert exit_row is None
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)
+
+
+# =============================================================================
+# handle_manual_close_fill — user flattens via the IBKR mobile/desktop app
+# =============================================================================
+
+
+class TestHandleManualCloseFill:
+    """When the user flattens 1+ contracts via the IBKR app, the SELL fill
+    arrives without a Keryx orderRef. Eager attribution maps it to a trade
+    by ticker+side+qty. handle_manual_close_fill drives Keryx-side accounting:
+    decrements remaining_quantity, inserts a trade_exits row, picks brackets
+    in FIFO target_index order to "consume" the slice, marks each consumed
+    bracket closed and cancels its still-live SL+TP at IBKR (manual fills
+    don't trigger IBKR's bracket cascade).
+    """
+
+    @pytest.mark.asyncio
+    async def test_partial_flatten_picks_lowest_target_index_bracket(self, unit_db_pool):
+        """Trade with 2 brackets (target_index=0,1), user flattens 1 contract.
+        Bracket 0 (closer TP) gets marked closed; bracket 1 (runner) stays open.
+        """
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=1)
+
+            after = await _trade(unit_db_pool, trade_id)
+            assert after["remaining_quantity"] == 1
+            assert after["status"] == "open"
+
+            states = await _bracket_states(unit_db_pool, trade_id)
+            assert states["201"] == "closed"  # bracket 0 (target_index=0) consumed
+            assert states["202"] == "open"  # bracket 1 (runner) untouched
+
+            # SL+TP for bracket 0 cancelled at IBKR; bracket 1's orders untouched.
+            cancel_calls = {c.args[0] for c in ibkr.cancel_order.await_args_list}
+            assert 200 in cancel_calls  # bracket 0's stop_order_id
+            assert 201 in cancel_calls  # bracket 0's tp_order_id
+            assert 202 not in cancel_calls
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_partial_flatten_creates_exit_with_manual_reason(self, unit_db_pool):
+        """trade_exits row tagged with exit_reason='manual_ibkr_app' for audit."""
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=1)
+
+            async with unit_db_pool.acquire() as conn:
+                exit_row = await conn.fetchrow(
+                    "SELECT * FROM trade_exits WHERE trade_id = $1", trade_id
+                )
+            assert exit_row is not None
+            assert exit_row["quantity"] == 1
+            assert float(exit_row["exit_price"]) == 6055.0
+            assert exit_row["exit_reason"] == "manual_ibkr_app"
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_full_flatten_closes_all_brackets_and_finalizes_trade(self, unit_db_pool):
+        """User flattens entire 2-contract position in one fill (qty=2).
+        Both brackets close; remaining_qty drains to 0; trade finalizes.
+        """
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=2)
+
+            after = await _trade(unit_db_pool, trade_id)
+            assert after["remaining_quantity"] == 0
+            assert after["status"] == "closed"
+
+            states = await _bracket_states(unit_db_pool, trade_id)
+            assert states["201"] == "closed"
+            assert states["202"] == "closed"
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_caps_slice_at_remaining_quantity(self, unit_db_pool):
+        """Defensive: if slice_qty > remaining (shouldn't happen via eager
+        attribution, but be safe), cap at remaining and consume that many
+        brackets.
+        """
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=99)
+
+            after = await _trade(unit_db_pool, trade_id)
+            assert after["remaining_quantity"] == 0
+            assert after["status"] == "closed"
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_skips_when_trade_already_closing(self, unit_db_pool):
+        """Trade is already in 'closing' state from a Keryx-initiated close
+        — manual fill must not double-decrement.
+        """
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+        async with unit_db_pool.acquire() as conn:
+            await conn.execute("UPDATE trades SET status = 'closing' WHERE id = $1", trade_id)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=1)
+
+            after = await _trade(unit_db_pool, trade_id)
+            assert after["remaining_quantity"] == 2  # untouched
+            ibkr.cancel_order.assert_not_called()
+
+            async with unit_db_pool.acquire() as conn:
+                exit_row = await conn.fetchrow(
+                    "SELECT * FROM trade_exits WHERE trade_id = $1", trade_id
+                )
+            assert exit_row is None
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_skips_zero_qty_slice(self, unit_db_pool):
+        """slice_qty=0 (bad fill data) → no state change."""
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=0)
+
+            after = await _trade(unit_db_pool, trade_id)
+            assert after["remaining_quantity"] == 2
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_skips_backtest_trade(self, unit_db_pool):
+        """Backtest trades must never have state mutated by real fills."""
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+        async with unit_db_pool.acquire() as conn:
+            # Add a backtest_run_id — this trade is replay-mode.
+            backtest_run_id = uuid4()
+            await conn.execute(
+                """INSERT INTO backtest_runs (
+                       id, status, config_snapshot, date_range_start, date_range_end
+                   ) VALUES ($1, 'running', '{}'::jsonb, '2026-01-01', '2026-01-02')
+                   ON CONFLICT DO NOTHING""",
+                backtest_run_id,
+            )
+            await conn.execute(
+                "UPDATE trades SET backtest_run_id = $1 WHERE id = $2",
+                backtest_run_id,
+                trade_id,
+            )
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=1)
+
+            after = await _trade(unit_db_pool, trade_id)
+            assert after["remaining_quantity"] == 2
+            ibkr.cancel_order.assert_not_called()
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
+            async with unit_db_pool.acquire() as conn:
+                await conn.execute("DELETE FROM backtest_runs WHERE id = $1", backtest_run_id)
+
+    @pytest.mark.asyncio
+    async def test_skips_when_trade_not_found(self, unit_db_pool):
+        """A misattributed orderId pointing at a deleted trade must not
+        raise — log + return.
+        """
+        ibkr = _make_ibkr()
+        svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+        # Must not raise.
+        await svc.handle_manual_close_fill(trade_id=uuid4(), fill_price=6055.0, slice_qty=1)

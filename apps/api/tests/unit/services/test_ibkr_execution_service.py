@@ -1158,3 +1158,168 @@ class TestResolveTradeIdFromFill:
 
         result = await service._resolve_trade_id_from_fill(ticker="MES", side="SLD", quantity=0.0)
         assert result is None
+
+
+class TestManualCloseFillDispatch:
+    """``_reconcile_exit_fill`` routes eagerly-attributed fills (no orderRef
+    matched a Keryx-tracked order) through the manual-close callback when
+    they look like a user-placed flatten from the IBKR app.
+    """
+
+    @pytest.mark.asyncio
+    async def test_dispatches_when_eager_attributed_and_no_bracket_role(self, service):
+        """Eager match + status=open + no bracket role + no exit_order_id =
+        manual fill from the IBKR app. Drive the callback with the fill qty.
+        """
+        trade_id = uuid4()
+        cb = AsyncMock()
+        service.set_manual_close_fill_callback(cb)
+        service._trade_repo.get_trade_by_id.return_value = make_trade_row(
+            trade_id=trade_id,
+            status="open",
+            quantity=2,
+            remaining_quantity=2,
+            entry_order_id="100",
+            stop_order_id="101",
+            exit_order_ids=[],
+        )
+
+        # orderId=999 doesn't match any bracket role and isn't in exit_order_ids.
+        await service._reconcile_exit_fill(
+            trade_id, 999, 6050.00, slice_qty=1.0, eager_attributed=True
+        )
+
+        cb.assert_awaited_once_with(trade_id, 6050.0, 1)
+
+    @pytest.mark.asyncio
+    async def test_does_not_dispatch_when_primary_attributed(self, service):
+        """If the orderId resolved via the primary path (Keryx-placed order),
+        eager_attributed is False and the manual-close callback must not fire
+        even when other conditions look manual-shaped.
+        """
+        trade_id = uuid4()
+        cb = AsyncMock()
+        service.set_manual_close_fill_callback(cb)
+        service._trade_repo.get_trade_by_id.return_value = make_trade_row(
+            trade_id=trade_id,
+            status="open",
+            quantity=2,
+            remaining_quantity=2,
+            entry_order_id="100",
+            stop_order_id="101",
+        )
+
+        await service._reconcile_exit_fill(
+            trade_id, 999, 6050.00, slice_qty=1.0, eager_attributed=False
+        )
+
+        cb.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_does_not_dispatch_for_bracket_tp_fill(self, service):
+        """A TP fill carries an orderRef → primary attribution. Even if a
+        future bug set eager_attributed=True for a real TP order, the
+        bracket-role check must take precedence so the TP path runs."""
+        trade_id = uuid4()
+        cb = AsyncMock()
+        service.set_manual_close_fill_callback(cb)
+        tp_oid = "777"
+        service._trade_repo.get_trade_by_id.return_value = {
+            **make_trade_row(trade_id=trade_id, status="open", quantity=2),
+            "tp_order_ids": {tp_oid: {"target_index": 0, "quantity": 1}},
+        }
+        service._tp_fill_callback = AsyncMock()
+
+        await service._reconcile_exit_fill(
+            trade_id, int(tp_oid), 6050.0, slice_qty=1.0, eager_attributed=True
+        )
+
+        cb.assert_not_called()
+        service._tp_fill_callback.assert_awaited()
+
+    @pytest.mark.asyncio
+    async def test_does_not_dispatch_for_closed_trade(self, service):
+        """Trade already finalized — manual fill is just a ledger entry; do
+        not drive a state change."""
+        trade_id = uuid4()
+        cb = AsyncMock()
+        service.set_manual_close_fill_callback(cb)
+        service._trade_repo.get_trade_by_id.return_value = make_trade_row(
+            trade_id=trade_id, status="closed"
+        )
+
+        await service._reconcile_exit_fill(
+            trade_id, 999, 6050.00, slice_qty=1.0, eager_attributed=True
+        )
+
+        cb.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_does_not_dispatch_for_backtest_trade(self, service):
+        """Backtest trades must never see real-fill callbacks — they're
+        replayed from the DB and shouldn't be driven by IBKR events."""
+        trade_id = uuid4()
+        cb = AsyncMock()
+        service.set_manual_close_fill_callback(cb)
+        trade = make_trade_row(trade_id=trade_id, status="open")
+        trade["backtest_run_id"] = uuid4()
+        service._trade_repo.get_trade_by_id.return_value = trade
+
+        await service._reconcile_exit_fill(
+            trade_id, 999, 6050.00, slice_qty=1.0, eager_attributed=True
+        )
+
+        cb.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_does_not_dispatch_when_no_callback_registered(self, service):
+        """If no callback is wired (e.g., during startup race), the dispatch
+        path silently skips rather than raising."""
+        trade_id = uuid4()
+        service._manual_close_fill_callback = None
+        service._trade_repo.get_trade_by_id.return_value = make_trade_row(
+            trade_id=trade_id, status="open"
+        )
+
+        # Must not raise.
+        await service._reconcile_exit_fill(
+            trade_id, 999, 6050.00, slice_qty=1.0, eager_attributed=True
+        )
+
+    @pytest.mark.asyncio
+    async def test_skips_dispatch_for_zero_qty_slice(self, service):
+        """Defensive: a zero-qty slice could only come from a malformed fill
+        — don't drive a partial close with qty=0."""
+        trade_id = uuid4()
+        cb = AsyncMock()
+        service.set_manual_close_fill_callback(cb)
+        service._trade_repo.get_trade_by_id.return_value = make_trade_row(
+            trade_id=trade_id, status="open"
+        )
+
+        await service._reconcile_exit_fill(
+            trade_id, 999, 6050.00, slice_qty=0.0, eager_attributed=True
+        )
+
+        cb.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_does_not_dispatch_when_orderid_in_exit_order_ids(self, service):
+        """If the orderId is in exit_order_ids, it's a Keryx-placed exit
+        (e.g., manual close via Keryx UI). Do not double-route as manual."""
+        trade_id = uuid4()
+        cb = AsyncMock()
+        service.set_manual_close_fill_callback(cb)
+        service._trade_repo.get_trade_by_id.return_value = make_trade_row(
+            trade_id=trade_id,
+            status="open",
+            quantity=2,
+            remaining_quantity=2,
+            exit_order_ids=["999"],
+        )
+
+        await service._reconcile_exit_fill(
+            trade_id, 999, 6050.00, slice_qty=1.0, eager_attributed=True
+        )
+
+        cb.assert_not_called()

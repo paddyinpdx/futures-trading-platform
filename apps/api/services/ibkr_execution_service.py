@@ -29,6 +29,8 @@ FinalizeCallback = Callable[[UUID, float], Awaitable[object]]
 TpFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
 # Entry parent fill: (trade_id, entry_order_id, fill_qty, fill_price) -> None
 EntryFillCallback = Callable[[UUID, str, int, float], Awaitable[object]]
+# Manual close fill from IBKR app: (trade_id, fill_price, slice_qty) -> None
+ManualCloseFillCallback = Callable[[UUID, float, int], Awaitable[object]]
 
 # Reverse map: IB symbol → Keryx ticker
 _IB_TO_KERYX: dict[str, str] = {"MES": "MES", "MNQ": "MNQ"}
@@ -54,6 +56,7 @@ class IBKRExecutionService:
         self._finalize_callback: Optional[FinalizeCallback] = None
         self._tp_fill_callback: Optional[TpFillCallback] = None
         self._entry_fill_callback: Optional[EntryFillCallback] = None
+        self._manual_close_fill_callback: Optional[ManualCloseFillCallback] = None
 
     def set_finalize_callback(self, callback: FinalizeCallback) -> None:
         """Set callback for finalizing trades after IBKR fill confirmation."""
@@ -70,6 +73,16 @@ class IBKRExecutionService:
         from awaiting_entry to open as soon as the parent fills.
         """
         self._entry_fill_callback = callback
+
+    def set_manual_close_fill_callback(self, callback: ManualCloseFillCallback) -> None:
+        """Set callback for handling manual close fills from the IBKR app.
+
+        A manual fill is one with no Keryx orderRef — eager attribution maps
+        it to a trade by ticker+side+qty. The callback drives Keryx-side
+        accounting (decrement remaining_qty, insert exit row, close FIFO
+        brackets, cancel orphan SL/TP at IBKR).
+        """
+        self._manual_close_fill_callback = callback
 
     def on_fill(self, fill: Fill, *, from_sync: bool = False) -> None:
         """
@@ -123,6 +136,11 @@ class IBKRExecutionService:
         # Resolve trade_id from order_id; for unattributed fills, fall back to
         # ticker+side+qty matching against open Keryx trades. Catches manual
         # TWS exits that the live listener can't link by orderId.
+        # ``eager_attributed`` distinguishes "fill came from a Keryx-placed
+        # order" (False) from "fill came from a manual IBKR-app order
+        # matched by heuristic" (True). The reconciler routes those to
+        # different paths.
+        eager_attributed = False
         trade_id = await self._resolve_trade_id(execution.orderId)
         if trade_id is None:
             trade_id = await self._resolve_trade_id_from_fill(
@@ -130,6 +148,8 @@ class IBKRExecutionService:
                 side=str(execution.side or ""),
                 quantity=float(execution.shares or 0),
             )
+            if trade_id is not None:
+                eager_attributed = True
 
         client_id_raw = getattr(execution, "clientId", None)
         data: TradeExecutionIBKRInput = {
@@ -178,6 +198,7 @@ class IBKRExecutionService:
                         cum_qty=execution.cumQty,
                         avg_price=execution.avgPrice,
                         slice_qty=execution.shares,
+                        eager_attributed=eager_attributed,
                     )
         except Exception as e:  # noqa: BLE001 - must not crash event loop
             log_error(f"Failed to store IBKR fill {execution.execId}: {e}")
@@ -279,6 +300,7 @@ class IBKRExecutionService:
         cum_qty: float = 0,
         avg_price: float = 0,
         slice_qty: float = 0,
+        eager_attributed: bool = False,
     ) -> None:
         """
         Handle exit fill for a trade: finalize closing trades or reconcile slippage.
@@ -352,9 +374,34 @@ class IBKRExecutionService:
                 )
                 return
 
-            # Reconcile stop / exit fills.
+            # Manual close fill from the IBKR app: eagerly-attributed (no
+            # orderRef), not part of any Keryx-tracked order, but the side +
+            # qty match the trade. Drive Keryx-side accounting through the
+            # dedicated callback so the trade card reflects the manual
+            # action and orphan SL/TP children get cancelled.
             is_exit = order_id_str in (trade.get("exit_order_ids") or [])
             is_stop = is_bracket_stop
+            if (
+                eager_attributed
+                and not is_bracket_entry
+                and not is_bracket_tp
+                and not is_bracket_stop
+                and not is_exit
+                and trade.get("status") == "open"
+                and not trade.get("backtest_run_id")
+                and self._manual_close_fill_callback is not None
+            ):
+                effective_qty = int(round(slice_qty)) if slice_qty > 0 else 0
+                if effective_qty > 0:
+                    log_info(
+                        f"Manual close fill detected: trade {trade_id} "
+                        f"orderId={order_id} qty={effective_qty} @ ${fill_price:.2f}"
+                    )
+                    await self._manual_close_fill_callback(
+                        trade_id, float(fill_price), effective_qty
+                    )
+                return
+
             if not (is_stop or is_exit):
                 return
 
