@@ -220,6 +220,7 @@ async def get_db_pool():
                     ibkr_client.set_order_event_callback(ibkr_execution_service.on_order_event)
                     ibkr_execution_service.set_finalize_callback(trading_engine.finalize_close)
                     ibkr_execution_service.set_tp_fill_callback(trading_engine.handle_tp_fill)
+                    ibkr_execution_service.set_sl_fill_callback(trading_engine.handle_sl_fill)
                     ibkr_execution_service.set_entry_fill_callback(
                         trading_engine.bracket.on_entry_fill
                     )

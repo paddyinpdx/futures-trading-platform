@@ -50,10 +50,20 @@ def _mock_ibkr() -> MagicMock:
         return_value={"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
     )
     ibkr.get_price = MagicMock(return_value=6050.0)
-    # Position-direction guard fails open (raise → proceed). Tests that assert
-    # the guard's blocking path override get_positions per-case.
-    ibkr.get_positions = AsyncMock(side_effect=RuntimeError("test default: guard fails open"))
+    # Position-direction guard now fails CLOSED on query failures (post-2026-05-08
+    # naked-position fix). Default mock returns an empty list so guard explicitly
+    # blocks — tests that need the guard to pass override per-case via
+    # _set_guard_inventory().
+    ibkr.get_positions = AsyncMock(return_value=[])
     return ibkr
+
+
+def _set_guard_inventory(ibkr, ticker: str, signed_qty: int) -> None:
+    """Configure get_positions so the close-side position guard passes.
+
+    signed_qty: +N for long, -N for short (mirrors IBKR's signed quantity).
+    """
+    ibkr.get_positions = AsyncMock(return_value=[{"ticker": ticker, "quantity": signed_qty}])
 
 
 async def _setup_open_bracket(
@@ -138,6 +148,7 @@ class TestCloseTradeDBState:
         await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
+        _set_guard_inventory(ibkr, "MES", +1)  # long qty=1
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         # Phase 1: close_trade enters closing state (deferred close for IBKR)
@@ -187,6 +198,7 @@ class TestCloseTradeDBState:
         await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
+        _set_guard_inventory(ibkr, "MES", -1)  # short qty=1
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.close_trade(trade_uuid, 6040.0, "stop_loss")
@@ -223,6 +235,7 @@ class TestCloseTradeDBState:
         await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
+        _set_guard_inventory(ibkr, "MES", +1)  # long qty=1 — guard must pass to reach broker
         ibkr.place_market_order = AsyncMock(return_value=None)  # Both attempts fail
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
@@ -409,9 +422,10 @@ class TestCheckLiveOrdersDB:
 
         Edge case: parent fills, IBKR's native bracket auto-activates the SL,
         SL trips before Keryx's on_entry_fill has finished promoting state.
-        ``check_live_orders`` must still detect the stop fill and close the
-        trade — gating only the entry-price correction (not the whole loop)
-        is what makes this work.
+        ``check_live_orders``'s SL safety-net must still detect the fill and
+        route through ``handle_sl_fill`` (post-2026-05-08 SL-fill fix). The
+        entry-correction gate is per-section, not per-loop, so the SL path
+        runs even when bracket_state is 'awaiting_entry'.
         """
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
@@ -434,16 +448,26 @@ class TestCheckLiveOrdersDB:
         ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
+        # check_live_orders' SL safety-net routes per-bracket through
+        # handle_sl_fill, which finalizes via partial_close_trade →
+        # _execute_close. The trade goes to 'closed' directly (no 'closing'
+        # state — that path is reserved for Keryx-issued market exits).
+        # Returns [] because handle_sl_fill doesn't append to ``updated``.
         result = await svc.check_live_orders("MES")
+        assert result == [], f"SL safety-net does not append to updated[]; got {result!r}"
 
-        assert len(result) == 1, (
-            f"stop-fill detection must fire regardless of bracket_state; "
-            f"check_live_orders returned {result}"
-        )
-        assert result[0]["status"] == "closing"
-
+        # Trade must be closed, with stop_loss exit recorded.
         row = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", trade_uuid)
-        assert row["status"] == "closing"
+        assert row["status"] == "closed", (
+            f"stop-fill detection must close trade regardless of bracket_state; "
+            f"status={row['status']}"
+        )
+        exit_row = await db_pool.fetchrow(
+            "SELECT * FROM trade_exits WHERE trade_id = $1", trade_uuid
+        )
+        assert exit_row is not None
+        assert exit_row["exit_reason"] == "stop_loss"
+        assert float(exit_row["exit_price"]) == 6035.0
 
     @pytest.mark.asyncio
     async def test_fill_correction_runs_when_bracket_state_degraded(self, db_pool, test_data):
@@ -486,11 +510,15 @@ class TestCheckLiveOrdersDB:
         )
 
     @pytest.mark.asyncio
-    async def test_stop_filled_puts_trade_in_closing(self, db_pool, test_data):
-        """IBKR stop order filled → trade enters closing state.
+    async def test_stop_fill_safety_net_closes_trade(self, db_pool, test_data):
+        """IBKR stop order filled → safety-net polls it and closes the trade.
 
-        In production, finalize_close is called by the IBKR fill callback.
-        check_live_orders is the safety net that detects fills polled from IBKR.
+        Post-2026-05-08 SL-fill fix: check_live_orders' SL safety-net detects
+        the bracket fill that the execDetailsEvent callback may have missed
+        and routes through handle_sl_fill → partial_close_trade → _execute_close.
+        Trade lands in 'closed' directly (no 'closing' intermediate state) —
+        IBKR's native bracket cleanup has already settled the position, so
+        Keryx only does bookkeeping.
         """
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
@@ -512,19 +540,12 @@ class TestCheckLiveOrdersDB:
 
         result = await svc.check_live_orders("MES")
 
-        # check_live_orders returns the closing trade
-        assert len(result) == 1
-        assert result[0]["status"] == "closing"
+        # SL safety-net does NOT append to updated[] (only entry-price
+        # corrections do — and even those don't, because the corrected trade
+        # is still open). Returns [] regardless of SL processing.
+        assert result == [], f"SL safety-net does not append to updated[]; got {result!r}"
 
-        # Trade enters closing state in DB
-        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
-        assert row["status"] == "closing"
-        assert row["ibkr_pending_exit_reason"] == "stop_loss"
-
-        # Simulate IBKR fill callback → finalize_close
-        closed = await svc.finalize_close(trade_uuid, 6035.0)
-        assert closed is not None
-
+        # Trade must be closed directly, with stop_loss exit recorded.
         row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
         assert float(row["exit_price"]) == 6035.0
@@ -538,6 +559,12 @@ class TestCheckLiveOrdersDB:
         assert exit_row is not None
         assert exit_row["exit_reason"] == "stop_loss"
         assert float(exit_row["exit_price"]) == 6035.0
+
+        # Bookkeeping invariant: SL safety-net must NOT send a market exit on
+        # top of IBKR's native bracket cleanup. The 2026-05-08 trade 3dc801cd
+        # naked-position incident was caused by exactly this — a market order
+        # racing IBKR's settlement and opening a fresh opposing leg.
+        ibkr.place_market_order.assert_not_called()
 
 
 # =============================================================================
@@ -663,6 +690,7 @@ class TestFinalizeCloseEdgeCases:
         await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
+        _set_guard_inventory(ibkr, "MES", +1)  # long qty=1
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         # close_trade was called with exit_price=6060, but IBKR fills at 6058.50

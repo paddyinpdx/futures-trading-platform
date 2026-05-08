@@ -146,13 +146,17 @@ class TwsHarness:
     can poke individual pieces (e.g., bracket.request_modify).
     """
 
-    def __init__(self, ibkr, exec_service, bracket, repos, trade_repo, db_pool):
+    def __init__(self, ibkr, exec_service, bracket, repos, trade_repo, db_pool, trade_service=None):
         self.ibkr = ibkr
         self.exec_service = exec_service
         self.bracket = bracket
         self.repos = repos
         self.trade_repo = trade_repo
         self.db_pool = db_pool
+        # Optional — tests that exercise the full Keryx fill-handling lifecycle
+        # (handle_sl_fill / handle_tp_fill / finalize_close) wire a TradeService.
+        # Tests that only exercise raw IBKR primitives leave it None.
+        self.trade_service = trade_service
 
 
 @pytest.fixture
@@ -173,9 +177,11 @@ async def tws_harness(tws_available, db_pool: asyncpg.Pool) -> AsyncIterator[Tws
     from brokers.ibkr.client import IBKRClient
     from repositories import Repositories
     from repositories.trades import TradeRepository
+    from schemas.system_config import SystemConfig
     from services.ibkr_execution_service import IBKRExecutionService
     from services.trading.bracket_controller import BracketController
     from services.trading.trade_logger import TradeLogger
+    from services.trading.trade_service import TradeService
 
     # Restrict market-data subscriptions to MNQ only — the platform's sole
     # active ticker. Subscribing to MES/SPX wastes IBKR data slots and adds
@@ -200,6 +206,20 @@ async def tws_harness(tws_available, db_pool: asyncpg.Pool) -> AsyncIterator[Tws
     ibkr.set_commission_callback(exec_service.on_commission)
     exec_service.set_entry_fill_callback(bracket.on_entry_fill)
 
+    # TradeService provides the per-bracket fill handlers (handle_tp_fill,
+    # handle_sl_fill) and the finalize_close path. Wiring them here means TWS
+    # tests exercise the SAME callback contract main.py uses in production.
+    # Without these wired, a bracket SL fill at IBKR would silently log an
+    # error in IBKRExecutionService (refusal-to-fall-back guard) and Keryx
+    # state would never update — the test would catch that as a missing CAS,
+    # but better to fail in a way that mirrors prod misconfiguration.
+    trade_service = TradeService(db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+    trade_service.bracket = bracket
+    exec_service.set_finalize_callback(trade_service.finalize_close)
+    exec_service.set_tp_fill_callback(trade_service.handle_tp_fill)
+    exec_service.set_sl_fill_callback(trade_service.handle_sl_fill)
+    exec_service.set_manual_close_fill_callback(trade_service.handle_manual_close_fill)
+
     harness = TwsHarness(
         ibkr=ibkr,
         exec_service=exec_service,
@@ -207,6 +227,7 @@ async def tws_harness(tws_available, db_pool: asyncpg.Pool) -> AsyncIterator[Tws
         repos=repos,
         trade_repo=trade_repo,
         db_pool=db_pool,
+        trade_service=trade_service,
     )
 
     try:

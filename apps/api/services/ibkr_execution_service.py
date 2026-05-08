@@ -27,6 +27,14 @@ from utils.logger import log_debug, log_error, log_info
 FinalizeCallback = Callable[[UUID, float], Awaitable[object]]
 # TP limit fill: (trade_id, fill_price, order_id, slice_qty, is_final) -> None
 TpFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
+# SL stop fill (per-bracket): (trade_id, fill_price, order_id, slice_qty, is_final) -> None
+# CRITICAL: this callback must NEVER send a market order to IBKR. The native
+# bracket has already closed its chunk and auto-cancelled the sibling TP. The
+# callback only updates Keryx bookkeeping (decrement remaining_quantity, insert
+# trade_exits row, CAS bracket→closed, finalize trade if remaining=0). See
+# plans/sl-fill-naked-position-fix.md and the 2026-05-08 trade 3dc801cd
+# incident.
+StopFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
 # Entry parent fill: (trade_id, entry_order_id, fill_qty, fill_price) -> None
 EntryFillCallback = Callable[[UUID, str, int, float], Awaitable[object]]
 # Manual close fill from IBKR app: (trade_id, fill_price, slice_qty) -> None
@@ -55,6 +63,7 @@ class IBKRExecutionService:
         self._order_event_cache: dict[int, tuple[str, float, float, Optional[UUID]]] = {}
         self._finalize_callback: Optional[FinalizeCallback] = None
         self._tp_fill_callback: Optional[TpFillCallback] = None
+        self._sl_fill_callback: Optional[StopFillCallback] = None
         self._entry_fill_callback: Optional[EntryFillCallback] = None
         self._manual_close_fill_callback: Optional[ManualCloseFillCallback] = None
 
@@ -65,6 +74,15 @@ class IBKRExecutionService:
     def set_tp_fill_callback(self, callback: TpFillCallback) -> None:
         """Set callback for handling TP limit order fills (partial closes)."""
         self._tp_fill_callback = callback
+
+    def set_sl_fill_callback(self, callback: StopFillCallback) -> None:
+        """Set callback for handling per-bracket SL fills.
+
+        Mirror of set_tp_fill_callback for the SL leg. The callback updates
+        Keryx state to match IBKR's already-completed bracket cleanup. It
+        MUST NOT send any orders.
+        """
+        self._sl_fill_callback = callback
 
     def set_entry_fill_callback(self, callback: EntryFillCallback) -> None:
         """Set callback for handling entry (parent) order fills.
@@ -374,13 +392,53 @@ class IBKRExecutionService:
                 )
                 return
 
+            # Per-bracket SL fill — symmetric to the TP path. CRITICAL fix for
+            # the 2026-05-08 trade 3dc801cd naked-short incident: previously
+            # this branch lived inside `if status == "open"` below and gated on
+            # `cum_qty >= remaining` — which is FALSE for any single-bracket
+            # SL fill on a multi-bracket trade (cum_qty=1 vs remaining=2).
+            # That made the event-driven SL handling silently no-op. The
+            # poll-based check_live_orders then fired a trade-level close that
+            # sent a market order on top of IBKR's already-completed native
+            # bracket cleanup, opening a fresh opposing position.
+            #
+            # The callback MUST NOT send any orders to IBKR. IBKR has already
+            # done the broker-side close via native bracket cleanup. Keryx's
+            # job is bookkeeping only.
+            if is_bracket_stop and self._sl_fill_callback:
+                assert bracket is not None
+                planned_qty = int(bracket.get("quantity") or 0)
+                effective_slice = int(round(slice_qty)) if slice_qty > 0 else planned_qty
+                if effective_slice <= 0:
+                    log_info(
+                        f"SL fill with non-positive slice for trade {trade_id}: "
+                        f"orderId={order_id}, slice_qty={slice_qty}, planned={planned_qty}"
+                    )
+                    return
+
+                is_final = await self._is_order_done(order_id)
+                if is_final is None:
+                    is_final = planned_qty > 0 and cum_qty >= planned_qty
+
+                sl_vwap_computed = await self._compute_order_vwap(order_id, trade_id=trade_id)
+                sl_vwap = sl_vwap_computed or (avg_price if avg_price > 0 else fill_price)
+                log_info(
+                    f"SL fill slice for trade {trade_id}: orderId={order_id}, "
+                    f"target_index={bracket.get('target_index')}, "
+                    f"slice_qty={effective_slice}, cum_qty={cum_qty}, "
+                    f"price=${sl_vwap:.2f}, final={is_final}"
+                )
+                await self._sl_fill_callback(
+                    trade_id, sl_vwap, order_id_str, effective_slice, is_final
+                )
+                return
+
             # Manual close fill from the IBKR app: eagerly-attributed (no
             # orderRef), not part of any Keryx-tracked order, but the side +
             # qty match the trade. Drive Keryx-side accounting through the
             # dedicated callback so the trade card reflects the manual
             # action and orphan SL/TP children get cancelled.
             is_exit = order_id_str in (trade.get("exit_order_ids") or [])
-            is_stop = is_bracket_stop
             if (
                 eager_attributed
                 and not is_bracket_entry
@@ -402,10 +460,24 @@ class IBKRExecutionService:
                     )
                 return
 
-            if not (is_stop or is_exit):
+            # Bracket SL fills are handled by the per-bracket dispatch above.
+            # If we reach here and is_bracket_stop is True, the SL callback
+            # wasn't wired — that's a misconfiguration; do NOT fall through
+            # to the legacy trade-level close path (the bug that caused the
+            # 2026-05-08 incident). Log loudly and return.
+            if is_bracket_stop:
+                log_error(
+                    f"Bracket SL fill for trade {trade_id} orderId={order_id} reached "
+                    f"the fallback branch — _sl_fill_callback is not wired. Refusing "
+                    f"to fall back to the legacy close-trade path (would risk oversell)."
+                )
                 return
 
-            # Compute VWAP from stored fills for this order+trade (handles partial fills)
+            if not is_exit:
+                return
+
+            # Keryx-issued market exit fill (exit_order_ids[]) — finalize the
+            # closing trade or reconcile a partial-close exit row.
             vwap = await self._compute_order_vwap(order_id, trade_id=trade_id)
             if vwap is None:
                 vwap = avg_price if avg_price > 0 else fill_price
@@ -429,27 +501,12 @@ class IBKRExecutionService:
                     )
 
             elif status == "open":
-                if is_stop:
-                    # Race condition: stop filled before set_closing() ran
-                    remaining = trade.get("remaining_quantity") or trade.get("quantity", 1)
-                    if cum_qty >= remaining and self._finalize_callback:
-                        log_info(
-                            f"Stop fill on open trade {trade_id} (race): "
-                            f"cumQty={cum_qty}/{remaining}, vwap={vwap:.2f}"
-                        )
-                        # Stash exit reason before finalize_close reads it
-                        await self._trade_repo.set_closing(
-                            trade_id, datetime.now(timezone.utc), "stop_loss"
-                        )
-                        await self._finalize_callback(trade_id, vwap)
-                elif is_exit:
-                    # Partial close fill — reconcile using order VWAP
-                    await self._reconcile_exit_order(trade_id, order_id_str, vwap, "partial-close")
+                # Partial close fill (Keryx-issued market exit on an open trade).
+                await self._reconcile_exit_order(trade_id, order_id_str, vwap, "partial-close")
 
             elif status == "closed":
-                # Already closed — reconcile specific exit row using order VWAP
-                fill_type = "stop" if is_stop else "exit"
-                await self._reconcile_exit_order(trade_id, order_id_str, vwap, fill_type)
+                # Already closed — reconcile specific exit row using order VWAP.
+                await self._reconcile_exit_order(trade_id, order_id_str, vwap, "exit")
 
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
             log_error(f"Failed to reconcile exit fill for trade {trade_id}: {e}")

@@ -32,6 +32,7 @@ from ._exit_rules import (
     check_time_based_exit,
 )
 from ._take_profit_targets import collect_targets
+from .bracket_controller import IBKR_OWNED_BRACKET_STATES
 
 
 # =============================================================================
@@ -408,11 +409,25 @@ def evaluate_trade(
                                 "stale_trade_be",
                             )
 
-        # Check stop_loss — read resolved absolute price
+        # Check stop_loss — read resolved absolute price.
+        #
+        # NATIVE BRACKETS GATE: when IBKR holds an alive native bracket for this
+        # trade (bracket_state ∈ IBKR_OWNED_BRACKET_STATES), IBKR's server-side
+        # SL is the authoritative trigger. Keryx's price-tick check would race
+        # IBKR's already-firing bracket and over-close — exactly the 2026-05-08
+        # trade 3dc801cd failure mode (Keryx sent SELL 2 market on top of two
+        # bracket SLs that had just fired, opening a fresh -2 short).
+        # handle_sl_fill on the actual IBKR fill event is the only path
+        # permitted to close a bracket while it's IBKR-owned. Backtest mode
+        # (no brackets) and trades whose brackets have all terminated keep
+        # the price-based check as a fallback.
+        bracket_state = str(trade.get("bracket_state") or "")
+        ibkr_owns_stop = bracket_state in IBKR_OWNED_BRACKET_STATES
+
         stop_price: float | None = None
         if exit_settings.stop_loss and exit_settings.stop_loss.price is not None:
             stop_price = exit_settings.stop_loss.price
-        if stop_price is not None:
+        if stop_price is not None and not ibkr_owns_stop:
             stop_result = check_stop_loss(
                 stop_price=stop_price,
                 current_price=current_price,

@@ -137,28 +137,26 @@ def make_trade_row(
 
 
 class TestReconcileExitFillClosed:
-    """Tests for _reconcile_exit_fill() with status='closed' (slippage reconciliation)."""
+    """Tests for _reconcile_exit_fill() with status='closed' (slippage reconciliation).
 
-    @pytest.mark.asyncio
-    async def test_reconciles_stop_order_fill(self, service):
-        """Stop order fill on closed trade → reconcile_exit_by_order_id + recalculate_trade_pnl."""
-        trade_id = uuid4()
-        trade = make_trade_row(trade_id=trade_id, status="closed", stop_order_id="101")
-        updated = {**trade, "exit_price": 6054.00, "pnl_points": -4.0}
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
-        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=updated)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6054.00)
-
-        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
-            trade_id, "101", 6054.00
-        )
-        service._trade_repo.recalculate_trade_pnl.assert_called_once_with(trade_id)
+    NOTE: Tests for bracket-SL fills on closed trades were removed when the
+    SL-fill path was redesigned (plans/sl-fill-naked-position-fix.md). With
+    parallel native brackets, bracket SL fills route through _sl_fill_callback
+    (handle_sl_fill), which is exhaustively tested in test_handle_sl_fill.py.
+    Late-arriving bracket SL fills on already-closed trades are no-op'd in
+    handle_sl_fill (status != 'open' guard) — slippage correction for those
+    is no longer exercised here. See the routing tests in TestReconcileBracketSlFill.
+    """
 
     @pytest.mark.asyncio
     async def test_reconciles_exit_order_fill(self, service):
-        """Exit order fill on closed trade → reconcile via order_id."""
+        """Exit order fill on closed trade → reconcile via order_id.
+
+        exit_order_ids[] are Keryx-issued market exits (manual close, EOD,
+        direction change), distinct from bracket SLs. These still go through
+        the legacy reconcile path because there's no per-bracket structure to
+        them — they're the "I sent a SELL N market" close.
+        """
         trade_id = uuid4()
         trade = make_trade_row(trade_id=trade_id, status="closed", exit_order_ids=["200"])
         updated = {**trade, "exit_price": 6055.00, "pnl_points": 5.0}
@@ -170,61 +168,6 @@ class TestReconcileExitFillClosed:
 
         service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
             trade_id, "200", 6055.00
-        )
-
-    @pytest.mark.asyncio
-    async def test_closed_uses_vwap_from_stored_fills(self, service):
-        """Closed trade with multiple fills → uses VWAP from get_order_vwap."""
-        trade_id = uuid4()
-        trade = make_trade_row(trade_id=trade_id, status="closed", stop_order_id="101")
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        # VWAP computed from all stored fills differs from this fill's avg_price
-        service._exec_repo.get_order_vwap = AsyncMock(
-            return_value={"vwap": 6035.25, "total_qty": 3.0}
-        )
-        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
-        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=trade)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6034.00)
-
-        # VWAP query must be scoped by trade_id (IBKR Paper reuses order IDs)
-        service._exec_repo.get_order_vwap.assert_called_once_with(101, trade_id)
-        # Should use VWAP (6035.25) not avg_price (6034.00) or fill_price (6035.00)
-        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
-            trade_id, "101", 6035.25
-        )
-
-    @pytest.mark.asyncio
-    async def test_closed_falls_back_when_no_vwap(self, service):
-        """No stored fills → falls back to avg_price, then fill_price."""
-        trade_id = uuid4()
-        trade = make_trade_row(trade_id=trade_id, status="closed", stop_order_id="101")
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
-        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
-        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=trade)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.25)
-
-        # Fallback to avg_price
-        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
-            trade_id, "101", 6035.25
-        )
-
-    @pytest.mark.asyncio
-    async def test_closed_falls_back_to_fill_price_when_avg_zero(self, service):
-        """No VWAP and avg_price=0 → uses fill_price."""
-        trade_id = uuid4()
-        trade = make_trade_row(trade_id=trade_id, status="closed", stop_order_id="101")
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
-        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
-        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=trade)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=0.0)
-
-        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
-            trade_id, "101", 6035.00
         )
 
     @pytest.mark.asyncio
@@ -296,160 +239,49 @@ class TestReconcileExitFillClosed:
 
 
 class TestReconcileExitFillClosing:
-    """Tests for _reconcile_exit_fill() with status='closing' (fill confirmation)."""
+    """Tests for _reconcile_exit_fill() with status='closing' (fill confirmation).
 
-    @pytest.mark.asyncio
-    async def test_full_fill_calls_finalize_with_vwap(self, service):
-        """Closing trade + cumQty >= remaining → finalize_callback called with VWAP."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id,
-            status="closing",
-            stop_order_id="101",
-            remaining_quantity=1,
-        )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._exec_repo.get_order_vwap = AsyncMock(
-            return_value={"vwap": 6035.25, "total_qty": 1.0}
-        )
-        finalize = AsyncMock()
-        service.set_finalize_callback(finalize)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.25)
-
-        finalize.assert_called_once_with(trade_id, 6035.25)
-
-    @pytest.mark.asyncio
-    async def test_full_fill_uses_fill_price_when_no_vwap(self, service):
-        """No VWAP and avg_price=0 → falls back to fill_price."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id,
-            status="closing",
-            stop_order_id="101",
-            remaining_quantity=1,
-        )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
-        finalize = AsyncMock()
-        service.set_finalize_callback(finalize)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=0.0)
-
-        finalize.assert_called_once_with(trade_id, 6035.00)
+    Closing-state finalization fires only on Keryx-issued market exit fills
+    (exit_order_ids[]) — NOT on bracket SLs. Bracket SL fills route through
+    _sl_fill_callback regardless of trade status. See TestReconcileBracketSlFill.
+    """
 
     @pytest.mark.asyncio
     async def test_partial_fill_does_not_finalize(self, service):
-        """Closing trade + cumQty < remaining → no finalize, logs progress."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id,
-            status="closing",
-            stop_order_id="101",
-            remaining_quantity=3,
-        )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        finalize = AsyncMock()
-        service.set_finalize_callback(finalize)
+        """Closing trade + cumQty < remaining → no finalize, logs progress.
 
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
-
-        finalize.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_full_fill_multi_contract(self, service):
-        """Multi-contract trade: cumQty reaches remaining_quantity → finalize with VWAP."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id,
-            status="closing",
-            stop_order_id="101",
-            remaining_quantity=3,
-        )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._exec_repo.get_order_vwap = AsyncMock(
-            return_value={"vwap": 6035.50, "total_qty": 3.0}
-        )
-        finalize = AsyncMock()
-        service.set_finalize_callback(finalize)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=3.0, avg_price=6035.50)
-
-        finalize.assert_called_once_with(trade_id, 6035.50)
-
-    @pytest.mark.asyncio
-    async def test_closing_trade_no_callback_set(self, service):
-        """Closing trade fully filled but no finalize_callback → no crash."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id,
-            status="closing",
-            stop_order_id="101",
-            remaining_quantity=1,
-        )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        # Don't set finalize_callback — it defaults to None
-
-        # Should not raise
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
-
-    @pytest.mark.asyncio
-    async def test_zero_remaining_quantity_calls_finalize(self, service):
-        """remaining_quantity=0 (all contracts scaled out) + cum_qty=0 → finalize fires.
-
-        Bug regression: Python's `0 or quantity` evaluates to `quantity` (falsy 0),
-        so the old code `remaining or quantity` would use quantity instead of 0,
-        making `cum_qty >= remaining` fail. The fix uses `is not None` check.
+        Uses an exit_order_id (Keryx-issued market exit), not a bracket SL —
+        this is the path that survives in the new architecture.
         """
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id,
             status="closing",
-            stop_order_id="101",
-            remaining_quantity=0,
-            quantity=3,
+            stop_order_id=None,
+            exit_order_ids=["200"],
+            remaining_quantity=3,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._exec_repo.get_order_vwap = AsyncMock(
-            return_value={"vwap": 6035.25, "total_qty": 0.0}
-        )
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=0.0, avg_price=6035.25)
+        await service._reconcile_exit_fill(trade_id, 200, 6035.00, cum_qty=1.0, avg_price=6035.00)
 
-        finalize.assert_called_once_with(trade_id, 6035.25)
-
-    @pytest.mark.asyncio
-    async def test_none_remaining_quantity_falls_back_to_quantity(self, service):
-        """remaining_quantity=None → falls back to quantity field."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id,
-            status="closing",
-            stop_order_id="101",
-            remaining_quantity=None,
-            quantity=2,
-        )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._exec_repo.get_order_vwap = AsyncMock(
-            return_value={"vwap": 6035.50, "total_qty": 2.0}
-        )
-        finalize = AsyncMock()
-        service.set_finalize_callback(finalize)
-
-        # cum_qty=2 >= quantity=2 → finalize
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=2.0, avg_price=6035.50)
-
-        finalize.assert_called_once_with(trade_id, 6035.50)
+        finalize.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_closing_exit_order_fill_finalizes(self, service):
-        """Exit order (not stop) on closing trade → also triggers finalize."""
+        """Exit order on closing trade → triggers finalize.
+
+        The finalize-on-closing path is now exclusive to Keryx-issued market
+        exits (manual close, EOD, direction change, etc.). Bracket SLs never
+        reach this branch.
+        """
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id,
             status="closing",
+            stop_order_id=None,
             exit_order_ids=["200"],
             remaining_quantity=1,
         )
@@ -466,103 +298,117 @@ class TestReconcileExitFillClosing:
 
 
 # =============================================================================
-# Open trades — stop fills (race condition safety net)
+# Per-bracket SL fill routing (the parallel-native-brackets fix)
 # =============================================================================
 
 
-class TestReconcileOpenStop:
-    """Stop fills on open trades should finalize (fill arrived before set_closing)."""
+class TestReconcileBracketSlFill:
+    """Per-bracket SL fills route through _sl_fill_callback (handle_sl_fill).
+
+    This replaces the legacy `set_closing → finalize_callback` path that
+    over-closed on the 2026-05-08 trade 3dc801cd incident. The callback is
+    responsible for ALL bookkeeping; this test class only verifies routing.
+    Per-bracket close semantics live in test_handle_sl_fill.py.
+    """
 
     @pytest.mark.asyncio
-    async def test_stop_fill_finalizes(self, service):
-        """Open trade with stop fill → set_closing('stop_loss') then finalize with VWAP."""
+    async def test_routes_bracket_sl_fill_to_callback(self, service):
+        """Bracket stop fill on open trade → _sl_fill_callback invoked. NO finalize_callback."""
         trade_id = uuid4()
         trade = make_trade_row(
-            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
+            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1, quantity=1
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-
         service._exec_repo.get_order_vwap = AsyncMock(
             return_value={"vwap": 6035.25, "total_qty": 1.0}
         )
+        sl_callback = AsyncMock()
         finalize = AsyncMock()
+        service.set_sl_fill_callback(sl_callback)
         service.set_finalize_callback(finalize)
 
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.25)
+        # slice_qty=1, bracket.quantity=1 → fully filled bracket, is_final=True
+        await service._reconcile_exit_fill(
+            trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.25, slice_qty=1.0
+        )
 
-        # set_closing stashes exit reason before finalize reads it
-        service._trade_repo.set_closing.assert_called_once()
-        assert service._trade_repo.set_closing.call_args[0][0] == trade_id
-        assert service._trade_repo.set_closing.call_args[0][2] == "stop_loss"
-        finalize.assert_called_once_with(trade_id, 6035.25)
+        # SL callback receives (trade_id, vwap_or_fill, order_id_str, slice, is_final)
+        sl_callback.assert_called_once()
+        args = sl_callback.call_args[0]
+        assert args[0] == trade_id
+        assert args[1] == 6035.25  # VWAP wins over avg_price/fill_price
+        assert args[2] == "101"
+        assert args[3] == 1  # slice_qty as passed (rounded)
+        assert args[4] is True  # is_final: cum_qty >= bracket.quantity
+        # CRITICAL: legacy finalize path is NEVER taken on a bracket SL fill.
+        finalize.assert_not_called()
+        service._trade_repo.set_closing.assert_not_called()
         service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_stop_fill_uses_fill_price_when_no_vwap(self, service):
-        """No VWAP and avg_price=0 → falls back to fill_price for stop finalization."""
+    async def test_partial_sl_slice_marked_not_final(self, service):
+        """cum_qty < bracket.quantity → is_final=False on callback (multi-slice fill)."""
         trade_id = uuid4()
         trade = make_trade_row(
-            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
+            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=3, quantity=3
         )
+        # Override the fixture's synthesized bracket to have quantity=3.
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-
-        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
-        finalize = AsyncMock()
-        service.set_finalize_callback(finalize)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=0.0)
-
-        finalize.assert_called_once_with(trade_id, 6035.00)
-
-    @pytest.mark.asyncio
-    async def test_stop_partial_fill_does_not_finalize(self, service):
-        """Open trade, cumQty < remaining → no set_closing, no finalize."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=3
-        )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        finalize = AsyncMock()
-        service.set_finalize_callback(finalize)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
-
-        service._trade_repo.set_closing.assert_not_called()
-        finalize.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_stop_fill_multi_contract(self, service):
-        """Open trade, cumQty=3, remaining=3 → set_closing then finalize."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=3
-        )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-
         service._exec_repo.get_order_vwap = AsyncMock(
-            return_value={"vwap": 6035.50, "total_qty": 3.0}
+            return_value={"vwap": 6035.00, "total_qty": 1.0}
         )
-        finalize = AsyncMock()
-        service.set_finalize_callback(finalize)
+        sl_callback = AsyncMock()
+        service.set_sl_fill_callback(sl_callback)
 
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=3.0, avg_price=6035.50)
+        # cum_qty=1, bracket qty=3 → not final
+        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
 
-        service._trade_repo.set_closing.assert_called_once()
-        assert service._trade_repo.set_closing.call_args[0][2] == "stop_loss"
-        finalize.assert_called_once_with(trade_id, 6035.50)
+        sl_callback.assert_called_once()
+        args = sl_callback.call_args[0]
+        # is_final positional arg index 4
+        assert args[4] is False, f"expected is_final=False for cum_qty<qty, got args={args}"
 
     @pytest.mark.asyncio
-    async def test_stop_fill_no_callback(self, service):
-        """Open trade, stop fill, no callback → no crash."""
+    async def test_full_sl_slice_marked_final(self, service):
+        """cum_qty >= bracket.quantity → is_final=True (terminal slice)."""
+        trade_id = uuid4()
+        trade = make_trade_row(
+            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1, quantity=1
+        )
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6035.00, "total_qty": 1.0}
+        )
+        sl_callback = AsyncMock()
+        service.set_sl_fill_callback(sl_callback)
+
+        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
+
+        sl_callback.assert_called_once()
+        args = sl_callback.call_args[0]
+        assert args[4] is True
+
+    @pytest.mark.asyncio
+    async def test_bracket_sl_fill_with_no_callback_logs_error_no_oversell(self, service):
+        """Misconfiguration: bracket SL fill but no _sl_fill_callback wired.
+        MUST NOT fall back to legacy close-trade — that would risk oversell.
+        Logs error and returns silently.
+        """
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-
-        # No finalize callback set
+        finalize = AsyncMock()
+        service.set_finalize_callback(finalize)
+        # NO sl_fill_callback set.
 
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
+
+        # Critical: legacy close path NOT taken.
+        finalize.assert_not_called()
+        service._trade_repo.set_closing.assert_not_called()
+        service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 
 
 # =============================================================================
@@ -752,17 +598,27 @@ class TestReconcilePartialCloseSequence:
 
     @pytest.mark.asyncio
     async def test_partial_close_then_stop_close(self, service):
-        """KL TP partial close fill → reconcile. Then stop fill on closing trade → finalize."""
+        """KL TP partial close fill → reconcile. Then bracket SL fires → routes to sl_callback.
+
+        After Chunk 7-followup: bracket SL fills NEVER fire finalize_callback.
+        They route to _sl_fill_callback (handle_sl_fill), which does its own
+        bookkeeping including finalize-when-remaining-zero. The legacy
+        finalize-on-bracket-stop path was removed because it caused over-close
+        on top of IBKR's already-completed native bracket cleanup
+        (2026-05-08 trade 3dc801cd incident).
+        """
         trade_id = uuid4()
         finalize = AsyncMock()
+        sl_callback = AsyncMock()
         service.set_finalize_callback(finalize)
+        service.set_sl_fill_callback(sl_callback)
 
-        # Step 1: Partial close fill arrives while trade is open
+        # Step 1: Partial close fill arrives while trade is open (Keryx-issued exit)
         trade_open = make_trade_row(
             trade_id=trade_id,
             status="open",
             exit_order_ids=["200"],
-            stop_order_id="101",
+            stop_order_id=None,  # exit_order, not bracket SL
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_open)
@@ -776,22 +632,26 @@ class TestReconcilePartialCloseSequence:
         finalize.assert_not_called()
         service._trade_repo.reconcile_exit_by_order_id.assert_called_once()
 
-        # Step 2: Trade enters closing, stop fills
-        trade_closing = make_trade_row(
+        # Step 2: Bracket SL fires on the remaining contract — routes to
+        # _sl_fill_callback, NOT finalize. The callback (handle_sl_fill) is
+        # responsible for finalizing the trade when remaining hits 0.
+        trade_open_after = make_trade_row(
             trade_id=trade_id,
-            status="closing",
+            status="open",
             exit_order_ids=["200"],
             stop_order_id="101",
             remaining_quantity=1,
         )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_closing)
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_open_after)
         service._exec_repo.get_order_vwap = AsyncMock(
             return_value={"vwap": 6740.50, "total_qty": 1.0}
         )
 
         await service._reconcile_exit_fill(trade_id, 101, 6740.00, cum_qty=1.0, avg_price=6740.50)
 
-        finalize.assert_called_once_with(trade_id, 6740.50)
+        # Bracket SL fill MUST go to sl_callback, NEVER finalize_callback.
+        sl_callback.assert_called_once()
+        finalize.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_partial_close_then_full_close_exit(self, service):
@@ -836,17 +696,23 @@ class TestReconcilePartialCloseSequence:
 
     @pytest.mark.asyncio
     async def test_multiple_partial_closes_then_stop(self, service):
-        """Two partial close fills → reconcile each. Stop fills remaining → finalize."""
+        """Two partial close fills → reconcile each. Bracket SL fires → routes to sl_callback.
+
+        Stop fills do not trigger finalize_callback after the SL-fill redesign.
+        See test_partial_close_then_stop_close for context.
+        """
         trade_id = uuid4()
         finalize = AsyncMock()
+        sl_callback = AsyncMock()
         service.set_finalize_callback(finalize)
+        service.set_sl_fill_callback(sl_callback)
 
-        # Step 1: First partial close
+        # Step 1: First partial close (Keryx-issued exit)
         trade_3_remaining = make_trade_row(
             trade_id=trade_id,
             status="open",
             exit_order_ids=["200"],
-            stop_order_id="101",
+            stop_order_id=None,
             remaining_quantity=2,
             quantity=3,
         )
@@ -864,7 +730,7 @@ class TestReconcilePartialCloseSequence:
             trade_id=trade_id,
             status="open",
             exit_order_ids=["200", "201"],
-            stop_order_id="101",
+            stop_order_id=None,
             remaining_quantity=1,
             quantity=3,
         )
@@ -877,23 +743,24 @@ class TestReconcilePartialCloseSequence:
         await service._reconcile_exit_fill(trade_id, 201, 6770.50, cum_qty=1.0, avg_price=6770.50)
         finalize.assert_not_called()
 
-        # Step 3: Stop fills remaining
-        trade_closing = make_trade_row(
+        # Step 3: Bracket SL fires on the last contract — routes to sl_callback.
+        trade_open_last = make_trade_row(
             trade_id=trade_id,
-            status="closing",
+            status="open",
             exit_order_ids=["200", "201"],
             stop_order_id="101",
             remaining_quantity=1,
             quantity=3,
         )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_closing)
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_open_last)
         service._exec_repo.get_order_vwap = AsyncMock(
             return_value={"vwap": 6740.00, "total_qty": 1.0}
         )
 
         await service._reconcile_exit_fill(trade_id, 101, 6740.00, cum_qty=1.0, avg_price=6740.00)
 
-        finalize.assert_called_once_with(trade_id, 6740.00)
+        sl_callback.assert_called_once()
+        finalize.assert_not_called()
 
 
 # =============================================================================
@@ -982,39 +849,15 @@ class TestReconcileExitFillEdgeCases:
 
 
 class TestReconcileOpenStopSetClosing:
-    """Additional set_closing tests for the stop fill race condition fix.
+    """Exit-order vs bracket-SL distinction on open trades.
 
-    Regression: IBKR stop fills arrive before TradeMonitoringService calls
-    set_closing(), leaving ibkr_pending_exit_reason NULL → 'Unknown' exit reason.
-    The fix stashes the exit reason via set_closing before finalize_close reads it.
-
-    Core set_closing assertions are merged into TestReconcileOpenStop above.
-    These tests cover timestamp correctness and exit-order exclusion.
+    The legacy "stop fill on open trade calls set_closing+finalize" path was
+    removed when the SL-fill redesign landed (plans/sl-fill-naked-position-fix.md).
+    set_closing is no longer fired by exit-fill reconciliation at all — it is
+    only called explicitly via close_trade() / set_closing() at the start of
+    a Keryx-initiated exit. These tests now just verify exit-order fills on
+    open trades do partial-close reconciliation, not finalize.
     """
-
-    @pytest.mark.asyncio
-    async def test_set_closing_called_with_utc_timestamp(self, service):
-        """set_closing receives a UTC datetime (not naive)."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
-        )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-
-        service._exec_repo.get_order_vwap = AsyncMock(
-            return_value={"vwap": 6035.25, "total_qty": 1.0}
-        )
-        finalize = AsyncMock()
-        service.set_finalize_callback(finalize)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.25)
-
-        call_args = service._trade_repo.set_closing.call_args
-        ts = call_args[0][1]
-        from datetime import timezone
-
-        assert ts.tzinfo is not None
-        assert ts.tzinfo == timezone.utc
 
     @pytest.mark.asyncio
     async def test_set_closing_not_called_for_exit_order(self, service):

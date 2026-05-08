@@ -50,6 +50,8 @@ IssueKind = Literal[
     "orphan_order",
     "stale_ref",
     "unprotected_position",
+    "ghost_sl_fill",
+    "ghost_tp_fill",
     "auto_close_qty_mismatch",
     "auto_close_ambiguous",
     "auto_close_no_fills",
@@ -130,14 +132,15 @@ class IBKRReconciliationService:
         ibkr_positions = await self._ibkr.get_positions()
         ibkr_orders = await self._ibkr.get_open_orders()
 
-        # One-shot per-trade bracket fetch reused across the three checks
-        # that need it. Without this, each check re-queries trade_brackets
-        # and we'd do 3× the DB work per tick.
-        brackets_by_trade: dict[UUID, list[BracketRow]] = {}
-        for t in active_trades:
-            tid = t.get("id")
-            if isinstance(tid, UUID):
-                brackets_by_trade[tid] = await self._trade_repo.get_brackets_for_trade(tid)
+        # One-shot per-trade bracket fetch reused across the checks that
+        # need it. Without this, each check re-queries trade_brackets and
+        # we'd do 3× the DB work per tick.
+        active_trade_ids = [t["id"] for t in active_trades if isinstance(t.get("id"), UUID)]
+        brackets_by_trade: dict[UUID, list[BracketRow]] = (
+            await self._trade_repo.get_brackets_for_trades(active_trade_ids)
+            if active_trade_ids
+            else {}
+        )
 
         issues: list[ReconciliationIssue] = []
         issues.extend(self._check_position_mismatch(open_trades, ibkr_positions))
@@ -145,6 +148,11 @@ class IBKRReconciliationService:
         issues.extend(self._check_orphan_orders(active_trades, ibkr_orders, brackets_by_trade))
         issues.extend(await self._check_stale_references(open_trades, brackets_by_trade))
         issues.extend(await self._check_unprotected_positions(open_trades, brackets_by_trade))
+        # Ghost-fill recovery: a bracket SL/TP fill that landed in our ledger
+        # but whose owning bracket never transitioned to terminal. Catches
+        # missed execDetailsEvent on reconnect or callback wiring failures.
+        # Auto-recovers by retroactively invoking handle_sl_fill / handle_tp_fill.
+        issues.extend(await self._check_ghost_bracket_fills(brackets_by_trade))
 
         if self._can_auto_close():
             issues = await self._maybe_auto_close(open_trades, ibkr_positions, issues)
@@ -439,6 +447,114 @@ class IBKRReconciliationService:
                             ),
                         )
                     )
+        return issues
+
+    async def _check_ghost_bracket_fills(
+        self,
+        brackets_by_trade: dict[UUID, list[BracketRow]],
+    ) -> list[ReconciliationIssue]:
+        """Detect bracket-child fills > 30s old whose owning bracket never
+        transitioned to terminal, and auto-recover by retroactively invoking
+        handle_sl_fill / handle_tp_fill.
+
+        This is the structural insurance against missed execDetailsEvent on
+        reconnect or callback wiring failures. The per-bracket fill handlers
+        are idempotent (CAS on bracket_state), so re-invoking them is safe
+        even if the original event was already partially processed.
+
+        On successful auto-recovery the issue is logged but no Pushover is
+        sent — the recovery already happened. Failed recoveries surface as
+        ghost_sl_fill / ghost_tp_fill issues that page on the normal cadence.
+        """
+        if self._executions_repo is None or self._trade_service is None:
+            return []
+
+        try:
+            stale_fills = await self._executions_repo.find_stale_unreflected_bracket_fills(
+                min_age_seconds=30
+            )
+        except Exception as e:  # noqa: BLE001 — never crash the reconciler loop
+            log_error(f"_check_ghost_bracket_fills: query failed: {e}")
+            return []
+
+        if not stale_fills:
+            return []
+
+        issues: list[ReconciliationIssue] = []
+        # Build a lookup: (trade_id, order_id_str) → bracket role + qty so we
+        # can dispatch to the right handler.
+        bracket_index: dict[tuple[UUID, str], tuple[str, int, str]] = {}
+        for tid, brackets in brackets_by_trade.items():
+            for b in brackets:
+                qty = int(b.get("quantity") or 0)
+                stop_oid = b.get("stop_order_id")
+                tp_oid = b.get("tp_order_id")
+                if stop_oid:
+                    bracket_index[(tid, str(stop_oid))] = ("sl", qty, str(b.get("id") or ""))
+                if tp_oid:
+                    bracket_index[(tid, str(tp_oid))] = ("tp", qty, str(b.get("id") or ""))
+
+        for fill in stale_fills:
+            fill_tid = fill.get("trade_id")
+            if not isinstance(fill_tid, UUID):
+                continue
+            tid = fill_tid
+            key = (tid, str(fill.get("order_id")))
+            entry = bracket_index.get(key)
+            if entry is None:
+                continue  # Bracket fetched in run_once doesn't include this trade.
+            role, bracket_qty, bracket_id = entry
+            tid_short = str(tid)[:8]
+            fill_price = float(fill.get("avg_price") or fill.get("price") or 0)
+            order_id_str = str(fill.get("order_id"))
+            kind: IssueKind = "ghost_sl_fill" if role == "sl" else "ghost_tp_fill"
+            sig = f"{kind}:{tid_short}:{order_id_str}"
+
+            try:
+                if role == "sl":
+                    await self._trade_service.handle_sl_fill(
+                        trade_id=tid,
+                        fill_price=fill_price,
+                        order_id=order_id_str,
+                        slice_qty=bracket_qty,
+                        is_final=True,
+                    )
+                else:
+                    await self._trade_service.handle_tp_fill(
+                        trade_id=tid,
+                        fill_price=fill_price,
+                        order_id=order_id_str,
+                        slice_qty=bracket_qty,
+                        is_final=True,
+                    )
+                log_info(
+                    f"_check_ghost_bracket_fills: auto-recovered {role.upper()} fill "
+                    f"trade={tid_short} order_id={order_id_str} bracket={bracket_id[:8]} "
+                    f"@ ${fill_price:.2f}"
+                )
+                # No issue surfaced — recovery succeeded.
+            except Exception as e:  # noqa: BLE001 — surface as paged issue
+                log_error(
+                    f"_check_ghost_bracket_fills: auto-recovery FAILED for "
+                    f"trade={tid_short} order_id={order_id_str}: {e}"
+                )
+                issues.append(
+                    ReconciliationIssue(
+                        kind=kind,
+                        signature=sig,
+                        summary=(
+                            f"Trade {tid_short} stale {role.upper()} fill "
+                            f"order_id={order_id_str} @ ${fill_price:.2f} — "
+                            f"auto-recovery failed"
+                        ),
+                        detail=(
+                            f"Bracket child fill recorded in trade_executions_ibkr "
+                            f"but owning bracket still non-terminal after >30s. "
+                            f"handle_{role}_fill retry raised: {e}. "
+                            f"Manual investigation required."
+                        ),
+                    )
+                )
         return issues
 
     async def _check_unprotected_positions(

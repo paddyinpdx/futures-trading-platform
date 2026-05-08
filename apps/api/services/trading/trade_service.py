@@ -23,7 +23,7 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, List, Optional, cast
+from typing import TYPE_CHECKING, List, Literal, Optional, cast
 from uuid import UUID
 
 import asyncpg
@@ -975,59 +975,85 @@ class TradeService:
 
         return result
 
-    async def handle_tp_fill(
+    async def _handle_bracket_exit_fill(
         self,
+        *,
+        kind: Literal["tp", "sl"],
         trade_id: UUID,
         fill_price: float,
         order_id: str,
         slice_qty: int,
-        is_final: bool = True,
+        is_final: bool,
     ) -> None:
-        """
-        Handle a TP limit order fill slice from IBKR.
+        """Per-bracket exit fill handler shared by handle_tp_fill / handle_sl_fill.
 
-        Called per-slice by IBKRExecutionService. Marks the bracket closed
-        on the final slice; subsequent slices of the same order still resolve.
+        Both legs do identical bookkeeping when their bracket fills at IBKR:
+        atomic decrement of remaining_quantity, insert a trade_exits row,
+        CAS the bracket from 'open' to 'closed', publish a partial-close
+        event. The only meaningful divergence is exit_reason — TP needs to
+        resolve the target's level (``tp:{level}``); SL is the constant
+        ``"stop_loss"``.
 
-        slice_qty is the IBKR-reported share count for this fill. It is capped
-        at remaining_quantity to neutralize over-fills (e.g. native parentId
-        brackets that resize TP children to parent qty).
+        CRITICAL: this method MUST NOT send any market orders or call
+        close_trade. IBKR has already done the broker-side close via native
+        bracket cleanup. Sending a market order on top would over-close —
+        the 2026-05-08 trade 3dc801cd naked-short incident.
         """
+        log_prefix = f"handle_{kind}_fill"
+
         trade = await self.trade_repo.get_trade_by_id(trade_id)
         if not trade or trade.get("status") != "open":
             log_warning(
-                f"handle_tp_fill: trade {trade_id} not open "
+                f"{log_prefix}: trade {trade_id} not open "
                 f"(status={trade.get('status') if trade else 'not found'})"
             )
             return
 
         bracket = await self.trade_repo.find_bracket_by_order_id(order_id)
         if bracket is None or bracket.get("trade_id") != trade_id:
-            log_warning(f"handle_tp_fill: no bracket for order {order_id} on trade {trade_id}")
+            log_warning(f"{log_prefix}: no bracket for order {order_id} on trade {trade_id}")
             return
 
-        target_index = int(bracket.get("target_index", -1))
-        level = "unknown"
-        es_raw = trade.get("exit_settings")
-        if isinstance(es_raw, str):
-            es_raw = json.loads(es_raw)
-        if isinstance(es_raw, dict):
-            targets_list = es_raw.get("targets")
-            if isinstance(targets_list, list) and 0 <= target_index < len(targets_list):
-                t = targets_list[target_index]
-                if isinstance(t, dict):
-                    level = str(t.get("level") or "unknown")
-        exit_reason = f"tp:{level}"
+        # Idempotency: a sibling fill or the safety-net poll racing the
+        # execDetailsEvent could re-enter this handler for the same bracket.
+        # The bracket-state CAS at the bottom would no-op silently, but
+        # returning early here also skips the redundant partial_close_trade
+        # call (which would raise PartialCloseRaceLostError) and the
+        # redundant event publish.
+        bracket_state = str(bracket.get("bracket_state") or "")
+        if bracket_state in TERMINAL_STATES:
+            log_info(
+                f"{log_prefix}: bracket {bracket['id']} already in {bracket_state!r} — "
+                f"skipping (idempotent re-entry)"
+            )
+            return
 
-        # Cap at remaining to handle bracket over-fills gracefully
+        if kind == "tp":
+            target_index = int(bracket.get("target_index", -1))
+            level = "unknown"
+            es_raw = trade.get("exit_settings")
+            if isinstance(es_raw, str):
+                es_raw = json.loads(es_raw)
+            if isinstance(es_raw, dict):
+                targets_list = es_raw.get("targets")
+                if isinstance(targets_list, list) and 0 <= target_index < len(targets_list):
+                    t = targets_list[target_index]
+                    if isinstance(t, dict):
+                        level = str(t.get("level") or "unknown")
+            exit_reason = f"tp:{level}"
+        else:
+            exit_reason = "stop_loss"
+
+        # Cap at remaining to handle bracket over-fills gracefully (e.g. a
+        # native parent-id bracket that resized a child to parent qty).
         remaining_now = trade.get("remaining_quantity")
         if remaining_now is None:
             remaining_now = trade.get("quantity", 0)
         effective_qty = min(int(slice_qty), int(remaining_now))
         if effective_qty <= 0:
             log_warning(
-                f"handle_tp_fill: trade {trade_id} order {order_id} slice={slice_qty} "
-                f"but remaining={remaining_now} — skipping (likely bracket over-fill)"
+                f"{log_prefix}: trade {trade_id} order {order_id} slice={slice_qty} "
+                f"but remaining={remaining_now} — skipping (likely over-fill)"
             )
             return
 
@@ -1040,11 +1066,11 @@ class TradeService:
                 level_tvid=None,
             )
         except PartialCloseRaceLostError:
-            # Winner has already done the bookkeeping; this bracket still
-            # needs its DB state updated because IBKR has cancelled its
-            # sibling SL via native cleanup.
+            # Sibling fill (or another partial-close path) won the decrement
+            # race; this bracket still needs its DB state updated because
+            # IBKR has cancelled the sibling leg via native cleanup.
             log_warning(
-                f"handle_tp_fill: trade {trade_id} order {order_id} lost partial-close "
+                f"{log_prefix}: trade {trade_id} order {order_id} lost partial-close "
                 f"race (slice={effective_qty}); marking bracket closed and skipping event"
             )
             if is_final:
@@ -1053,23 +1079,23 @@ class TradeService:
                 )
             return
 
-        # Mark this bracket closed at the DB level — the native bracket's SL
-        # has already been auto-cancelled by IBKR (sibling cleanup-on-fill),
-        # so there's no broker-side action needed.
+        # Mark the bracket closed — IBKR has already auto-cancelled its
+        # sibling leg, so there's no broker-side action needed.
         if is_final:
             await self.trade_repo.update_bracket_state_row(
                 bracket["id"], "closed", expected_state="open"
             )
 
-        remaining = partial_result["remaining_quantity"]
-
-        # Publish partial close event
+        # Publish partial-close event. When remaining=0 the trade was
+        # already finalized inside partial_close_trade (TradeClosedEvent
+        # published there); this event is redundant but harmless — the
+        # frontend treats both as "refetch open trades".
         event = TradePartialCloseEvent(
             trade_id=str(trade_id),
             ticker=str(trade.get("contract_ticker") or trade.get("ticker", "")),
             direction=trade.get("direction", ""),
             quantity=effective_qty,
-            remaining_quantity=remaining,
+            remaining_quantity=partial_result["remaining_quantity"],
             exit_price=fill_price,
             exit_reason=exit_reason,
             pnl_points=partial_result["pnl_points"],
@@ -1078,6 +1104,57 @@ class TradeService:
             time_context=None,
         )
         await get_event_bus().publish("TradePartialCloseEvent", event)
+
+    async def handle_tp_fill(
+        self,
+        trade_id: UUID,
+        fill_price: float,
+        order_id: str,
+        slice_qty: int,
+        is_final: bool = True,
+    ) -> None:
+        """Handle a TP limit order fill slice from IBKR.
+
+        Called per-slice by IBKRExecutionService. Delegates to
+        ``_handle_bracket_exit_fill(kind="tp")`` for the shared
+        per-bracket bookkeeping path.
+        """
+        await self._handle_bracket_exit_fill(
+            kind="tp",
+            trade_id=trade_id,
+            fill_price=fill_price,
+            order_id=order_id,
+            slice_qty=slice_qty,
+            is_final=is_final,
+        )
+
+    async def handle_sl_fill(
+        self,
+        trade_id: UUID,
+        fill_price: float,
+        order_id: str,
+        slice_qty: int,
+        is_final: bool = True,
+    ) -> None:
+        """Handle a per-bracket stop-loss fill from IBKR.
+
+        Symmetric to handle_tp_fill — when IBKR's native bracket SL fires,
+        IBKR closes that bracket's chunk and auto-cancels the sibling TP.
+        Keryx's job is bookkeeping ONLY: see _handle_bracket_exit_fill.
+
+        CRITICAL: must NOT send market orders or call close_trade. The
+        2026-05-08 trade 3dc801cd naked-short incident was caused by the
+        legacy SL-fill path doing exactly that. The structural-invariant
+        tests in test_bracket_invariants.py verify this stays bookkeeping-only.
+        """
+        await self._handle_bracket_exit_fill(
+            kind="sl",
+            trade_id=trade_id,
+            fill_price=fill_price,
+            order_id=order_id,
+            slice_qty=slice_qty,
+            is_final=is_final,
+        )
 
     async def handle_manual_close_fill(
         self,
@@ -1513,10 +1590,23 @@ class TradeService:
             # Cancel any remaining broker orders (stop), then finalize directly.
             # Do NOT use close_trade() — it would try to place a market exit
             # order for 0 contracts and get stuck in 'closing' state.
-            if self._ibkr and self._ibkr.is_connected() and not trade.get("backtest_run_id"):
-                await self._cancel_broker_orders_for_trade(trade)
-
+            #
+            # Pass FRESH trade row, not the pre-decrement snapshot. The snapshot's
+            # remaining_quantity is the OLD value (e.g. 1 just before this call
+            # zeroed it), and `_cancel_broker_orders_for_trade` reads
+            # `remaining_quantity` to decide whether to send a market exit. With
+            # the early-zero guard now in place there, fresh state means quantity
+            # is correctly seen as 0 and the broker-dance is skipped — IBKR has
+            # already cleaned up the brackets via native cleanup.
             fresh = await self.trade_repo.get_trade_by_id(trade_id)
+            if (
+                fresh
+                and self._ibkr
+                and self._ibkr.is_connected()
+                and not trade.get("backtest_run_id")
+            ):
+                await self._cancel_broker_orders_for_trade(fresh)
+
             if fresh:
                 result = await self._execute_close(fresh, exit_price, exit_reason, time_context)
                 if result:
@@ -2242,38 +2332,58 @@ class TradeService:
                 # closed trades (TTS, WebSocket), so adding open trades here
                 # produces a bogus "trade closed, $0 profit" announcement.
 
-            # Check if any bracket's stop fired without our awareness.
+            # Per-bracket SL safety net for missed execDetailsEvent. The
+            # event-driven path (IBKRExecutionService → handle_sl_fill) is
+            # authoritative; this catches fills that landed at IBKR but didn't
+            # reach us (reconnect, dropped event, etc.).
+            #
+            # CRITICAL: do NOT call close_trade() here. The 2026-05-08 trade
+            # 3dc801cd incident was caused by the legacy form of this loop
+            # firing close_trade() with the FULL trade quantity on top of
+            # IBKR's already-completed bracket cleanup, opening a fresh
+            # opposing position. The new path mirrors what _reconcile_exit_fill
+            # does: per-bracket handle_sl_fill, which marks each bracket
+            # closed and decrements remaining_quantity by exactly that
+            # bracket's qty. handle_sl_fill is idempotent (skips brackets
+            # already in TERMINAL_STATES), so an event-then-poll race is safe.
             for b in brackets:
                 stop_oid = b.get("stop_order_id")
                 if not stop_oid:
                     continue
+                if str(b.get("bracket_state") or "") in TERMINAL_STATES:
+                    continue
                 stop_status = await self._ibkr.get_order_status(int(stop_oid))
-                if stop_status and stop_status.get("status") == "Filled":
-                    stop_fill_price = stop_status.get("avgFillPrice")
-                    if stop_fill_price:
-                        log_info(
-                            f"IBKR stop order {stop_oid} filled @ ${float(stop_fill_price):.2f} "
-                            f"for trade {trade['id']} — closing DB trade"
-                        )
-                        stop_logger = self._trade_logger
-                        await stop_logger.log(
-                            trade["id"],
-                            f"IBKR STOP FILLED: orderId={stop_oid} "
-                            f"@ ${float(stop_fill_price):.2f} — closing trade",
-                        )
-                        try:
-                            closed_trade = await self.close_trade(
-                                trade["id"],
-                                exit_price=float(stop_fill_price),
-                                reason="stop_loss",
-                            )
-                            if closed_trade:
-                                updated.append(closed_trade)
-                        except Exception as e:  # noqa: BLE001 - stop fill close is best-effort
-                            log_warning(
-                                f"Failed to close trade {trade['id']} after IBKR stop fill: {e}"
-                            )
-                        break  # Only close once per trade even if multiple SLs fired
+                if not (stop_status and stop_status.get("status") == "Filled"):
+                    continue
+                stop_fill_price = stop_status.get("avgFillPrice")
+                if stop_fill_price is None:
+                    continue
+                bracket_qty = int(b.get("quantity") or 0)
+                if bracket_qty <= 0:
+                    continue
+                log_info(
+                    f"check_live_orders: SL safety-net detected fill orderId={stop_oid} "
+                    f"@ ${float(stop_fill_price):.2f} for trade {trade['id']} bracket "
+                    f"target_index={b.get('target_index')} — routing to handle_sl_fill"
+                )
+                await self._trade_logger.log(
+                    trade["id"],
+                    f"IBKR STOP FILL DETECTED (safety net): orderId={stop_oid} "
+                    f"@ ${float(stop_fill_price):.2f} — handling per-bracket close",
+                )
+                try:
+                    await self.handle_sl_fill(
+                        trade_id=trade["id"],
+                        fill_price=float(stop_fill_price),
+                        order_id=str(stop_oid),
+                        slice_qty=bracket_qty,
+                        is_final=True,
+                    )
+                except Exception as e:  # noqa: BLE001 — safety net must not crash poll loop
+                    log_warning(
+                        f"check_live_orders: handle_sl_fill failed for trade "
+                        f"{trade['id']} orderId={stop_oid}: {e}"
+                    )
         return updated
 
     # =========================================================================
@@ -3220,9 +3330,26 @@ class TradeService:
         qty_val = trade.get("remaining_quantity")
         quantity: int = qty_val if qty_val is not None else trade["quantity"]
 
+        # SAFETY: if Keryx already shows remaining=0 (every bracket SL/TP fill
+        # has been processed and decremented), the position is flat in our view
+        # and there is nothing for us to send to IBKR. IBKR's native bracket
+        # cleanup has already cancelled siblings on each fill. Sending a market
+        # order here would race ahead of IBKR's settlement and could open a
+        # fresh opposing position — the failure mode that produced the
+        # 2026-05-08 trade 3dc801cd naked-short incident.
+        # NOTE: this is the structural enforcement of the "no naked position"
+        # invariant. Any change to this branch must update the invariant test
+        # in test_bracket_invariants.py.
+        if quantity <= 0:
+            log_info(
+                f"_cancel_broker_orders_for_trade: trade {trade_id} remaining=0 — "
+                f"skipping broker dance (IBKR brackets already cleaned up)"
+            )
+            return True
+
         # Run the position-direction guard BEFORE cancelling protective orders.
         # Aborting after cancellation would leave the trade open without stop/TP.
-        if quantity > 0 and not await self._guard_close_against_ibkr_position(
+        if not await self._guard_close_against_ibkr_position(
             trade_id, ticker, direction, quantity, "manual close"
         ):
             return False
@@ -3241,23 +3368,74 @@ class TradeService:
         Verify that closing `quantity` contracts won't flip net IBKR position
         past zero. Returns True when it is safe to send the close order.
 
-        Closing must be position-reducing: a SELL to close a long must leave
-        IBKR position ≥ 0; a BUY to close a short must leave it ≤ 0. If the
-        order would open or extend opposite-direction exposure, abort and
-        notify so the operator can investigate the underlying mismatch
-        rather than chasing a phantom position.
+        Two-stage check:
+          1. Keryx-side: are there any bracket fills in our ledger that
+             haven't been reflected on the bracket row yet (handle_sl_fill /
+             handle_tp_fill mid-flight, or a missed event)? If yes, abort —
+             the brackets are processing themselves and a Keryx-issued close
+             on top would race them.
+          2. Broker-side: does IBKR's portfolio show enough position for this
+             close to be position-reducing? If not, abort and notify.
 
-        Failure to query IBKR is treated as safe-to-proceed; the reconciler
-        is the long-running net for that gap.
+        Stage 1 closes the IBKR-portfolio-cache-lag race window structurally:
+        even if get_positions() returns stale qty, our own ledger will see
+        the bracket fill rows and block. That race opened the 2026-05-08
+        trade 3dc801cd naked-short incident — at the moment the legacy
+        guard ran, IBKR's portfolio still showed +1 or +2 even though both
+        bracket SLs had just filled, so the guard approved a SELL 2 that
+        landed on a flat book and opened a fresh -2 short.
+
+        Failure to query IBKR is treated as ABORT (changed from the prior
+        proceed-on-failure default). A close that we can't verify is safer
+        deferred to the next reconciler tick than fired blind.
         """
         if not self._ibkr or not self._ibkr.is_connected():
             return True
 
+        # Stage 1: Keryx-side unreflected bracket fills check.
+        # If a bracket fill exists in our ledger but the owning bracket isn't
+        # yet 'closed', the per-bracket handler is mid-flight (or dropped).
+        # Don't race it.
+        try:
+            unreflected = await self.repos.trade_executions_ibkr.find_unreflected_bracket_fills(
+                trade_id
+            )
+        except Exception as e:  # noqa: BLE001
+            log_error(
+                f"Position guard ({context}): unreflected-fills check failed for "
+                f"trade {trade_id}: {e}. ABORTING — refusing to close on uncertain ledger state."
+            )
+            await self._trade_logger.log_broker_error(
+                trade_id, context, f"unreflected-fills check failed: {e}"
+            )
+            return False
+        if unreflected:
+            order_ids = sorted({str(f.get("order_id")) for f in unreflected})
+            msg = (
+                f"Position guard ABORTED {context} for trade {trade_id}: "
+                f"{len(unreflected)} bracket fill(s) on order_ids={order_ids} are "
+                f"recorded in trade_executions_ibkr but the owning bracket(s) are "
+                f"not yet in a terminal state. Per-bracket handler is mid-flight "
+                f"or was dropped. Closing on top would risk over-sell."
+            )
+            log_error(msg)
+            await self._trade_logger.log_broker_error(trade_id, context, msg)
+            return False
+
+        # Stage 2: broker-side portfolio check.
         try:
             positions = await self._ibkr.get_positions()
-        except Exception as e:  # noqa: BLE001 - guard must not block on query failure
-            log_warning(f"Position guard: failed to query IBKR positions ({e}) — proceeding")
-            return True
+        except Exception as e:  # noqa: BLE001
+            # Conservative change vs. legacy: query failure now ABORTS rather
+            # than proceeds. A close we can't verify is unsafe by default.
+            log_error(
+                f"Position guard ({context}): IBKR get_positions failed for "
+                f"trade {trade_id}: {e}. ABORTING — refusing to close blind."
+            )
+            await self._trade_logger.log_broker_error(
+                trade_id, context, f"IBKR position query failed: {e}"
+            )
+            return False
 
         ibkr_qty = 0
         for pos in positions:

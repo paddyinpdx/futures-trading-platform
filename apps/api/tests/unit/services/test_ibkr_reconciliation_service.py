@@ -140,6 +140,15 @@ def mock_trade_repo():
         ]
 
     repo.get_brackets_for_trade = AsyncMock(side_effect=_synth_brackets)
+
+    # The reconciler now batch-fetches brackets via get_brackets_for_trades
+    # (plural). Wire it as a delegating wrapper around the per-trade
+    # synthesizer so existing tests don't have to change shape.
+    async def _synth_brackets_batch(trade_ids):
+        return {tid: await _synth_brackets(tid) for tid in trade_ids}
+
+    repo.get_brackets_for_trades = AsyncMock(side_effect=_synth_brackets_batch)
+
     # Race-stuck recovery branch reads sum(trade_exits.quantity); default 0
     # so the reconciler falls through to the existing fills-based path
     # unless a test sets it explicitly.

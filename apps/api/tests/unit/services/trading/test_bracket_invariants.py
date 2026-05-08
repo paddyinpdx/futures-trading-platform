@@ -1,0 +1,350 @@
+"""Structural invariant tests for the parallel-native-brackets close path.
+
+These are meta-tests: they assert structural properties of the codebase
+that must hold for the "no naked position" guarantee to be safe. They
+fail loudly if a future refactor accidentally reintroduces one of the
+patterns that caused the 2026-05-08 trade 3dc801cd incident.
+
+Two invariants:
+
+INV-1  No market-order callsite can bypass the position guard.
+       Specifically: every place that calls IBKRClient.place_market_order
+       (or BracketController.request_close, which calls it internally)
+       must do so via _cancel_broker_orders_for_trade or via a path that
+       runs _guard_close_against_ibkr_position first. The early-zero
+       short-circuit + Keryx-side unreflected-fills check together close
+       the cache-lag race window structurally.
+
+INV-2  handle_sl_fill never sends a market order to IBKR.
+       The whole point of the redesign: bracket SL fills are processed
+       as bookkeeping ONLY. IBKR's native bracket has already done the
+       broker-side close; any Keryx-side market order on top would risk
+       over-sell. Verified via call-trace from a unit-level invocation.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID, uuid4
+
+import pytest
+
+from schemas.system_config import SystemConfig
+from services.trading.trade_logger import disable_skip_mode, enable_skip_mode
+from services.trading.trade_service import TradeService
+
+REPO_ROOT = Path(__file__).resolve().parents[6]
+APP_DIR = REPO_ROOT / "apps" / "api"
+
+
+@pytest.fixture(autouse=True)
+def _skip_trade_logs():
+    enable_skip_mode()
+    yield
+    disable_skip_mode()
+
+
+# =============================================================================
+# INV-1 (AST-level): _cancel_broker_orders_for_trade is the gate
+# =============================================================================
+
+
+def _find_function(tree: ast.AST, name: str) -> ast.AsyncFunctionDef | ast.FunctionDef | None:
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)) and node.name == name:
+            return node
+    return None
+
+
+def _calls(node: ast.AST, attr: str) -> list[ast.Call]:
+    """Find ast.Call nodes whose function ends with .{attr}."""
+    matches = []
+    for child in ast.walk(node):
+        if not isinstance(child, ast.Call):
+            continue
+        func = child.func
+        if isinstance(func, ast.Attribute) and func.attr == attr:
+            matches.append(child)
+        elif isinstance(func, ast.Name) and func.id == attr:
+            matches.append(child)
+    return matches
+
+
+def test_inv1_cancel_broker_orders_runs_guard_first():
+    """INV-1: _cancel_broker_orders_for_trade must call
+    _guard_close_against_ibkr_position before bracket.request_close, with the
+    early-zero quantity short-circuit ahead of both. If a refactor moves
+    request_close above the guard, this test fails loudly.
+    """
+    src = (APP_DIR / "services" / "trading" / "trade_service.py").read_text()
+    tree = ast.parse(src)
+    fn = _find_function(tree, "_cancel_broker_orders_for_trade")
+    assert fn is not None, "missing _cancel_broker_orders_for_trade"
+
+    # Walk function body in order. Capture (lineno, kind) for guard, request_close, early-return.
+    events: list[tuple[int, str]] = []
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call):
+            f = node.func
+            if isinstance(f, ast.Attribute):
+                if f.attr == "_guard_close_against_ibkr_position":
+                    events.append((node.lineno, "guard"))
+                elif f.attr == "request_close":
+                    events.append((node.lineno, "request_close"))
+        if isinstance(node, ast.Return):
+            # Early-zero short-circuit returns True under `if quantity <= 0`.
+            # Heuristic: a Return appearing before the guard call.
+            events.append((node.lineno, "return"))
+
+    events.sort()
+    # Filter to only the events of interest, ordered.
+    kinds = [e[1] for e in events]
+    # The guard MUST appear before request_close.
+    if "guard" not in kinds or "request_close" not in kinds:
+        pytest.fail(
+            f"_cancel_broker_orders_for_trade body must invoke both "
+            f"_guard_close_against_ibkr_position and bracket.request_close; "
+            f"found events={kinds}"
+        )
+    guard_line = next(e[0] for e in events if e[1] == "guard")
+    rc_line = next(e[0] for e in events if e[1] == "request_close")
+    assert guard_line < rc_line, (
+        f"INV-1 violation: bracket.request_close (line {rc_line}) must come AFTER "
+        f"_guard_close_against_ibkr_position (line {guard_line}) in "
+        f"_cancel_broker_orders_for_trade. Aborting after cancellation would leave "
+        f"the trade open without stop/TP, and skipping the guard re-opens the "
+        f"2026-05-08 oversell race."
+    )
+
+
+def test_inv1_position_guard_runs_unreflected_fills_check_first():
+    """INV-1 (stage 1): _guard_close_against_ibkr_position must call
+    find_unreflected_bracket_fills BEFORE _ibkr.get_positions. The Keryx-side
+    ledger check closes the IBKR-portfolio-cache-lag race that caused the
+    incident — if a future refactor swaps the order, the cache-lag race
+    window reopens.
+    """
+    src = (APP_DIR / "services" / "trading" / "trade_service.py").read_text()
+    tree = ast.parse(src)
+    fn = _find_function(tree, "_guard_close_against_ibkr_position")
+    assert fn is not None
+
+    unreflected_line: int | None = None
+    get_positions_line: int | None = None
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "find_unreflected_bracket_fills" and unreflected_line is None:
+                unreflected_line = node.lineno
+            elif node.func.attr == "get_positions" and get_positions_line is None:
+                get_positions_line = node.lineno
+
+    assert unreflected_line is not None, (
+        "Position guard must call find_unreflected_bracket_fills (Keryx-side check)."
+    )
+    assert get_positions_line is not None, (
+        "Position guard must call _ibkr.get_positions (broker-side check)."
+    )
+    assert unreflected_line < get_positions_line, (
+        f"INV-1 stage-1 violation: find_unreflected_bracket_fills (line "
+        f"{unreflected_line}) must run BEFORE _ibkr.get_positions (line "
+        f"{get_positions_line}). The Keryx-side check exists specifically to "
+        f"close the IBKR-portfolio-cache-lag race; running it second defeats "
+        f"the purpose."
+    )
+
+
+def test_inv1_check_live_orders_does_not_call_close_trade_for_sl():
+    """INV-1: check_live_orders MUST NOT contain a call to self.close_trade
+    in any branch reached from a stop_status='Filled' detection. The legacy
+    code did exactly this and produced the 2026-05-08 oversell. The
+    safety-net path now routes to handle_sl_fill instead.
+    """
+    src = (APP_DIR / "services" / "trading" / "trade_service.py").read_text()
+    tree = ast.parse(src)
+    fn = _find_function(tree, "check_live_orders")
+    assert fn is not None
+
+    # No call to self.close_trade anywhere in check_live_orders.
+    close_calls = [
+        n
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "close_trade"
+    ]
+    if close_calls:
+        lines = [c.lineno for c in close_calls]
+        pytest.fail(
+            f"INV-1 violation: check_live_orders contains close_trade call(s) at "
+            f"line(s) {lines}. The SL safety-net must route to handle_sl_fill, "
+            f"never close_trade. Re-introducing this is the exact bug pattern "
+            f"that caused the 2026-05-08 trade 3dc801cd naked-position incident."
+        )
+
+    # Conversely, handle_sl_fill must be called from check_live_orders (the
+    # safety net's correct dispatch target).
+    sl_calls = [
+        n
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "handle_sl_fill"
+    ]
+    assert sl_calls, "check_live_orders must dispatch to handle_sl_fill for bracket SL fills."
+
+
+# =============================================================================
+# INV-2 (runtime): handle_sl_fill never sends a market order
+# =============================================================================
+
+
+async def _create_open_trade(pool, *, quantity: int = 2) -> UUID:
+    targets = [
+        {"level": "tp1", "points": 10.0, "level_price": 6060.0, "quantity": 1, "status": "pending"},
+        {"level": "tp2", "points": 25.0, "level_price": 6075.0, "quantity": 1, "status": "pending"},
+    ]
+    exit_settings = json.dumps({"stop_loss": {"price": 6040.0}, "targets": targets})
+    trade_id = uuid4()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO trades (
+                id, ticker, direction, entry_price, trading_account, status,
+                quantity, remaining_quantity, initial_quantity, opened_at,
+                exit_settings, bracket_state
+            ) VALUES (
+                $1, 'MES', 'long', $2, 'Test', 'open',
+                $3, $3, $3, NOW(), $4::jsonb, 'open'
+            )
+            """,
+            trade_id,
+            Decimal("6050.00"),
+            quantity,
+            exit_settings,
+        )
+        for spec in [
+            ("100", "200", "201", 0),
+            ("110", "210", "211", 1),
+        ]:
+            entry, stop, tp, ti = spec
+            await conn.execute(
+                """
+                INSERT INTO trade_brackets (
+                    trade_id, target_index, quantity,
+                    entry_order_id, stop_order_id, tp_order_id, bracket_state
+                ) VALUES ($1, $2, 1, $3, $4, $5, 'open')
+                """,
+                trade_id,
+                ti,
+                entry,
+                stop,
+                tp,
+            )
+    return trade_id
+
+
+async def _cleanup(pool, trade_id: UUID) -> None:
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
+
+
+def _make_ibkr() -> MagicMock:
+    ibkr = MagicMock()
+    ibkr.is_connected = MagicMock(return_value=True)
+    ibkr.place_market_order = AsyncMock(return_value=999)
+    ibkr.get_order_status = AsyncMock(return_value=None)
+    ibkr.get_positions = AsyncMock(return_value=[])
+    ibkr.cancel_order = AsyncMock(return_value=True)
+    ibkr.modify_order = AsyncMock(return_value=True)
+    return ibkr
+
+
+@pytest.mark.asyncio
+async def test_inv2_handle_sl_fill_never_calls_place_market_order_partial(unit_db_pool):
+    """INV-2: handle_sl_fill on a partial close (sibling alive) issues no orders.
+
+    qty=2 trade, one bracket SL fills, the other still open. Keryx must
+    update bookkeeping only — IBKR has already cancelled the sibling TP via
+    native cleanup.
+    """
+    trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+    try:
+        ibkr = _make_ibkr()
+        svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+        await svc.handle_sl_fill(
+            trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1, is_final=True
+        )
+
+        # The whole point: NO order to IBKR.
+        ibkr.place_market_order.assert_not_called()
+        ibkr.cancel_order.assert_not_called()
+    finally:
+        await _cleanup(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_inv2_handle_sl_fill_never_calls_place_market_order_finalize(unit_db_pool):
+    """INV-2: handle_sl_fill on the LAST bracket SL (remaining → 0) still
+    issues no orders. The fresh-snapshot path through partial_close_trade
+    →_cancel_broker_orders_for_trade → early-zero guard ensures no market
+    exit goes out even on the trade-finalize branch.
+    """
+    trade_id = await _create_open_trade(unit_db_pool, quantity=1)
+    try:
+        # Drop one bracket so this trade has only one — qty=1 single-bracket.
+        async with unit_db_pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM trade_brackets WHERE trade_id = $1 AND target_index = 1",
+                trade_id,
+            )
+
+        ibkr = _make_ibkr()
+        svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+        await svc.handle_sl_fill(
+            trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1, is_final=True
+        )
+
+        async with unit_db_pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+        assert row is not None and row["status"] == "closed"
+
+        # Even though the trade finalized, no Keryx-issued market order.
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_inv2_handle_sl_fill_never_calls_place_market_order_concurrent(unit_db_pool):
+    """INV-2: even under concurrent SL fills (the 2026-05-08 incident pattern),
+    no market order goes out. This is the strongest form of the invariant.
+    """
+    import asyncio
+
+    trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+    try:
+        ibkr = _make_ibkr()
+        svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+        await asyncio.gather(
+            svc.handle_sl_fill(trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1),
+            svc.handle_sl_fill(trade_id=trade_id, fill_price=6040.25, order_id="210", slice_qty=1),
+        )
+
+        async with unit_db_pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+        assert row is not None and row["status"] == "closed"
+
+        # THE invariant under the most stressful path.
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup(unit_db_pool, trade_id)

@@ -145,6 +145,53 @@ async def wait_for_bracket_state(
     )
 
 
+async def fetch_brackets(pool: asyncpg.Pool, trade_id: UUID) -> list[dict[str, Any]]:
+    """Snapshot trade_brackets rows for a trade, ordered by target_index."""
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT * FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
+            trade_id,
+        )
+    return [dict(r) for r in rows]
+
+
+async def fetch_exits(pool: asyncpg.Pool, trade_id: UUID) -> list[dict[str, Any]]:
+    """Snapshot trade_exits rows for a trade, ordered by exit_sequence."""
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT * FROM trade_exits WHERE trade_id = $1 ORDER BY exit_sequence",
+            trade_id,
+        )
+    return [dict(r) for r in rows]
+
+
+async def wait_for_order_status(
+    ibkr,
+    order_id: int,
+    statuses: tuple[str, ...],
+    timeout: float = 5.0,
+    poll: float = 0.1,
+) -> str:
+    """Poll until orderId reaches one of `statuses`. Returns the status seen.
+
+    Raises AssertionError on timeout with the last-seen status. Used across
+    the TWS suite to await fill / cancel / terminal transitions on broker
+    orders the test placed earlier.
+    """
+    deadline = asyncio.get_event_loop().time() + timeout
+    last = "<not-found>"
+    while asyncio.get_event_loop().time() < deadline:
+        by_id = find_orders_by_id(ibkr, [order_id])
+        if order_id in by_id:
+            last = str(by_id[order_id].orderStatus.status)
+            if last in statuses:
+                return last
+        await asyncio.sleep(poll)
+    raise AssertionError(
+        f"orderId={order_id} did not reach any of {statuses} within {timeout}s (last seen={last!r})"
+    )
+
+
 async def cleanup_trade_rows(pool: asyncpg.Pool, trade_ids: list[UUID]) -> None:
     """Delete test-inserted rows + dependent records."""
     if not trade_ids:

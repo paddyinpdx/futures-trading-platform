@@ -56,6 +56,14 @@ TERMINAL_STATES = {"closed", "closed_emergency", "cancelled"}
 # trade aggregates to 'open' iff every bracket has at least passed entry.
 AT_OR_PAST_OPEN_STATES = LIVE_BRACKET_STATES | {"closing", "closed"}
 RECOVERY_SCAN_STATES = ["pending", "awaiting_entry", "modifying", "degraded"]
+# Trade-level bracket_state values where IBKR's native bracket is the
+# authoritative SL trigger. While the trade is in any of these states, Keryx
+# MUST NOT fire its own price-based stop_loss exit — IBKR's server-side
+# bracket SL handles it, and a Keryx-side close on top would race IBKR's
+# native cleanup and risk an opposing position (the 2026-05-08 trade
+# 3dc801cd incident pattern). The price-based check resumes only when the
+# trade is in a non-IBKR-owned state (pending entry, terminal, etc.).
+IBKR_OWNED_BRACKET_STATES = {"open", "awaiting_entry", "modifying", "degraded"}
 
 CANCEL_TIMEOUT_MS = 1500
 MODIFY_TOTAL_TIMEOUT_MS = 5000

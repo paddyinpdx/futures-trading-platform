@@ -205,6 +205,92 @@ class TradeExecutionIBKRRepository(BaseRepository):
         )
         return cast(list[TradeExecutionIBKRRow], rows)
 
+    async def find_unreflected_bracket_fills(
+        self,
+        trade_id: Optional[UUID] = None,
+        *,
+        min_age_seconds: Optional[int] = None,
+    ) -> list[TradeExecutionIBKRRow]:
+        """Find bracket-child fills whose owning bracket hasn't transitioned
+        to a terminal state yet.
+
+        Two call shapes:
+
+        1. ``trade_id=<uuid>`` (no min_age) — scoped to one trade. Used by
+           the position guard (``TradeService._guard_close_against_ibkr_position``)
+           as a defense-in-depth check: when handle_sl_fill / handle_tp_fill is
+           in flight (atomic decrement done, bracket CAS not yet), a concurrent
+           Keryx-initiated close path would otherwise race and over-close. By
+           querying our own ledger rather than IBKR's portfolio (which lags
+           order events by ms), we close the IBKR-cache-lag race window
+           structurally.
+
+        2. ``trade_id=None, min_age_seconds=N`` — cross-trade scan. Used by
+           ``IBKRReconciliationService._check_ghost_bracket_fills`` to recover
+           fills the per-bracket handler missed (process restart, callback
+           unwired, dropped event). Filters to trades still ``status='open'``
+           since closed-trade fills are post-finalize slippage reconciliation,
+           not naked-position risk.
+
+        At least one of ``trade_id`` / ``min_age_seconds`` must be supplied.
+
+        A fill is "unreflected" if:
+        - Its order_id matches a stop_order_id or tp_order_id of one of the
+          owning trade's brackets
+        - The owning bracket is NOT in TERMINAL_STATES
+
+        Entry-leg (parent) fills are NOT included — those don't close the
+        position.
+        """
+        if trade_id is None and min_age_seconds is None:
+            raise ValueError("find_unreflected_bracket_fills requires trade_id or min_age_seconds")
+
+        # Resolve TERMINAL_STATES at call time to avoid an import cycle
+        # (services.trading.bracket_controller imports from this repo
+        # transitively via TradeRepository).
+        from services.trading.bracket_controller import TERMINAL_STATES
+
+        clauses = [
+            "b.bracket_state <> ALL($1::text[])",
+        ]
+        args: list[object] = [list(TERMINAL_STATES)]
+        joins = [
+            "JOIN trade_brackets b ON b.trade_id = e.trade_id "
+            "AND (b.stop_order_id = e.order_id::text OR b.tp_order_id = e.order_id::text)"
+        ]
+        if trade_id is not None:
+            clauses.append(f"e.trade_id = ${len(args) + 1}")
+            args.append(trade_id)
+        if min_age_seconds is not None:
+            clauses.append(f"e.executed_at < NOW() - (${len(args) + 1}::int * INTERVAL '1 second')")
+            args.append(min_age_seconds)
+            # Cross-trade scan: only act on still-open trades. Already-closed
+            # trades are slippage reconciliation, not naked-position risk.
+            joins.append("JOIN trades t ON t.id = e.trade_id")
+            clauses.append("e.trade_id IS NOT NULL")
+            clauses.append("t.status = 'open'")
+
+        sql = f"""
+            SELECT e.id, e.trade_id, e.exec_id, e.order_id, e.perm_id, e.acct_number,
+                   e.ticker, e.side, e.quantity, e.price, e.avg_price, e.cum_qty,
+                   e.exchange, e.order_ref, e.client_id, e.commission, e.commission_currency,
+                   e.realized_pnl, e.executed_at, e.created_at
+            FROM trade_executions_ibkr e
+            {" ".join(joins)}
+            WHERE {" AND ".join(clauses)}
+            ORDER BY e.executed_at ASC
+        """
+        rows = await self.fetch(sql, *args)
+        return cast(list[TradeExecutionIBKRRow], rows)
+
+    async def find_stale_unreflected_bracket_fills(
+        self, *, min_age_seconds: int = 30
+    ) -> list[TradeExecutionIBKRRow]:
+        """Backwards-compat alias for the cross-trade scan shape of
+        ``find_unreflected_bracket_fills``. Used by IBKRReconciliationService.
+        """
+        return await self.find_unreflected_bracket_fills(min_age_seconds=min_age_seconds)
+
     async def attribute_fills_to_trade(self, trade_id: UUID, fill_ids: list[UUID]) -> int:
         """Claim fills for a trade by setting trade_id; idempotent for already-
         attributed-to-this-trade rows.

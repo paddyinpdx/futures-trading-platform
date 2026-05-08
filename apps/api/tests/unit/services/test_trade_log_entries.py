@@ -326,63 +326,15 @@ class TestCircuitBreakerLogs:
 
 
 class TestExitReconciliationLogs:
-    """Verify trade_log entry when exit fill has slippage."""
+    """Verify trade_log entry when exit fill has slippage.
 
-    @pytest.mark.asyncio
-    async def test_reconcile_stop_fill_with_slippage_writes_log(self):
-        """When stop fill price differs from expected, TradeLogger.log is called."""
-        mock_db = MagicMock()
-        service = IBKRExecutionService(mock_db)
-
-        trade_id = uuid4()
-        old_exit_price = Decimal("6050.00")
-        new_pnl = Decimal("6.0")
-        fill_price = 6054.00
-
-        trade = {
-            "id": trade_id,
-            "status": "closed",
-            "entry_order_id": "100",
-            "stop_order_id": "101",
-            "exit_order_ids": [],
-            "exit_price": old_exit_price,
-            "pnl_points": Decimal("10.0"),
-        }
-        updated = {
-            **trade,
-            "exit_price": Decimal(str(fill_price)),
-            "pnl_points": new_pnl,
-        }
-
-        service._trade_repo = MagicMock()
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=old_exit_price)
-        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=updated)
-        _attach_bracket_synth(service, trade)
-        service._exec_repo = MagicMock()
-        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
-
-        mock_logger = _make_mock_logger()
-
-        with patch(
-            "services.ibkr_execution_service.TradeLogger",
-            return_value=mock_logger,
-        ):
-            await service._reconcile_exit_fill(trade_id, 101, fill_price)
-
-        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
-            trade_id, "101", fill_price
-        )
-
-        # Verify EXIT RECONCILED log
-        mock_logger.log.assert_called_once()
-        call_args = mock_logger.log.call_args
-        msg = call_args[0][1]
-        assert "EXIT RECONCILED" in msg
-        assert "stop" in msg
-        assert "$6054.00" in msg
-        assert "$6050.00" in msg
-        assert "slippage" in msg
+    NOTE: After the SL-fill redesign (plans/sl-fill-naked-position-fix.md),
+    bracket SL fills route through _sl_fill_callback (handle_sl_fill) and do
+    NOT go through _reconcile_exit_fill's slippage-reconciliation branch.
+    Slippage on bracket SL fills is captured in trade_exits at handle_sl_fill
+    time, not via after-the-fact reconciliation. The exit-order slippage
+    path tested below (Keryx-issued market exit) is unchanged.
+    """
 
     @pytest.mark.asyncio
     async def test_reconcile_exit_order_fill_with_slippage(self):
@@ -435,12 +387,14 @@ class TestExitReconciliationLogs:
 
         trade_id = uuid4()
         fill_price = 6050.00
+        # Use exit_order_id (Keryx-issued exit), not bracket SL — bracket
+        # stops go through handle_sl_fill, not slippage reconciliation.
         trade = {
             "id": trade_id,
             "status": "closed",
             "entry_order_id": "100",
-            "stop_order_id": "101",
-            "exit_order_ids": [],
+            "stop_order_id": None,
+            "exit_order_ids": ["200"],
             "exit_price": Decimal("6050.00"),
             "pnl_points": Decimal("10.0"),
         }
@@ -450,6 +404,7 @@ class TestExitReconciliationLogs:
         # Return same price → no slippage
         service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
         service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=trade)
+        _attach_bracket_synth(service, trade)
         service._exec_repo = MagicMock()
         service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
 
@@ -459,7 +414,7 @@ class TestExitReconciliationLogs:
             "services.ibkr_execution_service.TradeLogger",
             return_value=mock_logger,
         ):
-            await service._reconcile_exit_fill(trade_id, 101, fill_price)
+            await service._reconcile_exit_fill(trade_id, 200, fill_price)
 
         # No slippage = no log
         mock_logger.log.assert_not_called()
