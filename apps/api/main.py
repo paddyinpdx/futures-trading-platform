@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Optional, cast
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
     from services.ibkr_execution_service import IBKRExecutionService
+    from services.ibkr_order_drift_service import IBKROrderDriftService
     from services.ibkr_reconciliation_service import IBKRReconciliationService
 
 import asyncpg
@@ -55,6 +56,7 @@ ibkr_client: Optional["IBKRClient"] = None
 price_provider: Optional[DbPriceProvider] = None
 ibkr_execution_service: Optional["IBKRExecutionService"] = None
 ibkr_reconciliation_service: Optional["IBKRReconciliationService"] = None
+ibkr_order_drift_service: Optional["IBKROrderDriftService"] = None
 
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
@@ -248,6 +250,16 @@ async def get_db_pool():
                         _TradeRepo(db_pool),
                         executions_repo=_TradeExecsIBKR(db_pool),
                         trade_service=trading_engine,
+                    )
+
+                    from services.ibkr_order_drift_service import (
+                        IBKROrderDriftService as _IBKROrderDriftService,
+                    )
+
+                    global ibkr_order_drift_service
+                    ibkr_order_drift_service = _IBKROrderDriftService(
+                        ibkr_client,
+                        _TradeRepo(db_pool),
                     )
 
                     _te = trading_engine  # Capture for closure
@@ -590,6 +602,12 @@ async def startup_event():
                     ibkr_reconciliation_service.start()
                 except Exception as e:  # noqa: BLE001 - poller start is best-effort
                     log_warning(f"Failed to start reconciliation poller: {e}")
+
+            if ibkr_order_drift_service is not None:
+                try:
+                    ibkr_order_drift_service.start()
+                except Exception as e:  # noqa: BLE001 - poller start is best-effort
+                    log_warning(f"Failed to start order-drift poller: {e}")
 
             if (
                 trading_engine is not None
