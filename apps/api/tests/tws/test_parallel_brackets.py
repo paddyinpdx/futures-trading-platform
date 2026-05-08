@@ -35,11 +35,14 @@ once the wrappers exist, follow-up tests should exercise them too.
 from __future__ import annotations
 
 import asyncio
+import json
+from decimal import Decimal
 from typing import Any, Optional
+from uuid import uuid4
 
 import pytest
 
-from tests.tws._helpers import find_orders_by_id
+from tests.tws._helpers import cleanup_trade_rows, find_orders_by_id
 from tests.tws._probes import (
     cancel_oid,
     get_position_qty,
@@ -974,3 +977,139 @@ async def test_lmt_both_unfilled_then_cancelled(tws_harness, tws_clean):
          placed because parents never filled).
     """
     pytest.skip("Needs Option A implementation in BracketController")
+
+
+# =============================================================================
+# Regression: TP price resolution for MKT entries with points-only targets
+# (Live trade 3645652c, 2026-05-08)
+# =============================================================================
+
+
+async def test_submit_bracket_mkt_resolves_tp_against_entry_price(tws_harness, tws_clean):
+    """REGRESSION for live trade 3645652c (2026-05-08 07:45 PT).
+
+    The bracket controller used ref_price=0.0 for MKT entries when computing
+    TP absolute prices. Targets without level_price (the FVGREV fallback_pts
+    path) resolved to ref_price + points = 0 + 100 = $100. Against MNQ at
+    $29137 those SELL LMTs were instantly marketable and filled at the bid
+    for a -$6.46 loss before the position was held for one tick.
+
+    This test drives the production code path end-to-end:
+      1. Insert a real trade row with points-only fallback targets and an
+         entry_price near current market.
+      2. Call BracketController.submit_bracket (no entry_limit_price → MKT).
+      3. Read back the IBKR-side TP orders. Their lmtPrice must be near
+         entry_price + points (long), NOT the bare points value.
+      4. Cancel the parents to keep the test from filling at IBKR.
+
+    The test asserts BEFORE waiting for any fills — the symptom on the live
+    trade was instant TP fill on submission. Catching the bug at price
+    resolution is the right place; the IBKR-side fill behavior is just the
+    consequence.
+    """
+    ibkr = tws_harness.ibkr
+    bracket = tws_harness.bracket
+    db = tws_harness.db_pool
+
+    # Entry above market so the parent doesn't fill before we read back TP prices.
+    market = await wait_for_price(ibkr, "MNQ")
+    entry_price = round((market + 5.0) * 4) / 4
+    stop_price = round((entry_price - 60.0) * 4) / 4
+
+    targets = [
+        {"level": "fallback", "points": 100.0, "quantity": 1, "status": "pending"},
+        {"level": "fallback", "points": 140.0, "quantity": 1, "status": "pending"},
+    ]
+    exit_settings = {"stop_loss": {"price": stop_price}, "targets": targets}
+
+    trade_id = uuid4()
+    trade: dict[str, Any] = {
+        "id": trade_id,
+        "ticker": "MNQ",
+        "direction": "long",
+        "entry_price": Decimal(str(entry_price)),
+        "trading_account": "Test",
+        "status": "pending",
+        "quantity": 2,
+        "remaining_quantity": 2,
+        "initial_quantity": 2,
+        "exit_settings": exit_settings,
+        "bracket_state": "pending",
+    }
+    await db.execute(
+        """
+        INSERT INTO trades (
+            id, ticker, direction, entry_price, trading_account, status,
+            quantity, remaining_quantity, initial_quantity,
+            opened_at, exit_settings, bracket_state
+        ) VALUES (
+            $1, 'MNQ', 'long', $2, 'Test', 'pending',
+            2, 2, 2, NOW(), $3::jsonb, 'pending'
+        )
+        """,
+        trade_id,
+        Decimal(str(entry_price)),
+        json.dumps(exit_settings),
+    )
+
+    try:
+        result = await bracket.submit_bracket(trade, stop_price=stop_price)
+        assert result is not None, "submit_bracket returned None — placement failed"
+
+        brackets = await db.fetch(
+            "SELECT * FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
+            trade_id,
+        )
+        assert len(brackets) == 2, f"expected 2 brackets, got {len(brackets)}"
+
+        tp_oids = [int(b["tp_order_id"]) for b in brackets if b["tp_order_id"]]
+        assert len(tp_oids) == 2, f"missing TP order ids on brackets: {brackets}"
+
+        # Read each TP's lmtPrice from IBKR. Pre-fix this would be 100.0 / 140.0
+        # (the bare points values used as absolute prices); post-fix it is
+        # entry_price + points.
+        deadline = asyncio.get_event_loop().time() + 5.0
+        tp_prices: dict[int, float] = {}
+        while asyncio.get_event_loop().time() < deadline:
+            by_id = find_orders_by_id(ibkr, tp_oids)
+            if all(oid in by_id for oid in tp_oids):
+                tp_prices = {oid: float(by_id[oid].order.lmtPrice or 0) for oid in tp_oids}
+                if all(p > 0 for p in tp_prices.values()):
+                    break
+            await asyncio.sleep(0.05)
+
+        assert tp_prices, f"could not read lmtPrice for TP orders {tp_oids}"
+        sorted_tps = sorted(tp_prices.values())
+        expected_low = entry_price + 100.0
+        expected_high = entry_price + 140.0
+
+        print(
+            f"\n[mkt-tp-resolution] entry={entry_price} stop={stop_price} "
+            f"TPs={sorted_tps} expected≈[{expected_low}, {expected_high}]"
+        )
+
+        assert sorted_tps[0] == pytest.approx(expected_low, abs=1.0), (
+            f"TP1 expected near {expected_low}, got {sorted_tps[0]} "
+            "(bare-points placement would be ~100.0)"
+        )
+        assert sorted_tps[1] == pytest.approx(expected_high, abs=1.0), (
+            f"TP2 expected near {expected_high}, got {sorted_tps[1]} "
+            "(bare-points placement would be ~140.0)"
+        )
+    finally:
+        # Cancel every bracket child (parent + SL + TP) explicitly. If the
+        # parent already filled, parent-only cancel would leave SL/TP live
+        # against an open position and rely on tws_clean to flatten.
+        for b in await db.fetch(
+            "SELECT entry_order_id, stop_order_id, tp_order_id "
+            "FROM trade_brackets WHERE trade_id = $1",
+            trade_id,
+        ):
+            for oid in (b["entry_order_id"], b["stop_order_id"], b["tp_order_id"]):
+                if oid:
+                    try:
+                        await ibkr.cancel_order(int(oid))
+                    except Exception:  # noqa: BLE001 — cleanup is best-effort
+                        pass
+        # CASCADE on trade_brackets.trade_id handles the bracket rows.
+        await cleanup_trade_rows(db, [trade_id])
