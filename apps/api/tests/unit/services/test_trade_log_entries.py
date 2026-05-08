@@ -63,7 +63,7 @@ def _attach_bracket_synth(service: IBKRExecutionService, trade: dict) -> None:
             }
         return None
 
-    service._trade_repo.find_bracket_by_order_id = AsyncMock(side_effect=_fake_find_bracket)
+    service._trade_repo.find_bracket_by_order_id = AsyncMock(side_effect=_fake_find_bracket)  # type: ignore[method-assign]
 
 
 # =============================================================================

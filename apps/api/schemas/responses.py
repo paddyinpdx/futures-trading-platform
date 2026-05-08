@@ -380,6 +380,10 @@ class PartialExitItem(BaseModel):
     pnl_dollars: float = Field(description="Dollar P&L for this exit")
     closed_at: str = Field(description="ISO timestamp when exit occurred")
     level_tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary exits")
+    closed_by_ref: Optional[str] = Field(
+        default=None,
+        description="Reference to the trade/event that triggered this exit (e.g. direction-change)",
+    )
 
     class Config:
         extra = "forbid"
