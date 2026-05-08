@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict EsqTJY1ewgITCof0vCgfUhylZ03mOzRIOAdNJ4xiVOeg0n7MqlAjgkDCUzXAOL9
+\restrict 7vvfTObP3GO7ie7rDmiUg0kSoQFrHvrfaO3tODqDW3jJVyFptNoyLk0yRecPWHw
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -942,7 +942,6 @@ CREATE TABLE public.trades (
     max_drawdown_pts numeric(10,2) DEFAULT 0,
     tags text DEFAULT ''::text,
     peak_pnl_pts numeric(10,2) DEFAULT 0,
-    entry_order_id text,
     price_source text DEFAULT 'live'::character varying,
     trading_account text NOT NULL,
     config_snapshot jsonb,
@@ -961,12 +960,10 @@ CREATE TABLE public.trades (
     expires_at timestamp with time zone,
     pnl_points numeric(10,2),
     tighter_stop_triggered boolean DEFAULT false NOT NULL,
-    stop_order_id text,
     exit_order_ids text[] DEFAULT '{}'::text[] NOT NULL,
     ibkr_closing_initiated_at timestamp with time zone,
     ibkr_pending_exit_reason text,
     contract_ticker text,
-    tp_order_ids jsonb DEFAULT '{}'::jsonb NOT NULL,
     bracket_state text DEFAULT 'pending'::text NOT NULL,
     CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('long'::character varying)::text, ('short'::character varying)::text]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
@@ -1052,13 +1049,6 @@ COMMENT ON COLUMN public.trades.tags IS '[Identity] Comma-separated tags from si
 --
 
 COMMENT ON COLUMN public.trades.peak_pnl_pts IS '[Performance] Highest P&L in points reached during trade';
-
-
---
--- Name: COLUMN trades.entry_order_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.entry_order_id IS '[Entry] IBKR order ID for live entry orders';
 
 
 --
@@ -1178,13 +1168,6 @@ COMMENT ON COLUMN public.trades.expires_at IS 'When this pending order expires. 
 --
 
 COMMENT ON COLUMN public.trades.pnl_points IS '[Performance] P&L in points per contract (weighted avg across all exits)';
-
-
---
--- Name: COLUMN trades.stop_order_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.stop_order_id IS '[Stop] IBKR order ID for live stop loss orders';
 
 
 --
@@ -2175,5 +2158,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict EsqTJY1ewgITCof0vCgfUhylZ03mOzRIOAdNJ4xiVOeg0n7MqlAjgkDCUzXAOL9
+\unrestrict 7vvfTObP3GO7ie7rDmiUg0kSoQFrHvrfaO3tODqDW3jJVyFptNoyLk0yRecPWHw
 

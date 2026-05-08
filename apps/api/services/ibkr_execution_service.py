@@ -66,8 +66,8 @@ class IBKRExecutionService:
     def set_entry_fill_callback(self, callback: EntryFillCallback) -> None:
         """Set callback for handling entry (parent) order fills.
 
-        Drives BracketController.on_entry_fill so phase 2 (place_oca_exits)
-        runs as soon as the parent fills.
+        Drives BracketController.on_entry_fill so the bracket transitions
+        from awaiting_entry to open as soon as the parent fills.
         """
         self._entry_fill_callback = callback
 

@@ -322,8 +322,8 @@ async def insert_test_trade(
             id, ticker, direction, entry_price, trading_account,
             status, pnl_points, closed_at, opened_at, backtest_run_id,
             exit_settings, quantity, remaining_quantity, initial_quantity,
-            limit_price, fvgrev_invalid_price, entry_order_id, stop_order_id
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+            limit_price, fvgrev_invalid_price
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         """,
         trade_id,
         ticker,
@@ -341,9 +341,22 @@ async def insert_test_trade(
         initial_quantity,
         Decimal(str(limit_price)) if limit_price is not None else None,
         Decimal(str(fvgrev_invalid_price)) if fvgrev_invalid_price is not None else None,
-        entry_order_id,
-        stop_order_id,
     )
+    # Stamp a single bracket row so find_by_order_id-based tests can still
+    # locate the trade by entry/stop orderId.
+    if entry_order_id is not None or stop_order_id is not None:
+        await db.execute(
+            """
+            INSERT INTO trade_brackets (
+                trade_id, target_index, quantity,
+                entry_order_id, stop_order_id, bracket_state
+            ) VALUES ($1, 0, $2, $3, $4, 'open')
+            """,
+            trade_id,
+            quantity,
+            entry_order_id,
+            stop_order_id,
+        )
     return str(trade_id)
 
 

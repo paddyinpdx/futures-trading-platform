@@ -144,7 +144,7 @@ class DynamicLevelSubscriber:
         # Push the changes through to the broker via a single OCA cancel-and-replace
         # so the bracket only gets touched once per dynamic-level update.
         bracket = getattr(trading_engine, "bracket", None)
-        if bracket is not None and trade.get("entry_order_id"):
+        if bracket is not None and await trading_engine.trade_repo.trade_has_brackets(trade_id):
             new_tp_prices: list[float] | None = None
             if targets_changed:
                 qty_targets = [t for t in targets if int(t.get("quantity", 0)) > 0]

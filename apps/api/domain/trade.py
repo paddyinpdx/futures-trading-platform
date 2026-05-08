@@ -52,7 +52,6 @@ class Trade:
     pnl_points: Optional[Decimal] = None
 
     # Execution tracking
-    entry_order_id: Optional[str] = None
     price_source: str = "simulated"
     manual: bool = False
     limit_price: Optional[Decimal] = None
@@ -237,7 +236,6 @@ class Trade:
             exit_price=Decimal(str(data["exit_price"])) if data.get("exit_price") else None,
             pnl_points=Decimal(str(data["pnl_points"])) if data.get("pnl_points") else None,
             # Execution tracking
-            entry_order_id=data.get("entry_order_id"),
             price_source=data.get("price_source", "simulated"),
             manual=data.get("manual", False),
             limit_price=Decimal(str(data["limit_price"])) if data.get("limit_price") else None,

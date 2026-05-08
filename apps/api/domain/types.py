@@ -127,36 +127,12 @@ class BrokerOpenOrderDict(TypedDict):
 
 
 class BracketTPSlot(TypedDict):
-    """Input slot for IBKRClient.place_oca_exits. Absolute limit price."""
+    """Input slot for one TP leg when building a per-bracket native order."""
 
     price: float
     quantity: int
     level: str
     target_index: int  # 0 or 1
-
-
-class ParentOrderResult(TypedDict):
-    """Return shape from IBKRClient.place_parent_order (entry + attached guard stop).
-
-    The stop is parented to the entry (parentId chain) so IBKR holds it server-side
-    until the entry fills, then activates it the same instant. Closes the naked-position
-    window between entry-fill detection and Keryx-side stop placement.
-    """
-
-    ok: bool
-    entry_order_id: Optional[int]
-    stop_order_id: Optional[int]
-    error: Optional[str]
-
-
-class OcaExitsResult(TypedDict):
-    """Return shape from IBKRClient.place_oca_exits (stop + N TPs as OCA group)."""
-
-    ok: bool
-    stop_order_id: Optional[int]
-    # tp_order_ids keyed by str(order_id) → {target_index, level, quantity}
-    tp_order_ids: dict[str, dict[str, object]]
-    error: Optional[str]
 
 
 class BracketRow(TypedDict, total=False):
@@ -222,8 +198,6 @@ class TradeRow(TypedDict, total=False):
     max_drawdown_pts: Decimal
     tags: str
     peak_pnl_pts: Decimal
-    entry_order_id: Optional[str]
-    stop_order_id: Optional[str]
     live: bool
     price_source: str
     config_snapshot: Optional[JsonValue]
@@ -243,7 +217,6 @@ class TradeRow(TypedDict, total=False):
     initial_quantity: int
     # Exit order tracking
     exit_order_ids: list[str]
-    tp_order_ids: JsonValue  # JSONB: {order_id: {target_index, level, quantity}}
     # Bracket lifecycle state (see services/trading/bracket_controller.py)
     bracket_state: str
 
@@ -360,8 +333,6 @@ class TradeUpdateInput(TypedDict, total=False):
     ema_reclaimed: bool
     ema_reclaim_start: Optional[datetime]
     status: str
-    entry_order_id: Optional[str]
-    stop_order_id: Optional[str]
     live: bool
 
 
@@ -1293,25 +1264,6 @@ class TakeProfitSettingsDict(TypedDict, total=False):
     min_level_distance_points: float
     key_level: Optional[KeyLevelSettingsDict]
     remainder: Optional[RemainderSettingsDict]
-
-
-class TpOrderMetaDict(TypedDict):
-    """Metadata for a single IBKR TP limit order in tp_order_ids JSONB."""
-
-    target_index: int
-    level: str
-    quantity: int
-
-
-def parse_tp_order_ids(raw: object) -> dict[str, TpOrderMetaDict]:
-    """Parse tp_order_ids from DB (may be JSON string, dict, or None)."""
-    import json as _json
-
-    if isinstance(raw, str):
-        raw = _json.loads(raw)
-    if isinstance(raw, dict):
-        return raw
-    return {}
 
 
 class TargetDict(TypedDict, total=False):

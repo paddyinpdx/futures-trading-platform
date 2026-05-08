@@ -34,13 +34,10 @@ from ib_async import (
 from ib_async import Trade as IBTrade
 
 from domain.types import (
-    BracketTPSlot,
     BrokerOpenOrderDict,
     BrokerPositionDict,
     NativeBracketResult,
-    OcaExitsResult,
     OrderStatusDict,
-    ParentOrderResult,
 )
 from utils.logger import log_debug, log_error, log_info, log_warning
 
@@ -318,291 +315,6 @@ class IBKRClient:
             )
             return None
 
-    async def place_parent_order(
-        self,
-        ticker: str,
-        direction: str,
-        quantity: int,
-        entry_type: str,
-        stop_price: float,
-        entry_limit_price: Optional[float] = None,
-    ) -> ParentOrderResult:
-        """Place the parent (entry) + attached guard stop atomically.
-
-        Both orders go to IBKR in one transmit chain:
-          - parent: transmit=False, no parentId — entry order
-          - stop: transmit=True, parentId=parent_oid — protective stop, qty=parent qty
-
-        IBKR holds the stop server-side until the parent fills, then activates
-        it the same instant. The position is never naked at the broker, even if
-        Keryx is restarted, the fill callback is delayed, or the network blips
-        between the parent's fill and Keryx's awareness of it.
-
-        Why parentId is used here when bracket-redesign.md says don't use it:
-        the qty-equality constraint that disqualifies parentId for multi-TP
-        scale-out (TP1 qty=1, TP2 qty=1, parent qty=2) does not apply to the
-        stop, whose qty always equals position qty. parentId for the stop is
-        safe; for the TPs it isn't. The TPs are still placed in phase 2 as a
-        no-parentId OCA group with REDUCE_WITH_BLOCK so scale-out qtys work.
-
-        After the OCA TPs (and their replacement OCA stop) land in phase 2,
-        BracketController cancels this guard stop — the OCA stop becomes the
-        protective leg from then on, retaining the OCA cascade semantics.
-
-        Args:
-            ticker: Internal ticker (e.g., "MNQ")
-            direction: "long"/"bullish" or "short"/"bearish"
-            quantity: Number of contracts (parent and stop both at this qty)
-            entry_type: "market" or "limit"
-            stop_price: Absolute stop trigger price. Required: every trade has a stop.
-            entry_limit_price: Required when entry_type="limit".
-
-        Returns:
-            ParentOrderResult. On success, ok=True with both order_ids populated.
-            On stop placement failure after parent placement, the parent is cancelled
-            and ok=False is returned — never leave the parent live without a guard.
-        """
-        if entry_type == "limit" and entry_limit_price is None:
-            raise ValueError("entry_type='limit' requires entry_limit_price")
-        if stop_price is None or stop_price <= 0:
-            raise ValueError(f"place_parent_order requires positive stop_price (got {stop_price})")
-
-        empty: ParentOrderResult = {
-            "ok": False,
-            "entry_order_id": None,
-            "stop_order_id": None,
-            "error": None,
-        }
-
-        if not self.is_connected():
-            log_warning(f"Cannot place parent: not connected (ticker={ticker})")
-            empty["error"] = "not_connected"
-            return empty
-
-        contract = self._qualified_contracts.get(ticker)
-        if not contract:
-            log_error(f"No qualified contract for {ticker}")
-            empty["error"] = "no_contract"
-            return empty
-
-        from utils.instruments import round_price_for_ticker
-
-        entry_action = "BUY" if direction in ("long", "bullish") else "SELL"
-        stop_action = "SELL" if entry_action == "BUY" else "BUY"
-        rounded_entry_limit = (
-            round_price_for_ticker(float(entry_limit_price), ticker)
-            if entry_limit_price is not None
-            else None
-        )
-        rounded_stop = round_price_for_ticker(float(stop_price), ticker)
-        parent_oid = self._ib.client.getReqId()
-        stop_oid = self._ib.client.getReqId()
-
-        parent_order: Order
-        if entry_type == "limit":
-            assert rounded_entry_limit is not None
-            parent_order = LimitOrder(
-                entry_action,
-                quantity,
-                rounded_entry_limit,
-                orderId=parent_oid,
-                transmit=False,
-                outsideRth=True,
-                tif="GTC",
-            )
-        else:
-            parent_order = MarketOrder(
-                entry_action,
-                quantity,
-                orderId=parent_oid,
-                transmit=False,
-                tif="GTC",
-            )
-
-        stop_order = StopOrder(
-            stop_action,
-            quantity,
-            rounded_stop,
-            orderId=stop_oid,
-            parentId=parent_oid,
-            transmit=True,
-            outsideRth=True,
-            tif="GTC",
-        )
-
-        parent_placed = False
-        try:
-            parent_trade = self._ib.placeOrder(contract, parent_order)
-            self._orders[int(parent_oid)] = parent_trade
-            parent_placed = True
-            stop_trade = self._ib.placeOrder(contract, stop_order)
-            self._orders[int(stop_oid)] = stop_trade
-        except Exception as e:  # noqa: BLE001 — IBKR placement failure
-            log_error(f"Parent+stop placement failed for {ticker}: {e}")
-            if parent_placed:
-                # Parent went through but stop didn't. The parent is held with
-                # transmit=False and won't activate at IBKR, but it still occupies
-                # an orderId — cancel it so it doesn't surface as an orphan.
-                try:
-                    self._ib.cancelOrder(parent_order)
-                except Exception as ce:  # noqa: BLE001
-                    log_warning(f"Failed to cancel orphan parent {parent_oid}: {ce}")
-            empty["error"] = f"placement_error:{e}"
-            return empty
-
-        entry_desc = f"LMT @ ${rounded_entry_limit:.2f}" if entry_type == "limit" else "MKT"
-        log_info(
-            f"IBKR parent+stop placed: {entry_action} {quantity} {ticker} {entry_desc} "
-            f"(parent={parent_oid}, guard_stop={stop_oid} @ ${rounded_stop:.2f})"
-        )
-        return {
-            "ok": True,
-            "entry_order_id": parent_oid,
-            "stop_order_id": stop_oid,
-            "error": None,
-        }
-
-    async def place_oca_exits(
-        self,
-        ticker: str,
-        direction: str,
-        stop_price: float,
-        stop_quantity: int,
-        tp_slots: list[BracketTPSlot],
-        oca_group: str,
-    ) -> OcaExitsResult:
-        """Place stop + N TPs as a single OCA group. Phase 2 of bracket flow.
-
-        Called after the parent has filled. No parentId — children activate
-        immediately on submission, OCA group provides the cancel-on-fill cascade
-        for scale-out semantics.
-
-        ocaType=2 (REDUCE_WITH_BLOCK): when any leg fills its quantity, all
-        siblings have their quantity reduced by the filled amount. A sibling
-        whose qty hits zero is auto-cancelled. This is what gives us multi-TP
-        scale-out: stop=2, TP1=1, TP2=1 → after TP1 fills, stop reduces 2→1
-        and TP2 reduces 1→0 (cancelled). See plans/bracket-redesign.md.
-
-        Caller is responsible for the marketability check before invoking this:
-        every TP price must be on the non-marketable side of current market for
-        the position direction. A marketable exit will fill before its siblings
-        finish submission and cause an "OCA group is already filled" rejection.
-
-        Args:
-            ticker: Internal ticker (e.g., "MNQ")
-            direction: "long"/"bullish" or "short"/"bearish" of the trade
-            stop_price: Absolute stop trigger price
-            stop_quantity: Stop qty (typically equals position qty)
-            tp_slots: List of TP slots. Each has absolute price + qty + metadata.
-            oca_group: Unique OCA group label (e.g., "kx_<uuid8>")
-
-        Returns:
-            OcaExitsResult. On any placement failure, already-placed legs are
-            cancelled in cleanup before returning ok=False.
-        """
-        if not tp_slots:
-            raise ValueError("place_oca_exits requires at least one TP slot")
-        if stop_price is None or stop_price <= 0:
-            raise ValueError(f"Invalid stop_price: {stop_price}")
-        if stop_quantity <= 0:
-            raise ValueError(f"Invalid stop_quantity: {stop_quantity}")
-        if not oca_group:
-            raise ValueError("oca_group required")
-
-        empty: OcaExitsResult = {
-            "ok": False,
-            "stop_order_id": None,
-            "tp_order_ids": {},
-            "error": None,
-        }
-
-        if not self.is_connected():
-            log_warning(f"Cannot place OCA exits: not connected (ticker={ticker})")
-            empty["error"] = "not_connected"
-            return empty
-
-        contract = self._qualified_contracts.get(ticker)
-        if not contract:
-            log_error(f"No qualified contract for {ticker}")
-            empty["error"] = "no_contract"
-            return empty
-
-        from utils.instruments import round_price_for_ticker
-
-        exit_action = "SELL" if direction in ("long", "bullish") else "BUY"
-        rounded_stop = round_price_for_ticker(stop_price, ticker)
-
-        stop_oid = self._ib.client.getReqId()
-        stop_order = StopOrder(
-            exit_action,
-            stop_quantity,
-            rounded_stop,
-            orderId=stop_oid,
-            transmit=True,
-            outsideRth=True,
-            tif="GTC",
-            ocaGroup=oca_group,
-            ocaType=2,
-        )
-
-        tp_orders: list[tuple[Order, BracketTPSlot, float]] = []
-        for slot in tp_slots:
-            tp_oid = self._ib.client.getReqId()
-            rounded_tp = round_price_for_ticker(float(slot["price"]), ticker)
-            tp_order = LimitOrder(
-                exit_action,
-                int(slot["quantity"]),
-                rounded_tp,
-                orderId=tp_oid,
-                transmit=True,
-                outsideRth=True,
-                tif="GTC",
-                ocaGroup=oca_group,
-                ocaType=2,
-            )
-            tp_orders.append((tp_order, slot, rounded_tp))
-
-        placed: list[IBTrade] = []
-        try:
-            for order in (stop_order, *(o for o, _, _ in tp_orders)):
-                ib_trade = self._ib.placeOrder(contract, order)
-                placed.append(ib_trade)
-                self._orders[int(order.orderId)] = ib_trade
-        except Exception as e:  # noqa: BLE001 — IBKR placement failure
-            log_error(f"OCA exits placement failed for {ticker}: {e}")
-            for ib_trade in placed:
-                try:
-                    self._ib.cancelOrder(ib_trade.order)
-                except Exception as ce:  # noqa: BLE001
-                    log_warning(f"Cleanup cancel failed for orderId={ib_trade.order.orderId}: {ce}")
-            empty["error"] = f"placement_error:{e}"
-            return empty
-
-        tp_order_ids: dict[str, dict[str, object]] = {}
-        for order, slot, _rounded_tp in tp_orders:
-            tp_order_ids[str(order.orderId)] = {
-                "target_index": int(slot["target_index"]),
-                "level": slot["level"],
-                "quantity": int(slot["quantity"]),
-            }
-
-        tp_summary = ", ".join(
-            f"tp{i + 1}={o.orderId} qty={s['quantity']} @ ${rt:.2f}"
-            for i, (o, s, rt) in enumerate(tp_orders)
-        )
-        log_info(
-            f"IBKR OCA exits placed: {exit_action} {ticker} "
-            f"(stop={stop_oid} qty={stop_quantity} @ ${rounded_stop:.2f}, "
-            f"{tp_summary}, oca={oca_group})"
-        )
-
-        return {
-            "ok": True,
-            "stop_order_id": stop_oid,
-            "tp_order_ids": tp_order_ids,
-            "error": None,
-        }
-
     async def place_native_bracket(
         self,
         *,
@@ -623,22 +335,16 @@ class IBKRClient:
 
         IBKR holds parent+children server-side until parent fills, then
         activates SL and TP atomically. On either child filling, the broker
-        auto-cancels the sibling (native bracket cleanup). No OCA group and
-        no Keryx-side coordination required for the cleanup-on-fill path —
-        contrast with `place_oca_exits`, which uses an explicit OCA group
-        because it has to glue an N-leg structure (1 stop + N TPs) that
-        IBKR can't represent natively.
+        auto-cancels the sibling (native bracket cleanup) — no Keryx-side
+        coordination required for the cleanup-on-fill path.
 
-        parent qty == sl qty == tp qty by construction. This is the design
-        precondition that lets us use parentId for the SL+TP (the qty
-        equality the legacy place_parent_order docstring discusses) — the
-        new design pre-splits multi-TP trades into N single-qty brackets,
-        so no leg ever has a different qty than its siblings.
+        parent qty == sl qty == tp qty by construction. The new design
+        pre-splits multi-TP trades into N single-qty brackets, so no leg
+        ever has a different qty than its siblings.
 
         Caller is responsible for the marketability check on sl_price and
         tp_price. A marketable price will fill before the bracket finishes
-        submission and trip the same race conditions place_oca_exits warns
-        about.
+        submission and trip race conditions on the cleanup path.
 
         On partial placement failure, already-placed legs are cancelled
         before returning ok=False, so an ok=False result means no live
@@ -775,54 +481,6 @@ class IBKRClient:
             "tp_order_id": tp_oid,
             "error": None,
         }
-
-    async def place_emergency_stop(
-        self,
-        ticker: str,
-        direction: str,
-        quantity: int,
-        stop_price: float,
-    ) -> Optional[int]:
-        """Place a single STOP order with no OCA group. Used as a fallback when
-        OCA exit placement fails twice — at minimum the position has stop
-        protection. No TPs. Caller is responsible for alerting and state
-        management.
-
-        Returns IBKR order ID, or None on failure.
-        """
-        if not self.is_connected():
-            log_warning(f"Cannot place emergency stop: not connected (ticker={ticker})")
-            return None
-
-        contract = self._qualified_contracts.get(ticker)
-        if not contract:
-            log_error(f"No qualified contract for {ticker}")
-            return None
-
-        from utils.instruments import round_price_for_ticker
-
-        exit_action = "SELL" if direction in ("long", "bullish") else "BUY"
-        rounded_stop = round_price_for_ticker(stop_price, ticker)
-
-        try:
-            order = StopOrder(
-                exit_action,
-                quantity,
-                rounded_stop,
-                outsideRth=True,
-                tif="GTC",
-            )
-            ib_trade = self._ib.placeOrder(contract, order)
-            order_id: int = ib_trade.order.orderId
-            self._orders[order_id] = ib_trade
-            log_warning(
-                f"IBKR EMERGENCY STOP placed: {exit_action} {quantity} {ticker} "
-                f"@ ${rounded_stop:.2f} (orderId={order_id}) — TPs missing"
-            )
-            return order_id
-        except Exception as e:  # noqa: BLE001 — IBKR placement failure
-            log_error(f"Emergency stop placement failed for {ticker}: {e}")
-            return None
 
     async def modify_order(
         self,

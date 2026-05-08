@@ -253,14 +253,6 @@ class BracketController:
             if first_entry_oid is None and entry_oid is not None:
                 first_entry_oid = int(entry_oid)
 
-        # Stamp the first entry orderId on the trade-level entry_order_id field too,
-        # so any caller still reading that field sees something meaningful while
-        # Chunk 9 hasn't dropped it yet. The exec service routes via brackets first.
-        if first_entry_oid is not None:
-            await self._trade_repo.update_broker_order_ids(
-                trade_id, entry_order_id=str(first_entry_oid)
-            )
-
         await self._trade_logger.log(
             trade_id,
             f"NATIVE BRACKETS PLACED: {len(succeeded)} brackets "

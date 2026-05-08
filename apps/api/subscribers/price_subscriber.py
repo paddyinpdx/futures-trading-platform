@@ -411,11 +411,8 @@ class TradeOpenedSubscriber:
                 entry_price = float(trade.get("entry_price", 0) or 0)
                 trade_id = str(trade.get("id", ""))[:8]
                 source = event.alert_source or "?"
-                ibkr_id = trade.get("entry_order_id")
                 body = f"{ticker} {direction.capitalize()} @ {entry_price:.2f}\n"
                 body += f"Source: {source} | ID: {trade_id}"
-                if ibkr_id:
-                    body += f" | IBKR: {ibkr_id}"
                 await send_push("Trade Opened", body)
             except Exception:  # noqa: BLE001 - push must never block
                 log_error("Failed to send trade opened push notification")
@@ -456,7 +453,6 @@ class TradeClosedSubscriber:
                 pnl_points = float(trade.get("pnl_points", 0) or 0)
                 pnl_dollars = get_trade_pnl_dollars(trade)
                 trade_id = str(trade.get("id", ""))[:8]
-                ibkr_id = trade.get("entry_order_id")
                 exit_reason = event.exit_reason
                 sign = "+" if pnl_points >= 0 else ""
                 body = (
@@ -464,8 +460,6 @@ class TradeClosedSubscriber:
                 )
                 body += f"{sign}{pnl_points:.2f} pts / {sign}${pnl_dollars:.2f}\n"
                 body += f"ID: {trade_id}"
-                if ibkr_id:
-                    body += f" | IBKR: {ibkr_id}"
                 await send_push("Trade Closed", body)
             except Exception:  # noqa: BLE001 - push must never block
                 log_error("Failed to send trade closed push notification")

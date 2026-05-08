@@ -35,7 +35,6 @@ from domain.types import (
     BrokerOpenOrderDict,
     BrokerPositionDict,
     TradeRow,
-    parse_tp_order_ids,
 )
 from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
 from repositories.trades import TradeRepository
@@ -724,30 +723,21 @@ class IBKRReconciliationService:
     ) -> set[str]:
         """All IBKR order IDs Keryx considers 'owned' across open trades.
 
-        Pulls per-bracket order IDs from `brackets_by_trade` (new path) plus
-        the legacy denormalized fields on the trade row (kept until Chunk 9
-        drops them) and exit_order_ids (Keryx-issued MKT exits).
+        Walks per-bracket order IDs in `brackets_by_trade` plus
+        Keryx-issued MKT exit IDs in `exit_order_ids` on the trade row.
         """
         known: set[str] = set()
         for t in open_trades:
-            # Legacy fields — empty for new-design trades but present for
-            # whatever might still flow through the old path.
-            for k in ("entry_order_id", "stop_order_id"):
-                v = t.get(k)
-                if v:
-                    known.add(str(v))
-            for v in t.get("exit_order_ids") or []:
-                if v:
-                    known.add(str(v))
-            known.update(_safe_tp_oids(t.get("tp_order_ids")))
-            # Per-bracket order IDs (the new design).
+            for exit_oid in t.get("exit_order_ids") or []:
+                if exit_oid:
+                    known.add(str(exit_oid))
             tid = t.get("id")
             if isinstance(tid, UUID):
                 for b in brackets_by_trade.get(tid, []):
                     for key in ("entry_order_id", "stop_order_id", "tp_order_id"):
-                        v = b.get(key)
-                        if v:
-                            known.add(str(v))
+                        bracket_oid = b.get(key)
+                        if bracket_oid:
+                            known.add(str(bracket_oid))
         return known
 
 
@@ -755,18 +745,3 @@ async def _none_status() -> None:
     """Awaitable that resolves to None — gather-friendly placeholder for
     the absent leg in `_check_stale_references`'s paired SL/TP lookup."""
     return None
-
-
-def _safe_tp_oids(raw: object) -> list[str]:
-    """Extract TP order-id keys, swallowing corrupt JSON.
-
-    The reconciliation loop must never die on malformed DB rows; a stray
-    exception on one trade's tp_order_ids would mask mismatches on every
-    other trade in the same cycle. Shared ``parse_tp_order_ids`` lets the
-    JSONDecodeError propagate — here we downgrade it to "no TPs known",
-    the same effect as an empty dict for reconciliation purposes.
-    """
-    try:
-        return [str(k) for k in parse_tp_order_ids(raw).keys()]
-    except (ValueError, TypeError):
-        return []

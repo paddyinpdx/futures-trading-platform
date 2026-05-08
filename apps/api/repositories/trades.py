@@ -8,7 +8,6 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-from collections.abc import Mapping
 from typing import Dict, List, Literal, Optional, Union, cast
 from uuid import UUID, uuid4
 
@@ -125,7 +124,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
                     t.get("remaining_quantity"),
                     t.get("trade_alert_qualification_id"),
                     t.get("manual", False),
-                    t.get("entry_order_id"),
                     t.get("tags", ""),
                     t.get("price_source", "live"),
                     _json.dumps(cs) if isinstance(cs, (dict, list)) else cs,
@@ -140,7 +138,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
                     t.get("tighter_stop_triggered", False),
                     t.get("max_drawdown_pts"),
                     t.get("peak_pnl_pts"),
-                    t.get("stop_order_id"),
                     t.get("ema_reclaimed", False),
                     t.get("ema_reclaim_start"),
                     t.get("fvgrev_invalid_price"),
@@ -160,7 +157,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
             "remaining_quantity",
             "trade_alert_qualification_id",
             "manual",
-            "entry_order_id",
             "tags",
             "price_source",
             "config_snapshot",
@@ -175,7 +171,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
             "tighter_stop_triggered",
             "max_drawdown_pts",
             "peak_pnl_pts",
-            "stop_order_id",
             "ema_reclaimed",
             "ema_reclaim_start",
             "fvgrev_invalid_price",
@@ -446,10 +441,8 @@ class TradeRepository(BaseRepository):
         return cast(TradeRow, row) if row else None
 
     async def find_by_order_id(self, order_id: str) -> Optional[TradeRow]:
-        """
-        Find a trade by IBKR order ID — checks both per-bracket order IDs in
-        `trade_brackets` (new path) and the legacy denormalized fields on
-        `trades` (left in place until Chunk 9 drops them).
+        """Find a trade by IBKR order ID via per-bracket order IDs in
+        `trade_brackets` or Keryx-issued exit orders in `exit_order_ids`.
 
         Args:
             order_id: IBKR order ID string
@@ -472,9 +465,6 @@ class TradeRepository(BaseRepository):
                        OR tp_order_id = $1
                 )
                 OR $1 = ANY(t.exit_order_ids)
-                OR t.entry_order_id = $1
-                OR t.stop_order_id = $1
-                OR t.tp_order_ids ? $1
             )
             AND t.status IN ('open', 'closing', 'pending', 'closed')
             ORDER BY t.opened_at DESC,
@@ -489,6 +479,24 @@ class TradeRepository(BaseRepository):
             order_id,
         )
         return cast(TradeRow, row) if row else None
+
+    async def trade_has_brackets(self, trade_id: UUID) -> bool:
+        """True if any bracket exists for this trade with a placed parent orderId.
+
+        Replaces the legacy `trade.entry_order_id IS NOT NULL` predicate that
+        gated broker-side actions before per-bracket bookkeeping.
+        """
+        row = await self.fetchrow(
+            """
+            SELECT 1
+            FROM trade_brackets
+            WHERE trade_id = $1
+              AND entry_order_id IS NOT NULL
+            LIMIT 1
+            """,
+            trade_id,
+        )
+        return row is not None
 
     # ------------------------------------------------------------------
     # trade_brackets CRUD (parallel-native-brackets redesign)
@@ -648,30 +656,6 @@ class TradeRepository(BaseRepository):
             """
             UPDATE trades
             SET exit_order_ids = array_append(exit_order_ids, $2)
-            WHERE id = $1
-            """,
-            trade_id,
-            order_id,
-        )
-
-    async def update_tp_order_ids(self, trade_id: UUID, tp_order_ids: Mapping[str, object]) -> None:
-        """Set the tp_order_ids JSONB on a trade."""
-        await self.execute(
-            """
-            UPDATE trades
-            SET tp_order_ids = $2::jsonb
-            WHERE id = $1
-            """,
-            trade_id,
-            json.dumps(tp_order_ids),
-        )
-
-    async def remove_tp_order_id(self, trade_id: UUID, order_id: str) -> None:
-        """Remove a single TP order ID from the mapping after fill."""
-        await self.execute(
-            """
-            UPDATE trades
-            SET tp_order_ids = tp_order_ids - $2
             WHERE id = $1
             """,
             trade_id,
@@ -1192,11 +1176,11 @@ class TradeRepository(BaseRepository):
     async def reset_pending_for_resubmit(self, trade_id: UUID) -> Optional[TradeRow]:
         """Atomic reset for the edit cancel-and-recreate flow.
 
-        After bracket.request_close has cancelled the parent (leaving the row
-        in bracket_state='cancelled'), this clears entry_order_id and moves
-        bracket_state back to 'pending' so a fresh submit_bracket will accept
-        the row. CAS-guarded on bracket_state IN ('cancelled','pending') so a
-        racing flow that already advanced the row cannot be clobbered.
+        After bracket.request_close has cancelled the parents (leaving the row
+        in bracket_state='cancelled'), this moves bracket_state back to
+        'pending' so a fresh submit_bracket will accept the row. CAS-guarded
+        on bracket_state IN ('cancelled','pending') so a racing flow that
+        already advanced the row cannot be clobbered.
 
         Returns the updated row, or None if the CAS didn't match.
         """
@@ -1205,14 +1189,12 @@ class TradeRepository(BaseRepository):
             if cached is None or cached.get("bracket_state") not in ("cancelled", "pending"):
                 return None
             cached["bracket_state"] = "pending"
-            cached["entry_order_id"] = None
             _bump_generation()
             return cast(TradeRow, cached)
 
         query = """
             UPDATE trades
-            SET bracket_state = 'pending',
-                entry_order_id = NULL
+            SET bracket_state = 'pending'
             WHERE id = $1 AND bracket_state IN ('cancelled', 'pending')
             RETURNING *
         """
@@ -1244,47 +1226,6 @@ class TradeRepository(BaseRepository):
             """
             rows = await self.fetch(query, states)
         return [cast(TradeRow, r) for r in rows]
-
-    async def update_broker_order_ids(
-        self,
-        trade_id: UUID,
-        entry_order_id: Optional[str] = None,
-        stop_order_id: Optional[str] = None,
-    ) -> Optional[TradeRow]:
-        """
-        Update broker order IDs on a trade.
-
-        Called after placing entry/stop orders on IBKR to track order IDs.
-
-        Args:
-            trade_id: The trade UUID
-            entry_order_id: IBKR order ID for entry market order
-            stop_order_id: IBKR order ID for stop loss order
-
-        Returns:
-            Updated trade row, or None if not found
-        """
-        sets: list[str] = []
-        params: list[object] = []
-        idx = 1
-
-        if entry_order_id is not None:
-            sets.append(f"entry_order_id = ${idx}")
-            params.append(entry_order_id)
-            idx += 1
-        if stop_order_id is not None:
-            sets.append(f"stop_order_id = ${idx}")
-            params.append(stop_order_id)
-            idx += 1
-
-        if not sets:
-            return await self.get_trade_by_id(trade_id)
-
-        sets_str = ", ".join(sets)
-        params.append(trade_id)
-        query = f"UPDATE trades SET {sets_str} WHERE id = ${idx} RETURNING *"
-        row = await self.fetchrow(query, *params)
-        return cast(TradeRow, row) if row else None
 
     async def update_entry_price(
         self,
@@ -1903,7 +1844,6 @@ class TradeRepository(BaseRepository):
                     "remaining_quantity": quantity,
                     "trade_alert_qualification_id": trade_data.get("trade_alert_qualification_id"),
                     "manual": trade_data.get("manual", False),
-                    "entry_order_id": trade_data.get("entry_order_id"),
                     "tags": trade_data.get("tags", ""),
                     "price_source": trade_data.get("price_source", "live"),
                     "config_snapshot": trade_data.get("config_snapshot"),
@@ -1918,7 +1858,6 @@ class TradeRepository(BaseRepository):
                     "tighter_stop_triggered": False,
                     "max_drawdown_pts": Decimal("0"),
                     "peak_pnl_pts": Decimal("0"),
-                    "stop_order_id": None,
                     "ema_reclaimed": False,
                     "ema_reclaim_start": None,
                     "backtest_run_id": trade_data.get("backtest_run_id"),
@@ -1949,16 +1888,16 @@ class TradeRepository(BaseRepository):
                 ticker, trading_account, direction, entry_price, quantity,
                 initial_quantity, remaining_quantity,
                 trade_alert_qualification_id, manual,
-                entry_order_id, tags, price_source,
+                tags, price_source,
                 config_snapshot, exit_settings, status, opened_at,
                 backtest_run_id, ema_at_open, contract_ticker
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $5, $5,
                 $6, $7,
-                $8, $9, $10,
-                $11, $12, 'open', COALESCE($13, NOW()),
-                $14, $15, $16
+                $8, $9,
+                $10, $11, 'open', COALESCE($12, NOW()),
+                $13, $14, $15
             ) RETURNING *
         """,
             trade_data.get("ticker"),
@@ -1968,7 +1907,6 @@ class TradeRepository(BaseRepository):
             quantity,
             trade_data.get("trade_alert_qualification_id"),
             trade_data.get("manual", False),
-            trade_data.get("entry_order_id"),
             trade_data.get("tags", ""),
             trade_data.get("price_source", "live"),
             trade_data.get("config_snapshot"),
@@ -2034,8 +1972,6 @@ class TradeRepository(BaseRepository):
                     "tighter_stop_triggered": False,
                     "max_drawdown_pts": Decimal("0"),
                     "peak_pnl_pts": Decimal("0"),
-                    "entry_order_id": None,
-                    "stop_order_id": None,
                     "tags": "",
                     "price_source": "live",
                     "config_snapshot": None,

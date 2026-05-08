@@ -23,30 +23,27 @@ def _broker_config() -> SystemConfig:
 
 
 def _mock_ibkr() -> MagicMock:
-    """IBKRClient mock with default success responses for the new bracket primitives."""
+    """IBKRClient mock with default success responses for the bracket primitives."""
     ibkr = MagicMock()
     ibkr.is_connected = MagicMock(return_value=True)
     ibkr.place_market_order = AsyncMock(return_value=100)
-    ibkr.place_parent_order = AsyncMock(
-        return_value={
+
+    # Counter so successive native-bracket placements get unique order IDs.
+    counter = {"n": 100}
+
+    def _place_native_bracket(**kwargs):
+        n = counter["n"]
+        counter["n"] += 100
+        return {
             "ok": True,
-            "entry_order_id": 100,
-            "stop_order_id": 150,
+            "entry_order_id": n,
+            "stop_order_id": n + 1,
+            "tp_order_id": n + 2,
             "error": None,
         }
-    )
-    ibkr.place_oca_exits = AsyncMock(
-        return_value={
-            "ok": True,
-            "stop_order_id": 200,
-            "tp_order_ids": {
-                "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                "202": {"target_index": 1, "level": "tp2", "quantity": 1},
-            },
-            "error": None,
-        }
-    )
-    ibkr.place_emergency_stop = AsyncMock(return_value=999)
+
+    ibkr.place_native_bracket = AsyncMock(side_effect=_place_native_bracket)
+    ibkr.modify_order = AsyncMock(return_value=True)
     ibkr.cancel_order = AsyncMock(return_value=True)
     # Cancel cascade: when controller polls for cancellation, report Cancelled.
     ibkr.get_order_status = AsyncMock(
@@ -59,13 +56,19 @@ def _mock_ibkr() -> MagicMock:
     return ibkr
 
 
-async def _setup_open_bracket(db_pool, trade_uuid, *, stop_order_id="200", tp_order_ids=None):
+async def _setup_open_bracket(
+    db_pool,
+    trade_uuid,
+    *,
+    entry_order_id="100",
+    stop_order_id="200",
+    tp_order_ids=None,
+):
     """Wire a real trade row up to look like a fully-bracketed open trade.
 
-    Sets the trade-level state to 'open' AND inserts trade_brackets rows
-    (one per TP slot) so request_modify / request_close drive the new
-    native-bracket flow. Legacy denormalized fields are also stamped for
-    callers that still read them; Chunk 9 will drop those columns.
+    Sets the trade-level state to 'open' and inserts trade_brackets rows
+    (one per TP slot) so request_modify / request_close drive the
+    native-bracket flow.
     """
     import json as _json
 
@@ -94,13 +97,9 @@ async def _setup_open_bracket(db_pool, trade_uuid, *, stop_order_id="200", tp_or
         """
         UPDATE trades
         SET bracket_state = 'open',
-            stop_order_id = $1,
-            tp_order_ids = $2::jsonb,
-            exit_settings = jsonb_set(exit_settings, '{targets}', $3::jsonb)
-        WHERE id = $4
+            exit_settings = jsonb_set(exit_settings, '{targets}', $1::jsonb)
+        WHERE id = $2
         """,
-        stop_order_id,
-        _json.dumps(tp_order_ids),
         _json.dumps(targets),
         trade_uuid,
     )
@@ -116,7 +115,7 @@ async def _setup_open_bracket(db_pool, trade_uuid, *, stop_order_id="200", tp_or
             """,
             trade_uuid,
             i,
-            "100",
+            entry_order_id,
             stop_order_id,
             tp_oid,
         )
@@ -136,10 +135,6 @@ class TestCloseTradeDBState:
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
-        # Set broker order IDs and bracket up (test_data leaves bracket_state='closed').
-        await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1 WHERE id = $2", "100", trade_uuid
-        )
         await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
@@ -189,9 +184,6 @@ class TestCloseTradeDBState:
         trade_id = await test_data.create_trade(direction="short", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
-        await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1 WHERE id = $2", "100", trade_uuid
-        )
         await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
@@ -228,9 +220,6 @@ class TestCloseTradeDBState:
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
-        await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1 WHERE id = $2", "100", trade_uuid
-        )
         await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
@@ -269,12 +258,7 @@ class TestCheckLiveOrdersDB:
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
-        await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1, stop_order_id = $2 WHERE id = $3",
-            "500",
-            "501",
-            trade_uuid,
-        )
+        await _setup_open_bracket(db_pool, trade_uuid, entry_order_id="500", stop_order_id="501")
 
         def status_side_effect(order_id):
             if order_id == 500:
@@ -309,10 +293,7 @@ class TestCheckLiveOrdersDB:
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
-        await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1 WHERE id = $2", "500", trade_uuid
-        )
-        await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="501")
+        await _setup_open_bracket(db_pool, trade_uuid, entry_order_id="500", stop_order_id="501")
 
         def status_side_effect(order_id):
             if order_id == 500:
@@ -357,12 +338,7 @@ class TestCheckLiveOrdersDB:
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
-        await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1, stop_order_id = $2 WHERE id = $3",
-            "500",
-            "501",
-            trade_uuid,
-        )
+        await _setup_open_bracket(db_pool, trade_uuid, entry_order_id="500", stop_order_id="501")
 
         def status_side_effect(order_id):
             if order_id == 500:
@@ -527,12 +503,7 @@ class TestFinalizeCloseEdgeCases:
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
-        await db_pool.execute(
-            "UPDATE trades SET entry_order_id = $1, stop_order_id = $2 WHERE id = $3",
-            "100",
-            "101",
-            trade_uuid,
-        )
+        await _setup_open_bracket(db_pool, trade_uuid, stop_order_id="101")
 
         ibkr = _mock_ibkr()
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")

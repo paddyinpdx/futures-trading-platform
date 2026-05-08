@@ -45,7 +45,6 @@ from domain.types import (
     TighterStopSettingsDict,
     TargetDict,
     TickerPriceInfoDict,
-    parse_tp_order_ids,
     TradeActionResultDict,
     TradeAlertWithQualification,
     TradeCreateInput,
@@ -585,7 +584,7 @@ class TradeService:
                 f"Failed to place pending order at broker; trade {trade['id']} cancelled."
             )
 
-        # Re-fetch so the second event carries entry_order_id + awaiting_entry.
+        # Re-fetch so the second event carries the awaiting_entry bracket_state.
         refreshed = await self.trade_repo.get_trade_by_id(trade["id"])
         if refreshed is None:
             raise RuntimeError(
@@ -594,7 +593,7 @@ class TradeService:
 
         log_info(
             f"Manual pending placed at IBKR: trade={str(trade['id'])[:8]} "
-            f"entry_order_id={entry_oid} limit=${limit_price:.2f}"
+            f"entry_oid={entry_oid} limit=${limit_price:.2f}"
         )
 
         await get_event_bus().publish(
@@ -750,7 +749,7 @@ class TradeService:
             self._ibkr
             and self._ibkr.is_connected()
             and not trade.get("backtest_run_id")
-            and trade.get("entry_order_id")
+            and await self.trade_repo.trade_has_brackets(trade_id)
         ):
             # Enter closing state BEFORE placing exit order to avoid race condition
             # where fill arrives before status is set to 'closing'
@@ -908,10 +907,8 @@ class TradeService:
         """
         Handle a TP limit order fill slice from IBKR.
 
-        Called per-slice by IBKRExecutionService. Executes a partial close for
-        THIS slice only; removal of the order from tp_order_ids is gated on
-        is_final (set by the execution service after querying IBKR order
-        status), so subsequent slices of the same order still resolve.
+        Called per-slice by IBKRExecutionService. Marks the bracket closed
+        on the final slice; subsequent slices of the same order still resolve.
 
         slice_qty is the IBKR-reported share count for this fill. It is capped
         at remaining_quantity to neutralize over-fills (e.g. native parentId
@@ -925,10 +922,22 @@ class TradeService:
             )
             return
 
-        # Resolve which target this fill is for
-        tp_oids = parse_tp_order_ids(trade.get("tp_order_ids"))
-        tp_meta = tp_oids.get(order_id)
-        level = tp_meta["level"] if tp_meta else "unknown"
+        bracket = await self.trade_repo.find_bracket_by_order_id(order_id)
+        if bracket is None or bracket.get("trade_id") != trade_id:
+            log_warning(f"handle_tp_fill: no bracket for order {order_id} on trade {trade_id}")
+            return
+
+        target_index = int(bracket.get("target_index", -1))
+        level = "unknown"
+        es_raw = trade.get("exit_settings")
+        if isinstance(es_raw, str):
+            es_raw = json.loads(es_raw)
+        if isinstance(es_raw, dict):
+            targets_list = es_raw.get("targets")
+            if isinstance(targets_list, list) and 0 <= target_index < len(targets_list):
+                t = targets_list[target_index]
+                if isinstance(t, dict):
+                    level = str(t.get("level") or "unknown")
         exit_reason = f"tp:{level}"
 
         # Cap at remaining to handle bracket over-fills gracefully
@@ -941,8 +950,6 @@ class TradeService:
                 f"handle_tp_fill: trade {trade_id} order {order_id} slice={slice_qty} "
                 f"but remaining={remaining_now} — skipping (likely bracket over-fill)"
             )
-            if is_final:
-                await self.trade_repo.remove_tp_order_id(trade_id, order_id)
             return
 
         # Execute partial close
@@ -958,14 +965,9 @@ class TradeService:
         # has already been auto-cancelled by IBKR (sibling cleanup-on-fill),
         # so there's no broker-side action needed.
         if is_final:
-            bracket = await self.trade_repo.find_bracket_by_order_id(order_id)
-            if bracket is not None and bracket.get("trade_id") == trade_id:
-                await self.trade_repo.update_bracket_state_row(
-                    bracket["id"], "closed", expected_state="open"
-                )
-            # Legacy column upkeep — harmless no-op on new-design trades because
-            # tp_order_ids on the trade row is empty for them.
-            await self.trade_repo.remove_tp_order_id(trade_id, order_id)
+            await self.trade_repo.update_bracket_state_row(
+                bracket["id"], "closed", expected_state="open"
+            )
 
         remaining = partial_result["remaining_quantity"]
 
@@ -1428,8 +1430,11 @@ class TradeService:
                 level_tvid=pc_decision.level_tvid,
             )
 
-            # Place broker exit order for partial close and modify stop quantity
-            if self._ibkr and pc_decision.trade.get("entry_order_id"):
+            # Place broker exit order for partial close. Per-bracket SLs already
+            # match each bracket's chunk size, so no qty rebuild is needed; the
+            # native bracket cleanup paths handle leftover children when the
+            # MKT exit lands.
+            if self._ibkr and await self.trade_repo.trade_has_brackets(pc_decision.trade_id):
                 so_trade = pc_decision.trade
                 so_trade_id = pc_decision.trade_id
                 so_dir = so_trade["direction"]
@@ -1458,26 +1463,6 @@ class TradeService:
                         "partial close exit",
                         "place_market_order returned None",
                     )
-                # Rebuild the OCA group at the new (reduced) quantity. The
-                # controller reads the current stop_loss.price from exit_settings
-                # and sizes legs from remaining_quantity.
-                if (
-                    self.bracket is not None
-                    and so_trade.get("stop_order_id")
-                    and partial_result["remaining_quantity"] > 0
-                ):
-                    so_trade_fresh = await self.trade_repo.get_trade_by_id(so_trade_id)
-                    so_es_raw = so_trade_fresh.get("exit_settings") if so_trade_fresh else None
-                    if isinstance(so_es_raw, str):
-                        so_es_raw = json.loads(so_es_raw)
-                    so_sl_dict = so_es_raw.get("stop_loss") if isinstance(so_es_raw, dict) else None
-                    so_stop_price_now = (
-                        so_sl_dict.get("price") if isinstance(so_sl_dict, dict) else None
-                    )
-                    if isinstance(so_stop_price_now, (int, float)):
-                        await self.bracket.request_modify(
-                            so_trade_id, new_stop_price=float(so_stop_price_now)
-                        )
 
             # Publish partial close event (subscriber handles WebSocket + TTS)
             trade = pc_decision.trade
@@ -1715,7 +1700,7 @@ class TradeService:
             if should_trigger:
                 # If the limit is queued at the broker, IBKR drives the fill
                 # via on_entry_fill — do not double-place via _create_trade.
-                if pending.get("entry_order_id"):
+                if await self.trade_repo.trade_has_brackets(pending["id"]):
                     continue
                 decisions.append(
                     PendingTradeDecision(
@@ -1753,8 +1738,7 @@ class TradeService:
         # otherwise the LMT remains live and could fill against an order Keryx
         # has already given up on.
         for pending in invalidations:
-            pending_entry_oid = pending.get("entry_order_id")
-            if pending_entry_oid and self.bracket is not None:
+            if self.bracket is not None and await self.trade_repo.trade_has_brackets(pending["id"]):
                 try:
                     await self.bracket.request_close(pending)
                 except Exception as e:  # noqa: BLE001 — invalidation must not raise
@@ -1861,153 +1845,162 @@ class TradeService:
         open_trades = await self.trade_repo.get_open_trades_by_ticker(ticker)
         updated: List[TradeRow] = []
         for trade in open_trades:
-            entry_oid = trade.get("entry_order_id")
-            if not entry_oid:
+            brackets = await self.trade_repo.get_brackets_for_trade(trade["id"])
+            entry_oids: list[str] = [
+                str(b["entry_order_id"]) for b in brackets if b.get("entry_order_id")
+            ]
+            if not entry_oids:
                 continue
 
-            # Check entry order fill price
-            status = await self._ibkr.get_order_status(int(entry_oid))
-            if status and status.get("status") == "Filled":
-                fill_price = status.get("avgFillPrice")
-                if fill_price and round(float(fill_price), 2) != float(trade["entry_price"]):
-                    old_price = float(trade["entry_price"])
-                    new_price = round(float(fill_price), 2)
-                    log_info(
-                        f"Order {entry_oid} fill price ${new_price:.2f} differs from "
-                        f"entry ${old_price:.2f} — correcting DB"
-                    )
-                    updated_trade = await self.trade_repo.update_entry_price(trade["id"], new_price)
-                    await logger.log(
-                        trade["id"],
-                        f"ENTRY CORRECTED: filled @ ${new_price:.2f} (expected ${old_price:.2f})",
-                    )
+            # Check entry order fill price. Brackets are concurrent MKT entries
+            # on liquid futures so fill prices match within a tick — the first
+            # filled bracket's price is taken as authoritative for correction.
+            entry_fill_price: Optional[float] = None
+            sample_oid: Optional[str] = None
+            for oid in entry_oids:
+                status = await self._ibkr.get_order_status(int(oid))
+                if status and status.get("status") == "Filled":
+                    fp = status.get("avgFillPrice")
+                    if fp:
+                        entry_fill_price = float(fp)
+                        sample_oid = str(oid)
+                        break
+            if entry_fill_price is not None and round(entry_fill_price, 2) != float(
+                trade["entry_price"]
+            ):
+                old_price = float(trade["entry_price"])
+                new_price = round(entry_fill_price, 2)
+                log_info(
+                    f"Order {sample_oid} fill price ${new_price:.2f} differs from "
+                    f"entry ${old_price:.2f} — correcting DB"
+                )
+                updated_trade = await self.trade_repo.update_entry_price(trade["id"], new_price)
+                await logger.log(
+                    trade["id"],
+                    f"ENTRY CORRECTED: filled @ ${new_price:.2f} (expected ${old_price:.2f})",
+                )
 
-                    # Shift stop by the same delta as the entry correction.
-                    # Only request a broker modify if the bracket has been
-                    # placed (stop_order_id present). request_modify also
-                    # updates stop_loss.price in exit_settings.
-                    stop_oid = trade.get("stop_order_id")
-                    if updated_trade:
-                        exit_raw = updated_trade.get("exit_settings")
-                        if isinstance(exit_raw, str):
-                            exit_raw = json.loads(exit_raw)
-                        exit_settings = (
-                            cast(ExitSettingsDict, exit_raw) if isinstance(exit_raw, dict) else None
+                if updated_trade:
+                    exit_raw = updated_trade.get("exit_settings")
+                    if isinstance(exit_raw, str):
+                        exit_raw = json.loads(exit_raw)
+                    exit_settings = (
+                        cast(ExitSettingsDict, exit_raw) if isinstance(exit_raw, dict) else None
+                    )
+                    sl_dict: StopLossSettingsDict | None = (
+                        exit_settings.get("stop_loss") if exit_settings else None
+                    )
+                    current_stop = sl_dict.get("price") if sl_dict else None
+                    if current_stop is not None:
+                        price_delta = new_price - old_price
+                        new_stop = float(current_stop) + price_delta
+                        existing_level = sl_dict.get("level") if sl_dict else None
+                        await self.trade_repo.update_trade_stop_price(
+                            trade["id"], new_stop, stop_level=existing_level
                         )
-                        sl_dict: StopLossSettingsDict | None = (
-                            exit_settings.get("stop_loss") if exit_settings else None
-                        )
-                        current_stop = sl_dict.get("price") if sl_dict else None
-                        if current_stop is not None:
-                            price_delta = new_price - old_price
-                            new_stop = float(current_stop) + price_delta
-                            existing_level = sl_dict.get("level") if sl_dict else None
-                            await self.trade_repo.update_trade_stop_price(
-                                trade["id"], new_stop, stop_level=existing_level
+                        if self.bracket is not None:
+                            ok = await self.bracket.request_modify(
+                                trade["id"], new_stop_price=new_stop
                             )
-                            if stop_oid and self.bracket is not None:
-                                ok = await self.bracket.request_modify(
-                                    trade["id"], new_stop_price=new_stop
+                            if ok:
+                                await logger.log(
+                                    trade["id"],
+                                    f"BROKER STOP ADJUSTED (fill correction): → ${new_stop:.2f}",
                                 )
-                                if ok:
+                            else:
+                                await logger.log_broker_error(
+                                    trade["id"],
+                                    "modify stop (fill correction)",
+                                    f"target=${new_stop:.2f}",
+                                )
+
+                # Recalculate KL TP target_points based on corrected entry
+                if updated_trade:
+                    exit_raw = updated_trade.get("exit_settings")
+                    if isinstance(exit_raw, str):
+                        exit_raw = json.loads(exit_raw)
+                    exit_settings = (
+                        cast(ExitSettingsDict, exit_raw) if isinstance(exit_raw, dict) else None
+                    )
+                    if exit_settings:
+                        targets_list = exit_settings.get("targets")
+                        if isinstance(targets_list, list) and targets_list:
+                            direction = trade["direction"]
+                            is_long = direction in ("long", "bullish")
+                            tp_cfg = exit_settings.get("take_profit")
+                            tp_dict = tp_cfg if isinstance(tp_cfg, dict) else {}
+                            min_dist = float(tp_dict.get("min_level_distance_points", 0))
+                            kl_cfg = tp_dict.get("key_level")
+                            kl_distribution: list[int] = (
+                                kl_cfg.get("distribution", [100])
+                                if isinstance(kl_cfg, dict)
+                                else [100]
+                            )
+                            changed = False
+                            dropped: list[TargetDict] = []
+                            for t in targets_list:
+                                if not isinstance(t, dict):
+                                    continue
+                                level_price = t.get("level_price")
+                                if level_price is not None:
+                                    new_pts = (
+                                        (float(level_price) - new_price)
+                                        if is_long
+                                        else (new_price - float(level_price))
+                                    )
+                                    if new_pts > 0 and new_pts >= min_dist:
+                                        t["points"] = round(new_pts, 2)
+                                        changed = True
+                                    elif t.get("level") != "remainder":
+                                        dropped.append(t)
+                                        changed = True
+                            for d in dropped:
+                                targets_list.remove(d)
+                            if changed:
+                                kl_targets = [
+                                    t
+                                    for t in targets_list
+                                    if isinstance(t, dict)
+                                    and t.get("origin") == "auto"
+                                    and t.get("level") != "remainder"
+                                ]
+                                if dropped and kl_targets:
+                                    total_qty = int(trade.get("quantity", 0))
+                                    new_qtys = distribute_contracts(
+                                        total_qty, kl_distribution, len(kl_targets)
+                                    )
+                                    for kt, nq in zip(kl_targets, new_qtys, strict=False):
+                                        kt["quantity"] = nq
+
+                                targets_list.sort(key=lambda x: float(x.get("points", 0)))
+                                await self.trade_repo.update_trade_targets(
+                                    trade["id"], targets_list
+                                )
+                                for d in dropped:
                                     await logger.log(
                                         trade["id"],
-                                        f"BROKER STOP ADJUSTED (fill correction): → ${new_stop:.2f}",
+                                        f"TARGET DROPPED: {d.get('level')} @ {d.get('level_price')} "
+                                        f"now only {abs(float(d.get('level_price', 0)) - new_price):.1f} pts "
+                                        f"(min {min_dist:.0f} pts)",
                                     )
-                                else:
-                                    await logger.log_broker_error(
+                                for i, lt in enumerate(kl_targets, 1):
+                                    lp = lt.get("level_price")
+                                    price_str = f" (${lp:.2f})" if lp else ""
+                                    await logger.log(
                                         trade["id"],
-                                        "modify stop (fill correction)",
-                                        f"target=${new_stop:.2f}",
+                                        f"TARGET {i} CORRECTED: {lt['level']} @ {lt['points']:.1f} pts{price_str}, qty={lt.get('quantity', '?')}",
                                     )
 
-                    # Recalculate KL TP target_points based on corrected entry
-                    if updated_trade:
-                        exit_raw = updated_trade.get("exit_settings")
-                        if isinstance(exit_raw, str):
-                            exit_raw = json.loads(exit_raw)
-                        exit_settings = (
-                            cast(ExitSettingsDict, exit_raw) if isinstance(exit_raw, dict) else None
-                        )
-                        if exit_settings:
-                            # Recalculate target points for auto-resolved targets
-                            targets_list = exit_settings.get("targets")
-                            if isinstance(targets_list, list) and targets_list:
-                                direction = trade["direction"]
-                                is_long = direction in ("long", "bullish")
-                                tp_cfg = exit_settings.get("take_profit")
-                                tp_dict = tp_cfg if isinstance(tp_cfg, dict) else {}
-                                min_dist = float(tp_dict.get("min_level_distance_points", 0))
-                                kl_cfg = tp_dict.get("key_level")
-                                kl_distribution: list[int] = (
-                                    kl_cfg.get("distribution", [100])
-                                    if isinstance(kl_cfg, dict)
-                                    else [100]
-                                )
-                                changed = False
-                                dropped: list[TargetDict] = []
-                                for t in targets_list:
-                                    if not isinstance(t, dict):
-                                        continue
-                                    level_price = t.get("level_price")
-                                    if level_price is not None:
-                                        new_pts = (
-                                            (float(level_price) - new_price)
-                                            if is_long
-                                            else (new_price - float(level_price))
-                                        )
-                                        if new_pts > 0 and new_pts >= min_dist:
-                                            t["points"] = round(new_pts, 2)
-                                            changed = True
-                                        elif t.get("level") != "remainder":
-                                            dropped.append(t)
-                                            changed = True
-                                    # Manual custom targets keep their points (distance from entry)
-                                for d in dropped:
-                                    targets_list.remove(d)
-                                if changed:
-                                    kl_targets = [
-                                        t
-                                        for t in targets_list
-                                        if isinstance(t, dict)
-                                        and t.get("origin") == "auto"
-                                        and t.get("level") != "remainder"
-                                    ]
-                                    if dropped and kl_targets:
-                                        total_qty = int(trade.get("quantity", 0))
-                                        new_qtys = distribute_contracts(
-                                            total_qty, kl_distribution, len(kl_targets)
-                                        )
-                                        for kt, nq in zip(kl_targets, new_qtys, strict=False):
-                                            kt["quantity"] = nq
+                # NOTE: Do NOT append to `updated` here. This trade is still open —
+                # only its entry price was corrected. Callers treat `updated` as
+                # closed trades (TTS, WebSocket), so adding open trades here
+                # produces a bogus "trade closed, $0 profit" announcement.
 
-                                    targets_list.sort(key=lambda x: float(x.get("points", 0)))
-                                    await self.trade_repo.update_trade_targets(
-                                        trade["id"], targets_list
-                                    )
-                                    for d in dropped:
-                                        await logger.log(
-                                            trade["id"],
-                                            f"TARGET DROPPED: {d.get('level')} @ {d.get('level_price')} "
-                                            f"now only {abs(float(d.get('level_price', 0)) - new_price):.1f} pts "
-                                            f"(min {min_dist:.0f} pts)",
-                                        )
-                                    for i, lt in enumerate(kl_targets, 1):
-                                        lp = lt.get("level_price")
-                                        price_str = f" (${lp:.2f})" if lp else ""
-                                        await logger.log(
-                                            trade["id"],
-                                            f"TARGET {i} CORRECTED: {lt['level']} @ {lt['points']:.1f} pts{price_str}, qty={lt.get('quantity', '?')}",
-                                        )
-
-                    # NOTE: Do NOT append to `updated` here. This trade is still open —
-                    # only its entry price was corrected. Callers treat `updated` as
-                    # closed trades (TTS, WebSocket), so adding open trades here
-                    # produces a bogus "trade closed, $0 profit" announcement.
-
-            # Check if IBKR stop order was triggered/filled directly
-            stop_oid = trade.get("stop_order_id")
-            if stop_oid:
+            # Check if any bracket's stop fired without our awareness.
+            for b in brackets:
+                stop_oid = b.get("stop_order_id")
+                if not stop_oid:
+                    continue
                 stop_status = await self._ibkr.get_order_status(int(stop_oid))
                 if stop_status and stop_status.get("status") == "Filled":
                     stop_fill_price = stop_status.get("avgFillPrice")
@@ -2028,12 +2021,13 @@ class TradeService:
                                 exit_price=float(stop_fill_price),
                                 reason="stop_loss",
                             )
-                            if closed_trade and trade not in updated:
+                            if closed_trade:
                                 updated.append(closed_trade)
                         except Exception as e:  # noqa: BLE001 - stop fill close is best-effort
                             log_warning(
                                 f"Failed to close trade {trade['id']} after IBKR stop fill: {e}"
                             )
+                        break  # Only close once per trade even if multiple SLs fired
         return updated
 
     # =========================================================================
@@ -2698,8 +2692,8 @@ class TradeService:
                 # trade row; raise to abort the open_trade call up the stack.
                 raise ValueError("Broker entry order failed — trade cancelled")
 
-            # Re-read trade so callers see the persisted entry_order_id and
-            # awaiting_entry bracket_state set by BracketController.
+            # Re-read trade so callers see the awaiting_entry bracket_state
+            # set by BracketController.
             updated_trade = await self.trade_repo.get_trade_by_id(trade["id"])
             if updated_trade:
                 trade = updated_trade
@@ -2962,16 +2956,16 @@ class TradeService:
         return False
 
     async def _cancel_broker_orders_for_trade(self, trade: TradeRow) -> bool:
-        """Close the bracket via BracketController.request_close.
+        """Close all live brackets via BracketController.request_close.
 
-        Cancels the OCA group (cascades to all members) and places a market
-        exit for the remaining position quantity. Returns True on success,
-        False on failure (the trade stays in 'closing'; reconciler retries).
+        Per-bracket cancels of TPs and SLs, then a single combined market exit
+        for the remaining position. Returns True on success, False on failure
+        (the trade stays in 'closing'; reconciler retries).
         """
         if not self._ibkr or not self._ibkr.is_connected() or self.bracket is None:
             return True  # Not connected — nothing to cancel, proceed with DB close
 
-        if not trade.get("entry_order_id"):
+        if not await self.trade_repo.trade_has_brackets(trade["id"]):
             return True
 
         trade_id = trade["id"]

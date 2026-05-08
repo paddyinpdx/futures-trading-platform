@@ -535,7 +535,6 @@ class TradeItem(BaseModel):
 
     # Additional fields
     tags: Optional[str] = Field(default=None, description="Trade tags")
-    entry_order_id: Optional[str] = Field(default=None, description="Entry order ID")
     live: Optional[bool] = Field(default=None, description="Is live trade")
 
     class Config:

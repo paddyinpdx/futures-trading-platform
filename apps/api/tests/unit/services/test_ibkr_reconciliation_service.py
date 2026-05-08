@@ -93,6 +93,7 @@ def mock_trade_repo():
         )
         if explicit:
             return explicit
+        entry_oid = target.get("entry_order_id")
         stop_oid = target.get("stop_order_id")
         tp_oids_raw = target.get("tp_order_ids") or {}
         # Some legacy tests stash this as a JSON string (asyncpg JSONB pattern).
@@ -106,11 +107,11 @@ def mock_trade_repo():
                 tp_oids_dict = {}
         else:
             tp_oids_dict = tp_oids_raw
-        if not stop_oid and not tp_oids_dict:
+        if not stop_oid and not tp_oids_dict and not entry_oid:
             return []
         # One bracket per TP slot, all sharing the trade's stop. If only stop
-        # exists (no TPs), emit a single TP-less bracket so unprotected checks
-        # observe the stop's status.
+        # or entry exists (no TPs), emit a single TP-less bracket so the
+        # _collect_known_order_ids walker still sees the entry/stop OIDs.
         if tp_oids_dict:
             return [
                 {

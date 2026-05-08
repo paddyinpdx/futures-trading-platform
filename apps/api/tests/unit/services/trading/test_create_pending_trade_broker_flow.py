@@ -1,13 +1,13 @@
 """Tests for the broker-aware create_pending_trade flow.
 
 Covers:
-- Backtest mode is a no-op at the broker (no place_parent_order call).
+- Backtest mode is a no-op at the broker (no place_native_bracket call).
 - Live mode without a resolved stop_loss.price raises and cancels the row
   rather than placing a broker order with an unbuildable bracket.
 - Live mode where submit_bracket fails raises and the row ends cancelled
   (no Keryx-only zombie pending row).
-- Live mode success places the parent and re-fetches the row so the second
-  TradePendingEvent carries entry_order_id + bracket_state='awaiting_entry'.
+- Live mode success places parents and re-fetches the row so the second
+  TradePendingEvent carries bracket_state='awaiting_entry'.
 
 Real DB via testcontainers, real BracketController + TradeRepository,
 mock IBKRClient — the only true external boundary.
@@ -76,7 +76,7 @@ def _alert_dict():
 
 @pytest.mark.asyncio
 async def test_backtest_skips_broker_placement(db, mock_ibkr):
-    """backtest_run_id is not None → no place_parent_order call, row stays pending."""
+    """backtest_run_id is not None → no place_native_bracket call, row stays pending."""
     service = TradeService(db, _CONFIG, ibkr_client=mock_ibkr)
 
     # Set up a backtest_runs row to satisfy the FK on trades.backtest_run_id.
@@ -116,10 +116,11 @@ async def test_backtest_skips_broker_placement(db, mock_ibkr):
             quantity_override=1,
         )
 
-    mock_ibkr.place_parent_order.assert_not_called()
-    row = await db.fetchrow("SELECT status, entry_order_id FROM trades WHERE id = $1", trade["id"])
+    mock_ibkr.place_native_bracket.assert_not_called()
+    row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", trade["id"])
     assert row["status"] == "pending"
-    assert row["entry_order_id"] is None
+    brackets = await db.fetch("SELECT 1 FROM trade_brackets WHERE trade_id = $1", trade["id"])
+    assert len(brackets) == 0
 
 
 @pytest.mark.asyncio
@@ -159,7 +160,7 @@ async def test_live_missing_stop_raises_before_insert(db, mock_ibkr):
                 quantity_override=1,
             )
 
-    mock_ibkr.place_parent_order.assert_not_called()
+    mock_ibkr.place_native_bracket.assert_not_called()
     rows = await db.fetch("SELECT status FROM trades WHERE ticker = 'MES'")
     assert len(rows) == 0
 
@@ -214,9 +215,9 @@ async def test_live_submit_failure_raises_and_cancels_row(db, mock_ibkr):
 
 @pytest.mark.asyncio
 async def test_live_success_places_parent_and_publishes_second_event(db, mock_ibkr):
-    """Happy path: parent placed → entry_order_id set, bracket_state='awaiting_entry',
-    two TradePendingEvent publishes (one before submit, one after carrying the new
-    broker fields)."""
+    """Happy path: parent placed → bracket_state='awaiting_entry', two
+    TradePendingEvent publishes (one before submit, one after the bracket
+    is queued at IBKR)."""
     service = TradeService(db, _CONFIG, ibkr_client=mock_ibkr)
 
     config_svc = MagicMock()
@@ -251,14 +252,11 @@ async def test_live_success_places_parent_and_publishes_second_event(db, mock_ib
 
     mock_ibkr.place_native_bracket.assert_awaited()
     row = await db.fetchrow(
-        "SELECT status, bracket_state, entry_order_id FROM trades WHERE id = $1",
+        "SELECT status, bracket_state FROM trades WHERE id = $1",
         UUID(str(trade["id"])),
     )
     assert row["status"] == "pending"
     assert row["bracket_state"] == "awaiting_entry"
-    # First bracket's parent orderId is recorded on the trade-level legacy field
-    # too (for callers still reading it). Bracket rows hold the per-bracket IDs.
-    assert row["entry_order_id"] == "12345"
     brackets = await db.fetch(
         "SELECT entry_order_id FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
         UUID(str(trade["id"])),

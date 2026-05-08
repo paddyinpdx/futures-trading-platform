@@ -1814,7 +1814,6 @@ class TestCreateTrade:
             "trading_account": "Test",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
-            "entry_order_id": "12345",
             "tags": "reversal,key-level",
             "price_source": "IBKR",
             "config_snapshot": '{"tighter_stop": true}',
@@ -2127,11 +2126,11 @@ class TestCloseTrade:
             INSERT INTO trades (
                 ticker, trading_account, direction,
                 entry_price, status, opened_at,
-                bracket_state, stop_order_id
+                bracket_state
             )
             VALUES ('MES', 'Test', 'long',
                     6000.00, 'open', NOW(),
-                    'open', '12345')
+                    'open')
             RETURNING id
         """)
 
@@ -2688,16 +2687,16 @@ class TestResetPendingForResubmit:
 
     @pytest.mark.asyncio
     async def test_resets_cancelled_row_to_pending(self, db):
-        """After bracket.request_close cancels the parent (bracket_state='cancelled'),
-        the reset clears entry_order_id and moves bracket_state back to 'pending'
-        so submit_bracket's CAS will accept the row."""
+        """After bracket.request_close cancels the parents (bracket_state='cancelled'),
+        the reset moves bracket_state back to 'pending' so submit_bracket's CAS
+        will accept the row."""
         repo = TradeRepository(db)
         trade_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                status, opened_at, bracket_state, entry_order_id)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'cancelled', '999')
+                                status, opened_at, bracket_state)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'cancelled')
             """,
             trade_id,
         )
@@ -2706,12 +2705,11 @@ class TestResetPendingForResubmit:
 
         assert result is not None
         assert result["bracket_state"] == "pending"
-        assert result["entry_order_id"] is None
 
     @pytest.mark.asyncio
     async def test_idempotent_on_already_pending_row(self, db):
         """A row that's already pending (no broker order ever placed) accepts
-        the reset as a no-op equivalent — entry_order_id was already NULL."""
+        the reset as a no-op equivalent."""
         repo = TradeRepository(db)
         trade_id = uuid4()
         await db.execute(
@@ -2727,7 +2725,6 @@ class TestResetPendingForResubmit:
 
         assert result is not None
         assert result["bracket_state"] == "pending"
-        assert result["entry_order_id"] is None
 
     @pytest.mark.asyncio
     async def test_cas_rejects_when_bracket_state_is_advanced(self, db):
@@ -2738,8 +2735,8 @@ class TestResetPendingForResubmit:
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                status, opened_at, bracket_state, entry_order_id)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'awaiting_entry', '777')
+                                status, opened_at, bracket_state)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'awaiting_entry')
             """,
             trade_id,
         )
@@ -2748,8 +2745,5 @@ class TestResetPendingForResubmit:
 
         assert result is None
 
-        row = await db.fetchrow(
-            "SELECT bracket_state, entry_order_id FROM trades WHERE id = $1", trade_id
-        )
+        row = await db.fetchrow("SELECT bracket_state FROM trades WHERE id = $1", trade_id)
         assert row["bracket_state"] == "awaiting_entry"
-        assert row["entry_order_id"] == "777"

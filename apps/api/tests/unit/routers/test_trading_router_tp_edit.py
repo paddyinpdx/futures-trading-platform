@@ -64,12 +64,13 @@ def _open_long_trade_2tp(trade_id, *, quantity: int = 2, entry_price: float = 60
     }
 
 
-def _make_repos(trade_id, trade_dict):
+def _make_repos(trade_id, trade_dict, *, has_brackets: bool = True):
     """Repos mock that returns trade_dict from get_trade_by_id and accepts updates."""
     repos = MagicMock()
     repos.trades = MagicMock()
     repos.trades.get_trade_by_id = AsyncMock(return_value=trade_dict)
     repos.trades.update_trade_targets = AsyncMock(return_value=trade_dict)
+    repos.trades.trade_has_brackets = AsyncMock(return_value=has_brackets)
     repos.trade_logs = MagicMock()
     repos.trade_logs.insert = AsyncMock()
     return repos
@@ -217,11 +218,10 @@ class TestReduceTwoTpsToOne:
     @patch("routers.trading.get_event_bus")
     @patch("routers.trading.TradeLogger")
     async def test_paper_trade_skips_bracket_modify(self, mock_logger_cls, mock_event_bus):
-        """No entry_order_id → DB-only update, bracket.request_modify NOT called."""
+        """No brackets → DB-only update, bracket.request_modify NOT called."""
         trade_id = uuid4()
         trade = _open_long_trade_2tp(trade_id, quantity=2)
-        trade["entry_order_id"] = None  # SIM/paper trade
-        repos = _make_repos(trade_id, trade)
+        repos = _make_repos(trade_id, trade, has_brackets=False)
         engine = _make_engine(modify_returns=True)
 
         mock_logger_cls.return_value = MagicMock(log_target_edited=AsyncMock())

@@ -797,7 +797,7 @@ async def cancel_pending_trade(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
 
-    if trade.get("entry_order_id") and engine.bracket is not None:
+    if engine.bracket is not None and await repos.trades.trade_has_brackets(trade_uuid):
         ok = await engine.bracket.request_close(trade)
         if not ok:
             raise HTTPException(
@@ -933,7 +933,7 @@ async def update_trade_price_profit_target(
     # rebuild the OCA group with the new TP prices.
     updated = await repos.trades.update_trade_targets(trade_uuid, merged)
 
-    if engine and engine.bracket is not None and trade.get("entry_order_id"):
+    if engine and engine.bracket is not None and await repos.trades.trade_has_brackets(trade_uuid):
         new_prices = [target_abs_price(t, entry_price, is_long) for t in padded_real]
         ok = await engine.bracket.request_modify(trade_uuid, new_tp_prices=new_prices)
         if not ok:
@@ -1031,7 +1031,12 @@ async def update_trade_price_stop_loss(
         context_time=now,
     )
 
-    if engine and engine.bracket is not None and updated and updated.get("stop_order_id"):
+    if (
+        engine
+        and engine.bracket is not None
+        and updated
+        and await repos.trades.trade_has_brackets(trade_uuid)
+    ):
         ok = await engine.bracket.request_modify(trade_uuid, new_stop_price=new_price)
         if ok:
             await logger.log(
@@ -1097,7 +1102,9 @@ async def update_pending_trade(
         body.direction is not None or body.limit_price is not None or body.quantity is not None
     )
     needs_broker_recreate = (
-        parent_relevant and bool(trade.get("entry_order_id")) and engine.bracket is not None
+        parent_relevant
+        and engine.bracket is not None
+        and await repos.trades.trade_has_brackets(trade_uuid)
     )
 
     updates = PendingTradeUpdateInput()

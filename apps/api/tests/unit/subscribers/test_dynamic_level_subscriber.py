@@ -181,12 +181,11 @@ class TestDynamicLevelToBracket:
         engine.bracket.request_modify.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_trade_without_entry_order_id_not_modified_at_broker(
-        self, make_trade, make_engine
-    ):
-        """SIM/paper trades (no entry_order_id) → DB updated, broker untouched."""
+    async def test_trade_without_brackets_not_modified_at_broker(self, make_trade, make_engine):
+        """SIM/paper trades (no brackets) → DB updated, broker untouched."""
         trade = make_trade(tp_level="rvw_d", entry_order_id=None)
         engine = make_engine([trade])
+        engine.trade_repo.trade_has_brackets = AsyncMock(return_value=False)
 
         subscriber = DynamicLevelSubscriber(
             get_db_pool=lambda: None,
