@@ -329,6 +329,163 @@ class TestCheckLiveOrdersDB:
         assert es["stop_loss"]["price"] == 6035.50
 
     @pytest.mark.asyncio
+    async def test_fill_correction_skipped_when_brackets_awaiting_entry(self, db_pool, test_data):
+        """When trade.bracket_state is 'awaiting_entry', fill correction defers.
+
+        Reproduces the race that caused the ``BROKER ERROR: modify stop
+        (fill correction) failed`` log on live trades 06aff045 and 3645652c
+        (2026-05-08): ``check_live_orders`` polls IBKR and sees Filled
+        before ``BracketController.on_entry_fill`` has finished promoting
+        the trade-level state. With the gate, no entry_price update and
+        no modify_order call happens this tick — next tick, after
+        brackets settle, the correction runs cleanly.
+        """
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        await _setup_open_bracket(db_pool, trade_uuid, entry_order_id="500", stop_order_id="501")
+        # Roll the trade-level state back to 'awaiting_entry' (the racing window).
+        await db_pool.execute(
+            "UPDATE trades SET bracket_state = 'awaiting_entry' WHERE id = $1", trade_uuid
+        )
+
+        def status_side_effect(order_id):
+            if order_id == 500:
+                return {"status": "Filled", "avgFillPrice": 6050.50, "filled": 1, "remaining": 0}
+            return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
+
+        ibkr = _mock_ibkr()
+        ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
+        ibkr.modify_order = AsyncMock(return_value=True)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
+
+        await svc.check_live_orders("MES")
+
+        # entry_price must not have been corrected — the gate deferred.
+        row = await db_pool.fetchrow("SELECT entry_price FROM trades WHERE id = $1", trade_uuid)
+        assert float(row["entry_price"]) == 6050.0, (
+            f"entry_price must not be updated while bracket_state=awaiting_entry; "
+            f"got {row['entry_price']}"
+        )
+
+        # No modify_order call should fire — the gate defers before request_modify.
+        modifies = [c for c in ibkr.modify_order.await_args_list]
+        assert modifies == [], (
+            f"modify_order must not be called while bracket_state=awaiting_entry; got {modifies}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_fill_correction_skipped_when_bracket_state_modifying(self, db_pool, test_data):
+        """When trade.bracket_state is 'modifying' (concurrent dynamic-level
+        update), fill correction defers — request_modify would also reject it.
+        """
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        await _setup_open_bracket(db_pool, trade_uuid, entry_order_id="500", stop_order_id="501")
+        await db_pool.execute(
+            "UPDATE trades SET bracket_state = 'modifying' WHERE id = $1", trade_uuid
+        )
+
+        def status_side_effect(order_id):
+            if order_id == 500:
+                return {"status": "Filled", "avgFillPrice": 6050.50, "filled": 1, "remaining": 0}
+            return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
+
+        ibkr = _mock_ibkr()
+        ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
+        ibkr.modify_order = AsyncMock(return_value=True)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
+
+        await svc.check_live_orders("MES")
+
+        row = await db_pool.fetchrow("SELECT entry_price FROM trades WHERE id = $1", trade_uuid)
+        assert float(row["entry_price"]) == 6050.0
+        assert ibkr.modify_order.await_args_list == []
+
+    @pytest.mark.asyncio
+    async def test_stop_fill_detection_runs_during_awaiting_entry(self, db_pool, test_data):
+        """Stop-fill detection has no state coupling and must run regardless.
+
+        Edge case: parent fills, IBKR's native bracket auto-activates the SL,
+        SL trips before Keryx's on_entry_fill has finished promoting state.
+        ``check_live_orders`` must still detect the stop fill and close the
+        trade — gating only the entry-price correction (not the whole loop)
+        is what makes this work.
+        """
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        await _setup_open_bracket(db_pool, trade_uuid, entry_order_id="500", stop_order_id="501")
+        await db_pool.execute(
+            "UPDATE trades SET bracket_state = 'awaiting_entry' WHERE id = $1", trade_uuid
+        )
+
+        def status_side_effect(order_id):
+            if order_id == 500:
+                # Entry filled at the same price (no correction needed anyway).
+                return {"status": "Filled", "avgFillPrice": 6050.0, "filled": 1, "remaining": 0}
+            if order_id == 501:
+                # Stop filled — must trigger close even though state is awaiting_entry.
+                return {"status": "Filled", "avgFillPrice": 6035.0, "filled": 1, "remaining": 0}
+            return None
+
+        ibkr = _mock_ibkr()
+        ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
+
+        result = await svc.check_live_orders("MES")
+
+        assert len(result) == 1, (
+            f"stop-fill detection must fire regardless of bracket_state; "
+            f"check_live_orders returned {result}"
+        )
+        assert result[0]["status"] == "closing"
+
+        row = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", trade_uuid)
+        assert row["status"] == "closing"
+
+    @pytest.mark.asyncio
+    async def test_fill_correction_runs_when_bracket_state_degraded(self, db_pool, test_data):
+        """``degraded`` is acceptable for fill correction — request_modify
+        accepts it, so the gate does too. Lets a previously-degraded trade
+        recover its stop placement after entry slippage.
+        """
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        await _setup_open_bracket(db_pool, trade_uuid, entry_order_id="500", stop_order_id="501")
+        await db_pool.execute(
+            "UPDATE trades SET bracket_state = 'degraded' WHERE id = $1", trade_uuid
+        )
+
+        def status_side_effect(order_id):
+            if order_id == 500:
+                return {"status": "Filled", "avgFillPrice": 6050.50, "filled": 1, "remaining": 0}
+            return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
+
+        ibkr = _mock_ibkr()
+        ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
+        ibkr.modify_order = AsyncMock(return_value=True)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
+
+        await svc.check_live_orders("MES")
+
+        row = await db_pool.fetchrow("SELECT entry_price FROM trades WHERE id = $1", trade_uuid)
+        assert float(row["entry_price"]) == 6050.50, (
+            "degraded trades must still have entry_price corrected"
+        )
+        # 2 brackets sharing stop oid 501 → 2 modify_order calls
+        modifies = [
+            c
+            for c in ibkr.modify_order.await_args_list
+            if c.args and c.args[0] == 501 and c.kwargs.get("new_aux_price") is not None
+        ]
+        assert len(modifies) == 2, (
+            f"degraded state must still trigger modify_order (2 brackets); got {len(modifies)}"
+        )
+
+    @pytest.mark.asyncio
     async def test_stop_filled_puts_trade_in_closing(self, db_pool, test_data):
         """IBKR stop order filled → trade enters closing state.
 

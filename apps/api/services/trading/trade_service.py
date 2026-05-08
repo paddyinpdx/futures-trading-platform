@@ -1851,6 +1851,18 @@ class TradeService:
             if not entry_oids:
                 continue
 
+            # The entry-price correction below races the IBKR fill-event
+            # handler in ``BracketController.on_entry_fill``; if we land here
+            # while bracket_state is ``awaiting_entry`` (or ``modifying`` from a
+            # concurrent dynamic-level update), ``request_modify`` would reject
+            # with ``cannot modify in bracket_state=...`` and log a spurious
+            # broker error. The correction is idempotent across ticks — next
+            # tick the brackets are 'open' and the same slippage resolves
+            # cleanly. Stop-fill detection later in this loop has no such
+            # state coupling and runs regardless.
+            current_bracket_state = str(trade.get("bracket_state") or "")
+            entry_correction_allowed = current_bracket_state in ("open", "degraded")
+
             # Check entry order fill price. Brackets are concurrent MKT entries
             # on liquid futures so fill prices match within a tick — the first
             # filled bracket's price is taken as authoritative for correction.
@@ -1864,8 +1876,10 @@ class TradeService:
                         entry_fill_price = float(fp)
                         sample_oid = str(oid)
                         break
-            if entry_fill_price is not None and round(entry_fill_price, 2) != float(
-                trade["entry_price"]
+            if (
+                entry_correction_allowed
+                and entry_fill_price is not None
+                and round(entry_fill_price, 2) != float(trade["entry_price"])
             ):
                 old_price = float(trade["entry_price"])
                 new_price = round(entry_fill_price, 2)
