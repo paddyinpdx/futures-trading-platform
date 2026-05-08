@@ -44,9 +44,8 @@ def mock_repos():
     # Mock trades repository
     repos.trades = AsyncMock()
     repos.trades.get_trade_by_id = AsyncMock(return_value=None)
-    repos.trades.get_next_exit_sequence = AsyncMock(return_value=1)
     repos.trades.create_partial_exit = AsyncMock(return_value={"id": uuid4()})
-    repos.trades.update_remaining_quantity = AsyncMock()
+    repos.trades.decrement_remaining_quantity = AsyncMock(return_value=0)
     repos.trades.get_all_open_trades = AsyncMock(return_value=[])
     repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[])
 
@@ -194,13 +193,21 @@ class TestPartialCloseTrade:
 
     @pytest.mark.asyncio
     async def test_partial_close_exceeds_remaining_raises(self, db):
-        """Attempting to close more than remaining raises ValueError."""
+        """Closing more than remaining raises PartialCloseRaceLostError.
+
+        The atomic decrement now enforces this guard at the SQL layer; a
+        request for more contracts than the trade has hits the same
+        not-enough-remaining branch as a lost concurrent race. Pre-decrement
+        DB state (remaining_quantity, status) must be unchanged.
+        """
+        from utils.exceptions import PartialCloseRaceLostError
+
         trade_id = await insert_test_trade(
             db, direction="long", entry_price=6950.0, quantity=5, remaining_quantity=2
         )
         service = TradeService(db, _CONFIG)
 
-        with pytest.raises(ValueError, match="Cannot close 5 contracts - only 2 remaining"):
+        with pytest.raises(PartialCloseRaceLostError, match=r"trade is no longer open or"):
             await service.partial_close_trade(
                 trade_id=UUID(trade_id),
                 quantity=5,
@@ -208,6 +215,19 @@ class TestPartialCloseTrade:
                 exit_reason="tp:remainder",
                 time_context=None,
             )
+
+        # No partial exit row should exist (we aborted before INSERT)
+        exits_count = await db.fetchval(
+            "SELECT COUNT(*) FROM trade_exits WHERE trade_id = $1", UUID(trade_id)
+        )
+        assert exits_count == 0, "decrement-failed path must not insert an exit row"
+
+        # remaining_quantity must be unchanged (atomic guard rejected the update)
+        row = await db.fetchrow(
+            "SELECT remaining_quantity, status FROM trades WHERE id = $1", UUID(trade_id)
+        )
+        assert row["remaining_quantity"] == 2
+        assert row["status"] == "open"
 
     @pytest.mark.asyncio
     async def test_partial_close_last_contracts_closes_trade(self, db):
@@ -412,6 +432,157 @@ class TestPartialCloseTrade:
             es = json.loads(es)
         targets = es.get("targets", [])
         assert targets[0]["status"] == "pending", "target should be preserved for non-TP exits"
+
+
+# =============================================================================
+# Test: partial_close_trade end-to-end concurrency
+# =============================================================================
+
+
+class TestPartialCloseTradeConcurrency:
+    """End-to-end concurrent partial closes through the service layer.
+
+    Repo-level primitives are covered in ``test_trade_exits_repository``;
+    these tests exercise the full ``TradeService.partial_close_trade``
+    path under contention.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _skip_trade_logs(self):
+        enable_skip_mode()
+        yield
+        disable_skip_mode()
+
+    @pytest.mark.asyncio
+    async def test_two_concurrent_tp_fills_qty2_finalize_correctly(self, unit_db_pool):
+        """qty=2 long trade, two concurrent partial_close_trade(quantity=1).
+
+        Both succeed; trade ends at remaining=0, status=closed; two
+        trade_exits rows with sequences {1, 2}; pnl_points match each
+        per-call exit price. Entry is 6000 (concurrent_trade default);
+        exits at 6010 / 6020 produce 10 / 20 pts.
+        """
+        import asyncio
+
+        from tests.unit.conftest import concurrent_trade
+
+        async with concurrent_trade(unit_db_pool, quantity=2) as trade_id:
+            service = TradeService(unit_db_pool, _CONFIG)
+
+            results = await asyncio.gather(
+                service.partial_close_trade(
+                    trade_id=trade_id,
+                    quantity=1,
+                    exit_price=6010.0,
+                    exit_reason="tp:remainder",
+                    time_context=None,
+                ),
+                service.partial_close_trade(
+                    trade_id=trade_id,
+                    quantity=1,
+                    exit_price=6020.0,
+                    exit_reason="tp:remainder",
+                    time_context=None,
+                ),
+            )
+
+            assert len(results) == 2, "both concurrent calls must complete"
+            remaining_values = sorted(r["remaining_quantity"] for r in results)
+            assert remaining_values == [0, 1], (
+                f"per-call remaining must cover {{0, 1}}; got {remaining_values}"
+            )
+
+            zero_results = [r for r in results if r["remaining_quantity"] == 0]
+            assert len(zero_results) == 1
+            assert zero_results[0]["trade_closed"] is True, (
+                "the call that drains remaining to 0 must finalize the trade"
+            )
+
+            async with unit_db_pool.acquire() as conn:
+                trade_row = await conn.fetchrow(
+                    "SELECT remaining_quantity, status FROM trades WHERE id = $1", trade_id
+                )
+                exit_rows = await conn.fetch(
+                    "SELECT exit_sequence, quantity, pnl_points FROM trade_exits "
+                    "WHERE trade_id = $1 ORDER BY exit_sequence",
+                    trade_id,
+                )
+
+            assert trade_row["remaining_quantity"] == 0
+            assert trade_row["status"] == "closed"
+            assert len(exit_rows) == 2, f"two partial exits expected; got {len(exit_rows)}"
+            assert [r["exit_sequence"] for r in exit_rows] == [1, 2]
+            assert all(r["quantity"] == 1 for r in exit_rows), (
+                f"each exit closes 1 contract; got {[r['quantity'] for r in exit_rows]}"
+            )
+            recorded_pnls = sorted(float(r["pnl_points"]) for r in exit_rows)
+            assert recorded_pnls == [10.0, 20.0], (
+                f"pnls must match the two exit prices ({{10, 20}} pts); got {recorded_pnls}"
+            )
+
+    @pytest.mark.asyncio
+    async def test_overdraw_concurrent_one_loses_race(self, unit_db_pool):
+        """qty=1 trade, two concurrent partial_close_trade(quantity=1).
+
+        Exactly one returns successfully (remaining=0, trade_closed=True);
+        exactly one raises PartialCloseRaceLostError. Only one exit row is
+        written. Trade lands at remaining=0, status=closed.
+        """
+        import asyncio
+
+        from tests.unit.conftest import concurrent_trade
+        from utils.exceptions import PartialCloseRaceLostError
+
+        async with concurrent_trade(unit_db_pool, quantity=1) as trade_id:
+            service = TradeService(unit_db_pool, _CONFIG)
+
+            settled = await asyncio.gather(
+                service.partial_close_trade(
+                    trade_id=trade_id,
+                    quantity=1,
+                    exit_price=6010.0,
+                    exit_reason="manual",
+                    time_context=None,
+                ),
+                service.partial_close_trade(
+                    trade_id=trade_id,
+                    quantity=1,
+                    exit_price=6020.0,
+                    exit_reason="manual",
+                    time_context=None,
+                ),
+                return_exceptions=True,
+            )
+
+            successes = [r for r in settled if not isinstance(r, BaseException)]
+            failures = [r for r in settled if isinstance(r, BaseException)]
+            assert len(successes) == 1, (
+                f"exactly one partial close must succeed; got "
+                f"successes={successes!r}, failures={failures!r}"
+            )
+            assert len(failures) == 1, (
+                f"exactly one partial close must lose race; got "
+                f"successes={successes!r}, failures={failures!r}"
+            )
+            assert isinstance(failures[0], PartialCloseRaceLostError), (
+                f"loser must raise PartialCloseRaceLostError; got {type(failures[0]).__name__}"
+            )
+            assert successes[0]["remaining_quantity"] == 0
+            assert successes[0]["trade_closed"] is True
+
+            async with unit_db_pool.acquire() as conn:
+                trade_row = await conn.fetchrow(
+                    "SELECT remaining_quantity, status FROM trades WHERE id = $1", trade_id
+                )
+                exit_count = await conn.fetchval(
+                    "SELECT COUNT(*) FROM trade_exits WHERE trade_id = $1", trade_id
+                )
+
+            assert trade_row["remaining_quantity"] == 0
+            assert trade_row["status"] == "closed"
+            assert exit_count == 1, (
+                f"exactly one exit row must persist (no orphan from the loser); got {exit_count}"
+            )
 
 
 # =============================================================================

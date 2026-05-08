@@ -67,7 +67,7 @@ from schemas.trading_profiles import (
 )
 from services.profile_config import get_profile_config_service
 from utils.config import get_trading_account_label
-from utils.exceptions import CircuitBreakerBlockedError
+from utils.exceptions import CircuitBreakerBlockedError, PartialCloseRaceLostError
 
 from utils.instruments import compute_open_trade_pnl, get_contract_multiplier, is_market_open
 from utils.tvid import lookup_zone_tvid
@@ -952,14 +952,27 @@ class TradeService:
             )
             return
 
-        # Execute partial close
-        partial_result = await self.partial_close_trade(
-            trade_id=trade_id,
-            quantity=effective_qty,
-            exit_price=fill_price,
-            exit_reason=exit_reason,
-            level_tvid=None,
-        )
+        try:
+            partial_result = await self.partial_close_trade(
+                trade_id=trade_id,
+                quantity=effective_qty,
+                exit_price=fill_price,
+                exit_reason=exit_reason,
+                level_tvid=None,
+            )
+        except PartialCloseRaceLostError:
+            # Winner has already done the bookkeeping; this bracket still
+            # needs its DB state updated because IBKR has cancelled its
+            # sibling SL via native cleanup.
+            log_warning(
+                f"handle_tp_fill: trade {trade_id} order {order_id} lost partial-close "
+                f"race (slice={effective_qty}); marking bracket closed and skipping event"
+            )
+            if is_final:
+                await self.trade_repo.update_bracket_state_row(
+                    bracket["id"], "closed", expected_state="open"
+                )
+            return
 
         # Mark this bracket closed at the DB level — the native bracket's SL
         # has already been auto-cancelled by IBKR (sibling cleanup-on-fill),
@@ -1041,14 +1054,12 @@ class TradeService:
         # Record the final exit in trade_exits table (if there are contracts to close)
         # This ensures ALL exits appear in the exits breakdown, not just partial close exits
         if quantity > 0:
-            exit_sequence = await self.trade_repo.get_next_exit_sequence(trade_id)
             context_time = simulation_timestamp or datetime.now(pytz.UTC)
             # Use the last exit order ID from the trade (set by _cancel_broker_orders_for_trade)
             exit_order_ids = trade.get("exit_order_ids") or []
             final_exit_oid = exit_order_ids[-1] if exit_order_ids else None
             exit_data = PartialExitInput(
                 trade_id=trade_id,
-                exit_sequence=exit_sequence,
                 quantity=quantity,
                 exit_price=exit_price_float,
                 exit_reason=reason,
@@ -1186,20 +1197,17 @@ class TradeService:
         if not trade:
             raise ValueError(f"Trade {trade_id} not found")
 
-        # Get trade details
         ticker = trade.get("ticker")
         if not ticker:
             raise ValueError(f"Trade {trade_id} missing ticker field")
         direction = trade.get("direction", "long")
         entry_price = float(trade["entry_price"])
-        remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
         contract_multiplier = get_contract_multiplier(ticker)
 
-        # Validate quantity
-        if quantity > remaining:
-            raise ValueError(f"Cannot close {quantity} contracts - only {remaining} remaining")
+        new_remaining = await self.trade_repo.decrement_remaining_quantity(trade_id, quantity)
+        if new_remaining is None:
+            raise PartialCloseRaceLostError(trade_id, quantity)
 
-        # Calculate P&L for this partial exit
         if direction in ("bullish", "long"):
             pnl_points = exit_price - entry_price
         else:
@@ -1207,13 +1215,8 @@ class TradeService:
 
         pnl_dollars = pnl_points * contract_multiplier * quantity
 
-        # Get next exit sequence number
-        exit_sequence = await self.trade_repo.get_next_exit_sequence(trade_id)
-
-        # Create partial exit record
         exit_data = PartialExitInput(
             trade_id=trade_id,
-            exit_sequence=exit_sequence,
             quantity=quantity,
             exit_price=exit_price,
             exit_reason=exit_reason,
@@ -1222,10 +1225,6 @@ class TradeService:
             level_tvid=level_tvid,
         )
         exit_record = await self.trade_repo.create_partial_exit(exit_data)
-
-        # Update remaining quantity
-        new_remaining = remaining - quantity
-        await self.trade_repo.update_remaining_quantity(trade_id, new_remaining)
 
         # Mark the fired target as filled so it doesn't re-trigger on the next tick
         # Extract level from tp:{level} exit reason format

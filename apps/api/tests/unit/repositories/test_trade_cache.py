@@ -204,7 +204,6 @@ class TestFlushExitLevelTvid:
 
         exit_data = PartialExitInput(
             trade_id=trade["id"],
-            exit_sequence=1,
             quantity=1,
             exit_price=24450.0,
             exit_reason="tp:fvg_demand_top",
@@ -252,7 +251,6 @@ class TestFlushExitLevelTvid:
 
         exit_data = PartialExitInput(
             trade_id=trade["id"],
-            exit_sequence=1,
             quantity=1,
             exit_price=5990.0,
             exit_reason="stop_loss",

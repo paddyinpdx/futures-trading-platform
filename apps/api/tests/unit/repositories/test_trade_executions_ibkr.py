@@ -1487,7 +1487,6 @@ class TestCreatePartialExitWithOrderId:
         repo = TradeRepository(db)
         exit_data = PartialExitInput(
             trade_id=trade_uuid,
-            exit_sequence=1,
             quantity=3,
             exit_price=6010.0,
             exit_reason="tp:remainder",
@@ -1518,7 +1517,6 @@ class TestCreatePartialExitWithOrderId:
         repo = TradeRepository(db)
         exit_data = PartialExitInput(
             trade_id=trade_uuid,
-            exit_sequence=1,
             quantity=3,
             exit_price=6010.0,
             exit_reason="tp:remainder",

@@ -213,9 +213,9 @@ class TestMonitoringTargetConsumption:
         assert result.partial_close_exits[0].quantity == 3
         assert result.partial_close_exits[0].exit_reason == "tp:custom"
 
-        # Simulate consumption
+        # Simulate consumption (fixture state — production path covered elsewhere)
         repo = TradeRepository(db)
-        await repo.update_remaining_quantity(UUID(trade_id), 9)
+        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
         await repo.mark_target_filled(UUID(trade_id), 30.0, "custom")
 
         # Tick 2: same price, should NOT re-trigger
@@ -246,9 +246,9 @@ class TestMonitoringTargetConsumption:
         assert len(result.partial_close_exits) == 1
         assert result.partial_close_exits[0].quantity == 3
 
-        # Consume first target
+        # Consume first target (fixture state)
         repo = TradeRepository(db)
-        await repo.update_remaining_quantity(UUID(trade_id), 9)
+        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
         await repo.mark_target_filled(UUID(trade_id), 30.0, "custom")
 
         # Tick 2: same price, first doesn't re-fire
@@ -317,9 +317,9 @@ class TestMixedOriginTargets:
         assert len(result.partial_close_exits) == 1
         assert result.partial_close_exits[0].exit_reason == "tp:POC"
 
-        # Consume KL TP
+        # Consume KL TP (fixture state)
         repo = TradeRepository(db)
-        await repo.update_remaining_quantity(UUID(trade_id), 9)
+        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
         await repo.mark_target_filled(UUID(trade_id), 20.0, "POC")
 
         # Tick 2: manual target triggers
@@ -353,7 +353,7 @@ class TestMixedOriginTargets:
         result1 = await svc.check_exits("MES", 6025.0, time_context=tc)
         assert len(result1.partial_close_exits) == 1
         assert result1.partial_close_exits[0].exit_reason == "tp:POC"
-        await repo.update_remaining_quantity(UUID(trade_id), 9)
+        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
         await repo.mark_target_filled(UUID(trade_id), 20.0, "POC")
 
         # Manual fires
@@ -361,7 +361,7 @@ class TestMixedOriginTargets:
         assert len(result2.partial_close_exits) == 1
         assert result2.partial_close_exits[0].exit_reason == "tp:custom"
         assert result2.partial_close_exits[0].quantity == 2
-        await repo.update_remaining_quantity(UUID(trade_id), 7)
+        await db.execute("UPDATE trades SET remaining_quantity = 7 WHERE id = $1", UUID(trade_id))
         await repo.mark_target_filled(UUID(trade_id), 40.0, "custom")
 
         # Remainder fires (all remaining = 7)
@@ -538,9 +538,9 @@ class TestEdgeCases:
         assert result.partial_close_exits[0].quantity == 3
         assert result.partial_close_exits[0].exit_reason == "tp:custom"
 
-        # Consume
+        # Consume (fixture state)
         repo = TradeRepository(db)
-        await repo.update_remaining_quantity(UUID(trade_id), 9)
+        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
         await repo.mark_target_filled(UUID(trade_id), 62.01, "custom")
 
         # Tick 2: first target consumed, second not reached
@@ -584,9 +584,9 @@ class TestEdgeCases:
         assert len(result.partial_close_exits) == 1
         assert result.partial_close_exits[0].exit_reason == "tp:custom"
 
-        # Consume the 40 pt target
+        # Consume the 40 pt target (fixture state)
         repo = TradeRepository(db)
-        await repo.update_remaining_quantity(UUID(trade_id), 9)
+        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
         await repo.mark_target_filled(UUID(trade_id), 40.0, "custom")
 
         # Same price — zero exits (40 pt consumed, 120 pt not reached)

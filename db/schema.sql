@@ -2,14 +2,15 @@
 -- PostgreSQL database dump
 --
 
-\restrict 7vvfTObP3GO7ie7rDmiUg0kSoQFrHvrfaO3tODqDW3jJVyFptNoyLk0yRecPWHw
+\restrict 9NhWoTjW8f5cgHSds1d2cvlCiHEm92uH2UWUaq3Z2YgoH8YprEy2FEQEuvkfaPh
 
 -- Dumped from database version 16.13
--- Dumped by pg_dump version 16.13
+-- Dumped by pg_dump version 17.6 (Homebrew)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -1498,6 +1499,14 @@ ALTER TABLE ONLY public.trade_exits
 
 
 --
+-- Name: trade_exits trade_exits_trade_id_exit_sequence_key; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_exits
+    ADD CONSTRAINT trade_exits_trade_id_exit_sequence_key UNIQUE (trade_id, exit_sequence);
+
+
+--
 -- Name: trade_logs trade_logs_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -2158,5 +2167,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 7vvfTObP3GO7ie7rDmiUg0kSoQFrHvrfaO3tODqDW3jJVyFptNoyLk0yRecPWHw
+\unrestrict 9NhWoTjW8f5cgHSds1d2cvlCiHEm92uH2UWUaq3Z2YgoH8YprEy2FEQEuvkfaPh
 

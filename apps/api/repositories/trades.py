@@ -11,6 +11,8 @@ from decimal import Decimal
 from typing import Dict, List, Literal, Optional, Union, cast
 from uuid import UUID, uuid4
 
+import asyncpg
+
 from domain.types import (
     BracketRow,
     ExitSettingsDict,
@@ -251,10 +253,13 @@ def has_open_or_pending_trades() -> bool:
 
 @dataclass
 class PartialExitInput:
-    """Input for creating a partial exit record."""
+    """Input for creating a partial exit record.
+
+    ``exit_sequence`` is derived by ``create_partial_exit`` — callers do
+    not supply it.
+    """
 
     trade_id: UUID
-    exit_sequence: int
     quantity: int
     exit_price: float
     exit_reason: str
@@ -2257,22 +2262,22 @@ class TradeRepository(BaseRepository):
 
     async def create_partial_exit(self, exit_data: PartialExitInput) -> TradeExitRow:
         """
-        Create a partial exit record in trade_exits table.
+        Atomically insert a partial exit, deriving ``exit_sequence`` in-SQL.
 
-        Args:
-            exit_data: PartialExitInput with exit details
-
-        Returns:
-            Created trade_exit record
+        Concurrent inserts on the same trade get distinct sequences via
+        retry-on-UniqueViolation backed by the
+        ``trade_exits_trade_id_exit_sequence_key`` constraint.
         """
-        # Backtest fast path: build exit dict locally, skip DB INSERT
         if _bt_exits is not None:
+            trade_id_str = str(exit_data.trade_id)
+            existing = _bt_exits.setdefault(trade_id_str, [])
+            next_seq = len(existing) + 1
             result = cast(
                 TradeExitRow,
                 {
                     "id": uuid4(),
                     "trade_id": exit_data.trade_id,
-                    "exit_sequence": exit_data.exit_sequence,
+                    "exit_sequence": next_seq,
                     "quantity": exit_data.quantity,
                     "exit_price": Decimal(str(exit_data.exit_price)),
                     "exit_reason": exit_data.exit_reason,
@@ -2284,37 +2289,49 @@ class TradeRepository(BaseRepository):
                     "closed_by_ref": exit_data.closed_by_ref,
                 },
             )
-            trade_id_str = str(exit_data.trade_id)
-            if trade_id_str not in _bt_exits:
-                _bt_exits[trade_id_str] = []
-            _bt_exits[trade_id_str].append(result)
+            existing.append(result)
             _bump_generation()
             return result
 
-        # Live path
         query = """
             INSERT INTO trade_exits (
                 trade_id, exit_sequence, quantity, exit_price,
                 exit_reason, pnl_points, closed_at, exit_order_id, level_tvid,
                 closed_by_ref
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            ) VALUES (
+                $1,
+                (SELECT COALESCE(MAX(exit_sequence), 0) + 1
+                   FROM trade_exits WHERE trade_id = $1),
+                $2, $3, $4, $5, $6, $7, $8, $9
+            )
             RETURNING *
         """
-        row = await self.fetchrow(
-            query,
-            exit_data.trade_id,
-            exit_data.exit_sequence,
-            exit_data.quantity,
-            Decimal(str(exit_data.exit_price)),
-            exit_data.exit_reason,
-            Decimal(str(exit_data.pnl_points)),
-            exit_data.closed_at,
-            exit_data.exit_order_id,
-            exit_data.level_tvid,
-            exit_data.closed_by_ref,
-        )
-        assert row is not None, "INSERT RETURNING always returns a row"
-        return cast(TradeExitRow, dict(row))
+        # Worst-case retry count is the number of concurrent inserters
+        # (each loser re-races for the next MAX). Real-world concurrency
+        # is at most 2; budget here covers N=20 with headroom.
+        last_err: Optional[asyncpg.UniqueViolationError] = None
+        for _ in range(20):
+            try:
+                row = await self.fetchrow(
+                    query,
+                    exit_data.trade_id,
+                    exit_data.quantity,
+                    Decimal(str(exit_data.exit_price)),
+                    exit_data.exit_reason,
+                    Decimal(str(exit_data.pnl_points)),
+                    exit_data.closed_at,
+                    exit_data.exit_order_id,
+                    exit_data.level_tvid,
+                    exit_data.closed_by_ref,
+                )
+                assert row is not None, "INSERT RETURNING always returns a row"
+                return cast(TradeExitRow, dict(row))
+            except asyncpg.UniqueViolationError as e:
+                last_err = e
+                continue
+        raise RuntimeError(
+            f"create_partial_exit: exceeded retry budget for trade {exit_data.trade_id}"
+        ) from last_err
 
     async def set_closed_by_ref(self, trade_ids: list[UUID], closed_by_ref: str) -> None:
         """Set closed_by_ref on the most recent direction_change exit for each trade."""
@@ -2338,44 +2355,42 @@ class TradeRepository(BaseRepository):
             trade_ids,
         )
 
-    async def get_next_exit_sequence(self, trade_id: UUID) -> int:
+    async def decrement_remaining_quantity(self, trade_id: UUID, slice_qty: int) -> Optional[int]:
         """
-        Get the next exit sequence number for a trade.
+        Atomically decrement remaining_quantity on an open trade.
 
-        Args:
-            trade_id: The trade UUID
-
-        Returns:
-            Next sequence number (1 if no exits yet)
+        Returns the post-decrement value on success, or None when the
+        row does not match — i.e. the trade is no longer open or a
+        concurrent caller has drained ``remaining_quantity`` below
+        ``slice_qty``.
         """
-        if _bt_exits is not None:
-            exits = _bt_exits.get(str(trade_id), [])
-            return len(exits) + 1
+        if slice_qty <= 0:
+            raise ValueError(f"slice_qty must be positive, got {slice_qty}")
 
-        result = await self.fetchval(
-            "SELECT COALESCE(MAX(exit_sequence), 0) + 1 FROM trade_exits WHERE trade_id = $1",
-            trade_id,
-        )
-        return result or 1
-
-    async def update_remaining_quantity(self, trade_id: UUID, quantity: int) -> None:
-        """
-        Update the remaining quantity on a trade after partial exit.
-
-        Args:
-            trade_id: The trade UUID
-            quantity: New remaining quantity
-        """
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
-            if cached:
-                cached["remaining_quantity"] = quantity
-            return
+            if cached is None or cached.get("status") != "open":
+                return None
+            current = int(cached.get("remaining_quantity") or 0)
+            if current < slice_qty:
+                return None
+            cached["remaining_quantity"] = current - slice_qty
+            return current - slice_qty
 
-        await self.execute(
-            "UPDATE trades SET remaining_quantity = $1 WHERE id = $2",
-            quantity,
-            trade_id,
+        return cast(
+            Optional[int],
+            await self.fetchval(
+                """
+                UPDATE trades
+                   SET remaining_quantity = remaining_quantity - $1
+                 WHERE id = $2
+                   AND status = 'open'
+                   AND remaining_quantity >= $1
+             RETURNING remaining_quantity
+                """,
+                slice_qty,
+                trade_id,
+            ),
         )
 
     async def mark_target_filled(self, trade_id: UUID, points: float, level: str) -> None:

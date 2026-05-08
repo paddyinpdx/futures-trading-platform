@@ -7,6 +7,7 @@ Each test runs in a transaction that gets rolled back for isolation.
 Schema is loaded from db/init.sql + db/migrations/ to match production.
 """
 
+from contextlib import asynccontextmanager
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -217,6 +218,37 @@ async def unit_db_pool(postgres_container):
         yield pool
     finally:
         await pool.close()
+
+
+@asynccontextmanager
+async def concurrent_trade(pool, *, quantity: int, status: str = "open"):
+    """Insert a trade row on the shared pool and clean it up on exit.
+
+    Pool tests have no transaction-rollback wrapper, so cleanup must be
+    explicit. Yields the trade_id.
+    """
+    trade_id = uuid4()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO trades (
+                id, ticker, direction, entry_price, trading_account, status,
+                quantity, initial_quantity, remaining_quantity,
+                tighter_stop_triggered, manual, tags, opened_at
+            ) VALUES ($1, 'MES', 'long', 6000, 'Paper', $2,
+                      $3, $3, $3, FALSE, TRUE, 'concurrency', NOW())
+            """,
+            trade_id,
+            status,
+            quantity,
+        )
+    try:
+        yield trade_id
+    finally:
+        async with pool.acquire() as conn:
+            await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
+            await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
+            await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
 
 
 @pytest.fixture

@@ -246,6 +246,28 @@ class SessionAlreadyActiveError(SimulationError, ConflictError):
         )
 
 
+class PartialCloseRaceLostError(TradeError, ConflictError):
+    """
+    Partial close skipped because the trade was already drained by another caller.
+
+    Raised by ``TradeService.partial_close_trade`` when the atomic
+    decrement on ``trades.remaining_quantity`` returns no row — either
+    because the trade is no longer 'open' or because a concurrent caller
+    already consumed at least ``slice_qty`` of the remaining position.
+    """
+
+    def __init__(self, trade_id: Any, slice_qty: int, **kwargs: Any) -> None:
+        super().__init__(
+            message=(
+                f"Partial close lost race for trade {trade_id}: trade is no "
+                f"longer open or another caller already drained {slice_qty} contracts"
+            ),
+            code="PARTIAL_CLOSE_RACE_LOST",
+            details={"trade_id": str(trade_id), "slice_qty": slice_qty},
+            **kwargs,
+        )
+
+
 class CircuitBreakerBlockedError(TradeError):
     """Trade blocked by circuit breaker re-check after direction_change closures."""
 
