@@ -1,11 +1,11 @@
 //@version=6
 indicator("PB Moving Averages", overlay = true)
-import paddyinpdx/PBUtilsLib/26 as utils
+import paddyinpdx/PBUtilsLib/38 as utils
 
 time_zone = "America/Los_Angeles"
 
 // Version tracking
-indicator_version = input.string("v1.2", "Indicator Version", group="Settings",
+indicator_version = input.string("v1.3", "Indicator Version", group="Settings",
     tooltip="Version tag for this indicator configuration")
 
 // CSV Logging (daily MA level alerts) — always logs full chart history when enabled
@@ -14,8 +14,16 @@ use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv
     tooltip="Enable to generate downloadable CSV from Pine Logs (always logs entire chart history)")
 
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
+var input_show_15m_150sma = input.bool(false, "Show 15m 150 SMA")
+var input_show_15m_800ema = input.bool(false, "Show 15m 800 EMA")
+var input_show_hourly_8ema = input.bool(true, "Show Hourly 8 EMA",
+    tooltip="'Hourly' source TF follows the 60 vs 65m distinction: 60m on futures (clean for ETH session), 65m on stocks (clean for RTH session). Shown on chart TFs ≤ the hourly source.")
 var slope_sensitivity = input.float(defval=0.05, title="1m 200 SMA Slope Color Threshold", minval=0.0,
     tooltip="Controls 200 SMA dot color: green (rising), red (falling), yellow (flat). Higher = more bars classified as flat. Visual only — no effect on alerts.")
+
+group_5dma = "5 DMA"
+input_show_5dma = input.bool(true, "Show 5 DMA", group=group_5dma,
+    tooltip="Brian Shannon / Alphatrends 5-day moving average. Period scales with chart timeframe so the curve stays consistent across intraday charts. Futures use ETH basis (5 × 1380 min, every bar contributes). Stocks use RTH basis (5 × 390 min, only RTH bars contribute).")
 
 var sma_1m_50_color = color.new(color.aqua, 0)
 var ema_5m_8_color = color.new(color.green, 0)
@@ -26,6 +34,8 @@ var ema_daily_8_color = color.new(color.green, 0)
 var ema_daily_21_color = color.new(color.blue, 0)
 var sma_daily_50_color = color.new(color.aqua, 0)
 var sma_daily_200_color = color.new(color.maroon, 0)
+var sma_5d_color = color.new(color.purple, 0)
+var ema_hourly_8_color = color.new(#b39ddb, 0)
 
 timeframes_for_5m_emas = array.from(1,5)
 show_5m_mas = timeframe.isseconds or (timeframe.isminutes and array.includes(timeframes_for_5m_emas, timeframe.multiplier))
@@ -42,7 +52,11 @@ is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
 if barstate.isfirst
     var string settings_str = na
     settings_str := "show_1m_50sma=" + str.tostring(input_show_1m_50sma)
+    settings_str := settings_str + ",show_15m_150sma=" + str.tostring(input_show_15m_150sma)
+    settings_str := settings_str + ",show_15m_800ema=" + str.tostring(input_show_15m_800ema)
+    settings_str := settings_str + ",show_hourly_8ema=" + str.tostring(input_show_hourly_8ema)
     settings_str := settings_str + ",slope_sensitivity=" + str.tostring(slope_sensitivity, "#.##")
+    settings_str := settings_str + ",show_5dma=" + str.tostring(input_show_5dma)
     utils.log_settings(indicator_version, settings_str)
 
 // These are 1m and 5m moving averages, but to make the lines smooth, I use 1 minute in the request.security call.
@@ -115,18 +129,73 @@ ema_15m_800 = request.security(syminfo.tickerid, '15', ta.ema(close, 800), barme
 sma_15m_150 = request.security(syminfo.tickerid, '15', ta.sma(close, 150), barmerge.gaps_off, barmerge.lookahead_on)
 
 ema_15m_800_title = "15m 800 EMA"
-plot(show_15m_mas ? ema_15m_800 : na, title=ema_15m_800_title, color=ema_15m_800_color, linewidth=2, style = plot.style_circles)
+plot(input_show_15m_800ema and show_15m_mas ? ema_15m_800 : na, title=ema_15m_800_title, color=ema_15m_800_color, linewidth=2, style = plot.style_circles)
 sma_15m_150_title = "15m 150 SMA"
-plot(show_15m_mas ? sma_15m_150 : na, title=sma_15m_150_title, color=sma_15m_150_color, linewidth=2, style = plot.style_circles)
+plot(input_show_15m_150sma and show_15m_mas ? sma_15m_150 : na, title=sma_15m_150_title, color=sma_15m_150_color, linewidth=2, style = plot.style_circles)
 
-if show_15m_mas
-    // Plot the 15-minute 800 EMA
+if input_show_15m_800ema and show_15m_mas
     var ema_15m_800_label = utils.create_label(ema_15m_800, color = ema_15m_800_color)
     utils.update_label(ema_15m_800_label, ema_15m_800, ema_15m_800_title, offset = 23)
 
-    // Plot the 15-minute 150 SMA
+if input_show_15m_150sma and show_15m_mas
     var sma_15m_150_label = utils.create_label(sma_15m_150, color = sma_15m_150_color)
     utils.update_label(sma_15m_150_label, sma_15m_150, sma_15m_150_title, offset = 23)
+
+// Hourly 8 EMA - trend filter. Source TF follows the 60 vs 65m distinction:
+// 60m for futures (clean for ETH session), 65m for stocks (clean for RTH).
+// Shown only on chart TFs ≤ the source TF (above that, one EMA value per
+// chart bar isn't useful as a trend reference).
+hourly_tf = utils.is_futures() ? "60" : "65"
+hourly_tf_minutes = utils.is_futures() ? 60 : 65
+ema_hourly_8 = request.security(syminfo.tickerid, hourly_tf, ta.ema(close, 8), barmerge.gaps_off, barmerge.lookahead_on)
+chart_minutes_for_hourly = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
+show_hourly_mas = timeframe.isseconds or (chart_minutes_for_hourly > 0 and chart_minutes_for_hourly <= hourly_tf_minutes)
+ema_hourly_8_title = "Hourly 8 EMA"
+plot(input_show_hourly_8ema and show_hourly_mas ? ema_hourly_8 : na, title=ema_hourly_8_title, color=ema_hourly_8_color, linewidth=4)
+
+if input_show_hourly_8ema and show_hourly_mas
+    var ema_hourly_8_label = utils.create_label(ema_hourly_8, color = ema_hourly_8_color)
+    utils.update_label(ema_hourly_8_label, ema_hourly_8, ema_hourly_8_title, bold = true, offset = 1)
+    utils.emphasize_label(ema_hourly_8_label, color.new(ema_hourly_8_color, 60), color.navy)
+
+// 5 DMA - Brian Shannon / Alphatrends intermediate-term moving average.
+// Stocks: RTH basis (1950 min). Futures: ETH basis (6900 min).
+// Only shown on TFs that divide their session cleanly (no stub bars):
+//   Stocks: 390 % N == 0 → 1, 2, 3, 5, 6, 10, 13, 15, 26, 30, 39, 65, 78,
+//           130, 195, 390m
+//   Futures (ETH): 1380 % N == 0 → 1, 2, 3, 5, 10, 15, 30, 60m, etc.
+// On unsupported TFs (e.g., stocks 60m/90m/240m, futures 4H) the line is
+// hidden and a center-screen warning explains which TFs to use.
+// TF is normalized via in_seconds() so hourly TFs (1H/2H/4H, where
+// timeframe.multiplier reports 1/2/4 not 60/120/240) classify correctly.
+sma_5d_val = utils.sma_5d(not utils.is_futures())
+sma_5d_title = "5 DMA"
+tf_5d_minutes = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
+tf_5d_session_min = utils.is_futures() ? 1380 : 390
+tf_5d_supported = tf_5d_minutes > 0 and (tf_5d_session_min % tf_5d_minutes == 0)
+show_5dma = input_show_5dma and tf_5d_supported
+needs_5dma_warning = input_show_5dma and tf_5d_minutes > 0 and not tf_5d_supported
+
+plot(show_5dma ? sma_5d_val : na, title=sma_5d_title, color=sma_5d_color, linewidth=4)
+
+if show_5dma
+    var sma_5d_label = utils.create_label(sma_5d_val, color = sma_5d_color)
+    utils.update_label(sma_5d_label, sma_5d_val, sma_5d_title, bold = true, offset = 1)
+    utils.emphasize_label(sma_5d_label, color.new(sma_5d_color, 60), color.white)
+
+if needs_5dma_warning
+    var warn_table = table.new(position.middle_center, 1, 1,
+         bgcolor = color.new(color.red, 20),
+         border_width = 2,
+         border_color = color.red)
+    if barstate.islast
+        warn_text = utils.is_futures() ?
+             "⚠ 5 DMA hidden\n\nThe " + str.tostring(tf_5d_minutes) + "m timeframe doesn't divide the futures ETH session cleanly (1380 min ÷ " + str.tostring(tf_5d_minutes) + " ≠ integer), so bars don't all represent equal time slices.\n\nUse 1, 2, 3, 5, 10, 15, 30, or 60m." :
+             "⚠ 5 DMA hidden\n\nThe " + str.tostring(tf_5d_minutes) + "m timeframe doesn't divide the RTH session cleanly (390 min ÷ " + str.tostring(tf_5d_minutes) + " ≠ integer), so bars don't all represent equal time slices.\n\nUse 65m (Brian's preferred) — or 5, 15, 30, 78, 130, or 195m."
+        table.cell(warn_table, 0, 0,
+             text = warn_text,
+             text_color = color.white,
+             text_size = size.normal)
 
 // The all-important daily moving averages
 ema_daily_8 = request.security(syminfo.tickerid, 'D', ta.ema(close, 8), barmerge.gaps_off, barmerge.lookahead_on)
