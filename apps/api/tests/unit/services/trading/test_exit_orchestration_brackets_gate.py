@@ -1,12 +1,15 @@
-"""Tests for the IBKR-owned-brackets gate in _exit_orchestration.evaluate_trade.
+"""Tests for the price-exit-blocked gate in _exit_orchestration.evaluate_trade.
 
-When the trade's bracket_state indicates IBKR holds an alive native bracket,
-Keryx's price-tick stop check MUST NOT fire a stop_loss exit decision —
-IBKR's server-side SL is the authoritative trigger and Keryx racing it
-caused the 2026-05-08 trade 3dc801cd naked-position incident.
+When the trade's bracket_state is in KERYX_PRICE_EXIT_BLOCKED_STATES (IBKR-
+owned + "closing"), Keryx's price-tick stop check MUST NOT fire a stop_loss
+exit decision — IBKR's server-side SL is the authoritative trigger and
+Keryx racing it caused the 2026-05-08 trade 3dc801cd naked-position
+incident. The "closing" state is also blocked because a market exit for
+the full remaining qty is in flight in _send_market_exit (F11 in
+plans/naked-position-structural-fix.md).
 
 This file covers backtest mode (no brackets, gate transparent) and live mode
-(brackets alive, gate active).
+(brackets alive or closing, gate active).
 """
 
 from __future__ import annotations
@@ -65,11 +68,13 @@ def _now_utc() -> datetime:
 
 @pytest.mark.parametrize(
     "bracket_state",
-    ["open", "awaiting_entry", "modifying", "degraded"],
+    ["open", "awaiting_entry", "modifying", "degraded", "closing"],
 )
-def test_stop_check_skipped_when_brackets_alive_at_ibkr(bracket_state: str):
-    """For each IBKR_OWNED_BRACKET_STATES value, the price-tick stop check
-    must NOT generate a stop_loss exit decision — IBKR's bracket SL fires.
+def test_stop_check_skipped_when_price_exit_blocked(bracket_state: str):
+    """For each KERYX_PRICE_EXIT_BLOCKED_STATES value, the price-tick stop
+    check must NOT generate a stop_loss exit decision. IBKR's bracket SL
+    fires in IBKR-owned states; in "closing" state a market exit is already
+    in flight in _send_market_exit and a Keryx-side decision would race it.
     """
     # Long trade entered at 6050 with stop at 6040. Current price 6035 has
     # crossed the stop — would trigger a stop_loss exit if the gate were off.
@@ -91,12 +96,13 @@ def test_stop_check_skipped_when_brackets_alive_at_ibkr(bracket_state: str):
 
 @pytest.mark.parametrize(
     "bracket_state",
-    ["pending", "closed", "cancelled", "closing", ""],
+    ["pending", "closed", "cancelled", ""],
 )
-def test_stop_check_runs_when_brackets_not_ibkr_owned(bracket_state: str):
-    """When brackets are NOT in an IBKR-owned state, the price-tick stop
-    check must continue to fire — backtest, recovery, and post-close paths
-    rely on this fallback.
+def test_stop_check_runs_when_price_exit_not_blocked(bracket_state: str):
+    """When bracket_state is NOT in KERYX_PRICE_EXIT_BLOCKED_STATES, the
+    price-tick stop check must continue to fire — backtest, recovery, and
+    post-close paths rely on this fallback. Note: "closing" is now blocked
+    (see test above), unlike pre-2026-05-08 structural-fix behavior.
     """
     trade = _make_trade(bracket_state=bracket_state)
 

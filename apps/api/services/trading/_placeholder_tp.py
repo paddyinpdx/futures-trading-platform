@@ -67,17 +67,16 @@ def pad_targets_with_placeholders(
               qty = position_qty - user_qty.
             * If user_qty >= position_qty and position_qty >= 2: shave real
               down to position_qty - 1, placeholder gets qty=1 (partition).
-              Both become real bracket children at IBKR; the placeholder at
-              +1500 is unreachable, so when the real TP fills its slice
-              the OCA REDUCE_WITH_BLOCK reduces the placeholder qty to 0
-              (cancelled) and reduces the stop by the same amount, leaving
-              the remaining contract(s) protected only by the resized stop
-              — the "runner" pattern for partial scale-out.
-            * If position_qty == 1: both slots qty=1 (non-partition — IBKR
-              bracket OCA-reduces on fill). Only applies to 1-contract trades.
+              Both become real bracket children at IBKR; the placeholder
+              at +1500 is unreachable, so the partition holds for the
+              lifetime of the trade.
+            * If position_qty == 1: both slots qty=1 (non-partition).
+              `BracketController._build_tp_slots` trims the second slot for
+              native brackets, since native brackets require a strict
+              partition (sum(slots.qty) == position_qty).
         - 0 real targets: two placeholders at +1000 / +1500, qty split:
             * position_qty >= 2: (ceil(pos/2), floor(pos/2)).
-            * position_qty == 1: (1, 1) non-partition.
+            * position_qty == 1: (1, 1) — same trim caveat as above.
     """
     if position_qty < 1:
         raise ValueError(f"position_qty must be >= 1, got {position_qty}")
@@ -107,11 +106,11 @@ def pad_targets_with_placeholders(
         if position_qty == 1:
             placeholder_qty = 1
         elif real_qty >= position_qty:
-            # Runner pattern: shave the real TP to position_qty - 1 and let
-            # the placeholder hold the remainder. Both go to IBKR as bracket
-            # children. When the real TP fills its slice, OCA REDUCE_WITH_BLOCK
-            # cancels the placeholder and resizes the stop, leaving the
-            # remaining contract(s) protected only by the stop — the "runner."
+            # Shave the real TP to position_qty - 1 and let the placeholder
+            # hold the remainder. Each becomes its own native bracket; the
+            # placeholder at +1500 is far enough that it won't fire under
+            # normal market moves, so the partition holds for the trade's
+            # lifetime.
             rt["quantity"] = position_qty - 1
             placeholder_qty = 1
         else:

@@ -263,6 +263,7 @@ def _make_ibkr() -> MagicMock:
     ibkr.get_positions = AsyncMock(return_value=[])
     ibkr.cancel_order = AsyncMock(return_value=True)
     ibkr.modify_order = AsyncMock(return_value=True)
+    ibkr.find_orders_by_ref = AsyncMock(return_value=[])
     return ibkr
 
 
@@ -348,3 +349,207 @@ async def test_inv2_handle_sl_fill_never_calls_place_market_order_concurrent(uni
         ibkr.place_market_order.assert_not_called()
     finally:
         await _cleanup(unit_db_pool, trade_id)
+
+
+# =============================================================================
+# INV-2 (runtime): handle_tp_fill never sends a market order
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_inv2_handle_tp_fill_never_calls_place_market_order_partial(unit_db_pool):
+    """INV-2 TP-leg twin: handle_tp_fill on a partial close (sibling alive)
+    issues no orders. Per the 2026-05-08 structural fix, bracket TP fills are
+    bookkeeping-only — IBKR's bracket cleanup handles the broker-side close
+    and any Keryx-side market exit on top is the symmetric twin of the
+    3dc801cd SL incident.
+    """
+    trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+    try:
+        ibkr = _make_ibkr()
+        svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+        await svc.handle_tp_fill(
+            trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1, is_final=True
+        )
+
+        ibkr.place_market_order.assert_not_called()
+        ibkr.cancel_order.assert_not_called()
+    finally:
+        await _cleanup(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_inv2_handle_tp_fill_never_calls_place_market_order_finalize(unit_db_pool):
+    """INV-2 TP-leg twin (finalize): even on the LAST TP fill (remaining → 0),
+    no market order is issued. The fresh-snapshot path through partial_close_trade
+    → _cancel_broker_orders_for_trade → early-zero guard ensures the trade
+    finalizes via bookkeeping only.
+    """
+    trade_id = await _create_open_trade(unit_db_pool, quantity=1)
+    try:
+        async with unit_db_pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM trade_brackets WHERE trade_id = $1 AND target_index = 1",
+                trade_id,
+            )
+
+        ibkr = _make_ibkr()
+        svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+        await svc.handle_tp_fill(
+            trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1, is_final=True
+        )
+
+        async with unit_db_pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+        assert row is not None and row["status"] == "closed"
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup(unit_db_pool, trade_id)
+
+
+# =============================================================================
+# INV-3 (AST-level): no close-side place_market_order outside _send_market_exit
+# =============================================================================
+
+
+def _enclosing_function_name(tree: ast.Module, target: ast.AST) -> str | None:
+    """Walk parents from `target` and return the nearest enclosing FunctionDef
+    name. Uses parent-pointer back-tracking so we survive code motion within
+    files (line numbers shift; enclosing function does not).
+    """
+    parents: dict[int, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    cur: ast.AST | None = target
+    while cur is not None:
+        if isinstance(cur, (ast.AsyncFunctionDef, ast.FunctionDef)):
+            return cur.name
+        cur = parents.get(id(cur))
+    return None
+
+
+def _walk_py_files(root: Path) -> list[Path]:
+    return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def test_inv3_no_close_side_place_market_order_outside_send_market_exit():
+    """INV-3 (LOAD-BEARING): every `_ibkr.place_market_order` callsite under
+    `services/trading/` must be enclosed by `BracketController._send_market_exit`.
+
+    This is the structural enforcement of the "one chokepoint" property from
+    plans/naked-position-structural-fix.md §1. A regression that adds a new
+    `place_market_order` callsite anywhere else in the trading services
+    fails this test — that is the entire point. If you have a legitimate
+    new closing path, route it through the chokepoint by adding a
+    `request_partial_close` (or similar) helper to BracketController, NOT
+    by adding a new place_market_order callsite.
+    """
+    trading_dir = APP_DIR / "services" / "trading"
+    violations: list[tuple[str, int, str | None]] = []
+    for path in _walk_py_files(trading_dir):
+        src = path.read_text()
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if not isinstance(func, ast.Attribute):
+                continue
+            if func.attr != "place_market_order":
+                continue
+            enclosing = _enclosing_function_name(tree, node)
+            if enclosing != "_send_market_exit":
+                violations.append((str(path.relative_to(APP_DIR)), node.lineno, enclosing))
+    if violations:
+        details = "\n".join(f"  {p}:{ln} (enclosing function: {fn!r})" for p, ln, fn in violations)
+        pytest.fail(
+            "INV-3 violation: place_market_order callsites found outside "
+            "BracketController._send_market_exit:\n"
+            + details
+            + "\n\nThis is the structural enforcement of the no-naked-position "
+            "invariant. Route close-side market orders through "
+            "BracketController._send_market_exit (or extend it with a new "
+            "method that calls it internally). Do NOT add new direct callsites."
+        )
+
+
+# =============================================================================
+# INV-4 (AST-level): evaluate_trade gates use KERYX_PRICE_EXIT_BLOCKED_STATES
+# =============================================================================
+
+
+def test_inv4_evaluate_trade_gates_use_keryx_price_exit_blocked_states():
+    """INV-4: both price-tick exit gates in evaluate_trade
+    (TP loop + SL branch) must reference `KERYX_PRICE_EXIT_BLOCKED_STATES`
+    by name. Switching to a looser set (e.g., dropping `"closing"`, or
+    falling back to `IBKR_OWNED_BRACKET_STATES`) reopens the F11 race
+    window from plans/naked-position-structural-fix.md.
+    """
+    src = (APP_DIR / "services" / "trading" / "_exit_orchestration.py").read_text()
+    tree = ast.parse(src)
+    fn = _find_function(tree, "evaluate_trade")
+    assert fn is not None, "missing evaluate_trade"
+
+    name_refs = [
+        n
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Name) and n.id == "KERYX_PRICE_EXIT_BLOCKED_STATES"
+    ]
+    assert len(name_refs) >= 1, (
+        "evaluate_trade must reference KERYX_PRICE_EXIT_BLOCKED_STATES — "
+        "the gate constant. Found 0 references."
+    )
+
+    # Spot-check that IBKR_OWNED_BRACKET_STATES is NOT used inside
+    # evaluate_trade (it would be the wrong constant for these gates —
+    # missing the 'closing' state coverage).
+    wrong_refs = [
+        n for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == "IBKR_OWNED_BRACKET_STATES"
+    ]
+    if wrong_refs:
+        lines = [n.lineno for n in wrong_refs]
+        pytest.fail(
+            f"INV-4 violation: evaluate_trade references "
+            f"IBKR_OWNED_BRACKET_STATES at line(s) {lines}. The price-tick "
+            f"gates must use KERYX_PRICE_EXIT_BLOCKED_STATES (superset that "
+            f"also covers the 'closing' state). See "
+            f"plans/naked-position-structural-fix.md F11."
+        )
+
+
+# =============================================================================
+# INV-5 (AST-level): _send_market_exit passes order_ref to place_market_order
+# =============================================================================
+
+
+def test_inv5_send_market_exit_passes_order_ref_to_place_market_order():
+    """INV-5: every `place_market_order` call inside `_send_market_exit` must
+    pass an `order_ref` keyword argument. The retry-without-ref path is the
+    F12 vector from plans/naked-position-structural-fix.md — without an
+    orderRef, a lost-response retry can silently double-send and over-sell.
+    """
+    src = (APP_DIR / "services" / "trading" / "bracket_controller.py").read_text()
+    tree = ast.parse(src)
+    fn = _find_function(tree, "_send_market_exit")
+    assert fn is not None, "missing _send_market_exit"
+
+    bare_calls: list[int] = []
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not (isinstance(func, ast.Attribute) and func.attr == "place_market_order"):
+            continue
+        kw_names = {kw.arg for kw in node.keywords}
+        if "order_ref" not in kw_names:
+            bare_calls.append(node.lineno)
+    if bare_calls:
+        pytest.fail(
+            f"INV-5 violation: _send_market_exit has place_market_order "
+            f"call(s) at line(s) {bare_calls} that do NOT pass `order_ref`. "
+            f"Without an orderRef, the lost-response retry path can silently "
+            f"double-send. See plans/naked-position-structural-fix.md F12."
+        )

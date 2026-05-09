@@ -77,6 +77,7 @@ def mock_ibkr():
         }
     )
     ibkr.place_market_order = AsyncMock(return_value=99999)
+    ibkr.find_orders_by_ref = AsyncMock(return_value=[])
     return ibkr
 
 
@@ -139,7 +140,7 @@ class TestEntryFillCallbackWiring:
         repo = TradeRepository(db)
         repos = Repositories(db)
         logger = TradeLogger(repos)
-        bracket = BracketController(mock_ibkr, repo, logger)
+        bracket = BracketController(mock_ibkr, repo, logger, exec_repo=repos.trade_executions_ibkr)
 
         # Place native brackets so trade_brackets rows exist with order IDs.
         trade = await repo.get_trade_by_id(trade_id)
@@ -181,7 +182,7 @@ class TestEntryFillCallbackWiring:
         repo = TradeRepository(db)
         repos = Repositories(db)
         logger = TradeLogger(repos)
-        bracket = BracketController(mock_ibkr, repo, logger)
+        bracket = BracketController(mock_ibkr, repo, logger, exec_repo=repos.trade_executions_ibkr)
 
         trade = await repo.get_trade_by_id(trade_id)
         assert trade is not None

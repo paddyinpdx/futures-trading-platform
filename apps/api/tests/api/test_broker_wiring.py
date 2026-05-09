@@ -45,6 +45,10 @@ def _mock_ibkr() -> MagicMock:
     ibkr.place_native_bracket = AsyncMock(side_effect=_place_native_bracket)
     ibkr.modify_order = AsyncMock(return_value=True)
     ibkr.cancel_order = AsyncMock(return_value=True)
+    # Lost-response status check (used by _send_market_exit before retry).
+    # Default to empty list — tests that need the "first attempt landed"
+    # branch override via ibkr.find_orders_by_ref = AsyncMock(return_value=[...]).
+    ibkr.find_orders_by_ref = AsyncMock(return_value=[])
     # Cancel cascade: when controller polls for cancellation, report Cancelled.
     ibkr.get_order_status = AsyncMock(
         return_value={"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0.0}
@@ -164,10 +168,15 @@ class TestCloseTradeDBState:
         assert row["ibkr_pending_exit_reason"] == "take_profit"
         assert row["ibkr_closing_initiated_at"] is not None
 
-        # New architecture: cancel-OCA-group + market exit (cascade cancels all
-        # OCA siblings via one cancel call). The stop is the canonical OCA member.
+        # Cancel each native bracket's children + a single combined market exit.
+        # The chokepoint tags each market order with a stable orderRef for the
+        # lost-response retry path; the test asserts the positional args and
+        # ignores the per-call orderRef.
         ibkr.cancel_order.assert_any_await(101)
-        ibkr.place_market_order.assert_called_once_with("MES", "SELL", 1)
+        ibkr.place_market_order.assert_called_once()
+        call = ibkr.place_market_order.await_args
+        assert call.args == ("MES", "SELL", 1)
+        assert call.kwargs.get("order_ref", "").startswith("keryx-close-")
 
         # Phase 2: finalize_close completes the trade (simulates IBKR fill confirmation)
         closed = await svc.finalize_close(trade_uuid, 6060.0)

@@ -240,15 +240,19 @@ async def sync_broker_executions(
     Manually re-fetch and store all executions from IBKR for the current session.
 
     Useful for backfilling fills that may have been missed.
+
+    Uses the GLOBAL `ibkr_execution_service` (initialized in main.py with
+    bracket-fill callbacks wired). A fresh instance — as the legacy code did
+    — would have all callback slots at None and silently drop bracket SL/TP
+    fills when `_reconcile_exit_fill` reaches the per-bracket dispatch.
+    See plans/naked-position-structural-fix.md F4.
     """
-    from main import db_pool
-    from services.ibkr_execution_service import IBKRExecutionService
+    from main import ibkr_execution_service
 
-    if db_pool is None:
-        return BrokerSyncResponse(synced=0, error="Database not available")
+    if ibkr_execution_service is None:
+        return BrokerSyncResponse(synced=0, error="IBKR execution service not initialized")
 
-    service = IBKRExecutionService(db_pool)
-    count = await service.sync_executions(ticker)
+    count = await ibkr_execution_service.sync_executions(ticker)
     return BrokerSyncResponse(synced=count)
 
 
@@ -322,9 +326,9 @@ async def get_broker_orders_by_trade(
 ) -> BrokerOrdersByTradeResponse:
     """Every IBKR order linked to a specific Keryx trade.
 
-    Includes the entry parent, the OCA stop+TPs, any modifications (cancel-and-
-    replace produces fresh rows), and any market-exit children — the full
-    audit trail for a single trade.
+    Includes each native bracket's entry parent + SL + TP, any modifications
+    (cancel-and-replace produces fresh rows), and any market-exit children —
+    the full audit trail for a single trade.
     """
     trade_uuid = parse_uuid(trade_id, "trade_id")
     rows = await repos.trade_orders_ibkr.get_by_trade_id(trade_uuid)
@@ -347,13 +351,14 @@ async def sync_broker_orders() -> BrokerSyncResponse:
     Useful after a Keryx restart that may have missed openOrder/orderStatus
     events while disconnected. IBKR's reqCompletedOrders retains ~24h, so
     multi-day history relies on the live event stream.
+
+    Uses the GLOBAL `ibkr_execution_service` (see `sync_broker_executions`
+    above for rationale).
     """
-    from main import db_pool
-    from services.ibkr_execution_service import IBKRExecutionService
+    from main import ibkr_execution_service
 
-    if db_pool is None:
-        return BrokerSyncResponse(synced=0, error="Database not available")
+    if ibkr_execution_service is None:
+        return BrokerSyncResponse(synced=0, error="IBKR execution service not initialized")
 
-    service = IBKRExecutionService(db_pool)
-    count = await service.sync_orders()
+    count = await ibkr_execution_service.sync_orders()
     return BrokerSyncResponse(synced=count)

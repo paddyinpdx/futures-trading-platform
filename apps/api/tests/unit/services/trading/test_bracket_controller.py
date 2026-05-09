@@ -114,6 +114,7 @@ def mock_ibkr():
     ibkr.place_market_order = AsyncMock(return_value=99999)
     ibkr.cancel_order = AsyncMock(return_value=True)
     ibkr.get_order_status = AsyncMock()
+    ibkr.find_orders_by_ref = AsyncMock(return_value=[])
     ibkr.get_price = MagicMock(return_value=6005.0)
     return ibkr
 
@@ -124,7 +125,7 @@ async def controller(db, mock_ibkr):
     trade_repo = TradeRepository(db)
     repos = Repositories(db)
     logger = TradeLogger(repos)
-    return BracketController(mock_ibkr, trade_repo, logger)
+    return BracketController(mock_ibkr, trade_repo, logger, exec_repo=repos.trade_executions_ibkr)
 
 
 # =============================================================================

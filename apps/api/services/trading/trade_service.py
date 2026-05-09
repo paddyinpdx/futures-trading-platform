@@ -171,7 +171,12 @@ class TradeService:
         self._trade_logger = TradeLogger(self.repos)
 
         self.bracket: Optional[BracketController] = (
-            BracketController(ibkr_client, self.trade_repo, self._trade_logger)
+            BracketController(
+                ibkr_client,
+                self.trade_repo,
+                self._trade_logger,
+                exec_repo=self.repos.trade_executions_ibkr,
+            )
             if ibkr_client is not None
             else None
         )
@@ -865,7 +870,7 @@ class TradeService:
         Distinct from `close_trade` (which places a closing order at the broker)
         and `finalize_close` (which expects the trade to already be in 'closing'):
         here the position is already flat at IBKR via a non-Keryx-issued order,
-        so we cancel the stale OCA exits, claim the fills, and finalize.
+        so we cancel the stale bracket children, claim the fills, and finalize.
 
         Race guard: re-fetches under status='open'. If a concurrent TP fill or
         another auto-close attempt has already moved the trade, bail cleanly
@@ -1225,14 +1230,32 @@ class TradeService:
 
         # Walk live brackets FIFO to consume effective_qty. Each bracket
         # consumed gets its protective orders cancelled and its state CAS'd
-        # to closed. We don't need to worry about over-consumption because
-        # effective_qty is already capped at remaining_now.
+        # to closed.
+        #
+        # Slice-alignment requirement: a manual fill can only consume whole
+        # brackets. If a bracket's quantity exceeds the remaining slice we
+        # would otherwise over-consume — cancelling SL+TP on contracts the
+        # user still holds at IBKR, leaving a naked fragment until the
+        # reconciler catches up. Hard-fail and skip bracket cleanup; let the
+        # reconciler surface the misalignment as an issue. The legacy code
+        # consumed the full bracket regardless of size; that path is the F6
+        # latent bug from plans/naked-position-structural-fix.md.
         consumed: list[BracketRow] = []
         consumed_qty = 0
         for b in live_brackets:
             if consumed_qty >= effective_qty:
                 break
             bqty = int(b.get("quantity") or 0)
+            if consumed_qty + bqty > effective_qty:
+                log_error(
+                    f"handle_manual_close_fill: trade {trade_id} bracket "
+                    f"id={b.get('id')} qty={bqty} exceeds remaining slice "
+                    f"({effective_qty - consumed_qty}). Manual fill does not "
+                    f"align to bracket boundaries; aborting bracket-level "
+                    f"cleanup to avoid over-cancelling protective orders. "
+                    f"Reconciler will surface the divergence."
+                )
+                break
             consumed.append(b)
             consumed_qty += bqty
 
@@ -1717,7 +1740,7 @@ class TradeService:
             await self.trade_repo.activate_tighter_stop(trade_id, stop_price, level)
 
             # Modify broker stop order via BracketController (cancel-and-replace
-            # the OCA group with the new stop price).
+            # each native bracket's SL with the new stop price).
             if self.bracket is not None:
                 ok = await self.bracket.request_modify(trade_id, new_stop_price=stop_price)
                 if ok:
@@ -1741,7 +1764,16 @@ class TradeService:
                         ),
                     )
 
-        # Execute partial close exits
+        # Execute partial close exits — bookkeeping only. For bracketed
+        # trades, IBKR's bracket TP-limit fires at the broker and
+        # handle_tp_fill reconciles into Keryx state; the evaluate_trade gate
+        # blocks decisions in IBKR-owned states so this loop only runs for
+        # backtest/SIM trades.
+        #
+        # Margin-trim partial closes also flow through here. Until
+        # BracketController.request_partial_close exists, operators must NOT
+        # enable max_open_contracts_overnight on live bracketed trades —
+        # broker-side trim would silently no-op.
         for pc_decision in result.partial_close_exits:
             partial_result = await self.partial_close_trade(
                 trade_id=pc_decision.trade_id,
@@ -1751,40 +1783,6 @@ class TradeService:
                 time_context=time_context,
                 level_tvid=pc_decision.level_tvid,
             )
-
-            # Place broker exit order for partial close. Per-bracket SLs already
-            # match each bracket's chunk size, so no qty rebuild is needed; the
-            # native bracket cleanup paths handle leftover children when the
-            # MKT exit lands.
-            if self._ibkr and await self.trade_repo.trade_has_brackets(pc_decision.trade_id):
-                so_trade = pc_decision.trade
-                so_trade_id = pc_decision.trade_id
-                so_dir = so_trade["direction"]
-                so_exit_action = "SELL" if so_dir in ("bullish", "long") else "BUY"
-                so_logger = self._trade_logger
-                so_exit_oid = await self._ibkr.place_market_order(
-                    so_trade["ticker"],
-                    so_exit_action,
-                    pc_decision.quantity,
-                )
-                if so_exit_oid is not None:
-                    await self.trade_repo.append_exit_order_id(so_trade_id, str(so_exit_oid))
-                    # Link order to exit row for fill reconciliation
-                    exit_rec = partial_result.get("exit_record")
-                    if exit_rec:
-                        await self.trade_repo.set_exit_order_id(exit_rec["id"], str(so_exit_oid))
-                    await so_logger.log_broker_exit_order(
-                        so_trade_id,
-                        so_exit_action,
-                        pc_decision.quantity,
-                        so_exit_oid,
-                    )
-                else:
-                    await so_logger.log_broker_error(
-                        so_trade_id,
-                        "partial close exit",
-                        "place_market_order returned None",
-                    )
 
             # Publish partial close event (subscriber handles WebSocket + TTS)
             trade = pc_decision.trade

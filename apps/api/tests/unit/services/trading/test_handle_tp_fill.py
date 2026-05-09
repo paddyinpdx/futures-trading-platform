@@ -54,6 +54,7 @@ def _make_ibkr() -> MagicMock:
     ibkr.get_price = MagicMock(return_value=6050.0)
     ibkr.get_positions = AsyncMock(return_value=[])
     ibkr.get_contract_ticker = MagicMock(return_value=None)
+    ibkr.find_orders_by_ref = AsyncMock(return_value=[])
     return ibkr
 
 
@@ -515,3 +516,45 @@ class TestHandleManualCloseFill:
 
         # Must not raise.
         await svc.handle_manual_close_fill(trade_id=uuid4(), fill_price=6055.0, slice_qty=1)
+
+    @pytest.mark.asyncio
+    async def test_misaligned_slice_does_not_overcancel_brackets(self, unit_db_pool):
+        """F6: when bracket qty exceeds remaining slice, the bracket-cleanup
+        loop must NOT consume the oversized bracket — that would cancel
+        protective orders for contracts the user still holds at IBKR,
+        leaving a naked fragment.
+
+        Setup: one bracket with qty=2 (override default fixture), user
+        flattens 1. Bracket cleanup must skip; partial_close_trade still
+        decrements Keryx state. Reconciler will surface the divergence.
+        """
+        bracket_specs = [
+            {
+                "target_index": 0,
+                "quantity": 2,  # bigger than the manual slice
+                "level": "tp1",
+                "tp_order_id": "201",
+                "stop_order_id": "200",
+                "entry_order_id": "100",
+            },
+        ]
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2, bracket_specs=bracket_specs)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=1)
+
+            after = await _trade(unit_db_pool, trade_id)
+            # Keryx state still reflects the manual fill.
+            assert after["remaining_quantity"] == 1
+            # But the bracket was NOT consumed (qty=2 > slice=1).
+            states = await _bracket_states(unit_db_pool, trade_id)
+            assert states["201"] == "open", (
+                "misaligned slice must NOT close the oversized bracket; "
+                "doing so would cancel SL+TP for a contract still at IBKR"
+            )
+            # No protective-order cancels at IBKR.
+            ibkr.cancel_order.assert_not_called()
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)

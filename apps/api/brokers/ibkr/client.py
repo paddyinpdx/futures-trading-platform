@@ -224,20 +224,31 @@ class IBKRClient:
     # Order Management
     # =========================================================================
 
-    async def place_market_order(self, ticker: str, action: str, quantity: int) -> Optional[int]:
+    async def place_market_order(
+        self,
+        ticker: str,
+        action: str,
+        quantity: int,
+        order_ref: Optional[str] = None,
+    ) -> Optional[int]:
         """
         Place a market order. EXIT USE ONLY — never call this to open a position.
 
         Opening orders go through `place_native_bracket`, which atomically
         attaches SL+TP children. A standalone market order has no stop, which
         violates the never-naked invariant. Callers in production are
-        partial-close-exit and the bracket controller's close-path; both
-        reduce existing positions.
+        the bracket controller's close-path (`_send_market_exit`); the only
+        callsite of this method for closing actions, enforced by the AST
+        invariant in `test_bracket_invariants.py::test_inv3_no_close_side_place_market_order_outside_send_market_exit`.
 
         Args:
             ticker: Internal ticker (e.g., "MES")
             action: "BUY" or "SELL" — must be the position-reducing direction
             quantity: Number of contracts
+            order_ref: Optional `Order.orderRef` tag. Set by `_send_market_exit`
+                so a lost-response retry can use `find_orders_by_ref` to detect
+                that the first attempt actually landed at IBKR (closing the
+                duplicate-order vector that would otherwise over-sell).
 
         Returns:
             IBKR order ID, or None on failure
@@ -253,10 +264,16 @@ class IBKRClient:
 
         try:
             order = MarketOrder(action, quantity)
+            if order_ref:
+                order.orderRef = order_ref
             ib_trade = self._ib.placeOrder(contract, order)
             order_id: int = ib_trade.order.orderId  # ib_async types as Any
             self._orders[order_id] = ib_trade
-            log_info(f"IBKR market order placed: {action} {quantity} {ticker} (orderId={order_id})")
+            ref_suffix = f" ref={order_ref}" if order_ref else ""
+            log_info(
+                f"IBKR market order placed: {action} {quantity} {ticker} "
+                f"(orderId={order_id}){ref_suffix}"
+            )
             return order_id
         except Exception as e:  # noqa: BLE001 - IBKR order placement
             log_error(f"Failed to place market order {action} {quantity} {ticker}: {e}")
@@ -845,6 +862,30 @@ class IBKRClient:
             log_warning(f"Failed to query IBKR positions: {e}")
             return []
 
+    @staticmethod
+    def _project_open_order(ib_trade: IBTrade) -> "BrokerOpenOrderDict":
+        """Project an IBTrade onto BrokerOpenOrderDict — the Keryx-side shape."""
+        contract = ib_trade.contract
+        ib_symbol = contract.symbol if contract else ""
+        keryx_ticker = ib_symbol if ib_symbol in _CONTRACT_MAP else ib_symbol
+        order = ib_trade.order
+        order_type = getattr(order, "orderType", "") or ""
+        lmt = getattr(order, "lmtPrice", None)
+        aux = getattr(order, "auxPrice", None)
+        client_id_raw = getattr(order, "clientId", None)
+        return BrokerOpenOrderDict(
+            order_id=int(order.orderId),
+            client_id=int(client_id_raw) if client_id_raw is not None else None,
+            status=str(ib_trade.orderStatus.status),
+            action=str(order.action),
+            quantity=float(order.totalQuantity),
+            ticker=keryx_ticker,
+            contract_ticker=str(getattr(contract, "localSymbol", "") or ""),
+            order_type=str(order_type),
+            limit_price=float(lmt) if lmt else None,
+            aux_price=float(aux) if aux else None,
+        )
+
     async def get_open_orders(self) -> list["BrokerOpenOrderDict"]:
         """
         Get currently-live IBKR orders (Submitted/PreSubmitted/PendingSubmit).
@@ -860,37 +901,60 @@ class IBKRClient:
         live_statuses = {"Submitted", "PreSubmitted", "PendingSubmit"}
         try:
             open_trades = await self._ib.reqOpenOrdersAsync()
-            result: list[BrokerOpenOrderDict] = []
-            for ib_trade in open_trades:
-                status = ib_trade.orderStatus.status
-                if status not in live_statuses:
-                    continue
-                contract = ib_trade.contract
-                ib_symbol = contract.symbol if contract else ""
-                keryx_ticker = ib_symbol if ib_symbol in _CONTRACT_MAP else ib_symbol
-                order = ib_trade.order
-                order_type = getattr(order, "orderType", "") or ""
-                lmt = getattr(order, "lmtPrice", None)
-                aux = getattr(order, "auxPrice", None)
-                client_id_raw = getattr(order, "clientId", None)
-                result.append(
-                    BrokerOpenOrderDict(
-                        order_id=int(order.orderId),
-                        client_id=int(client_id_raw) if client_id_raw is not None else None,
-                        status=status,
-                        action=str(order.action),
-                        quantity=float(order.totalQuantity),
-                        ticker=keryx_ticker,
-                        contract_ticker=str(getattr(contract, "localSymbol", "") or ""),
-                        order_type=str(order_type),
-                        limit_price=float(lmt) if lmt else None,
-                        aux_price=float(aux) if aux else None,
-                    )
-                )
-            return result
+            return [
+                self._project_open_order(t)
+                for t in open_trades
+                if t.orderStatus.status in live_statuses
+            ]
         except Exception as e:  # noqa: BLE001 - order query failure
             log_warning(f"Failed to query IBKR open orders: {e}")
             return []
+
+    async def find_orders_by_ref(self, order_ref: str) -> list[BrokerOpenOrderDict]:
+        """Return any IBKR orders carrying this orderRef (open or recently completed).
+
+        Used by `BracketController._send_market_exit` after a `place_market_order`
+        returns None to distinguish "first attempt failed at IBKR" from "first
+        attempt reached IBKR but response was lost." The latter is the silent
+        double-send vector — without this check a blind retry duplicates the
+        order and over-sells, opening a fresh opposing position. Same end state
+        as the 2026-05-08 trade 3dc801cd incident.
+
+        Both `reqOpenOrdersAsync` and `reqCompletedOrdersAsync` are queried
+        because by the time we re-query (after the 1s retry sleep), an instant
+        market-order fill may have already moved the order out of the
+        open-orders feed and into completed-orders. Missing the completed feed
+        would leave the duplicate-order vector open.
+        """
+        if not self.is_connected() or not order_ref:
+            return []
+
+        out: list[BrokerOpenOrderDict] = []
+        seen_order_ids: set[int] = set()
+        for query_name, query in (
+            ("reqOpenOrdersAsync", self._ib.reqOpenOrdersAsync()),
+            (
+                "reqCompletedOrdersAsync",
+                self._ib.reqCompletedOrdersAsync(apiOnly=False),
+            ),
+        ):
+            try:
+                ib_trades = await query
+            except Exception as e:  # noqa: BLE001 - status check must keep trying the other feed
+                log_warning(
+                    f"find_orders_by_ref({order_ref}): {query_name} failed: {e}; "
+                    f"continuing with remaining feeds"
+                )
+                continue
+            for ib_trade in ib_trades:
+                if str(getattr(ib_trade.order, "orderRef", "") or "") != order_ref:
+                    continue
+                oid = int(ib_trade.order.orderId)
+                if oid in seen_order_ids:
+                    continue
+                seen_order_ids.add(oid)
+                out.append(self._project_open_order(ib_trade))
+        return out
 
     # =========================================================================
     # Connection Management

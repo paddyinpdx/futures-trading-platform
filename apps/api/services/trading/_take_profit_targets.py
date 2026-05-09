@@ -21,7 +21,6 @@ class NormalizedTarget:
     exit_reason: str  # e.g. "tp:rvw_w", "tp:custom", "tp:remainder"
     level: str  # Level identifier for consumption matching
     level_tvid: str | None = None  # Zone TVID for FVG boundary targets
-    order_id: str | None = None  # IBKR limit order ID (skip software check if set)
 
 
 def collect_targets(
@@ -71,7 +70,6 @@ def collect_targets(
                 exit_reason=f"tp:{level}",
                 level=level,
                 level_tvid=t.get("tvid"),
-                order_id=t.get("order_id"),
             )
         )
 

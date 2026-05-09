@@ -141,8 +141,9 @@ class DynamicLevelSubscriber:
                 f"{str(trade_id)[:8]} → {event.new_price:.2f}"
             )
 
-        # Push the changes through to the broker via a single OCA cancel-and-replace
-        # so the bracket only gets touched once per dynamic-level update.
+        # Push the changes through to the broker via a single bracket modify
+        # request so each native bracket is only touched once per dynamic-level
+        # update (cancel-and-replace per leg, serialized through the controller).
         bracket = getattr(trading_engine, "bracket", None)
         if bracket is not None and await trading_engine.trade_repo.trade_has_brackets(trade_id):
             new_tp_prices: list[float] | None = None

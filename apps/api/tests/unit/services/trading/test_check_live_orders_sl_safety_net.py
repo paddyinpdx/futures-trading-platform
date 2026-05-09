@@ -44,6 +44,7 @@ def _make_ibkr() -> MagicMock:
     ibkr.get_contract_ticker = MagicMock(return_value=None)
     ibkr.cancel_order = AsyncMock(return_value=True)
     ibkr.modify_order = AsyncMock(return_value=True)
+    ibkr.find_orders_by_ref = AsyncMock(return_value=[])
     return ibkr
 
 

@@ -3,7 +3,7 @@
 See plans/parallel-native-brackets.md. Each Keryx trade with N TP slots is
 decomposed into N independent IBKR native brackets (parent + SL + TP), each
 sized to its TP slot. IBKR's bracket primitive auto-cancels the sibling on
-fill — no OCA semantics, no Keryx-side cleanup required for that path.
+fill, so Keryx does no cleanup on that path.
 
 Per-bracket states (trade_brackets.bracket_state):
     pending          — row created, parent not yet placed at broker
@@ -31,6 +31,7 @@ Public API used by trade_service / routers / subscribers:
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections import deque
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Optional, cast
@@ -45,6 +46,7 @@ from utils.transformers import safe_jsonb
 
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
+    from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
     from repositories.trades import TradeRepository
     from services.trading.trade_logger import TradeLogger
 
@@ -57,13 +59,17 @@ TERMINAL_STATES = {"closed", "closed_emergency", "cancelled"}
 AT_OR_PAST_OPEN_STATES = LIVE_BRACKET_STATES | {"closing", "closed"}
 RECOVERY_SCAN_STATES = ["pending", "awaiting_entry", "modifying", "degraded"]
 # Trade-level bracket_state values where IBKR's native bracket is the
-# authoritative SL trigger. While the trade is in any of these states, Keryx
-# MUST NOT fire its own price-based stop_loss exit — IBKR's server-side
-# bracket SL handles it, and a Keryx-side close on top would race IBKR's
-# native cleanup and risk an opposing position (the 2026-05-08 trade
-# 3dc801cd incident pattern). The price-based check resumes only when the
-# trade is in a non-IBKR-owned state (pending entry, terminal, etc.).
+# authoritative SL/TP trigger. Used by reconciliation, recovery, and order-
+# drift logic to decide whether IBKR's view of a bracket is the source of
+# truth.
 IBKR_OWNED_BRACKET_STATES = {"open", "awaiting_entry", "modifying", "degraded"}
+
+# Strict superset of IBKR_OWNED_BRACKET_STATES used only by evaluate_trade's
+# price-tick exit gates. "closing" is added because a market exit for the
+# full remaining qty is in flight in _send_market_exit during that window;
+# a concurrent partial_close_trade from a price-tick gate would race the
+# market-exit fill and double-count remaining_quantity.
+KERYX_PRICE_EXIT_BLOCKED_STATES = IBKR_OWNED_BRACKET_STATES | {"closing"}
 
 CANCEL_TIMEOUT_MS = 1500
 MODIFY_TOTAL_TIMEOUT_MS = 5000
@@ -115,10 +121,12 @@ class BracketController:
         ibkr: IBKRClient,
         trade_repo: TradeRepository,
         trade_logger: TradeLogger,
+        exec_repo: "TradeExecutionIBKRRepository",
     ) -> None:
         self._ibkr = ibkr
         self._trade_repo = trade_repo
         self._trade_logger = trade_logger
+        self._exec_repo = exec_repo
 
         self._modify_queues: dict[UUID, asyncio.Queue[_ModifyRequest]] = {}
         self._modify_workers: dict[UUID, asyncio.Task[None]] = {}
@@ -632,6 +640,20 @@ class BracketController:
         trade_id = trade["id"]
         bracket_state = str(trade.get("bracket_state") or "open")
 
+        # Structural guard mirroring _cancel_broker_orders_for_trade's early-
+        # zero short-circuit: if Keryx already shows zero remaining (every
+        # bracket fill processed), there is nothing to flatten at IBKR.
+        # Necessary because routers call request_close directly on pending-
+        # cancel paths, bypassing the upstream check.
+        remaining_raw = trade.get("remaining_quantity")
+        remaining = int(remaining_raw) if remaining_raw is not None else 0
+        if remaining <= 0:
+            log_info(
+                f"request_close: trade {trade_id} remaining={remaining} — "
+                f"skipping market exit (position already flat in Keryx view)"
+            )
+            return True
+
         brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
 
         # Pre-fill case: parents alive, no children active. Cancel parents only.
@@ -737,20 +759,111 @@ class BracketController:
         return not any_failed
 
     async def _send_market_exit(self, trade: TradeRow) -> bool:
+        """Send a closing market order at IBKR for the trade's remaining quantity.
+
+        The single chokepoint for close-side market orders, pinned at the AST
+        level by test_inv3 in test_bracket_invariants.py. All preconditions
+        fail-closed (return False) on uncertainty; the legitimate-flat case
+        (re-fetched remaining_quantity == 0) CAS'es to closed and returns True.
+        """
         trade_id = trade["id"]
+
+        # Re-fetch: snapshot from request_close goes stale across step 1
+        # (cancel-TPs loop), during which a bracket fill can land and
+        # decrement remaining_quantity in DB but not in the in-memory snapshot.
+        fresh = await self._trade_repo.get_trade_by_id(trade_id)
+        if fresh is None:
+            log_error(f"_send_market_exit: trade {trade_id} not found on re-fetch — aborting")
+            return False
+        trade = fresh
+
         ticker = trade["ticker"]
         direction = trade["direction"]
-        qty_val = trade.get("remaining_quantity") or trade.get("quantity") or 0
-        quantity = int(qty_val)
+
+        # Explicit None-aware quantity: schema says NOT NULL, but `0 or X`
+        # evaluates to X — never use truthiness on numeric quantities.
+        remaining_raw = trade.get("remaining_quantity")
+        quantity = int(remaining_raw) if remaining_raw is not None else 0
         if quantity <= 0:
+            log_info(
+                f"_send_market_exit: trade {trade_id} remaining={quantity} on re-fetch "
+                f"— position is already flat at IBKR; CAS to closed and return True"
+            )
             await self._trade_repo.update_bracket_state(trade_id, "closed")
             return True
 
+        # Re-check unreflected fills inside the chokepoint to cover fills that
+        # landed after the upstream position guard ran but before this point
+        # (handler mid-flight: decrement done, bracket not yet CAS'd to closed).
+        try:
+            unreflected = await self._exec_repo.find_unreflected_bracket_fills(trade_id)
+        except Exception as e:  # noqa: BLE001 - re-check must fail closed on error
+            log_error(
+                f"_send_market_exit: unreflected-fills re-check failed for "
+                f"{trade_id}: {e}. ABORTING — refusing to close on uncertain ledger."
+            )
+            await self._trade_logger.log_broker_error(
+                trade_id, "market exit", f"unreflected-fills re-check failed: {e}"
+            )
+            return False
+        if unreflected:
+            order_ids = sorted({str(f.get("order_id")) for f in unreflected})
+            log_error(
+                f"_send_market_exit: trade {trade_id} has {len(unreflected)} "
+                f"unreflected bracket fill(s) on order_ids={order_ids} — "
+                f"per-bracket handler is mid-flight. Aborting market exit."
+            )
+            await self._trade_logger.log_broker_error(
+                trade_id,
+                "market exit",
+                f"unreflected fills present (order_ids={order_ids}); deferring",
+            )
+            return False
+
         exit_action = "SELL" if direction in ("long", "bullish") else "BUY"
-        exit_oid = await self._ibkr.place_market_order(ticker, exit_action, quantity)
+
+        # Stable orderRef across attempts so a lost-response retry can use
+        # find_orders_by_ref to detect the first attempt actually reached IBKR.
+        # Without this, a dropped response packet on the first call would
+        # cause the retry to duplicate the market order and over-sell.
+        order_ref = f"keryx-close-{trade_id}-{uuid.uuid4().hex[:8]}"
+        exit_oid = await self._ibkr.place_market_order(
+            ticker, exit_action, quantity, order_ref=order_ref
+        )
         if exit_oid is None:
             await asyncio.sleep(1.0)
-            exit_oid = await self._ibkr.place_market_order(ticker, exit_action, quantity)
+            try:
+                existing = await self._ibkr.find_orders_by_ref(order_ref)
+            except Exception as e:  # noqa: BLE001 - status check must fail-closed
+                log_error(
+                    f"_send_market_exit: orderRef status check failed for "
+                    f"{trade_id} ref={order_ref}: {e}. ABORTING retry — refusing "
+                    f"to risk a duplicate market order on uncertain state."
+                )
+                await self._trade_logger.log_broker_error(
+                    trade_id,
+                    "market exit",
+                    f"status check failed pre-retry (ref={order_ref}): {e}",
+                )
+                await send_push(
+                    title="CRITICAL: Market exit status uncertain",
+                    message=f"Trade {str(trade_id)[:8]} ({ticker}) — manual review.",
+                    priority=2,
+                    sound="siren",
+                )
+                return False
+            if existing:
+                recovered_oid = int(existing[0]["order_id"])
+                log_warning(
+                    f"_send_market_exit: first attempt for {trade_id} returned None "
+                    f"but orderRef={order_ref} is already at IBKR "
+                    f"(orderId={recovered_oid}). Skipping retry to avoid duplicate."
+                )
+                exit_oid = recovered_oid
+            else:
+                exit_oid = await self._ibkr.place_market_order(
+                    ticker, exit_action, quantity, order_ref=order_ref
+                )
         if exit_oid is None:
             log_error(f"_send_market_exit: market order failed twice for {trade_id}")
             await self._trade_logger.log_broker_error(trade_id, "market exit", "failed after retry")
@@ -866,9 +979,9 @@ class BracketController:
 
         Each qty>0 target becomes one bracket. The native bracket invariant is
         sum(slots.qty) == position_qty. The legacy pad_targets_with_placeholders
-        sometimes emits the OCA non-partition pattern (e.g., position_qty=1 →
-        2 slots qty=1, OCA-reduces on fill) which doesn't translate to native
-        brackets — so we trim, taking closer TPs first.
+        sometimes emits a non-partition pattern (e.g., position_qty=1 → 2 slots
+        qty=1, designed for IBKR's per-leg auto-cancel-on-fill) which doesn't
+        translate to native brackets — so we trim, taking closer TPs first.
         """
         from services.trading._placeholder_tp import target_abs_price  # local to avoid cycle
 

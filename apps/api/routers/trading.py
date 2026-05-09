@@ -921,34 +921,19 @@ async def update_trade_price_profit_target(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
-    # Preserve order_id from existing targets by matching slot-by-slot on the
-    # (sorted by points) ordering. Targets in the DB already have order_id set
-    # for each IBKR child; we update price/level/origin on each slot, keeping
-    # the orderId pointer intact.
-    existing_real = sorted(
-        [
-            t
-            for t in existing_targets
-            if isinstance(t, dict)
-            and int(t.get("quantity", 0)) > 0
-            and t.get("level") != "remainder"
-        ],
-        key=lambda t: float(t.get("points", 0.0)),
-    )
+    # Preserve the qty=0 'remainder' slot if the user didn't replace it. IBKR
+    # bracket TP order IDs are stored on `trade_brackets.tp_order_id`, NOT on
+    # `targets[].order_id`, so there's no orderId pointer to carry across edits.
     existing_remainder = [
         t for t in existing_targets if isinstance(t, dict) and t.get("level") == "remainder"
     ]
     padded_real = [t for t in padded if t.get("level") != "remainder"]
     padded_remainder = [t for t in padded if t.get("level") == "remainder"]
 
-    for i, new_slot in enumerate(padded_real):
-        if i < len(existing_real) and existing_real[i].get("order_id"):
-            new_slot["order_id"] = existing_real[i]["order_id"]
-
     merged: list[TargetDict] = padded_real + (padded_remainder or existing_remainder)
 
     # Persist target list first; the BracketController reads exit_settings to
-    # rebuild the OCA group with the new TP prices.
+    # rebuild each native bracket's TP via cancel-and-replace.
     updated = await repos.trades.update_trade_targets(trade_uuid, merged)
 
     if engine and engine.bracket is not None and await repos.trades.trade_has_brackets(trade_uuid):

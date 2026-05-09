@@ -1,0 +1,446 @@
+"""Safety tests for BracketController._send_market_exit.
+
+The chokepoint for all close-side market orders. Four guards must hold:
+
+1. Re-fetch the trade row before reading remaining_quantity. The snapshot
+   passed in by request_close goes stale across step 1 (cancel-TPs loop).
+2. Re-run the unreflected-fills check inside the chokepoint. Catches fills
+   that landed after the position guard ran.
+3. Explicit None-aware quantity handling. The legacy `0 or X` chain was a
+   Python footgun on a legitimate zero remaining.
+4. orderRef-tagged retry with status check. Closes the lost-response
+   double-send window.
+
+See plans/naked-position-structural-fix.md F5a/b/c + F12.
+
+Test style — Guards 1/2/3 use the real DB (testcontainers `unit_db_pool`)
+because they're trade-state assertions where mocks would risk drifting
+from the real schema. Guard 4 is inherently mock-shaped — it tests
+behavior under a simulated lost-response from IBKR that real DB state
+can't reproduce. The IBKR client is always mocked (external API per
+CLAUDE-testing.md guidelines).
+"""
+
+from __future__ import annotations
+
+import json
+from decimal import Decimal
+from typing import cast
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID, uuid4
+
+import pytest
+
+from domain.types import TradeRow
+from repositories import Repositories
+from repositories.trades import TradeRepository
+from services.trading.bracket_controller import BracketController
+from services.trading.trade_logger import TradeLogger, disable_skip_mode, enable_skip_mode
+
+
+@pytest.fixture(autouse=True)
+def _skip_trade_logs():
+    enable_skip_mode()
+    yield
+    disable_skip_mode()
+
+
+# =============================================================================
+# Real-DB helpers
+# =============================================================================
+
+
+async def _insert_trade(
+    pool,
+    *,
+    quantity: int = 2,
+    remaining_quantity: int = 2,
+    bracket_state: str = "closing",
+    direction: str = "long",
+) -> UUID:
+    """Insert an open trade with two qty=1 brackets (orderIds 200/201, 210/211)."""
+    targets = [
+        {"level": "tp1", "points": 10.0, "level_price": 6060.0, "quantity": 1, "status": "pending"},
+        {"level": "tp2", "points": 25.0, "level_price": 6075.0, "quantity": 1, "status": "pending"},
+    ]
+    exit_settings = json.dumps({"stop_loss": {"price": 6040.0}, "targets": targets})
+    trade_id = uuid4()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO trades (
+                id, ticker, direction, entry_price, trading_account, status,
+                quantity, remaining_quantity, initial_quantity, opened_at,
+                exit_settings, bracket_state
+            ) VALUES (
+                $1, 'MES', $2, $3, 'Test', 'open',
+                $4, $5, $4, NOW(), $6::jsonb, $7
+            )
+            """,
+            trade_id,
+            direction,
+            Decimal("6050.00"),
+            quantity,
+            remaining_quantity,
+            exit_settings,
+            bracket_state,
+        )
+        for spec in [
+            ("100", "200", "201", 0),
+            ("110", "210", "211", 1),
+        ]:
+            entry, stop, tp, ti = spec
+            await conn.execute(
+                """
+                INSERT INTO trade_brackets (
+                    trade_id, target_index, quantity,
+                    entry_order_id, stop_order_id, tp_order_id, bracket_state
+                ) VALUES ($1, $2, 1, $3, $4, $5, 'open')
+                """,
+                trade_id,
+                ti,
+                entry,
+                stop,
+                tp,
+            )
+    return trade_id
+
+
+async def _insert_unreflected_fill(pool, trade_id: UUID, order_id: int) -> None:
+    """Insert a trade_executions_ibkr row whose order_id matches a live
+    bracket. find_unreflected_bracket_fills will return this as unreflected
+    until the bracket is moved to a TERMINAL_STATE.
+    """
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO trade_executions_ibkr (
+                trade_id, exec_id, order_id, perm_id, acct_number,
+                ticker, side, quantity, price, avg_price, cum_qty,
+                exchange, executed_at
+            ) VALUES (
+                $1, $2, $3, $4, 'TEST',
+                'MES', 'SLD', 1, 6040.0, 6040.0, 1,
+                'GLOBEX', NOW()
+            )
+            """,
+            trade_id,
+            f"exec-{uuid4().hex[:8]}",
+            order_id,
+            order_id * 10000,
+        )
+
+
+async def _cleanup_trade(pool, trade_id: UUID) -> None:
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trade_executions_ibkr WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
+
+
+def _make_ibkr(*, place_returns: list, find_orders_returns=None, find_orders_raises=False):
+    ibkr = MagicMock()
+    ibkr.is_connected = MagicMock(return_value=True)
+    ibkr.place_market_order = AsyncMock(side_effect=place_returns)
+    if find_orders_raises:
+        ibkr.find_orders_by_ref = AsyncMock(side_effect=RuntimeError("query failed"))
+    else:
+        ibkr.find_orders_by_ref = AsyncMock(side_effect=find_orders_returns or [[]])
+    return ibkr
+
+
+def _make_controller(pool, ibkr) -> BracketController:
+    repos = Repositories(pool)
+    return BracketController(
+        ibkr,
+        TradeRepository(pool),
+        TradeLogger(repos),
+        exec_repo=repos.trade_executions_ibkr,
+    )
+
+
+# =============================================================================
+# Guard 1: re-fetch trade row from DB
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_refetches_trade_row_before_reading_quantity(unit_db_pool):
+    """Stale snapshot says remaining=2; DB row says remaining=0 (mid-flight
+    bracket fill scenario). Must NOT send a market order; must CAS to closed.
+    """
+    trade_id = await _insert_trade(unit_db_pool, remaining_quantity=0)
+    try:
+        ibkr = _make_ibkr(place_returns=[42])
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        # Stale snapshot — what request_close would have passed in.
+        stale = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, stale))
+
+        assert result is True
+        ibkr.place_market_order.assert_not_called()
+        async with unit_db_pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT bracket_state FROM trades WHERE id = $1", trade_id)
+        assert row is not None and row["bracket_state"] == "closed"
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_aborts_when_trade_row_missing(unit_db_pool):
+    """If the trade row vanished between request_close and now, abort
+    fail-closed rather than send a blind market order.
+    """
+    bogus_id = uuid4()
+    ibkr = _make_ibkr(place_returns=[42])
+    ctrl = _make_controller(unit_db_pool, ibkr)
+    stale = {
+        "id": bogus_id,
+        "ticker": "MES",
+        "direction": "long",
+        "remaining_quantity": 2,
+    }
+
+    result = await ctrl._send_market_exit(cast(TradeRow, stale))
+
+    assert result is False
+    ibkr.place_market_order.assert_not_called()
+
+
+# =============================================================================
+# Guard 2: re-check unreflected fills
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_aborts_on_unreflected_fills(unit_db_pool):
+    """Bracket fill landed during step 1 of request_close; per-bracket handler
+    is mid-flight (fill row exists but bracket still 'open'). Refuse to send
+    a market order on top of that.
+    """
+    trade_id = await _insert_trade(unit_db_pool)
+    try:
+        # Insert a fill row for bracket 0's stop_order_id (200) — bracket
+        # still 'open' so find_unreflected_bracket_fills will return it.
+        await _insert_unreflected_fill(unit_db_pool, trade_id, order_id=200)
+
+        ibkr = _make_ibkr(place_returns=[42])
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is False
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_unreflected_fills_query_failure_aborts_fail_closed(unit_db_pool):
+    """If the unreflected-fills query raises, abort. Refusing to close on
+    uncertain ledger state is the safe behavior.
+    """
+    trade_id = await _insert_trade(unit_db_pool)
+    try:
+        ibkr = _make_ibkr(place_returns=[42])
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        # Inject a faulty exec_repo that raises on the call.
+        ctrl._exec_repo = MagicMock()
+        ctrl._exec_repo.find_unreflected_bracket_fills = AsyncMock(
+            side_effect=RuntimeError("db down")
+        )
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is False
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+# =============================================================================
+# Guard 3: explicit None handling for quantity
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_zero_remaining_does_not_fall_back_to_original_quantity(unit_db_pool):
+    """Regression for the `0 or X` Python gotcha. Trade with quantity=2,
+    remaining_quantity=0 (legitimate flat). Must NOT send a market order —
+    the legacy `or` chain treated 0 as falsy and fell back to quantity=2.
+    """
+    trade_id = await _insert_trade(unit_db_pool, quantity=2, remaining_quantity=0)
+    try:
+        ibkr = _make_ibkr(place_returns=[42])
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 0,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is True
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+# =============================================================================
+# Guard 4: orderRef-tagged retry with status check (F12)
+#
+# These tests use mock-only setup — the SUT behavior depends on what IBKR
+# returns from place_market_order/find_orders_by_ref under simulated
+# response loss. That can't be reproduced via real DB state.
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_first_attempt_passes_order_ref_to_place_market_order(unit_db_pool):
+    """The first attempt must carry an orderRef so a lost-response retry can
+    detect that the original order actually landed at IBKR.
+    """
+    trade_id = await _insert_trade(unit_db_pool)
+    try:
+        ibkr = _make_ibkr(place_returns=[42])
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        ibkr.place_market_order.assert_awaited_once()
+        call_kwargs = ibkr.place_market_order.await_args.kwargs
+        assert "order_ref" in call_kwargs, (
+            "_send_market_exit must pass order_ref kwarg to place_market_order; "
+            "without it, the retry status check has nothing to look up."
+        )
+        assert call_kwargs["order_ref"].startswith(f"keryx-close-{trade_id}-")
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_lost_response_skips_retry_when_order_ref_found_at_ibkr(unit_db_pool):
+    """First attempt returns None but find_orders_by_ref returns a hit —
+    the order actually landed at IBKR. Must NOT retry; capture the orderId
+    and proceed.
+
+    This is the test that catches F12 regression: blind retry would
+    duplicate the order and over-sell.
+    """
+    trade_id = await _insert_trade(unit_db_pool)
+    try:
+        found_order = {
+            "order_id": 99,
+            "ticker": "MES",
+            "action": "SELL",
+            "quantity": 2.0,
+        }
+        ibkr = _make_ibkr(
+            place_returns=[None],  # only one call expected
+            find_orders_returns=[[found_order]],
+        )
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is True
+        assert ibkr.place_market_order.await_count == 1, (
+            "lost-response retry must be skipped when orderRef is already at IBKR"
+        )
+        # Verify the recovered orderId was persisted as the exit order.
+        async with unit_db_pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT exit_order_ids FROM trades WHERE id = $1", trade_id)
+        assert row is not None
+        assert "99" in (row["exit_order_ids"] or [])
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_lost_response_retries_when_order_ref_not_at_ibkr(unit_db_pool):
+    """First attempt returns None, find_orders_by_ref returns []. The order
+    really did fail to reach IBKR; retry is appropriate. Both attempts must
+    use the SAME orderRef so the property is stable across retries.
+    """
+    trade_id = await _insert_trade(unit_db_pool)
+    try:
+        ibkr = _make_ibkr(place_returns=[None, 77], find_orders_returns=[[]])
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is True
+        assert ibkr.place_market_order.await_count == 2
+        refs = [c.kwargs.get("order_ref") for c in ibkr.place_market_order.await_args_list]
+        assert refs[0] == refs[1], "retry must reuse the same orderRef as the first attempt"
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_status_check_query_failure_aborts_retry_fail_closed(unit_db_pool):
+    """find_orders_by_ref raises. Refuse to retry — sending a duplicate on
+    uncertain state is the F12 vector.
+    """
+    trade_id = await _insert_trade(unit_db_pool)
+    try:
+        ibkr = _make_ibkr(
+            place_returns=[None],  # would be retried if we didn't abort
+            find_orders_raises=True,
+        )
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is False
+        assert ibkr.place_market_order.await_count == 1, (
+            "must abort retry when status check fails — never duplicate on uncertain state"
+        )
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)

@@ -205,7 +205,10 @@ async def get_db_pool():
                     )
 
                     trading_engine.bracket = _BracketController(
-                        ibkr_client, trading_engine.trade_repo, trading_engine._trade_logger
+                        ibkr_client,
+                        trading_engine.trade_repo,
+                        trading_engine._trade_logger,
+                        exec_repo=trading_engine.repos.trade_executions_ibkr,
                     )
 
                     # Initialize IBKR execution service for fill capture
