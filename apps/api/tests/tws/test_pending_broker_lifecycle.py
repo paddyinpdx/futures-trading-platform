@@ -331,7 +331,7 @@ async def test_pending_marketable_lmt_fills_and_activates_to_open(tws_harness, t
     """Marketable LMT fills → on_entry_fill → activate_pending_to_open.
 
     The on_entry_fill atomicity contract: the same UPDATE that moves
-    bracket_state from 'awaiting_entry' to 'placing_exits' atomically flips
+    trades.bracket_state from 'awaiting_entry' to 'open' atomically flips
     status from 'pending' to 'open' for rows that came in via the manual-
     pending path. This test verifies the contract end-to-end:
 
@@ -392,11 +392,16 @@ async def test_pending_marketable_lmt_fills_and_activates_to_open(tws_harness, t
         assert opened["bracket_state"] == "open"
 
         # Bracket is fully built: entry filled at IBKR, stop + TPs alive.
-        stop_oid = int(opened["stop_order_id"])
-        tp_ids_raw = opened["tp_order_ids"]
-        if isinstance(tp_ids_raw, str):
-            tp_ids_raw = json.loads(tp_ids_raw)
-        tp_oids = [int(k) for k in tp_ids_raw.keys()]
+        # Under parallel-native-brackets, leg order IDs live on trade_brackets
+        # rows, not denormalized columns on trades.
+        bracket_rows = await pool.fetch(
+            "SELECT stop_order_id, tp_order_id FROM trade_brackets "
+            "WHERE trade_id = $1 ORDER BY target_index",
+            trade_id,
+        )
+        stop_oids = [int(r["stop_order_id"]) for r in bracket_rows if r["stop_order_id"]]
+        tp_oids = [int(r["tp_order_id"]) for r in bracket_rows if r["tp_order_id"]]
+        assert len(stop_oids) >= 1, f"expected at least 1 SL at IBKR, got {stop_oids}"
         assert len(tp_oids) >= 1, f"expected at least 1 TP at IBKR, got {tp_oids}"
 
         # Entry must be Filled (or its ib_async cache equivalent) at IBKR.
@@ -407,7 +412,7 @@ async def test_pending_marketable_lmt_fills_and_activates_to_open(tws_harness, t
         )
 
         # Stop + TPs must be alive at IBKR (the bracket's protective state).
-        protective_ids = [stop_oid, *tp_oids]
+        protective_ids = [*stop_oids, *tp_oids]
         prot_lookup = find_orders_by_id(ibkr, protective_ids)
         missing = set(protective_ids) - set(prot_lookup.keys())
         assert not missing, f"protective legs not at IBKR: {missing}"

@@ -2611,7 +2611,8 @@ class TestGetTradesUnified:
 
 class TestActivatePendingToOpen:
     """Tests for activate_pending_to_open — the single-UPDATE atomic transition
-    used by on_entry_fill (replaces the prior update_bracket_state CAS)."""
+    used by BracketController._maybe_promote_trade_to_open when every bracket
+    has reached 'open'."""
 
     @pytest.mark.asyncio
     async def test_manual_pending_flips_status_and_bracket_state_atomically(self, db):
@@ -2632,11 +2633,11 @@ class TestActivatePendingToOpen:
 
         assert result is not None
         assert result["status"] == "open"
-        assert result["bracket_state"] == "placing_exits"
+        assert result["bracket_state"] == "open"
 
         row = await db.fetchrow("SELECT status, bracket_state FROM trades WHERE id = $1", trade_id)
         assert row["status"] == "open"
-        assert row["bracket_state"] == "placing_exits"
+        assert row["bracket_state"] == "open"
 
     @pytest.mark.asyncio
     async def test_direct_alert_row_status_unchanged(self, db):
@@ -2657,7 +2658,7 @@ class TestActivatePendingToOpen:
 
         assert result is not None
         assert result["status"] == "open"
-        assert result["bracket_state"] == "placing_exits"
+        assert result["bracket_state"] == "open"
 
     @pytest.mark.asyncio
     async def test_cas_rejects_when_bracket_state_is_not_awaiting_entry(self, db):

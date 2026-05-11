@@ -417,7 +417,15 @@ class BracketController:
 
     async def _maybe_promote_trade_to_open(self, trade_id: UUID) -> None:
         """Move trade.bracket_state to 'open' when every bracket is settled
-        (open/closing/closed) or cancelled, and at least one is alive."""
+        (open/closing/closed) or cancelled, and at least one is alive.
+
+        Uses `activate_pending_to_open` so manual-pending rows flip
+        status='pending' → 'open' in the same UPDATE as bracket_state. Without
+        this atomic flip, position_monitor would observe a window where IBKR
+        parents have filled but status is still 'pending', firing false-
+        positive net-position mismatch alerts. The CAS on
+        bracket_state='awaiting_entry' inside that UPDATE is authoritative — no
+        Python pre-check needed."""
         brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
         if not brackets:
             return
@@ -426,14 +434,7 @@ class BracketController:
         all_settled = all(s in AT_OR_PAST_OPEN_STATES or s == "cancelled" for s in states)
         if not (any_live and all_settled):
             return
-        trade = await self._trade_repo.get_trade_by_id(trade_id)
-        if trade is None:
-            return
-        current = str(trade.get("bracket_state") or "")
-        if current == "awaiting_entry":
-            await self._trade_repo.update_bracket_state(
-                trade_id, "open", expected_state="awaiting_entry"
-            )
+        await self._trade_repo.activate_pending_to_open(trade_id)
 
     # ------------------------------------------------------------------
     # Modify: parallel atomic SL / TP modifies
@@ -926,7 +927,12 @@ class BracketController:
         if all(str(b.get("bracket_state") or "") in TERMINAL_STATES for b in refreshed):
             await self._trade_repo.update_bracket_state(trade_id, "closed")
         elif all(str(b.get("bracket_state") or "") == "open" for b in refreshed):
-            await self._trade_repo.update_bracket_state(trade_id, "open")
+            # Try the atomic awaiting_entry → open transition first so manual-
+            # pending rows recovered after an API restart get status flipped
+            # alongside bracket_state. CAS miss (trade was past awaiting_entry,
+            # e.g., modifying/degraded) falls back to plain promotion.
+            if await self._trade_repo.activate_pending_to_open(trade_id) is None:
+                await self._trade_repo.update_bracket_state(trade_id, "open")
 
     async def _reconcile_bracket(self, trade_id: UUID, bracket: BracketRow) -> None:
         """Reconcile one bracket against IBKR. Safe to call repeatedly."""

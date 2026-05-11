@@ -25,6 +25,9 @@ Coverage map:
   TestOnEntryFill
     test_single_bracket_fill_keeps_trade_awaiting_entry — partial bracket fill.
     test_all_brackets_filled_promotes_trade_to_open — full fill aggregation.
+    test_manual_pending_promotes_status_pending_to_open — regression guard for
+        the 2026-05-10 incident where on_entry_fill advanced bracket_state but
+        left status='pending'.
     test_unknown_order_id_logs_and_returns — bracket lookup miss.
     test_double_fill_cas_protection — second fill no-ops.
 
@@ -400,7 +403,9 @@ class TestOnEntryFill:
         assert after_trade["bracket_state"] == "awaiting_entry"
 
     async def test_all_brackets_filled_promotes_trade_to_open(self, controller, mock_ibkr, db):
-        """When the last bracket reaches 'open', the trade aggregates to 'open'."""
+        """When the last bracket reaches 'open', the trade aggregates to 'open'
+        on BOTH bracket_state and status. The status flip is what tells
+        position_monitor / dashboard the position is real."""
         trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
         trade = await _trade_state(db, trade_id)
         await controller.submit_bracket(trade, stop_price=5990.0)
@@ -413,6 +418,34 @@ class TestOnEntryFill:
 
         after = await _trade_state(db, trade_id)
         assert after["bracket_state"] == "open"
+        # Direct-alert rows start at status='open'; the CASE in
+        # activate_pending_to_open is a no-op for them.
+        assert after["status"] == "open"
+
+    async def test_manual_pending_promotes_status_pending_to_open(self, controller, mock_ibkr, db):
+        """Manual-pending entry path (status='pending' at row creation): once
+        every bracket's parent fills, both bracket_state AND status must flip
+        to 'open' atomically. Regression guard for the 2026-05-10 incident
+        where on_entry_fill advanced bracket_state but left status='pending',
+        causing position_monitor to fire false-positive mismatch alerts."""
+        trade_id = await _insert_trade(
+            db, bracket_state="pending", status="pending", quantity=2, limit_price=5995.0
+        )
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0, entry_limit_price=5995.0)
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        for b in brackets:
+            await controller.on_entry_fill(
+                trade_id, b["entry_order_id"], fill_qty=1, fill_price=5995.0
+            )
+
+        after = await _trade_state(db, trade_id)
+        assert after["bracket_state"] == "open"
+        assert after["status"] == "open", (
+            f"status={after['status']!r}, expected 'open' after all parents filled "
+            "— activate_pending_to_open did not flip status atomically"
+        )
 
     async def test_unknown_order_id_logs_and_returns(self, controller, db):
         """Fill for an order_id that doesn't belong to any bracket is a no-op

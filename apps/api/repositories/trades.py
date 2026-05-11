@@ -1166,12 +1166,13 @@ class TradeRepository(BaseRepository):
         return cast(TradeRow, row) if row else None
 
     async def activate_pending_to_open(self, trade_id: UUID) -> Optional[TradeRow]:
-        """Atomic entry-fill transition: bracket_state awaiting_entry → placing_exits,
+        """Atomic entry-fill transition: bracket_state awaiting_entry → open,
         and (for manual-pending rows) status pending → open in the same UPDATE.
 
-        Single UPDATE so the reconciler can never observe a window where
-        bracket_state has advanced but status is still 'pending'. The CASE on
-        status is a no-op for direct-alert rows that started at status='open'.
+        Single UPDATE so position_monitor / dashboard / reconciler can never
+        observe a window where bracket_state has advanced but status is still
+        'pending'. The CASE on status is a no-op for direct-alert rows that
+        started at status='open'.
 
         Returns the updated row, or None if the CAS guard didn't match.
         """
@@ -1179,7 +1180,7 @@ class TradeRepository(BaseRepository):
             cached = _bt_cache.get(str(trade_id))
             if cached is None or cached.get("bracket_state") != "awaiting_entry":
                 return None
-            cached["bracket_state"] = "placing_exits"
+            cached["bracket_state"] = "open"
             if cached.get("status") == "pending":
                 cached["status"] = "open"
             _bump_generation()
@@ -1187,7 +1188,7 @@ class TradeRepository(BaseRepository):
 
         query = """
             UPDATE trades
-            SET bracket_state = 'placing_exits',
+            SET bracket_state = 'open',
                 status = CASE WHEN status = 'pending' THEN 'open' ELSE status END
             WHERE id = $1 AND bracket_state = 'awaiting_entry'
             RETURNING *
