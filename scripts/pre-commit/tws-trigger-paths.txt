@@ -1,0 +1,33 @@
+# Files whose modification requires a fresh TWS test run before commit.
+# One ERE per line. Blank lines and `#` comments ignored.
+#
+# Source of truth for "which TWS-relevant code paths trip the coverage gate."
+# Mirror this against apps/api/tests/tws/README.md "When to run" — both should
+# describe the same set.
+
+# Bracket lifecycle and trade-service order placement
+^apps/api/services/trading/bracket_controller\.py$
+^apps/api/services/trading/trade_service\.py$
+^apps/api/services/trading/_exit_orchestration\.py$
+
+# IBKR-side wiring
+^apps/api/services/ibkr_execution_service\.py$
+^apps/api/services/ibkr_reconciliation_service\.py$
+^apps/api/services/ibkr_order_drift_service\.py$
+^apps/api/brokers/ibkr/
+
+# Bracket-aware repositories
+^apps/api/repositories/trades\.py$
+^apps/api/repositories/trade_orders_ibkr\.py$
+^apps/api/repositories/trade_executions_ibkr\.py$
+
+# Dynamic level / subscriber paths that route through modify
+^apps/api/subscribers/dynamic_level_subscriber\.py$
+
+# Migrations touching IBKR-relevant tables
+^db/migrations/.*ibkr.*\.sql$
+^db/migrations/.*bracket.*\.sql$
+^db/migrations/.*trade_orders.*\.sql$
+
+# TWS test code itself (catches the "stale test under same file" failure mode)
+^apps/api/tests/tws/
