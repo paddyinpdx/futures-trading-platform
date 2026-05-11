@@ -192,17 +192,22 @@ if show_5dma
     utils.emphasize_label(sma_5d_label, color.new(sma_5d_color, 60), color.white)
 
 if needs_5dma_warning
-    var warn_table = table.new(position.middle_center, 1, 1,
-         bgcolor = color.new(color.red, 20),
-         border_width = 2,
-         border_color = color.red)
+    var warn_table = table.new(position.top_center, 1, 2,
+         bgcolor = color.new(color.white, 100),
+         border_width = 0)
     if barstate.islast
         warn_text = utils.is_futures() ?
-             "⚠ 5 DMA hidden\n\nThe " + str.tostring(tf_5d_minutes) + "m timeframe doesn't divide the futures ETH session cleanly (1380 min ÷ " + str.tostring(tf_5d_minutes) + " ≠ integer), so bars don't all represent equal time slices.\n\nUse 2, 3, 5, 10, 15, 30, or 60m." :
-             "⚠ 5 DMA hidden\n\nThe " + str.tostring(tf_5d_minutes) + "m timeframe doesn't divide the RTH session cleanly (390 min ÷ " + str.tostring(tf_5d_minutes) + " ≠ integer), so bars don't all represent equal time slices.\n\nUse 65m (Brian's preferred) — or 5, 15, 30, 78, 130, or 195m."
-        table.cell(warn_table, 0, 0,
+             "⚠ 5 DMA hidden — use 2, 3, 5, 10, 15, 30, or 60m.\nThe " + str.tostring(tf_5d_minutes) + "m timeframe doesn't divide the futures ETH session cleanly (1380 min ÷ " + str.tostring(tf_5d_minutes) + " ≠ integer), so bars don't all represent equal time slices." :
+             "⚠ 5 DMA hidden — use 65m (Brian's preferred) or 5, 15, 30, 78, 130, or 195m.\nThe " + str.tostring(tf_5d_minutes) + "m timeframe doesn't divide the RTH session cleanly (390 min ÷ " + str.tostring(tf_5d_minutes) + " ≠ integer), so bars don't all represent equal time slices."
+        // Invisible spacer row pushes the warning down from the very top edge.
+        table.cell(warn_table, 0, 0, " ",
+             bgcolor = color.new(color.white, 100),
+             text_color = color.new(color.white, 100),
+             text_size = size.normal)
+        table.cell(warn_table, 0, 1,
              text = warn_text,
              text_color = color.white,
+             bgcolor = color.new(color.red, 20),
              text_size = size.normal)
 
 // The all-important daily moving averages
