@@ -168,13 +168,21 @@ if input_show_hourly_8ema and show_hourly_mas
 // hidden and a center-screen warning explains which TFs to use.
 // TF is normalized via in_seconds() so hourly TFs (1H/2H/4H, where
 // timeframe.multiplier reports 1/2/4 not 60/120/240) classify correctly.
-sma_5d_val = utils.sma_5d(not utils.is_futures())
 sma_5d_title = "5 DMA"
-tf_5d_minutes = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
+tf_5d_minutes     = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
 tf_5d_session_min = utils.is_futures() ? 1380 : 390
-tf_5d_supported = tf_5d_minutes > 0 and (tf_5d_session_min % tf_5d_minutes == 0)
-show_5dma = input_show_5dma and tf_5d_supported
-needs_5dma_warning = input_show_5dma and tf_5d_minutes > 0 and not tf_5d_supported
+// 1m is too granular for a 5-day MA (and on futures would blow past Pine's
+// 5000-bar ta.sma limit — 5 × 1380 ÷ 1 = 6900). Hide it silently rather than
+// warning, since 1m users aren't reaching for a 5-day MA.
+tf_5d_silent_skip     = tf_5d_minutes > 0 and tf_5d_minutes < 2
+tf_5d_divides_cleanly = tf_5d_minutes > 0 and (tf_5d_session_min % tf_5d_minutes == 0)
+tf_5d_supported       = tf_5d_divides_cleanly and not tf_5d_silent_skip
+show_5dma          = input_show_5dma and tf_5d_supported
+needs_5dma_warning = input_show_5dma and tf_5d_minutes > 0 and not tf_5d_supported and not tf_5d_silent_skip
+
+// Only compute sma_5d on supported TFs — calling it on futures 1m would hit
+// the 5000-bar ta.sma limit inside the lib.
+sma_5d_val = tf_5d_supported ? utils.sma_5d(not utils.is_futures()) : float(na)
 
 plot(show_5dma ? sma_5d_val : na, title=sma_5d_title, color=sma_5d_color, linewidth=4)
 
@@ -190,7 +198,7 @@ if needs_5dma_warning
          border_color = color.red)
     if barstate.islast
         warn_text = utils.is_futures() ?
-             "⚠ 5 DMA hidden\n\nThe " + str.tostring(tf_5d_minutes) + "m timeframe doesn't divide the futures ETH session cleanly (1380 min ÷ " + str.tostring(tf_5d_minutes) + " ≠ integer), so bars don't all represent equal time slices.\n\nUse 1, 2, 3, 5, 10, 15, 30, or 60m." :
+             "⚠ 5 DMA hidden\n\nThe " + str.tostring(tf_5d_minutes) + "m timeframe doesn't divide the futures ETH session cleanly (1380 min ÷ " + str.tostring(tf_5d_minutes) + " ≠ integer), so bars don't all represent equal time slices.\n\nUse 2, 3, 5, 10, 15, 30, or 60m." :
              "⚠ 5 DMA hidden\n\nThe " + str.tostring(tf_5d_minutes) + "m timeframe doesn't divide the RTH session cleanly (390 min ÷ " + str.tostring(tf_5d_minutes) + " ≠ integer), so bars don't all represent equal time slices.\n\nUse 65m (Brian's preferred) — or 5, 15, 30, 78, 130, or 195m."
         table.cell(warn_table, 0, 0,
              text = warn_text,
