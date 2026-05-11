@@ -74,6 +74,8 @@ def mock_ibkr():
     ibkr.place_market_order = AsyncMock(return_value=99999)
     ibkr.find_orders_by_ref = AsyncMock(return_value=[])
     ibkr.get_price = MagicMock(return_value=6050.0)
+    # Default: IBKR reports a position large enough to satisfy any close path.
+    ibkr.get_positions = AsyncMock(return_value=[{"ticker": "MES", "quantity": 10}])
     return ibkr
 
 

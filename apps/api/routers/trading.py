@@ -1449,6 +1449,27 @@ async def close_trade_manually(
                 message=f"Cannot close {quantity} contracts — only {remaining} remaining",
                 operation="partial_close",
             )
+        # Reject partial close on bracketed trades. The legacy code path runs
+        # `partial_close_trade` (decrements Keryx remaining_quantity, creates a
+        # trade_exits row) but does NOT send a broker order — IBKR keeps
+        # protecting the original quantity and Keryx/IBKR state diverges until
+        # the reconciler catches up. Per plans/naked-position-structural-fix.md
+        # §6 (Finding 3, Option B), the operator workflow is: flatten N
+        # contracts at IBKR (TWS / mobile), and handle_manual_close_fill will
+        # consume the fill, decrement Keryx state, and cancel the orphan SL/TP
+        # for the consumed bracket(s). Option A (active partial close via
+        # BracketController.request_partial_close) is the longer-term unblock
+        # for `position.max_open_contracts_overnight`, deferred until needed.
+        if quantity < remaining and await repos.trades.trade_has_brackets(trade_uuid):
+            raise InvalidTradeOperationError(
+                message=(
+                    "Partial close on a bracketed trade is not supported via the API. "
+                    "Flatten the desired quantity at IBKR (TWS or mobile); Keryx will "
+                    "consume the fill and decrement state. Full close (omit `quantity`) "
+                    "is still supported via this endpoint."
+                ),
+                operation="partial_close",
+            )
 
     ticker = trade.get("ticker")
     if not ticker:

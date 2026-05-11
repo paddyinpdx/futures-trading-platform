@@ -17,17 +17,25 @@ from fastapi.responses import JSONResponse
 from routers.trading import close_trade_manually
 
 
-def _open_trade(trade_id):
+def _open_trade(trade_id, remaining: int = 1):
     """Minimal trade dict for an open MES long."""
     return {
         "id": trade_id,
         "status": "open",
         "ticker": "MES",
         "direction": "long",
-        "quantity": 1,
-        "remaining_quantity": 1,
+        "quantity": remaining,
+        "remaining_quantity": remaining,
         "entry_price": Decimal("6050.0"),
     }
+
+
+def _repos_with_brackets(has_brackets: bool):
+    """Build a repos mock with the given trade_has_brackets answer."""
+    repos = MagicMock()
+    repos.trades = MagicMock()
+    repos.trades.trade_has_brackets = AsyncMock(return_value=has_brackets)
+    return repos
 
 
 @pytest.mark.asyncio
@@ -119,3 +127,101 @@ async def test_close_returns_200_when_engine_returns_closed_trade(mock_get_trade
     assert response["status"] == "closed"
     assert response["pnl_pct"] == 0.5
     assert response["pnl_dollars"] == 50.0
+
+
+# =============================================================================
+# Partial close — Option B from plans/naked-position-structural-fix.md §6
+# =============================================================================
+
+
+@pytest.mark.asyncio
+@patch("routers.trading.get_ticker_price", new_callable=AsyncMock)
+@patch("routers.trading.get_trade_or_error", new_callable=AsyncMock)
+async def test_partial_close_rejected_for_bracketed_trade(mock_get_trade, mock_get_price):
+    """Partial close (quantity < remaining) on a bracketed trade must reject
+    with a clear message directing the operator to flatten at IBKR. The
+    legacy `partial_close_trade` path silently diverged Keryx and IBKR state
+    by decrementing only Keryx-side.
+    """
+    from utils.exceptions import InvalidTradeOperationError
+
+    trade_id = uuid4()
+    mock_get_trade.return_value = _open_trade(trade_id, remaining=2)
+    mock_get_price.return_value = 6060.0
+
+    engine = MagicMock()
+    engine.partial_close_trade = AsyncMock()
+    repos = _repos_with_brackets(has_brackets=True)
+
+    with pytest.raises(InvalidTradeOperationError) as excinfo:
+        await close_trade_manually(
+            trade_id=str(trade_id),
+            quantity=1,
+            db=MagicMock(),
+            engine=engine,
+            repos=repos,
+        )
+
+    assert "bracketed" in str(excinfo.value).lower() or "flatten" in str(excinfo.value).lower()
+    engine.partial_close_trade.assert_not_called()
+
+
+@pytest.mark.asyncio
+@patch("routers.trading.get_ticker_price", new_callable=AsyncMock)
+@patch("routers.trading.get_trade_or_error", new_callable=AsyncMock)
+async def test_partial_close_allowed_for_non_bracketed_trade(mock_get_trade, mock_get_price):
+    """Partial close still works on non-bracketed trades (backtests, SIM,
+    legacy non-bracket rows). The rejection is scoped to live-IBKR brackets.
+    """
+    trade_id = uuid4()
+    mock_get_trade.return_value = _open_trade(trade_id, remaining=2)
+    mock_get_price.return_value = 6060.0
+
+    engine = MagicMock()
+    engine.partial_close_trade = AsyncMock(
+        return_value={"pnl_dollars": 10.0, "remaining_quantity": 1}
+    )
+    repos = _repos_with_brackets(has_brackets=False)
+
+    response = await close_trade_manually(
+        trade_id=str(trade_id),
+        quantity=1,
+        db=MagicMock(),
+        engine=engine,
+        repos=repos,
+    )
+
+    assert isinstance(response, dict)
+    assert response["status"] == "partial_close"
+    assert response["quantity_closed"] == 1
+    engine.partial_close_trade.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@patch("routers.trading.get_ticker_price", new_callable=AsyncMock)
+@patch("routers.trading.get_trade_or_error", new_callable=AsyncMock)
+async def test_full_close_not_affected_for_bracketed_trade(mock_get_trade, mock_get_price):
+    """Full close (no quantity, or quantity == remaining) on a bracketed
+    trade still goes through `engine.close_trade` — the bracket-aware close
+    path handles it correctly. Only true partial close is rejected.
+    """
+    trade_id = uuid4()
+    mock_get_trade.return_value = _open_trade(trade_id, remaining=2)
+    mock_get_price.return_value = 6060.0
+
+    engine = MagicMock()
+    engine.close_trade = AsyncMock(return_value={"status": "closing", "id": trade_id})
+    engine.partial_close_trade = AsyncMock()
+    repos = _repos_with_brackets(has_brackets=True)
+
+    # quantity=None (full close)
+    response = await close_trade_manually(
+        trade_id=str(trade_id),
+        quantity=None,
+        db=MagicMock(),
+        engine=engine,
+        repos=repos,
+    )
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 202
+    engine.partial_close_trade.assert_not_called()

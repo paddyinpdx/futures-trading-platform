@@ -20,6 +20,12 @@ INV-2  handle_sl_fill never sends a market order to IBKR.
        as bookkeeping ONLY. IBKR's native bracket has already done the
        broker-side close; any Keryx-side market order on top would risk
        over-sell. Verified via call-trace from a unit-level invocation.
+
+INV-3..INV-6 are below, each pinning one safety property of the
+_send_market_exit chokepoint. INV-6 was added after evidence that the
+upstream position-direction guard in TradeService isn't on every close
+path (the /trades/{id}/cancel endpoint reaches request_close directly) —
+the chokepoint itself must verify IBKR's position before sending.
 """
 
 from __future__ import annotations
@@ -552,4 +558,54 @@ def test_inv5_send_market_exit_passes_order_ref_to_place_market_order():
             f"call(s) at line(s) {bare_calls} that do NOT pass `order_ref`. "
             f"Without an orderRef, the lost-response retry path can silently "
             f"double-send. See plans/naked-position-structural-fix.md F12."
+        )
+
+
+# =============================================================================
+# INV-6 (AST-level): _send_market_exit calls get_positions before place_market_order
+# =============================================================================
+
+
+def test_inv6_send_market_exit_checks_ibkr_position_before_market_order():
+    """INV-6: _send_market_exit must call `_ibkr.get_positions` BEFORE any
+    `_ibkr.place_market_order` call. The IBKR-position reality check is the
+    third guard from plans/naked-position-structural-fix.md §1 invariant
+    ("early-zero short-circuit, unreflected-fills check, IBKR position
+    check"). Without it, callers that bypass the upstream
+    _guard_close_against_ibkr_position (e.g. the /trades/{id}/cancel
+    endpoint, which goes directly to bracket.request_close) can drive
+    Keryx into overshooting a fresh opposing position when external fills
+    have already flattened the broker-side state.
+    """
+    src = (APP_DIR / "services" / "trading" / "bracket_controller.py").read_text()
+    tree = ast.parse(src)
+    fn = _find_function(tree, "_send_market_exit")
+    assert fn is not None, "missing _send_market_exit"
+
+    first_get_positions: int | None = None
+    first_place_market_order: int | None = None
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not isinstance(func, ast.Attribute):
+            continue
+        if func.attr == "get_positions" and first_get_positions is None:
+            first_get_positions = node.lineno
+        elif func.attr == "place_market_order" and first_place_market_order is None:
+            first_place_market_order = node.lineno
+
+    if first_get_positions is None:
+        pytest.fail(
+            "INV-6 violation: _send_market_exit must call `_ibkr.get_positions` "
+            "as part of the IBKR-position reality check (3rd chokepoint guard). "
+            "See plans/naked-position-structural-fix.md §1."
+        )
+    assert first_place_market_order is not None, "_send_market_exit must place a market order"
+    if first_get_positions >= first_place_market_order:
+        pytest.fail(
+            f"INV-6 violation: _send_market_exit's first `get_positions` call "
+            f"(line {first_get_positions}) is at or after the first "
+            f"`place_market_order` call (line {first_place_market_order}). "
+            f"The IBKR-position check must run BEFORE the market order is sent."
         )

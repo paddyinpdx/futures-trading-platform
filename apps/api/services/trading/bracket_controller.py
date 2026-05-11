@@ -821,7 +821,56 @@ class BracketController:
             )
             return False
 
-        exit_action = "SELL" if direction in ("long", "bullish") else "BUY"
+        # Broker-side reality check: IBKR must show at least `quantity`
+        # contracts in this trade's direction. Catches off-Keryx fills
+        # (manual IBKR-mobile order, third-party tool) that flattened the
+        # position FIFO-style — without this, Keryx would overshoot into a
+        # fresh opposing position. This is the third guard from
+        # plans/naked-position-structural-fix.md §1, previously only enforced
+        # upstream in TradeService._guard_close_against_ibkr_position; moving
+        # it into the chokepoint covers caller paths that bypass that guard
+        # (e.g. the /trades/{id}/cancel endpoint, which goes directly to
+        # bracket.request_close).
+        try:
+            positions = await self._ibkr.get_positions()
+        except Exception as e:  # noqa: BLE001 — fail-closed on uncertain broker state
+            log_error(
+                f"_send_market_exit: IBKR get_positions failed for {trade_id}: {e}. "
+                f"ABORTING — refusing to close on uncertain broker state."
+            )
+            await self._trade_logger.log_broker_error(
+                trade_id, "market exit", f"IBKR position query failed: {e}"
+            )
+            return False
+
+        ibkr_qty = 0
+        for pos in positions:
+            if pos.get("ticker") == ticker:
+                ibkr_qty = int(pos.get("quantity") or 0)
+                break
+
+        is_long = direction in ("long", "bullish")
+        available = ibkr_qty if is_long else -ibkr_qty
+        if available < quantity:
+            msg = (
+                f"_send_market_exit: trade {trade_id} ({ticker}) would over-close: "
+                f"want to close {quantity} ({direction}), IBKR holds {ibkr_qty} "
+                f"(available={available}). External fill or state mismatch — manual review."
+            )
+            log_error(msg)
+            await self._trade_logger.log_broker_error(trade_id, "market exit", msg)
+            await send_push(
+                title="CRITICAL: Close blocked by position mismatch",
+                message=(
+                    f"Trade {str(trade_id)[:8]} ({ticker}) — Keryx wanted to close "
+                    f"{quantity}, IBKR holds {ibkr_qty}. Investigate before retrying."
+                ),
+                priority=2,
+                sound="siren",
+            )
+            return False
+
+        exit_action = "SELL" if is_long else "BUY"
 
         # Stable orderRef across attempts so a lost-response retry can use
         # find_orders_by_ref to detect the first attempt actually reached IBKR.

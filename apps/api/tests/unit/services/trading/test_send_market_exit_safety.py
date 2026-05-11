@@ -1,6 +1,6 @@
 """Safety tests for BracketController._send_market_exit.
 
-The chokepoint for all close-side market orders. Four guards must hold:
+The chokepoint for all close-side market orders. Five guards must hold:
 
 1. Re-fetch the trade row before reading remaining_quantity. The snapshot
    passed in by request_close goes stale across step 1 (cancel-TPs loop).
@@ -8,10 +8,15 @@ The chokepoint for all close-side market orders. Four guards must hold:
    that landed after the position guard ran.
 3. Explicit None-aware quantity handling. The legacy `0 or X` chain was a
    Python footgun on a legitimate zero remaining.
-4. orderRef-tagged retry with status check. Closes the lost-response
+4. IBKR-position reality check. Refuse to close if the broker shows
+   insufficient position in the trade's direction — catches off-Keryx
+   fills (mobile/third-party) that flattened the position FIFO-style.
+   The b2865371 2026-05-10 incident path bypassed the upstream
+   TradeService guard and would have over-closed without this.
+5. orderRef-tagged retry with status check. Closes the lost-response
    double-send window.
 
-See plans/naked-position-structural-fix.md F5a/b/c + F12.
+See plans/naked-position-structural-fix.md F5a/b/c + F12 and §1 invariant.
 
 Test style — Guards 1/2/3 use the real DB (testcontainers `unit_db_pool`)
 because they're trade-state assertions where mocks would risk drifting
@@ -140,7 +145,14 @@ async def _cleanup_trade(pool, trade_id: UUID) -> None:
         await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
 
 
-def _make_ibkr(*, place_returns: list, find_orders_returns=None, find_orders_raises=False):
+def _make_ibkr(
+    *,
+    place_returns: list,
+    find_orders_returns=None,
+    find_orders_raises=False,
+    positions: list | None = None,
+    positions_raises: bool = False,
+):
     ibkr = MagicMock()
     ibkr.is_connected = MagicMock(return_value=True)
     ibkr.place_market_order = AsyncMock(side_effect=place_returns)
@@ -148,6 +160,15 @@ def _make_ibkr(*, place_returns: list, find_orders_returns=None, find_orders_rai
         ibkr.find_orders_by_ref = AsyncMock(side_effect=RuntimeError("query failed"))
     else:
         ibkr.find_orders_by_ref = AsyncMock(side_effect=find_orders_returns or [[]])
+    # Default IBKR position: MES long 2 — enough to satisfy the close that
+    # _insert_trade's default trade (quantity=2, direction=long) requires.
+    # Tests for the position guard override `positions` explicitly.
+    if positions_raises:
+        ibkr.get_positions = AsyncMock(side_effect=RuntimeError("portfolio unavailable"))
+    else:
+        ibkr.get_positions = AsyncMock(
+            return_value=positions if positions is not None else [{"ticker": "MES", "quantity": 2}]
+        )
     return ibkr
 
 
@@ -263,6 +284,137 @@ async def test_unreflected_fills_query_failure_aborts_fail_closed(unit_db_pool):
         ctrl._exec_repo.find_unreflected_bracket_fills = AsyncMock(
             side_effect=RuntimeError("db down")
         )
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is False
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+# =============================================================================
+# Guard 4: IBKR-position reality check (b2865371 regression guard)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_aborts_when_ibkr_position_flat(unit_db_pool):
+    """b2865371 2026-05-10 timeline: operator's IBKR-mobile buys FIFO-closed
+    the short, but Keryx's cancel path still tried to BUY 2. With IBKR
+    showing position=0, the chokepoint must refuse to send.
+    """
+    trade_id = await _insert_trade(unit_db_pool, direction="short")
+    try:
+        ibkr = _make_ibkr(place_returns=[42], positions=[])  # empty = flat at IBKR
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "short",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is False
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_aborts_when_ibkr_position_short_for_long_close(unit_db_pool):
+    """Long trade wants to SELL 2; IBKR shows short -1. Closing would flip
+    the sign — abort.
+    """
+    trade_id = await _insert_trade(unit_db_pool, direction="long")
+    try:
+        ibkr = _make_ibkr(place_returns=[42], positions=[{"ticker": "MES", "quantity": -1}])
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is False
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_aborts_when_ibkr_position_partial_for_short_close(unit_db_pool):
+    """Short trade wants to BUY 2; IBKR shows short -1 (less than expected).
+    Buying 2 would flip to +1 long — abort. Catches the case where ONE of
+    the user's manual buys already partially closed the position.
+    """
+    trade_id = await _insert_trade(unit_db_pool, direction="short")
+    try:
+        ibkr = _make_ibkr(place_returns=[42], positions=[{"ticker": "MES", "quantity": -1}])
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "short",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is False
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_proceeds_when_ibkr_position_matches(unit_db_pool):
+    """Long trade wants to SELL 2; IBKR shows long +2. Position guard
+    passes; the market order is sent.
+    """
+    trade_id = await _insert_trade(unit_db_pool, direction="long")
+    try:
+        ibkr = _make_ibkr(place_returns=[42], positions=[{"ticker": "MES", "quantity": 2}])
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+
+        assert result is True
+        ibkr.place_market_order.assert_called_once()
+        call_kwargs = ibkr.place_market_order.call_args
+        # Closing a long → SELL
+        assert call_kwargs.args[1] == "SELL"
+        assert call_kwargs.args[2] == 2
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_position_query_failure_aborts_fail_closed(unit_db_pool):
+    """IBKR get_positions raising aborts the close. A close we can't verify
+    against the broker is safer deferred than fired blind.
+    """
+    trade_id = await _insert_trade(unit_db_pool)
+    try:
+        ibkr = _make_ibkr(place_returns=[42], positions_raises=True)
+        ctrl = _make_controller(unit_db_pool, ibkr)
         snapshot = {
             "id": trade_id,
             "ticker": "MES",
