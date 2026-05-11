@@ -8,8 +8,8 @@ from datetime import date, datetime
 from typing import Optional, cast
 from uuid import UUID
 
-from constants.market import TIMEZONE_PT
 from domain.types import OpenPositionFillDict, TradeExecutionIBKRInput, TradeExecutionIBKRRow
+from utils.time import session_range_utc
 
 from .base import BaseRepository
 
@@ -338,9 +338,14 @@ class TradeExecutionIBKRRepository(BaseRepository):
         return cast(list[TradeExecutionIBKRRow], rows)
 
     async def get_by_date(self, target_date: date) -> list[TradeExecutionIBKRRow]:
-        """Get all executions for a date (in PT), all tickers."""
+        """Get all executions within `target_date`'s trading session
+        (prev-day 15:00 PT → target_date 15:00 PT), all tickers.
+
+        Session-range semantics match how trades and the dashboard's
+        globalDate map fills to a trading day."""
+        start_utc, end_utc = session_range_utc(target_date)
         rows = await self.fetch(
-            f"""
+            """
             SELECT e.id, e.trade_id, e.exec_id, e.order_id, e.perm_id, e.acct_number,
                    e.ticker, e.side, e.quantity, e.price, e.avg_price, e.cum_qty,
                    e.exchange, e.order_ref, e.client_id, e.commission, e.commission_currency,
@@ -348,10 +353,11 @@ class TradeExecutionIBKRRepository(BaseRepository):
                    t.direction AS trade_direction
             FROM trade_executions_ibkr e
             LEFT JOIN trades t ON e.trade_id = t.id
-            WHERE DATE(e.executed_at AT TIME ZONE '{TIMEZONE_PT}') = $1
+            WHERE e.executed_at >= $1 AND e.executed_at < $2
             ORDER BY e.executed_at ASC
             """,
-            target_date,
+            start_utc,
+            end_utc,
         )
         return cast(list[TradeExecutionIBKRRow], rows)
 
@@ -377,20 +383,24 @@ class TradeExecutionIBKRRepository(BaseRepository):
         return None
 
     async def get_daily_pnl(self, target_date: date) -> BrokerDailyPnlResult:
-        """Sum realized_pnl and commission for a date (in PT), all tickers."""
+        """Sum realized_pnl and commission for `target_date`'s trading
+        session (prev-day 15:00 PT → target_date 15:00 PT), all tickers."""
         from utils.instruments import get_contract_multiplier
+
+        start_utc, end_utc = session_range_utc(target_date)
 
         # Per-ticker aggregates for correct points computation across mixed tickers
         rows = await self.fetch(
-            f"""
+            """
             SELECT ticker,
                    COALESCE(SUM(realized_pnl), 0) as realized_pnl,
                    COALESCE(SUM(commission), 0) as commission
             FROM trade_executions_ibkr
-            WHERE DATE(executed_at AT TIME ZONE '{TIMEZONE_PT}') = $1
+            WHERE executed_at >= $1 AND executed_at < $2
             GROUP BY ticker
             """,
-            target_date,
+            start_utc,
+            end_utc,
         )
         realized = sum(float(r["realized_pnl"]) for r in rows)
         commission = sum(float(r["commission"]) for r in rows)
@@ -401,13 +411,14 @@ class TradeExecutionIBKRRepository(BaseRepository):
             points += net / mult if mult else 0.0
 
         unlinked = await self.fetchrow(
-            f"""
+            """
             SELECT COUNT(*) as cnt
             FROM trade_executions_ibkr
-            WHERE DATE(executed_at AT TIME ZONE '{TIMEZONE_PT}') = $1
+            WHERE executed_at >= $1 AND executed_at < $2
               AND trade_id IS NULL
             """,
-            target_date,
+            start_utc,
+            end_utc,
         )
         unlinked_count = int(unlinked["cnt"]) if unlinked else 0
 

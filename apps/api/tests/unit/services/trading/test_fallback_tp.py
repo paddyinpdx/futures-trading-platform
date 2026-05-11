@@ -9,7 +9,7 @@ E.g., 3 contracts, 2 targets, 70/30 distribution, fallback=100:
   TP2: 1 contract @ 200pts
 """
 
-from services.trading._key_level_tp import distribute_contracts
+from services.trading._key_level_tp import distribute_contracts, top_up_with_fallback
 
 
 class TestFallbackTPDistribution:
@@ -147,3 +147,178 @@ class TestFallbackTPTargetBuilding:
         )
         assert targets[0]["points"] == 75.0
         assert targets[1]["points"] == 75.0 * 1.4
+
+
+class TestTopUpWithFallback:
+    """Regression guards for top_up_with_fallback: when KL resolution returns
+    fewer targets than max_targets, top up the missing slots with fallback-
+    distance targets rather than letting the placeholder pad insert
+    unreachable +1500-pt placeholders that leave a contract un-TP'd."""
+
+    def test_one_kl_two_slots_tops_up_with_fallback(self):
+        """e067980d case: 2-contract trade, 1 KL found (VAH at +69.25pts),
+        max_targets=2 → top-up adds a real fallback TP for slot 2."""
+        targets = [
+            {
+                "points": 69.25,
+                "quantity": 2,
+                "level": "vah",
+                "origin": "auto",
+                "status": "pending",
+                "level_price": 29331.5,
+            },
+        ]
+        top_up_with_fallback(
+            targets,
+            trade_quantity=2,
+            kl_max_targets=2,
+            kl_distribution=[70, 30],
+            kl_spacing=15.0,
+            fallback_pts=100.0,
+            origin="auto",
+        )
+        assert len(targets) == 2
+        # KL target re-quantitied to 1 (was 2 from single-slot distribute).
+        assert targets[0]["level"] == "vah"
+        assert targets[0]["quantity"] == 1
+        # Fallback fills slot 1 at fallback_pts * 1.4, never closer than
+        # kl_spacing past the KL.
+        assert targets[1]["level"] == "fallback"
+        assert targets[1]["quantity"] == 1
+        assert targets[1]["points"] == 140.0  # max(100 * 1.4, 69.25 + 15)
+        assert sum(t["quantity"] for t in targets) == 2
+
+    def test_min_spacing_respected_when_kl_close_to_fallback(self):
+        """If the KL is so close to fallback_pts*1.4 that the cascade would
+        violate min_target_spacing, push the fallback further out."""
+        targets = [
+            {
+                "points": 135.0,
+                "quantity": 2,
+                "level": "vah",
+                "origin": "auto",
+                "status": "pending",
+            },
+        ]
+        top_up_with_fallback(
+            targets,
+            trade_quantity=2,
+            kl_max_targets=2,
+            kl_distribution=[70, 30],
+            kl_spacing=15.0,
+            fallback_pts=100.0,  # 1.4x = 140, only 5pts past KL — too close
+            origin="auto",
+        )
+        # Fallback pushed to kl_spacing past the KL: 135 + 15 = 150.
+        assert targets[1]["points"] == 150.0
+
+    def test_remainder_preserved_and_not_counted_as_real(self):
+        """Remainder targets (qty=0) are not counted toward real_target_count
+        and should remain in place after top-up."""
+        targets = [
+            {"points": 69.25, "quantity": 2, "level": "vah", "origin": "auto", "status": "pending"},
+            {
+                "points": 169.25,
+                "quantity": 0,
+                "level": "remainder",
+                "origin": "auto",
+                "status": "pending",
+            },
+        ]
+        top_up_with_fallback(
+            targets,
+            trade_quantity=2,
+            kl_max_targets=2,
+            kl_distribution=[70, 30],
+            kl_spacing=15.0,
+            fallback_pts=100.0,
+            origin="auto",
+        )
+        levels = [t["level"] for t in targets]
+        assert levels.count("remainder") == 1
+        assert "fallback" in levels
+        assert "vah" in levels
+
+    def test_no_top_up_when_kl_already_filled_all_slots(self):
+        """If KL resolution found exactly max_targets, no top-up happens."""
+        targets = [
+            {"points": 50.0, "quantity": 1, "level": "vah", "origin": "auto", "status": "pending"},
+            {
+                "points": 100.0,
+                "quantity": 1,
+                "level": "rvw_w",
+                "origin": "auto",
+                "status": "pending",
+            },
+        ]
+        before = [dict(t) for t in targets]
+        top_up_with_fallback(
+            targets,
+            trade_quantity=2,
+            kl_max_targets=2,
+            kl_distribution=[70, 30],
+            kl_spacing=15.0,
+            fallback_pts=100.0,
+            origin="auto",
+        )
+        assert targets == before  # unchanged
+
+    def test_no_top_up_when_no_real_targets(self):
+        """If KL resolution found nothing (and the existing replace-all
+        fallback didn't fire either), top-up is a no-op. The replace-all
+        fallback path is what handles the zero-KL case."""
+        targets: list = []
+        top_up_with_fallback(
+            targets,
+            trade_quantity=2,
+            kl_max_targets=2,
+            kl_distribution=[70, 30],
+            kl_spacing=15.0,
+            fallback_pts=100.0,
+            origin="auto",
+        )
+        assert targets == []
+
+    def test_qty_one_trade_skipped(self):
+        """qty=1 trade with max_targets=2: distribute can only emit 1 slot,
+        so top-up is skipped to avoid clobbering the single real target.
+        Downstream padding handles the non-partition placeholder for the
+        unreachable second bracket."""
+        targets = [
+            {"points": 50.0, "quantity": 1, "level": "vah", "origin": "auto", "status": "pending"},
+        ]
+        before = [dict(t) for t in targets]
+        top_up_with_fallback(
+            targets,
+            trade_quantity=1,
+            kl_max_targets=2,
+            kl_distribution=[70, 30],
+            kl_spacing=15.0,
+            fallback_pts=100.0,
+            origin="auto",
+        )
+        assert targets == before
+
+    def test_origin_threaded_through(self):
+        """Caller controls the origin label on appended fallback targets
+        (auto vs tentative for the two trade_service callsites)."""
+        targets = [
+            {
+                "points": 60.0,
+                "quantity": 2,
+                "level": "vah",
+                "origin": "tentative",
+                "status": "pending",
+            },
+        ]
+        top_up_with_fallback(
+            targets,
+            trade_quantity=2,
+            kl_max_targets=2,
+            kl_distribution=[70, 30],
+            kl_spacing=15.0,
+            fallback_pts=100.0,
+            origin="tentative",
+        )
+        appended = next(t for t in targets if t["level"] == "fallback")
+        assert appended["origin"] == "tentative"

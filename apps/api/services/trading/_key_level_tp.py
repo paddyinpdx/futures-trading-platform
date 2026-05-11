@@ -9,7 +9,7 @@ import math
 from collections.abc import Mapping, Sequence
 from datetime import date
 
-from domain.types import LevelsDict, ResolvedTargetDict, ZoneLikeDict
+from domain.types import LevelsDict, ResolvedTargetDict, TargetDict, ZoneLikeDict
 
 from ._level_tiers import (
     TIER_OVERRIDE_DISTANCE,
@@ -19,6 +19,11 @@ from ._level_tiers import (
     inject_fvg_boundaries,
     promote_clusters,
 )
+
+# TP2's fallback distance, in multiples of fallback_pts. Tuned empirically
+# via backtest analysis; reused by both the replace-all fallback path in
+# trade_service and by top_up_with_fallback below.
+FALLBACK_TP2_MULTIPLIER = 1.4
 
 
 def resolve_key_level_targets(
@@ -176,6 +181,69 @@ def distribute_contracts(
         result[max_idx] -= 1
 
     return [q for q in result if q > 0]
+
+
+def top_up_with_fallback(
+    unified_targets: list[TargetDict],
+    *,
+    trade_quantity: int,
+    kl_max_targets: int,
+    kl_distribution: list[int],
+    kl_spacing: float,
+    fallback_pts: float,
+    origin: str,
+) -> None:
+    """Fill missing TP slots with fallback-distance targets when KL resolution
+    returned fewer real targets than ``kl_max_targets``. Mutates
+    ``unified_targets`` in place.
+
+    Re-distributes contracts across existing real targets using the full
+    max_targets distribution, then appends fallback targets for the
+    remaining slots at ``fallback_pts`` (1.0x for slot 0,
+    FALLBACK_TP2_MULTIPLIER for slot 1), never closer than ``kl_spacing``
+    past the last real target.
+
+    Without this, ``pad_targets_with_placeholders`` would insert unreachable
+    placeholders at +1000/+1500 pts for the missing slots, leaving the
+    second contract effectively un-TP'd at IBKR (witnessed on trade
+    e067980d, 2026-05-10).
+    """
+    real_targets = [t for t in unified_targets if t.get("level") != "remainder"]
+    n_real = len(real_targets)
+    if n_real == 0 or n_real >= kl_max_targets:
+        return
+
+    full_qtys = distribute_contracts(
+        initial_qty=trade_quantity,
+        distribution=kl_distribution,
+        num_found=kl_max_targets,
+    )
+    if len(full_qtys) < kl_max_targets:
+        # Trade qty too small to honor every slot (e.g., qty=1 trade with
+        # max_targets=2). Leave the single real target alone; downstream
+        # padding handles the trim/non-partition case.
+        return
+
+    for t, new_qty in zip(real_targets, full_qtys[:n_real], strict=False):
+        t["quantity"] = new_qty
+
+    last_pts = max(t["points"] for t in real_targets)
+    for i in range(n_real, kl_max_targets):
+        qty = full_qtys[i]
+        if qty <= 0:
+            continue
+        multiplier = 1.0 if i == 0 else FALLBACK_TP2_MULTIPLIER
+        fb_distance = max(fallback_pts * multiplier, last_pts + kl_spacing)
+        unified_targets.append(
+            {
+                "points": fb_distance,
+                "quantity": qty,
+                "level": "fallback",
+                "origin": origin,
+                "status": "pending",
+            }
+        )
+        last_pts = fb_distance
 
 
 def compute_remainder_points(

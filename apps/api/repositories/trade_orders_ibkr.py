@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Optional, TypedDict, cast
 from uuid import UUID
 
-from constants.market import TIMEZONE_PT
+from utils.time import session_range_utc
 
 from .base import BaseRepository
 
@@ -169,18 +169,26 @@ class TradeOrderIbkrRepository(BaseRepository):
         return cast(list[TradeOrderIbkrRow], rows)
 
     async def get_by_date(self, target_date: date) -> list[TradeOrderIbkrRow]:
-        """Get all orders submitted on a date (in PT), all tickers."""
+        """Get all orders submitted within `target_date`'s trading session
+        (prev-day 15:00 PT → target_date 15:00 PT), all tickers.
+
+        Uses session-range semantics so the dashboard's `globalDate` — which
+        is the next-RTH date during the Sunday-evening / overnight session —
+        finds orders submitted during that session. Calendar-PT filtering
+        would miss them."""
+        start_utc, end_utc = session_range_utc(target_date)
         rows = await self.fetch(
-            f"""
+            """
             SELECT id, perm_id, order_id, trade_id, ticker, contract_ticker,
                    action, order_type, quantity, limit_price, aux_price,
                    tif, oca_group, oca_type, parent_order_id, transmit, outside_rth,
                    client_id, status, filled_qty, remaining_qty, avg_fill_price,
                    submitted_at, last_status_at, created_at, updated_at
             FROM trade_orders_ibkr
-            WHERE DATE(submitted_at AT TIME ZONE '{TIMEZONE_PT}') = $1
+            WHERE submitted_at >= $1 AND submitted_at < $2
             ORDER BY submitted_at ASC
             """,
-            target_date,
+            start_utc,
+            end_utc,
         )
         return cast(list[TradeOrderIbkrRow], rows)

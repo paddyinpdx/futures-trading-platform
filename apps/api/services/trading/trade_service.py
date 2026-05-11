@@ -90,7 +90,13 @@ from services.trading.trade_logger import TradeLogger
 from utils.time import now_pt, session_range_utc, today_pt, trading_date_for
 
 # Import private modules (internal use only)
-from ._key_level_tp import compute_remainder_points, distribute_contracts, resolve_key_level_targets
+from ._key_level_tp import (
+    FALLBACK_TP2_MULTIPLIER,
+    compute_remainder_points,
+    distribute_contracts,
+    resolve_key_level_targets,
+    top_up_with_fallback,
+)
 from ._zone_health_tracker import get_zone_health_tracker
 from ._qualification import TradeAlertQualificationResult, TradeAlertQualifier
 from ._exit_orchestration import TradeMonitoringResult
@@ -2872,8 +2878,9 @@ class TradeService:
                         num_found=kl_max_targets,
                     )
                     for i, qty in enumerate(fb_quantities):
-                        # TP1 at fallback_pts, TP2 at 1.4x (optimal from BT analysis)
-                        fb_distance = fallback_pts if i == 0 else fallback_pts * 1.4
+                        fb_distance = (
+                            fallback_pts if i == 0 else fallback_pts * FALLBACK_TP2_MULTIPLIER
+                        )
                         unified_targets.insert(
                             i,
                             {
@@ -2885,7 +2892,7 @@ class TradeService:
                             },
                         )
                     fb_desc = ", ".join(
-                        f"{q}x @ {fallback_pts if i == 0 else fallback_pts * 1.4:.0f}pts"
+                        f"{q}x @ {fallback_pts if i == 0 else fallback_pts * FALLBACK_TP2_MULTIPLIER:.0f}pts"
                         for i, q in enumerate(fb_quantities)
                     )
                     log_info(
@@ -2894,6 +2901,22 @@ class TradeService:
                         if nearest_kl_pts
                         else f"Fallback TP: no KL targets, using [{fb_desc}]"
                     )
+
+            # Top-up: if KL resolution gave fewer real targets than
+            # max_targets and fallback_pts is configured, fill missing slots
+            # with fallback-distance targets so we don't fall through to the
+            # +1000/+1500 placeholder pads downstream.
+            fb_raw = tp_settings.get("fallback_pts")
+            if unified_targets and isinstance(fb_raw, (int, float)) and fb_raw > 0:
+                top_up_with_fallback(
+                    unified_targets,
+                    trade_quantity=trade_quantity,
+                    kl_max_targets=kl_max_targets,
+                    kl_distribution=kl_distribution,
+                    kl_spacing=kl_spacing,
+                    fallback_pts=float(fb_raw),
+                    origin="auto",
+                )
 
             # Add remainder target: anchored to last KL target, or entry if none
             remainder = tp_settings.get("remainder")
@@ -3716,7 +3739,7 @@ class TradeService:
                     num_found=kl_max_targets,
                 )
                 for i, qty in enumerate(fb_quantities):
-                    fb_distance = fallback_pts if i == 0 else fallback_pts * 1.4
+                    fb_distance = fallback_pts if i == 0 else fallback_pts * FALLBACK_TP2_MULTIPLIER
                     unified_targets.insert(
                         i,
                         {
@@ -3727,6 +3750,20 @@ class TradeService:
                             "status": "pending",
                         },
                     )
+
+        # Top-up: see _create_trade for rationale. Same fix at the tentative
+        # callsite so pending-trade exit_settings don't carry +1500 placeholders.
+        fb_raw = tp_settings.get("fallback_pts")
+        if unified_targets and isinstance(fb_raw, (int, float)) and fb_raw > 0:
+            top_up_with_fallback(
+                unified_targets,
+                trade_quantity=trade_quantity,
+                kl_max_targets=kl_max_targets,
+                kl_distribution=kl_distribution,
+                kl_spacing=kl_spacing,
+                fallback_pts=float(fb_raw),
+                origin="tentative",
+            )
 
         # Add remainder target
         remainder = tp_settings.get("remainder")
