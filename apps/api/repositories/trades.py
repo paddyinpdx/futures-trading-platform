@@ -458,7 +458,9 @@ class TradeRepository(BaseRepository):
         # opened_at DESC is the primary ordering so a fill for a freshly-assigned
         # IBKR orderId can't be mis-matched to an old trade that happened to hold
         # the same orderId in a prior TWS session. Status is the tiebreaker in
-        # the rare same-session case.
+        # the rare same-session case. 'cancelled' is included because
+        # cancel_pending_trade appends to exit_order_ids before flipping status,
+        # so the close fill arrives after the transition.
         row = await self.fetchrow(
             """
             SELECT t.* FROM trades t
@@ -471,13 +473,14 @@ class TradeRepository(BaseRepository):
                 )
                 OR $1 = ANY(t.exit_order_ids)
             )
-            AND t.status IN ('open', 'closing', 'pending', 'closed')
+            AND t.status IN ('open', 'closing', 'pending', 'closed', 'cancelled')
             ORDER BY t.opened_at DESC,
                      CASE t.status
                          WHEN 'open' THEN 0
                          WHEN 'closing' THEN 1
                          WHEN 'pending' THEN 2
                          WHEN 'closed' THEN 3
+                         WHEN 'cancelled' THEN 4
                      END
             LIMIT 1
             """,

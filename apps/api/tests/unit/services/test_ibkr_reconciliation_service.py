@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+import pytz
 
 from domain.types import BrokerOpenOrderDict, BrokerPositionDict
 from services.ibkr_reconciliation_service import (
@@ -818,6 +819,69 @@ class TestUnprotectedPosition:
 
 
 # =============================================================================
+# Check: rth_only_during_on (IBKR-mobile RTH-only order during overnight)
+# =============================================================================
+
+
+class TestRthOnlyDuringOn:
+    """Manual IBKR orders with outside_rth=false can't fill outside RTH.
+
+    Keryx-issued orders (client_id=1) skip the check; only manual / mobile
+    orders trip it.
+    """
+
+    # 22:00 PT (ON) and 10:00 PT (inside RTH). PT_TZ is the canonical alias
+    # for the project's PT timezone (see utils/time.py).
+    _ON_PT = pytz.timezone("America/Los_Angeles").localize(datetime(2026, 5, 10, 22, 0))
+    _RTH_PT = pytz.timezone("America/Los_Angeles").localize(datetime(2026, 5, 12, 10, 0))
+
+    @staticmethod
+    def _mobile_order(**kw):
+        defaults = dict(
+            order_id=200,
+            client_id=0,
+            status="Submitted",
+            action="SELL",
+            quantity=1,
+            ticker="MNQ",
+            contract_ticker="MNQM6",
+            order_type="STP",
+            limit_price=None,
+            aux_price=27000,
+            outside_rth=False,
+        )
+        defaults.update(kw)
+        return BrokerOpenOrderDict(**defaults)
+
+    @pytest.mark.asyncio
+    async def test_flags_mobile_rth_only_order_during_on(self, service):
+        with patch("services.ibkr_reconciliation_service.now_pt", return_value=self._ON_PT):
+            issues = service._check_rth_only_during_on([self._mobile_order()])
+        assert len(issues) == 1
+        assert issues[0].kind == "rth_only_during_on"
+        assert issues[0].signature == "rth_only_during_on:200"
+        assert "outside_rth=false" in issues[0].summary
+
+    @pytest.mark.asyncio
+    async def test_silent_during_rth(self, service):
+        with patch("services.ibkr_reconciliation_service.now_pt", return_value=self._RTH_PT):
+            issues = service._check_rth_only_during_on([self._mobile_order()])
+        assert issues == []
+
+    @pytest.mark.asyncio
+    async def test_keryx_orders_skipped(self, service):
+        with patch("services.ibkr_reconciliation_service.now_pt", return_value=self._ON_PT):
+            issues = service._check_rth_only_during_on([self._mobile_order(client_id=1)])
+        assert issues == []
+
+    @pytest.mark.asyncio
+    async def test_outside_rth_true_skipped(self, service):
+        with patch("services.ibkr_reconciliation_service.now_pt", return_value=self._ON_PT):
+            issues = service._check_rth_only_during_on([self._mobile_order(outside_rth=True)])
+        assert issues == []
+
+
+# =============================================================================
 # Filtering: backtest and closing trades are excluded
 # =============================================================================
 
@@ -897,21 +961,22 @@ class TestAlertCadence:
 
     @pytest.mark.asyncio
     async def test_same_issue_after_cadence_refires(self, service):
+        """After the effective cadence elapses, a persistent issue re-fires."""
         issue = ReconciliationIssue(
             kind="orphan_order",
             signature="orphan_order:99",
             summary="sum",
             detail="detail",
         )
+        base = 300
         with patch(
             "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
         ) as mock_push:
-            await service._process_alerts([issue], alert_cadence_seconds=300)
-            # Simulate time passing past the cadence
+            await service._process_alerts([issue], alert_cadence_seconds=base)
             service._last_alerted_at[issue.signature] = datetime.now(timezone.utc) - timedelta(
-                seconds=301
+                seconds=base * 2 + 1
             )
-            await service._process_alerts([issue], alert_cadence_seconds=300)
+            await service._process_alerts([issue], alert_cadence_seconds=base)
             assert mock_push.call_count == 2
 
     @pytest.mark.asyncio
@@ -948,6 +1013,76 @@ class TestAlertCadence:
             # Issue recurs — should fire again immediately (cadence state was cleared)
             await service._process_alerts([issue], alert_cadence_seconds=300)
             assert mock_push.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_consecutive_firings_apply_exponential_backoff(self, service):
+        """Persistent signatures dampen at 2× per consecutive fire, capped."""
+        from services.ibkr_reconciliation_service import MAX_ALERT_CADENCE_SECONDS
+
+        issue = ReconciliationIssue(
+            kind="position_mismatch",
+            signature="position_mismatch:MNQ",
+            summary="sum",
+            detail="detail",
+        )
+        base = 1800
+        with patch(
+            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+        ) as mock_push:
+            await service._process_alerts([issue], alert_cadence_seconds=base)
+            assert mock_push.call_count == 1
+            assert service._consecutive_alert_count[issue.signature] == 1
+
+            # After base seconds have elapsed, effective cadence is base*2 — still blocked.
+            service._last_alerted_at[issue.signature] = datetime.now(timezone.utc) - timedelta(
+                seconds=base + 1
+            )
+            await service._process_alerts([issue], alert_cadence_seconds=base)
+            assert mock_push.call_count == 1, "second fire should require 2× base cadence"
+
+            # Push the timestamp back beyond 2× base — second fire allowed.
+            service._last_alerted_at[issue.signature] = datetime.now(timezone.utc) - timedelta(
+                seconds=base * 2 + 1
+            )
+            await service._process_alerts([issue], alert_cadence_seconds=base)
+            assert mock_push.call_count == 2
+            assert service._consecutive_alert_count[issue.signature] == 2
+
+            # Third fire needs 4× base — but capped at MAX_ALERT_CADENCE_SECONDS.
+            cap = MAX_ALERT_CADENCE_SECONDS
+            service._last_alerted_at[issue.signature] = datetime.now(timezone.utc) - timedelta(
+                seconds=cap + 1
+            )
+            await service._process_alerts([issue], alert_cadence_seconds=base)
+            assert mock_push.call_count == 3
+
+    @pytest.mark.asyncio
+    async def test_resolution_resets_backoff(self, service):
+        """When a signature clears, backoff state resets so a recurrence fires at base."""
+        issue = ReconciliationIssue(
+            kind="position_mismatch",
+            signature="position_mismatch:MNQ",
+            summary="sum",
+            detail="detail",
+        )
+        with patch(
+            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+        ) as mock_push:
+            await service._process_alerts([issue], alert_cadence_seconds=300)
+            service._last_alerted_at[issue.signature] = datetime.now(timezone.utc) - timedelta(
+                seconds=601
+            )
+            await service._process_alerts([issue], alert_cadence_seconds=300)
+            assert mock_push.call_count == 2
+            assert service._consecutive_alert_count[issue.signature] == 2
+
+            # Issue clears
+            await service._process_alerts([], alert_cadence_seconds=300)
+            assert issue.signature not in service._consecutive_alert_count
+
+            # Recurrence fires at BASE cadence, not 4× base
+            await service._process_alerts([issue], alert_cadence_seconds=300)
+            assert mock_push.call_count == 3
 
 
 # =============================================================================

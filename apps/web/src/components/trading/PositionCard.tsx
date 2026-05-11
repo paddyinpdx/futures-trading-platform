@@ -1023,39 +1023,65 @@ export function PositionCard({
             </div>
           )}
 
-          {/* Cancel pending confirm dialog */}
-          {isPending && (
-            <Dialog open={showCancelConfirm} onOpenChange={setShowCancelConfirm}>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Cancel Pending Order</DialogTitle>
-                  <DialogDescription>
-                    Are you sure you want to cancel this {direction} limit order at{' '}
-                    {formatPrice(position.limit_price)}?
-                  </DialogDescription>
-                </DialogHeader>
-                <DialogFooter>
-                  <Button
-                    variant='outline'
-                    onClick={() => setShowCancelConfirm(false)}
-                    disabled={cancelling}
-                  >
-                    Keep Order
-                  </Button>
-                  <Button
-                    variant='destructive'
-                    onClick={async () => {
-                      await handleCancelPending()
-                      setShowCancelConfirm(false)
-                    }}
-                    disabled={cancelling}
-                  >
-                    {cancelling ? 'Cancelling...' : 'Cancel Order'}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
-          )}
+          {
+            /* Cancel pending confirm dialog. When any bracket is at
+             * bracket_state='open' the IBKR parent has actually filled —
+             * cancelling will market-close the position, not just void a
+             * queued LMT. Swap copy to surface that risk. */
+          }
+          {isPending && (() => {
+            const hasOpenBracket = (position.brackets ?? []).some(
+              (b) => b.bracket_state === 'open',
+            )
+            return (
+              <Dialog open={showCancelConfirm} onOpenChange={setShowCancelConfirm}>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>
+                      {hasOpenBracket ? 'Cancel Will Close Open Position' : 'Cancel Pending Order'}
+                    </DialogTitle>
+                    <DialogDescription>
+                      {hasOpenBracket
+                        ? (
+                          <>
+                            This trade has open IBKR brackets. Cancelling will market-close the
+                            position. Proceed only if you intend to flatten this {direction}{' '}
+                            {position.ticker} position now.
+                          </>
+                        )
+                        : (
+                          <>
+                            Are you sure you want to cancel this {direction} limit order at{' '}
+                            {formatPrice(position.limit_price)}?
+                          </>
+                        )}
+                    </DialogDescription>
+                  </DialogHeader>
+                  <DialogFooter>
+                    <Button
+                      variant='outline'
+                      onClick={() => setShowCancelConfirm(false)}
+                      disabled={cancelling}
+                    >
+                      Keep Order
+                    </Button>
+                    <Button
+                      variant='destructive'
+                      onClick={async () => {
+                        await handleCancelPending()
+                        setShowCancelConfirm(false)
+                      }}
+                      disabled={cancelling}
+                    >
+                      {cancelling
+                        ? (hasOpenBracket ? 'Closing...' : 'Cancelling...')
+                        : (hasOpenBracket ? 'Market-Close Position' : 'Cancel Order')}
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            )
+          })()}
 
           {!isClosed && !isPending && onClose && (
             <>

@@ -124,6 +124,7 @@ class BrokerOpenOrderDict(TypedDict):
     order_type: str  # "MKT", "LMT", "STP"
     limit_price: Optional[float]
     aux_price: Optional[float]  # Stop price for STP orders
+    outside_rth: NotRequired[bool]  # True if order is eligible to fill outside RTH
 
 
 class BracketTPSlot(TypedDict):

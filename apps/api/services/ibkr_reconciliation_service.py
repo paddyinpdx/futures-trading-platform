@@ -36,10 +36,12 @@ from domain.types import (
     BrokerPositionDict,
     TradeRow,
 )
+from constants.market import RTH_CLOSE_TIME, RTH_OPEN_TIME
 from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
 from repositories.trades import TradeRepository
 from services.pushover_service import send_push
 from utils.logger import log_error, log_info
+from utils.time import now_pt
 
 if TYPE_CHECKING:
     from services.trading.trade_service import TradeService
@@ -55,6 +57,7 @@ IssueKind = Literal[
     "auto_close_qty_mismatch",
     "auto_close_ambiguous",
     "auto_close_no_fills",
+    "rth_only_during_on",
 ]
 
 # IBKR statuses that mean "the order is currently working/protective at the broker."
@@ -89,6 +92,9 @@ DEFAULT_CONFIRM_DELAY_SECONDS = 3
 # cancels broker orders) and benefits from extra time for in-flight IBKR fill
 # events to land in trade_executions_ibkr (so VWAP across slices is complete).
 DEFAULT_AUTO_CLOSE_CONFIRM_SECONDS = 15
+# Cap on the exponential-backoff per-signature cadence so a stuck signature
+# can't push the next fire arbitrarily far into the future.
+MAX_ALERT_CADENCE_SECONDS = 14_400  # 4 hours
 
 
 class IBKRReconciliationService:
@@ -105,6 +111,7 @@ class IBKRReconciliationService:
         self._trade_repo = trade_repo
         self._contracts = set(contracts)
         self._last_alerted_at: dict[str, datetime] = {}
+        self._consecutive_alert_count: dict[str, int] = {}
         self._acked_until: dict[str, datetime] = {}
         self._stop_event = asyncio.Event()
         self._task: Optional[asyncio.Task[None]] = None
@@ -153,6 +160,7 @@ class IBKRReconciliationService:
         # missed execDetailsEvent on reconnect or callback wiring failures.
         # Auto-recovers by retroactively invoking handle_sl_fill / handle_tp_fill.
         issues.extend(await self._check_ghost_bracket_fills(brackets_by_trade))
+        issues.extend(self._check_rth_only_during_on(ibkr_orders))
 
         if self._can_auto_close():
             issues = await self._maybe_auto_close(open_trades, ibkr_positions, issues)
@@ -252,16 +260,25 @@ class IBKRReconciliationService:
         for sig in list(self._last_alerted_at.keys()):
             if sig not in active_sigs:
                 del self._last_alerted_at[sig]
+                self._consecutive_alert_count.pop(sig, None)
                 log_info(f"Reconciliation issue resolved: {sig}")
 
         for issue in issues:
             if self._is_acked(issue.signature, now):
                 continue
             last = self._last_alerted_at.get(issue.signature)
-            if last and (now - last).total_seconds() < alert_cadence_seconds:
+            # Exponential backoff per signature: base × 2^prior_fires, capped.
+            # Keeps the first alert fast, dampens persistent ones.
+            prior_fires = self._consecutive_alert_count.get(issue.signature, 0)
+            effective_cadence = min(
+                alert_cadence_seconds * (2**prior_fires),
+                MAX_ALERT_CADENCE_SECONDS,
+            )
+            if last and (now - last).total_seconds() < effective_cadence:
                 continue
             await self._send_alert(issue)
             self._last_alerted_at[issue.signature] = now
+            self._consecutive_alert_count[issue.signature] = prior_fires + 1
 
     def _is_acked(self, signature: str, now: datetime) -> bool:
         until = self._acked_until.get(signature)
@@ -319,6 +336,45 @@ class IBKRReconciliationService:
                         ),
                     )
                 )
+        return issues
+
+    def _check_rth_only_during_on(
+        self,
+        ibkr_orders: list[BrokerOpenOrderDict],
+    ) -> list[ReconciliationIssue]:
+        """Flag manual IBKR orders with outside_rth=false during ON.
+
+        Such orders cannot fill while RTH is closed. Keryx-issued orders
+        (``client_id == 1``) are skipped — RTH flag is set deliberately
+        on placement.
+        """
+        cur_t = now_pt().time()
+        if RTH_OPEN_TIME <= cur_t < RTH_CLOSE_TIME:
+            return []
+        issues: list[ReconciliationIssue] = []
+        for order in ibkr_orders:
+            if order.get("client_id") == 1:
+                continue
+            if order.get("outside_rth", True):
+                continue
+            ticker = order.get("ticker") or "?"
+            order_id = order.get("order_id")
+            otype = order.get("order_type") or "?"
+            action = order.get("action") or "?"
+            qty = order.get("quantity") or 0
+            issues.append(
+                ReconciliationIssue(
+                    kind="rth_only_during_on",
+                    signature=f"rth_only_during_on:{order_id}",
+                    summary=f"{ticker} {action} {qty:g} {otype}: outside_rth=false during ON",
+                    detail=(
+                        f"IBKR-mobile order #{order_id} ({action} {qty:g} {ticker} {otype}) "
+                        f"is working with outside_rth=false; RTH is closed "
+                        f"(now {cur_t.strftime('%H:%M PT')}). Edit the order in TWS/IBKR "
+                        f"to enable outside_rth if you intend it to be active overnight."
+                    ),
+                )
+            )
         return issues
 
     def _check_ghost_trades(

@@ -758,6 +758,26 @@ class TestFindByOrderId:
         assert str(trade["id"]) == trade_id_str
 
     @pytest.mark.asyncio
+    async def test_matches_cancelled_trade_via_exit_order_id(self, db):
+        """Cancelled trades retain orderId attribution.
+
+        cancel_pending_trade appends to exit_order_ids before flipping status,
+        so the resulting market-exit fill must still resolve to that trade
+        rather than fall through to FIFO matching against unrelated opens.
+        """
+        trade_id_str = await insert_test_trade(db, status="cancelled")
+        repo = TradeRepository(db)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+        await repo.append_exit_order_id(trade_uuid, "15")
+
+        trade = await repo.find_by_order_id("15")
+        assert trade is not None
+        assert str(trade["id"]) == trade_id_str
+        assert trade["status"] == "cancelled"
+
+    @pytest.mark.asyncio
     async def test_prefers_open_trade_over_closed(self, db):
         """When both open and closed trades share an order ID, prefers the open one."""
         await insert_test_trade(db, entry_order_id="66666", status="closed")

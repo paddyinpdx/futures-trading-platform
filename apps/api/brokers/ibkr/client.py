@@ -884,6 +884,7 @@ class IBKRClient:
             order_type=str(order_type),
             limit_price=float(lmt) if lmt else None,
             aux_price=float(aux) if aux else None,
+            outside_rth=bool(getattr(order, "outsideRth", False)),
         )
 
     async def get_open_orders(self) -> list["BrokerOpenOrderDict"]:

@@ -149,4 +149,45 @@ describe('PositionCard — pending order callbacks', () => {
     expect(screen.queryByRole('button', { name: /edit/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^cancel$/i })).not.toBeInTheDocument()
   })
+
+  it('warns about market-close when a bracket is at bracket_state=open', async () => {
+    const onCancelPending = vi.fn()
+    render(
+      <PositionCard
+        position={makePending({
+          brackets: [
+            {
+              id: 'b1',
+              target_index: 0,
+              quantity: 1,
+              entry_order_id: '101',
+              stop_order_id: '102',
+              tp_order_id: '103',
+              parent_status: 'Filled',
+              stop_status: 'Submitted',
+              tp_status: 'Submitted',
+              bracket_state: 'open',
+            },
+          ],
+        })}
+        isPending
+        onCancelPending={onCancelPending}
+      />,
+    )
+
+    screen.getByRole('button', { name: 'Cancel' }).click()
+    expect(await screen.findByText(/cancel will close open position/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/this trade has open ibkr brackets/i),
+    ).toBeInTheDocument()
+    const confirmBtn = await screen.findByRole('button', { name: /market-close position/i })
+    confirmBtn.click()
+
+    await waitFor(() => {
+      expect(cancelPendingOrderMock).toHaveBeenCalledWith('trade-abc')
+    })
+    await waitFor(() => {
+      expect(onCancelPending).toHaveBeenCalled()
+    })
+  })
 })

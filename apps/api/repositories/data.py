@@ -4,74 +4,67 @@ Data Repository for Keryx
 Handles data management operations like resets and bulk deletes.
 """
 
-from datetime import date
-
-import pytz
-
 from repositories.base import BaseRepository
+from utils.time import now_pt, session_range_utc, trading_date_for
 
 
 class DataRepository(BaseRepository):
     """Repository for data management operations."""
 
-    async def reset_today_data(self, timezone: str) -> dict[str, object]:
-        """
-        Delete all data for today in the specified timezone.
+    async def reset_today_data(self) -> dict[str, object]:
+        """Delete all data for the active trading session.
 
-        Args:
-            timezone: Timezone string (e.g., "America/Los_Angeles")
-
-        Returns:
-            Dict with counts of deleted records per table
+        Session bounds come from ``session_range_utc`` (prev-day 15:00 PT →
+        trading-date 15:00 PT). Returns counts per table.
         """
-        tz = pytz.timezone(timezone)
-        today = date.today()
+        trading_date = trading_date_for(now_pt())
+        start_utc, end_utc = session_range_utc(trading_date)
 
         async with self.db.acquire() as conn:
             # Delete in order respecting foreign keys
             trades_deleted = await conn.execute(
                 """
                 DELETE FROM trades
-                WHERE DATE(opened_at AT TIME ZONE $1) = $2
+                WHERE opened_at >= $1 AND opened_at < $2
                 """,
-                str(tz),
-                today,
+                start_utc,
+                end_utc,
             )
 
             trade_alerts_deleted = await conn.execute(
                 """
                 DELETE FROM trade_alerts
-                WHERE DATE(created_at AT TIME ZONE $1) = $2
+                WHERE created_at >= $1 AND created_at < $2
                 """,
-                str(tz),
-                today,
+                start_utc,
+                end_utc,
             )
 
             level_alerts_deleted = await conn.execute(
                 """
                 DELETE FROM level_alerts
-                WHERE DATE(created_at AT TIME ZONE $1) = $2
+                WHERE created_at >= $1 AND created_at < $2
                 """,
-                str(tz),
-                today,
+                start_utc,
+                end_utc,
             )
 
             prices_deleted = await conn.execute(
                 """
                 DELETE FROM prices
-                WHERE DATE(created_at AT TIME ZONE $1) = $2
+                WHERE created_at >= $1 AND created_at < $2
                 """,
-                str(tz),
-                today,
+                start_utc,
+                end_utc,
             )
 
             levels_deleted = await conn.execute(
                 """
                 DELETE FROM levels
-                WHERE DATE(created_at AT TIME ZONE $1) = $2
+                WHERE created_at >= $1 AND created_at < $2
                 """,
-                str(tz),
-                today,
+                start_utc,
+                end_utc,
             )
 
             reports_deleted = await conn.execute(
@@ -79,11 +72,13 @@ class DataRepository(BaseRepository):
                 DELETE FROM daily_reports
                 WHERE report_date = $1
                 """,
-                today,
+                trading_date,
             )
 
         return {
-            "date": today.isoformat(),
+            "trading_date": trading_date.isoformat(),
+            "session_start_utc": start_utc.isoformat(),
+            "session_end_utc": end_utc.isoformat(),
             "deleted": {
                 "trades": trades_deleted,
                 "trade_alerts": trade_alerts_deleted,
