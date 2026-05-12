@@ -263,7 +263,7 @@ class IBKRClient:
             return None
 
         try:
-            order = MarketOrder(action, quantity)
+            order = MarketOrder(action, quantity, tif="GTC", outsideRth=True)
             if order_ref:
                 order.orderRef = order_ref
             ib_trade = self._ib.placeOrder(contract, order)
@@ -446,6 +446,7 @@ class IBKRClient:
                 orderId=parent_oid,
                 transmit=False,
                 tif="GTC",
+                outsideRth=True,
             )
 
         sl_order = StopOrder(

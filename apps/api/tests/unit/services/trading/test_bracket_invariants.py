@@ -612,6 +612,60 @@ def test_inv6_send_market_exit_checks_ibkr_position_before_market_order():
 
 
 # =============================================================================
+# INV-7 (AST-level): every IBKR Order construction pins tif and outsideRth
+# =============================================================================
+
+_ORDER_CTOR_NAMES = ("Order", "MarketOrder", "StopOrder", "LimitOrder")
+_REQUIRED_ORDER_KWARGS = ("tif", "outsideRth")
+
+
+def test_inv7_all_ibkr_order_constructions_pin_tif_and_outside_rth():
+    """INV-7: every Order / MarketOrder / StopOrder / LimitOrder construction
+    in `apps/api/brokers/ibkr/` must explicitly pass `tif=` and `outsideRth=`.
+
+    Background: ib_async's defaults are `tif=''` (IBKR maps to **Day**) and
+    `outsideRth=False` (RTH-only). On 2026-05-11 a `MarketOrder(action, qty)`
+    with no kwargs was placed for a Keryx-issued market close during the ON
+    session; IBKR accepted it as Day/RTH-only and the operator saw an
+    unfilled phantom in IBKR mobile. The trader does NOT use Day orders ever.
+
+    This invariant pins the construction-side contract so the next forgotten
+    kwarg fails CI instead of fails in production. Pair with the structural
+    plan in plans/naked-position-structural-fix.md §14.
+    """
+    ibkr_dir = APP_DIR / "brokers" / "ibkr"
+    violations: list[tuple[str, int, str, list[str]]] = []
+    for path in _walk_py_files(ibkr_dir):
+        src = path.read_text()
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            ctor_name: str | None = None
+            if isinstance(func, ast.Name) and func.id in _ORDER_CTOR_NAMES:
+                ctor_name = func.id
+            elif isinstance(func, ast.Attribute) and func.attr in _ORDER_CTOR_NAMES:
+                ctor_name = func.attr
+            if ctor_name is None:
+                continue
+            kwarg_names = {kw.arg for kw in node.keywords if kw.arg is not None}
+            missing = [k for k in _REQUIRED_ORDER_KWARGS if k not in kwarg_names]
+            if missing:
+                violations.append((str(path.relative_to(APP_DIR)), node.lineno, ctor_name, missing))
+    if violations:
+        details = "\n".join(
+            f"  {p}:{ln} — {ctor}(...) missing kwarg(s): {miss}" for p, ln, ctor, miss in violations
+        )
+        pytest.fail(
+            "INV-7 violation: IBKR Order constructions found without explicit "
+            "`tif=` and/or `outsideRth=`. ib_async's defaults are Day / RTH-only "
+            "— Keryx must pin these on every Order. See "
+            "plans/naked-position-structural-fix.md §13:\n" + details
+        )
+
+
+# =============================================================================
 # INV-9 (AST-level): every TradeStateService mutation verb publishes an event
 # =============================================================================
 

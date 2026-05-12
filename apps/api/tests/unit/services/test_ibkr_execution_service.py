@@ -1166,3 +1166,87 @@ class TestManualCloseFillDispatch:
         )
 
         cb.assert_not_called()
+
+
+# =============================================================================
+# Finding B — finalize-failure surfacing (plans/ibkr-airtight-structural-fix.md §2)
+# =============================================================================
+
+
+class TestReconcileExitFillFinalizeFailureSurfacing:
+    """When `_finalize_callback` raises (or any other branch raises inside
+    _reconcile_exit_fill), the outer except MUST:
+      - log the exception class + traceback (so we know what failed)
+      - fire a priority-2 Pushover (so the operator knows the live path failed)
+      - not propagate (the bus must keep flowing)
+
+    Pre-fix behavior was a single-line `log_error(f"...: {e}")` which masked
+    every stuck-closing incident on 2026-05-12 (a6004633, 18dc93c6).
+    """
+
+    @pytest.mark.asyncio
+    async def test_finalize_callback_raises_logs_class_and_sends_priority2_push(
+        self, service, monkeypatch
+    ):
+        trade_id = uuid4()
+        service._trade_repo.get_trade_by_id.return_value = make_trade_row(
+            trade_id=trade_id,
+            status="closing",
+            exit_order_ids=["200"],
+            remaining_quantity=2,
+        )
+
+        class FinalizeBoom(RuntimeError):
+            pass
+
+        async def _boom(*_args, **_kwargs):
+            raise FinalizeBoom("simulated FK violation in trade_exits insert")
+
+        service.set_finalize_callback(_boom)
+        # Force the _is_order_done branch to return True so finalize fires.
+        service._is_order_done = AsyncMock(return_value=True)
+
+        captured_pushes: list[dict[str, object]] = []
+
+        async def _capture_push(*, title, message, priority=0, **_kwargs):
+            captured_pushes.append({"title": title, "message": message, "priority": priority})
+
+        monkeypatch.setattr("services.ibkr_execution_service.send_push", _capture_push)
+
+        # Should NOT raise — the outer except catches.
+        await service._reconcile_exit_fill(trade_id, 200, 6050.00, cum_qty=2.0, avg_price=6050.0)
+
+        assert len(captured_pushes) == 1, "expected exactly one Pushover on finalize failure"
+        push = captured_pushes[0]
+        assert push["priority"] == 2, "must be emergency-priority so operator wakes up"
+        assert "FinalizeBoom" in push["title"], (
+            "title must name the exception class so the operator can grep prod logs"
+        )
+
+    @pytest.mark.asyncio
+    async def test_push_failure_does_not_mask_original_error(self, service, monkeypatch):
+        """If send_push itself raises (network blip, Pushover quota), the
+        log line for the ORIGINAL finalize error must still land. The push
+        failure is logged separately and the function returns normally.
+        """
+        trade_id = uuid4()
+        service._trade_repo.get_trade_by_id.return_value = make_trade_row(
+            trade_id=trade_id,
+            status="closing",
+            exit_order_ids=["200"],
+            remaining_quantity=2,
+        )
+
+        async def _boom(*_args, **_kwargs):
+            raise ValueError("finalize FK error")
+
+        service.set_finalize_callback(_boom)
+        service._is_order_done = AsyncMock(return_value=True)
+
+        async def _push_blows_up(**_kwargs):
+            raise RuntimeError("pushover quota exceeded")
+
+        monkeypatch.setattr("services.ibkr_execution_service.send_push", _push_blows_up)
+
+        # Original ValueError must not propagate; push failure must not propagate.
+        await service._reconcile_exit_fill(trade_id, 200, 6050.00, cum_qty=2.0, avg_price=6050.0)

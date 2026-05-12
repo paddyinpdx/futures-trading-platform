@@ -7,6 +7,7 @@ Registers as fill/commission callback on IBKRClient.
 
 import asyncio
 import math
+import traceback
 from datetime import datetime, timezone
 from typing import Awaitable, Callable, Optional
 from uuid import UUID
@@ -20,6 +21,7 @@ from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
 from repositories.trade_orders_ibkr import TradeOrderIbkrInput, TradeOrderIbkrRepository
 from repositories.trades import TradeRepository
 from repositories import Repositories
+from services.pushover_service import send_push
 from services.trading.trade_logger import TradeLogger
 from utils.logger import log_debug, log_error, log_info
 
@@ -485,10 +487,21 @@ class IBKRExecutionService:
             status = trade.get("status")
 
             if status == "closing":
-                # Trade awaiting fill confirmation — check if fully filled
+                # Trade awaiting fill confirmation. Two ways to know we're
+                # done: (a) IBKR reports the order terminal (authoritative),
+                # (b) cum_qty heuristic. The heuristic alone is unsafe — for
+                # multi-contract MKT exits IBKR can deliver one execDetails
+                # per contract; if the second event is dropped or arrives
+                # with a stale cumQty, the trade stays stuck in 'closing'
+                # forever with the fill row present but no finalize call.
+                # Mirrors the TP/SL pattern at lines 378/419 — those got
+                # this fallback in d2a3559c; this branch was missed.
                 raw_remaining = trade.get("remaining_quantity")
                 remaining = raw_remaining if raw_remaining is not None else trade.get("quantity", 1)
-                if cum_qty >= remaining and self._finalize_callback:
+                is_final = await self._is_order_done(order_id)
+                if is_final is None:
+                    is_final = cum_qty >= remaining
+                if is_final and self._finalize_callback:
                     log_info(
                         f"Exit fill complete for closing trade {trade_id}: "
                         f"cumQty={cum_qty}/{remaining}, vwap={vwap:.2f}"
@@ -509,7 +522,38 @@ class IBKRExecutionService:
                 await self._reconcile_exit_order(trade_id, order_id_str, vwap, "exit")
 
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
-            log_error(f"Failed to reconcile exit fill for trade {trade_id}: {e}")
+            # Finding B (plans/ibkr-airtight-structural-fix.md §2): the previous
+            # bare `log_error(f"...: {e}")` silently dropped finalize failures —
+            # any exception inside _finalize_callback / TradeService.finalize_close
+            # / _execute_close (FK error, assertion, JSON parse, TradeLogger pool
+            # issue) collapsed to a single log line. The trade stayed in 'closing'
+            # for hours with no Pushover and no traceback. Witnessed on 2026-05-12
+            # for trades a6004633 and 18dc93c6.
+            #
+            # Surface the class + traceback so the operator can identify the root
+            # cause from logs alone, and fire a priority-2 Pushover so they know
+            # the live finalize path failed. The stuck-closing reconciler (Finding
+            # C, same plan) is the auto-recovery backstop; this branch is the
+            # observability fix.
+            exc_class = type(e).__name__
+            tb = traceback.format_exc()
+            log_error(
+                f"Failed to reconcile exit fill for trade {trade_id} "
+                f"(orderId={order_id}, exception={exc_class}): {e}\n{tb}"
+            )
+            try:
+                await send_push(
+                    title=f"FINALIZE FAILED: {exc_class}",
+                    message=(
+                        f"Trade {str(trade_id)[:8]} exit-fill finalize raised "
+                        f"{exc_class} (orderId={order_id}). Reconciler will "
+                        f"auto-recover; check API logs for traceback."
+                    ),
+                    priority=2,
+                    sound="siren",
+                )
+            except Exception as push_err:  # noqa: BLE001 — push must never mask original
+                log_error(f"Pushover send failed during finalize-error alert: {push_err}")
 
     async def _compute_order_vwap(self, order_id: int, trade_id: UUID) -> Optional[float]:
         """Compute VWAP from stored fills for an IBKR order, scoped by trade."""

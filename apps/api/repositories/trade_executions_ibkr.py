@@ -377,6 +377,31 @@ class TradeExecutionIBKRRepository(BaseRepository):
         )
         return cast(list[TradeExecutionIBKRRow], rows)
 
+    async def get_exit_fills_for_trade(
+        self, trade_id: UUID, exit_order_ids: list[int]
+    ) -> list[TradeExecutionIBKRRow]:
+        """Fills attributed to this trade whose order_id is in the exit-orders list.
+
+        Used by the stuck-closing reconciler (Finding C) to derive how many
+        contracts have actually been closed at IBKR vs how many we expected.
+        Returns the raw fill rows; caller sums quantity and computes VWAP.
+        Empty list when the order didn't fill (or didn't land), or when the
+        list of order ids is empty.
+        """
+        if not exit_order_ids:
+            return []
+        rows = await self.fetch(
+            """
+            SELECT * FROM trade_executions_ibkr
+            WHERE trade_id = $1
+              AND order_id = ANY($2::int[])
+            ORDER BY executed_at ASC
+            """,
+            trade_id,
+            exit_order_ids,
+        )
+        return cast(list[TradeExecutionIBKRRow], rows)
+
     async def get_order_vwap(self, order_id: int, trade_id: UUID) -> Optional[dict[str, float]]:
         """
         Compute VWAP and total quantity from fills for an IBKR order+trade.

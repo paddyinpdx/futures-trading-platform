@@ -707,6 +707,48 @@ class TestIBKRClientPlaceMarketOrder:
         assert result is None
         mock_ib.placeOrder.assert_not_called()
 
+    @pytest.mark.asyncio
+    async def test_uses_gtc_and_outside_rth(self, connected_client, mock_ib):
+        """The market-close path must pin tif="GTC" and outsideRth=True.
+
+        ib_async defaults are tif='' (IBKR maps to **Day**) and outsideRth=False
+        (RTH-only). The 2026-05-11 prod incident — a Keryx-issued SELL MKT close
+        placed during the ON session showed up as Day, 0 Filled in IBKR mobile —
+        was caused by MarketOrder() being constructed with neither kwarg set.
+        Paired with INV-7 AST invariant in test_bracket_invariants.py; both must
+        pass to commit. The trader does NOT use Day orders.
+        """
+        mock_ib.placeOrder.return_value = make_ib_trade(order_id=99)
+        with patch("brokers.ibkr.client.MarketOrder") as mock_market_order:
+            mock_market_order.return_value = MagicMock()
+            await connected_client.place_market_order("MES", "SELL", 2)
+
+        mock_market_order.assert_called_once()
+        kwargs = mock_market_order.call_args.kwargs
+        assert kwargs["tif"] == "GTC", (
+            f"place_market_order must pin tif='GTC'; got {kwargs.get('tif')!r}. "
+            f"Default '' is mapped to Day by IBKR — the trader does not use Day orders."
+        )
+        assert kwargs["outsideRth"] is True, (
+            f"place_market_order must pin outsideRth=True; got {kwargs.get('outsideRth')!r}. "
+            f"Default False blocks fills during ON; a market close that doesn't fill is dangerous."
+        )
+
+    @pytest.mark.asyncio
+    async def test_order_ref_passed_through(self, connected_client, mock_ib):
+        """`order_ref` (when supplied) lands on Order.orderRef.
+
+        Pinned because the F12 lost-response retry depends on
+        find_orders_by_ref() being able to locate the first attempt at IBKR.
+        """
+        fake_order = MagicMock()
+        fake_order.orderRef = ""
+        with patch("brokers.ibkr.client.MarketOrder", return_value=fake_order):
+            mock_ib.placeOrder.return_value = make_ib_trade(order_id=100)
+            await connected_client.place_market_order("MES", "SELL", 2, order_ref="keryx-close-abc")
+
+        assert fake_order.orderRef == "keryx-close-abc"
+
 
 # =============================================================================
 # place_stop_order() Tests

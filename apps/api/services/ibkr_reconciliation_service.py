@@ -96,6 +96,16 @@ DEFAULT_AUTO_CLOSE_CONFIRM_SECONDS = 15
 # can't push the next fire arbitrarily far into the future.
 MAX_ALERT_CADENCE_SECONDS = 14_400  # 4 hours
 
+# Stuck-closing reconciler (Finding C, plans/ibkr-airtight-structural-fix.md §5.1).
+# Runs on a separate, fast loop from the main 60s reconciliation pipeline. The
+# main pipeline does 7 heavy checks with IBKR API calls and is rate-shaped for
+# alerting; stuck-closing recovery only reads the DB (cheap) and writes only
+# when fills cover the remaining quantity (idempotent). Operator wants
+# near-instant recovery so trades don't stay stuck for hours like a6004633
+# and 18dc93c6 did on 2026-05-12.
+STUCK_CLOSING_POLL_SECONDS = 5
+STUCK_CLOSING_AGE_SECONDS = 5
+
 
 class IBKRReconciliationService:
     def __init__(
@@ -118,6 +128,8 @@ class IBKRReconciliationService:
         self._executions_repo = executions_repo
         self._trade_service = trade_service
         self._flat_first_seen_at: dict[UUID, datetime] = {}
+        # Separate task for the stuck-closing fast loop (Finding C).
+        self._stuck_closing_task: Optional[asyncio.Task[None]] = None
 
     async def run_once(self) -> list[ReconciliationIssue]:
         """Run all checks once; return the set of currently-active issues."""
@@ -178,32 +190,47 @@ class IBKRReconciliationService:
         poll_seconds: int = DEFAULT_POLL_SECONDS,
         alert_cadence_seconds: int = DEFAULT_ALERT_CADENCE_SECONDS,
         confirm_delay_seconds: int = DEFAULT_CONFIRM_DELAY_SECONDS,
+        stuck_closing_poll_seconds: int = STUCK_CLOSING_POLL_SECONDS,
+        stuck_closing_age_seconds: int = STUCK_CLOSING_AGE_SECONDS,
     ) -> None:
-        """Start the background poll loop. Idempotent."""
-        if self._task and not self._task.done():
-            return
+        """Start both background poll loops. Idempotent.
+
+        Two loops run concurrently:
+          - Main reconciliation (heavy 7-check pipeline, poll_seconds=60s).
+          - Stuck-closing recovery (DB-only, poll_seconds=5s).
+        Separate loops so the cheap fast check isn't gated by the slow one.
+        """
         self._stop_event.clear()
-        self._task = asyncio.create_task(
-            self._run_loop(poll_seconds, alert_cadence_seconds, confirm_delay_seconds),
-            name="ibkr-reconciliation-loop",
-        )
+        if not self._task or self._task.done():
+            self._task = asyncio.create_task(
+                self._run_loop(poll_seconds, alert_cadence_seconds, confirm_delay_seconds),
+                name="ibkr-reconciliation-loop",
+            )
+        if not self._stuck_closing_task or self._stuck_closing_task.done():
+            self._stuck_closing_task = asyncio.create_task(
+                self._stuck_closing_loop(stuck_closing_poll_seconds, stuck_closing_age_seconds),
+                name="ibkr-stuck-closing-loop",
+            )
         log_info(
             f"IBKRReconciliationService started (poll={poll_seconds}s, "
-            f"cadence={alert_cadence_seconds}s, confirm_delay={confirm_delay_seconds}s)"
+            f"cadence={alert_cadence_seconds}s, confirm_delay={confirm_delay_seconds}s, "
+            f"stuck_closing_poll={stuck_closing_poll_seconds}s, "
+            f"stuck_closing_age={stuck_closing_age_seconds}s)"
         )
 
     async def stop(self) -> None:
         self._stop_event.set()
-        if not self._task:
-            return
-        try:
-            await asyncio.wait_for(self._task, timeout=5)
-        except asyncio.TimeoutError:
-            self._task.cancel()
+        for task in (self._task, self._stuck_closing_task):
+            if task is None:
+                continue
             try:
-                await self._task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
-                pass
+                await asyncio.wait_for(task, timeout=5)
+            except asyncio.TimeoutError:
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
 
     async def _run_loop(
         self,
@@ -223,6 +250,127 @@ class IBKRReconciliationService:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=poll_seconds)
             except asyncio.TimeoutError:
                 pass
+
+    async def _stuck_closing_loop(self, poll_seconds: int, age_seconds: int) -> None:
+        """Fast loop: detect and auto-recover trades stuck in 'closing'.
+
+        Independent of the main 60s loop. Each tick is cheap (one indexed
+        SELECT on trades + a per-stuck-trade SELECT on trade_executions_ibkr).
+        No IBKR API calls — recovery is derived entirely from the executions
+        ledger that has already received the fills.
+        """
+        while not self._stop_event.is_set():
+            try:
+                await self._check_and_recover_stuck_closing(age_seconds)
+            except Exception as e:  # noqa: BLE001 - loop must not die
+                log_error(f"stuck_closing_loop tick failed: {e}")
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=poll_seconds)
+            except asyncio.TimeoutError:
+                pass
+
+    async def _check_and_recover_stuck_closing(self, age_seconds: int) -> int:
+        """Find trades stuck in 'closing' older than age_seconds and recover.
+
+        Recovery mirrors the manual SQL operators have been running by hand
+        (a6004633 + 18dc93c6 on 2026-05-12): derive total filled qty from
+        trade_executions_ibkr matching exit_order_ids[]; when it covers
+        remaining_quantity, write per-bracket trade_exits rows and flip
+        trades/trade_brackets to 'closed'. Idempotent — re-running on an
+        already-closed trade is a no-op (it won't be in the stuck set).
+        """
+        if self._executions_repo is None or self._trade_service is None:
+            return 0
+        stuck = await self._trade_repo.get_stuck_closing_trades(older_than_seconds=age_seconds)
+        if not stuck:
+            return 0
+        recovered = 0
+        for trade in stuck:
+            try:
+                if await self._recover_stuck_closing_trade(trade):
+                    recovered += 1
+            except Exception as e:  # noqa: BLE001 - per-trade isolation
+                log_error(f"stuck-closing recovery failed for trade {trade.get('id')}: {e}")
+        return recovered
+
+    async def _recover_stuck_closing_trade(self, trade: TradeRow) -> bool:
+        """Recover one stuck-closing trade by retrying the canonical finalize path.
+
+        Computes VWAP from `trade_executions_ibkr` fills matching the trade's
+        `exit_order_ids[]`, then delegates to `TradeService.finalize_close` —
+        the same code path the live event handler invokes. That path writes a
+        single `trade_exits` row at the full remaining quantity, recomputes
+        pnl_points/peak/drawdown with the correct contract multiplier,
+        aggregates prior partial-exit P&L, calls TradeLogger, and publishes
+        `TradeClosedEvent` so the dashboard + TTS + WebSocket all see the
+        recovery.
+
+        The original finalize raise (Finding B's symptom) was almost
+        certainly a transient state — TradeLogger pool exhaustion, an FK
+        error during a write-storm, an asyncio task cancel during shutdown,
+        etc. After API restart, the retry should succeed cleanly. If it
+        still raises, the Finding B handler surfaces the new exception via
+        priority-2 Pushover with a full traceback; this recovery method
+        catches at the per-trade boundary so other stuck trades keep flowing.
+
+        Returns True iff finalize succeeded. Returns False when fills don't
+        yet cover remaining (wait), when there are no fills or no
+        exit_order_ids (different bug class — likely needs revert_closing
+        or operator review), or when finalize_close returns None
+        (trade left 'closing' state between our SELECT and the call —
+        parallel recovery raced us, or live finalize finally fired).
+        """
+        assert self._executions_repo is not None  # caller checks
+        assert self._trade_service is not None  # caller checks
+        trade_id = trade["id"]
+        exit_order_ids_raw = trade.get("exit_order_ids") or []
+        if not exit_order_ids_raw:
+            return False
+        try:
+            exit_order_ids_int = [int(oid) for oid in exit_order_ids_raw]
+        except (TypeError, ValueError) as e:
+            log_error(
+                f"stuck-closing recovery: bad exit_order_ids on trade {trade_id}: "
+                f"{exit_order_ids_raw} ({e})"
+            )
+            return False
+
+        fills = await self._executions_repo.get_exit_fills_for_trade(trade_id, exit_order_ids_int)
+        if not fills:
+            return False
+        total_qty = sum(int(f["quantity"]) for f in fills)
+        remaining = int(trade.get("remaining_quantity") or 0)
+        if total_qty < remaining:
+            return False
+
+        sum_pq = sum(float(f["price"]) * float(f["quantity"]) for f in fills)
+        total_q = sum(float(f["quantity"]) for f in fills)
+        vwap = round(sum_pq / total_q, 2)
+
+        result = await self._trade_service.finalize_close(trade_id, vwap)
+        if result is None:
+            return False
+
+        ticker = trade.get("ticker") or "?"
+        direction = trade.get("direction") or ""
+        log_info(
+            f"Stuck-closing auto-recovered trade {trade_id} ({ticker} {direction}) "
+            f"via canonical finalize_close (vwap=${vwap:.2f}, {total_qty} contracts)"
+        )
+        try:
+            await send_push(
+                title="Stuck trade auto-recovered",
+                message=(
+                    f"Trade {str(trade_id)[:8]} ({ticker} {direction}) — "
+                    f"finalized via canonical close path (vwap=${vwap:.2f}, "
+                    f"{total_qty} contracts). Check Finding B logs for the "
+                    f"original finalize exception that caused the stick."
+                ),
+                priority=1,
+            )
+        except Exception as e:  # noqa: BLE001 - push must never block recovery
+            log_error(f"Pushover send failed during stuck-closing recovery: {e}")
+        return True
 
     async def _confirm_issues(
         self,
