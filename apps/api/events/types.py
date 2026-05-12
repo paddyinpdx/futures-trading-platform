@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
-from domain.types import JsonValue, TradeAlertMetadataDict, TradeRow
+from domain.types import BracketRow, JsonValue, TradeAlertMetadataDict, TradeRow
 
 if TYPE_CHECKING:
     from context import TimeContext
@@ -167,6 +167,120 @@ class TradePartialCloseEvent:
     pnl_dollars: float
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
+
+
+@dataclass
+class TradePromotedToOpenEvent:
+    """
+    Trade promoted from pending → open via LMT entry-bracket fill.
+
+    Distinct from TradeOpenedEvent (which fires on initial trade creation).
+    A LMT trade is created at status='pending'/bracket_state='awaiting_entry';
+    when the broker fills the entry parent, the bracket activates and Keryx
+    flips both status and bracket_state to 'open' atomically. This event is
+    the structural pair to that flip.
+
+    Published by: services.trading.trade_state_service.promote_pending_to_open
+
+    Subscribers:
+        - WebSocket broadcast (position_promoted)
+        - TTS announcement
+    """
+
+    trade: TradeRow
+    timestamp: datetime
+    time_context: Optional["TimeContext"] = None
+    backtest_run_id: Optional[str] = None
+    alert_source: Optional[str] = None
+
+
+@dataclass
+class TradeClosingEvent:
+    """
+    Trade entering 'closing' state — exit market order in flight.
+
+    Status: open → closing. Bookkeeping is pinned; IBKR has been asked to
+    flatten the remaining position; finalize fires on the exit fill.
+
+    Published by: services.trading.trade_state_service.enter_closing
+
+    Subscribers:
+        - WebSocket broadcast (drives the "Closing…" badge on the position card)
+    """
+
+    trade: TradeRow
+    reason: str  # 'operator_close', 'eod', 'circuit_breaker', etc.
+    timestamp: datetime
+    time_context: Optional["TimeContext"] = None
+    backtest_run_id: Optional[str] = None
+
+
+@dataclass
+class TradeClosingRevertedEvent:
+    """
+    Trade reverted from 'closing' back to 'open' — exit order failed/aborted.
+
+    Status: closing → open. The exit order send failed (broker rejection,
+    position guard tripped, etc.) so we restore the trade to its prior state.
+
+    Published by: services.trading.trade_state_service.revert_closing
+
+    Subscribers:
+        - WebSocket broadcast (clears the "Closing…" badge)
+    """
+
+    trade: TradeRow
+    timestamp: datetime
+    reason: Optional[str] = None
+    time_context: Optional["TimeContext"] = None
+    backtest_run_id: Optional[str] = None
+
+
+@dataclass
+class TradeCancelledEvent:
+    """
+    Trade cancelled / expired / invalidated.
+
+    Pending LMT trades that never filled. Today this transition is silent
+    at 8 call sites (see plans/ibkr-airtight-structural-fix.md §2 finding D);
+    routing through TradeStateService.cancel emits this event uniformly.
+
+    Published by: services.trading.trade_state_service.cancel
+
+    Subscribers:
+        - WebSocket broadcast (position_removed)
+        - TTS announcement
+    """
+
+    trade: TradeRow
+    terminal_status: str  # 'cancelled', 'expired', 'invalidated'
+    reason: str
+    timestamp: datetime
+    time_context: Optional["TimeContext"] = None
+    backtest_run_id: Optional[str] = None
+
+
+@dataclass
+class TradeBracketStateChangedEvent:
+    """
+    A single trade_brackets row transitioned bracket_state.
+
+    Fine-grained sibling to the trade-level events. Lets the dashboard show
+    per-bracket lifecycle (e.g., one of two brackets closing) without
+    misinterpreting it as the parent trade closing.
+
+    Published by: services.trading.trade_state_service.transition_bracket
+
+    Subscribers:
+        - WebSocket broadcast (bracket_state_changed)
+    """
+
+    bracket: BracketRow
+    new_state: str
+    timestamp: datetime
+    previous_state: Optional[str] = None  # None when caller bypasses CAS
+    time_context: Optional["TimeContext"] = None
+    backtest_run_id: Optional[str] = None
 
 
 @dataclass

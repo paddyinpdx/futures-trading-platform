@@ -38,10 +38,15 @@ from events import (
     ProfileConfigChangedEvent,
     TradeAlertDisqualifiedEvent,
     TradeAlertStoredEvent,
+    TradeBracketStateChangedEvent,
+    TradeCancelledEvent,
     TradeClosedEvent,
+    TradeClosingEvent,
+    TradeClosingRevertedEvent,
     TradeOpenedEvent,
     TradePendingEvent,
     TradePartialCloseEvent,
+    TradePromotedToOpenEvent,
     TradeTriggeredEvent,
     TradeSettingsChangedEvent,
 )
@@ -804,6 +809,100 @@ class TradeSettingsChangedSubscriber:
 
 
 # =============================================================================
+# Trade State Service Event Subscribers (Phase 1 of airtight plan — dormant
+# until callers migrate. Wired now so the structural pairing holds: every
+# TradeStateService verb has a downstream WebSocket/TTS handler ready.)
+# =============================================================================
+
+
+class TradePromotedToOpenSubscriber:
+    """Handles TradePromotedToOpenEvent: WebSocket broadcast + TTS."""
+
+    async def handle(self, event: TradePromotedToOpenEvent) -> None:
+        if event.time_context is not None:
+            return
+        try:
+            if not should_suppress_broadcast():
+                await send_to_frontend("TradePromotedToOpenEvent", serialize_for_json(event.trade))
+
+            if await tts_enabled("tts_trade_opens", event.trade.get("ticker")):
+                announce(format_trade_open_for_tts(event.trade, event.alert_source), icons="🎯")
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            log_error(f"Error in TradePromotedToOpenSubscriber: {e}")
+
+
+class TradeClosingSubscriber:
+    """Handles TradeClosingEvent: WebSocket broadcast (drives the 'Closing…' badge)."""
+
+    async def handle(self, event: TradeClosingEvent) -> None:
+        if event.time_context is not None:
+            return
+        try:
+            if not should_suppress_broadcast():
+                payload = serialize_for_json(event.trade)
+                payload["closing_reason"] = event.reason
+                await send_to_frontend("TradeClosingEvent", payload)
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            log_error(f"Error in TradeClosingSubscriber: {e}")
+
+
+class TradeClosingRevertedSubscriber:
+    """Handles TradeClosingRevertedEvent: WebSocket broadcast (clears the 'Closing…' badge)."""
+
+    async def handle(self, event: TradeClosingRevertedEvent) -> None:
+        if event.time_context is not None:
+            return
+        try:
+            if not should_suppress_broadcast():
+                await send_to_frontend("TradeClosingRevertedEvent", serialize_for_json(event.trade))
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            log_error(f"Error in TradeClosingRevertedSubscriber: {e}")
+
+
+class TradeCancelledSubscriber:
+    """Handles TradeCancelledEvent: WebSocket broadcast + TTS."""
+
+    async def handle(self, event: TradeCancelledEvent) -> None:
+        if event.time_context is not None:
+            return
+        try:
+            if not should_suppress_broadcast():
+                payload = serialize_for_json(event.trade)
+                payload["terminal_status"] = event.terminal_status
+                payload["cancel_reason"] = event.reason
+                await send_to_frontend("TradeCancelledEvent", payload)
+
+            ticker = event.trade.get("ticker", "?")
+            direction = str(event.trade.get("direction", "")).capitalize() or "trade"
+            label_map = {
+                "cancelled": "cancelled",
+                "expired": "expired",
+                "invalidated": "invalidated",
+            }
+            label = label_map.get(event.terminal_status, event.terminal_status)
+            if await tts_enabled("tts_trade_opens", ticker):
+                announce(f"{ticker} {direction} order {label}.", icons="🚫")
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            log_error(f"Error in TradeCancelledSubscriber: {e}")
+
+
+class TradeBracketStateChangedSubscriber:
+    """Handles TradeBracketStateChangedEvent: WebSocket broadcast only."""
+
+    async def handle(self, event: TradeBracketStateChangedEvent) -> None:
+        if event.time_context is not None:
+            return
+        try:
+            if not should_suppress_broadcast():
+                payload = serialize_for_json(event.bracket)
+                payload["previous_state"] = event.previous_state
+                payload["new_state"] = event.new_state
+                await send_to_frontend("TradeBracketStateChangedEvent", payload)
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            log_error(f"Error in TradeBracketStateChangedSubscriber: {e}")
+
+
+# =============================================================================
 # Alert Event Subscribers
 # =============================================================================
 
@@ -1078,6 +1177,33 @@ def register_subscribers(
     trade_updated = TradeSettingsChangedSubscriber()
     event_bus.subscribe(
         "TradeSettingsChangedEvent", trade_updated.handle, skip_during_backtest=True
+    )
+
+    # Trade state service events (Phase 1 of airtight plan — dormant until
+    # callers migrate. Subscribers wired so the structural pairing holds.)
+    trade_promoted = TradePromotedToOpenSubscriber()
+    event_bus.subscribe(
+        "TradePromotedToOpenEvent", trade_promoted.handle, skip_during_backtest=True
+    )
+
+    trade_closing = TradeClosingSubscriber()
+    event_bus.subscribe("TradeClosingEvent", trade_closing.handle, skip_during_backtest=True)
+
+    trade_closing_reverted = TradeClosingRevertedSubscriber()
+    event_bus.subscribe(
+        "TradeClosingRevertedEvent",
+        trade_closing_reverted.handle,
+        skip_during_backtest=True,
+    )
+
+    trade_cancelled = TradeCancelledSubscriber()
+    event_bus.subscribe("TradeCancelledEvent", trade_cancelled.handle, skip_during_backtest=True)
+
+    trade_bracket_state_changed = TradeBracketStateChangedSubscriber()
+    event_bus.subscribe(
+        "TradeBracketStateChangedEvent",
+        trade_bracket_state_changed.handle,
+        skip_during_backtest=True,
     )
 
     # Alert event subscribers - TTS announcement (skip_during_backtest)

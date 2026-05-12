@@ -609,3 +609,84 @@ def test_inv6_send_market_exit_checks_ibkr_position_before_market_order():
             f"`place_market_order` call (line {first_place_market_order}). "
             f"The IBKR-position check must run BEFORE the market order is sent."
         )
+
+
+# =============================================================================
+# INV-9 (AST-level): every TradeStateService mutation verb publishes an event
+# =============================================================================
+
+# Every public method on TradeStateService MUST contain a call to
+# `self._bus.publish(...)` somewhere in its body. The "state flip + publication"
+# pairing is the entire point of the chokepoint — INV-9 makes "forgot to
+# publish" structurally impossible. See plans/ibkr-airtight-structural-fix.md
+# §4.6.
+_TRADE_STATE_SERVICE_PATH = APP_DIR / "services" / "trading" / "trade_state_service.py"
+
+
+def _public_async_methods(cls: ast.ClassDef) -> list[ast.AsyncFunctionDef]:
+    return [
+        n for n in cls.body if isinstance(n, ast.AsyncFunctionDef) and not n.name.startswith("_")
+    ]
+
+
+def _has_bus_publish_call(fn: ast.AsyncFunctionDef) -> bool:
+    """True iff the function body contains a `self._bus.publish(...)` call.
+
+    Matches the call expression structurally — `Call(func=Attribute(value=
+    Attribute(value=Name('self'), attr='_bus'), attr='publish'))`. Tighter
+    than a generic `.publish` match so an accidental `something_else.publish`
+    doesn't satisfy the invariant.
+    """
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not isinstance(func, ast.Attribute) or func.attr != "publish":
+            continue
+        inner = func.value
+        if not isinstance(inner, ast.Attribute) or inner.attr != "_bus":
+            continue
+        target = inner.value
+        if isinstance(target, ast.Name) and target.id == "self":
+            return True
+    return False
+
+
+def test_inv9_trade_state_service_verbs_publish_an_event():
+    """INV-9: every public async method on TradeStateService must call
+    `self._bus.publish(...)` inside its body.
+
+    This is the structural enforcement of the "mutation + publication
+    chokepoint" property from plans/ibkr-airtight-structural-fix.md §4.6.
+    Adding a new verb without a publish call (or removing the publish call
+    from an existing verb) fails this test — that is the entire point. If
+    a verb genuinely should mutate without publishing, name it with a `_`
+    prefix to mark it private; the invariant scope is public-method only.
+    """
+    src = _TRADE_STATE_SERVICE_PATH.read_text()
+    tree = ast.parse(src)
+
+    cls: ast.ClassDef | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == "TradeStateService":
+            cls = node
+            break
+    assert cls is not None, "TradeStateService class not found"
+
+    methods = _public_async_methods(cls)
+    assert methods, (
+        "TradeStateService must expose at least one public async verb. "
+        "If you've stripped the service back to dormant, INV-9 has no work "
+        "to do — delete or revisit this test."
+    )
+
+    missing = [m.name for m in methods if not _has_bus_publish_call(m)]
+    if missing:
+        pytest.fail(
+            "INV-9 violation: TradeStateService method(s) without a "
+            "`self._bus.publish(...)` call: "
+            + ", ".join(missing)
+            + ". Every state-mutation verb must pair the DB write with event "
+            "publication — that is the entire point of the chokepoint. See "
+            "plans/ibkr-airtight-structural-fix.md §4.6."
+        )
