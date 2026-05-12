@@ -372,11 +372,23 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
       {(() => {
         const displayedOpenPositions = isToday ? openPositions : historicalOpenPositions
+        const stuckClosingToShow = isToday ? stuckClosing : []
+        const totalOpenToShow = displayedOpenPositions.length + stuckClosingToShow.length
         if (!isToday && displayedOpenPositions.length === 0) return null
         return (
           <div>
             <div className='flex items-center justify-between mb-4'>
-              <h2 className='text-2xl font-bold'>Open Positions</h2>
+              <h2 className='text-2xl font-bold flex items-center gap-2'>
+                Open Positions
+                {stuckClosingToShow.length > 0 && (
+                  <span
+                    className='text-amber-400'
+                    title={`${stuckClosingToShow.length} trade(s) stuck in CLOSING status >60s — IBKR-side may still hold exposure`}
+                  >
+                    <AlertTriangle className='h-5 w-5' />
+                  </span>
+                )}
+              </h2>
               <div className='flex items-center gap-4'>
                 {isToday && (
                   <span className='text-[0.9rem] text-muted-foreground'>
@@ -502,7 +514,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
               </div>
             </div>
 
-            {displayedOpenPositions.length === 0
+            {totalOpenToShow === 0
               ? (
                 <Card>
                   <CardContent className='flex items-center justify-center !p-3'>
@@ -512,6 +524,13 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
               )
               : (
                 <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
+                  {stuckClosingToShow.map((position) => (
+                    <PositionCard
+                      key={position.id}
+                      position={position}
+                      onClose={fetchAll}
+                    />
+                  ))}
                   {displayedOpenPositions.map((position) => (
                     <PositionCard
                       key={position.id}
@@ -529,28 +548,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       {displayedClosedPositions.length > 0
         ? (
           <div>
-            <div className='flex items-center gap-2 mb-4'>
-              <h2 className='text-2xl font-bold'>Closed Positions</h2>
-              {isToday && stuckClosing.length > 0 && (
-                <span
-                  className='text-amber-400'
-                  title={`${stuckClosing.length} trade(s) stuck in CLOSING status`}
-                >
-                  <AlertTriangle className='h-5 w-5' />
-                </span>
-              )}
-            </div>
-            {isToday && stuckClosing.length > 0 && (
-              <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-4'>
-                {stuckClosing.map((position) => (
-                  <PositionCard
-                    key={position.id}
-                    position={position}
-                    onClose={fetchAll}
-                  />
-                ))}
-              </div>
-            )}
+            <h2 className='text-2xl font-bold mb-4'>Closed Positions</h2>
             <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
               {displayedClosedPositions.map((position) => (
                 <PositionCard
@@ -559,29 +557,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
                   isClosed={true}
                   isCarriedOver={position.is_carried_over ?? false}
                   tradingDate={globalDate}
-                />
-              ))}
-            </div>
-          </div>
-        )
-        : isToday && stuckClosing.length > 0
-        ? (
-          <div>
-            <div className='flex items-center gap-2 mb-4'>
-              <h2 className='text-2xl font-bold'>Closed Positions</h2>
-              <span
-                className='text-amber-400'
-                title={`${stuckClosing.length} trade(s) stuck in CLOSING status`}
-              >
-                <AlertTriangle className='h-5 w-5' />
-              </span>
-            </div>
-            <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
-              {stuckClosing.map((position) => (
-                <PositionCard
-                  key={position.id}
-                  position={position}
-                  onClose={fetchAll}
                 />
               ))}
             </div>
