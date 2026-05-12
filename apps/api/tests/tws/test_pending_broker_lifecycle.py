@@ -21,111 +21,28 @@ See tests/tws/README.md for setup. Each test uses qty=1 MNQ (~$2/test on paper).
 from __future__ import annotations
 
 import asyncio
-import json
 from decimal import Decimal
-from uuid import UUID, uuid4
 
 import pytest
 
 from tests.tws._helpers import (
+    ALIVE_STATUSES,
+    TERMINAL_STATUSES,
     cleanup_trade_rows,
     fetch_trade,
     find_orders_by_id,
+    insert_pending_trade_row,
     stop_price_from,
     wait_for_bracket_state,
 )
-
-
-ALIVE_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
-TERMINAL_STATUSES = ("Cancelled", "ApiCancelled", "Inactive", "Filled")
 
 
 pytestmark = pytest.mark.asyncio
 
 
 # =============================================================================
-# Helpers (local — keep the suite self-contained without polluting _helpers.py)
+# Helpers (local — wait-status probe specific to this file)
 # =============================================================================
-
-
-async def _insert_pending_row(
-    pool,
-    *,
-    ticker: str = "MNQ",
-    direction: str = "long",
-    limit_price: float = 27000.0,
-    quantity: int = 1,
-    stop_price: float | None = None,
-    tp1_price: float | None = None,
-    tp2_price: float | None = None,
-) -> UUID:
-    """Insert a row matching what create_pending_trade produces in live mode:
-    status='pending', exit_settings populated, no entry_order_id yet.
-
-    Mirrors the post-enforce_bracket_invariant shape so submit_bracket's
-    invariant check passes — exactly two qty>0 targets that partition
-    `quantity`, plus an absolute stop_loss.price.
-    """
-    is_long = direction in ("long", "bullish")
-    if stop_price is None:
-        stop_price = limit_price - 30.0 if is_long else limit_price + 30.0
-    if tp1_price is None:
-        tp1_price = limit_price + 30.0 if is_long else limit_price - 30.0
-    if tp2_price is None:
-        tp2_price = limit_price + 60.0 if is_long else limit_price - 60.0
-
-    if quantity >= 2:
-        tp1_qty = quantity // 2
-        tp2_qty = quantity - tp1_qty
-    else:
-        # Single-contract path: TP1 owns the position, placeholder fills slot 2.
-        # The bracket controller's trim drops the placeholder before broker
-        # placement so the OCA group is stop + 1 TP at REDUCE_WITH_BLOCK.
-        tp1_qty = 1
-        tp2_qty = 1
-
-    targets = [
-        {
-            "level": "tp1",
-            "points": abs(tp1_price - limit_price),
-            "level_price": tp1_price,
-            "quantity": tp1_qty,
-            "origin": "manual",
-            "status": "pending",
-        },
-        {
-            "level": "tp2",
-            "points": abs(tp2_price - limit_price),
-            "level_price": tp2_price,
-            "quantity": tp2_qty,
-            "origin": "manual",
-            "status": "pending",
-        },
-    ]
-    exit_settings = json.dumps({"stop_loss": {"price": stop_price}, "targets": targets})
-
-    trade_id = uuid4()
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """
-            INSERT INTO trades (
-                id, ticker, direction, entry_price, limit_price, trading_account,
-                status, quantity, remaining_quantity, initial_quantity,
-                opened_at, exit_settings
-            ) VALUES (
-                $1, $2, $3, $4, $4, 'TwsTest',
-                'pending', $5, $5, $5,
-                NOW(), $6::jsonb
-            )
-            """,
-            trade_id,
-            ticker,
-            direction,
-            Decimal(str(limit_price)),
-            quantity,
-            exit_settings,
-        )
-    return trade_id
 
 
 async def _wait_status_at_ibkr(ibkr, order_id: int, expected_set: tuple, timeout: float = 5.0):
@@ -167,7 +84,7 @@ async def test_pending_lmt_placed_and_cancelled_via_request_close(tws_harness, t
     # Long LMT well below market — won't fill, just sits working.
     limit_price = round(ref - 200.0, 2)
 
-    trade_id = await _insert_pending_row(
+    trade_id = await insert_pending_trade_row(
         pool,
         ticker="MNQ",
         direction="long",
@@ -180,17 +97,30 @@ async def test_pending_lmt_placed_and_cancelled_via_request_close(tws_harness, t
         assert before is not None
         assert before["status"] == "pending"
         assert before["bracket_state"] == "pending"
-        assert before["entry_order_id"] is None
+        # Pre-submit: no trade_brackets rows exist yet (create_pending_trade
+        # only writes the trades row; submit_bracket adds the bracket rows).
+        pre_brackets = await pool.fetch(
+            "SELECT id FROM trade_brackets WHERE trade_id = $1", trade_id
+        )
+        assert pre_brackets == []
 
         entry_oid = await tws_harness.bracket.submit_bracket(
             before, stop_price=stop_price_from(before), entry_limit_price=limit_price
         )
         assert entry_oid is not None, "submit_bracket returned None — parent placement failed"
 
-        # Row should show awaiting_entry + entry_order_id persisted.
+        # Row should show awaiting_entry; bracket rows hold the entry order id.
         after_submit = await fetch_trade(pool, trade_id)
         assert after_submit["bracket_state"] == "awaiting_entry"
-        assert int(after_submit["entry_order_id"]) == entry_oid
+        bracket_rows = await pool.fetch(
+            "SELECT entry_order_id FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
+            trade_id,
+        )
+        persisted_oids = {int(r["entry_order_id"]) for r in bracket_rows if r["entry_order_id"]}
+        assert entry_oid in persisted_oids, (
+            f"submit_bracket returned {entry_oid} but trade_brackets entry "
+            f"order ids are {sorted(persisted_oids)}"
+        )
         # status remains 'pending' — only flips to 'open' on fill.
         assert after_submit["status"] == "pending"
 
@@ -232,10 +162,12 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
 
     Drives the orchestration the update_pending_trade router uses for
     parent-relevant edits (limit_price/quantity/direction):
-      1. request_close cancels the old LMT.
-      2. reset_pending_for_resubmit clears entry_order_id + restores
-         bracket_state='pending' so submit_bracket's CAS will accept the row.
-      3. submit_bracket places a fresh LMT with new params.
+      1. request_close cancels the old LMTs and flips trade_brackets rows
+         to bracket_state='cancelled'.
+      2. reset_pending_for_resubmit restores trades.bracket_state='pending'
+         AND deletes the cancelled trade_brackets rows so the next
+         submit_bracket's INSERT into (trade_id, target_index) succeeds.
+      3. submit_bracket places fresh LMTs with new params.
 
     Verifies at IBKR that the OLD order is terminal and the NEW order is alive
     at the new limit price — the contract guarantee from the router-level
@@ -249,7 +181,7 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
     old_limit = round(ref - 200.0, 2)
     new_limit = round(ref - 150.0, 2)
 
-    trade_id = await _insert_pending_row(
+    trade_id = await insert_pending_trade_row(
         pool,
         ticker="MNQ",
         direction="long",
@@ -258,13 +190,19 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
     )
 
     try:
-        # Step 1: place initial LMT.
+        # Step 1: place initial LMTs.
         before = await fetch_trade(pool, trade_id)
         old_entry_oid = await tws_harness.bracket.submit_bracket(
             before, stop_price=stop_price_from(before), entry_limit_price=old_limit
         )
         assert old_entry_oid is not None
         await _wait_status_at_ibkr(ibkr, old_entry_oid, ALIVE_STATUSES, timeout=5.0)
+        old_bracket_rows = await pool.fetch(
+            "SELECT entry_order_id FROM trade_brackets WHERE trade_id = $1",
+            trade_id,
+        )
+        old_entry_oids = {int(r["entry_order_id"]) for r in old_bracket_rows if r["entry_order_id"]}
+        assert old_entry_oids, "submit_bracket should have written entry_order_ids"
 
         # Step 2: cancel old at broker (router's first action on edit).
         after_submit = await fetch_trade(pool, trade_id)
@@ -273,10 +211,16 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
         await _wait_status_at_ibkr(ibkr, old_entry_oid, TERMINAL_STATUSES, timeout=5.0)
 
         # Step 3: reset broker state so submit_bracket's CAS will accept it.
+        # Must also drop the cancelled trade_brackets rows or the next INSERT
+        # collides on UNIQUE (trade_id, target_index).
         reset_row = await tws_harness.trade_repo.reset_pending_for_resubmit(trade_id)
         assert reset_row is not None, "reset_pending_for_resubmit CAS rejected"
         assert reset_row["bracket_state"] == "pending"
-        assert reset_row["entry_order_id"] is None
+        leftover = await pool.fetch("SELECT id FROM trade_brackets WHERE trade_id = $1", trade_id)
+        assert leftover == [], (
+            "reset_pending_for_resubmit must delete cancelled bracket rows so the "
+            "next submit_bracket can INSERT fresh ones"
+        )
 
         # Step 4: apply edit (new limit price + matching exit_settings.stop) and resubmit.
         new_stop = round(new_limit - 30.0, 2)
@@ -300,9 +244,10 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
             edited, stop_price=stop_price_from(edited), entry_limit_price=new_limit
         )
         assert new_entry_oid is not None, "resubmit returned None"
-        assert new_entry_oid != old_entry_oid, (
-            f"new orderId {new_entry_oid} matches old {old_entry_oid} — "
-            "submit_bracket reused an order ID rather than placing fresh"
+        assert new_entry_oid not in old_entry_oids, (
+            f"new orderId {new_entry_oid} matches one of the old "
+            f"{sorted(old_entry_oids)} — submit_bracket reused an order ID rather "
+            f"than placing fresh"
         )
 
         # New leg is alive at IBKR with the new price.
@@ -313,10 +258,22 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
             f"new limit not at IBKR: expected {new_limit}, got {new_leg.order.lmtPrice}"
         )
 
-        # DB row reflects the new broker state.
+        # DB row + bracket rows reflect the new broker state.
         after_resubmit = await fetch_trade(pool, trade_id)
         assert after_resubmit["bracket_state"] == "awaiting_entry"
-        assert int(after_resubmit["entry_order_id"]) == new_entry_oid
+        new_bracket_rows = await pool.fetch(
+            "SELECT entry_order_id FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
+            trade_id,
+        )
+        new_entry_oids = {int(r["entry_order_id"]) for r in new_bracket_rows if r["entry_order_id"]}
+        assert new_entry_oid in new_entry_oids, (
+            f"submit_bracket returned {new_entry_oid} but trade_brackets entry "
+            f"order ids are {sorted(new_entry_oids)}"
+        )
+        assert not (new_entry_oids & old_entry_oids), (
+            "fresh bracket rows must hold new order IDs — found old "
+            f"{sorted(new_entry_oids & old_entry_oids)} still present"
+        )
 
     finally:
         await cleanup_trade_rows(pool, [trade_id])
@@ -358,7 +315,7 @@ async def test_pending_marketable_lmt_fills_and_activates_to_open(tws_harness, t
     tp1 = round(ref + 30.0, 2)
     tp2 = round(ref + 60.0, 2)
 
-    trade_id = await _insert_pending_row(
+    trade_id = await insert_pending_trade_row(
         pool,
         ticker="MNQ",
         direction="long",

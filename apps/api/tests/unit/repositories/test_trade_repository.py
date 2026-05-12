@@ -2748,3 +2748,117 @@ class TestResetPendingForResubmit:
 
         row = await db.fetchrow("SELECT bracket_state FROM trades WHERE id = $1", trade_id)
         assert row["bracket_state"] == "awaiting_entry"
+
+    @pytest.mark.asyncio
+    async def test_deletes_cancelled_bracket_rows(self, db):
+        """submit_bracket's INSERT collides on UNIQUE (trade_id, target_index)
+        when prior bracket rows are left behind by request_close + reset.
+        The reset must drop the cancelled rows so the fresh submit succeeds.
+        """
+        repo = TradeRepository(db)
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                                status, opened_at, bracket_state)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'cancelled')
+            """,
+            trade_id,
+        )
+        for target_index in (0, 1):
+            await db.execute(
+                """
+                INSERT INTO trade_brackets (trade_id, target_index, quantity,
+                                            entry_order_id, stop_order_id, tp_order_id,
+                                            bracket_state)
+                VALUES ($1, $2, 1, $3, $4, $5, 'cancelled')
+                """,
+                trade_id,
+                target_index,
+                str(100 + target_index * 3),
+                str(101 + target_index * 3),
+                str(102 + target_index * 3),
+            )
+
+        result = await repo.reset_pending_for_resubmit(trade_id)
+
+        assert result is not None
+        assert result["bracket_state"] == "pending"
+        remaining = await db.fetch("SELECT id FROM trade_brackets WHERE trade_id = $1", trade_id)
+        assert remaining == [], (
+            "cancelled bracket rows must be deleted so the next "
+            "create_brackets_for_trade INSERT can succeed"
+        )
+
+    @pytest.mark.asyncio
+    async def test_preserves_non_terminal_bracket_rows(self, db):
+        """Defense in depth: a bracket row in an unexpected non-terminal state
+        (e.g., 'open' — shouldn't happen when the trade-level CAS matches, but
+        if it does) must NOT be dropped. The reset cleans up cancelled/pending
+        only; anything else gets preserved for the reconciler to surface.
+        """
+        repo = TradeRepository(db)
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                                status, opened_at, bracket_state)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'cancelled')
+            """,
+            trade_id,
+        )
+        await db.execute(
+            """
+            INSERT INTO trade_brackets (trade_id, target_index, quantity,
+                                        entry_order_id, bracket_state)
+            VALUES ($1, 0, 1, '999', 'open')
+            """,
+            trade_id,
+        )
+
+        result = await repo.reset_pending_for_resubmit(trade_id)
+
+        assert result is not None
+        remaining = await db.fetch(
+            "SELECT bracket_state FROM trade_brackets WHERE trade_id = $1",
+            trade_id,
+        )
+        assert len(remaining) == 1
+        assert remaining[0]["bracket_state"] == "open"
+
+    @pytest.mark.asyncio
+    async def test_reset_does_not_touch_other_trades_brackets(self, db):
+        """The DELETE in the CTE must be scoped to the target trade_id — a bug
+        where it dropped all cancelled brackets repo-wide would silently wreck
+        every trade's history on every edit."""
+        repo = TradeRepository(db)
+        target_trade = uuid4()
+        bystander = uuid4()
+        for tid, bstate in ((target_trade, "cancelled"), (bystander, "cancelled")):
+            await db.execute(
+                """
+                INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                                    status, opened_at, bracket_state)
+                VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), $2)
+                """,
+                tid,
+                bstate,
+            )
+            await db.execute(
+                """
+                INSERT INTO trade_brackets (trade_id, target_index, quantity, bracket_state)
+                VALUES ($1, 0, 1, 'cancelled')
+                """,
+                tid,
+            )
+
+        await repo.reset_pending_for_resubmit(target_trade)
+
+        target_rows = await db.fetch(
+            "SELECT id FROM trade_brackets WHERE trade_id = $1", target_trade
+        )
+        bystander_rows = await db.fetch(
+            "SELECT id FROM trade_brackets WHERE trade_id = $1", bystander
+        )
+        assert target_rows == []
+        assert len(bystander_rows) == 1

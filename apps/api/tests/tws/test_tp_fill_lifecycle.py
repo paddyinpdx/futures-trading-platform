@@ -27,10 +27,9 @@ Three scenarios per plans/naked-position-structural-fix.md §7.8:
    back to 0, ZERO Keryx-issued market orders, exactly 2 trade_exits rows.
 
 How force-fires work: place the bracket with the TP limit only 1-2 ticks
-above current market for a long. After the parent fills, the TP is armed
-at a price one uptick away. On liquid MNQ futures, that uptick happens
-within seconds. Up to 60s; if markets are genuinely flat the test times
-out and the operator can re-run.
+deterministically — we drop its limit to a marketable price via modify_order
+and IBKR matches it against the bid within a tick or two. No dependence on
+market motion, no flakiness during quiet hours.
 
 Setup: see tests/tws/README.md. Run with:
     python3 -m pytest apps/api/tests/tws/test_tp_fill_lifecycle.py --tws -v
@@ -44,12 +43,16 @@ import json
 import pytest
 
 from tests.tws._helpers import (
+    ALIVE_STATUSES,
+    TERMINAL_STATUSES,
     cleanup_trade_rows,
     fetch_brackets,
     fetch_exits,
     fetch_trade,
     find_orders_by_id,
+    force_tp_fill,
     insert_trade_row_default,
+    mnq_round,
     stop_price_from,
     wait_for_bracket_state,
     wait_for_order_status,
@@ -59,14 +62,9 @@ from tests.tws._probes import get_position_qty, wait_for_price
 pytestmark = pytest.mark.asyncio
 
 
-ALIVE_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
-TERMINAL_STATUSES = ("Cancelled", "ApiCancelled", "Inactive", "Filled")
-TP_FIRE_TIMEOUT = 60.0  # liquid MNQ; 60s allows for occasional after-hours pauses
-
-
-def _market_round(price: float) -> float:
-    """Round to MNQ tick size (0.25)."""
-    return round(price * 4) / 4
+# Wait for a forced-marketable TP to fill. Modify → IBKR matches against bid
+# → Filled event reaches us within ~1-3s on paper. 15s is comfortable headroom.
+TP_FIRE_TIMEOUT = 15.0
 
 
 # =============================================================================
@@ -75,22 +73,22 @@ def _market_round(price: float) -> float:
 
 
 async def test_native_bracket_tp_fill_cancels_sl_keryx_lifecycle(tws_harness, tws_clean):
-    """qty=1 long bracket. TP placed 0.5pt above market → fires on an
-    uptick. Verify:
-      - IBKR auto-cancels the sibling SL (native bracket cleanup)
-      - Keryx handle_tp_fill fires: bracket→closed, trade→closed,
-        remaining=0, exit_reason='tp:tp1'
-      - NO Keryx-issued market order (the chokepoint invariant)
-      - IBKR net position back to 0
+    """qty=1 long bracket. TP forced to fill via marketable modify. Verify:
+    - IBKR auto-cancels the sibling SL (native bracket cleanup)
+    - Keryx handle_tp_fill fires: bracket→closed, trade→closed,
+      remaining=0, exit_reason='tp:tp1'
+    - NO Keryx-issued market order (the chokepoint invariant)
+    - IBKR net position back to 0
     """
     pool = tws_harness.db_pool
     ibkr = tws_harness.ibkr
     market = await wait_for_price(ibkr, "MNQ")
     assert market and market > 0
 
-    # Tight TP: 0.5pt above market. Almost any uptick fires it.
-    tp_price = _market_round(market + 0.5)
-    sl_price = _market_round(market - 100.0)  # safely far below
+    # TP placed safely far above so it stays alive until we force it; SL safely
+    # far below so it never fires.
+    tp_price = mnq_round(market + 30.0)
+    sl_price = mnq_round(market - 100.0)
 
     trade_id = await insert_trade_row_default(
         pool,
@@ -129,13 +127,13 @@ async def test_native_bracket_tp_fill_cancels_sl_keryx_lifecycle(tws_harness, tw
         sl_oid = int(b["stop_order_id"])
         tp_oid = int(b["tp_order_id"])
 
-        # Force-fire window: wait for the TP to terminate at IBKR.
+        # Force the TP to fill via marketable modify. No dependence on market motion.
+        await force_tp_fill(ibkr, tp_oid, direction="long")
         tp_terminal = await wait_for_order_status(
             ibkr, tp_oid, TERMINAL_STATUSES, timeout=TP_FIRE_TIMEOUT
         )
         assert tp_terminal == "Filled", (
-            f"TP {tp_oid} should have filled; got {tp_terminal}. "
-            f"Market may be too quiet — re-run during active hours."
+            f"TP {tp_oid} should have filled after force_tp_fill; got {tp_terminal}"
         )
 
         # IBKR's native bracket cleanup: sibling SL auto-cancels.
@@ -192,28 +190,26 @@ async def test_native_bracket_tp_fill_cancels_sl_keryx_lifecycle(tws_harness, tw
 
 
 async def test_two_brackets_one_tp_fires_other_alive_keryx_lifecycle(tws_harness, tws_clean):
-    """qty=2 long with two brackets at DIFFERENT TP prices. The lower TP
-    fires; the higher TP stays alive. Verify:
-      - The fired bracket: bracket_state='closed', remaining→1
+    """qty=2 long with two brackets. We force the FIRST bracket's TP to fill
+    (via marketable modify) and leave the second bracket's TP untouched at a
+    safely-far price. Verify:
+      - The forced bracket: bracket_state='closed', remaining→1
       - The other bracket: 'open', SL+TP still alive at IBKR
       - Trade stays open (status='open')
       - NO Keryx-issued market order
       - IBKR position drops from +2 to +1
 
-    Unlike the SL twin where both stops share a price, here we explicitly
-    place two TPs at different prices so the lower one fires first while
-    the higher one rides. If the market rallies enough during the 60s
-    window to fire both TPs, the test degrades into the test 3 scenario
-    (and asserts the no-oversell guarantee held).
+    Deterministic at any time of day — the fill is driven by our modify, not
+    by waiting for the tape.
     """
     pool = tws_harness.db_pool
     ibkr = tws_harness.ibkr
     market = await wait_for_price(ibkr, "MNQ")
     assert market and market > 0
 
-    sl_price = _market_round(market - 100.0)  # safely far below
-    tp1_price = _market_round(market + 0.5)  # tight; fires first
-    tp2_price = _market_round(market + 50.0)  # well above; should not fire in test window
+    sl_price = mnq_round(market - 100.0)
+    tp1_price = mnq_round(market + 30.0)  # forced to fill
+    tp2_price = mnq_round(market + 60.0)  # safely far; stays alive
 
     trade_id = await insert_trade_row_default(
         pool,
@@ -246,23 +242,15 @@ async def test_two_brackets_one_tp_fires_other_alive_keryx_lifecycle(tws_harness
         brackets = await fetch_brackets(pool, trade_id)
         assert len(brackets) == 2, f"expected 2 brackets, got {len(brackets)}"
 
-        # Wait for the tighter TP to fill.
-        tp_oids = [int(b["tp_order_id"]) for b in brackets]
-        deadline = asyncio.get_event_loop().time() + TP_FIRE_TIMEOUT
-        first_filled_tp: int | None = None
-        while asyncio.get_event_loop().time() < deadline and first_filled_tp is None:
-            by_id = find_orders_by_id(ibkr, tp_oids)
-            for oid_ in tp_oids:
-                if oid_ in by_id and by_id[oid_].orderStatus.status == "Filled":
-                    first_filled_tp = oid_
-                    break
-            if first_filled_tp is None:
-                await asyncio.sleep(0.1)
-        assert first_filled_tp is not None, (
-            f"No TP filled within {TP_FIRE_TIMEOUT}s — market may be quiet"
-        )
+        # The bracket we'll force is the one whose TP price is lower (tp1).
+        sorted_brackets = sorted(brackets, key=lambda b: int(b["target_index"]))
+        target_bracket = sorted_brackets[0]
+        target_tp_oid = int(target_bracket["tp_order_id"])
 
-        # Wait briefly for handle_tp_fill to process the first fill.
+        await force_tp_fill(ibkr, target_tp_oid, direction="long")
+        await wait_for_order_status(ibkr, target_tp_oid, TERMINAL_STATUSES, timeout=TP_FIRE_TIMEOUT)
+
+        # Wait briefly for handle_tp_fill to process the fill.
         await asyncio.sleep(2.0)
 
         post_brackets = await fetch_brackets(pool, trade_id)
@@ -270,14 +258,14 @@ async def test_two_brackets_one_tp_fires_other_alive_keryx_lifecycle(tws_harness
         assert post_trade is not None
 
         first_filled_bracket = next(
-            b for b in post_brackets if int(b["tp_order_id"]) == first_filled_tp
+            b for b in post_brackets if int(b["tp_order_id"]) == target_tp_oid
         )
         assert first_filled_bracket["bracket_state"] == "closed", (
             f"Bracket whose TP filled should be 'closed'; "
             f"got {first_filled_bracket['bracket_state']}"
         )
 
-        other_bracket = next(b for b in post_brackets if int(b["tp_order_id"]) != first_filled_tp)
+        other_bracket = next(b for b in post_brackets if int(b["tp_order_id"]) != target_tp_oid)
         other_sl_oid = int(other_bracket["stop_order_id"])
         other_tp_oid = int(other_bracket["tp_order_id"])
 
@@ -360,9 +348,11 @@ async def test_two_brackets_both_tps_fire_no_oversell_keryx_lifecycle(tws_harnes
     market = await wait_for_price(ibkr, "MNQ")
     assert market and market > 0
 
-    sl_price = _market_round(market - 100.0)  # safely far below
-    tp1_price = _market_round(market + 0.5)  # tight; same on both brackets
-    tp2_price = _market_round(market + 0.5)
+    sl_price = mnq_round(market - 100.0)
+    # Both TPs placed safely far above; we'll force each via marketable modify
+    # in quick succession to reproduce the simultaneous-fire scenario.
+    tp1_price = mnq_round(market + 30.0)
+    tp2_price = mnq_round(market + 30.0)
 
     trade_id = await insert_trade_row_default(
         pool,
@@ -396,24 +386,20 @@ async def test_two_brackets_both_tps_fire_no_oversell_keryx_lifecycle(tws_harnes
         assert len(brackets) == 2
         tp_oids = [int(b["tp_order_id"]) for b in brackets]
 
-        # Wait for BOTH TPs to terminate at IBKR.
-        deadline = asyncio.get_event_loop().time() + TP_FIRE_TIMEOUT
-        statuses: list[str] = []
-        while asyncio.get_event_loop().time() < deadline:
-            by_id = find_orders_by_id(ibkr, tp_oids)
-            statuses = [
-                by_id[oid_].orderStatus.status if oid_ in by_id else "<not-found>"
-                for oid_ in tp_oids
-            ]
-            if all(s == "Filled" for s in statuses):
-                break
-            await asyncio.sleep(0.2)
-        else:
-            pytest.fail(
-                f"Both bracket TPs did not fill within {TP_FIRE_TIMEOUT}s. "
-                f"Final statuses: {statuses}. Market may be too quiet — re-run "
-                f"during active hours."
-            )
+        # Force BOTH TPs to fill near-simultaneously — the TP twin of the
+        # 2026-05-08 incident's simultaneous SL fires.
+        for tp_oid in tp_oids:
+            await force_tp_fill(ibkr, tp_oid, direction="long")
+        for tp_oid in tp_oids:
+            await wait_for_order_status(ibkr, tp_oid, TERMINAL_STATUSES, timeout=TP_FIRE_TIMEOUT)
+        # Re-read statuses for the diagnostic-only block below; all should be Filled.
+        by_id = find_orders_by_id(ibkr, tp_oids)
+        statuses = [
+            by_id[oid_].orderStatus.status if oid_ in by_id else "<not-found>" for oid_ in tp_oids
+        ]
+        assert all(s == "Filled" for s in statuses), (
+            f"After force_tp_fill on both TPs, expected both Filled; got {statuses}"
+        )
 
         # Wait for Keryx to process both fill events and finalize.
         deadline = asyncio.get_event_loop().time() + 5.0

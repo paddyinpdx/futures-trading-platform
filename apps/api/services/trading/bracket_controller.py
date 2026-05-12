@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections import deque
+from collections.abc import Awaitable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Optional, cast
 from uuid import UUID
@@ -78,11 +79,12 @@ KILL_SWITCH_WINDOW = timedelta(minutes=5)
 
 # Option A first-fill-wins for LMT entries. Manual LMT trades with qty>=2
 # decompose into N parents at qty=1; when the first fills, we cancel the
-# remaining parents to lock in actual fill count. The brief delay gives
-# co-fired Filled events (same-tick fills) time to advance their own
-# bracket state to 'open' before we decide whether to cancel — without
-# this we'd race-cancel a parent that just filled.
-LMT_FIRST_FILL_CANCEL_DELAY_MS = 200
+# remaining parents to lock in actual fill count. The delay gives co-fired
+# Filled events (same-tick fills) time to advance their own bracket state
+# to 'open' before we cancel; a DB fill-existence check inside
+# _maybe_cancel_lmt_siblings closes the residual race deterministically.
+# Bumped from 200ms after observing the race in a same-tick double-fill.
+LMT_FIRST_FILL_CANCEL_DELAY_MS = 500
 
 _ALIVE_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
 _TERMINAL_STATUSES = ("Cancelled", "ApiCancelled", "Filled", "Inactive")
@@ -303,15 +305,34 @@ class BracketController:
         self,
         placed: list[tuple[BracketRow, NativeBracketResult]],
     ) -> None:
-        """Cancel parents of placed brackets — IBKR cascades children automatically."""
+        """Cancel children, then parent, for each placed bracket.
+
+        IBKR's native-bracket cascade-cancel does NOT reliably fire when an
+        unfilled LIMIT parent is cancelled — SL stays in PreSubmitted /
+        whyHeld='trigger' and TP stays Submitted as standalone orders.
+        Children-first prevents a racing parent fill from activating orphan
+        children mid-cleanup.
+        """
         for _row, result in placed:
-            entry_oid = result["entry_order_id"]
-            if entry_oid is None:
-                continue
-            try:
-                await self._ibkr.cancel_order(int(entry_oid))
-            except Exception as e:  # noqa: BLE001 — best-effort cleanup
-                log_warning(f"_cleanup_partial_placement: cancel {entry_oid} failed: {e}")
+            children: list[Awaitable[None]] = []
+            stop_oid = result.get("stop_order_id")
+            if stop_oid is not None:
+                children.append(self._cancel_quietly(int(stop_oid), label="stop_order_id"))
+            tp_oid = result.get("tp_order_id")
+            if tp_oid is not None:
+                children.append(self._cancel_quietly(int(tp_oid), label="tp_order_id"))
+            if children:
+                await asyncio.gather(*children)
+            entry_oid = result.get("entry_order_id")
+            if entry_oid is not None:
+                await self._cancel_quietly(int(entry_oid), label="entry_order_id")
+
+    async def _cancel_quietly(self, order_id: int, *, label: str) -> None:
+        """Best-effort cancel for cleanup paths — swallows exceptions with a warning."""
+        try:
+            await self._ibkr.cancel_order(int(order_id))
+        except Exception as e:  # noqa: BLE001
+            log_warning(f"_cleanup_partial_placement: cancel {label}={order_id} failed: {e}")
 
     # ------------------------------------------------------------------
     # Entry fill: per-bracket
@@ -389,6 +410,20 @@ class BracketController:
                 continue
             entry_oid = sib.get("entry_order_id")
             if not entry_oid:
+                continue
+            # Race-proof check: the bracket_state filter above races the
+            # CAS-to-'open' write that on_entry_fill performs. If a fill
+            # for this sibling already landed in the ledger, its handler
+            # is in flight; don't cancel.
+            try:
+                sibling_filled = await self._exec_repo.has_fill_for_order_id(int(entry_oid))
+            except Exception as e:  # noqa: BLE001 — fail closed: skip cancel rather than risk a false-cancel
+                log_warning(
+                    f"LMT first-fill: fill-existence check failed for {entry_oid} on trade "
+                    f"{trade_id}: {e}. Skipping cancel to avoid race."
+                )
+                continue
+            if sibling_filled:
                 continue
             try:
                 ok = await self._ibkr.cancel_order(int(entry_oid))

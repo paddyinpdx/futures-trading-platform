@@ -45,6 +45,11 @@ _bt_active_count: int = (
     0  # Count of open + pending trades (O(1) check for has_open_or_pending_trades)
 )
 
+# Trade statuses where adjust_quantity_after_cancel may resize the row.
+# Manual LMT trades are 'pending' until first fill promotes them; the
+# sibling-cancel that triggers a resize runs BEFORE that promotion.
+_ADJUST_QTY_STATUSES: tuple[str, ...] = ("open", "pending")
+
 
 def enable_backtest_trade_cache() -> None:
     """Enable the in-memory trade cache for backtest mode."""
@@ -1202,11 +1207,12 @@ class TradeRepository(BaseRepository):
     async def reset_pending_for_resubmit(self, trade_id: UUID) -> Optional[TradeRow]:
         """Atomic reset for the edit cancel-and-recreate flow.
 
-        After bracket.request_close has cancelled the parents (leaving the row
-        in bracket_state='cancelled'), this moves bracket_state back to
-        'pending' so a fresh submit_bracket will accept the row. CAS-guarded
-        on bracket_state IN ('cancelled','pending') so a racing flow that
-        already advanced the row cannot be clobbered.
+        Flips bracket_state back to 'pending' and deletes the trade's
+        cancelled/pending trade_brackets rows in one statement so the
+        next submit_bracket doesn't collide on UNIQUE (trade_id,
+        target_index). Non-terminal bracket rows (open/closing/etc.) are
+        preserved by the bracket-state filter. CAS-guarded on bracket_state
+        IN ('cancelled','pending').
 
         Returns the updated row, or None if the CAS didn't match.
         """
@@ -1219,10 +1225,18 @@ class TradeRepository(BaseRepository):
             return cast(TradeRow, cached)
 
         query = """
-            UPDATE trades
-            SET bracket_state = 'pending'
-            WHERE id = $1 AND bracket_state IN ('cancelled', 'pending')
-            RETURNING *
+            WITH reset AS (
+                UPDATE trades
+                SET bracket_state = 'pending'
+                WHERE id = $1 AND bracket_state IN ('cancelled', 'pending')
+                RETURNING *
+            ),
+            cleanup AS (
+                DELETE FROM trade_brackets
+                WHERE trade_id IN (SELECT id FROM reset)
+                  AND bracket_state IN ('cancelled', 'pending')
+            )
+            SELECT * FROM reset
         """
         row = await self.fetchrow(query, trade_id)
         return cast(TradeRow, row) if row else None
@@ -2415,20 +2429,19 @@ class TradeRepository(BaseRepository):
         )
 
     async def adjust_quantity_after_cancel(self, trade_id: UUID, removed_qty: int) -> Optional[int]:
-        """Reduce ``initial_quantity`` and ``remaining_quantity`` on a still-open
-        trade by ``removed_qty``. Used by the LMT first-fill-wins path: when a
-        sibling parent is cancelled before fill, the trade's effective size
-        shrinks to match what actually filled.
+        """Reduce ``initial_quantity`` and ``remaining_quantity`` by
+        ``removed_qty``. Used by the LMT first-fill-wins path when a
+        sibling parent is cancelled before fill.
 
-        Returns the new ``remaining_quantity`` on success, or None if the trade
-        is not open / not found.
+        Returns the new ``remaining_quantity`` on success, or None if the
+        trade isn't in a resizeable status.
         """
         if removed_qty <= 0:
             raise ValueError(f"removed_qty must be positive, got {removed_qty}")
 
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
-            if cached is None or cached.get("status") != "open":
+            if cached is None or cached.get("status") not in _ADJUST_QTY_STATUSES:
                 return None
             cached["initial_quantity"] = max(
                 int(cached.get("initial_quantity") or 0) - removed_qty, 0
@@ -2445,11 +2458,12 @@ class TradeRepository(BaseRepository):
                    SET initial_quantity = GREATEST(initial_quantity - $1, 0),
                        remaining_quantity = GREATEST(remaining_quantity - $1, 0)
                  WHERE id = $2
-                   AND status = 'open'
+                   AND status = ANY($3::text[])
              RETURNING remaining_quantity
                 """,
                 removed_qty,
                 trade_id,
+                list(_ADJUST_QTY_STATUSES),
             ),
         )
 

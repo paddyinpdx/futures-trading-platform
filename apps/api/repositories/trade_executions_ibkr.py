@@ -291,6 +291,22 @@ class TradeExecutionIBKRRepository(BaseRepository):
         """
         return await self.find_unreflected_bracket_fills(min_age_seconds=min_age_seconds)
 
+    async def has_fill_for_order_id(self, order_id: int) -> bool:
+        """Return True iff any execution row exists for `order_id`.
+
+        Used by the LMT first-fill-wins path as a race-proof check before
+        cancelling a sibling parent: if the sibling already has a fill
+        recorded in our ledger, its `on_entry_fill` is in flight (or just
+        completed) and we MUST NOT cancel. Bracket-state-based checks
+        race against the CAS-to-'open' write; this fill-existence check
+        is deterministic once the upsert lands.
+        """
+        row = await self.fetchrow(
+            "SELECT 1 FROM trade_executions_ibkr WHERE order_id = $1 LIMIT 1",
+            int(order_id),
+        )
+        return row is not None
+
     async def attribute_fills_to_trade(self, trade_id: UUID, fill_ids: list[UUID]) -> int:
         """Claim fills for a trade by setting trade_id; idempotent for already-
         attributed-to-this-trade rows.

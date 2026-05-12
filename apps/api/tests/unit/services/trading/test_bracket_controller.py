@@ -250,12 +250,12 @@ class TestSubmitBracket:
     async def test_partial_placement_failure_cleans_up_succeeded_siblings(
         self, controller, mock_ibkr, db
     ):
-        """When one of N place_native_bracket calls fails, the other's parent
-        is cancelled (IBKR cascades children) and the trade is marked cancelled.
-
-        This is the never-half-shipped invariant: never leave the broker in
-        a state where Keryx thinks the trade is cancelled but a parent is
-        still working at IBKR.
+        """When one of N place_native_bracket calls fails, the succeeded
+        bracket's ENTIRE order set (SL + TP + parent) must be cancelled,
+        and the trade marked cancelled. Children must be cancelled BEFORE
+        the parent so a racing parent fill can't activate orphans —
+        IBKR's native-bracket cascade does NOT fire for an unfilled LIMIT
+        parent.
         """
         trade_id = await _insert_trade(db, bracket_state="pending", quantity=2)
         trade = await _trade_state(db, trade_id)
@@ -285,8 +285,24 @@ class TestSubmitBracket:
         result = await controller.submit_bracket(trade, stop_price=5990.0)
 
         assert result is None
-        # The succeeded bracket's parent must be cancelled.
-        mock_ibkr.cancel_order.assert_any_await(7000)
+
+        # All three legs of the succeeded bracket must be cancelled.
+        cancelled_oids = [c.args[0] for c in mock_ibkr.cancel_order.await_args_list]
+        assert 7001 in cancelled_oids, f"SL not cancelled; saw cancels for {cancelled_oids}"
+        assert 7002 in cancelled_oids, f"TP not cancelled; saw cancels for {cancelled_oids}"
+        assert 7000 in cancelled_oids, f"parent not cancelled; saw cancels for {cancelled_oids}"
+
+        # Children must be cancelled BEFORE the parent so a racing parent
+        # fill can't activate orphan children.
+        parent_idx = cancelled_oids.index(7000)
+        sl_idx = cancelled_oids.index(7001)
+        tp_idx = cancelled_oids.index(7002)
+        assert sl_idx < parent_idx, (
+            f"SL must be cancelled before parent; order was {cancelled_oids}"
+        )
+        assert tp_idx < parent_idx, (
+            f"TP must be cancelled before parent; order was {cancelled_oids}"
+        )
 
         after = await _trade_state(db, trade_id)
         assert after["bracket_state"] == "cancelled"

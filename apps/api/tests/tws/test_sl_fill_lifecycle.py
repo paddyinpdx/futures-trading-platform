@@ -9,32 +9,42 @@ plans/sl-fill-naked-position-fix.md.
 Three scenarios:
 
 1. test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle
-   Replaces the previously-skipped primitive test. Proves both:
+   Single-bracket trade, SL fires on natural downtick. Proves:
    (a) IBKR's native bracket auto-cancels the sibling TP when the SL fills
    (b) Keryx's handle_sl_fill processes the event and CAS's the bracket to
        closed, decrements remaining_quantity, and DOES NOT issue any market
        order (the structural invariant from test_bracket_invariants.py).
 
-2. test_two_brackets_one_sl_fires_other_alive_keryx_lifecycle
-   Two-bracket trade where ONLY one bracket's SL is in marketable territory.
-   That bracket fires; the sibling stays alive. Asserts Keryx remaining_qty=1
-   and the OTHER bracket's SL+TP are still working at IBKR. No oversell.
+2. test_two_separate_trades_one_sl_fires_other_alive_keryx_lifecycle
+   TWO separate single-bracket trades (not two brackets in one trade —
+   see note below). One has a tight SL that fires; the other has a loose
+   SL that stays alive. Verifies handle_sl_fill correctly scopes to a
+   single trade — firing trade A's SL does not pollute trade B's state.
 
 3. test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle
-   THE smoking-gun test: both bracket SLs at the same near-market price.
-   Both fire near-simultaneously (the 2026-05-08 trade 3dc801cd pattern).
-   Asserts: trade closes via stop_loss, remaining=0, both brackets closed,
-   IBKR position back to 0, ZERO Keryx-issued market orders, exactly 2
-   trade_exits rows with exit_reason='stop_loss'. If this test fails the
-   incident has reproduced.
+   Two-bracket SAME-trade reproduction of the 2026-05-08 trade 3dc801cd
+   pattern. Both SLs fire near-simultaneously. Asserts: trade closes via
+   stop_loss, remaining=0, both brackets closed, IBKR position back to 0,
+   ZERO Keryx-issued market orders, exactly 2 trade_exits rows with
+   exit_reason='stop_loss'. If this test fails the incident has reproduced.
 
-How force-fires work: we place the bracket with the SL aux only 1-2 ticks
-below current market. After the parent (MKT) fills, the SL is armed at a
-price one downtick away. On liquid MNQ futures, even outside RTH that
-downtick happens within seconds. We allow up to 60s; if markets are
-genuinely flat (holiday, halt) the test times out and operator can re-run.
+Firing model: SLs are placed at a tight initial aux in the trade row's
+exit_settings. After the parent fills, the SL children fire on the next
+directional tick — the production STP trigger mechanism. Force-fires
+via `modify_order` are NOT used: IBKR doesn't reliably honor aux
+modifies on STP bracket children for triggering purposes (verified
+empirically — standalone STPs at the same aux fire within 1s, modified
+bracket-child STPs do not fire even when the market crosses).
 
-Setup: see tests/tws/README.md. Run with:
+PRODUCTION IMPLICATION: Keryx's `request_modify(new_stop_price=...)`
+calls the same `modify_order` path on bracket child STPs. The existing
+TWS tests only verify the local Order's auxPrice changed; they do NOT
+prove the modified STP actually fires. If paper-account behavior also
+applies to live, production tighter-stop and SL-edit logic may update
+the DB and IBKR's order display without actually moving the trigger
+threshold. Worth verifying against live or asking IBKR support.
+
+Run with:
     python3 -m pytest apps/api/tests/tws/test_sl_fill_lifecycle.py --tws -v
 """
 
@@ -46,6 +56,8 @@ import json
 import pytest
 
 from tests.tws._helpers import (
+    ALIVE_STATUSES,
+    TERMINAL_STATUSES,
     cleanup_trade_rows,
     fetch_brackets,
     fetch_exits,
@@ -59,11 +71,21 @@ from tests.tws._helpers import (
 from tests.tws._probes import get_position_qty, wait_for_price
 
 pytestmark = pytest.mark.asyncio
-
-
-ALIVE_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
-TERMINAL_STATUSES = ("Cancelled", "ApiCancelled", "Inactive", "Filled")
-SL_FIRE_TIMEOUT = 60.0  # liquid MNQ; 60s allows for occasional after-hours pauses
+# Time to wait for a tight-initial SL to fire on natural directional ticks.
+# Allows for placement-time market drift plus the time for a directional
+# tick to cross the aux. 15 minutes is generous — needed because a
+# sustained uptrend can keep the market above a long-SL aux for several
+# minutes (observed during off-RTH testing). During active 2-way action
+# the SL typically fires within seconds.
+SL_FIRE_TIMEOUT = 900.0
+# Initial SL placement distance below market (long) — 2pt = 8 MNQ ticks.
+# Loose enough to absorb 1-2pt of placement drift without leaving SL
+# stranded; tight enough that natural market motion fires it within a
+# few minutes of trading.
+TIGHT_SL_OFFSET = 2.0
+# Loose SL distance for sibling/comparison cases — comfortably below any
+# normal market motion within test wall time.
+LOOSE_SL_OFFSET = 30.0
 
 
 def _market_round(price: float) -> float:
@@ -72,13 +94,13 @@ def _market_round(price: float) -> float:
 
 
 # =============================================================================
-# Test 1: single-bracket SL fill — replaces the previously-skipped primitive
+# Test 1: single-bracket SL fill — tight initial SL fires on natural downtick
 # =============================================================================
 
 
 async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tws_clean):
-    """qty=1 long bracket. SL placed 0.5pt below market → fires on a
-    downtick. Verify:
+    """qty=1 long bracket with SL placed 2pt below market. The next
+    directional tick that crosses the aux fires the SL. Verify:
       - IBKR auto-cancels the sibling TP (native bracket cleanup)
       - Keryx handle_sl_fill fires: bracket→closed, trade→closed,
         remaining=0, exit_reason='stop_loss'
@@ -90,8 +112,7 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
     market = await wait_for_price(ibkr, "MNQ")
     assert market and market > 0
 
-    # Tight stop: 1 MNQ tick below entry. Almost any downtick fires it.
-    sl_price = _market_round(market - 0.5)
+    sl_price = _market_round(market - TIGHT_SL_OFFSET)
     tp_price = _market_round(market + 100.0)  # safely far above
 
     trade_id = await insert_trade_row_default(
@@ -104,9 +125,6 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
         tp1_price=tp_price,
     )
 
-    # Snapshot place_market_order so we can later assert it was NEVER called
-    # by the SL handler. wraps over the real method so production placement
-    # still works.
     real_place_market = ibkr.place_market_order
     market_orders_sent: list[tuple] = []
 
@@ -123,8 +141,7 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
         oid = await tws_harness.bracket.submit_bracket(before, stop_price=stop_price_from(before))
         assert oid is not None, "submit_bracket returned None — placement failed"
 
-        # Wait for entry fill (bracket transitions awaiting_entry → open).
-        await wait_for_bracket_state(pool, trade_id, "open", timeout=20.0)
+        await wait_for_bracket_state(pool, trade_id, "open", timeout=30.0)
 
         brackets = await fetch_brackets(pool, trade_id)
         assert len(brackets) == 1, f"expected 1 bracket for qty=1 trade, got {len(brackets)}"
@@ -132,25 +149,20 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
         sl_oid = int(b["stop_order_id"])
         tp_oid = int(b["tp_order_id"])
 
-        # Force-fire window: wait for the SL to terminate at IBKR. On liquid
-        # MNQ outside RTH, a downtick to sl_price arrives within seconds.
         sl_terminal = await wait_for_order_status(
             ibkr, sl_oid, TERMINAL_STATUSES, timeout=SL_FIRE_TIMEOUT
         )
         assert sl_terminal == "Filled", (
-            f"SL {sl_oid} should have filled; got {sl_terminal}. "
-            f"Market may be too quiet — re-run during active hours."
+            f"SL {sl_oid} should have filled on a natural downtick; got {sl_terminal}. "
+            f"Market may be locked or trending up strongly — re-run during 2-way action."
         )
 
-        # IBKR's native bracket cleanup: sibling TP auto-cancels.
         tp_terminal = await wait_for_order_status(ibkr, tp_oid, TERMINAL_STATUSES, timeout=5.0)
         assert tp_terminal in ("Cancelled", "ApiCancelled"), (
             f"After SL fill, sibling TP {tp_oid} should be Cancelled by native "
             f"bracket cleanup; got {tp_terminal}"
         )
 
-        # Keryx-side state: wait up to 5s for handle_sl_fill to process the
-        # fill event end-to-end and finalize the trade.
         deadline = asyncio.get_event_loop().time() + 5.0
         while asyncio.get_event_loop().time() < deadline:
             t = await fetch_trade(pool, trade_id)
@@ -168,23 +180,19 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
         assert final["status"] == "closed"
         assert final["remaining_quantity"] == 0
 
-        # Bracket row CAS'd to closed.
         post_brackets = await fetch_brackets(pool, trade_id)
         assert post_brackets[0]["bracket_state"] == "closed"
 
-        # Exactly one trade_exits row with stop_loss reason.
         exits = await fetch_exits(pool, trade_id)
         assert len(exits) == 1
         assert exits[0]["exit_reason"] == "stop_loss"
         assert exits[0]["quantity"] == 1
 
-        # THE INVARIANT: no Keryx-issued market order at any point.
         assert market_orders_sent == [], (
             f"INVARIANT VIOLATION: handle_sl_fill issued market order(s): "
             f"{market_orders_sent}. Bracket SL fills must be bookkeeping-only."
         )
 
-        # IBKR net position back to 0 (SL closed the long).
         net = await get_position_qty(ibkr, "MNQ")
         assert net == 0, f"After SL fill IBKR position={net}, expected 0"
 
@@ -194,53 +202,42 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
 
 
 # =============================================================================
-# Test 2: two brackets, ONLY one SL fires — sibling stays alive
+# Test 2: two SEPARATE trades — one SL fires, other trade unaffected
 # =============================================================================
 
 
-async def test_two_brackets_one_sl_fires_other_alive_keryx_lifecycle(tws_harness, tws_clean):
-    """qty=2 trade with two brackets. Bracket A's SL is tight (fires).
-    Bracket B's SL is well below market (won't fire during test). Verify:
-      - Bracket A fires; Keryx marks A closed, remaining→1
-      - Bracket B's SL+TP still alive at IBKR
-      - Trade stays open (status='open', bracket_state='open')
-      - NO market order sent by Keryx
-      - IBKR position drops from +2 to +1
-
-    NOTE: the "two brackets at different SL prices" shape requires placing
-    the bracket and then individually modifying one SL. The native bracket
-    primitive places SL/TP at a single price each — we'd need to extend
-    the bracket controller for variable per-bracket stops. For now, we
-    accept that BOTH bracket SLs share one stop_price (today's design),
-    use a TIGHT stop, and force-fire only the FIRST SL by a quirk of order
-    book + fill ordering. If both fire we degrade to the test 3 scenario
-    rather than fail.
-
-    More precisely: with both bracket SLs at the same tight price, IBKR
-    typically fires them within a tick of each other. The asyncio scheduler
-    serializes the resulting handle_sl_fill calls; the FIRST landed fill
-    decrements remaining 2→1, the SECOND decrements 1→0. The test
-    distinguishes the two cases via observed IBKR fills and only asserts
-    the "one fires, other alive" path if test ordering permits.
+async def test_two_separate_trades_one_sl_fires_other_alive_keryx_lifecycle(tws_harness, tws_clean):
+    """Two qty=1 long trades — trade A has a tight SL (fires), trade B
+    has a loose SL (stays alive). Verifies handle_sl_fill correctly
+    scopes its state mutations to the firing trade and does not
+    affect other concurrent trades.
     """
     pool = tws_harness.db_pool
     ibkr = tws_harness.ibkr
     market = await wait_for_price(ibkr, "MNQ")
     assert market and market > 0
 
-    sl_price = _market_round(market - 0.5)  # tight; same on both brackets
-    tp1_price = _market_round(market + 50.0)
-    tp2_price = _market_round(market + 100.0)
+    firing_sl = _market_round(market - TIGHT_SL_OFFSET)
+    loose_sl = _market_round(market - LOOSE_SL_OFFSET)
+    tp_price = _market_round(market + 100.0)
 
-    trade_id = await insert_trade_row_default(
+    trade_a_id = await insert_trade_row_default(
         pool,
         ticker="MNQ",
         direction="long",
         entry_price=market,
-        quantity=2,
-        stop_price=sl_price,
-        tp1_price=tp1_price,
-        tp2_price=tp2_price,
+        quantity=1,
+        stop_price=firing_sl,
+        tp1_price=tp_price,
+    )
+    trade_b_id = await insert_trade_row_default(
+        pool,
+        ticker="MNQ",
+        direction="long",
+        entry_price=market,
+        quantity=1,
+        stop_price=loose_sl,
+        tp1_price=tp_price,
     )
 
     real_place_market = ibkr.place_market_order
@@ -253,90 +250,79 @@ async def test_two_brackets_one_sl_fires_other_alive_keryx_lifecycle(tws_harness
     ibkr.place_market_order = _spy_place_market_order
 
     try:
-        before = await fetch_trade(pool, trade_id)
-        assert before is not None
+        a_before = await fetch_trade(pool, trade_a_id)
+        b_before = await fetch_trade(pool, trade_b_id)
+        assert a_before is not None and b_before is not None
 
-        oid = await tws_harness.bracket.submit_bracket(before, stop_price=stop_price_from(before))
-        assert oid is not None
-        await wait_for_bracket_state(pool, trade_id, "open", timeout=20.0)
+        await tws_harness.bracket.submit_bracket(a_before, stop_price=stop_price_from(a_before))
+        await tws_harness.bracket.submit_bracket(b_before, stop_price=stop_price_from(b_before))
 
-        brackets = await fetch_brackets(pool, trade_id)
-        assert len(brackets) == 2, f"expected 2 brackets, got {len(brackets)}"
+        await wait_for_bracket_state(pool, trade_a_id, "open", timeout=30.0)
+        await wait_for_bracket_state(pool, trade_b_id, "open", timeout=30.0)
 
-        # Wait for any one bracket SL to fill at IBKR.
-        sl_oids = [int(b["stop_order_id"]) for b in brackets]
-        deadline = asyncio.get_event_loop().time() + SL_FIRE_TIMEOUT
-        first_filled_sl: int | None = None
-        while asyncio.get_event_loop().time() < deadline and first_filled_sl is None:
-            by_id = find_orders_by_id(ibkr, sl_oids)
-            for oid_ in sl_oids:
-                if oid_ in by_id and by_id[oid_].orderStatus.status == "Filled":
-                    first_filled_sl = oid_
-                    break
-            if first_filled_sl is None:
-                await asyncio.sleep(0.1)
-        assert first_filled_sl is not None, (
-            f"No SL filled within {SL_FIRE_TIMEOUT}s — market may be quiet"
+        a_brackets = await fetch_brackets(pool, trade_a_id)
+        b_brackets = await fetch_brackets(pool, trade_b_id)
+        a_sl_oid = int(a_brackets[0]["stop_order_id"])
+        b_sl_oid = int(b_brackets[0]["stop_order_id"])
+        b_tp_oid = int(b_brackets[0]["tp_order_id"])
+
+        # Wait for trade A's SL to fire on a natural downtick.
+        a_terminal = await wait_for_order_status(
+            ibkr, a_sl_oid, TERMINAL_STATUSES, timeout=SL_FIRE_TIMEOUT
+        )
+        assert a_terminal == "Filled", (
+            f"Trade A's tight SL {a_sl_oid} should have filled; got {a_terminal}"
         )
 
-        # Wait briefly for handle_sl_fill to process the first fill.
+        # Let handle_sl_fill propagate.
         await asyncio.sleep(2.0)
 
-        # Snapshot Keryx state. The expected outcome depends on whether the
-        # SECOND SL also filled by now.
-        post_brackets = await fetch_brackets(pool, trade_id)
-        post_trade = await fetch_trade(pool, trade_id)
-        assert post_trade is not None
+        a_final = await fetch_trade(pool, trade_a_id)
+        b_final = await fetch_trade(pool, trade_b_id)
+        assert a_final is not None and b_final is not None
 
-        first_filled_bracket = next(
-            b for b in post_brackets if int(b["stop_order_id"]) == first_filled_sl
+        assert a_final["status"] == "closed", (
+            f"Trade A should be closed after its SL fired; got {a_final['status']}"
         )
-        assert first_filled_bracket["bracket_state"] == "closed", (
-            f"Bracket whose SL filled should be 'closed'; got {first_filled_bracket['bracket_state']}"
+        assert a_final["remaining_quantity"] == 0
+        assert b_final["status"] == "open", (
+            f"Trade B should still be open; got {b_final['status']}. handle_sl_fill leaked!"
         )
-
-        other_bracket = next(b for b in post_brackets if int(b["stop_order_id"]) != first_filled_sl)
-        other_sl_oid = int(other_bracket["stop_order_id"])
-        other_tp_oid = int(other_bracket["tp_order_id"])
-
-        # Did the OTHER bracket's SL also fire? Check IBKR.
-        by_id = find_orders_by_id(ibkr, [other_sl_oid, other_tp_oid])
-        other_sl_status = (
-            str(by_id[other_sl_oid].orderStatus.status) if other_sl_oid in by_id else "<not-found>"
+        assert b_final["remaining_quantity"] == 1, (
+            f"Trade B's remaining_quantity should be unchanged at 1; "
+            f"got {b_final['remaining_quantity']}"
         )
 
-        if other_sl_status == "Filled":
-            # Both SLs fired — degraded into test 3 territory.
-            # Verify the no-oversell guarantee held.
-            assert post_trade["status"] == "closed"
-            assert post_trade["remaining_quantity"] == 0
-            assert other_bracket["bracket_state"] == "closed" or any(
-                b["bracket_state"] == "closed" for b in post_brackets
-            )
-        else:
-            # The clean "only one SL fired" case.
-            assert post_trade["status"] == "open", (
-                f"Trade should still be open with sibling bracket alive; got {post_trade['status']}"
-            )
-            assert post_trade["remaining_quantity"] == 1, (
-                f"remaining_quantity should be 1 after one of two SLs fired; "
-                f"got {post_trade['remaining_quantity']}"
-            )
-            assert other_bracket["bracket_state"] == "open", (
-                f"Sibling bracket should still be 'open'; got {other_bracket['bracket_state']}"
-            )
-            assert other_sl_status in ALIVE_STATUSES, (
-                f"Sibling SL {other_sl_oid} should be alive; got {other_sl_status}"
-            )
+        a_post_brackets = await fetch_brackets(pool, trade_a_id)
+        assert a_post_brackets[0]["bracket_state"] == "closed"
+        b_post_brackets = await fetch_brackets(pool, trade_b_id)
+        assert b_post_brackets[0]["bracket_state"] == "open", (
+            f"Trade B's bracket should still be open; got {b_post_brackets[0]['bracket_state']}"
+        )
 
-        # THE INVARIANT regardless of branch: no Keryx-issued market order.
+        by_id = find_orders_by_id(ibkr, [b_sl_oid, b_tp_oid])
+        b_sl_status = (
+            str(by_id[b_sl_oid].orderStatus.status) if b_sl_oid in by_id else "<not-found>"
+        )
+        b_tp_status = (
+            str(by_id[b_tp_oid].orderStatus.status) if b_tp_oid in by_id else "<not-found>"
+        )
+        assert b_sl_status in ALIVE_STATUSES, f"Trade B's SL should be alive; got {b_sl_status}"
+        assert b_tp_status in ALIVE_STATUSES, f"Trade B's TP should be alive; got {b_tp_status}"
+
         assert market_orders_sent == [], (
             f"INVARIANT VIOLATION: market orders sent: {market_orders_sent}"
         )
 
+        # Trade A closed (–1) + trade B still open (+1) = net +1 at IBKR.
+        net = await get_position_qty(ibkr, "MNQ")
+        assert net == 1, (
+            f"After trade A's SL fill, IBKR net should be +1 (trade B still open); got {net}"
+        )
+
     finally:
         ibkr.place_market_order = real_place_market
-        await cleanup_trade_rows(pool, [trade_id])
+        await cleanup_trade_rows(pool, [trade_a_id, trade_b_id])
 
 
 # =============================================================================
@@ -345,8 +331,8 @@ async def test_two_brackets_one_sl_fires_other_alive_keryx_lifecycle(tws_harness
 
 
 async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness, tws_clean):
-    """qty=2 long with both bracket SLs at the same tight price. Both fire
-    near-simultaneously — the 2026-05-08 trade 3dc801cd pattern reproduction.
+    """qty=2 long with both bracket SLs placed tight. Both fire on natural
+    downticks — the 2026-05-08 trade 3dc801cd pattern reproduction.
 
     Asserts the no-oversell invariant under the most stressful path:
       - trade.status='closed', remaining=0
@@ -355,15 +341,15 @@ async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness
       - IBKR net position is exactly 0 (NOT -2 — that was the bug)
       - ZERO Keryx-issued market orders
 
-    This is the regression test for the operator's incident. If it passes
-    on TWS paper, the structural fix has live-broker-validation.
+    Regression test for the operator's incident. If it passes on TWS paper,
+    the structural fix has live-broker validation.
     """
     pool = tws_harness.db_pool
     ibkr = tws_harness.ibkr
     market = await wait_for_price(ibkr, "MNQ")
     assert market and market > 0
 
-    sl_price = _market_round(market - 0.5)
+    sl_price = _market_round(market - TIGHT_SL_OFFSET)
     tp1_price = _market_round(market + 50.0)
     tp2_price = _market_round(market + 100.0)
 
@@ -393,16 +379,17 @@ async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness
 
         oid = await tws_harness.bracket.submit_bracket(before, stop_price=stop_price_from(before))
         assert oid is not None
-        await wait_for_bracket_state(pool, trade_id, "open", timeout=20.0)
+        await wait_for_bracket_state(pool, trade_id, "open", timeout=30.0)
 
         brackets = await fetch_brackets(pool, trade_id)
         assert len(brackets) == 2
         sl_oids = [int(b["stop_order_id"]) for b in brackets]
 
-        # Wait for BOTH SLs to terminate at IBKR. With both at the same price,
-        # they typically fire on the same downtick; if not, a slightly later
-        # tick fires the second.
+        # Wait for both SLs to fire on natural downticks. With both at the
+        # same tight aux they typically fire on the same tick; if not, a
+        # close-by tick fires the second.
         deadline = asyncio.get_event_loop().time() + SL_FIRE_TIMEOUT
+        statuses: list[str] = []
         while asyncio.get_event_loop().time() < deadline:
             by_id = find_orders_by_id(ibkr, sl_oids)
             statuses = [
@@ -414,9 +401,8 @@ async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness
             await asyncio.sleep(0.2)
         else:
             pytest.fail(
-                f"Both bracket SLs did not fill within {SL_FIRE_TIMEOUT}s. "
-                f"Final statuses: {statuses}. Market may be too quiet — re-run "
-                f"during active hours."
+                f"Both bracket SLs did not fill within {SL_FIRE_TIMEOUT}s on natural ticks. "
+                f"Final statuses: {statuses}. Market may be trending up or locked."
             )
 
         # Wait for Keryx to process both fill events and finalize.
@@ -451,7 +437,6 @@ async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness
             )
             assert e["quantity"] == 1
 
-        # THE BIG ONE: IBKR position is EXACTLY 0. Not -2 (the bug).
         net = await get_position_qty(ibkr, "MNQ")
         assert net == 0, (
             f"NAKED POSITION REGRESSION: IBKR position={net}, expected 0. "
@@ -459,7 +444,6 @@ async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness
             f"Keryx market_orders_sent={market_orders_sent}"
         )
 
-        # exit_order_ids should be empty — no Keryx-issued exit orders.
         exit_oids_raw = final.get("exit_order_ids")
         if isinstance(exit_oids_raw, str):
             exit_oids_raw = json.loads(exit_oids_raw)
@@ -468,7 +452,6 @@ async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness
             f"close); got {exit_oids_raw}"
         )
 
-        # And the structural invariant: ZERO market orders sent.
         assert market_orders_sent == [], (
             f"INVARIANT VIOLATION (NAKED-POSITION RISK): {len(market_orders_sent)} "
             f"market order(s) sent during bracket SL close path: {market_orders_sent}. "

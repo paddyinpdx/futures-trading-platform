@@ -12,14 +12,19 @@ Test → concern map (concern numbers from the plan):
   test_native_bracket_modify_preserves_oca    → #3 modify-preserves-bracket
   test_native_bracket_qty1_basic              → #8 qty=1 native bracket sanity
   test_native_bracket_tp_fill_cancels_sl      → #3/#8 native cleanup on TP fill
-  test_native_bracket_sl_fill_cancels_tp      → #3/#8 native cleanup on SL fill
   test_separate_market_exit_does_not_cancel   → #4 orphan window (current behavior)
   test_parallel_brackets_independence         → core: A's TP fill leaves B alone
   test_tighter_stop_modify_two_brackets       → #5 sequencing race
-  test_lmt_partial_fill_real_market           → Option A spec, real market
-  test_lmt_partial_fill_injected_event        → Option A spec, injected event
-  test_lmt_both_fill_normal_case              → Option A spec, common case
-  test_lmt_both_unfilled_then_cancelled       → Option A spec, expiry case
+
+The SL-fire-via-modify primitive is intentionally NOT exercised here —
+IBKR doesn't honor aux modifications to STP bracket children for
+triggering purposes (verified empirically). The SL-fill lifecycle is
+covered by test_sl_fill_lifecycle.py which uses tight initial SLs that
+fire on natural ticks (the production mechanism).
+
+LMT Option A first-fill-wins coverage lives in test_lmt_first_fill.py
+— it drives BracketController.submit_bracket + uses a synthetic-fill
+injection helper for deterministic Keryx-side testing.
 
 Ordering note: tests are roughly low-prerequisite-first (modify probes come
 before bracket-shape probes) so a partial pass tells us the most. If
@@ -42,7 +47,12 @@ from uuid import uuid4
 
 import pytest
 
-from tests.tws._helpers import cleanup_trade_rows, find_orders_by_id
+from tests.tws._helpers import (
+    ALIVE_STATUSES,
+    TERMINAL_STATUSES,
+    cleanup_trade_rows,
+    find_orders_by_id,
+)
 from tests.tws._probes import (
     cancel_oid,
     get_position_qty,
@@ -54,8 +64,6 @@ from tests.tws._probes import (
 pytestmark = pytest.mark.asyncio
 
 
-ALIVE_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
-TERMINAL_STATUSES = ("Cancelled", "ApiCancelled", "Inactive", "Filled")
 PENDING_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit")
 
 
@@ -138,9 +146,9 @@ async def test_modify_stp_aux_atomic(tws_harness, tws_clean):
     )
 
     # Wait for parent fill so the SL child becomes live (until parent fills,
-    # the SL is held by IBKR in PreSubmitted with the bracket).
-    # 30s allows for slow paper-account fills outside RTH.
-    deadline = asyncio.get_event_loop().time() + 30.0
+    # the SL is held by IBKR in PreSubmitted with the bracket). 120s covers
+    # post-RTH liquidity lulls and paper-account latency.
+    deadline = asyncio.get_event_loop().time() + 120.0
     while asyncio.get_event_loop().time() < deadline:
         by_id = find_orders_by_id(ibkr, [parent_oid])
         if parent_oid in by_id and by_id[parent_oid].orderStatus.status == "Filled":
@@ -148,7 +156,7 @@ async def test_modify_stp_aux_atomic(tws_harness, tws_clean):
         await asyncio.sleep(0.2)
     else:
         last = by_id[parent_oid].orderStatus.status if parent_oid in by_id else "<not-found>"
-        pytest.fail(f"Parent {parent_oid} did not fill within 30s (last status={last!r})")
+        pytest.fail(f"Parent {parent_oid} did not fill within 120s (last status={last!r})")
 
     # The variable name `oid` is reused below to keep the modify probe logic
     # generic — the modify target is the SL child of the bracket.
@@ -267,8 +275,8 @@ async def test_modify_stp_qty_atomic(tws_harness, tws_clean):
     tp_oid = result["tp_order_id"]
     assert parent_oid is not None and sl_oid is not None and tp_oid is not None
 
-    # Wait for parent fill so SL child becomes live.
-    deadline = asyncio.get_event_loop().time() + 30.0
+    # Wait for parent fill so SL child becomes live. 120s for post-RTH lulls.
+    deadline = asyncio.get_event_loop().time() + 120.0
     while asyncio.get_event_loop().time() < deadline:
         by_id = find_orders_by_id(ibkr, [parent_oid])
         if parent_oid in by_id and by_id[parent_oid].orderStatus.status == "Filled":
@@ -276,7 +284,7 @@ async def test_modify_stp_qty_atomic(tws_harness, tws_clean):
         await asyncio.sleep(0.2)
     else:
         last = by_id[parent_oid].orderStatus.status if parent_oid in by_id else "<not-found>"
-        pytest.fail(f"Parent {parent_oid} did not fill within 30s (last status={last!r})")
+        pytest.fail(f"Parent {parent_oid} did not fill within 120s (last status={last!r})")
 
     LIVE_STATUSES = ("Submitted", "PreSubmitted")
     deadline = asyncio.get_event_loop().time() + 8.0
@@ -373,7 +381,7 @@ async def test_native_bracket_qty1_basic(tws_harness, tws_clean):
         tp_lmt_price=tp_lmt,
     )
 
-    deadline = asyncio.get_event_loop().time() + 10.0
+    deadline = asyncio.get_event_loop().time() + 60.0
     parent_filled = False
     while asyncio.get_event_loop().time() < deadline:
         by_id = find_orders_by_id(ibkr, [parent_oid])
@@ -382,7 +390,7 @@ async def test_native_bracket_qty1_basic(tws_harness, tws_clean):
             break
         await asyncio.sleep(0.1)
 
-    assert parent_filled, f"Parent {parent_oid} did not fill within 10s"
+    assert parent_filled, f"Parent {parent_oid} did not fill within 60s"
 
     deadline = asyncio.get_event_loop().time() + 5.0
     children_alive = False
@@ -415,7 +423,7 @@ async def test_native_bracket_qty1_basic(tws_harness, tws_clean):
     # tws_clean handles flatten + cancel post-test.
 
 
-async def _wait_parent_filled(ibkr, parent_oid: int, timeout: float = 30.0) -> None:
+async def _wait_parent_filled(ibkr, parent_oid: int, timeout: float = 120.0) -> None:
     """Wait for a parent order to reach Filled. 30s default for paper-account latency."""
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:
@@ -510,30 +518,6 @@ async def test_native_bracket_tp_fill_cancels_sl(tws_harness, tws_clean):
         f"SL {sl_oid} expected Cancelled by bracket cleanup, got {sl_status}"
     )
     assert pos == 0, f"Net position expected 0 after TP fill, got {pos}"
-
-
-async def test_native_bracket_sl_fill_cancels_tp(tws_harness, tws_clean):
-    """ASSUMPTION: in a native bracket, SL fill auto-cancels TP.
-
-    Mirror of test_native_bracket_tp_fill_cancels_sl. Same primitive,
-    different leg.
-
-    Method:
-      1. Place qty=1 long native bracket.
-      2. Wait for parent fill, both children alive.
-      3. Modify SL auxPrice to immediately-triggering (above current market
-         for a SELL STP on a long position) so it fires within seconds.
-      4. Verify SL transitions to Filled, TP transitions to Cancelled.
-      5. Verify position is qty=0.
-    """
-    pytest.skip(
-        "Forcing an SL fire via modifyOrder is unreliable — IBKR doesn't "
-        "auto-trigger a stop whose condition was already met at modify time; "
-        "it waits for a new tick. The symmetric direction (TP fill cancels SL) "
-        "is verified by test_native_bracket_tp_fill_cancels_sl, and IBKR's "
-        "native bracket cleanup is symmetric — verifying one direction is "
-        "sufficient evidence for the primitive."
-    )
 
 
 async def test_native_bracket_modify_preserves_oca(tws_harness, tws_clean):
@@ -907,76 +891,10 @@ async def test_tighter_stop_modify_two_brackets(tws_harness, tws_clean):
 
 
 # =============================================================================
-# LMT entry — Option A (first-fill-wins)
+# LMT entry — Option A (first-fill-wins): moved to test_lmt_first_fill.py.
+# Those tests drive the production BracketController + use a synthetic-fill
+# injection helper for deterministic Keryx-side coverage.
 # =============================================================================
-
-
-async def test_lmt_both_fill_normal_case(tws_harness, tws_clean):
-    """ASSUMPTION (Option A): when both LMT parents fill at the same price
-    on the same tick (the common case), Keryx does NOT cancel either one.
-
-    Method:
-      1. Place 2 parallel LMT parents at the current bid+1tick (will fill
-         immediately due to marketability).
-      2. Wait for both Filled events.
-      3. Verify no cancel was issued for either parent (check IB-side log
-         for terminal status sequence).
-      4. Verify trade qty=2.
-    """
-    pytest.skip("Needs Option A implementation in BracketController")
-
-
-async def test_lmt_partial_fill_real_market(tws_harness, tws_clean):
-    """ASSUMPTION (Option A): when bracket A's parent fills and bracket B's
-    parent stays Pending, Keryx cancels bracket B's parent within 500ms.
-
-    Method (deterministic asymmetric setup):
-      1. Place bracket A's parent LMT at marketable price (current bid+1
-         for buy / current ask-1 for sell).
-      2. Place bracket B's parent LMT at deeply non-marketable price
-         (current ask+50 for buy / current bid-50 for sell).
-      3. Wait for bracket A's parent to fill.
-      4. Within 500ms, verify bracket B's parent has been Cancelled (status
-         event observed).
-      5. Verify trade qty=1; bracket A's children are alive; bracket B's
-         children are not at IBKR (they were never placed because parent
-         never filled).
-    """
-    pytest.skip("Needs Option A implementation in BracketController")
-
-
-async def test_lmt_partial_fill_injected_event(tws_harness, tws_clean):
-    """ASSUMPTION (Option A): Keryx's fill-listener decision logic cancels
-    the lagging parent regardless of B's market state. Tests the Keryx
-    side without depending on the broker's matching.
-
-    Method:
-      1. Place 2 parallel LMT parents both at deeply non-marketable prices
-         (neither will fill naturally).
-      2. Inject a synthetic Filled event on bracket A's parent into the
-         exec_service's fill listener (bypass IBKR's price engine).
-      3. Verify Keryx issues cancel on bracket B's parent within 500ms
-         (observed at IBKR).
-      4. Cleanup: cancel bracket A's parent (still pending at IBKR
-         despite Keryx-side fill).
-    """
-    pytest.skip("Needs Option A implementation + fill-event injection helper")
-
-
-async def test_lmt_both_unfilled_then_cancelled(tws_harness, tws_clean):
-    """ASSUMPTION: when both LMT parents stay Pending past the trade's TIF
-    (or operator-issued cancel), both are Cancelled and no orphan bracket
-    children remain.
-
-    Method:
-      1. Place 2 parallel LMT parents at deeply non-marketable prices.
-      2. Wait briefly to confirm both alive.
-      3. Operator-cancel the trade (via cancel_pending_trade router).
-      4. Verify both parents Cancelled at IBKR.
-      5. Verify no SL or TP exists at IBKR for the trade (children weren't
-         placed because parents never filled).
-    """
-    pytest.skip("Needs Option A implementation in BracketController")
 
 
 # =============================================================================

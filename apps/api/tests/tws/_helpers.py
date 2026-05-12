@@ -7,11 +7,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
+from ib_async import CommissionReport, Execution, Fill
+
+ALIVE_STATUSES: tuple[str, ...] = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
+TERMINAL_STATUSES: tuple[str, ...] = ("Cancelled", "ApiCancelled", "Inactive", "Filled")
+
+
+def mnq_round(price: float) -> float:
+    """Round to MNQ tick size (0.25). IBKR rejects sub-tick prices."""
+    return round(price * 4) / 4
 
 
 async def insert_trade_row_default(
@@ -98,6 +108,82 @@ async def insert_trade_row_default(
     return trade_id
 
 
+async def insert_pending_trade_row(
+    pool: asyncpg.Pool,
+    *,
+    ticker: str = "MNQ",
+    direction: str = "long",
+    limit_price: float = 27000.0,
+    quantity: int = 1,
+    stop_price: float | None = None,
+    tp1_price: float | None = None,
+    tp2_price: float | None = None,
+) -> UUID:
+    """Insert a status='pending' LMT trade matching what `create_pending_trade`
+    produces in live mode: limit_price set, exit_settings populated with two
+    qty>0 targets that partition `quantity`, no trade_brackets rows yet.
+    """
+    is_long = direction in ("long", "bullish")
+    if stop_price is None:
+        stop_price = limit_price - 30.0 if is_long else limit_price + 30.0
+    if tp1_price is None:
+        tp1_price = limit_price + 30.0 if is_long else limit_price - 30.0
+    if tp2_price is None:
+        tp2_price = limit_price + 60.0 if is_long else limit_price - 60.0
+
+    if quantity >= 2:
+        tp1_qty = quantity // 2
+        tp2_qty = quantity - tp1_qty
+    else:
+        # Single-contract path: TP1 owns the position, placeholder fills slot 2;
+        # bracket controller's trim drops the placeholder before broker placement.
+        tp1_qty = 1
+        tp2_qty = 1
+
+    targets = [
+        {
+            "level": "tp1",
+            "points": abs(tp1_price - limit_price),
+            "level_price": tp1_price,
+            "quantity": tp1_qty,
+            "origin": "manual",
+            "status": "pending",
+        },
+        {
+            "level": "tp2",
+            "points": abs(tp2_price - limit_price),
+            "level_price": tp2_price,
+            "quantity": tp2_qty,
+            "origin": "manual",
+            "status": "pending",
+        },
+    ]
+    exit_settings = json.dumps({"stop_loss": {"price": stop_price}, "targets": targets})
+
+    trade_id = uuid4()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO trades (
+                id, ticker, direction, entry_price, limit_price, trading_account,
+                status, quantity, remaining_quantity, initial_quantity,
+                opened_at, exit_settings
+            ) VALUES (
+                $1, $2, $3, $4, $4, 'TwsTest',
+                'pending', $5, $5, $5,
+                NOW(), $6::jsonb
+            )
+            """,
+            trade_id,
+            ticker,
+            direction,
+            Decimal(str(limit_price)),
+            quantity,
+            exit_settings,
+        )
+    return trade_id
+
+
 async def fetch_trade(pool: asyncpg.Pool, trade_id: UUID) -> dict[str, Any] | None:
     async with pool.acquire() as conn:
         row = await conn.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
@@ -165,6 +251,46 @@ async def fetch_exits(pool: asyncpg.Pool, trade_id: UUID) -> list[dict[str, Any]
     return [dict(r) for r in rows]
 
 
+async def wait_for_portfolio_position(
+    ibkr,
+    ticker: str,
+    expected_qty: int,
+    timeout: float = 10.0,
+    poll: float = 0.25,
+) -> int:
+    """Poll `ibkr.get_positions()` (the production path that reads from
+    `ib.portfolio()`) until it reports a net quantity matching `expected_qty`.
+
+    The portfolio cache is fed by reqAccountUpdates events; on a fresh test
+    connection it lags behind `ib.positions()` (which the cleanup fixture
+    uses) by anywhere from a few hundred ms to several seconds. Any test
+    that exercises a guard or chokepoint reading from `get_positions()`
+    must warm this cache before invoking the production path — otherwise
+    the test reads an empty portfolio and asserts against a value the
+    guard never sees.
+
+    Returns the observed qty when it matches. Raises AssertionError on
+    timeout with the last-seen value to ease triage.
+    """
+    deadline = asyncio.get_event_loop().time() + timeout
+    last = 0
+    while asyncio.get_event_loop().time() < deadline:
+        positions = await ibkr.get_positions()
+        last = 0
+        for pos in positions:
+            if pos.get("ticker") == ticker:
+                last = int(pos.get("quantity", 0))
+                break
+        if last == expected_qty:
+            return last
+        await asyncio.sleep(poll)
+    raise AssertionError(
+        f"wait_for_portfolio_position: ibkr.get_positions() never reported "
+        f"{ticker}={expected_qty} within {timeout}s (last seen={last}). "
+        f"The portfolio cache may be unsubscribed on this connection."
+    )
+
+
 async def wait_for_order_status(
     ibkr,
     order_id: int,
@@ -211,6 +337,104 @@ def open_orders_for_ticker(ibkr, ticker: str) -> list[Any]:
         if t.contract.symbol == ticker
         and t.orderStatus.status not in ("Cancelled", "Filled", "Inactive", "ApiCancelled")
     ]
+
+
+async def force_tp_fill(ibkr, tp_order_id: int, direction: str, ticker: str = "MNQ") -> None:
+    """Force a bracket's TP to fill immediately by modifying it to a marketable price.
+
+    For a long trade, the TP is a SELL LMT above market. Setting its limit price
+    well below the current bid makes it a marketable sell — IBKR matches it
+    against the bid and reports Filled within a tick or two.
+
+    Caller waits for the fill via `wait_for_order_status`. This helper just
+    issues the modify; the test owns the assertion that the fill propagated
+    through Keryx's handle_tp_fill callback chain.
+
+    Replaces the previous "place TP +0.5 then wait 180s for MNQ to traverse"
+    pattern — that one depended on market motion and was flaky outside RTH.
+    """
+    from tests.tws._probes import wait_for_price
+
+    market = await wait_for_price(ibkr, ticker)
+    is_long = direction in ("long", "bullish")
+    # 10pt either side of market is comfortably marketable on MNQ; the tick
+    # size is 0.25 so this is ~40 ticks of cushion.
+    new_lmt = mnq_round(market - 10.0 if is_long else market + 10.0)
+    ok = await ibkr.modify_order(int(tp_order_id), new_limit_price=new_lmt)
+    if not ok:
+        raise AssertionError(
+            f"force_tp_fill: modify_order returned False for TP {tp_order_id} — "
+            f"order may have already terminated or client is disconnected"
+        )
+
+
+def inject_synthetic_fill(
+    exec_service,
+    ibkr,
+    *,
+    order_id: int,
+    ticker: str,
+    side: str,
+    quantity: float,
+    price: float,
+    order_ref: str | None = None,
+) -> None:
+    """Synthesize a Fill and inject it into exec_service.on_fill.
+
+    Used for deterministic Keryx-side fill testing where IBKR's matcher
+    won't reliably leave one bracket parent unfilled (e.g., the LMT
+    first-fill cancellation test). Submitting both parents at deeply
+    non-marketable LMTs guarantees neither fills at IBKR; the injected
+    fill makes Keryx think parent A filled, triggering on_entry_fill →
+    _maybe_cancel_lmt_siblings, which cancels parent B at IBKR.
+
+    The fill is processed by `on_fill` exactly as a real IBKR
+    `execDetailsEvent` would be — same code path, same callbacks fired,
+    same DB writes. The only difference is the source of the Fill
+    object.
+
+    NOTE: this does NOT fill the order at IBKR. The IBKR-side order
+    remains in its actual state (Submitted/PendingSubmit). After the
+    test exercises the Keryx logic, callers should cancel the still-
+    pending IBKR order via `cancel_oid` or rely on tws_clean cleanup.
+    """
+    contract = ibkr._qualified_contracts.get(ticker)
+    if contract is None:
+        raise RuntimeError(
+            f"inject_synthetic_fill: {ticker} not in _qualified_contracts — "
+            f"test wiring should restrict to MNQ (see conftest._CONTRACT_MAP)."
+        )
+
+    exec_id = f"synthetic-{uuid4().hex[:16]}"
+    now = datetime.now(timezone.utc)
+    execution = Execution(
+        execId=exec_id,
+        time=now,
+        acctNumber="DU000000",
+        exchange="CME",
+        side=side,
+        shares=float(quantity),
+        price=float(price),
+        permId=int(order_id) * 100000,
+        clientId=ibkr._client_id,
+        orderId=int(order_id),
+        liquidation=0,
+        cumQty=float(quantity),
+        avgPrice=float(price),
+        orderRef=order_ref or "",
+        evRule="",
+        evMultiplier=0.0,
+        modelCode="",
+        lastLiquidity=0,
+        pendingPriceRevision=False,
+    )
+    fill = Fill(
+        contract=contract,
+        execution=execution,
+        commissionReport=CommissionReport(),
+        time=now,
+    )
+    exec_service.on_fill(fill)
 
 
 def find_orders_by_id(ibkr, order_ids: list[int]) -> dict[int, Any]:
