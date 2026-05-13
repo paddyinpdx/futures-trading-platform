@@ -115,35 +115,6 @@ class TestPendingOrderLogs:
         assert "time limit reached" in call_args[0][1]
 
     @pytest.mark.asyncio
-    async def test_pending_invalidated_writes_log(self, db):
-        """When fvgrev_invalid_price is violated, TradeLogger.log is called with PENDING INVALIDATED."""
-        service = TradeService(db, _CONFIG)
-
-        trade_id = await insert_test_trade(
-            db,
-            direction="long",
-            entry_price=6950.0,
-            limit_price=6945.0,
-            fvgrev_invalid_price=6930.0,
-            status="pending",
-            exit_settings="{}",
-        )
-
-        service._create_trade = AsyncMock()
-        mock_logger = _make_mock_logger()
-        service._trade_logger = mock_logger
-
-        await service.trigger_pending_orders(ticker="MES", current_price=6925.0, time_context=None)
-
-        mock_logger.log.assert_called_once()
-        call_args = mock_logger.log.call_args
-        assert call_args[0][0] == UUID(trade_id)
-        msg = call_args[0][1]
-        assert "PENDING INVALIDATED" in msg
-        assert "$6925.00" in msg
-        assert "$6930.00" in msg
-
-    @pytest.mark.asyncio
     async def test_pending_triggered_writes_log(self, db):
         """When a pending order triggers, TradeLogger.log is called with PENDING TRIGGERED."""
         service = TradeService(db, _CONFIG)

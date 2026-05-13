@@ -876,9 +876,6 @@ async def insert_rows_by_type(
 
             raw_metadata = trade_row.get("metadata")
             metadata_json = json.dumps(raw_metadata) if raw_metadata else None
-            fvgrev_invalid_price = None
-            if isinstance(raw_metadata, dict):
-                fvgrev_invalid_price = raw_metadata.get("fvgrev_invalid_price")
 
             await repos.alerts.insert_backfill_trade_alert(
                 created_at=trade_row["created_at"],
@@ -890,7 +887,6 @@ async def insert_rows_by_type(
                 metadata=metadata_json,
                 alert_tvid=trade_row.get("alert_tvid"),
                 zone_tvid=trade_row.get("zone_tvid"),
-                fvgrev_invalid_price=fvgrev_invalid_price,
             )
             inserted += 1
 

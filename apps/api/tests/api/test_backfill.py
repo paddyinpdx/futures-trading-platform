@@ -832,12 +832,7 @@ class TestBackfillTimestampPreservation:
 
 
 class TestBackfillMetadataPreservation:
-    """Backfilled trade alerts must preserve metadata, alert_tvid, zone_tvid, and fvgrev_invalid_price.
-
-    This class exists because a bug was discovered where CSV backfill stored
-    tv_alert_message but dropped parsed metadata, causing fvgrev_invalid_price
-    to be NULL and breaking the fib retrace entry feature for all backfilled alerts.
-    """
+    """Backfilled trade alerts must preserve metadata, alert_tvid, and zone_tvid."""
 
     def _create_csv_content(self, rows: list[str]) -> str:
         header = "Date,Message"
@@ -849,7 +844,7 @@ class TestBackfillMetadataPreservation:
 
     @pytest.mark.asyncio
     async def test_fvgrev_backfill_preserves_metadata(self, client, db_pool):
-        """FVGREV backfill must store metadata with fvgrev_invalid_price."""
+        """FVGREV backfill must store metadata (confirm_time, tvid) and dedicated TVID columns."""
         ts = datetime(2026, 1, 15, 10, 0, 0)
         msg = "FVGREV|192837|BFTST|bearish|25748.5|Supply zone reversal|25801.75|25641|25851.75|10:00|969600"
         csv = self._create_csv_content([self._create_csv_row(ts, msg)])
@@ -862,7 +857,7 @@ class TestBackfillMetadataPreservation:
         assert response.status_code == 200
 
         row = await db_pool.fetchrow(
-            "SELECT metadata, alert_tvid, zone_tvid, fvgrev_invalid_price FROM trade_alerts WHERE ticker = 'BFTST'"
+            "SELECT metadata, alert_tvid, zone_tvid FROM trade_alerts WHERE ticker = 'BFTST'"
         )
         assert row is not None, "FVGREV alert should be stored"
 
@@ -873,14 +868,14 @@ class TestBackfillMetadataPreservation:
             json.loads(row["metadata"]) if isinstance(row["metadata"], str) else row["metadata"]
         )
         assert metadata is not None, (
-            "metadata must not be NULL — this was the root cause of broken fib retrace entries"
+            "metadata must not be NULL — confirm_time and tvid carry forward through backfill"
         )
-        assert metadata["fvgrev_invalid_price"] == 25801.75
+        assert metadata["confirm_time"] == "10:00"
+        assert metadata["tvid"] == "192837"
 
         # Dedicated columns must be populated
         assert row["alert_tvid"] == "192837"
         assert row["zone_tvid"] == "969600"
-        assert float(row["fvgrev_invalid_price"]) == 25801.75
 
         # Cleanup
         await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'BFTST'")

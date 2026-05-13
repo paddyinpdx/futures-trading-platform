@@ -10,9 +10,10 @@ Tests cover:
 - Short limit orders trigger when price rises to/above limit
 - Orders not triggered when price moves in wrong direction
 - Edge cases: no pending, multiple pending, limit vs entry price
-- FVGREV invalidation via fvgrev_invalid_price
+- Broker-aware branches (LMT queued at IBKR vs Keryx-side trigger)
 """
 
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
@@ -443,163 +444,6 @@ class TestPendingOrderEdgeCases:
 
 
 # =============================================================================
-# Tests: FVGREV Invalidation
-# =============================================================================
-
-
-class TestFVGREVInvalidation:
-    """Test FVGREV pending order invalidation when fvgrev_invalid_price is violated."""
-
-    @pytest.mark.asyncio
-    async def test_bullish_invalidated_when_price_drops_below_cancel_price(self, db):
-        """Bullish FVGREV should invalidate when price drops below fvgrev_invalid_price."""
-        service = TradeService(db, _CONFIG)
-
-        trade_id = await insert_test_trade(
-            db,
-            direction="long",
-            entry_price=6010.0,
-            limit_price=6010.0,
-            fvgrev_invalid_price=6000.0,
-            status="pending",
-            exit_settings="{}",
-        )
-
-        service._create_trade = AsyncMock()
-
-        await service.trigger_pending_orders(ticker="MES", current_price=5999.0, time_context=None)
-
-        # Should invalidate, NOT trigger
-        service._create_trade.assert_not_called()
-
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
-        assert row["status"] == "invalidated"
-
-    @pytest.mark.asyncio
-    async def test_bullish_not_invalidated_when_price_above_cancel_price(self, db):
-        """Bullish FVGREV should NOT invalidate when price is above fvgrev_invalid_price."""
-        service = TradeService(db, _CONFIG)
-
-        trade_id = await insert_test_trade(
-            db,
-            direction="long",
-            entry_price=6010.0,
-            limit_price=6010.0,
-            fvgrev_invalid_price=6000.0,
-            status="pending",
-            exit_settings="{}",
-        )
-
-        service._create_trade = AsyncMock()
-
-        # Price well above both cancel and limit — no trigger, no invalidation
-        await service.trigger_pending_orders(ticker="MES", current_price=6100.0, time_context=None)
-
-        service._create_trade.assert_not_called()
-
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
-        assert row["status"] == "pending"
-
-    @pytest.mark.asyncio
-    async def test_bearish_invalidated_when_price_rises_above_cancel_price(self, db):
-        """Bearish FVGREV should invalidate when price rises above fvgrev_invalid_price."""
-        service = TradeService(db, _CONFIG)
-
-        trade_id = await insert_test_trade(
-            db,
-            direction="short",
-            entry_price=5990.0,
-            limit_price=5990.0,
-            fvgrev_invalid_price=6000.0,
-            status="pending",
-            exit_settings="{}",
-        )
-
-        service._create_trade = AsyncMock()
-
-        await service.trigger_pending_orders(ticker="MES", current_price=6001.0, time_context=None)
-
-        service._create_trade.assert_not_called()
-
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
-        assert row["status"] == "invalidated"
-
-    @pytest.mark.asyncio
-    async def test_bearish_not_invalidated_when_price_below_cancel_price(self, db):
-        """Bearish FVGREV should NOT invalidate when price is below fvgrev_invalid_price."""
-        service = TradeService(db, _CONFIG)
-
-        trade_id = await insert_test_trade(
-            db,
-            direction="short",
-            entry_price=5990.0,
-            limit_price=5990.0,
-            fvgrev_invalid_price=6000.0,
-            status="pending",
-            exit_settings="{}",
-        )
-
-        service._create_trade = AsyncMock()
-
-        await service.trigger_pending_orders(ticker="MES", current_price=5900.0, time_context=None)
-
-        service._create_trade.assert_not_called()
-
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
-        assert row["status"] == "pending"
-
-    @pytest.mark.asyncio
-    async def test_no_cancel_price_never_invalidates(self, db):
-        """Pending orders without fvgrev_invalid_price should never be invalidated."""
-        service = TradeService(db, _CONFIG)
-
-        trade_id = await insert_test_trade(
-            db,
-            direction="long",
-            entry_price=6945.0,
-            limit_price=6945.0,
-            status="pending",
-            exit_settings="{}",
-        )
-
-        service._create_trade = AsyncMock()
-
-        # Price well above limit — won't trigger, and no fvgrev_invalid_price
-        await service.trigger_pending_orders(ticker="MES", current_price=7000.0, time_context=None)
-
-        service._create_trade.assert_not_called()
-
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
-        assert row["status"] == "pending"
-
-    @pytest.mark.asyncio
-    async def test_invalidation_takes_priority_over_triggering(self, db):
-        """If both invalidation and trigger conditions met, invalidation wins."""
-        service = TradeService(db, _CONFIG)
-
-        trade_id = await insert_test_trade(
-            db,
-            direction="long",
-            entry_price=6010.0,
-            limit_price=6005.0,
-            fvgrev_invalid_price=6000.0,
-            status="pending",
-            exit_settings="{}",
-        )
-
-        service._create_trade = AsyncMock()
-
-        # Price at 5998 — below both limit (6005) AND cancel (6000)
-        await service.trigger_pending_orders(ticker="MES", current_price=5998.0, time_context=None)
-
-        # Should invalidate, NOT trigger
-        service._create_trade.assert_not_called()
-
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
-        assert row["status"] == "invalidated"
-
-
-# =============================================================================
 # Tests: Broker-aware branches (post-#2: pending → IBKR LMTs)
 # =============================================================================
 
@@ -665,19 +509,21 @@ class TestBrokerAwareBranches:
         service._create_trade.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_invalidation_cancels_broker_when_entry_order_id_set(self, db):
-        """fvgrev_invalid violation while LMT working → bracket.request_close called."""
+    async def test_expiration_cancels_broker_when_entry_order_id_set(self, db):
+        """Time-based expiration while LMT working → bracket.request_close called."""
         service = TradeService(db, _CONFIG)
         bracket = AsyncMock()
         bracket.request_close = AsyncMock(return_value=True)
         service.bracket = bracket
 
+        # Set expires_at to the past so the order is immediately stale.
+        past_expiry = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
         trade_id = await insert_test_trade(
             db,
             direction="long",
             entry_price=6010.0,
             limit_price=6005.0,
-            fvgrev_invalid_price=6000.0,
+            expires_at=past_expiry,
             status="pending",
             exit_settings='{"stop_loss": {"price": 5950.0}}',
             entry_order_id="777",
@@ -685,17 +531,18 @@ class TestBrokerAwareBranches:
 
         with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
+            # Current price is irrelevant — expiry fires first.
             await service.trigger_pending_orders(
-                ticker="MES", current_price=5998.0, time_context=None
+                ticker="MES", current_price=6100.0, time_context=None
             )
 
         bracket.request_close.assert_awaited_once()
         row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
-        assert row["status"] == "invalidated"
+        assert row["status"] == "expired"
 
     @pytest.mark.asyncio
-    async def test_invalidation_marks_row_even_if_broker_cancel_raises(self, db):
-        """If bracket.request_close raises, the row still gets marked invalidated.
+    async def test_expiration_marks_row_even_if_broker_cancel_raises(self, db):
+        """If bracket.request_close raises, the row still gets marked expired.
         Losing the row to silence would be worse than an orphan LMT — the
         reconciler will pick up the LMT on the next sweep.
         """
@@ -704,12 +551,13 @@ class TestBrokerAwareBranches:
         bracket.request_close = AsyncMock(side_effect=RuntimeError("broker offline"))
         service.bracket = bracket
 
+        past_expiry = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
         trade_id = await insert_test_trade(
             db,
             direction="long",
             entry_price=6010.0,
             limit_price=6005.0,
-            fvgrev_invalid_price=6000.0,
+            expires_at=past_expiry,
             status="pending",
             exit_settings='{"stop_loss": {"price": 5950.0}}',
             entry_order_id="777",
@@ -718,9 +566,9 @@ class TestBrokerAwareBranches:
         with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
             await service.trigger_pending_orders(
-                ticker="MES", current_price=5998.0, time_context=None
+                ticker="MES", current_price=6100.0, time_context=None
             )
 
         bracket.request_close.assert_awaited_once()
         row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
-        assert row["status"] == "invalidated"
+        assert row["status"] == "expired"

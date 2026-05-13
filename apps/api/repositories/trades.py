@@ -147,7 +147,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
                     t.get("peak_pnl_pts"),
                     t.get("ema_reclaimed", False),
                     t.get("ema_reclaim_start"),
-                    t.get("fvgrev_invalid_price"),
                     t.get("expires_at"),
                     t.get("limit_price"),
                 )
@@ -180,7 +179,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
             "peak_pnl_pts",
             "ema_reclaimed",
             "ema_reclaim_start",
-            "fvgrev_invalid_price",
             "expires_at",
             "limit_price",
         ]
@@ -985,7 +983,6 @@ class TradeRepository(BaseRepository):
             status: Cancellation status. Values:
                 - 'cancelled': Manual cancellation by user (default)
                 - 'expired': Time-based expiration or market closed
-                - 'invalidated': Trade engine criteria met (e.g., fvgrev_invalid_price violated)
             closed_at: Override for closed_at timestamp (used in backtesting for simulation time).
                        If None, uses NOW().
 
@@ -1902,7 +1899,6 @@ class TradeRepository(BaseRepository):
                     "ema_reclaim_start": None,
                     "backtest_run_id": trade_data.get("backtest_run_id"),
                     "ema_at_open": trade_data.get("ema_at_open"),
-                    "fvgrev_invalid_price": trade_data.get("fvgrev_invalid_price"),
                     "expires_at": trade_data.get("expires_at"),
                     "limit_price": None,
                 },
@@ -2002,7 +1998,6 @@ class TradeRepository(BaseRepository):
                     "trading_account": trade_data.get("trading_account"),
                     "exit_settings": trade_data.get("exit_settings"),  # Keep as dict
                     "opened_at": trade_data.get("opened_at") or datetime.now(timezone.utc),
-                    "fvgrev_invalid_price": trade_data.get("fvgrev_invalid_price"),
                     "expires_at": trade_data.get("expires_at"),
                     "backtest_run_id": trade_data.get("backtest_run_id"),
                     # Defaults for fields not set at pending creation
@@ -2041,13 +2036,13 @@ class TradeRepository(BaseRepository):
                 initial_quantity, remaining_quantity,
                 entry_price, status, limit_price,
                 trading_account, exit_settings,
-                opened_at, fvgrev_invalid_price, expires_at, backtest_run_id
+                opened_at, expires_at, backtest_run_id
             ) VALUES (
                 $1, $2, $3, $4,
                 $4, $4,
                 $5, 'pending', $6,
                 $7, $8,
-                COALESCE($9, NOW()), $10, $11, $12
+                COALESCE($9, NOW()), $10, $11
             ) RETURNING id
         """,
             trade_data.get("trade_alert_qualification_id"),
@@ -2059,7 +2054,6 @@ class TradeRepository(BaseRepository):
             trade_data.get("trading_account"),
             exit_settings,  # JSONB serialized to JSON string
             trade_data.get("opened_at"),  # For backtesting with simulation timestamp
-            trade_data.get("fvgrev_invalid_price"),  # Price that invalidates pending order
             trade_data.get("expires_at"),  # Time-based expiration (e.g., 30 min for REV retrace)
             trade_data.get("backtest_run_id"),  # Link to backtest run
         )

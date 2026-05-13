@@ -680,7 +680,9 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
     Supports formats:
     1. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME"
        - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
-       - Includes metadata with fvgrev_invalid_price; zone boundaries are skipped (zone TVID links to zones table)
+       - The EXTREME field is parsed but no longer stored (was used by the
+         pending-LMT invalidation flow, removed 2026-05-12). Zone boundaries
+         are skipped (zone TVID links to zones table).
     2. Pipe-delimited power-move.pine format (PWR/PIN/VREV/RCLM):
        "SOURCE|TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP"
 
@@ -737,7 +739,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 try:
                     fvg_meta: TradeAlertMetadataDict = {
-                        "fvgrev_invalid_price": float(p[4]),
                         "confirm_time": p[7],
                     }
                     if tvid != "000000":

@@ -1317,28 +1317,6 @@ class TestCancelTrade:
         assert updated["status"] == "expired"
         assert updated["closed_at"] is not None
 
-    @pytest.mark.asyncio
-    async def test_cancels_pending_trade_invalidated(self, db):
-        """Should mark a pending trade as invalidated (FVGREV pivot violated)."""
-        repo = TradeRepository(db)
-
-        # Create a pending trade with fvgrev_invalid_price (FVGREV style)
-        row = await db.fetchrow("""
-            INSERT INTO trades (ticker, trading_account, direction,
-                entry_price, status, opened_at, limit_price, fvgrev_invalid_price)
-            VALUES ('MES', 'Test', 'long', 6010.00, 'pending', NOW(), 6010.00, 6000.00)
-            RETURNING id
-        """)
-
-        result = await repo.cancel_trade(row["id"], status="invalidated")
-
-        assert result == "UPDATE 1"
-
-        # Verify database state
-        updated = await db.fetchrow("SELECT status, closed_at FROM trades WHERE id = $1", row["id"])
-        assert updated["status"] == "invalidated"
-        assert updated["closed_at"] is not None
-
 
 class TestUpdateTradeTargets:
     """Tests for update_trade_targets method."""

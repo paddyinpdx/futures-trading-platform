@@ -290,11 +290,13 @@ class TestTradeAlertWithTvid:
         assert result["ticker"] == "SPX"
         assert result["direction"] == "bullish"
         assert result["price"] == pytest.approx(6911.5)
-        assert result["metadata"]["fvgrev_invalid_price"] == pytest.approx(6905.0)
         assert result["metadata"]["confirm_time"] == "09:45"
         assert result["metadata"]["tvid"] == "192837"
         assert "zone_low" not in result["metadata"]
         assert "zone_high" not in result["metadata"]
+        # FVGREV EXTREME field (formerly stored as fvgrev_invalid_price) is no
+        # longer kept — the pending-LMT invalidation feature was removed 2026-05-12.
+        assert "fvgrev_invalid_price" not in result["metadata"]
 
 
 # =============================================================================

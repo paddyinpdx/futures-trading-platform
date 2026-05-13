@@ -211,7 +211,6 @@ class TradeRow(TypedDict, total=False):
     quantity: int
     exit_settings: Optional[JsonValue]
     ema_at_open: Optional[Decimal]
-    fvgrev_invalid_price: Optional[Decimal]  # Price that invalidates pending order
     expires_at: Optional[datetime]  # Time-based expiration for pending orders
     # Scale-out fields
     remaining_quantity: int
@@ -309,7 +308,6 @@ class TradeCreateInput(TypedDict, total=False):
     config_snapshot: Optional[JsonValue]
     opened_at: Optional[datetime]  # For backtests
     ema_at_open: Optional[Decimal]  # EMA price at trade entry for exit tracking
-    fvgrev_invalid_price: Optional[Decimal]  # Price that invalidates pending order
     expires_at: Optional[datetime]  # Time-based expiration for pending orders
     alert_source: Optional[str]  # Source (REV, FVGREV, etc.) — not a DB column, for cache only
     contract_ticker: Optional[str]  # IBKR resolved contract (e.g., "MNQM6")
@@ -396,17 +394,7 @@ class PriceUpdateResultDict(TypedDict):
 
 
 class TradeAlertMetadataDict(TypedDict, total=False):
-    """Metadata for trade alerts (REV, FVGREV, FVGMO).
-
-    REV fields (new format):
-    - confidence: confidence score from indicator
-    - alert_candle_open/high/low/close: alert candle OHLC
-
-    Legacy REV fields:
-    - fvgrev_invalid_price: price that invalidates setup (alert candle extreme)
-    - confirm_time: HH:MM in PT when bar confirms (FVGREV), ISO datetime (REV legacy)
-
-    """
+    """Metadata for trade alerts (REV, FVGREV, FVGMO)."""
 
     # REV new format (alert candle OHLC)
     confidence: float  # Confidence score from indicator
@@ -415,8 +403,6 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     alert_candle_low: float  # Alert candle low
     alert_candle_close: float  # Alert candle close
 
-    # Legacy REV / FVGREV fields
-    fvgrev_invalid_price: float  # Extreme low/high that invalidates setup
     confirm_time: str  # HH:MM in PT (FVGREV, e.g. "09:45") or ISO datetime (REV legacy)
     # FVGREV source TF: "15m"/"30m"/"1H"/"4H". Lets us compare backtest
     # performance across runs at different htfInput values.

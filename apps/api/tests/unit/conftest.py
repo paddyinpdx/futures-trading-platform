@@ -332,7 +332,7 @@ async def insert_test_trade(
     remaining_quantity: int | None = None,
     initial_quantity: int | None = None,
     limit_price: float | None = None,
-    fvgrev_invalid_price: float | None = None,
+    expires_at: datetime | None = None,
     entry_order_id: str | None = None,
     stop_order_id: str | None = None,
 ) -> str:
@@ -354,7 +354,7 @@ async def insert_test_trade(
             id, ticker, direction, entry_price, trading_account,
             status, pnl_points, closed_at, opened_at, backtest_run_id,
             exit_settings, quantity, remaining_quantity, initial_quantity,
-            limit_price, fvgrev_invalid_price
+            limit_price, expires_at
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         """,
         trade_id,
@@ -372,7 +372,7 @@ async def insert_test_trade(
         remaining_quantity,
         initial_quantity,
         Decimal(str(limit_price)) if limit_price is not None else None,
-        Decimal(str(fvgrev_invalid_price)) if fvgrev_invalid_price is not None else None,
+        expires_at,
     )
     # Stamp a single bracket row so find_by_order_id-based tests can still
     # locate the trade by entry/stop orderId.

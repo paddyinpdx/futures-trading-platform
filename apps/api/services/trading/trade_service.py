@@ -404,7 +404,6 @@ class TradeService:
         time_context: Optional[TimeContext] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-        fvgrev_invalid_price: Optional[float] = None,
         expires_at: Optional[datetime] = None,
         backtest_run_id: Optional[str] = None,
         quantity_override: Optional[int] = None,
@@ -425,7 +424,6 @@ class TradeService:
             time_context: For backtesting (uses context.current_time for opened_at)
             position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses active profile.
-            fvgrev_invalid_price: Price that invalidates the pending order (e.g., signal candle extreme)
             expires_at: When this pending order expires (None = no time-based expiration)
             quantity_override: Explicit quantity override (e.g., from manual trade UI)
         """
@@ -521,8 +519,6 @@ class TradeService:
             "opened_at": simulation_timestamp,
             "alert_source": alert.get("source"),
         }
-        if fvgrev_invalid_price is not None:
-            trade_data["fvgrev_invalid_price"] = Decimal(str(fvgrev_invalid_price))
         if expires_at is not None:
             trade_data["expires_at"] = expires_at
         if backtest_run_id is not None:
@@ -1930,12 +1926,10 @@ class TradeService:
         time_context: Optional["TimeContext"] = None,
     ) -> None:
         """
-        Check pending limit orders for triggering or invalidation.
+        Check pending limit orders for triggering or time-based expiration.
 
-        For each pending order, checks two conditions:
-        1. Invalidation: If fvgrev_invalid_price is set and violated, cancel the order
-           - Bullish: invalidate if price drops below fvgrev_invalid_price
-           - Bearish: invalidate if price rises above fvgrev_invalid_price
+        For each pending order:
+        1. Expiration: If expires_at is set and elapsed, cancel the order.
         2. Triggering: If limit price is reached, convert to open trade
            - Bullish: trigger when price drops to/below limit (buy the dip)
            - Bearish: trigger when price rises to/above limit (sell the rally)
@@ -1953,12 +1947,11 @@ class TradeService:
             return
 
         decisions = []
-        invalidations = []
+        expirations = []
 
         for pending in pending_trades:
             limit_price = float(pending.get("limit_price") or pending.get("entry_price", 0))
             direction = pending.get("direction", "bullish")
-            cancel_price = pending.get("fvgrev_invalid_price")
 
             # Check time-based expiration (e.g., 30-min pending order expiry)
             expires_at = pending.get("expires_at")
@@ -1969,7 +1962,7 @@ class TradeService:
                     else datetime.now(pytz.UTC)
                 )
                 if now >= expires_at:
-                    invalidations.append(pending)
+                    expirations.append(pending)
                     log_info(
                         f"Pending {direction} order expired: expires_at={expires_at.isoformat()}",
                         "⏰",
@@ -1981,38 +1974,6 @@ class TradeService:
                         now,
                     )
                     continue
-
-            # Check for invalidation (e.g., fvgrev_invalid_price violated)
-            if cancel_price is not None:
-                cancel_price_float = float(cancel_price)
-                should_invalidate = False
-
-                # For bullish: invalidate if price drops below the extreme (pivot low broken)
-                if direction in ("bullish", "long") and current_price < cancel_price_float:
-                    should_invalidate = True
-                # For bearish: invalidate if price rises above the extreme (pivot high broken)
-                elif direction in ("bearish", "short") and current_price > cancel_price_float:
-                    should_invalidate = True
-
-                if should_invalidate:
-                    invalidations.append(pending)
-                    log_info(
-                        f"Pending {direction} order invalidated: "
-                        f"price ${current_price:.2f} violated fvgrev_invalid_price ${cancel_price_float:.2f}"
-                    )
-                    inv_now = (
-                        time_context.current_time
-                        if time_context and time_context.current_time
-                        else datetime.now(pytz.UTC)
-                    )
-                    inv_logger = self._trade_logger
-                    await inv_logger.log(
-                        pending["id"],
-                        f"PENDING INVALIDATED: price ${current_price:.2f} "
-                        f"violated cancel price ${cancel_price_float:.2f}",
-                        inv_now,
-                    )
-                    continue  # Don't check for triggering if invalidated
 
             # Check if limit is reached based on direction
             # For bullish: trigger when price drops to/below limit (buy on dip)
@@ -2059,21 +2020,21 @@ class TradeService:
             time_context.current_time if time_context and time_context.current_time else None
         )
 
-        # Handle invalidations and expirations. For rows whose LMT is queued at
-        # the broker, cancel the parent at IBKR before marking the row terminal —
-        # otherwise the LMT remains live and could fill against an order Keryx
-        # has already given up on.
-        for pending in invalidations:
+        # Handle expirations. For rows whose LMT is queued at the broker,
+        # cancel the parent at IBKR before marking the row terminal —
+        # otherwise the LMT remains live and could fill against an order
+        # Keryx has already given up on.
+        for pending in expirations:
             if self.bracket is not None and await self.trade_repo.trade_has_brackets(pending["id"]):
                 try:
                     await self.bracket.request_close(pending)
-                except Exception as e:  # noqa: BLE001 — invalidation must not raise
+                except Exception as e:  # noqa: BLE001 — expiration must not raise
                     log_error(
                         f"trigger_pending_orders: bracket.request_close failed for "
                         f"trade {pending['id']}: {e}; cancelling row anyway"
                     )
             await self.trade_repo.cancel_trade(
-                pending["id"], status="invalidated", closed_at=sim_closed_at
+                pending["id"], status="expired", closed_at=sim_closed_at
             )
 
         if not decisions:

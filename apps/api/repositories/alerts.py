@@ -428,29 +428,25 @@ class AlertRepository(BaseRepository):
             log_debug(f"Duplicate trade alert detected, using existing ID: {existing['id']}")
             return existing["id"], False
 
-        # Get metadata (FVGREV alerts include fvgrev_invalid_price, confirm_time)
+        # Get metadata (FVGREV alerts include confirm_time, tvid, etc.)
         # asyncpg requires JSON string for JSONB inserts (auto-deserialization only applies to reads)
         raw_metadata = alert.get("metadata")
         metadata = json.dumps(raw_metadata) if raw_metadata else None
         alert_tvid = alert.get("alert_tvid")
         zone_tvid = alert.get("zone_tvid")
-        fvgrev_invalid_price = None
-        if isinstance(raw_metadata, dict):
-            fvgrev_invalid_price = raw_metadata.get("fvgrev_invalid_price")
 
         if custom_timestamp:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid, fvgrev_invalid_price)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 ON CONFLICT (ticker, source, direction, created_at)
                     WHERE replaced_by_backfill_id IS NULL
                 DO UPDATE SET price = EXCLUDED.price,
                              tv_alert_message = EXCLUDED.tv_alert_message,
                              metadata = EXCLUDED.metadata,
                              alert_tvid = EXCLUDED.alert_tvid,
-                             zone_tvid = EXCLUDED.zone_tvid,
-                             fvgrev_invalid_price = EXCLUDED.fvgrev_invalid_price
+                             zone_tvid = EXCLUDED.zone_tvid
                 RETURNING id
             """,
                 custom_timestamp,
@@ -463,13 +459,12 @@ class AlertRepository(BaseRepository):
                 metadata,
                 alert_tvid,
                 zone_tvid,
-                fvgrev_invalid_price,
             )
         else:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid, fvgrev_invalid_price)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                 RETURNING id
             """,
                 ticker,
@@ -481,7 +476,6 @@ class AlertRepository(BaseRepository):
                 metadata,
                 alert_tvid,
                 zone_tvid,
-                fvgrev_invalid_price,
             )
         assert row is not None  # INSERT RETURNING always returns a row
         return UUID(str(row["id"])), True
@@ -498,13 +492,12 @@ class AlertRepository(BaseRepository):
         metadata: str | None = None,
         alert_tvid: str | None = None,
         zone_tvid: str | None = None,
-        fvgrev_invalid_price: float | None = None,
     ) -> UUID:
         """Insert a trade alert from CSV backfill. Soft-replace clears the range first."""
         row = await self.fetchrow(
             """
-            INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid, fvgrev_invalid_price)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             RETURNING id
             """,
             created_at,
@@ -517,7 +510,6 @@ class AlertRepository(BaseRepository):
             metadata,
             alert_tvid,
             zone_tvid,
-            fvgrev_invalid_price,
         )
         assert row is not None
         return UUID(str(row["id"]))
