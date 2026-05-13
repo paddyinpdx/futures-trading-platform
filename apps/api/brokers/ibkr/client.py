@@ -148,9 +148,16 @@ class IBKRClient:
             try:
                 accounts = list(self._ib.managedAccounts())
                 if accounts:
+                    # Fire-and-forget the subscription via the underlying TWS
+                    # client. Awaiting `reqAccountUpdatesAsync` blocks on
+                    # completion markers that paper sessions can fail to send,
+                    # hanging connect() indefinitely. The fire-and-forget call
+                    # tells TWS to start streaming `updateAccountValue` /
+                    # `updatePortfolio` events; the cache populates as those
+                    # events arrive in the normal async event loop.
                     for account in accounts:
-                        self._ib.reqAccountUpdates(True, account)
-                    log_info(f"IBKR account-data subscription active for {accounts}")
+                        self._ib.client.reqAccountUpdates(True, account)
+                    log_info(f"IBKR account-data subscription requested for {accounts}")
                 else:
                     log_warning(
                         "IBKR managedAccounts() returned empty — portfolio cache "
