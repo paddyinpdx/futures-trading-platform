@@ -139,6 +139,26 @@ class IBKRClient:
             self._ib.errorEvent += self._on_error_event
             log_info("IBKR fill/commission/order/error event handlers registered")
 
+            # Subscribe to account-data updates so ib.portfolio() (and the
+            # get_positions() wrapper) reflects broker truth. Without this
+            # subscription, ib_async never receives updatePortfolio events
+            # from TWS and the cache stays empty — production position guards
+            # then read 0 and block legitimate closes / allow conflicting
+            # opens. Discovered 2026-05-13 via test diagnostics.
+            try:
+                accounts = list(self._ib.managedAccounts())
+                if accounts:
+                    for account in accounts:
+                        self._ib.reqAccountUpdates(True, account)
+                    log_info(f"IBKR account-data subscription active for {accounts}")
+                else:
+                    log_warning(
+                        "IBKR managedAccounts() returned empty — portfolio cache "
+                        "will not populate. Position guards may misbehave."
+                    )
+            except Exception as e:  # noqa: BLE001 — subscription failure must not break connect
+                log_error(f"IBKR account-data subscription failed: {e}")
+
         except Exception as e:  # noqa: BLE001 - IBKR connection failure
             self._connected = False
             log_debug(f"Failed to connect to IBKR Gateway: {e}")
