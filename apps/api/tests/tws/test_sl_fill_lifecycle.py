@@ -9,7 +9,7 @@ plans/sl-fill-naked-position-fix.md.
 Three scenarios:
 
 1. test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle
-   Single-bracket trade, SL fires on natural downtick. Proves:
+   Single-bracket trade, SL fires on first downward bid jitter. Proves:
    (a) IBKR's native bracket auto-cancels the sibling TP when the SL fills
    (b) Keryx's handle_sl_fill processes the event and CAS's the bracket to
        closed, decrements remaining_quantity, and DOES NOT issue any market
@@ -28,21 +28,21 @@ Three scenarios:
    ZERO Keryx-issued market orders, exactly 2 trade_exits rows with
    exit_reason='stop_loss'. If this test fails the incident has reproduced.
 
-Firing model: SLs are placed at a tight initial aux in the trade row's
-exit_settings. After the parent fills, the SL children fire on the next
-directional tick — the production STP trigger mechanism. Force-fires
-via `modify_order` are NOT used: IBKR doesn't reliably honor aux
-modifies on STP bracket children for triggering purposes (verified
-empirically — standalone STPs at the same aux fire within 1s, modified
-bracket-child STPs do not fire even when the market crosses).
+Firing model: SLs are placed 1 MNQ tick below market (TIGHT_SL_OFFSET).
+After the parent fills, the first downward bid jitter crosses the aux
+and fires the SL — no directional move required. This makes the tests
+deterministic regardless of market regime; earlier 2pt offsets were
+hostage to sustained uptrends in which no 2pt downtick arrived. Force-
+fires via `modify_order` are deliberately NOT used: IBKR doesn't reliably
+honor aux modifies on STP bracket children for triggering purposes
+(standalone STPs at the same aux fire within 1s; modified bracket-child
+STPs do not fire even when the market crosses).
 
 PRODUCTION IMPLICATION: Keryx's `request_modify(new_stop_price=...)`
 calls the same `modify_order` path on bracket child STPs. The existing
 TWS tests only verify the local Order's auxPrice changed; they do NOT
-prove the modified STP actually fires. If paper-account behavior also
-applies to live, production tighter-stop and SL-edit logic may update
-the DB and IBKR's order display without actually moving the trigger
-threshold. Worth verifying against live or asking IBKR support.
+prove the modified STP actually fires. Worth verifying against live or
+asking IBKR support.
 
 Run with:
     python3 -m pytest apps/api/tests/tws/test_sl_fill_lifecycle.py --tws -v
@@ -71,18 +71,18 @@ from tests.tws._helpers import (
 from tests.tws._probes import get_position_qty, wait_for_price
 
 pytestmark = pytest.mark.asyncio
-# Time to wait for a tight-initial SL to fire on natural directional ticks.
-# Allows for placement-time market drift plus the time for a directional
-# tick to cross the aux. 15 minutes is generous — needed because a
-# sustained uptrend can keep the market above a long-SL aux for several
-# minutes (observed during off-RTH testing). During active 2-way action
-# the SL typically fires within seconds.
-SL_FIRE_TIMEOUT = 900.0
-# Initial SL placement distance below market (long) — 2pt = 8 MNQ ticks.
-# Loose enough to absorb 1-2pt of placement drift without leaving SL
-# stranded; tight enough that natural market motion fires it within a
-# few minutes of trading.
-TIGHT_SL_OFFSET = 2.0
+
+# Tight-fire timeout: with a 1-tick SL offset normal microstructure (spread
+# jitter, bid oscillation) tags the stop within seconds. 60s is generous;
+# longer values hide IBKR-side delivery issues we'd rather surface.
+SL_FIRE_TIMEOUT = 60.0
+# Initial SL placement distance below market (long) — 1 MNQ tick. With a
+# 1-tick offset, the first downward bid jitter crosses the aux and fires
+# the stop; on MNQ that happens within milliseconds-to-seconds even in a
+# strongly trending session. This is deliberately NOT 2pt+: a 2pt offset
+# requires a directional move to trigger, and on a sustained uptrend that
+# move never comes, leaving the test hostage to market regime.
+TIGHT_SL_OFFSET = 0.25
 # Loose SL distance for sibling/comparison cases — comfortably below any
 # normal market motion within test wall time.
 LOOSE_SL_OFFSET = 30.0
@@ -94,19 +94,14 @@ def _market_round(price: float) -> float:
 
 
 # =============================================================================
-# Test 1: single-bracket SL fill — tight initial SL fires on natural downtick
+# Test 1: single-bracket SL fill — tight (1-tick) SL fires on bid jitter
 # =============================================================================
 
 
-# Reruns on flake: the SL@market-2pt depends on a natural downtick within
-# SL_FIRE_TIMEOUT; on strong up-trending regimes the tick never comes. Each
-# rerun samples a fresh 15-min window 30s later, so back-to-back trends are
-# highly unlikely. Reruns are NOT a way to mask a real regression — they
-# specifically handle market-direction dependence.
-@pytest.mark.flaky(reruns=2, reruns_delay=30)
 async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tws_clean):
-    """qty=1 long bracket with SL placed 2pt below market. The next
-    directional tick that crosses the aux fires the SL. Verify:
+    """qty=1 long bracket with SL placed 1 tick below market. The first
+    downward bid jitter crosses the aux and fires the SL (no directional
+    move required). Verify:
       - IBKR auto-cancels the sibling TP (native bracket cleanup)
       - Keryx handle_sl_fill fires: bracket→closed, trade→closed,
         remaining=0, exit_reason='stop_loss'
@@ -159,8 +154,10 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
             ibkr, sl_oid, TERMINAL_STATUSES, timeout=SL_FIRE_TIMEOUT
         )
         assert sl_terminal == "Filled", (
-            f"SL {sl_oid} should have filled on a natural downtick; got {sl_terminal}. "
-            f"Market may be locked or trending up strongly — re-run during 2-way action."
+            f"SL {sl_oid} (1 tick below entry) should have filled on the first "
+            f"downward bid jitter within {SL_FIRE_TIMEOUT}s; got {sl_terminal}. "
+            f"If market data is flowing this should be near-instant — investigate "
+            f"the IBKR market-data subscription rather than re-running."
         )
 
         tp_terminal = await wait_for_order_status(ibkr, tp_oid, TERMINAL_STATUSES, timeout=5.0)
@@ -212,8 +209,6 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
 # =============================================================================
 
 
-# Reruns for natural-downtick dependence — same flake family as test 1.
-@pytest.mark.flaky(reruns=2, reruns_delay=30)
 async def test_two_separate_trades_one_sl_fires_other_alive_keryx_lifecycle(tws_harness, tws_clean):
     """Two qty=1 long trades — trade A has a tight SL (fires), trade B
     has a loose SL (stays alive). Verifies handle_sl_fill correctly
@@ -274,7 +269,7 @@ async def test_two_separate_trades_one_sl_fires_other_alive_keryx_lifecycle(tws_
         b_sl_oid = int(b_brackets[0]["stop_order_id"])
         b_tp_oid = int(b_brackets[0]["tp_order_id"])
 
-        # Wait for trade A's SL to fire on a natural downtick.
+        # Wait for trade A's SL to fire (1-tick offset → first bid jitter).
         a_terminal = await wait_for_order_status(
             ibkr, a_sl_oid, TERMINAL_STATUSES, timeout=SL_FIRE_TIMEOUT
         )
@@ -338,10 +333,8 @@ async def test_two_separate_trades_one_sl_fires_other_alive_keryx_lifecycle(tws_
 # =============================================================================
 
 
-# Reruns for natural-downtick dependence — same flake family as tests 1+2.
-@pytest.mark.flaky(reruns=2, reruns_delay=30)
 async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness, tws_clean):
-    """qty=2 long with both bracket SLs placed tight. Both fire on natural
+    """qty=2 long with both bracket SLs placed tight (1 tick below). Both fire on
     downticks — the 2026-05-08 trade 3dc801cd pattern reproduction.
 
     Asserts the no-oversell invariant under the most stressful path:
@@ -395,9 +388,9 @@ async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness
         assert len(brackets) == 2
         sl_oids = [int(b["stop_order_id"]) for b in brackets]
 
-        # Wait for both SLs to fire on natural downticks. With both at the
-        # same tight aux they typically fire on the same tick; if not, a
-        # close-by tick fires the second.
+        # Wait for both SLs to fire. With both at the same 1-tick aux they
+        # typically fill on the same bid jitter; otherwise the second fires
+        # on the next tick.
         deadline = asyncio.get_event_loop().time() + SL_FIRE_TIMEOUT
         statuses: list[str] = []
         while asyncio.get_event_loop().time() < deadline:
@@ -411,8 +404,8 @@ async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness
             await asyncio.sleep(0.2)
         else:
             pytest.fail(
-                f"Both bracket SLs did not fill within {SL_FIRE_TIMEOUT}s on natural ticks. "
-                f"Final statuses: {statuses}. Market may be trending up or locked."
+                f"Both bracket SLs did not fill within {SL_FIRE_TIMEOUT}s. "
+                f"Final statuses: {statuses}. Investigate IBKR market-data flow."
             )
 
         # Wait for Keryx to process both fill events and finalize.

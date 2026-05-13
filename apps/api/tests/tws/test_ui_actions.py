@@ -49,8 +49,6 @@ pytestmark = pytest.mark.asyncio
 # =============================================================================
 
 
-# Reruns for portfolio-cache flake (same pattern as test_position_guards).
-@pytest.mark.flaky(reruns=1, reruns_delay=15)
 async def test_full_close_open_trade_cancels_brackets_and_flattens(tws_harness, tws_clean):
     """Operator-initiated full close on a 2-bracket open trade.
 

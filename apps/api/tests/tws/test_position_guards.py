@@ -28,11 +28,7 @@ from ib_async import MarketOrder
 from tests.tws._helpers import wait_for_portfolio_position
 from tests.tws._probes import get_position_qty, wait_for_price
 
-# Module-wide reruns for portfolio-cache flake: when TWS's account-data
-# subscription is in a degraded state, `ibkr.get_positions()` returns 0
-# despite fills landing. A rerun samples a fresh subscription window — it
-# does NOT mask a real position-tracking regression.
-pytestmark = [pytest.mark.asyncio, pytest.mark.flaky(reruns=1, reruns_delay=15)]
+pytestmark = pytest.mark.asyncio
 
 
 async def _open_helper_position(

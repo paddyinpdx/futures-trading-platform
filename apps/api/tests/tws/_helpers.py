@@ -258,36 +258,70 @@ async def wait_for_portfolio_position(
     timeout: float = 10.0,
     poll: float = 0.25,
 ) -> int:
-    """Poll `ibkr.get_positions()` (the production path that reads from
-    `ib.portfolio()`) until it reports a net quantity matching `expected_qty`.
+    """Poll ``ibkr.get_positions()`` — the production cache-read path — until
+    it reports a net quantity matching ``expected_qty``.
 
-    The portfolio cache is fed by reqAccountUpdates events; on a fresh test
-    connection it lags behind `ib.positions()` (which the cleanup fixture
-    uses) by anywhere from a few hundred ms to several seconds. Any test
-    that exercises a guard or chokepoint reading from `get_positions()`
-    must warm this cache before invoking the production path — otherwise
-    the test reads an empty portfolio and asserts against a value the
-    guard never sees.
+    Two-phase failure diagnostic:
 
-    Returns the observed qty when it matches. Raises AssertionError on
-    timeout with the last-seen value to ease triage.
+    1. First confirm via ``ib.reqPositionsAsync()`` (direct broker request)
+       that the broker actually has the position. If not, fail fast — the
+       fill never landed.
+    2. Then poll ``ibkr.get_positions()`` (the production code path that
+       reads ``ib.portfolio()``). The portfolio cache is fed by
+       ``reqAccountUpdates`` events. ``IBKRClient.connect()`` does not
+       currently call ``reqAccountUpdates``, so this cache is sometimes
+       empty even when the broker has the position. If the broker has the
+       position but the production cache stays empty, surface that
+       specifically — that's the actual production bug, not test noise.
+
+    Returns the observed qty when the production cache matches. Raises
+    AssertionError with a diagnostic distinguishing "broker missing the
+    position" from "cache subscription not warming" so the right thing
+    gets fixed.
     """
+    ib = ibkr._ib
+
+    # Phase 1: confirm broker truth via direct request. Fast — usually <100ms.
+    broker_qty = 0
     deadline = asyncio.get_event_loop().time() + timeout
-    last = 0
     while asyncio.get_event_loop().time() < deadline:
+        positions = await ib.reqPositionsAsync()
+        broker_qty = 0
+        for pos in positions:
+            if pos.contract.symbol == ticker and pos.position != 0:
+                broker_qty = int(pos.position)
+                break
+        if broker_qty == expected_qty:
+            break
+        await asyncio.sleep(poll)
+    else:
+        raise AssertionError(
+            f"wait_for_portfolio_position: broker (reqPositionsAsync) never "
+            f"reported {ticker}={expected_qty} within {timeout}s (last seen "
+            f"{broker_qty}). The fill never landed at IBKR — not a cache issue."
+        )
+
+    # Phase 2: confirm the production cache reflects broker truth.
+    last_cache = 0
+    cache_deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < cache_deadline:
         positions = await ibkr.get_positions()
-        last = 0
+        last_cache = 0
         for pos in positions:
             if pos.get("ticker") == ticker:
-                last = int(pos.get("quantity", 0))
+                last_cache = int(pos.get("quantity", 0))
                 break
-        if last == expected_qty:
-            return last
+        if last_cache == expected_qty:
+            return last_cache
         await asyncio.sleep(poll)
     raise AssertionError(
-        f"wait_for_portfolio_position: ibkr.get_positions() never reported "
-        f"{ticker}={expected_qty} within {timeout}s (last seen={last}). "
-        f"The portfolio cache may be unsubscribed on this connection."
+        f"wait_for_portfolio_position: broker confirms {ticker}={expected_qty} "
+        f"but production cache (ibkr.get_positions → ib.portfolio()) shows "
+        f"{last_cache} after {timeout}s. PRODUCTION BUG: IBKRClient.connect() "
+        f"does not call reqAccountUpdates(True, account), so the portfolio "
+        f"cache is unsubscribed. Production guards that read this cache will "
+        f"misbehave (e.g., position guards block legitimate closes). Fix in "
+        f"production, not in the test."
     )
 
 

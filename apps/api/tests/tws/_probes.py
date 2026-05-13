@@ -14,10 +14,22 @@ already do, and only what's needed for the tests in test_parallel_brackets.py.
 from __future__ import annotations
 
 import asyncio
+import warnings
 from typing import Any, Optional
 
 from ib_async import IB, LimitOrder, MarketOrder, Order, StopOrder
 from ib_async import Trade as IBTrade
+
+
+class ModifyNeededRetryWarning(UserWarning):
+    """Surfaced when ``modify_and_await_propagation`` had to retry past attempt 1.
+
+    The expected behavior is that ib_async's modifyOrder propagates on the
+    first call within ``attempt_timeout``; needing a retry implies IBKR
+    dropped the modify message (paper-environment noise). Tests still pass
+    on retry, but accumulating this warning across many runs is the signal
+    of a real primitive degradation — not just an isolated paper hiccup.
+    """
 
 
 def _qualified_contract(ibkr, ticker: str) -> Any:
@@ -92,6 +104,76 @@ async def modify_order_in_place(
         order.totalQuantity = new_quantity
     contract = trade.contract
     return ib.placeOrder(contract, order)
+
+
+async def modify_and_await_propagation(
+    ibkr,
+    trade: IBTrade,
+    *,
+    new_aux_price: Optional[float] = None,
+    new_limit_price: Optional[float] = None,
+    new_quantity: Optional[int] = None,
+    attempt_timeout: float = 5.0,
+    max_attempts: int = 3,
+) -> tuple[bool, list[str]]:
+    """Modify an order and wait until IBKR confirms the new value, with
+    retry-on-silent-drop.
+
+    IBKR paper occasionally drops a modify message without an errorEvent or
+    openOrderEvent — the order's local fields are updated but the broker-
+    side value never changes. This helper detects that by polling the
+    order's actual ``auxPrice`` / ``lmtPrice`` / ``totalQuantity`` and
+    re-issuing the modify if the broker hasn't propagated within
+    ``attempt_timeout``. Capped at ``max_attempts``.
+
+    Returns ``(True, log)`` on success where ``log`` is a list of
+    per-attempt outcome strings. Returns ``(False, log)`` if the broker
+    never reflected the new value after all attempts.
+
+    When success requires more than one attempt, emits a
+    :class:`ModifyNeededRetryWarning` so the operator can spot a real
+    primitive degradation across runs while still accepting the
+    occasional environmental drop.
+    """
+    expected: dict[str, Any] = {}
+    if new_aux_price is not None:
+        expected["auxPrice"] = float(new_aux_price)
+    if new_limit_price is not None:
+        expected["lmtPrice"] = float(new_limit_price)
+    if new_quantity is not None:
+        expected["totalQuantity"] = float(new_quantity)
+    if not expected:
+        raise ValueError("modify_and_await_propagation: must specify at least one field")
+
+    log: list[str] = []
+    for attempt in range(1, max_attempts + 1):
+        await modify_order_in_place(
+            ibkr,
+            trade,
+            new_aux_price=new_aux_price,
+            new_limit_price=new_limit_price,
+            new_quantity=new_quantity,
+        )
+        deadline = asyncio.get_event_loop().time() + attempt_timeout
+        while asyncio.get_event_loop().time() < deadline:
+            order = trade.order
+            observed = {field: float(getattr(order, field) or 0) for field in expected}
+            if all(abs(observed[f] - expected[f]) <= 0.01 for f in expected):
+                log.append(f"attempt {attempt}: propagated")
+                if attempt > 1:
+                    warnings.warn(
+                        f"modify_and_await_propagation: needed {attempt} attempts to "
+                        f"propagate {expected!r} — first attempt(s) dropped by IBKR. "
+                        f"Tolerated, but recurring instances indicate a real degradation. "
+                        f"Log: {log}",
+                        ModifyNeededRetryWarning,
+                        stacklevel=2,
+                    )
+                return True, log
+            await asyncio.sleep(0.05)
+        observed = {field: float(getattr(trade.order, field) or 0) for field in expected}
+        log.append(f"attempt {attempt}: still {observed!r}, expected {expected!r}")
+    return False, log
 
 
 async def place_native_bracket_qty1(

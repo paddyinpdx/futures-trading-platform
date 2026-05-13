@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import warnings
 from decimal import Decimal
 from typing import Any, Optional
 from uuid import uuid4
@@ -54,8 +55,10 @@ from tests.tws._helpers import (
     find_orders_by_id,
 )
 from tests.tws._probes import (
+    ModifyNeededRetryWarning,
     cancel_oid,
     get_position_qty,
+    modify_and_await_propagation,
     modify_order_in_place,
     place_native_bracket_qty1,
     wait_for_price,
@@ -109,12 +112,6 @@ def _capture_status_stream(ibkr, oid: int) -> list[str]:
 # =============================================================================
 
 
-# Reruns on flake: IBKR paper occasionally drops modifyOrder messages
-# silently (no errorEvent, no openOrderEvent for the new value). One retry
-# 5s later samples a fresh request; back-to-back drops are rare. Reruns
-# do NOT mask a real regression in modify-atomicity — they handle the
-# environmental message-loss pattern.
-@pytest.mark.flaky(reruns=1, reruns_delay=5)
 async def test_modify_stp_aux_atomic(tws_harness, tws_clean):
     """ASSUMPTION: ib_async modifyOrder on an STP order updates auxPrice in
     place — same orderId throughout, no transition through Cancelled.
@@ -198,23 +195,18 @@ async def test_modify_stp_aux_atomic(tws_harness, tws_clean):
     pre_aux = float(by_id[oid].order.auxPrice or 0)
     print(f"[modify-test] modifying auxPrice {pre_aux} → {new_aux}")
 
-    await modify_order_in_place(ibkr, by_id[oid], new_aux_price=new_aux)
+    propagated, modify_log = await modify_and_await_propagation(
+        ibkr, by_id[oid], new_aux_price=new_aux
+    )
 
-    saw_terminal = False
-    deadline = asyncio.get_event_loop().time() + 2.0
-    last_aux: Optional[float] = None
-    last_status = "<not-sampled>"
-    while asyncio.get_event_loop().time() < deadline:
-        by_id = find_orders_by_id(ibkr, [oid])
-        if oid in by_id:
-            last_status = by_id[oid].orderStatus.status
-            if last_status in TERMINAL_STATUSES:
-                saw_terminal = True
-                break
-            last_aux = float(by_id[oid].order.auxPrice or 0)
-        await asyncio.sleep(0.01)
+    # The retry helper has already waited for propagation; now sample once
+    # more to capture status + check for any terminal transition.
+    by_id = find_orders_by_id(ibkr, [oid])
+    last_status = by_id[oid].orderStatus.status if oid in by_id else "<not-found>"
+    saw_terminal = last_status in TERMINAL_STATUSES
+    last_aux = float(by_id[oid].order.auxPrice or 0) if oid in by_id else None
 
-    log = list(getattr(by_id[oid], "log", []) or [])
+    log = list(getattr(by_id[oid], "log", []) or []) if oid in by_id else []
     new_log_entries = [getattr(e, "status", "") for e in log[pre_log_len:]]
     new_log_messages = [
         f"{getattr(e, 'status', '')}/{(getattr(e, 'message', '') or '').strip()[:80]}"
@@ -229,14 +221,12 @@ async def test_modify_stp_aux_atomic(tws_harness, tws_clean):
         f"Post-modify log entries (status/msg): {new_log_messages}. "
         f"Last status: {last_status}"
     )
-    assert last_aux == pytest.approx(new_aux, abs=0.01), (
-        f"STP {oid} auxPrice not updated to {new_aux}; observed {last_aux}. "
-        f"Post-modify log: {new_log_entries}"
+    assert propagated, (
+        f"STP {oid} auxPrice never propagated to {new_aux}; observed {last_aux}. "
+        f"Per-attempt log: {modify_log}. Post-modify status log: {new_log_entries}"
     )
 
 
-# Reruns for paper-modify-drop — same flake family as test_modify_stp_aux_atomic.
-@pytest.mark.flaky(reruns=1, reruns_delay=5)
 async def test_modify_stp_qty_atomic(tws_harness, tws_clean):
     """ASSUMPTION: modifyOrder on a STP with new totalQuantity is atomic.
 
@@ -318,22 +308,45 @@ async def test_modify_stp_qty_atomic(tws_harness, tws_clean):
     pre_qty = int(by_id[sl_oid].order.totalQuantity or 0)
     print(f"[modify-qty-test] modifying totalQuantity {pre_qty} → 1")
 
-    submitted = await ibkr.modify_order(sl_oid, new_quantity=1)
-    assert submitted, "modify_order returned False — production primitive failed"
-
+    # Retry-on-silent-drop: IBKR paper occasionally drops modifyOrder messages
+    # without errorEvent. Re-issue the modify if state doesn't propagate within
+    # 5s; up to 3 attempts. This matches the production posture (the new
+    # IBKROrdersReconciliationService catches stuck pending modifies on a
+    # similar cadence) while keeping the test deterministic. Needing more
+    # than 1 attempt emits ModifyNeededRetryWarning so a real primitive
+    # degradation surfaces across runs vs an isolated drop.
     saw_terminal = False
-    deadline = asyncio.get_event_loop().time() + 2.0
     last_qty: Optional[int] = None
     last_status = "<not-sampled>"
-    while asyncio.get_event_loop().time() < deadline:
-        by_id = find_orders_by_id(ibkr, [sl_oid])
-        if sl_oid in by_id:
-            last_status = by_id[sl_oid].orderStatus.status
-            if last_status in TERMINAL_STATUSES:
-                saw_terminal = True
-                break
-            last_qty = int(by_id[sl_oid].order.totalQuantity or 0)
-        await asyncio.sleep(0.01)
+    propagated = False
+    modify_log: list[str] = []
+    for attempt in range(1, 4):
+        submitted = await ibkr.modify_order(sl_oid, new_quantity=1)
+        assert submitted, "modify_order returned False — production primitive failed"
+        deadline = asyncio.get_event_loop().time() + 5.0
+        while asyncio.get_event_loop().time() < deadline:
+            by_id = find_orders_by_id(ibkr, [sl_oid])
+            if sl_oid in by_id:
+                last_status = by_id[sl_oid].orderStatus.status
+                if last_status in TERMINAL_STATUSES:
+                    saw_terminal = True
+                    break
+                last_qty = int(by_id[sl_oid].order.totalQuantity or 0)
+                if last_qty == 1:
+                    propagated = True
+                    break
+            await asyncio.sleep(0.05)
+        modify_log.append(f"attempt {attempt}: qty={last_qty} status={last_status}")
+        if propagated or saw_terminal:
+            break
+    if propagated and len(modify_log) > 1:
+        warnings.warn(
+            f"ibkr.modify_order(new_quantity) needed {len(modify_log)} attempts to "
+            f"propagate. Log: {modify_log}. Tolerated, but recurring instances "
+            f"indicate a real primitive degradation.",
+            ModifyNeededRetryWarning,
+            stacklevel=2,
+        )
 
     log = list(getattr(by_id[sl_oid], "log", []) or [])
     new_log_messages = [
@@ -347,9 +360,10 @@ async def test_modify_stp_qty_atomic(tws_harness, tws_clean):
         f"Post-modify log entries (status/msg): {new_log_messages}. "
         f"Last status: {last_status}"
     )
-    assert last_qty == 1, (
-        f"STP {sl_oid} totalQuantity not updated to 1; observed {last_qty}. "
-        f"Post-modify log: {new_log_messages}"
+    assert propagated, (
+        f"STP {sl_oid} totalQuantity never propagated to 1 after {len(modify_log)} attempts; "
+        f"last observed {last_qty}. Per-attempt log: {modify_log}. "
+        f"Post-modify status log: {new_log_messages}"
     )
 
     # tws_clean will flatten the qty=2 position post-test.
@@ -567,10 +581,11 @@ async def test_native_bracket_modify_preserves_oca(tws_harness, tws_clean):
     await _wait_parent_filled(ibkr, parent_oid)
     by_id = await _wait_children_alive(ibkr, [sl_oid, tp_oid])
 
-    await modify_order_in_place(ibkr, by_id[sl_oid], new_aux_price=sl_aux_tightened)
+    sl_propagated, sl_modify_log = await modify_and_await_propagation(
+        ibkr, by_id[sl_oid], new_aux_price=sl_aux_tightened
+    )
+    assert sl_propagated, f"SL modify never propagated: {sl_modify_log}"
 
-    # Confirm the modify took effect and SL is still alive.
-    await asyncio.sleep(0.5)
     by_id = find_orders_by_id(ibkr, [sl_oid])
     sl_status_post_modify = by_id[sl_oid].orderStatus.status
     sl_aux_post_modify = float(by_id[sl_oid].order.auxPrice or 0)
@@ -580,7 +595,10 @@ async def test_native_bracket_modify_preserves_oca(tws_harness, tws_clean):
     by_id_tp = find_orders_by_id(ibkr, [tp_oid])
     market = await wait_for_price(ibkr, ticker)
     marketable_tp = round((market - 1.0) * 4) / 4
-    await modify_order_in_place(ibkr, by_id_tp[tp_oid], new_limit_price=marketable_tp)
+    tp_propagated, tp_modify_log = await modify_and_await_propagation(
+        ibkr, by_id_tp[tp_oid], new_limit_price=marketable_tp
+    )
+    assert tp_propagated, f"TP marketable modify never propagated: {tp_modify_log}"
 
     tp_status = await _wait_status(ibkr, tp_oid, ("Filled",), timeout=15.0)
     sl_status_after_tp_fill = await _wait_status(ibkr, sl_oid, TERMINAL_STATUSES, timeout=5.0)
