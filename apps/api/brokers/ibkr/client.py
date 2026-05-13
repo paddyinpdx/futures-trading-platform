@@ -88,6 +88,9 @@ class IBKRClient:
         self._on_order_event_callback: Optional[Callable[[IBTrade], None]] = None
         # Rollover detection callback: (ticker, old_contract, new_contract) -> None
         self._on_rollover_callback: Optional[Callable[[str, str, str], None]] = None
+        self._on_error_event_callback: Optional[
+            Callable[[int, int, str, Optional[Contract]], None]
+        ] = None
 
         self._ib.disconnectedEvent += self._on_disconnect
 
@@ -128,11 +131,13 @@ class IBKRClient:
             self._ib.commissionReportEvent -= self._on_commission_report
             self._ib.openOrderEvent -= self._on_order_event
             self._ib.orderStatusEvent -= self._on_order_event
+            self._ib.errorEvent -= self._on_error_event
             self._ib.execDetailsEvent += self._on_exec_details
             self._ib.commissionReportEvent += self._on_commission_report
             self._ib.openOrderEvent += self._on_order_event
             self._ib.orderStatusEvent += self._on_order_event
-            log_info("IBKR fill/commission/order event handlers registered")
+            self._ib.errorEvent += self._on_error_event
+            log_info("IBKR fill/commission/order/error event handlers registered")
 
         except Exception as e:  # noqa: BLE001 - IBKR connection failure
             self._connected = False
@@ -685,6 +690,47 @@ class IBKRClient:
         the consumer can pull order params + status in one go.
         """
         self._on_order_event_callback = callback
+
+    def set_error_event_callback(
+        self,
+        callback: Optional[Callable[[int, int, str, Optional[Contract]], None]],
+    ) -> None:
+        """Register (or clear) a callback fired on ib.errorEvent.
+
+        The IBKR API uses ``errorEvent`` for both real errors (order
+        rejections, code 110/162/200/201, etc.) and informational
+        notifications (farm status, market-data warnings). Filtering
+        by code is the caller's responsibility.
+
+        Signature: ``(reqId, errorCode, errorString, contract)``. ``reqId``
+        is the IBKR orderId when the error is order-scoped; ``-1`` (or
+        non-positive) for session-scoped events. ``contract`` is the
+        order's contract for order-scoped errors, ``None`` otherwise.
+
+        Pass ``None`` to detach the callback (used by services on shutdown
+        so events don't fire into torn-down state).
+        """
+        self._on_error_event_callback = callback
+
+    def _on_error_event(
+        self,
+        reqId: int,
+        errorCode: int,
+        errorString: str,
+        contract: Optional[Contract] = None,
+    ) -> None:
+        """Bound to ib.errorEvent.
+
+        Forwards every event to the registered callback (if any). The
+        callback is responsible for filtering informational vs error
+        codes — ib_async surfaces both through this same channel.
+        """
+        if self._on_error_event_callback is None:
+            return
+        try:
+            self._on_error_event_callback(reqId, errorCode, errorString, contract)
+        except Exception as e:  # noqa: BLE001 - callback failure must not crash event loop
+            log_error(f"Error event callback error: {e}")
 
     def _on_exec_details(self, trade: IBTrade, fill: Fill) -> None:
         """Handle execDetailsEvent from ib_async."""

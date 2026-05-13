@@ -404,7 +404,6 @@ class TradeService:
         time_context: Optional[TimeContext] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-        expires_at: Optional[datetime] = None,
         backtest_run_id: Optional[str] = None,
         quantity_override: Optional[int] = None,
         exit_settings_override: Optional[ExitSettingsDict] = None,
@@ -424,7 +423,6 @@ class TradeService:
             time_context: For backtesting (uses context.current_time for opened_at)
             position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses active profile.
-            expires_at: When this pending order expires (None = no time-based expiration)
             quantity_override: Explicit quantity override (e.g., from manual trade UI)
         """
         # Get position config from profile or use provided override
@@ -519,8 +517,6 @@ class TradeService:
             "opened_at": simulation_timestamp,
             "alert_source": alert.get("source"),
         }
-        if expires_at is not None:
-            trade_data["expires_at"] = expires_at
         if backtest_run_id is not None:
             trade_data["backtest_run_id"] = UUID(backtest_run_id)
 
@@ -1926,13 +1922,12 @@ class TradeService:
         time_context: Optional["TimeContext"] = None,
     ) -> None:
         """
-        Check pending limit orders for triggering or time-based expiration.
+        Check pending limit orders for triggering.
 
-        For each pending order:
-        1. Expiration: If expires_at is set and elapsed, cancel the order.
-        2. Triggering: If limit price is reached, convert to open trade
-           - Bullish: trigger when price drops to/below limit (buy the dip)
-           - Bearish: trigger when price rises to/above limit (sell the rally)
+        For each pending order, if the limit price is reached, convert to
+        open trade:
+          - Bullish: trigger when price drops to/below limit (buy the dip)
+          - Bearish: trigger when price rises to/above limit (sell the rally)
 
         Publishes TradeTriggeredEvent for each triggered trade (for TTS announcements).
 
@@ -1941,43 +1936,16 @@ class TradeService:
             current_price: Current price
             time_context: Optional context for backtesting (skips TTS)
         """
-        # Get pending trades
         pending_trades = await self.trade_repo.get_pending_trades_by_ticker(ticker)
         if not pending_trades:
             return
 
         decisions = []
-        expirations = []
 
         for pending in pending_trades:
             limit_price = float(pending.get("limit_price") or pending.get("entry_price", 0))
             direction = pending.get("direction", "bullish")
 
-            # Check time-based expiration (e.g., 30-min pending order expiry)
-            expires_at = pending.get("expires_at")
-            if isinstance(expires_at, datetime):
-                now = (
-                    time_context.current_time
-                    if time_context and time_context.current_time
-                    else datetime.now(pytz.UTC)
-                )
-                if now >= expires_at:
-                    expirations.append(pending)
-                    log_info(
-                        f"Pending {direction} order expired: expires_at={expires_at.isoformat()}",
-                        "⏰",
-                    )
-                    exp_logger = self._trade_logger
-                    await exp_logger.log(
-                        pending["id"],
-                        f"PENDING EXPIRED: time limit reached ({expires_at.isoformat()})",
-                        now,
-                    )
-                    continue
-
-            # Check if limit is reached based on direction
-            # For bullish: trigger when price drops to/below limit (buy on dip)
-            # For bearish: trigger when price rises to/above limit (sell on rally)
             should_trigger = False
             if direction in ("bullish", "long") and current_price <= limit_price:
                 should_trigger = True
@@ -2014,28 +1982,6 @@ class TradeService:
                     f"PENDING TRIGGERED: price ${current_price:.2f} hit limit ${limit_price:.2f}",
                     trig_now,
                 )
-
-        # Resolve simulation timestamp for closed_at (backtest uses sim time)
-        sim_closed_at = (
-            time_context.current_time if time_context and time_context.current_time else None
-        )
-
-        # Handle expirations. For rows whose LMT is queued at the broker,
-        # cancel the parent at IBKR before marking the row terminal —
-        # otherwise the LMT remains live and could fill against an order
-        # Keryx has already given up on.
-        for pending in expirations:
-            if self.bracket is not None and await self.trade_repo.trade_has_brackets(pending["id"]):
-                try:
-                    await self.bracket.request_close(pending)
-                except Exception as e:  # noqa: BLE001 — expiration must not raise
-                    log_error(
-                        f"trigger_pending_orders: bracket.request_close failed for "
-                        f"trade {pending['id']}: {e}; cancelling row anyway"
-                    )
-            await self.trade_repo.cancel_trade(
-                pending["id"], status="expired", closed_at=sim_closed_at
-            )
 
         if not decisions:
             return

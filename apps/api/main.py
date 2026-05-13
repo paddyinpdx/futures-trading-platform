@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Any, Optional, cast
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
     from services.ibkr_execution_service import IBKRExecutionService
-    from services.ibkr_order_drift_service import IBKROrderDriftService
-    from services.ibkr_reconciliation_service import IBKRReconciliationService
+    from services.ibkr_orders_reconciliation_service import IBKROrdersReconciliationService
+    from services.ibkr_positions_reconciliation_service import IBKRPositionsReconciliationService
 
 import asyncpg
 import uvicorn
@@ -55,8 +55,8 @@ trading_engine: Optional[TradeService] = None
 ibkr_client: Optional["IBKRClient"] = None
 price_provider: Optional[DbPriceProvider] = None
 ibkr_execution_service: Optional["IBKRExecutionService"] = None
-ibkr_reconciliation_service: Optional["IBKRReconciliationService"] = None
-ibkr_order_drift_service: Optional["IBKROrderDriftService"] = None
+ibkr_positions_reconciliation_service: Optional["IBKRPositionsReconciliationService"] = None
+ibkr_orders_reconciliation_service: Optional["IBKROrdersReconciliationService"] = None
 
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
@@ -243,30 +243,34 @@ async def get_db_pool():
                     asyncio.create_task(_initial_order_sync())
                     log_info("IBKR execution service initialized")
 
+                    from repositories.ibkr_errors import IbkrErrorRepository as _IbkrErrorsRepo
                     from repositories.trade_executions_ibkr import (
                         TradeExecutionIBKRRepository as _TradeExecsIBKR,
                     )
+                    from repositories.trade_orders_keryx import (
+                        TradeOrderKeryxRepository as _KeryxOrdersRepo,
+                    )
                     from repositories.trades import TradeRepository as _TradeRepo
-                    from services.ibkr_reconciliation_service import (
-                        IBKRReconciliationService as _IBKRReconService,
+                    from services.ibkr_orders_reconciliation_service import (
+                        IBKROrdersReconciliationService as _IBKROrdersReconService,
+                    )
+                    from services.ibkr_positions_reconciliation_service import (
+                        IBKRPositionsReconciliationService as _IBKRPositionsReconService,
                     )
 
-                    global ibkr_reconciliation_service
-                    ibkr_reconciliation_service = _IBKRReconService(
+                    global ibkr_positions_reconciliation_service
+                    ibkr_positions_reconciliation_service = _IBKRPositionsReconService(
                         ibkr_client,
                         _TradeRepo(db_pool),
                         executions_repo=_TradeExecsIBKR(db_pool),
                         trade_service=trading_engine,
                     )
 
-                    from services.ibkr_order_drift_service import (
-                        IBKROrderDriftService as _IBKROrderDriftService,
-                    )
-
-                    global ibkr_order_drift_service
-                    ibkr_order_drift_service = _IBKROrderDriftService(
+                    global ibkr_orders_reconciliation_service
+                    ibkr_orders_reconciliation_service = _IBKROrdersReconService(
                         ibkr_client,
-                        _TradeRepo(db_pool),
+                        _KeryxOrdersRepo(db_pool),
+                        _IbkrErrorsRepo(db_pool),
                     )
 
                     _te = trading_engine  # Capture for closure
@@ -471,18 +475,18 @@ async def push_notification(body: PushNotificationRequest):
 @app.post("/reconciliation/ack", tags=["Reconciliation"])
 async def reconciliation_ack(body: ReconciliationAckRequest):
     """Silence a reconciliation issue signature for N minutes."""
-    if ibkr_reconciliation_service is None:
+    if ibkr_positions_reconciliation_service is None:
         return {"status": "error", "message": "reconciliation service not running"}
-    until = ibkr_reconciliation_service.ack(body.signature, body.minutes)
+    until = ibkr_positions_reconciliation_service.ack(body.signature, body.minutes)
     return {"status": "ok", "signature": body.signature, "acked_until": until.isoformat()}
 
 
 @app.get("/reconciliation/status", tags=["Reconciliation"])
 async def reconciliation_status():
     """Return current reconciliation issues (one-shot check, no alerting)."""
-    if ibkr_reconciliation_service is None:
+    if ibkr_positions_reconciliation_service is None:
         return {"status": "error", "message": "reconciliation service not running", "issues": []}
-    issues = await ibkr_reconciliation_service.run_once()
+    issues = await ibkr_positions_reconciliation_service.run_once()
     return {
         "status": "ok",
         "issues": [
@@ -604,17 +608,17 @@ async def startup_event():
                 except Exception as e:  # noqa: BLE001 - reconciliation is advisory
                     log_warning(f"Startup reconciliation failed: {e}")
 
-            if ibkr_reconciliation_service is not None:
+            if ibkr_positions_reconciliation_service is not None:
                 try:
-                    ibkr_reconciliation_service.start()
+                    ibkr_positions_reconciliation_service.start()
                 except Exception as e:  # noqa: BLE001 - poller start is best-effort
-                    log_warning(f"Failed to start reconciliation poller: {e}")
+                    log_warning(f"Failed to start positions reconciliation poller: {e}")
 
-            if ibkr_order_drift_service is not None:
+            if ibkr_orders_reconciliation_service is not None:
                 try:
-                    ibkr_order_drift_service.start()
+                    ibkr_orders_reconciliation_service.start()
                 except Exception as e:  # noqa: BLE001 - poller start is best-effort
-                    log_warning(f"Failed to start order-drift poller: {e}")
+                    log_warning(f"Failed to start orders reconciliation poller: {e}")
 
             if (
                 trading_engine is not None

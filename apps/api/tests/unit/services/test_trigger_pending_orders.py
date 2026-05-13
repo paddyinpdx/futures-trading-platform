@@ -13,7 +13,6 @@ Tests cover:
 - Broker-aware branches (LMT queued at IBKR vs Keryx-side trigger)
 """
 
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
@@ -507,68 +506,3 @@ class TestBrokerAwareBranches:
             )
 
         service._create_trade.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_expiration_cancels_broker_when_entry_order_id_set(self, db):
-        """Time-based expiration while LMT working → bracket.request_close called."""
-        service = TradeService(db, _CONFIG)
-        bracket = AsyncMock()
-        bracket.request_close = AsyncMock(return_value=True)
-        service.bracket = bracket
-
-        # Set expires_at to the past so the order is immediately stale.
-        past_expiry = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
-        trade_id = await insert_test_trade(
-            db,
-            direction="long",
-            entry_price=6010.0,
-            limit_price=6005.0,
-            expires_at=past_expiry,
-            status="pending",
-            exit_settings='{"stop_loss": {"price": 5950.0}}',
-            entry_order_id="777",
-        )
-
-        with patch("services.trading.trade_service.get_event_bus") as mock_bus:
-            mock_bus.return_value = AsyncMock()
-            # Current price is irrelevant — expiry fires first.
-            await service.trigger_pending_orders(
-                ticker="MES", current_price=6100.0, time_context=None
-            )
-
-        bracket.request_close.assert_awaited_once()
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
-        assert row["status"] == "expired"
-
-    @pytest.mark.asyncio
-    async def test_expiration_marks_row_even_if_broker_cancel_raises(self, db):
-        """If bracket.request_close raises, the row still gets marked expired.
-        Losing the row to silence would be worse than an orphan LMT — the
-        reconciler will pick up the LMT on the next sweep.
-        """
-        service = TradeService(db, _CONFIG)
-        bracket = AsyncMock()
-        bracket.request_close = AsyncMock(side_effect=RuntimeError("broker offline"))
-        service.bracket = bracket
-
-        past_expiry = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
-        trade_id = await insert_test_trade(
-            db,
-            direction="long",
-            entry_price=6010.0,
-            limit_price=6005.0,
-            expires_at=past_expiry,
-            status="pending",
-            exit_settings='{"stop_loss": {"price": 5950.0}}',
-            entry_order_id="777",
-        )
-
-        with patch("services.trading.trade_service.get_event_bus") as mock_bus:
-            mock_bus.return_value = AsyncMock()
-            await service.trigger_pending_orders(
-                ticker="MES", current_price=6100.0, time_context=None
-            )
-
-        bracket.request_close.assert_awaited_once()
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
-        assert row["status"] == "expired"

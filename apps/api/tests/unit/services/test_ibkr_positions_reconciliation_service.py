@@ -1,5 +1,5 @@
 """
-Unit tests for IBKRReconciliationService.
+Unit tests for IBKRPositionsReconciliationService.
 
 Covers each of the four check types plus de-dup/ack/re-alert cadence logic.
 IBKRClient and TradeRepository are mocked at the boundary.
@@ -13,8 +13,8 @@ import pytest
 import pytz
 
 from domain.types import BrokerOpenOrderDict, BrokerPositionDict
-from services.ibkr_reconciliation_service import (
-    IBKRReconciliationService,
+from services.ibkr_positions_reconciliation_service import (
+    IBKRPositionsReconciliationService,
     ReconciliationIssue,
 )
 
@@ -159,7 +159,7 @@ def mock_trade_repo():
 
 @pytest.fixture
 def service(mock_ibkr, mock_trade_repo):
-    return IBKRReconciliationService(mock_ibkr, mock_trade_repo)
+    return IBKRPositionsReconciliationService(mock_ibkr, mock_trade_repo)
 
 
 # =============================================================================
@@ -855,7 +855,9 @@ class TestRthOnlyDuringOn:
 
     @pytest.mark.asyncio
     async def test_flags_mobile_rth_only_order_during_on(self, service):
-        with patch("services.ibkr_reconciliation_service.now_pt", return_value=self._ON_PT):
+        with patch(
+            "services.ibkr_positions_reconciliation_service.now_pt", return_value=self._ON_PT
+        ):
             issues = service._check_rth_only_during_on([self._mobile_order()])
         assert len(issues) == 1
         assert issues[0].kind == "rth_only_during_on"
@@ -864,19 +866,25 @@ class TestRthOnlyDuringOn:
 
     @pytest.mark.asyncio
     async def test_silent_during_rth(self, service):
-        with patch("services.ibkr_reconciliation_service.now_pt", return_value=self._RTH_PT):
+        with patch(
+            "services.ibkr_positions_reconciliation_service.now_pt", return_value=self._RTH_PT
+        ):
             issues = service._check_rth_only_during_on([self._mobile_order()])
         assert issues == []
 
     @pytest.mark.asyncio
     async def test_keryx_orders_skipped(self, service):
-        with patch("services.ibkr_reconciliation_service.now_pt", return_value=self._ON_PT):
+        with patch(
+            "services.ibkr_positions_reconciliation_service.now_pt", return_value=self._ON_PT
+        ):
             issues = service._check_rth_only_during_on([self._mobile_order(client_id=1)])
         assert issues == []
 
     @pytest.mark.asyncio
     async def test_outside_rth_true_skipped(self, service):
-        with patch("services.ibkr_reconciliation_service.now_pt", return_value=self._ON_PT):
+        with patch(
+            "services.ibkr_positions_reconciliation_service.now_pt", return_value=self._ON_PT
+        ):
             issues = service._check_rth_only_during_on([self._mobile_order(outside_rth=True)])
         assert issues == []
 
@@ -933,7 +941,7 @@ class TestAlertCadence:
         ]
 
         with patch(
-            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+            "services.ibkr_positions_reconciliation_service.send_push", new_callable=AsyncMock
         ) as mock_push:
             issues = await service.run_once()
             await service._process_alerts(issues, alert_cadence_seconds=300)
@@ -951,7 +959,7 @@ class TestAlertCadence:
             detail="detail",
         )
         with patch(
-            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+            "services.ibkr_positions_reconciliation_service.send_push", new_callable=AsyncMock
         ) as mock_push:
             await service._process_alerts([issue], alert_cadence_seconds=300)
             assert mock_push.call_count == 1
@@ -970,7 +978,7 @@ class TestAlertCadence:
         )
         base = 300
         with patch(
-            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+            "services.ibkr_positions_reconciliation_service.send_push", new_callable=AsyncMock
         ) as mock_push:
             await service._process_alerts([issue], alert_cadence_seconds=base)
             service._last_alerted_at[issue.signature] = datetime.now(timezone.utc) - timedelta(
@@ -989,7 +997,7 @@ class TestAlertCadence:
         )
         service.ack("orphan_order:99", minutes=30)
         with patch(
-            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+            "services.ibkr_positions_reconciliation_service.send_push", new_callable=AsyncMock
         ) as mock_push:
             await service._process_alerts([issue], alert_cadence_seconds=300)
             assert mock_push.call_count == 0
@@ -1004,7 +1012,7 @@ class TestAlertCadence:
             detail="detail",
         )
         with patch(
-            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+            "services.ibkr_positions_reconciliation_service.send_push", new_callable=AsyncMock
         ) as mock_push:
             await service._process_alerts([issue], alert_cadence_seconds=300)
             assert mock_push.call_count == 1
@@ -1017,7 +1025,7 @@ class TestAlertCadence:
     @pytest.mark.asyncio
     async def test_consecutive_firings_apply_exponential_backoff(self, service):
         """Persistent signatures dampen at 2× per consecutive fire, capped."""
-        from services.ibkr_reconciliation_service import MAX_ALERT_CADENCE_SECONDS
+        from services.ibkr_positions_reconciliation_service import MAX_ALERT_CADENCE_SECONDS
 
         issue = ReconciliationIssue(
             kind="position_mismatch",
@@ -1027,7 +1035,7 @@ class TestAlertCadence:
         )
         base = 1800
         with patch(
-            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+            "services.ibkr_positions_reconciliation_service.send_push", new_callable=AsyncMock
         ) as mock_push:
             await service._process_alerts([issue], alert_cadence_seconds=base)
             assert mock_push.call_count == 1
@@ -1066,7 +1074,7 @@ class TestAlertCadence:
             detail="detail",
         )
         with patch(
-            "services.ibkr_reconciliation_service.send_push", new_callable=AsyncMock
+            "services.ibkr_positions_reconciliation_service.send_push", new_callable=AsyncMock
         ) as mock_push:
             await service._process_alerts([issue], alert_cadence_seconds=300)
             service._last_alerted_at[issue.signature] = datetime.now(timezone.utc) - timedelta(
@@ -1198,7 +1206,7 @@ def mock_trade_service():
 
 @pytest.fixture
 def auto_close_service(mock_ibkr, mock_trade_repo, mock_executions_repo, mock_trade_service):
-    return IBKRReconciliationService(
+    return IBKRPositionsReconciliationService(
         mock_ibkr,
         mock_trade_repo,
         executions_repo=mock_executions_repo,

@@ -107,7 +107,7 @@ STUCK_CLOSING_POLL_SECONDS = 5
 STUCK_CLOSING_AGE_SECONDS = 5
 
 
-class IBKRReconciliationService:
+class IBKRPositionsReconciliationService:
     def __init__(
         self,
         ibkr_client: IBKRClient,
@@ -212,7 +212,7 @@ class IBKRReconciliationService:
                 name="ibkr-stuck-closing-loop",
             )
         log_info(
-            f"IBKRReconciliationService started (poll={poll_seconds}s, "
+            f"IBKRPositionsReconciliationService started (poll={poll_seconds}s, "
             f"cadence={alert_cadence_seconds}s, confirm_delay={confirm_delay_seconds}s, "
             f"stuck_closing_poll={stuck_closing_poll_seconds}s, "
             f"stuck_closing_age={stuck_closing_age_seconds}s)"

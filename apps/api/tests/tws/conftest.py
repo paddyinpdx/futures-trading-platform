@@ -70,8 +70,20 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Skip tests/tws/* unless --tws is passed."""
+    """Skip tests/tws/* unless --tws is passed, and apply a baseline flaky retry.
+
+    Baseline retry policy: IBKR paper is intermittently noisy during high-vol
+    or overnight thin-liquidity sessions (modify drops, validation rejections,
+    portfolio-cache stalls, parent-MKT queue lag). One retry catches that
+    without trivializing real regressions. Tests that need a stronger policy
+    (e.g., 30s natural-downtick reruns) keep their explicit `@pytest.mark.flaky`
+    decorator — pytest-rerunfailures honors the closest marker, so test-level
+    decoration wins over this default.
+    """
     if config.getoption("--tws"):
+        for item in items:
+            if "tests/tws/" in str(item.fspath) and item.get_closest_marker("flaky") is None:
+                item.add_marker(pytest.mark.flaky(reruns=1, reruns_delay=10))
         return
     skip_marker = pytest.mark.skip(reason="TWS integration tests require --tws flag")
     for item in items:

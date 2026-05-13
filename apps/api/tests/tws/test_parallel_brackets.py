@@ -109,6 +109,12 @@ def _capture_status_stream(ibkr, oid: int) -> list[str]:
 # =============================================================================
 
 
+# Reruns on flake: IBKR paper occasionally drops modifyOrder messages
+# silently (no errorEvent, no openOrderEvent for the new value). One retry
+# 5s later samples a fresh request; back-to-back drops are rare. Reruns
+# do NOT mask a real regression in modify-atomicity — they handle the
+# environmental message-loss pattern.
+@pytest.mark.flaky(reruns=1, reruns_delay=5)
 async def test_modify_stp_aux_atomic(tws_harness, tws_clean):
     """ASSUMPTION: ib_async modifyOrder on an STP order updates auxPrice in
     place — same orderId throughout, no transition through Cancelled.
@@ -229,6 +235,8 @@ async def test_modify_stp_aux_atomic(tws_harness, tws_clean):
     )
 
 
+# Reruns for paper-modify-drop — same flake family as test_modify_stp_aux_atomic.
+@pytest.mark.flaky(reruns=1, reruns_delay=5)
 async def test_modify_stp_qty_atomic(tws_harness, tws_clean):
     """ASSUMPTION: modifyOrder on a STP with new totalQuantity is atomic.
 

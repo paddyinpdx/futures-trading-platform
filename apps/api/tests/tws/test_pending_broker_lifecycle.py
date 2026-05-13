@@ -157,6 +157,10 @@ async def test_pending_lmt_placed_and_cancelled_via_request_close(tws_harness, t
 # =============================================================================
 
 
+# Reruns for vol-induced ValidationError: the LMT's limit_price can land
+# outside valid tick boundaries when price ticks fast between construction
+# and submission. A retry samples a fresh price snapshot.
+@pytest.mark.flaky(reruns=1, reruns_delay=10)
 async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean):
     """Edit-pending parent-relevant change: cancel-and-recreate at IBKR.
 

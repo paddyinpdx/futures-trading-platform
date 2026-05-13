@@ -20,7 +20,7 @@ from uuid import uuid4
 
 import pytest
 
-from services.ibkr_reconciliation_service import IBKRReconciliationService
+from services.ibkr_positions_reconciliation_service import IBKRPositionsReconciliationService
 
 
 _DEFAULT_FINALIZE = object()
@@ -83,7 +83,7 @@ def _fill(order_id, qty, price, ts=None):
 
 
 def _svc(trade_repo, exec_repo, trade_service):
-    return IBKRReconciliationService(
+    return IBKRPositionsReconciliationService(
         MagicMock(is_connected=MagicMock(return_value=True)),
         trade_repo,
         executions_repo=exec_repo,
@@ -234,7 +234,7 @@ async def test_skips_when_executions_repo_not_wired():
     trade_repo = MagicMock()
     trade_repo.get_stuck_closing_trades = AsyncMock(return_value=[_stuck_trade()])
 
-    svc = IBKRReconciliationService(
+    svc = IBKRPositionsReconciliationService(
         MagicMock(is_connected=MagicMock(return_value=True)),
         trade_repo,
         executions_repo=None,
@@ -249,7 +249,7 @@ async def test_skips_when_trade_service_not_wired():
     trade_repo = MagicMock()
     trade_repo.get_stuck_closing_trades = AsyncMock(return_value=[_stuck_trade()])
 
-    svc = IBKRReconciliationService(
+    svc = IBKRPositionsReconciliationService(
         MagicMock(is_connected=MagicMock(return_value=True)),
         trade_repo,
         executions_repo=MagicMock(),

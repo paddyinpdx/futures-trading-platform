@@ -12,8 +12,8 @@
 
 # IBKR-side wiring
 ^apps/api/services/ibkr_execution_service\.py$
-^apps/api/services/ibkr_reconciliation_service\.py$
-^apps/api/services/ibkr_order_drift_service\.py$
+^apps/api/services/ibkr_positions_reconciliation_service\.py$
+^apps/api/services/ibkr_orders_reconciliation_service\.py$
 ^apps/api/brokers/ibkr/
 
 # Bracket-aware repositories

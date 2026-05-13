@@ -17,7 +17,7 @@ from uuid import uuid4
 
 import pytest
 
-from services.ibkr_reconciliation_service import IBKRReconciliationService
+from services.ibkr_positions_reconciliation_service import IBKRPositionsReconciliationService
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def trade_service():
 
 @pytest.fixture
 def reconciler(ibkr, trade_repo, executions_repo, trade_service):
-    return IBKRReconciliationService(
+    return IBKRPositionsReconciliationService(
         ibkr_client=ibkr,
         trade_repo=trade_repo,
         contracts=("MES", "MNQ"),

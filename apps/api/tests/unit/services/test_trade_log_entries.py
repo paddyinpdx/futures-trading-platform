@@ -82,39 +82,6 @@ class TestPendingOrderLogs:
         disable_skip_mode()
 
     @pytest.mark.asyncio
-    async def test_pending_expired_writes_log(self, db):
-        """When a pending order expires, TradeLogger.log is called with PENDING EXPIRED."""
-        service = TradeService(db, _CONFIG)
-
-        expired_at = datetime(2026, 2, 10, 7, 0, tzinfo=PT)
-        trade_id = await insert_test_trade(
-            db,
-            direction="long",
-            entry_price=6950.0,
-            limit_price=6945.0,
-            status="pending",
-            exit_settings="{}",
-        )
-        await db.execute(
-            "UPDATE trades SET expires_at = $1 WHERE id = $2",
-            expired_at,
-            UUID(trade_id),
-        )
-
-        service._create_trade = AsyncMock()
-        mock_logger = _make_mock_logger()
-        service._trade_logger = mock_logger
-
-        await service.trigger_pending_orders(ticker="MES", current_price=6950.0, time_context=None)
-
-        # Verify log was called with PENDING EXPIRED message
-        mock_logger.log.assert_called_once()
-        call_args = mock_logger.log.call_args
-        assert call_args[0][0] == UUID(trade_id)
-        assert "PENDING EXPIRED" in call_args[0][1]
-        assert "time limit reached" in call_args[0][1]
-
-    @pytest.mark.asyncio
     async def test_pending_triggered_writes_log(self, db):
         """When a pending order triggers, TradeLogger.log is called with PENDING TRIGGERED."""
         service = TradeService(db, _CONFIG)

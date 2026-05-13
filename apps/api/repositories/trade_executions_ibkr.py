@@ -226,7 +226,7 @@ class TradeExecutionIBKRRepository(BaseRepository):
            structurally.
 
         2. ``trade_id=None, min_age_seconds=N`` — cross-trade scan. Used by
-           ``IBKRReconciliationService._check_ghost_bracket_fills`` to recover
+           ``IBKRPositionsReconciliationService._check_ghost_bracket_fills`` to recover
            fills the per-bracket handler missed (process restart, callback
            unwired, dropped event). Filters to trades still ``status='open'``
            since closed-trade fills are post-finalize slippage reconciliation,
@@ -287,7 +287,7 @@ class TradeExecutionIBKRRepository(BaseRepository):
         self, *, min_age_seconds: int = 30
     ) -> list[TradeExecutionIBKRRow]:
         """Backwards-compat alias for the cross-trade scan shape of
-        ``find_unreflected_bracket_fills``. Used by IBKRReconciliationService.
+        ``find_unreflected_bracket_fills``. Used by IBKRPositionsReconciliationService.
         """
         return await self.find_unreflected_bracket_fills(min_age_seconds=min_age_seconds)
 

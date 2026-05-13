@@ -98,6 +98,12 @@ def _market_round(price: float) -> float:
 # =============================================================================
 
 
+# Reruns on flake: the SL@market-2pt depends on a natural downtick within
+# SL_FIRE_TIMEOUT; on strong up-trending regimes the tick never comes. Each
+# rerun samples a fresh 15-min window 30s later, so back-to-back trends are
+# highly unlikely. Reruns are NOT a way to mask a real regression — they
+# specifically handle market-direction dependence.
+@pytest.mark.flaky(reruns=2, reruns_delay=30)
 async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tws_clean):
     """qty=1 long bracket with SL placed 2pt below market. The next
     directional tick that crosses the aux fires the SL. Verify:
@@ -206,6 +212,8 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
 # =============================================================================
 
 
+# Reruns for natural-downtick dependence — same flake family as test 1.
+@pytest.mark.flaky(reruns=2, reruns_delay=30)
 async def test_two_separate_trades_one_sl_fires_other_alive_keryx_lifecycle(tws_harness, tws_clean):
     """Two qty=1 long trades — trade A has a tight SL (fires), trade B
     has a loose SL (stays alive). Verifies handle_sl_fill correctly
@@ -330,6 +338,8 @@ async def test_two_separate_trades_one_sl_fires_other_alive_keryx_lifecycle(tws_
 # =============================================================================
 
 
+# Reruns for natural-downtick dependence — same flake family as tests 1+2.
+@pytest.mark.flaky(reruns=2, reruns_delay=30)
 async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness, tws_clean):
     """qty=2 long with both bracket SLs placed tight. Both fire on natural
     downticks — the 2026-05-08 trade 3dc801cd pattern reproduction.
