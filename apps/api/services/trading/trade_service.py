@@ -513,7 +513,6 @@ class TradeService:
             "ticker": ticker,
             "direction": direction,
             "entry_price": Decimal(str(limit_price)),
-            "limit_price": Decimal(str(limit_price)),
             "trading_account": account_name,
             "quantity": trade_quantity,
             # ExitSettingsDict is JSON-serializable, cast for TradeCreateInput
@@ -526,6 +525,11 @@ class TradeService:
 
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(trade_data)
+        # limit_price lives on the trade_orders_keryx entry leg, not trades.
+        # Inject it into the in-memory dict so WS broadcasts of TradePendingEvent
+        # carry it without a re-fetch through get_pending_trades_by_ticker.
+        # Use Decimal to match the LATERAL-join path's wire type.
+        trade["limit_price"] = Decimal(str(limit_price))
 
         ctx = exec_context_label(is_backtest=account_name == "Backtest", ibkr_mode=self._ibkr_mode)
         log_info(
@@ -599,6 +603,7 @@ class TradeService:
             raise RuntimeError(
                 f"create_pending_trade: trade {trade['id']} disappeared after broker placement"
             )
+        refreshed["limit_price"] = Decimal(str(limit_price))
 
         log_info(
             f"Manual pending placed at IBKR: trade={str(trade['id'])[:8]} "
@@ -1989,7 +1994,7 @@ class TradeService:
             # if the entry-leg row is missing.
             raw_lp = pending.get("limit_price")
             raw_ep = pending.get("entry_price")
-            limit_price = float(raw_lp if raw_lp is not None else (raw_ep or 0))  # type: ignore[arg-type]
+            limit_price = float(raw_lp if raw_lp is not None else (raw_ep or 0))
             direction = pending.get("direction", "bullish")
 
             should_trigger = False

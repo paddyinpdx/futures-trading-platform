@@ -212,6 +212,9 @@ class TradeRow(TypedDict, total=False):
     # Scale-out
     remaining_quantity: int
     initial_quantity: int
+    # Surfaced from trade_orders_keryx.intended_price (entry leg) by repository
+    # LATERAL joins or set in-memory before event publish — not a trades column.
+    limit_price: Optional[Decimal]
 
 
 class TradeRowWithContext(TradeRow):
