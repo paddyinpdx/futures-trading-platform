@@ -311,6 +311,12 @@ class TradeCreateInput(TypedDict, total=False):
     opened_at: Optional[datetime]  # For backtests
     alert_source: Optional[str]  # Source (REV, FVGREV, etc.) — not a DB column, for cache only
     contract_ticker: Optional[str]  # IBKR resolved contract (e.g., "MNQM6")
+    # 'pending' (default) is correct for the live broker path so
+    # BracketController.submit_bracket's precondition admits the row and
+    # on_entry_fill promotes 'pending' → 'open' on confirmed fill. 'open' is
+    # for paths with no broker (backtest, paper without IBKR) where there is
+    # no fill callback to drive the promotion.
+    status: Literal["pending", "open"]
 
 
 class TradeCloseInput(TypedDict, total=False):

@@ -15,6 +15,7 @@ from uuid import UUID
 from ib_async import CommissionReport, Fill
 from ib_async import Trade as IBTrade
 
+from constants.ibkr import DRIFT_TOLERANCE, broker_price_for_role
 from domain.types import TradeExecutionIBKRInput
 from repositories.base import DbConnection
 from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
@@ -24,6 +25,11 @@ from repositories import Repositories
 from services.pushover_service import send_push
 from services.trading.trade_logger import TradeLogger
 from utils.logger import log_debug, log_error, log_info
+
+# orderStatus events where a price-side modify might still be in flight.
+# Other statuses (Filled, Cancelled, ApiCancelled, Inactive) can't confirm
+# a pending modify, so the pending-clear check is skipped on the hot path.
+_MODIFY_CONFIRMABLE_STATUSES = frozenset({"Submitted", "PreSubmitted"})
 
 # finalize_close(trade_id, fill_price) -> Optional[TradeRow]
 FinalizeCallback = Callable[[UUID, float], Awaitable[object]]
@@ -64,11 +70,14 @@ class IBKRExecutionService:
 
         self._keryx_orders_repo = TradeOrderKeryxRepository(db)
         # Debounce cache for order events. Both openOrderEvent and orderStatusEvent
-        # fire frequently (often duplicated for the same transition). Skipping the
-        # DB write when the perm_id's tuple hasn't changed avoids a hot-path UPSERT
-        # on every fill-progress tick. Also caches resolved trade_id so we don't
-        # re-query trades.find_by_order_id for already-linked orders.
-        self._order_event_cache: dict[int, tuple[str, float, float, Optional[UUID]]] = {}
+        # fire frequently (often duplicated for the same transition). aux_price
+        # and limit_price participate in the key — a price-only modification
+        # leaves status/filled/remaining unchanged, and without the price fields
+        # the cache short-circuits and the mirror never observes the modify.
+        self._order_event_cache: dict[
+            int,
+            tuple[str, float, float, Optional[float], Optional[float], Optional[UUID]],
+        ] = {}
         self._finalize_callback: Optional[FinalizeCallback] = None
         self._tp_fill_callback: Optional[TpFillCallback] = None
         self._sl_fill_callback: Optional[StopFillCallback] = None
@@ -696,9 +705,18 @@ class IBKRExecutionService:
                 if exec_times:
                     derived_submitted_at = min(exec_times)
 
+        current_limit_price = _coerce_price(getattr(order, "lmtPrice", None))
+        current_aux_price = _coerce_price(getattr(order, "auxPrice", None))
+
         cached = self._order_event_cache.get(perm_id)
-        cached_trade_id = cached[3] if cached else None
-        if cached and cached[:3] == (status_str, filled_qty, remaining_qty):
+        cached_trade_id = cached[5] if cached else None
+        if cached and cached[:5] == (
+            status_str,
+            filled_qty,
+            remaining_qty,
+            current_aux_price,
+            current_limit_price,
+        ):
             return
 
         symbol = contract.symbol if contract else ""
@@ -770,7 +788,14 @@ class IBKRExecutionService:
 
         try:
             await self._orders_repo.upsert(data)
-            self._order_event_cache[perm_id] = (status_str, filled_qty, remaining_qty, trade_id)
+            self._order_event_cache[perm_id] = (
+                status_str,
+                filled_qty,
+                remaining_qty,
+                current_aux_price,
+                current_limit_price,
+                trade_id,
+            )
             log_debug(
                 f"Stored IBKR order: perm_id={perm_id} order_id={order_id} "
                 f"{data['action']} {data['quantity']} {data['order_type']} "
@@ -778,6 +803,67 @@ class IBKRExecutionService:
             )
         except Exception as e:  # noqa: BLE001 - persistence failure must not crash callback
             log_error(f"Failed to upsert IBKR order (perm_id={perm_id}): {e}")
+            return
+
+        # Only Submitted / PreSubmitted statuses can confirm an in-flight
+        # price modify — Filled/Cancelled events can't move a pending leg
+        # forward, so skip the lookup on the hot path.
+        if status_str in _MODIFY_CONFIRMABLE_STATUSES:
+            try:
+                await self._maybe_clear_pending_on_confirmation(
+                    order_id=order_id,
+                    aux_price=current_aux_price,
+                    limit_price=current_limit_price,
+                )
+            except Exception as e:  # noqa: BLE001 — pending-clear must not break the upsert path
+                log_error(
+                    f"_store_order_event: pending-clear check failed for order_id={order_id}: {e}"
+                )
+
+    async def _maybe_clear_pending_on_confirmation(
+        self,
+        *,
+        order_id: int,
+        aux_price: Optional[float],
+        limit_price: Optional[float],
+    ) -> None:
+        """Clear pending_since when broker price matches intended_price.
+
+        Looks up the trade_orders_keryx leg bound to ``order_id``. If the
+        leg has ``pending_since`` set and the broker price (aux for STP,
+        limit for LMT/MKT) is within DRIFT_TOLERANCE of ``intended_price``,
+        clear the pending flag — IBKR has observed and applied the modify.
+        """
+        if not order_id:
+            return
+        leg = await self._keryx_orders_repo.get_by_ibkr_order_id(int(order_id))
+        if leg is None or leg.get("pending_since") is None:
+            return
+        intended_raw = leg.get("intended_price")
+        if intended_raw is None:
+            return
+        try:
+            intended = float(intended_raw)
+        except (TypeError, ValueError):
+            return
+
+        role = leg.get("order_role") or ""
+        broker_price = broker_price_for_role(role, aux=aux_price, limit=limit_price)
+        if broker_price is None:
+            return
+
+        leg_id = leg.get("id")
+        if leg_id is None:
+            return
+        cleared = await self._keryx_orders_repo.confirm_pending_if_matches(
+            leg_id, broker_price, DRIFT_TOLERANCE
+        )
+        if cleared:
+            log_debug(
+                f"Cleared pending_since on leg={str(leg_id)[:8]} "
+                f"role={role} (broker confirmed price ${broker_price:.2f} "
+                f"matches intent ${intended:.2f})"
+            )
 
     # Empty ticker means "sync all" — intentional for IBKR session-level sync
     async def sync_executions(self, ticker: str = "") -> int:

@@ -272,6 +272,34 @@ class TradeOrderKeryxRepository(BaseRepository):
         )
         return self.parse_row_count(result) > 0
 
+    async def confirm_pending_if_matches(
+        self, leg_id: UUID, broker_price: float, tolerance: float
+    ) -> bool:
+        """Atomic clear of pending_since iff broker price is within
+        ``tolerance`` of ``intended_price``. Returns True if cleared.
+
+        Ensures pending is only cleared when IBKR actually observed the
+        new price — never optimistically. A non-match leaves pending in
+        place for the stuck-pending reconciler / next event to act on.
+        """
+        result = await self.execute(
+            """
+            UPDATE trade_orders_keryx
+            SET pending_since = NULL,
+                pending_modification = NULL,
+                last_confirmed_at = NOW(),
+                updated_at = NOW()
+            WHERE id = $1
+              AND pending_since IS NOT NULL
+              AND intended_price IS NOT NULL
+              AND abs(intended_price - $2::numeric) <= $3::numeric
+            """,
+            leg_id,
+            broker_price,
+            tolerance,
+        )
+        return self.parse_row_count(result) > 0
+
     async def bind_ibkr_order_id(self, leg_id: UUID, ibkr_order_id: int) -> bool:
         """Bind an IBKR orderId to a leg's intent row.
 

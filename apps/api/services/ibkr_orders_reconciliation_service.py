@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
 from brokers.ibkr.client import IBKRClient
+from constants.ibkr import DRIFT_TOLERANCE
 from domain.types import BrokerOpenOrderDict
 from repositories.ibkr_errors import IbkrErrorRepository
 from repositories.trade_orders_keryx import TradeOrderKeryxRepository
@@ -32,8 +33,6 @@ if TYPE_CHECKING:
 DEFAULT_POLL_SECONDS = 30
 # Pending modifies normally confirm within 1-2s; this is the limbo threshold.
 PENDING_TIMEOUT_SECONDS = 30
-# Orders are tick-rounded on placement; sub-tick diffs are float jitter.
-DRIFT_TOLERANCE = 0.005
 # IBKR codes >=2000 are informational (farm status, heartbeats); <2000 are
 # real errors/rejections worth logging and paging.
 INFORMATIONAL_CODE_FLOOR = 2000

@@ -307,6 +307,53 @@ class TestTransformTargetFields:
         assert result["price_profit_target"] is None
         assert result["targets"] is None
 
+    def test_prefers_sl_intended_price_over_exit_settings(self):
+        """T3.3 (Bug 13.2 / C3): when the repo provides ``sl_intended_price``
+        (the live trade_orders_keryx intent), the transformer must surface
+        it as the canonical SL price — even when ``exit_settings.stop_loss.price``
+        carries a stale value.
+
+        This is the Dashboard read path: operator edits SL via Keryx UI or
+        IBKR mobile, the intent table updates immediately (router via
+        BracketController, mobile via the reconciler), but
+        ``exit_settings.stop_loss.price`` still carries whatever value was
+        written at trade creation. Dashboard reads must prefer the live
+        intent.
+
+        Today this fails — the transformer reads exit_settings exclusively.
+        """
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {"price": 5990.0, "level": "stale-template"},
+            },
+            "sl_intended_price": 5985.0,
+        }
+        result = transform_target_fields(trade)
+
+        assert result["stop"]["price"] == 5985.0, (
+            "intent SL (5985.0) must override exit_settings (5990.0) — "
+            "exit_settings is the at-creation template, intent is the live value"
+        )
+
+    def test_falls_back_to_exit_settings_when_intent_missing(self):
+        """T3.3 (pair, legacy fallback): trades created before migration 145
+        have no intent rows. The transformer must fall back to the
+        exit_settings stop_loss.price so legacy rows render correctly.
+        """
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {"price": 5990.0},
+            },
+            # No sl_intended_price — pre-migration row.
+        }
+        result = transform_target_fields(trade)
+
+        assert result["stop"]["price"] == 5990.0
+
     def test_extracts_targets_long(self):
         """Should compute profit target from targets[] for long trades."""
         trade = {

@@ -415,10 +415,13 @@ class TestSubmitBracket:
         assert len(brackets) == 2
         assert all(b["ibkr_entry_order_id"] is not None for b in brackets)
 
-    async def test_refuses_to_place_from_invalid_state(self, controller, mock_ibkr, db):
-        """If state is anything other than pending/closed, refuse. Half the
-        bdb706db root cause was placing the parent even when the CAS failed —
-        broker had a position the state machine wasn't tracking."""
+    async def test_refuses_to_place_from_open_state_cancels_trade(self, controller, mock_ibkr, db):
+        """A trade reaching submit_bracket in status='open' is a phantom: the
+        row was created at 'open' and the broker call never happened.
+        submit_bracket cancels so the operator doesn't see an open trade
+        with no IBKR orders behind it. Companion test below guards the
+        narrowing — other unexpected statuses don't auto-cancel.
+        """
         trade_id = await _insert_trade(db, status="open", quantity=2)
         trade = await _trade_state(db, trade_id)
 
@@ -427,7 +430,28 @@ class TestSubmitBracket:
         assert result is None
         mock_ibkr.place_native_bracket.assert_not_awaited()
         after = await _trade_state(db, trade_id)
-        assert after["status"] == "open"
+        assert after["status"] == "cancelled"
+        assert after["closed_at"] is not None
+
+    async def test_refuses_to_place_from_closing_state_does_not_cancel(
+        self, controller, mock_ibkr, db
+    ):
+        """status='closing' means a concurrent flow is mid-close.
+        submit_bracket must refuse AND leave the trade untouched —
+        auto-cancelling would race the concurrent close and leave broker
+        state inconsistent. Only status='open' auto-cancels.
+        """
+        trade_id = await _insert_trade(db, status="closing", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        before = await _trade_state(db, trade_id)
+
+        result = await controller.submit_bracket(trade, stop_price=5990.0)
+
+        assert result is None
+        mock_ibkr.place_native_bracket.assert_not_awaited()
+        after = await _trade_state(db, trade_id)
+        assert after["status"] == "closing"
+        assert after["closed_at"] == before["closed_at"]
 
 
 # =============================================================================
@@ -872,6 +896,39 @@ class TestRequestModify:
                 per_oid_lmt[c.args[0]] = c.kwargs["new_limit_price"]
         assert per_oid_lmt[tp_oids[0]] == 6020.0
         assert per_oid_lmt[tp_oids[1]] == 6030.0
+
+    async def test_pending_since_remains_set_after_modify_until_confirmation(
+        self, controller, mock_ibkr, db
+    ):
+        """IBKR's accept of a modify is not its apply. If pending_since were
+        cleared right after modify_order returns True, the orders reconciler
+        could observe the broker's still-stale price on the next tick and
+        revert intent back to it. pending_since must stay set until an
+        orderStatus event arrives with the new price (the actual
+        broker-side confirmation).
+        """
+        trade_id = await _open_trade_with_brackets(controller, mock_ibkr, db)
+
+        ok = await controller.request_modify(trade_id, new_stop_price=5985.0)
+        assert ok is True
+
+        sl_intents = await db.fetch(
+            """
+            SELECT id, intended_price, pending_since
+            FROM trade_orders_keryx
+            WHERE trade_id = $1 AND order_role = 'stop_loss'
+            """,
+            trade_id,
+        )
+        assert len(sl_intents) == 2
+        for row in sl_intents:
+            assert float(row["intended_price"]) == 5985.0, (
+                f"intended_price should be NEW (5985.0) on every SL leg, got {row['intended_price']}"
+            )
+            assert row["pending_since"] is not None, (
+                "pending_since must stay set until IBKR orderStatus confirms the modify — "
+                "optimistic clear is the Bug 13.1 race"
+            )
 
 
 # =============================================================================

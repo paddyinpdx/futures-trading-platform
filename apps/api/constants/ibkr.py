@@ -1,0 +1,40 @@
+"""IBKR-side numeric tolerances and helpers shared across services.
+
+These live here (rather than on any one service) because reconciliation,
+execution, and bracket-modify confirmation paths all compare broker
+prices against intent and need to agree on the threshold and role→field
+mapping.
+"""
+
+from typing import Optional
+
+# Orders are tick-rounded on placement; sub-tick diffs are float jitter,
+# not real drift.
+DRIFT_TOLERANCE = 0.005
+
+# Settle window after a modify_order acknowledgment before reading the
+# broker-side projection. ib_async updates its local trade cache from
+# IB API messages that arrive a beat after the synchronous modify ack;
+# 200ms is empirically enough headroom in the TWS suite (per
+# test_modify_stop_price_only_updates_all_bracket_sls) without being
+# operator-perceptible.
+MODIFY_SETTLE_DELAY_S = 0.2
+
+
+def broker_price_for_role(
+    role: Optional[str],
+    *,
+    aux: Optional[float],
+    limit: Optional[float],
+) -> Optional[float]:
+    """Which IBKR price field carries a Keryx leg's intent.
+
+    stop_loss legs ride STP orders (aux); entry / take_profit / exit are
+    LMT or MKT (limit). Returns None for unknown roles or when the
+    relevant field isn't present on the broker projection.
+    """
+    if role == "stop_loss":
+        return aux
+    if role in ("entry", "take_profit", "exit"):
+        return limit
+    return None

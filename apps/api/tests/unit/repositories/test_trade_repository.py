@@ -173,6 +173,72 @@ class TestGetOpenTrades:
             assert trades[i]["opened_at"] <= trades[i + 1]["opened_at"]
 
 
+class TestGetOpenTradesByTickerWithIntent:
+    """T3.5 (Bug 13.2 / C2): get_open_trades_by_ticker surfaces the
+    live SL intent price from trade_orders_keryx via a LATERAL join.
+
+    The Dashboard read path uses this to render the up-to-date SL price
+    instead of the stale exit_settings.stop_loss.price template that was
+    written at trade creation. Operator edits via Keryx UI and IBKR mobile
+    edits update the intent table; this query must lift that into the
+    response payload so the transformer (C3) can prefer it.
+    """
+
+    @pytest.mark.asyncio
+    async def test_lateral_join_surfaces_sl_intended_price(self, db):
+        from uuid import uuid4
+
+        repo = TradeRepository(db)
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "status": "open",
+                "exit_settings": {"stop_loss": {"price": 5990.0}},
+            }
+        )
+
+        bracket_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_brackets (id, trade_id, tp_rank, quantity)
+            VALUES ($1, $2, 1, 1)
+            """,
+            bracket_id,
+            trade["id"],
+        )
+        await db.execute(
+            """
+            INSERT INTO trade_orders_keryx (
+                id, trade_id, bracket_id, order_role, order_type,
+                intended_price, intended_quantity, tif,
+                ibkr_order_id, last_confirmed_at
+            ) VALUES (
+                $1, $2, $3, 'stop_loss', 'STP',
+                $4, 1, 'GTC',
+                999, NOW()
+            )
+            """,
+            uuid4(),
+            trade["id"],
+            bracket_id,
+            5985.0,
+        )
+
+        trades = await repo.get_open_trades_by_ticker(ticker="MES")
+        assert len(trades) == 1
+        result = trades[0]
+
+        assert "sl_intended_price" in result, (
+            "get_open_trades_by_ticker must LATERAL-join trade_orders_keryx "
+            "intent row for stop_loss role (Bug 13.2 / C2)"
+        )
+        assert float(result["sl_intended_price"]) == 5985.0
+
+
 class TestGetPendingTrades:
     """Tests for get_pending_trades method."""
 
@@ -1749,7 +1815,13 @@ class TestCreateTrade:
 
     @pytest.mark.asyncio
     async def test_creates_trade_with_required_fields(self, db):
-        """Should create a new open trade with required fields."""
+        """Should create a new pending trade with required fields.
+
+        Bug 13.3 fix (2026-05-14): default status flipped from 'open' to 'pending'
+        because BracketController.submit_bracket needs the trade in 'pending' (or
+        'closed' for resubmit) to place IBKR orders. Starting at 'open' produced
+        phantom rows when the broker call never happened.
+        """
         repo = TradeRepository(db)
 
         trade_data = {
@@ -1766,7 +1838,7 @@ class TestCreateTrade:
         trade = await repo.create_trade(trade_data)
 
         assert trade is not None
-        assert trade["status"] == "open"
+        assert trade["status"] == "pending"
         assert trade["ticker"] == "MES"
         # Direction is normalized to long/short in repository
         assert trade["direction"] == "long"
@@ -1849,6 +1921,52 @@ class TestCreateTrade:
         # Verify it exists in the database
         found = await db.fetchrow("SELECT id FROM trades WHERE id = $1", trade["id"])
         assert found is not None
+
+    @pytest.mark.asyncio
+    async def test_accepts_explicit_status_pending(self, db):
+        """T1.3: Bug 13.3 root-cause fix. create_trade accepts an explicit
+        `status` parameter; the repository no longer hardcodes 'open' in the
+        INSERT statement.
+
+        Callers (TradeService) pass 'pending' so submit_bracket sees the
+        precondition status the trade needs to be in when the broker
+        placement runs. Acceptance of the param is the load-bearing claim.
+        """
+        repo = TradeRepository(db)
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "status": "pending",
+                "exit_settings": {"stop_loss": {"initial": 30.0}},
+            }
+        )
+
+        assert trade["status"] == "pending"
+
+    @pytest.mark.asyncio
+    async def test_accepts_explicit_status_open_for_compat(self, db):
+        """T1.3 (pair): explicit 'open' is still honored. Used by tests that
+        want to bypass the pending lifecycle and operate directly on an open
+        trade row; the repository must not silently rewrite the status.
+        """
+        repo = TradeRepository(db)
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "status": "open",
+                "exit_settings": {"stop_loss": {"initial": 30.0}},
+            }
+        )
+
+        assert trade["status"] == "open"
 
     @pytest.mark.asyncio
     async def test_create_trade_normalizes_direction(self, db):

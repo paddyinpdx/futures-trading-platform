@@ -92,15 +92,15 @@ async def test_full_close_open_trade_cancels_brackets_and_flattens(tws_harness, 
         await tws_harness.bracket.submit_bracket(before, stop_price=stop_price_from(before))
         await wait_for_bracket_state(pool, trade_id, "open", timeout=120.0)
 
-        # Sanity check: we're really long 2 before the close.
-        net_before = await get_position_qty(ibkr, "MNQ")
+        # Keryx-derived 'open' state can lead IBKR's positions/portfolio
+        # streams — the bracket-state derivation reads from cached state
+        # that the orderStatus event populates, but ib.positions() can
+        # still be in transit. Block on the IBKR side before asserting or
+        # taking actions that depend on the broker view (close, modify).
+        # wait_for_portfolio_position is two-phase: broker truth via
+        # reqPositionsAsync then production cache; both must show net=2.
+        net_before = await wait_for_portfolio_position(ibkr, "MNQ", expected_qty=2)
         assert net_before == 2, f"pre-close IBKR position={net_before}, expected +2"
-
-        # Warm the portfolio cache so `_send_market_exit`'s get_positions()
-        # check sees +2. The close-side over-sell guard reads portfolio()
-        # (slower stream than positions()); without warming, the guard
-        # sees an empty portfolio and refuses the exit.
-        await wait_for_portfolio_position(ibkr, "MNQ", expected_qty=2)
 
         brackets = await fetch_brackets(pool, trade_id)
         sl_oids = [int(b["ibkr_stop_order_id"]) for b in brackets]
@@ -207,7 +207,11 @@ async def test_modify_stop_price_only_updates_all_bracket_sls(tws_harness, tws_c
         # parent's children may still be pre-active. Modifying an inactive
         # bracket child gets silently overridden when IBKR activates it
         # with its original params on parent fill. Wait for every bracket
-        # to derive 'open' (all parents filled) before modify.
+        # to derive 'open' (all parents filled, all SL/TP active) AND for
+        # IBKR's position stream to reflect both fills — Keryx-derived
+        # state can lead IBKR's order/position stream by a few hundred
+        # ms, and the modify path will hit IBKR before the bracket child
+        # has actually activated server-side.
         deadline = asyncio.get_event_loop().time() + 30.0
         states: list[str] = []
         while asyncio.get_event_loop().time() < deadline:
@@ -220,6 +224,12 @@ async def test_modify_stop_price_only_updates_all_bracket_sls(tws_harness, tws_c
             raise AssertionError(
                 f"Not every bracket converged to 'open' within 30s: states={states}"
             )
+
+        # IBKR-side: every parent must be reflected in the positions
+        # stream before we issue modify. Without this, modify hits IBKR
+        # while one of the bracket children is still PendingSubmit and
+        # gets silently overridden by IBKR's bracket-child activation.
+        await wait_for_portfolio_position(ibkr, "MNQ", expected_qty=2)
 
         # Tighten stop closer to entry — half the original distance.
         new_stop = mnq_round(market - 15.0)
@@ -271,10 +281,29 @@ async def test_modify_stop_price_only_updates_all_bracket_sls(tws_harness, tws_c
                 f"TP {tp_oid} terminated during SL-only modify — should be unchanged"
             )
 
-        # Bracket rows still 'open' — SL-only modify must not flip state.
-        for b in post_brackets:
-            state = await tws_harness.bracket.derive_state_for_bracket(b)
-            assert state == "open", f"bracket {b['tp_rank']} state={state!r}, expected 'open'"
+        # Post-modify, each bracket transitions 'open' → 'modifying' →
+        # 'open' as pending_since is set by request_modify and then
+        # cleared when IBKR's orderStatus event confirms the new price
+        # matches intent. The intermediate 'modifying' state is the
+        # explicit fix for the Bug 13.1 silent-revert race; the test
+        # asserts the bracket converges back to 'open' within a bounded
+        # window, not that it never left.
+        deadline = asyncio.get_event_loop().time() + 5.0
+        last_states: dict = {}
+        while asyncio.get_event_loop().time() < deadline:
+            last_states = {
+                int(b["tp_rank"]): await tws_harness.bracket.derive_state_for_bracket(b)
+                for b in post_brackets
+            }
+            if all(s == "open" for s in last_states.values()):
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError(
+                f"brackets did not return to 'open' within 5s after modify "
+                f"(last states={last_states}); pending_since not cleared by "
+                f"orderStatus confirmation — see _maybe_clear_pending_on_confirmation"
+            )
 
     finally:
         await cleanup_trade_rows(pool, [trade_id])

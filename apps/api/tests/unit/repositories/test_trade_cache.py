@@ -36,7 +36,13 @@ class TestCacheReadWriteRoundTrip:
 
     @pytest.mark.asyncio
     async def test_create_trade_readable_from_cache(self, db):
-        """create_trade → get_open_trades_by_ticker returns trade from cache."""
+        """create_trade → get_open_trades_by_ticker returns trade from cache.
+
+        Backtest mode: _create_trade in trade_service.py explicitly sets
+        status='open' (no broker, no fill callback to drive promotion).
+        This test bypasses _create_trade so it passes status='open' here
+        to match the live backtest behavior.
+        """
         repo = TradeRepository(db)
         enable_backtest_trade_cache()
 
@@ -46,6 +52,7 @@ class TestCacheReadWriteRoundTrip:
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
+                "status": "open",
                 "exit_settings": {
                     "stop_loss": {"initial": 10.0},
                     "targets": [
@@ -79,7 +86,11 @@ class TestCacheReadWriteRoundTrip:
 
     @pytest.mark.asyncio
     async def test_cache_matches_db(self, db):
-        """Cache data matches what DB has after flush."""
+        """Cache data matches what DB has after flush.
+
+        Backtest mode: status='open' explicit (see note in
+        test_create_trade_readable_from_cache).
+        """
         repo = TradeRepository(db)
         enable_backtest_trade_cache()
 
@@ -89,6 +100,7 @@ class TestCacheReadWriteRoundTrip:
                 "trading_account": "Test",
                 "direction": "short",
                 "entry_price": Decimal("6050.00"),
+                "status": "open",
                 "exit_settings": {"stop_loss": {"initial": 15.0}},
             }
         )
@@ -111,7 +123,11 @@ class TestCacheReadWriteRoundTrip:
 
     @pytest.mark.asyncio
     async def test_get_trade_by_id_from_cache(self, db):
-        """get_trade_by_id returns cached trade without DB hit."""
+        """get_trade_by_id returns cached trade without DB hit.
+
+        Backtest mode: status='open' explicit (see note in
+        test_create_trade_readable_from_cache).
+        """
         repo = TradeRepository(db)
         enable_backtest_trade_cache()
 
@@ -121,6 +137,7 @@ class TestCacheReadWriteRoundTrip:
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("5990.00"),
+                "status": "open",
                 "exit_settings": {"stop_loss": {"initial": 10.0}},
             }
         )

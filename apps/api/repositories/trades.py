@@ -1555,14 +1555,29 @@ class TradeRepository(BaseRepository):
             results.sort(key=lambda x: x.get("opened_at", datetime.min))
             return results
 
+        # LATERAL join trade_orders_keryx for the live SL intent price.
+        # Both brackets carry the same SL price (one trade = one stop, two
+        # parallel brackets), so we pick the first leg by creation order
+        # and surface it as ``sl_intended_price``. The transformer prefers
+        # this over the at-creation exit_settings.stop_loss.price template,
+        # which can become stale once an operator edits via Keryx UI or
+        # IBKR mobile.
         base_query = """
             SELECT
                 t.*,
                 c.qualification_details,
-                ta.source as alert_source
+                ta.source as alert_source,
+                sl_intent.sl_intended_price
             FROM trades t
             LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
             LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
+            LEFT JOIN LATERAL (
+                SELECT intended_price AS sl_intended_price
+                FROM trade_orders_keryx
+                WHERE trade_id = t.id AND order_role = 'stop_loss'
+                ORDER BY created_at ASC
+                LIMIT 1
+            ) sl_intent ON true
             WHERE t.status = 'open'
         """
         params: list[Union[str, datetime, UUID]] = []
@@ -1805,17 +1820,22 @@ class TradeRepository(BaseRepository):
         )
 
     async def create_trade(self, trade_data: TradeCreateInput) -> TradeRow:
-        """Create a new open trade.
+        """Create a new trade.
 
         Supports futures (MES, MNQ) and stocks/ETFs (SPY, QQQ).
         initial_quantity and remaining_quantity carry size; limit_price is
         plumbed through to the trade_orders_keryx entry leg by the caller.
+
+        Default status is 'pending'; BracketController.on_entry_fill drives
+        the 'pending' → 'open' promotion. Callers without a broker path
+        (backtest, paper-no-IBKR) pass status='open' explicitly.
         """
         import json
 
         opened_at = trade_data.get("opened_at")
         direction = _normalize_direction(trade_data.get("direction", "long"))
         quantity = trade_data.get("quantity", 1)
+        status = trade_data.get("status", "pending")
 
         if _bt_cache is not None:
             global _bt_active_count
@@ -1833,7 +1853,7 @@ class TradeRepository(BaseRepository):
                     "trade_alert_qualification_id": trade_data.get("trade_alert_qualification_id"),
                     "manual": trade_data.get("manual", False),
                     "exit_settings": trade_data.get("exit_settings"),
-                    "status": "open",
+                    "status": status,
                     "opened_at": opened_at or datetime.now(timezone.utc),
                     "closed_at": None,
                     "exit_price": None,
@@ -1871,8 +1891,8 @@ class TradeRepository(BaseRepository):
                 $1, $2, $3, $4,
                 $5, $5,
                 $6, $7,
-                $8, 'open', COALESCE($9, NOW()),
-                $10, $11
+                $8, $9, COALESCE($10, NOW()),
+                $11, $12
             ) RETURNING *
             """,
             trade_data.get("ticker"),
@@ -1883,6 +1903,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("trade_alert_qualification_id"),
             trade_data.get("manual", False),
             exit_settings,
+            status,
             opened_at,
             trade_data.get("backtest_run_id"),
             trade_data.get("contract_ticker"),

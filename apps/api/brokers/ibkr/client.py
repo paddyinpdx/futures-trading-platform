@@ -985,6 +985,25 @@ class IBKRClient:
             log_warning(f"Failed to query IBKR open orders: {e}")
             return []
 
+    async def find_broker_order(self, order_id: int) -> Optional[BrokerOpenOrderDict]:
+        """Return the broker-side projection of a single order by ID, or
+        None if no order with that id is tracked. Reads from the local
+        ``_orders`` cache kept in sync by ib_async's event stream — the
+        synchronous read path for callers that can't wait for an
+        orderStatusEvent (IBKR doesn't reliably emit one for a
+        status-unchanged modify).
+        """
+        if not self.is_connected():
+            return None
+        ib_trade = self._orders.get(int(order_id))
+        if ib_trade is None:
+            return None
+        try:
+            return self._project_open_order(ib_trade)
+        except Exception as e:  # noqa: BLE001 — projection must not crash callers
+            log_warning(f"find_broker_order({order_id}): projection failed: {e}")
+            return None
+
     async def find_orders_by_ref(self, order_ref: str) -> list[BrokerOpenOrderDict]:
         """Return any IBKR orders carrying this orderRef (open or recently completed).
 

@@ -296,8 +296,19 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
             # Extract stop loss — nested object
             sl_dict = cast("StopLossSettingsDict | None", exit_settings.get("stop_loss"))
             if isinstance(sl_dict, dict):
+                # Prefer live intent from trade_orders_keryx (joined in by
+                # the repo as ``sl_intended_price``) over the at-creation
+                # exit_settings template, which goes stale on every
+                # operator SL edit. Falls back for legacy rows without
+                # intent records.
+                # TODO: extend the same pattern to take_profit targets
+                # below; today only SL is intent-aware.
+                sl_intent = trade.get("sl_intended_price")
+                sl_price = safe_float(sl_intent) if sl_intent is not None else None
+                if sl_price is None:
+                    sl_price = safe_float(sl_dict.get("price"))
                 stop = {
-                    "price": safe_float(sl_dict.get("price")),
+                    "price": sl_price,
                     "level": sl_dict.get("level"),
                     "tvid": sl_dict.get("tvid"),
                     "updated_at": sl_dict.get("level_updated_at"),

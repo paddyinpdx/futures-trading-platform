@@ -2981,6 +2981,13 @@ class TradeService:
         if self._ibkr and not backtest_run_id:
             contract_ticker = self._ibkr.get_contract_ticker(ticker)
 
+        # Live broker path: start at 'pending'; on_entry_fill promotes to
+        # 'open' on confirmed fill. Backtest / paper-no-IBKR: 'open' now
+        # because no fill callback will run.
+        initial_status: Literal["pending", "open"] = (
+            "pending" if (self._ibkr and not backtest_run_id) else "open"
+        )
+
         # The qualification trace lives on trade_alert_qualifications, not
         # on the trade row.
         trade_data: TradeCreateInput = {
@@ -2996,6 +3003,7 @@ class TradeService:
             "backtest_run_id": UUID(backtest_run_id) if backtest_run_id else None,
             "alert_source": alert.get("source"),
             "contract_ticker": contract_ticker,
+            "status": initial_status,
         }
 
         # Create trade via repository
@@ -3020,8 +3028,10 @@ class TradeService:
                 trade, stop_price_for_broker, entry_limit_price=entry_limit_price
             )
             if entry_oid is None:
-                # Entry order failed — BracketController already cancelled the
-                # trade row; raise to abort the open_trade call up the stack.
+                # BracketController cancels the trade row on every failure
+                # path that returns None (build error, placement failure,
+                # phantom-open precondition). Raise to abort the
+                # open_trade call up the stack.
                 raise ValueError("Broker entry order failed — trade cancelled")
 
             # Re-read trade so callers see any trade-level updates the

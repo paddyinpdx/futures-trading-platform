@@ -265,6 +265,67 @@ class TestStoreOrderEvent:
         assert data["client_id"] == 1
 
     @pytest.mark.asyncio
+    async def test_price_only_modification_persists_to_mirror(self, service):
+        """T3.1 (Bug 13.2 / C1): a price-only modify (aux 5990 → 5985 on a
+        SL, status/filled/remaining unchanged) must invalidate the cache
+        and reach the upsert path.
+
+        Today's bug: the cache key was ``(status, filled, remaining)``, so
+        an aux-only change at IBKR (operator edits SL via the IBKR mobile
+        app, or BC issues a modify the broker accepts price-side only)
+        looked identical to the cached state and ``_store_order_event``
+        early-returned — never persisting to ``trade_orders_ibkr`` and
+        never running the B2 pending-clear check.
+
+        Fix: aux_price and limit_price participate in the cache key.
+        """
+        # Pre-warm the cache as if we had just stored a Submitted SL with
+        # aux 5990.
+        ib_trade_initial = _make_ib_trade(
+            ibkr_perm_id=8001,
+            order_id=900,
+            action="SELL",
+            order_type="STP",
+            quantity=1.0,
+            lmt_price=None,
+            aux_price=5990.0,
+            status="Submitted",
+            filled=0.0,
+            remaining=1.0,
+            log_times=[datetime(2026, 5, 14, 9, 30, tzinfo=timezone.utc)],
+        )
+        await service._store_order_event(ib_trade_initial)
+        assert service._orders_repo.upsert.await_count == 1
+
+        # Operator edits SL via IBKR mobile: aux 5990 → 5985. status/
+        # filled/remaining are identical to the cached row.
+        ib_trade_modified = _make_ib_trade(
+            ibkr_perm_id=8001,
+            order_id=900,
+            action="SELL",
+            order_type="STP",
+            quantity=1.0,
+            lmt_price=None,
+            aux_price=5985.0,
+            status="Submitted",
+            filled=0.0,
+            remaining=1.0,
+            log_times=[datetime(2026, 5, 14, 9, 31, tzinfo=timezone.utc)],
+        )
+
+        await service._store_order_event(ib_trade_modified)
+
+        # Today (cache key on status/filled/remaining only): upsert count
+        # stays at 1 — the modification is invisible to the mirror table.
+        # After C1: upsert fires again, persisting the new aux_price.
+        assert service._orders_repo.upsert.await_count == 2, (
+            "price-only modification must invalidate the cache so the mirror "
+            "table reflects the new aux_price (Bug 13.2 / C1)"
+        )
+        last_data = service._orders_repo.upsert.await_args[0][0]
+        assert last_data["aux_price"] == 5985.0
+
+    @pytest.mark.asyncio
     async def test_sync_pulled_filled_order_debounces_on_repeated_poll(self, service):
         """A second sync_orders call returning the same IBTrade must hit the
         debounce cache, not re-derive + re-upsert.

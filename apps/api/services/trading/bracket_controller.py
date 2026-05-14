@@ -38,7 +38,7 @@ import uuid
 from collections import deque
 from collections.abc import Awaitable
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Optional, cast
+from typing import TYPE_CHECKING, Optional, TypedDict, cast
 from uuid import UUID
 
 import pytz
@@ -51,6 +51,7 @@ from services.trading.bracket_state_derivation import (
     BrokerOrderState,
     derive_bracket_state,
 )
+from constants.ibkr import DRIFT_TOLERANCE, MODIFY_SETTLE_DELAY_S, broker_price_for_role
 from utils.logger import log_error, log_info, log_warning
 from utils.transformers import safe_jsonb
 
@@ -85,6 +86,17 @@ CANCEL_TIMEOUT_MS = 1500
 MODIFY_TOTAL_TIMEOUT_MS = 5000
 KILL_SWITCH_THRESHOLD = 3
 KILL_SWITCH_WINDOW = timedelta(minutes=5)
+
+
+class PendingLeg(TypedDict):
+    """A leg whose intent has just been marked pending and whose broker
+    confirmation is awaited by ``_confirm_modify_against_broker``."""
+
+    leg_id: UUID
+    ibkr_order_id: int
+    role: str
+    target_price: float
+
 
 # Option A first-fill-wins for LMT entries. Manual LMT trades with qty>=2
 # decompose into N parents at qty=1; when the first fills, we cancel the
@@ -281,6 +293,14 @@ class BracketController:
             await self._trade_logger.log_broker_error(
                 trade_id, "submit_bracket", f"unexpected status={current_status}"
             )
+            # status='open' here implies the row was created at 'open' but
+            # the broker call never happened — a phantom. Cancel so it
+            # doesn't surface as an open trade with no IBKR orders behind
+            # it. Other unexpected statuses ('closing', 'cancelled', etc.)
+            # are left alone — those mean a concurrent flow legitimately
+            # touched the trade and overriding would race.
+            if current_status == "open":
+                await self._trade_repo.cancel_trade(trade_id, status="cancelled")
             return None
 
         # Persist bracket rows first so order-id columns have a home before the
@@ -659,7 +679,7 @@ class BracketController:
         # Issue modifies in parallel. Each modify is independently atomic at IBKR.
         modify_tasks: list[asyncio.Future[bool]] = []
         descriptions: list[str] = []
-        pending_ids: list[UUID] = []
+        pending_legs: list[PendingLeg] = []
         for bracket in live_brackets:
             stop_oid_raw = bracket.get("ibkr_stop_order_id")
             tp_oid_raw = bracket.get("ibkr_tp_order_id")
@@ -683,7 +703,14 @@ class BracketController:
                             "reason": "modify_stop",
                         },
                     )
-                    pending_ids.append(sl_id)
+                    pending_legs.append(
+                        PendingLeg(
+                            leg_id=sl_id,
+                            ibkr_order_id=int(stop_oid_raw),
+                            role="stop_loss",
+                            target_price=float(new_stop_price),
+                        )
+                    )
                 modify_tasks.append(
                     asyncio.ensure_future(
                         self._ibkr.modify_order(int(stop_oid_raw), new_aux_price=new_stop_price)
@@ -711,7 +738,14 @@ class BracketController:
                             "reason": "modify_tp",
                         },
                     )
-                    pending_ids.append(tp_id)
+                    pending_legs.append(
+                        PendingLeg(
+                            leg_id=tp_id,
+                            ibkr_order_id=int(tp_oid_raw),
+                            role="take_profit",
+                            target_price=float(tp_price),
+                        )
+                    )
                 modify_tasks.append(
                     asyncio.ensure_future(
                         self._ibkr.modify_order(int(tp_oid_raw), new_limit_price=tp_price)
@@ -739,19 +773,61 @@ class BracketController:
             )
             return False, f"{failed_count} of {len(results)} modifies failed"
 
-        # IBKR accepted every modify. Clear pending_since on the intent rows
-        # so the next derive_state_for_bracket call returns 'open' rather
-        # than 'modifying'. Without this, the bracket stays stuck in
-        # 'modifying' indefinitely (no separate reconciler is wired up).
-        for intent_id in pending_ids:
-            await self._keryx_orders_repo.clear_pending(intent_id)
+        await self._confirm_modify_against_broker(pending_legs)
 
         elapsed_ms = int((datetime.now(pytz.UTC) - start).total_seconds() * 1000)
         await self._trade_logger.log(
             trade_id,
-            f"BRACKETS MODIFIED in {elapsed_ms}ms: {', '.join(descriptions)}",
+            f"BRACKETS MODIFY REQUESTED in {elapsed_ms}ms: {', '.join(descriptions)}",
         )
         return True, None
+
+    async def _confirm_modify_against_broker(self, pending_legs: list[PendingLeg]) -> None:
+        """Poll IBKR for each just-modified order; clear pending_since iff
+        broker price matches intent within DRIFT_TOLERANCE.
+
+        IBKR does not always emit orderStatus on a status-unchanged
+        modify, so without this synchronous confirmation a successful
+        modify can leave the bracket stuck in 'modifying' until the next
+        reconciler tick (~30s).
+        """
+        if not pending_legs:
+            return
+        await asyncio.sleep(MODIFY_SETTLE_DELAY_S)
+
+        for leg in pending_legs:
+            ibkr_order_id = leg["ibkr_order_id"]
+            try:
+                broker = await self._ibkr.find_broker_order(ibkr_order_id)
+            except Exception as e:  # noqa: BLE001 — broker poll must not break modify
+                log_warning(
+                    f"_confirm_modify_against_broker: find_broker_order({ibkr_order_id}) "
+                    f"failed: {e}"
+                )
+                continue
+            if broker is None:
+                continue
+
+            broker_price = broker_price_for_role(
+                leg["role"], aux=broker.get("aux_price"), limit=broker.get("limit_price")
+            )
+            if broker_price is None:
+                continue
+            if abs(broker_price - leg["target_price"]) > DRIFT_TOLERANCE:
+                # Broker still reports the old price (likely bracket-child
+                # activation override). Leave pending set; next orderStatus
+                # event or the reconciler will resolve.
+                continue
+
+            try:
+                await self._keryx_orders_repo.confirm_pending_if_matches(
+                    leg["leg_id"], broker_price, DRIFT_TOLERANCE
+                )
+            except Exception as e:  # noqa: BLE001 — DB failure must not break the call
+                log_warning(
+                    f"_confirm_modify_against_broker: confirm_pending_if_matches "
+                    f"({leg['leg_id']}) failed: {e}"
+                )
 
     # ------------------------------------------------------------------
     # Close: shape (a) — combined market exit + explicit child cancels
@@ -800,9 +876,12 @@ class BracketController:
         await self._trade_repo.set_closing(trade_id)
         trade = await self._trade_repo.get_trade_by_id(trade_id) or trade
 
-        # Step 1: cancel all TPs across live brackets.
+        # Step 1: cancel all TPs across live brackets. A bracket in
+        # 'modifying' (LIVE_BRACKET_STATES includes it) has a pending modify
+        # in flight but is still alive at IBKR — cancel it too, otherwise
+        # orphan TP/SL orders persist after close.
         for b in brackets:
-            if bracket_states.get(b["id"]) != "open":
+            if bracket_states.get(b["id"]) not in LIVE_BRACKET_STATES:
                 continue
             tp_oid = b.get("ibkr_tp_order_id")
             if tp_oid:
@@ -817,7 +896,7 @@ class BracketController:
 
         # Step 3: cancel SLs across live brackets (after MKT exit submitted).
         for b in brackets:
-            if bracket_states.get(b["id"]) != "open":
+            if bracket_states.get(b["id"]) not in LIVE_BRACKET_STATES:
                 continue
             stop_oid = b.get("ibkr_stop_order_id")
             if stop_oid:
