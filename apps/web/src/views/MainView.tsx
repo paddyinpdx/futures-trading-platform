@@ -78,7 +78,7 @@ export function MainView() {
       stop_price: order.stop?.price,
       price_profit_target: order.price_profit_target,
       trading_account: order.trading_account,
-      quantity: order.quantity,
+      quantity: order.initial_quantity,
       targets: order.targets
         ?.filter((t) => t.origin !== 'placeholder' && t.quantity > 0)
         .map((t) => ({

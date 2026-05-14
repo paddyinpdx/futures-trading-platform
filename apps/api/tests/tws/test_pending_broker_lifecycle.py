@@ -29,6 +29,7 @@ from tests.tws._helpers import (
     ALIVE_STATUSES,
     TERMINAL_STATUSES,
     cleanup_trade_rows,
+    fetch_brackets,
     fetch_trade,
     find_orders_by_id,
     insert_pending_trade_row,
@@ -96,7 +97,6 @@ async def test_pending_lmt_placed_and_cancelled_via_request_close(tws_harness, t
         before = await fetch_trade(pool, trade_id)
         assert before is not None
         assert before["status"] == "pending"
-        assert before["bracket_state"] == "pending"
         # Pre-submit: no trade_brackets rows exist yet (create_pending_trade
         # only writes the trades row; submit_bracket adds the bracket rows).
         pre_brackets = await pool.fetch(
@@ -109,14 +109,33 @@ async def test_pending_lmt_placed_and_cancelled_via_request_close(tws_harness, t
         )
         assert entry_oid is not None, "submit_bracket returned None — parent placement failed"
 
-        # Row should show awaiting_entry; bracket rows hold the entry order id.
+        # Post-submit: trade.status stays 'pending'; per-bracket derived state
+        # converges to 'awaiting_entry' once IBKR's openOrderEvent populates
+        # the client's order cache (race-prone — poll briefly).
         after_submit = await fetch_trade(pool, trade_id)
-        assert after_submit["bracket_state"] == "awaiting_entry"
+        assert after_submit["status"] == "pending"
+        post_brackets = await fetch_brackets(pool, trade_id)
+        deadline = asyncio.get_event_loop().time() + 3.0
+        last_states: dict[int, str] = {}
+        while asyncio.get_event_loop().time() < deadline:
+            last_states = {
+                b["tp_rank"]: await tws_harness.bracket.derive_state_for_bracket(b)
+                for b in post_brackets
+            }
+            if all(s == "awaiting_entry" for s in last_states.values()):
+                break
+            await asyncio.sleep(0.1)
+        assert all(s == "awaiting_entry" for s in last_states.values()), (
+            f"per-bracket derived state did not converge to 'awaiting_entry' "
+            f"within 3s; last seen={last_states}"
+        )
         bracket_rows = await pool.fetch(
-            "SELECT entry_order_id FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
+            "SELECT ibkr_entry_order_id FROM trade_brackets WHERE trade_id = $1 ORDER BY tp_rank",
             trade_id,
         )
-        persisted_oids = {int(r["entry_order_id"]) for r in bracket_rows if r["entry_order_id"]}
+        persisted_oids = {
+            int(r["ibkr_entry_order_id"]) for r in bracket_rows if r["ibkr_entry_order_id"]
+        }
         assert entry_oid in persisted_oids, (
             f"submit_bracket returned {entry_oid} but trade_brackets entry "
             f"order ids are {sorted(persisted_oids)}"
@@ -143,9 +162,8 @@ async def test_pending_lmt_placed_and_cancelled_via_request_close(tws_harness, t
         await _wait_status_at_ibkr(ibkr, entry_oid, TERMINAL_STATUSES, timeout=5.0)
 
         after_cancel = await fetch_trade(pool, trade_id)
-        assert after_cancel["bracket_state"] == "cancelled", (
-            f"bracket_state={after_cancel['bracket_state']!r}, "
-            "expected 'cancelled' after _cancel_parent_only"
+        assert after_cancel["status"] == "cancelled", (
+            f"status={after_cancel['status']!r}, expected 'cancelled' after _cancel_parent_only"
         )
 
     finally:
@@ -170,7 +188,7 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
          to bracket_state='cancelled'.
       2. reset_pending_for_resubmit restores trades.bracket_state='pending'
          AND deletes the cancelled trade_brackets rows so the next
-         submit_bracket's INSERT into (trade_id, target_index) succeeds.
+         submit_bracket's INSERT into (trade_id, tp_rank) succeeds.
       3. submit_bracket places fresh LMTs with new params.
 
     Verifies at IBKR that the OLD order is terminal and the NEW order is alive
@@ -202,11 +220,13 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
         assert old_entry_oid is not None
         await _wait_status_at_ibkr(ibkr, old_entry_oid, ALIVE_STATUSES, timeout=5.0)
         old_bracket_rows = await pool.fetch(
-            "SELECT entry_order_id FROM trade_brackets WHERE trade_id = $1",
+            "SELECT ibkr_entry_order_id FROM trade_brackets WHERE trade_id = $1",
             trade_id,
         )
-        old_entry_oids = {int(r["entry_order_id"]) for r in old_bracket_rows if r["entry_order_id"]}
-        assert old_entry_oids, "submit_bracket should have written entry_order_ids"
+        old_entry_oids = {
+            int(r["ibkr_entry_order_id"]) for r in old_bracket_rows if r["ibkr_entry_order_id"]
+        }
+        assert old_entry_oids, "submit_bracket should have written ibkr_entry_order_ids"
 
         # Step 2: cancel old at broker (router's first action on edit).
         after_submit = await fetch_trade(pool, trade_id)
@@ -216,10 +236,10 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
 
         # Step 3: reset broker state so submit_bracket's CAS will accept it.
         # Must also drop the cancelled trade_brackets rows or the next INSERT
-        # collides on UNIQUE (trade_id, target_index).
+        # collides on UNIQUE (trade_id, tp_rank).
         reset_row = await tws_harness.trade_repo.reset_pending_for_resubmit(trade_id)
         assert reset_row is not None, "reset_pending_for_resubmit CAS rejected"
-        assert reset_row["bracket_state"] == "pending"
+        assert reset_row["status"] == "pending"
         leftover = await pool.fetch("SELECT id FROM trade_brackets WHERE trade_id = $1", trade_id)
         assert leftover == [], (
             "reset_pending_for_resubmit must delete cancelled bracket rows so the "
@@ -227,12 +247,15 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
         )
 
         # Step 4: apply edit (new limit price + matching exit_settings.stop) and resubmit.
+        # entry_price on trades is the LMT anchor pre-submit; intended_price on
+        # the trade_orders_keryx entry leg gets repopulated by the next
+        # submit_bracket, so we don't write to trade_orders_keryx here.
         new_stop = round(new_limit - 30.0, 2)
         async with pool.acquire() as conn:
             await conn.execute(
                 """
                 UPDATE trades
-                SET limit_price = $1, entry_price = $1,
+                SET entry_price = $1,
                     exit_settings = jsonb_set(
                         exit_settings, '{stop_loss,price}', to_jsonb($2::numeric)
                     )
@@ -264,12 +287,29 @@ async def test_pending_edit_cancel_and_recreate_at_broker(tws_harness, tws_clean
 
         # DB row + bracket rows reflect the new broker state.
         after_resubmit = await fetch_trade(pool, trade_id)
-        assert after_resubmit["bracket_state"] == "awaiting_entry"
+        assert after_resubmit["status"] == "pending"
+        resubmit_brackets = await fetch_brackets(pool, trade_id)
+        deadline = asyncio.get_event_loop().time() + 3.0
+        resubmit_states: dict[int, str] = {}
+        while asyncio.get_event_loop().time() < deadline:
+            resubmit_states = {
+                b["tp_rank"]: await tws_harness.bracket.derive_state_for_bracket(b)
+                for b in resubmit_brackets
+            }
+            if all(s == "awaiting_entry" for s in resubmit_states.values()):
+                break
+            await asyncio.sleep(0.1)
+        assert all(s == "awaiting_entry" for s in resubmit_states.values()), (
+            f"resubmit per-bracket state did not converge to 'awaiting_entry' "
+            f"within 3s; last seen={resubmit_states}"
+        )
         new_bracket_rows = await pool.fetch(
-            "SELECT entry_order_id FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
+            "SELECT ibkr_entry_order_id FROM trade_brackets WHERE trade_id = $1 ORDER BY tp_rank",
             trade_id,
         )
-        new_entry_oids = {int(r["entry_order_id"]) for r in new_bracket_rows if r["entry_order_id"]}
+        new_entry_oids = {
+            int(r["ibkr_entry_order_id"]) for r in new_bracket_rows if r["ibkr_entry_order_id"]
+        }
         assert new_entry_oid in new_entry_oids, (
             f"submit_bracket returned {new_entry_oid} but trade_brackets entry "
             f"order ids are {sorted(new_entry_oids)}"
@@ -344,24 +384,23 @@ async def test_pending_marketable_lmt_fills_and_activates_to_open(tws_harness, t
         # completes _place_exits_with_defense.
         opened = await wait_for_bracket_state(pool, trade_id, "open", timeout=20.0)
 
-        # Headline atomicity assertion: status flipped alongside bracket_state
-        # during on_entry_fill — no zombie 'pending' state.
+        # Headline atomicity assertion: status flipped during on_entry_fill
+        # — no zombie 'pending' state.
         assert opened["status"] == "open", (
             f"status={opened['status']!r}, expected 'open' after fill — "
             "activate_pending_to_open did not flip status atomically"
         )
-        assert opened["bracket_state"] == "open"
 
         # Bracket is fully built: entry filled at IBKR, stop + TPs alive.
         # Under parallel-native-brackets, leg order IDs live on trade_brackets
         # rows, not denormalized columns on trades.
         bracket_rows = await pool.fetch(
-            "SELECT stop_order_id, tp_order_id FROM trade_brackets "
-            "WHERE trade_id = $1 ORDER BY target_index",
+            "SELECT ibkr_stop_order_id, ibkr_tp_order_id FROM trade_brackets "
+            "WHERE trade_id = $1 ORDER BY tp_rank",
             trade_id,
         )
-        stop_oids = [int(r["stop_order_id"]) for r in bracket_rows if r["stop_order_id"]]
-        tp_oids = [int(r["tp_order_id"]) for r in bracket_rows if r["tp_order_id"]]
+        stop_oids = [int(r["ibkr_stop_order_id"]) for r in bracket_rows if r["ibkr_stop_order_id"]]
+        tp_oids = [int(r["ibkr_tp_order_id"]) for r in bracket_rows if r["ibkr_tp_order_id"]]
         assert len(stop_oids) >= 1, f"expected at least 1 SL at IBKR, got {stop_oids}"
         assert len(tp_oids) >= 1, f"expected at least 1 TP at IBKR, got {tp_oids}"
 

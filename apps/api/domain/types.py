@@ -133,28 +133,27 @@ class BracketTPSlot(TypedDict):
     price: float
     quantity: int
     level: str
-    target_index: int  # 0 or 1
+    tp_rank: int  # 1 or 2 (1-based)
 
 
 class BracketRow(TypedDict, total=False):
     """A row from `trade_brackets` — one IBKR native bracket per Keryx trade-slot.
 
     Each row represents (parent + SL + TP) for one TP slot of one trade.
-    Trade.quantity = sum of bracket quantities. parent qty == sl qty == tp qty
+    initial_quantity = sum of bracket quantities. parent qty == sl qty == tp qty
     within a bracket. See plans/parallel-native-brackets.md.
+
+    Per-bracket lifecycle state is derived from trade_orders_keryx +
+    trade_orders_ibkr joins (not stored on the row).
     """
 
     id: UUID
     trade_id: UUID
-    target_index: int
+    tp_rank: int  # 1 or 2 (1-based)
     quantity: int
-    entry_order_id: Optional[str]
-    stop_order_id: Optional[str]
-    tp_order_id: Optional[str]
-    parent_status: Optional[str]
-    stop_status: Optional[str]
-    tp_status: Optional[str]
-    bracket_state: str
+    ibkr_entry_order_id: Optional[int]
+    ibkr_stop_order_id: Optional[int]
+    ibkr_tp_order_id: Optional[int]
     created_at: datetime
     updated_at: datetime
 
@@ -165,7 +164,7 @@ class NativeBracketResult(TypedDict):
     A native IBKR bracket: parent (entry) + SL child + TP child, glued by
     parentId chain. transmit=True only on the TP so all three submit as a
     single batch. IBKR's bracket primitive auto-cancels the sibling on
-    fill — no OCA group, no Keryx-side cleanup required for that path.
+    fill — Keryx-side cleanup is unnecessary on that path.
 
     On partial-placement failure, already-placed legs are cancelled before
     returning ok=False, so a False result implies no live orders at IBKR
@@ -173,14 +172,21 @@ class NativeBracketResult(TypedDict):
     """
 
     ok: bool
-    entry_order_id: Optional[int]
-    stop_order_id: Optional[int]
-    tp_order_id: Optional[int]
+    ibkr_entry_order_id: Optional[int]
+    ibkr_stop_order_id: Optional[int]
+    ibkr_tp_order_id: Optional[int]
     error: Optional[str]
 
 
 class TradeRow(TypedDict, total=False):
-    """Raw database row from trades table."""
+    """Raw database row from trades table.
+
+    Status is the single canonical lifecycle column with six values:
+    'pending_approval', 'pending', 'open', 'closing', 'closed', 'cancelled'.
+    Per-bracket transient states are derived from
+    trade_orders_keryx.pending_since (modifying) / ibkr_errors (degraded);
+    emergency close substate is recorded on trade_exits.exit_reason.
+    """
 
     # Required fields
     id: UUID
@@ -194,31 +200,18 @@ class TradeRow(TypedDict, total=False):
     closed_at: Optional[datetime]
     exit_price: Optional[Decimal]
     pnl_points: Optional[Decimal]
-    status: str  # "open", "closed", "pending"
+    status: str  # see docstring for canonical values
     tighter_stop_triggered: bool
     max_drawdown_pts: Decimal
-    tags: str
     peak_pnl_pts: Decimal
-    live: bool
-    price_source: str
-    config_snapshot: Optional[JsonValue]
     trade_alert_qualification_id: Optional[UUID]
     manual: bool
-    limit_price: Optional[Decimal]
-    ema_reclaimed: bool
-    ema_reclaim_start: Optional[datetime]
     backtest_run_id: Optional[UUID]
-    quantity: int
     exit_settings: Optional[JsonValue]
-    ema_at_open: Optional[Decimal]
-    expires_at: Optional[datetime]  # Time-based expiration for pending orders
-    # Scale-out fields
+    contract_ticker: Optional[str]
+    # Scale-out
     remaining_quantity: int
     initial_quantity: int
-    # Exit order tracking
-    exit_order_ids: list[str]
-    # Bracket lifecycle state (see services/trading/bracket_controller.py)
-    bracket_state: str
 
 
 class TradeRowWithContext(TradeRow):
@@ -243,7 +236,11 @@ class TradePnlRow(TypedDict):
 
 
 class PendingOrderSummaryDict(TypedDict):
-    """Partial trade row for pending limit orders summary."""
+    """Partial trade row for pending limit orders summary.
+
+    limit_price is sourced from trade_orders_keryx.intended_price WHERE
+    order_role='entry' (joined in the repository query — not a trades column).
+    """
 
     id: UUID
     direction: str
@@ -290,25 +287,25 @@ class PartialExitFieldsDict(TypedDict, total=False):
 
 
 class TradeCreateInput(TypedDict, total=False):
-    """Input data for creating a new trade."""
+    """Input data for creating a new trade.
+
+    quantity here is the size-at-creation; the repository writes it to
+    initial_quantity and remaining_quantity. limit_price is plumbed
+    through to the trade_orders_keryx entry leg by the repository (not
+    stored on the trades row).
+    """
 
     ticker: str
     direction: str
     entry_price: Decimal
     trading_account: Optional[str]  # Optional for pending trades
     quantity: int
-    live: bool
-    price_source: str
     manual: bool
-    tags: str  # Comma-separated tags
     limit_price: Optional[Decimal]
     exit_settings: Optional[JsonValue]
     trade_alert_qualification_id: Optional[UUID]
     backtest_run_id: Optional[UUID]
-    config_snapshot: Optional[JsonValue]
     opened_at: Optional[datetime]  # For backtests
-    ema_at_open: Optional[Decimal]  # EMA price at trade entry for exit tracking
-    expires_at: Optional[datetime]  # Time-based expiration for pending orders
     alert_source: Optional[str]  # Source (REV, FVGREV, etc.) — not a DB column, for cache only
     contract_ticker: Optional[str]  # IBKR resolved contract (e.g., "MNQM6")
 
@@ -329,10 +326,7 @@ class TradeUpdateInput(TypedDict, total=False):
     tighter_stop_triggered: bool
     max_drawdown_pts: Decimal
     peak_pnl_pts: Decimal
-    ema_reclaimed: bool
-    ema_reclaim_start: Optional[datetime]
     status: str
-    live: bool
 
 
 class PendingTradeUpdateInput(TypedDict, total=False):
@@ -614,7 +608,7 @@ class TradeAlertRow(TypedDict, total=False):
     created_at: datetime
     ticker: str
     source: str  # "REV", "MAC", "ORB", "FVGREV", etc.
-    direction: str  # "bullish" or "bearish"
+    bias: str  # "bullish" or "bearish"
     price: Decimal
     tv_alert_message: str
     icons: Optional[str]
@@ -643,7 +637,7 @@ class TradeAlertWithQualification(TypedDict, total=False):
     timestamp: datetime  # Aliased from created_at
     ticker: str
     source: str
-    direction: str
+    bias: str  # "bullish" or "bearish"
     price: Decimal
     tv_alert_message: str
     icons: Optional[str]
@@ -667,7 +661,7 @@ class TradeAlertForBacktest(TypedDict, total=False):
 
     id: UUID
     ticker: str
-    direction: str
+    bias: str  # "bullish" or "bearish"
     price: Decimal
     source: str
     tv_alert_message: str
@@ -892,10 +886,10 @@ class TradeExecutionIBKRRow(TypedDict, total=False):
     """Raw database row from trade_executions_ibkr table."""
 
     id: UUID
-    trade_id: Optional[UUID]
-    exec_id: str
-    order_id: int
-    perm_id: int
+    keryx_trade_id: Optional[UUID]
+    ibkr_exec_id: str
+    ibkr_order_id: int
+    ibkr_perm_id: int
     acct_number: str
     ticker: str
     side: str
@@ -917,9 +911,9 @@ class OpenPositionFillDict(TypedDict):
     """An IBKR fill linked to an open/closing Keryx trade, enriched with trade context."""
 
     id: UUID
-    trade_id: Optional[UUID]
-    exec_id: str
-    order_id: int
+    keryx_trade_id: Optional[UUID]
+    ibkr_exec_id: str
+    ibkr_order_id: int
     ticker: str
     side: str
     quantity: Decimal
@@ -946,10 +940,10 @@ class TradeExecutionIBKRInput(TypedDict, total=False):
     mixing required/optional — callers must provide all non-Optional fields.
     """
 
-    trade_id: Optional[UUID]
-    exec_id: str
-    order_id: int
-    perm_id: int
+    keryx_trade_id: Optional[UUID]
+    ibkr_exec_id: str
+    ibkr_order_id: int
+    ibkr_perm_id: int
     acct_number: str
     ticker: str
     side: str

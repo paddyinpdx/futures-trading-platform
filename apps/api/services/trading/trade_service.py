@@ -182,10 +182,14 @@ class TradeService:
                 self.trade_repo,
                 self._trade_logger,
                 exec_repo=self.repos.trade_executions_ibkr,
+                keryx_orders_repo=self.repos.trade_orders_keryx,
             )
             if ibkr_client is not None
             else None
         )
+        # Convenience alias for the Keryx-intent repository — used by the
+        # close path to look up the most recent exit-leg's broker order id.
+        self._keryx_orders_repo = self.repos.trade_orders_keryx
 
         self.price_provider = price_provider
 
@@ -588,7 +592,8 @@ class TradeService:
                 f"Failed to place pending order at broker; trade {trade['id']} cancelled."
             )
 
-        # Re-fetch so the second event carries the awaiting_entry bracket_state.
+        # Re-fetch so the second event carries any trade-level updates
+        # the bracket controller made (status, exit_settings).
         refreshed = await self.trade_repo.get_trade_by_id(trade["id"])
         if refreshed is None:
             raise RuntimeError(
@@ -756,8 +761,10 @@ class TradeService:
             and await self.trade_repo.trade_has_brackets(trade_id)
         ):
             # Enter closing state BEFORE placing exit order to avoid race condition
-            # where fill arrives before status is set to 'closing'
-            await self.trade_repo.set_closing(trade_id, datetime.now(pytz.UTC), reason)
+            # where fill arrives before status is set to 'closing'. Post-migration
+            # 145: set_closing only flips status; the 'when' / 'why' live on the
+            # trade_orders_keryx exit-leg row inserted by the close path.
+            await self.trade_repo.set_closing(trade_id)
 
             exit_success = await self._cancel_broker_orders_for_trade(trade)
             if not exit_success:
@@ -801,7 +808,7 @@ class TradeService:
         if not trade or trade.get("status") != "open":
             return None
 
-        initial_qty = int(trade.get("initial_quantity") or trade.get("quantity") or 0)
+        initial_qty = int(trade.get("initial_quantity") or 0)
         exits = await self.trade_repo.get_exits_for_trade(trade_id)
         exits_sum = int(sum(int(e.get("quantity") or 0) for e in exits))
         if initial_qty <= 0 or exits_sum < initial_qty:
@@ -1012,35 +1019,44 @@ class TradeService:
             )
             return
 
-        bracket = await self.trade_repo.find_bracket_by_order_id(order_id)
+        try:
+            order_id_int = int(order_id)
+        except (TypeError, ValueError):
+            log_warning(f"{log_prefix}: non-numeric order_id={order_id!r}; skipping")
+            return
+        bracket = await self.trade_repo.find_bracket_by_order_id(order_id_int)
         if bracket is None or bracket.get("trade_id") != trade_id:
             log_warning(f"{log_prefix}: no bracket for order {order_id} on trade {trade_id}")
             return
 
-        # Idempotency: a sibling fill or the safety-net poll racing the
-        # execDetailsEvent could re-enter this handler for the same bracket.
-        # The bracket-state CAS at the bottom would no-op silently, but
-        # returning early here also skips the redundant partial_close_trade
-        # call (which would raise PartialCloseRaceLostError) and the
-        # redundant event publish.
-        bracket_state = str(bracket.get("bracket_state") or "")
-        if bracket_state in TERMINAL_STATES:
+        # Idempotency: a sibling fill, the safety-net poll, or a reconnect
+        # sync could re-enter this handler for the same orderId. Pre-145 the
+        # check was against a Keryx-owned bracket_state column; post-145 the
+        # bracket's state is derived from broker truth, which is already
+        # 'closed' the moment IBKR reports the SL/TP Filled — i.e. before
+        # this handler does its bookkeeping. The right Keryx-side signal is
+        # the trade_exits row: it's written by partial_close_trade below
+        # tagged with this orderId, so a second invocation sees it and bails.
+        existing_exit = await self.trade_repo.find_trade_exit_by_order_id(trade_id, order_id_int)
+        if existing_exit is not None:
             log_info(
-                f"{log_prefix}: bracket {bracket['id']} already in {bracket_state!r} — "
-                f"skipping (idempotent re-entry)"
+                f"{log_prefix}: trade_exits row already booked for orderId={order_id} "
+                f"(exit_id={existing_exit['id']}) — skipping (idempotent re-entry)"
             )
             return
 
         if kind == "tp":
-            target_index = int(bracket.get("target_index", -1))
+            # tp_rank is 1-based (1 or 2); the JSONB targets list is 0-indexed.
+            tp_rank = int(bracket.get("tp_rank", 0))
             level = "unknown"
             es_raw = trade.get("exit_settings")
             if isinstance(es_raw, str):
                 es_raw = json.loads(es_raw)
             if isinstance(es_raw, dict):
                 targets_list = es_raw.get("targets")
-                if isinstance(targets_list, list) and 0 <= target_index < len(targets_list):
-                    t = targets_list[target_index]
+                array_idx = tp_rank - 1
+                if isinstance(targets_list, list) and 0 <= array_idx < len(targets_list):
+                    t = targets_list[array_idx]
                     if isinstance(t, dict):
                         level = str(t.get("level") or "unknown")
             exit_reason = f"tp:{level}"
@@ -1051,7 +1067,7 @@ class TradeService:
         # native parent-id bracket that resized a child to parent qty).
         remaining_now = trade.get("remaining_quantity")
         if remaining_now is None:
-            remaining_now = trade.get("quantity", 0)
+            remaining_now = trade.get("initial_quantity", 0)
         effective_qty = min(int(slice_qty), int(remaining_now))
         if effective_qty <= 0:
             log_warning(
@@ -1067,27 +1083,21 @@ class TradeService:
                 exit_price=fill_price,
                 exit_reason=exit_reason,
                 level_tvid=None,
+                ibkr_exit_order_id=order_id_int,
             )
         except PartialCloseRaceLostError:
             # Sibling fill (or another partial-close path) won the decrement
-            # race; this bracket still needs its DB state updated because
-            # IBKR has cancelled the sibling leg via native cleanup.
+            # race. Per-bracket state is derived from the order rows, so
+            # there's no column write needed here — IBKR has cancelled the
+            # sibling leg via native cleanup, and the next
+            # derive_state_for_bracket call will return 'closed'.
             log_warning(
                 f"{log_prefix}: trade {trade_id} order {order_id} lost partial-close "
-                f"race (slice={effective_qty}); marking bracket closed and skipping event"
+                f"race (slice={effective_qty}); skipping event"
             )
-            if is_final:
-                await self.trade_repo.update_bracket_state_row(
-                    bracket["id"], "closed", expected_state="open"
-                )
             return
 
-        # Mark the bracket closed — IBKR has already auto-cancelled its
-        # sibling leg, so there's no broker-side action needed.
-        if is_final:
-            await self.trade_repo.update_bracket_state_row(
-                bracket["id"], "closed", expected_state="open"
-            )
+        # No per-bracket column write — state derivation reads the order rows.
 
         # Publish partial-close event. When remaining=0 the trade was
         # already finalized inside partial_close_trade (TradeClosedEvent
@@ -1211,14 +1221,21 @@ class TradeService:
             return
 
         brackets = await self.trade_repo.get_brackets_for_trade(trade_id)
+        if self.bracket is None:
+            log_warning(
+                "handle_manual_close_fill: BracketController not wired; cannot derive bracket state"
+            )
+            return
+        live_brackets_unsorted: list[BracketRow] = []
+        for b in brackets:
+            if int(b.get("quantity") or 0) <= 0:
+                continue
+            state = await self.bracket.derive_state_for_bracket(b)
+            if state not in TERMINAL_STATES:
+                live_brackets_unsorted.append(b)
         live_brackets = sorted(
-            (
-                b
-                for b in brackets
-                if str(b.get("bracket_state") or "") not in TERMINAL_STATES
-                and int(b.get("quantity") or 0) > 0
-            ),
-            key=lambda b: int(b.get("target_index") or 0),
+            live_brackets_unsorted,
+            key=lambda b: int(b.get("tp_rank") or 0),
         )
         if not live_brackets:
             log_warning(
@@ -1278,8 +1295,8 @@ class TradeService:
         if self._ibkr is not None and self._ibkr.is_connected():
             for b in consumed:
                 for oid_key, oid in (
-                    ("stop_order_id", b.get("stop_order_id")),
-                    ("tp_order_id", b.get("tp_order_id")),
+                    ("ibkr_stop_order_id", b.get("ibkr_stop_order_id")),
+                    ("ibkr_tp_order_id", b.get("ibkr_tp_order_id")),
                 ):
                     if not oid:
                         continue
@@ -1290,9 +1307,7 @@ class TradeService:
                             f"handle_manual_close_fill: cancel {oid_key}={oid} on trade "
                             f"{trade_id} failed: {e}"
                         )
-
-        for b in consumed:
-            await self.trade_repo.update_bracket_state_row(b["id"], "closed", expected_state="open")
+        # Per-bracket state is now derived from order rows — no write needed.
 
         ticker = trade.get("ticker", "")
         display_ticker = trade.get("contract_ticker") or ticker
@@ -1361,11 +1376,14 @@ class TradeService:
         entry_price = float(trade["entry_price"])
         exit_price_float = float(exit_price)
         direction = trade.get("direction", "bullish")
-        # Use remaining_quantity for trades with partial exits, fall back to quantity
-        # IMPORTANT: Use explicit None check because 0 is a valid remaining_quantity
-        # (when partial_close_trade closes all remaining and calls close_trade)
+        # Use remaining_quantity for trades with partial exits, fall back to
+        # initial_quantity. IMPORTANT: explicit None check because 0 is a valid
+        # remaining_quantity (when partial_close_trade closes all remaining and
+        # calls close_trade).
         remaining_qty = trade.get("remaining_quantity")
-        quantity = remaining_qty if remaining_qty is not None else trade.get("quantity", 1)
+        quantity = int(
+            remaining_qty if remaining_qty is not None else trade.get("initial_quantity", 1)
+        )
 
         # Calculate P&L based on direction
         if direction in ("bullish", "long"):
@@ -1386,9 +1404,15 @@ class TradeService:
         # This ensures ALL exits appear in the exits breakdown, not just partial close exits
         if quantity > 0:
             context_time = simulation_timestamp or datetime.now(pytz.UTC)
-            # Use the last exit order ID from the trade (set by _cancel_broker_orders_for_trade)
-            exit_order_ids = trade.get("exit_order_ids") or []
-            final_exit_oid = exit_order_ids[-1] if exit_order_ids else None
+            # The exit order id lives on the trade_orders_keryx exit-leg
+            # row (order_role='exit'). Look up the most-recent exit leg.
+            final_exit_oid: int | None = None
+            keryx_exit_legs = await self._keryx_orders_repo.get_for_trade(trade_id)
+            for leg in keryx_exit_legs:
+                if leg.get("order_role") == "exit" and leg.get("ibkr_order_id"):
+                    candidate = leg.get("ibkr_order_id")
+                    if isinstance(candidate, int):
+                        final_exit_oid = candidate
             exit_data = PartialExitInput(
                 trade_id=trade_id,
                 quantity=quantity,
@@ -1396,14 +1420,14 @@ class TradeService:
                 exit_reason=reason,
                 pnl_points=raw_pnl,
                 closed_at=context_time,
-                exit_order_id=final_exit_oid,
+                ibkr_exit_order_id=final_exit_oid,
                 closed_by_ref=closed_by_ref,
             )
             await self.trade_repo.create_partial_exit(exit_data)
 
         # Compute pnl_points (weighted avg per contract across all exits)
         init_qty = trade.get("initial_quantity")
-        initial_quantity = init_qty if init_qty is not None else trade.get("quantity", 1)
+        initial_quantity = init_qty if init_qty is not None else 1
         divisor = contract_multiplier * initial_quantity
         pnl_points_value = float(pnl_dollars) / divisor if divisor else 0.0
 
@@ -1474,14 +1498,26 @@ class TradeService:
         return updated
 
     async def check_closing_timeouts(self, ticker: str) -> None:
-        """Alert on trades stuck in closing state. Called from price subscriber."""
+        """Alert on trades stuck in closing state. Called from price subscriber.
+
+        The "when did closing start?" timestamp lives on the
+        trade_orders_keryx exit-leg row as pending_since; pick the
+        most recent exit leg per trade.
+        """
         closing = await self.trade_repo.get_closing_trades(ticker)
         for trade in closing:
-            initiated = trade.get("ibkr_closing_initiated_at")
-            if not isinstance(initiated, datetime):
+            trade_id = trade["id"]
+            legs = await self._keryx_orders_repo.get_for_trade(trade_id)
+            exit_starts = [
+                leg.get("pending_since") for leg in legs if leg.get("order_role") == "exit"
+            ]
+            initiated = max(
+                (ts for ts in exit_starts if isinstance(ts, datetime)),
+                default=None,
+            )
+            if initiated is None:
                 continue
             elapsed = (datetime.now(pytz.UTC) - initiated).total_seconds()
-            trade_id = trade["id"]
             if elapsed > 30 and trade_id not in _closing_alerted:
                 _closing_alerted.add(trade_id)
                 log_error(
@@ -1504,6 +1540,7 @@ class TradeService:
         exit_reason: str,
         time_context: Optional[TimeContext] = None,
         level_tvid: Optional[str] = None,
+        ibkr_exit_order_id: Optional[int] = None,
     ) -> PartialCloseResultDict:
         """
         Close part of a trade (partial close at take-profit target).
@@ -1517,6 +1554,9 @@ class TradeService:
             exit_price: Price at which this partial exit occurs
             exit_reason: Reason for exit (target_1, target_2, stop_loss, runner_be_exit)
             time_context: For backtesting/simulation
+            ibkr_exit_order_id: IBKR orderId of the leg that fired (SL/TP/exit).
+                Stored on trade_exits so the SL/TP fill handlers can detect
+                idempotent re-entry via `trade_exit_exists_for_order_id`.
 
         Returns:
             Dict with exit details and updated trade state
@@ -1554,6 +1594,7 @@ class TradeService:
             pnl_points=pnl_points,
             closed_at=context_time,
             level_tvid=level_tvid,
+            ibkr_exit_order_id=ibkr_exit_order_id,
         )
         exit_record = await self.trade_repo.create_partial_exit(exit_data)
 
@@ -1943,7 +1984,12 @@ class TradeService:
         decisions = []
 
         for pending in pending_trades:
-            limit_price = float(pending.get("limit_price") or pending.get("entry_price", 0))
+            # limit_price comes from the trade_orders_keryx entry leg via the
+            # repository's LATERAL join; falls back to the trade's entry_price
+            # if the entry-leg row is missing.
+            raw_lp = pending.get("limit_price")
+            raw_ep = pending.get("entry_price")
+            limit_price = float(raw_lp if raw_lp is not None else (raw_ep or 0))  # type: ignore[arg-type]
             direction = pending.get("direction", "bullish")
 
             should_trigger = False
@@ -2015,14 +2061,18 @@ class TradeService:
             # correctly filter open trades during direction-change logic
             pending_run_id = pending_data.get("backtest_run_id")
             pending_run_id_str = str(pending_run_id) if pending_run_id else None
-            # Limit price for IBKR order (not the trigger price)
+            # Limit price for IBKR order (not the trigger price). Sourced
+            # from the trade_orders_keryx entry leg.
             limit_val = pending_data.get("limit_price")
-            pending_limit = float(limit_val) if limit_val else None
+            pending_limit = (
+                float(limit_val) if isinstance(limit_val, (int, float, Decimal, str)) else None
+            )
             # Pending trade's stored quantity reflects the user's modal choice
             # (or the qualification-adjusted quantity for alert-driven pendings).
             # Without this, _create_trade falls back to profile default and
-            # ignores the user's explicit quantity.
-            pending_qty_val = pending_data.get("quantity")
+            # ignores the user's explicit quantity. The column is
+            # initial_quantity.
+            pending_qty_val = pending_data.get("initial_quantity")
             pending_qty = int(pending_qty_val) if pending_qty_val is not None else None
             trade = await self._create_trade(
                 decision.alert_id,
@@ -2079,23 +2129,24 @@ class TradeService:
         updated: List[TradeRow] = []
         for trade in open_trades:
             brackets = await self.trade_repo.get_brackets_for_trade(trade["id"])
-            entry_oids: list[str] = [
-                str(b["entry_order_id"]) for b in brackets if b.get("entry_order_id")
+            entry_oids: list[int] = [
+                int(oid) for b in brackets if (oid := b.get("ibkr_entry_order_id")) is not None
             ]
             if not entry_oids:
                 continue
 
             # The entry-price correction below races the IBKR fill-event
             # handler in ``BracketController.on_entry_fill``; if we land here
-            # while bracket_state is ``awaiting_entry`` (or ``modifying`` from a
-            # concurrent dynamic-level update), ``request_modify`` would reject
-            # with ``cannot modify in bracket_state=...`` and log a spurious
-            # broker error. The correction is idempotent across ticks — next
-            # tick the brackets are 'open' and the same slippage resolves
-            # cleanly. Stop-fill detection later in this loop has no such
-            # state coupling and runs regardless.
-            current_bracket_state = str(trade.get("bracket_state") or "")
-            entry_correction_allowed = current_bracket_state in ("open", "degraded")
+            # while the bracket is still awaiting_entry (or a modify is in
+            # flight), ``request_modify`` would reject and log a spurious
+            # broker error. The correction is idempotent across ticks —
+            # next tick the brackets are 'open' and the same slippage
+            # resolves cleanly. Per-bracket state is derived from the
+            # order tables.
+            entry_correction_allowed = False
+            if brackets and self.bracket is not None:
+                first_state = await self.bracket.derive_state_for_bracket(brackets[0])
+                entry_correction_allowed = first_state == "open"
 
             # Check entry order fill price. Brackets are concurrent MKT entries
             # on liquid futures so fill prices match within a tick — the first
@@ -2212,7 +2263,7 @@ class TradeService:
                                     and t.get("level") != "remainder"
                                 ]
                                 if dropped and kl_targets:
-                                    total_qty = int(trade.get("quantity", 0))
+                                    total_qty = int(trade.get("initial_quantity", 0) or 0)
                                     new_qtys = distribute_contracts(
                                         total_qty, kl_distribution, len(kl_targets)
                                     )
@@ -2257,11 +2308,14 @@ class TradeService:
             # closed and decrements remaining_quantity by exactly that
             # bracket's qty. handle_sl_fill is idempotent (skips brackets
             # already in TERMINAL_STATES), so an event-then-poll race is safe.
+            if self.bracket is None:
+                continue
             for b in brackets:
-                stop_oid = b.get("stop_order_id")
+                stop_oid = b.get("ibkr_stop_order_id")
                 if not stop_oid:
                     continue
-                if str(b.get("bracket_state") or "") in TERMINAL_STATES:
+                derived_state = await self.bracket.derive_state_for_bracket(b)
+                if derived_state in TERMINAL_STATES:
                     continue
                 stop_status = await self._ibkr.get_order_status(int(stop_oid))
                 if not (stop_status and stop_status.get("status") == "Filled"):
@@ -2275,7 +2329,7 @@ class TradeService:
                 log_info(
                     f"check_live_orders: SL safety-net detected fill orderId={stop_oid} "
                     f"@ ${float(stop_fill_price):.2f} for trade {trade['id']} bracket "
-                    f"target_index={b.get('target_index')} — routing to handle_sl_fill"
+                    f"tp_rank={b.get('tp_rank')} — routing to handle_sl_fill"
                 )
                 await self._trade_logger.log(
                     trade["id"],
@@ -2539,7 +2593,6 @@ class TradeService:
 
         entry_price = Decimal(str(entry_price_float))
         log_debug(f"Entry price from price_provider: {entry_price}")
-        tags = ",".join(qualification_tags) if qualification_tags else ""
 
         # Get exit_settings and resolve to static prices BEFORE closing opposing trades.
         # Both live and backtest: exit_settings_config from active profile via subscriber
@@ -2579,7 +2632,8 @@ class TradeService:
                     ticker=ticker, backtest_run_id=_bt_uuid
                 )
                 _open_qty = sum(
-                    int(t.get("remaining_quantity") or t.get("quantity") or 0) for t in _open
+                    int(t.get("remaining_quantity") or t.get("initial_quantity") or 0)
+                    for t in _open
                 )
                 _available = _max_on - _open_qty
                 if _available < trade_quantity:
@@ -2666,12 +2720,6 @@ class TradeService:
                         f"(limit: ${dll:.0f}, buffer=10%), blocking new trade"
                     )
                     raise CircuitBreakerBlockedError(combined_pnl, dll)
-
-        # Determine price source
-        if is_backtest:
-            price_source = "backtest"
-        else:
-            price_source = "simulated"
 
         # Build unified targets[] list from take_profit settings
         unified_targets: list[TargetDict] = []
@@ -2915,13 +2963,10 @@ class TradeService:
             except Exception:  # noqa: BLE001 - graceful fallback to default
                 pass  # Use default if profile lookup fails
 
-        config_snapshot = {
-            "max_open_contracts_rth": max_open_contracts_rth,
-            "max_open_contracts_overnight": max_open_contracts_overnight,
-            "exit_settings": exit_settings_resolved,
-        }
-
-        config_json = json.dumps(config_snapshot)
+        # Per-trade snapshots of management caps + resolved exit settings are
+        # not persisted alongside the trade — backtests rely on the
+        # backtest_runs.config_snapshot row, and live trades read live config.
+        _ = (max_open_contracts_rth, max_open_contracts_overnight)
 
         # Determine if this is a manual trade
         is_manual = trade_alert_qualification_id is None
@@ -2931,7 +2976,8 @@ class TradeService:
         if self._ibkr and not backtest_run_id:
             contract_ticker = self._ibkr.get_contract_ticker(ticker)
 
-        # Build trade data dict
+        # The qualification trace lives on trade_alert_qualifications, not
+        # on the trade row.
         trade_data: TradeCreateInput = {
             "ticker": ticker,
             "trading_account": account_name,
@@ -2940,9 +2986,6 @@ class TradeService:
             "quantity": trade_quantity,
             "trade_alert_qualification_id": trade_alert_qualification_id,
             "manual": is_manual,
-            "tags": tags,
-            "price_source": price_source,
-            "config_snapshot": config_json,
             "exit_settings": exit_settings_json,
             "opened_at": simulation_timestamp,
             "backtest_run_id": UUID(backtest_run_id) if backtest_run_id else None,
@@ -2976,8 +3019,8 @@ class TradeService:
                 # trade row; raise to abort the open_trade call up the stack.
                 raise ValueError("Broker entry order failed — trade cancelled")
 
-            # Re-read trade so callers see the awaiting_entry bracket_state
-            # set by BracketController.
+            # Re-read trade so callers see any trade-level updates the
+            # bracket controller made (e.g. status flip on entry fill).
             updated_trade = await self.trade_repo.get_trade_by_id(trade["id"])
             if updated_trade:
                 trade = updated_trade
@@ -3177,7 +3220,7 @@ class TradeService:
             )
 
         if not await self._guard_open_against_ibkr_position(
-            trade_id, trade["ticker"], trade["direction"], int(trade["quantity"])
+            trade_id, trade["ticker"], trade["direction"], int(trade["initial_quantity"])
         ):
             return None
 
@@ -3256,7 +3299,7 @@ class TradeService:
         ticker = trade["ticker"]
         direction = trade["direction"]
         qty_val = trade.get("remaining_quantity")
-        quantity: int = qty_val if qty_val is not None else trade["quantity"]
+        quantity: int = qty_val if qty_val is not None else trade["initial_quantity"]
 
         # SAFETY: if Keryx already shows remaining=0 (every bracket SL/TP fill
         # has been processed and decremented), the position is flat in our view
@@ -3797,7 +3840,9 @@ class TradeService:
                     continue
 
                 remaining = trade.get("remaining_quantity")
-                quantity: int = remaining if remaining is not None else (trade.get("quantity") or 1)
+                quantity: int = (
+                    remaining if remaining is not None else (trade.get("initial_quantity") or 1)
+                )
                 entry_price = float(trade["entry_price"])
 
                 current_price = entry_price

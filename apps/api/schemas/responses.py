@@ -458,26 +458,33 @@ class TargetItem(BaseModel):
 class BracketItem(BaseModel):
     """One IBKR native bracket (parent + SL + TP) backing a slot of a Keryx trade.
 
-    A trade has one row per take-profit slot. Frontend joins ``target_index``
+    A trade has one row per take-profit slot. Frontend joins ``tp_rank``
     back to the trade's ``targets[]`` for the TP price and reads
-    ``stop.price`` for the SL price; the order IDs and ``bracket_state``
-    here describe the live IBKR side of that slot.
+    ``stop.price`` for the SL price; the IBKR order IDs describe the live
+    broker side. Per-leg / per-bracket status is no longer stored — the
+    backend derives bracket lifecycle from trade_orders_keryx + trade_orders_ibkr
+    via BracketStateDerivation and surfaces the result in ``derived_state``.
     """
 
     id: str = Field(description="Bracket UUID")
-    target_index: int = Field(description="Which TP slot this bracket serves (0 or 1)")
+    tp_rank: int = Field(description="Which TP slot this bracket serves (1 or 2, 1-based)")
     quantity: int = Field(description="Contracts on this bracket's parent leg")
-    entry_order_id: Optional[str] = Field(default=None, description="IBKR parent (entry) order id")
-    stop_order_id: Optional[str] = Field(default=None, description="IBKR stop child order id")
-    tp_order_id: Optional[str] = Field(default=None, description="IBKR TP child order id")
-    parent_status: Optional[str] = Field(default=None, description="IBKR parent leg status")
-    stop_status: Optional[str] = Field(default=None, description="IBKR stop leg status")
-    tp_status: Optional[str] = Field(default=None, description="IBKR TP leg status")
-    bracket_state: str = Field(
+    ibkr_entry_order_id: Optional[int] = Field(
+        default=None, description="IBKR parent (entry) order id (bigint)"
+    )
+    ibkr_stop_order_id: Optional[int] = Field(
+        default=None, description="IBKR stop child order id (bigint)"
+    )
+    ibkr_tp_order_id: Optional[int] = Field(
+        default=None, description="IBKR TP child order id (bigint)"
+    )
+    derived_state: Optional[str] = Field(
+        default=None,
         description=(
-            "Lifecycle state of this bracket: pending, awaiting_entry, open, "
-            "modifying, closing, degraded, closed, cancelled"
-        )
+            "Derived lifecycle state from trade_orders_keryx + trade_orders_ibkr: "
+            "pending, awaiting_entry, open, modifying, closing, closed, cancelled. "
+            "Not stored — computed at read time."
+        ),
     )
 
     class Config:
@@ -488,7 +495,11 @@ class BracketItem(BaseModel):
 
 
 class TradeItem(BaseModel):
-    """Trade item in a list (open trades from GET /trades)."""
+    """Trade item in a list (open trades from GET /trades).
+
+    Quantity is surfaced as initial_quantity; limit_price for pending trades
+    is sourced from trade_orders_keryx (entry leg).
+    """
 
     # Core identification
     id: Any = Field(description="Trade UUID")
@@ -501,7 +512,10 @@ class TradeItem(BaseModel):
     )
 
     # Position config
-    quantity: int = Field(default=1, description="Number of contracts/shares")
+    initial_quantity: int = Field(default=1, description="Original contract count")
+    remaining_quantity: Optional[int] = Field(
+        default=None, description="Contracts still open (None if closed)"
+    )
 
     # Instrument fields (derived from ticker)
     instrument_type: Optional[str] = Field(
@@ -513,7 +527,6 @@ class TradeItem(BaseModel):
 
     # Entry data
     entry_price: Optional[float] = Field(default=None, description="Entry price")
-    limit_price: Optional[float] = Field(default=None, description="Limit price for pending orders")
 
     # Exit data
     exit_price: Optional[float] = Field(default=None, description="Exit price")
@@ -535,14 +548,10 @@ class TradeItem(BaseModel):
     )
 
     # Management
-    config_snapshot: Optional[dict[str, Any]] = Field(
-        default=None, description="Config snapshot at entry"
-    )
     exit_settings: Optional[dict[str, Any]] = Field(
         default=None,
-        description="Resolved exit settings (stop_loss, take_profit)",
+        description="Resolved exit CONFIG (stop_loss, take_profit). Live SL/TP prices live on trade_orders_keryx.",
     )
-    price_source: Optional[str] = Field(default=None, description="Price source")
     manual: Optional[bool] = Field(default=None, description="Was trade manually created")
 
     # Qualification data
@@ -557,7 +566,6 @@ class TradeItem(BaseModel):
     )
 
     # Timestamps
-    created_at: Any = Field(default=None, description="Trade creation timestamp")
     opened_at: Optional[Any] = Field(default=None, description="Trade open timestamp")
     closed_at: Optional[Any] = Field(default=None, description="Trade close timestamp")
 
@@ -565,10 +573,6 @@ class TradeItem(BaseModel):
     backtest_run_id: Optional[Any] = Field(
         default=None, description="Backtest run ID if from backtest"
     )
-
-    # Additional fields
-    tags: Optional[str] = Field(default=None, description="Trade tags")
-    live: Optional[bool] = Field(default=None, description="Is live trade")
 
     class Config:
         extra = "forbid"
@@ -579,25 +583,26 @@ class PendingTradeItem(BaseModel):
 
     Uses the same base fields as open/closed trade responses (from
     transform_base_trade_fields + transform_target_fields), plus pending-specific
-    fields: limit_price, exit_reason.
+    fields: limit_price (from trade_orders_keryx entry leg), exit_reason.
     """
 
     id: Any = Field(description="Trade UUID")
     ticker: str = Field(description="Ticker symbol")
     direction: str = Field(description="Trade direction (long/short)")
-    status: str = Field(description="Trade status (pending, cancelled, expired, invalidated)")
-    quantity: int = Field(default=1, description="Number of contracts/shares")
-    initial_quantity: Optional[int] = Field(default=None, description="Original position size")
+    status: str = Field(description="Trade status (pending_approval, pending, cancelled)")
+    initial_quantity: int = Field(default=1, description="Original contract count")
     entry_price: float = Field(
         default=0, description="Entry price (same as limit price for pending)"
     )
     opened_at: Any = Field(description="When order was created")
     # Pending-specific fields
-    limit_price: Optional[float] = Field(default=None, description="Limit entry price")
+    limit_price: Optional[float] = Field(
+        default=None,
+        description="Limit entry price (sourced from trade_orders_keryx entry leg)",
+    )
     exit_reason: Optional[str] = Field(
         default=None,
-        description="Why pending order was cancelled: 'cancelled' (manual), "
-        "'expired' (market closed), 'invalidated' (setup invalidated).",
+        description="Why pending order was cancelled (only set when status='cancelled').",
     )
     # Exit settings (from transform_target_fields)
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
@@ -605,7 +610,7 @@ class PendingTradeItem(BaseModel):
     targets: Optional[list["TargetItem"]] = Field(default=None, description="Tiered TP targets")
     brackets: Optional[list[BracketItem]] = Field(
         default=None,
-        description="Per-slot IBKR native brackets (parent + SL + TP). One row per target_index.",
+        description="Per-slot IBKR native brackets (parent + SL + TP). One row per tp_rank.",
     )
 
     class Config:
@@ -627,7 +632,6 @@ class PendingTradesResponse(BaseModel):
                         "ticker": "MES",
                         "direction": "long",
                         "status": "pending",
-                        "quantity": 10,
                         "initial_quantity": 10,
                         "limit_price": 6050.00,
                         "price_profit_target": 6070.00,
@@ -709,9 +713,9 @@ class TradeExecutionItem(BaseModel):
     """Single IBKR execution/fill record."""
 
     id: str = Field(description="Execution record UUID")
-    exec_id: str = Field(description="IBKR execution ID")
-    order_id: int = Field(description="IBKR order ID")
-    trade_id: Optional[str] = Field(default=None, description="Linked Keryx trade UUID")
+    ibkr_exec_id: str = Field(description="IBKR execution ID")
+    ibkr_order_id: int = Field(description="IBKR order ID")
+    keryx_trade_id: Optional[str] = Field(default=None, description="Linked Keryx trade UUID")
     ticker: str = Field(description="Keryx ticker (MES, MNQ)")
     contract_ticker: Optional[str] = Field(
         default=None, description="IBKR contract ticker (e.g., MNQM6)"
@@ -756,12 +760,16 @@ class BrokerSyncResponse(BaseModel):
 
 
 class BrokerOrderItem(BaseModel):
-    """One row from trade_orders_ibkr (full lifecycle of a single IBKR order)."""
+    """One row from trade_orders_ibkr (full lifecycle of a single IBKR order).
+
+    IBKR identifiers carry the `ibkr_` prefix; the Keryx-side linkage is
+    `keryx_trade_id`.
+    """
 
     id: str = Field(description="Keryx row UUID")
-    perm_id: int = Field(description="IBKR permanent order ID (stable across sessions)")
-    order_id: int = Field(description="IBKR session-scoped order ID")
-    trade_id: Optional[str] = Field(default=None, description="Linked Keryx trade UUID")
+    ibkr_perm_id: int = Field(description="IBKR permanent order ID (stable across sessions)")
+    ibkr_order_id: int = Field(description="IBKR session-scoped order ID")
+    keryx_trade_id: Optional[str] = Field(default=None, description="Linked Keryx trade UUID")
     ticker: str = Field(description="Keryx ticker (e.g., MES, MNQ)")
     contract_ticker: Optional[str] = Field(default=None, description="IBKR contract symbol")
     action: str = Field(description="BUY or SELL")
@@ -770,9 +778,7 @@ class BrokerOrderItem(BaseModel):
     limit_price: Optional[float] = Field(default=None)
     aux_price: Optional[float] = Field(default=None, description="Stop trigger price")
     tif: Optional[str] = Field(default=None, description="DAY / GTC / GTD")
-    oca_group: Optional[str] = Field(default=None)
-    oca_type: Optional[int] = Field(default=None)
-    parent_order_id: Optional[int] = Field(default=None)
+    ibkr_parent_order_id: Optional[int] = Field(default=None)
     transmit: Optional[bool] = Field(default=None)
     outside_rth: Optional[bool] = Field(default=None)
     client_id: Optional[int] = Field(
@@ -856,9 +862,9 @@ class OpenPositionFillItem(BaseModel):
     """A fill linked to an open/closing Keryx trade."""
 
     id: str = Field(description="Execution record UUID")
-    exec_id: str = Field(description="IBKR execution ID")
-    order_id: int = Field(description="IBKR order ID")
-    trade_id: Optional[str] = Field(default=None, description="Linked Keryx trade UUID")
+    ibkr_exec_id: str = Field(description="IBKR execution ID")
+    ibkr_order_id: int = Field(description="IBKR order ID")
+    keryx_trade_id: Optional[str] = Field(default=None, description="Linked Keryx trade UUID")
     ticker: str
     side: str = Field(description="BOT or SLD")
     quantity: float = Field(description="Contracts filled")
@@ -1004,7 +1010,6 @@ class ClosedTradesResponse(BaseModel):
                         "direction": "long",
                         "entry_price": 6000.00,
                         "exit_price": 6020.50,
-                        "quantity": 10,
                         "initial_quantity": 10,
                         "pnl_dollars": 637.50,
                         "exit_reason": "tp:remainder",
@@ -1276,9 +1281,7 @@ class OpenPosition(BaseModel):
     tighter_stop_triggered: Optional[bool] = Field(
         default=False, description="Whether tighter stop was triggered"
     )
-    tags: Optional[str] = Field(default=None, description="Trade tags (comma-separated)")
     manual: Optional[bool] = Field(default=False, description="Whether manually entered")
-    price_source: Optional[str] = Field(default=None, description="Price data source")
 
     # Qualification
     qualification_details: Optional[dict[str, Any]] = Field(
@@ -1314,7 +1317,7 @@ class OpenPosition(BaseModel):
     # Native brackets (Chunk 7): one row per TP slot
     brackets: Optional[list[BracketItem]] = Field(
         default=None,
-        description="Per-slot IBKR native brackets (parent + SL + TP). One row per target_index.",
+        description="Per-slot IBKR native brackets (parent + SL + TP). One row per tp_rank.",
     )
 
     class Config:
@@ -1331,10 +1334,9 @@ class ClosedPosition(BaseModel):
     direction: str = Field(description="Trade direction (long/short)")
 
     # Position config
-    quantity: int = Field(default=1, description="Number of contracts/shares")
+    initial_quantity: int = Field(default=1, description="Original contract count")
 
     # Partial exit fields
-    initial_quantity: Optional[int] = Field(default=None, description="Original position size")
     exits: Optional[list["PartialExitItem"]] = Field(
         default=None, description="All exits for trades with partial exits"
     )
@@ -1378,9 +1380,7 @@ class ClosedPosition(BaseModel):
     tighter_stop_triggered: Optional[bool] = Field(
         default=False, description="Whether tighter stop was triggered"
     )
-    tags: Optional[str] = Field(default=None, description="Trade tags (comma-separated)")
     manual: Optional[bool] = Field(default=False, description="Whether manually entered")
-    price_source: Optional[str] = Field(default=None, description="Price data source")
 
     # Qualification
     qualification_details: Optional[dict[str, Any]] = Field(
@@ -1422,7 +1422,7 @@ class ClosedPosition(BaseModel):
     # Native brackets (Chunk 7): one row per TP slot
     brackets: Optional[list[BracketItem]] = Field(
         default=None,
-        description="Per-slot IBKR native brackets (parent + SL + TP). One row per target_index.",
+        description="Per-slot IBKR native brackets (parent + SL + TP). One row per tp_rank.",
     )
 
     class Config:
@@ -1520,11 +1520,16 @@ class ZonesResponse(BaseModel):
 
 
 class TradeAlertItem(BaseModel):
-    """A trade alert record."""
+    """A trade alert record.
+
+    The directional field is `bias` ("bullish" / "bearish"), mirroring the
+    Pine indicator vocabulary. Trades use `direction` ("long" / "short");
+    alerts use `bias`.
+    """
 
     id: Any = Field(description="Alert UUID")
     ticker: str = Field(description="Ticker symbol")
-    direction: Optional[str] = Field(default=None, description="Trade direction")
+    bias: Optional[str] = Field(default=None, description="Alert bias (bullish/bearish)")
     price: Optional[float] = Field(default=None, description="Price at alert time")
     source: Optional[str] = Field(default=None, description="Alert source")
     icons: Optional[str] = Field(default=None, description="Display icons from indicator")

@@ -38,7 +38,7 @@ TpFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
 # incident.
 StopFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
 # Entry parent fill: (trade_id, entry_order_id, fill_qty, fill_price) -> None
-EntryFillCallback = Callable[[UUID, str, int, float], Awaitable[object]]
+EntryFillCallback = Callable[[UUID, int, int, float], Awaitable[object]]
 # Manual close fill from IBKR app: (trade_id, fill_price, slice_qty) -> None
 ManualCloseFillCallback = Callable[[UUID, float, int], Awaitable[object]]
 
@@ -57,6 +57,12 @@ class IBKRExecutionService:
         self._exec_repo = TradeExecutionIBKRRepository(db)
         self._orders_repo = TradeOrderIbkrRepository(db)
         self._trade_repo = TradeRepository(db)
+        # The reconciler consults trade_orders_keryx (order_role='exit')
+        # to decide whether an unattached fill is an exit vs a manual close
+        # from the IBKR app.
+        from repositories.trade_orders_keryx import TradeOrderKeryxRepository
+
+        self._keryx_orders_repo = TradeOrderKeryxRepository(db)
         # Debounce cache for order events. Both openOrderEvent and orderStatusEvent
         # fire frequently (often duplicated for the same transition). Skipping the
         # DB write when the perm_id's tuple hasn't changed avoids a hot-path UPSERT
@@ -173,10 +179,10 @@ class IBKRExecutionService:
 
         client_id_raw = getattr(execution, "clientId", None)
         data: TradeExecutionIBKRInput = {
-            "trade_id": trade_id,
-            "exec_id": execution.execId,
-            "order_id": execution.orderId,
-            "perm_id": execution.permId,
+            "keryx_trade_id": trade_id,
+            "ibkr_exec_id": execution.execId,
+            "ibkr_order_id": int(execution.orderId),
+            "ibkr_perm_id": int(execution.permId),
             "acct_number": execution.acctNumber,
             "ticker": keryx_ticker,
             "side": execution.side,
@@ -240,7 +246,7 @@ class IBKRExecutionService:
                 return
 
             updated = await self._exec_repo.update_commission(
-                exec_id=report.execId,
+                ibkr_exec_id=report.execId,
                 commission=commission,
                 commission_currency=report.currency or "USD",
                 realized_pnl=realized_pnl,
@@ -256,7 +262,7 @@ class IBKRExecutionService:
     async def _resolve_trade_id(self, order_id: int) -> Optional[UUID]:
         """Resolve Keryx trade_id from IBKR order_id."""
         try:
-            trade = await self._trade_repo.find_by_order_id(str(order_id))
+            trade = await self._trade_repo.find_by_order_id(int(order_id))
             if trade:
                 return trade["id"]
         except Exception as e:  # noqa: BLE001 - resolution failure is non-fatal
@@ -302,7 +308,7 @@ class IBKRExecutionService:
         if len(candidates) != 1:
             return None
         trade = candidates[0]
-        remaining = int(trade.get("remaining_quantity") or trade.get("quantity") or 0)
+        remaining = int(trade.get("remaining_quantity") or trade.get("initial_quantity") or 0)
         if remaining <= 0 or quantity > remaining:
             return None
 
@@ -342,11 +348,16 @@ class IBKRExecutionService:
             # Per-bracket lookup. The new design routes fills via trade_brackets:
             # any orderId belongs to at most one bracket, in one of three roles
             # (parent/stop/tp). Each role triggers a different downstream path.
-            bracket = await self._trade_repo.find_bracket_by_order_id(order_id_str)
+            bracket = await self._trade_repo.find_bracket_by_order_id(int(order_id))
 
-            is_bracket_entry = bracket is not None and bracket.get("entry_order_id") == order_id_str
-            is_bracket_tp = bracket is not None and bracket.get("tp_order_id") == order_id_str
-            is_bracket_stop = bracket is not None and bracket.get("stop_order_id") == order_id_str
+            order_id_int = int(order_id)
+            is_bracket_entry = (
+                bracket is not None and bracket.get("ibkr_entry_order_id") == order_id_int
+            )
+            is_bracket_tp = bracket is not None and bracket.get("ibkr_tp_order_id") == order_id_int
+            is_bracket_stop = (
+                bracket is not None and bracket.get("ibkr_stop_order_id") == order_id_int
+            )
 
             # Bracket parent fill: each bracket activates when its OWN parent
             # fills (qty=1 in the typical 2-bracket case). The on_entry_fill
@@ -362,7 +373,7 @@ class IBKRExecutionService:
                     return  # Partial fill on this bracket — wait for full.
                 fill_avg = avg_price if avg_price > 0 else fill_price
                 await self._entry_fill_callback(
-                    trade_id, order_id_str, bracket_qty, float(fill_avg)
+                    trade_id, int(order_id_str), bracket_qty, float(fill_avg)
                 )
                 return
 
@@ -385,7 +396,7 @@ class IBKRExecutionService:
                 tp_vwap = tp_vwap_computed or (avg_price if avg_price > 0 else fill_price)
                 log_info(
                     f"TP fill slice for trade {trade_id}: orderId={order_id}, "
-                    f"target_index={bracket.get('target_index')}, "
+                    f"tp_rank={bracket.get('tp_rank')}, "
                     f"slice_qty={effective_slice}, cum_qty={cum_qty}, "
                     f"price=${tp_vwap:.2f}, final={is_final}"
                 )
@@ -426,7 +437,7 @@ class IBKRExecutionService:
                 sl_vwap = sl_vwap_computed or (avg_price if avg_price > 0 else fill_price)
                 log_info(
                     f"SL fill slice for trade {trade_id}: orderId={order_id}, "
-                    f"target_index={bracket.get('target_index')}, "
+                    f"tp_rank={bracket.get('tp_rank')}, "
                     f"slice_qty={effective_slice}, cum_qty={cum_qty}, "
                     f"price=${sl_vwap:.2f}, final={is_final}"
                 )
@@ -440,7 +451,15 @@ class IBKRExecutionService:
             # qty match the trade. Drive Keryx-side accounting through the
             # dedicated callback so the trade card reflects the manual
             # action and orphan SL/TP children get cancelled.
-            is_exit = order_id_str in (trade.get("exit_order_ids") or [])
+            try:
+                _oid_int = int(order_id_str)
+            except (TypeError, ValueError):
+                _oid_int = None
+            is_exit = False
+            if _oid_int is not None:
+                keryx_order = await self._keryx_orders_repo.get_by_ibkr_order_id(_oid_int)
+                if keryx_order is not None and keryx_order.get("order_role") == "exit":
+                    is_exit = True
             if (
                 eager_attributed
                 and not is_bracket_entry
@@ -478,8 +497,8 @@ class IBKRExecutionService:
             if not is_exit:
                 return
 
-            # Keryx-issued market exit fill (exit_order_ids[]) — finalize the
-            # closing trade or reconcile a partial-close exit row.
+            # Keryx-issued market exit fill (trade_orders_keryx order_role='exit')
+            # — finalize the closing trade or reconcile a partial-close exit row.
             vwap = await self._compute_order_vwap(order_id, trade_id=trade_id)
             if vwap is None:
                 vwap = avg_price if avg_price > 0 else fill_price
@@ -497,7 +516,9 @@ class IBKRExecutionService:
                 # Mirrors the TP/SL pattern at lines 378/419 — those got
                 # this fallback in d2a3559c; this branch was missed.
                 raw_remaining = trade.get("remaining_quantity")
-                remaining = raw_remaining if raw_remaining is not None else trade.get("quantity", 1)
+                remaining = (
+                    raw_remaining if raw_remaining is not None else trade.get("initial_quantity", 1)
+                )
                 is_final = await self._is_order_done(order_id)
                 if is_final is None:
                     is_final = cum_qty >= remaining
@@ -595,7 +616,9 @@ class IBKRExecutionService:
         for pre-migration exits). Then recalculates aggregate trade P&L.
         """
         try:
-            old_price = await self._trade_repo.reconcile_exit_by_order_id(trade_id, order_id, vwap)
+            old_price = await self._trade_repo.reconcile_exit_by_order_id(
+                trade_id, int(order_id), vwap
+            )
             # Recalculate aggregate trade pnl from all exit rows
             updated = await self._trade_repo.recalculate_trade_pnl(trade_id)
 
@@ -722,9 +745,9 @@ class IBKRExecutionService:
         submitted_at = log_entries[0].time if log_entries else (derived_submitted_at or now)
         last_status_at = log_entries[-1].time if log_entries else now
         data: TradeOrderIbkrInput = {
-            "perm_id": perm_id,
-            "order_id": order_id,
-            "trade_id": trade_id,
+            "ibkr_perm_id": perm_id,
+            "ibkr_order_id": order_id,
+            "keryx_trade_id": trade_id,
             "ticker": keryx_ticker,
             "contract_ticker": contract_ticker,
             "action": str(getattr(order, "action", "") or ""),
@@ -733,9 +756,7 @@ class IBKRExecutionService:
             "limit_price": _coerce_price(getattr(order, "lmtPrice", None)),
             "aux_price": _coerce_price(getattr(order, "auxPrice", None)),
             "tif": str(getattr(order, "tif", "") or "") or None,
-            "oca_group": str(getattr(order, "ocaGroup", "") or "") or None,
-            "oca_type": int(getattr(order, "ocaType", 0) or 0) or None,
-            "parent_order_id": int(getattr(order, "parentId", 0) or 0) or None,
+            "ibkr_parent_order_id": int(getattr(order, "parentId", 0) or 0) or None,
             "transmit": bool(getattr(order, "transmit", True)),
             "outside_rth": bool(getattr(order, "outsideRth", False)),
             "client_id": client_id_int,

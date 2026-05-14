@@ -84,7 +84,7 @@ from services.trading._placeholder_tp import (
     to_manual_target,
 )
 from services.trading.trade_logger import TradeLogger
-from utils.transformers import safe_jsonb, transform_pending_trade
+from utils.transformers import transform_pending_trade
 from utils.validation import parse_uuid
 
 router = APIRouter(prefix="/trades", tags=["Trades"])
@@ -302,7 +302,7 @@ async def _compute_unrealized_pnl(
             continue
 
         direction = trade.get("direction", "")
-        remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
+        remaining_qty = trade.get("remaining_quantity") or trade.get("initial_quantity", 1)
         multiplier = get_contract_multiplier(ticker) if ticker else 1
 
         if direction == "long":
@@ -396,7 +396,7 @@ async def get_trade_stats(
     if closed_trades:
         first = closed_trades[0]
         ticker = first.get("ticker", "")
-        qty = first.get("initial_quantity") or first.get("quantity", 1)
+        qty = first.get("initial_quantity", 1)
         multiplier = get_contract_multiplier(ticker) if ticker else 0
         if multiplier and qty:
             dollar_per_point = float(multiplier * qty)
@@ -512,7 +512,7 @@ async def get_open_trades(
             or entry_price
         )
 
-        remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
+        remaining_qty = trade.get("remaining_quantity") or trade.get("initial_quantity", 1)
         partial_exits = exits_by_trade.get(trade["id"], [])
 
         pnl = compute_open_trade_pnl(
@@ -656,7 +656,7 @@ async def get_closed_trades(
         exits = exits_by_trade.get(trade["id"], [])
         result = transform_closed_position(trade, exits)
         if exits:
-            result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
+            result["initial_quantity"] = trade.get("initial_quantity", 1)
             ticker = trade.get("ticker", "")
             mult = get_contract_multiplier(ticker) if ticker else 1
             result["exits"] = [transform_partial_exit(e, mult) for e in exits]
@@ -714,7 +714,7 @@ async def get_closed_trades(
         ticker = trade.get("ticker", "")
         multiplier = get_contract_multiplier(ticker) if ticker else 1
         rem = trade.get("remaining_quantity")
-        remaining_qty = rem if rem is not None else trade.get("quantity", 1)
+        remaining_qty = rem if rem is not None else trade.get("initial_quantity", 1)
         entry_price = float(trade.get("entry_price", 0))
         direction = trade.get("direction", "")
 
@@ -759,7 +759,7 @@ async def get_closed_trades(
             ticker = trade.get("ticker", "")
             multiplier = get_contract_multiplier(ticker) if ticker else 1
             rem = trade.get("remaining_quantity")
-            remaining_qty = rem if rem is not None else trade.get("quantity", 1)
+            remaining_qty = rem if rem is not None else trade.get("initial_quantity", 1)
             position["peak_pnl_pts"] = round(peak_pts, 2)
             position["peak_pnl_dollars"] = round(peak_pts * multiplier * remaining_qty, 2)
             position["max_drawdown_pts"] = round(dd_pts, 2)
@@ -828,9 +828,14 @@ async def cancel_pending_trade(
 
     await repos.trades.cancel_trade(trade_uuid)
 
-    limit_price_val = trade.get("limit_price")
+    entry_legs = await repos.trade_orders_keryx.get_for_trade(trade_uuid)
+    intended_price = next(
+        (leg.get("intended_price") for leg in entry_legs if leg.get("order_role") == "entry"),
+        None,
+    )
     log_info(
-        f"Cancelled pending {trade['direction']} order at ${float(limit_price_val) if limit_price_val else 0:.2f}"
+        f"Cancelled pending {trade['direction']} order at "
+        f"${float(intended_price) if intended_price else 0:.2f}"
     )
     return CancelTradeResponse(status="ok", message="Pending order cancelled")
 
@@ -865,7 +870,7 @@ async def update_trade_price_profit_target(
 
     entry_price = float(trade.get("entry_price") or 0)
     direction = trade.get("direction", "long")
-    remaining_qty = int(trade.get("remaining_quantity") or trade.get("quantity", 1))
+    remaining_qty = int(trade.get("remaining_quantity") or trade.get("initial_quantity", 1))
     is_long = direction in ("long", "bullish")
 
     import json
@@ -922,8 +927,10 @@ async def update_trade_price_profit_target(
         raise HTTPException(status_code=422, detail=str(e)) from e
 
     # Preserve the qty=0 'remainder' slot if the user didn't replace it. IBKR
-    # bracket TP order IDs are stored on `trade_brackets.tp_order_id`, NOT on
-    # `targets[].order_id`, so there's no orderId pointer to carry across edits.
+    # bracket TP order IDs live on `trade_brackets.ibkr_tp_order_id` (the
+    # post-migration bigint denorm cache; canonical Keryx-intent is on
+    # trade_orders_keryx), NOT on `targets[].order_id`, so there's no orderId
+    # pointer to carry across edits.
     existing_remainder = [
         t for t in existing_targets if isinstance(t, dict) and t.get("level") == "remainder"
     ]
@@ -1113,13 +1120,13 @@ async def update_pending_trade(
     updates = PendingTradeUpdateInput()
     if body.direction is not None:
         updates["direction"] = body.direction
+    # limit_price isn't a trades column — we still update entry_price
+    # (the alert-time anchor) when the limit changes, then write the new
+    # limit_price to trade_orders_keryx after the resubmit lands. SL/TP
+    # prices are config-only in exit_settings; live values live on
+    # trade_orders_keryx and the resubmit path repopulates them.
     if body.limit_price is not None:
-        updates["limit_price"] = body.limit_price
         updates["entry_price"] = body.limit_price
-    if body.price_stop_loss is not None:
-        updates["price_stop_loss"] = body.price_stop_loss
-    if body.price_profit_target is not None:
-        updates["price_profit_target"] = body.price_profit_target
     if body.quantity is not None:
         updates["quantity"] = body.quantity
     if body.targets is not None:
@@ -1131,7 +1138,18 @@ async def update_pending_trade(
             )
         updates["targets"] = [to_manual_target(t.points, t.quantity, t.level) for t in non_zero]
 
-    if not updates:
+    # SL / TP edits on a pending trade update the exit_settings JSONB directly.
+    # The pending trade has no live SL/TP at the broker yet (those are placed
+    # when the entry fills via the native bracket primitive), so a JSONB
+    # update is sufficient — submit_bracket reads exit_settings to build the
+    # SL/TP children when the entry fires.
+    exit_settings_patches: dict[str, float] = {}
+    if body.price_stop_loss is not None:
+        exit_settings_patches["stop_loss"] = float(body.price_stop_loss)
+    if body.price_profit_target is not None:
+        exit_settings_patches["take_profit"] = float(body.price_profit_target)
+
+    if not updates and not exit_settings_patches:
         raise ValidationError("No updates provided", code="NO_UPDATES")
 
     if needs_broker_recreate:
@@ -1159,19 +1177,24 @@ async def update_pending_trade(
         if not updated_trade:
             raise TradeNotFoundError(str(trade_uuid))
 
-        stop_loss_dict = (safe_jsonb(updated_trade.get("exit_settings")) or {}).get(
-            "stop_loss"
-        ) or {}
-        stop_loss_price = stop_loss_dict.get("price")
-        new_limit_val = updated_trade.get("limit_price")
-        new_limit = float(new_limit_val) if new_limit_val is not None else None
+        # exit_settings is config-only. The intended stop price for resubmit
+        # comes from body.price_stop_loss if the operator provided one;
+        # otherwise carry the previous trade_orders_keryx stop_loss intent
+        # forward.
+        keryx_pre = await repos.trade_orders_keryx.get_for_trade(trade_uuid)
+        prev_stop_intent = next(
+            (leg for leg in keryx_pre if leg.get("order_role") == "stop_loss"),
+            None,
+        )
+        prev_intended_price = prev_stop_intent.get("intended_price") if prev_stop_intent else None
+        stop_loss_price = (
+            float(body.price_stop_loss)
+            if body.price_stop_loss is not None
+            else (float(prev_intended_price) if prev_intended_price is not None else None)
+        )
+        new_limit = float(body.limit_price) if body.limit_price is not None else None
 
-        if (
-            stop_loss_price is None
-            or float(stop_loss_price) <= 0
-            or new_limit is None
-            or new_limit <= 0
-        ):
+        if stop_loss_price is None or stop_loss_price <= 0 or new_limit is None or new_limit <= 0:
             await repos.trades.cancel_trade(trade_uuid, status="cancelled")
             raise HTTPException(
                 status_code=422,
@@ -1209,11 +1232,57 @@ async def update_pending_trade(
             f"new_entry_order_id={new_entry_oid} new_limit=${new_limit:.2f}"
         )
     else:
-        updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)
-        if not updated_trade:
-            raise TradeNotFoundError(str(trade_uuid))
+        if updates:
+            updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)
+            if not updated_trade:
+                raise TradeNotFoundError(str(trade_uuid))
+        else:
+            updated_trade = trade
 
-        limit_price = updated_trade.get("limit_price")
+        # Apply SL/TP JSONB edits to exit_settings (config-only).
+        if exit_settings_patches:
+            await repos.trades.update_exit_settings_prices(
+                trade_uuid,
+                stop_loss_price=exit_settings_patches.get("stop_loss"),
+                take_profit_price=exit_settings_patches.get("take_profit"),
+            )
+            updated_trade = await repos.trades.get_trade_by_id(trade_uuid)
+            if not updated_trade:
+                raise TradeNotFoundError(str(trade_uuid))
+
+        # limit_price source is the entry leg's intent. Keep
+        # intended_price in sync with the operator's edit so the
+        # no-broker-recreate path doesn't drift from the row.
+        # (The broker-recreate path above repopulates intents via
+        # _place_broker_orders_for_trade.)
+        if body.limit_price is not None or body.quantity is not None:
+            entry_legs_pre = await repos.trade_orders_keryx.get_for_trade(trade_uuid)
+            entry_leg = next(
+                (leg for leg in entry_legs_pre if leg.get("order_role") == "entry"),
+                None,
+            )
+            if entry_leg is not None:
+                leg_id = entry_leg.get("id")
+                if leg_id is not None:
+                    await repos.trade_orders_keryx.update_intent(
+                        leg_id,
+                        intended_price=(
+                            float(body.limit_price) if body.limit_price is not None else None
+                        ),
+                        intended_quantity=(
+                            int(body.quantity) if body.quantity is not None else None
+                        ),
+                    )
+
+        entry_legs_after = await repos.trade_orders_keryx.get_for_trade(trade_uuid)
+        limit_price = next(
+            (
+                leg.get("intended_price")
+                for leg in entry_legs_after
+                if leg.get("order_role") == "entry"
+            ),
+            None,
+        )
         log_info(f"Updated pending order: limit=${float(limit_price) if limit_price else 0:.2f}")
 
     # Publish pending trade update event (triggers positions broadcast)
@@ -1304,7 +1373,9 @@ async def open_manual_trade(
             margin_label = "overnight"
 
         open_trades = await repos.trades.get_open_trades_by_ticker(ticker=body.ticker)
-        open_count = sum(t.get("remaining_quantity", t.get("quantity", 1)) for t in open_trades)
+        open_count = sum(
+            t.get("remaining_quantity", t.get("initial_quantity", 1)) for t in open_trades
+        )
         total_after = open_count + body.quantity
         if total_after > margin_cap:
             raise ValidationError(
@@ -1437,7 +1508,7 @@ async def close_trade_manually(
             operation="close",
         )
 
-    remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
+    remaining = trade.get("remaining_quantity", trade.get("initial_quantity", 1))
     if quantity is not None:
         if quantity < 1:
             raise InvalidTradeOperationError(
@@ -1663,15 +1734,15 @@ async def get_trade_executions(
 
     items = []
     for ex in executions:
-        trade_id_val = ex.get("trade_id")
+        trade_id_val = ex.get("keryx_trade_id")
         commission = ex.get("commission")
         realized_pnl = ex.get("realized_pnl")
         items.append(
             {
                 "id": str(ex["id"]),
-                "exec_id": ex["exec_id"],
-                "order_id": ex["order_id"],
-                "trade_id": str(trade_id_val) if trade_id_val else None,
+                "ibkr_exec_id": ex["ibkr_exec_id"],
+                "ibkr_order_id": ex["ibkr_order_id"],
+                "keryx_trade_id": str(trade_id_val) if trade_id_val else None,
                 "ticker": ex["ticker"],
                 "side": ex["side"],
                 "quantity": float(ex["quantity"]),

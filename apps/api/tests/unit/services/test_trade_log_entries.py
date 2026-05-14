@@ -41,25 +41,38 @@ def _make_mock_logger():
 
 def _attach_bracket_synth(service: IBKRExecutionService, trade: dict) -> None:
     """Wire `service._trade_repo.find_bracket_by_order_id` to return a synthesized
-    bracket dict when the queried order_id matches the trade's stop or a TP.
+    bracket dict when the queried order_id matches the trade's stop.
 
     Mirrors the new exec_service fill-routing path (find_bracket_by_order_id →
     is_bracket_stop / is_bracket_entry / is_bracket_tp) without requiring a
     real DB. Tests that already mock `_trade_repo` should call this after
     setting up `get_trade_by_id`.
+
+    Post-migration 145: the bracket order-id columns are bigint, so callers
+    pass ints; the synthesized stop id on the trade dict may still be a
+    string from older fixtures — coerce both sides for the comparison.
     """
 
-    async def _fake_find_bracket(order_id_str: str):
-        if trade.get("stop_order_id") == order_id_str:
+    async def _fake_find_bracket(ibkr_order_id):
+        stop_oid_raw = trade.get("ibkr_stop_order_id")
+        try:
+            stop_oid = int(stop_oid_raw) if stop_oid_raw is not None else None
+            requested = int(ibkr_order_id)
+        except (TypeError, ValueError):
+            return None
+        if stop_oid is not None and stop_oid == requested:
             return {
                 "id": uuid4(),
                 "trade_id": trade["id"],
-                "target_index": 0,
+                "tp_rank": 1,
                 "quantity": int(trade.get("quantity") or 1),
-                "entry_order_id": trade.get("entry_order_id"),
-                "stop_order_id": order_id_str,
-                "tp_order_id": None,
-                "bracket_state": "open",
+                "ibkr_entry_order_id": (
+                    int(trade["ibkr_entry_order_id"])
+                    if trade.get("ibkr_entry_order_id") is not None
+                    else None
+                ),
+                "ibkr_stop_order_id": stop_oid,
+                "ibkr_tp_order_id": None,
             }
         return None
 
@@ -276,7 +289,13 @@ class TestExitReconciliationLogs:
 
     @pytest.mark.asyncio
     async def test_reconcile_exit_order_fill_with_slippage(self):
-        """Exit order fill with slippage also writes EXIT RECONCILED log."""
+        """Exit order fill with slippage also writes EXIT RECONCILED log.
+
+        Post-migration 145: the Keryx-issued exit orderId is no longer stored
+        on `trades.exit_order_ids[]`; it lives on a `trade_orders_keryx` row
+        with `order_role='exit'`. The exec service detects "is this an exit
+        order?" via `get_by_ibkr_order_id`, so the mock wires that path.
+        """
         mock_db = MagicMock()
         service = IBKRExecutionService(mock_db)
 
@@ -284,9 +303,8 @@ class TestExitReconciliationLogs:
         trade = {
             "id": trade_id,
             "status": "closed",
-            "entry_order_id": "100",
-            "stop_order_id": "101",
-            "exit_order_ids": ["200"],
+            "ibkr_entry_order_id": 100,
+            "ibkr_stop_order_id": 101,
             "exit_price": Decimal("6060.00"),
             "pnl_points": Decimal("10.0"),
         }
@@ -303,6 +321,10 @@ class TestExitReconciliationLogs:
         _attach_bracket_synth(service, trade)
         service._exec_repo = MagicMock()
         service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
+        service._keryx_orders_repo = MagicMock()
+        service._keryx_orders_repo.get_by_ibkr_order_id = AsyncMock(
+            return_value={"order_role": "exit", "ibkr_order_id": 200}
+        )
 
         mock_logger = _make_mock_logger()
 
@@ -330,9 +352,8 @@ class TestExitReconciliationLogs:
         trade = {
             "id": trade_id,
             "status": "closed",
-            "entry_order_id": "100",
-            "stop_order_id": None,
-            "exit_order_ids": ["200"],
+            "ibkr_entry_order_id": 100,
+            "ibkr_stop_order_id": None,
             "exit_price": Decimal("6050.00"),
             "pnl_points": Decimal("10.0"),
         }
@@ -345,6 +366,10 @@ class TestExitReconciliationLogs:
         _attach_bracket_synth(service, trade)
         service._exec_repo = MagicMock()
         service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
+        service._keryx_orders_repo = MagicMock()
+        service._keryx_orders_repo.get_by_ibkr_order_id = AsyncMock(
+            return_value={"order_role": "exit", "ibkr_order_id": 200}
+        )
 
         mock_logger = _make_mock_logger()
 
@@ -367,8 +392,8 @@ class TestExitReconciliationLogs:
         trade = {
             "id": trade_id,
             "status": "closed",
-            "entry_order_id": "100",
-            "stop_order_id": "101",
+            "ibkr_entry_order_id": "100",
+            "ibkr_stop_order_id": "101",
             "exit_order_ids": [],
             "exit_price": Decimal("6050.00"),
             "pnl_points": Decimal("10.0"),

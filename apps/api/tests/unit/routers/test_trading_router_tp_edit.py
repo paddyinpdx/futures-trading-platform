@@ -60,7 +60,7 @@ def _open_long_trade_2tp(trade_id, *, quantity: int = 2, entry_price: float = 60
         "remaining_quantity": quantity,
         "entry_price": Decimal(str(entry_price)),
         "exit_settings": json.dumps({"stop_loss": {"price": 6040.0}, "targets": targets}),
-        "entry_order_id": "100",
+        "ibkr_entry_order_id": "100",
     }
 
 

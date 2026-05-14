@@ -164,7 +164,9 @@ class IBKRPositionsReconciliationService:
         issues: list[ReconciliationIssue] = []
         issues.extend(self._check_position_mismatch(open_trades, ibkr_positions))
         issues.extend(self._check_ghost_trades(open_trades, ibkr_positions))
-        issues.extend(self._check_orphan_orders(active_trades, ibkr_orders, brackets_by_trade))
+        issues.extend(
+            await self._check_orphan_orders(active_trades, ibkr_orders, brackets_by_trade)
+        )
         issues.extend(await self._check_stale_references(open_trades, brackets_by_trade))
         issues.extend(await self._check_unprotected_positions(open_trades, brackets_by_trade))
         # Ghost-fill recovery: a bracket SL/TP fill that landed in our ledger
@@ -274,9 +276,9 @@ class IBKRPositionsReconciliationService:
 
         Recovery mirrors the manual SQL operators have been running by hand
         (a6004633 + 18dc93c6 on 2026-05-12): derive total filled qty from
-        trade_executions_ibkr matching exit_order_ids[]; when it covers
-        remaining_quantity, write per-bracket trade_exits rows and flip
-        trades/trade_brackets to 'closed'. Idempotent — re-running on an
+        trade_executions_ibkr matching the trade_orders_keryx exit legs;
+        when it covers remaining_quantity, write per-bracket trade_exits
+        rows and flip trades to 'closed'. Idempotent — re-running on an
         already-closed trade is a no-op (it won't be in the stuck set).
         """
         if self._executions_repo is None or self._trade_service is None:
@@ -297,42 +299,24 @@ class IBKRPositionsReconciliationService:
         """Recover one stuck-closing trade by retrying the canonical finalize path.
 
         Computes VWAP from `trade_executions_ibkr` fills matching the trade's
-        `exit_order_ids[]`, then delegates to `TradeService.finalize_close` —
-        the same code path the live event handler invokes. That path writes a
-        single `trade_exits` row at the full remaining quantity, recomputes
-        pnl_points/peak/drawdown with the correct contract multiplier,
-        aggregates prior partial-exit P&L, calls TradeLogger, and publishes
-        `TradeClosedEvent` so the dashboard + TTS + WebSocket all see the
-        recovery.
+        trade_orders_keryx exit legs (order_role='exit'), then delegates to
+        `TradeService.finalize_close` — the same code path the live event
+        handler invokes.
 
-        The original finalize raise (Finding B's symptom) was almost
-        certainly a transient state — TradeLogger pool exhaustion, an FK
-        error during a write-storm, an asyncio task cancel during shutdown,
-        etc. After API restart, the retry should succeed cleanly. If it
-        still raises, the Finding B handler surfaces the new exception via
-        priority-2 Pushover with a full traceback; this recovery method
-        catches at the per-trade boundary so other stuck trades keep flowing.
-
-        Returns True iff finalize succeeded. Returns False when fills don't
-        yet cover remaining (wait), when there are no fills or no
-        exit_order_ids (different bug class — likely needs revert_closing
-        or operator review), or when finalize_close returns None
-        (trade left 'closing' state between our SELECT and the call —
-        parallel recovery raced us, or live finalize finally fired).
+        Returns True iff finalize succeeded.
         """
         assert self._executions_repo is not None  # caller checks
         assert self._trade_service is not None  # caller checks
         trade_id = trade["id"]
-        exit_order_ids_raw = trade.get("exit_order_ids") or []
-        if not exit_order_ids_raw:
-            return False
-        try:
-            exit_order_ids_int = [int(oid) for oid in exit_order_ids_raw]
-        except (TypeError, ValueError) as e:
-            log_error(
-                f"stuck-closing recovery: bad exit_order_ids on trade {trade_id}: "
-                f"{exit_order_ids_raw} ({e})"
-            )
+        keryx_legs = await self._trade_service.repos.trade_orders_keryx.get_for_trade(trade_id)
+        exit_order_ids_int: list[int] = []
+        for leg in keryx_legs:
+            if leg.get("order_role") != "exit":
+                continue
+            oid = leg.get("ibkr_order_id")
+            if isinstance(oid, int):
+                exit_order_ids_int.append(oid)
+        if not exit_order_ids_int:
             return False
 
         fills = await self._executions_repo.get_exit_fills_for_trade(trade_id, exit_order_ids_int)
@@ -458,7 +442,7 @@ class IBKRPositionsReconciliationService:
             ticker = t.get("ticker") or ""
             if ticker not in self._contracts:
                 continue
-            qty = int(t.get("remaining_quantity") or t.get("quantity") or 0)
+            qty = int(t.get("remaining_quantity") or t.get("initial_quantity") or 0)
             sign = 1 if t.get("direction") in ("long", "bullish") else -1
             keryx_by_ticker[ticker] = keryx_by_ticker.get(ticker, 0) + sign * qty
 
@@ -551,13 +535,13 @@ class IBKRPositionsReconciliationService:
                 )
         return issues
 
-    def _check_orphan_orders(
+    async def _check_orphan_orders(
         self,
         open_trades: list[TradeRow],
         ibkr_orders: list[BrokerOpenOrderDict],
         brackets_by_trade: dict[UUID, list[BracketRow]],
     ) -> list[ReconciliationIssue]:
-        known_oids = self._collect_known_order_ids(open_trades, brackets_by_trade)
+        known_oids = await self._collect_known_order_ids(open_trades, brackets_by_trade)
         issues: list[ReconciliationIssue] = []
         for o in ibkr_orders:
             # Only flag Keryx-issued orders (client_id=1). Manual orders from
@@ -597,8 +581,14 @@ class IBKRPositionsReconciliationService:
     ) -> list[ReconciliationIssue]:
         """Per-bracket stale-ref check. For each open trade, walk its
         trade_brackets rows and verify each non-terminal bracket's SL and TP
-        are alive at IBKR. SL+TP statuses are fetched in parallel per bracket."""
-        terminal_per_bracket = ("closed", "closed_emergency", "cancelled")
+        are alive at IBKR.
+
+        Per-bracket terminality is derived from the order tables. We
+        approximate "non-terminal" here as "has live ibkr_stop_order_id /
+        ibkr_tp_order_id columns" and check broker status — if both child
+        legs are alive at the broker the bracket isn't terminal, so a
+        divergent broker status surfaces as stale_ref.
+        """
         issues: list[ReconciliationIssue] = []
         for t in open_trades:
             tid = t.get("id")
@@ -606,14 +596,26 @@ class IBKRPositionsReconciliationService:
                 continue
             tid_short = str(tid)[:8]
             for b in brackets_by_trade.get(tid, []):
-                if str(b.get("bracket_state") or "") in terminal_per_bracket:
+                stop_oid = b.get("ibkr_stop_order_id")
+                tp_oid = b.get("ibkr_tp_order_id")
+                if not stop_oid and not tp_oid:
                     continue
-                stop_oid = b.get("stop_order_id")
-                tp_oid = b.get("tp_order_id")
                 stop_status, tp_status = await asyncio.gather(
                     self._ibkr.get_order_status(int(stop_oid)) if stop_oid else _none_status(),
                     self._ibkr.get_order_status(int(tp_oid)) if tp_oid else _none_status(),
                 )
+                # If both legs are terminal at IBKR (Filled+Cancelled), this
+                # bracket is closed — skip surfacing it as stale.
+                stop_terminal = stop_status is not None and stop_status.get("status") in (
+                    "Cancelled",
+                    "Filled",
+                )
+                tp_terminal = tp_status is not None and tp_status.get("status") in (
+                    "Cancelled",
+                    "Filled",
+                )
+                if stop_terminal and tp_terminal:
+                    continue
                 if (
                     stop_oid
                     and stop_status is not None
@@ -629,8 +631,8 @@ class IBKRPositionsReconciliationService:
                             ),
                             detail=(
                                 f"Keryx trade {tid_short} bracket "
-                                f"target_index={b.get('target_index')} tracks "
-                                f"stop_order_id={stop_oid} as live, but IBKR "
+                                f"tp_rank={b.get('tp_rank')} tracks "
+                                f"ibkr_stop_order_id={stop_oid} as live, but IBKR "
                                 f"reports it {stop_status['status']}."
                             ),
                         )
@@ -646,8 +648,8 @@ class IBKRPositionsReconciliationService:
                             ),
                             detail=(
                                 f"Keryx trade {tid_short} bracket "
-                                f"target_index={b.get('target_index')} tracks "
-                                f"tp_order_id={tp_oid} but IBKR reports Cancelled."
+                                f"tp_rank={b.get('tp_rank')} tracks "
+                                f"ibkr_tp_order_id={tp_oid} but IBKR reports Cancelled."
                             ),
                         )
                     )
@@ -691,8 +693,8 @@ class IBKRPositionsReconciliationService:
         for tid, brackets in brackets_by_trade.items():
             for b in brackets:
                 qty = int(b.get("quantity") or 0)
-                stop_oid = b.get("stop_order_id")
-                tp_oid = b.get("tp_order_id")
+                stop_oid = b.get("ibkr_stop_order_id")
+                tp_oid = b.get("ibkr_tp_order_id")
                 if stop_oid:
                     bracket_index[(tid, str(stop_oid))] = ("sl", qty, str(b.get("id") or ""))
                 if tp_oid:
@@ -766,41 +768,35 @@ class IBKRPositionsReconciliationService:
         open_trades: list[TradeRow],
         brackets_by_trade: dict[UUID, list[BracketRow]],
     ) -> list[ReconciliationIssue]:
-        """Open trade in bracket_state=open with no live stop AND no live TPs.
+        """Trade with status='open' but no live stop AND no live TPs at IBKR.
 
         Catches the bdb706db pattern: parent filled, position open, but the
-        exits were never placed (silent CAS failure upstream). The other 4
-        checks all stay silent because:
-          - position_mismatch: Keryx remaining_quantity matches IBKR net
-          - ghost_trade: IBKR has the position, so it's not ghosted
-          - orphan_order: there are no orders to flag
-          - stale_ref: stop_order_id was never set, nothing to look up
-
-        Skips transient bracket states (pending, awaiting_entry, placing_exits,
-        modifying, closing) because those legitimately have brief unprotected
-        windows during state transitions; alerting on them would be noise.
+        exits were never placed (silent failure upstream). Post-migration
+        145 we gate on trade.status='open' (rather than the dropped
+        bracket_state column) and check IBKR-side broker status for each
+        bracket's child legs.
         """
         issues: list[ReconciliationIssue] = []
         for t in open_trades:
             ticker = t.get("ticker") or ""
             if ticker not in self._contracts:
                 continue
-            if str(t.get("bracket_state") or "") != "open":
+            if str(t.get("status") or "") != "open":
                 continue
             remaining = int(t.get("remaining_quantity") or 0)
             if remaining <= 0:
                 continue
 
-            # Per-bracket protection: every open bracket must have a live SL
-            # or TP at IBKR. A trade with no open brackets at all is itself
-            # naked — that's the bdb706db pattern (trade open, exits never
-            # placed). Aggregate to a single per-trade alert.
             tid = t.get("id")
             if not isinstance(tid, UUID):
                 continue
             tid_short = str(tid)[:8]
             brackets = brackets_by_trade.get(tid, [])
-            open_brackets = [b for b in brackets if str(b.get("bracket_state") or "") == "open"]
+            # A bracket is "open" iff it has both child order ids set
+            # (entry has been placed and SL+TP are alive at the broker).
+            open_brackets = [
+                b for b in brackets if b.get("ibkr_stop_order_id") or b.get("ibkr_tp_order_id")
+            ]
 
             if not open_brackets:
                 # No bracket protecting the position — naked outright.
@@ -813,7 +809,7 @@ class IBKRPositionsReconciliationService:
                             f"qty={remaining} — NO WORKING EXITS AT IBKR"
                         ),
                         detail=(
-                            f"Trade {tid_short} is bracket_state=open with "
+                            f"Trade {tid_short} is status=open with "
                             f"remaining_quantity={remaining}, but no open brackets "
                             f"exist for this trade. Position is naked."
                         ),
@@ -825,17 +821,17 @@ class IBKRPositionsReconciliationService:
             alive_results = await asyncio.gather(
                 *(
                     asyncio.gather(
-                        self._order_is_alive(b.get("stop_order_id")),
-                        self._order_is_alive(b.get("tp_order_id")),
+                        self._order_is_alive(b.get("ibkr_stop_order_id")),
+                        self._order_is_alive(b.get("ibkr_tp_order_id")),
                     )
                     for b in open_brackets
                 )
             )
             unprotected: list[dict[str, object]] = [
                 {
-                    "target_index": b.get("target_index"),
-                    "stop_order_id": b.get("stop_order_id"),
-                    "tp_order_id": b.get("tp_order_id"),
+                    "tp_rank": b.get("tp_rank"),
+                    "ibkr_stop_order_id": b.get("ibkr_stop_order_id"),
+                    "ibkr_tp_order_id": b.get("ibkr_tp_order_id"),
                 }
                 for b, (stop_alive, tp_alive) in zip(open_brackets, alive_results, strict=True)
                 if not stop_alive and not tp_alive
@@ -852,7 +848,7 @@ class IBKRPositionsReconciliationService:
                         f"qty={remaining} — NO WORKING EXITS AT IBKR ({len(unprotected)} naked bracket(s))"
                     ),
                     detail=(
-                        f"Trade {tid_short} is bracket_state=open with "
+                        f"Trade {tid_short} is status=open with "
                         f"remaining_quantity={remaining}, but {len(unprotected)} "
                         f"of {len(open_brackets)} open brackets have neither SL "
                         f"nor TP alive at IBKR: {unprotected}"
@@ -982,7 +978,7 @@ class IBKRPositionsReconciliationService:
         # regression of the partial-close race that #1+#2 closed in
         # commit 7209e7e4), finalize from the existing trade_exits without
         # consulting trade_executions_ibkr at all.
-        initial_qty = int(trade.get("initial_quantity") or trade.get("quantity") or 0)
+        initial_qty = int(trade.get("initial_quantity") or 0)
         exits_sum = await self._trade_repo.sum_exit_quantities(tid)
         if initial_qty > 0 and exits_sum >= initial_qty:
             recovered = await self._trade_service.close_from_existing_exits(tid)
@@ -1013,7 +1009,7 @@ class IBKRPositionsReconciliationService:
                 ),
             )
 
-        expected_qty = int(trade.get("remaining_quantity") or trade.get("quantity") or 0)
+        expected_qty = int(trade.get("remaining_quantity") or trade.get("initial_quantity") or 0)
         actual_qty = sum(float(f["quantity"]) for f in fills)
         if abs(actual_qty - expected_qty) > 0.0001:
             return ReconciliationIssue(
@@ -1055,28 +1051,45 @@ class IBKRPositionsReconciliationService:
         status = await self._ibkr.get_order_status(int(order_id))
         return bool(status and status.get("status") in _ALIVE_STATUSES)
 
-    def _collect_known_order_ids(
+    async def _collect_known_order_ids(
         self,
         open_trades: list[TradeRow],
         brackets_by_trade: dict[UUID, list[BracketRow]],
     ) -> set[str]:
         """All IBKR order IDs Keryx considers 'owned' across open trades.
 
-        Walks per-bracket order IDs in `brackets_by_trade` plus
-        Keryx-issued MKT exit IDs in `exit_order_ids` on the trade row.
+        Walks per-bracket ibkr_*_order_id columns plus Keryx-issued exit
+        order ids from trade_orders_keryx (order_role='exit'). Post-migration
+        145 replaces the dropped trades.exit_order_ids[] array.
+
+        When _trade_service is not wired (e.g., the reconciler is running in
+        a context that doesn't need the full service graph), only the
+        per-bracket ids are returned — the exit-leg walk is skipped.
         """
         known: set[str] = set()
         for t in open_trades:
-            for exit_oid in t.get("exit_order_ids") or []:
-                if exit_oid:
-                    known.add(str(exit_oid))
             tid = t.get("id")
-            if isinstance(tid, UUID):
-                for b in brackets_by_trade.get(tid, []):
-                    for key in ("entry_order_id", "stop_order_id", "tp_order_id"):
-                        bracket_oid = b.get(key)
-                        if bracket_oid:
-                            known.add(str(bracket_oid))
+            if not isinstance(tid, UUID):
+                continue
+            # trade_orders_keryx exit legs — requires trade_service wiring.
+            if self._trade_service is not None:
+                keryx_legs = await self._trade_service.repos.trade_orders_keryx.get_for_trade(tid)
+                for leg in keryx_legs:
+                    if leg.get("order_role") != "exit":
+                        continue
+                    oid = leg.get("ibkr_order_id")
+                    if oid is not None:
+                        known.add(str(oid))
+            # Per-bracket entry/SL/TP ids
+            for b in brackets_by_trade.get(tid, []):
+                for key in (
+                    "ibkr_entry_order_id",
+                    "ibkr_stop_order_id",
+                    "ibkr_tp_order_id",
+                ):
+                    bracket_oid = b.get(key)
+                    if bracket_oid:
+                        known.add(str(bracket_oid))
         return known
 
 

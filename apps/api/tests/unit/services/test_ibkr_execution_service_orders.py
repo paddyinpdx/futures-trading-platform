@@ -1,7 +1,7 @@
 """Unit tests for IBKRExecutionService._store_order_event().
 
 Covers the IBTrade → trade_orders_ibkr upsert path: the projection of
-ib_async fields onto the repository input, the perm_id=0 skip rule, and
+ib_async fields onto the repository input, the ibkr_perm_id=0 skip rule, and
 trade_id resolution via the existing entry/stop/exit_order_ids lookup.
 """
 
@@ -35,7 +35,7 @@ def service(mock_db):
 
 def _make_ib_trade(
     *,
-    perm_id: int,
+    ibkr_perm_id: int,
     order_id: int,
     action: str = "BUY",
     order_type: str = "LMT",
@@ -64,7 +64,7 @@ def _make_ib_trade(
     ``trade.fills[].execution`` for sync-pulled order tests.
     """
     order = SimpleNamespace(
-        permId=perm_id,
+        permId=ibkr_perm_id,
         orderId=order_id,
         action=action,
         orderType=order_type,
@@ -99,8 +99,8 @@ def _make_ib_trade(
 class TestStoreOrderEvent:
     @pytest.mark.asyncio
     async def test_skips_untransmitted_order(self, service):
-        """perm_id == 0 means the order hasn't been transmitted to IBKR yet — skip."""
-        ib_trade = _make_ib_trade(perm_id=0, order_id=42)
+        """ibkr_perm_id == 0 means the order hasn't been transmitted to IBKR yet — skip."""
+        ib_trade = _make_ib_trade(ibkr_perm_id=0, order_id=42)
 
         await service._store_order_event(ib_trade)
 
@@ -112,7 +112,7 @@ class TestStoreOrderEvent:
         t0 = datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)
         t1 = datetime(2026, 5, 5, 10, 0, 5, tzinfo=timezone.utc)
         ib_trade = _make_ib_trade(
-            perm_id=12345,
+            ibkr_perm_id=12345,
             order_id=42,
             action="BUY",
             order_type="LMT",
@@ -129,8 +129,8 @@ class TestStoreOrderEvent:
 
         service._orders_repo.upsert.assert_awaited_once()
         data = service._orders_repo.upsert.await_args[0][0]
-        assert data["perm_id"] == 12345
-        assert data["order_id"] == 42
+        assert data["ibkr_perm_id"] == 12345
+        assert data["ibkr_order_id"] == 42
         assert data["action"] == "BUY"
         assert data["order_type"] == "LMT"
         assert data["quantity"] == 2.0
@@ -154,7 +154,7 @@ class TestStoreOrderEvent:
             return_value={"id": trade_id, "status": "open"}
         )
         ib_trade = _make_ib_trade(
-            perm_id=999,
+            ibkr_perm_id=999,
             order_id=42,
             log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
         )
@@ -162,14 +162,14 @@ class TestStoreOrderEvent:
         await service._store_order_event(ib_trade)
 
         data = service._orders_repo.upsert.await_args[0][0]
-        assert data["trade_id"] == trade_id
+        assert data["keryx_trade_id"] == trade_id
 
     @pytest.mark.asyncio
     async def test_unresolved_trade_id_is_none(self, service):
         """No matching trade → trade_id stays None (link_orphans backfills later)."""
         service._trade_repo.find_by_order_id = AsyncMock(return_value=None)
         ib_trade = _make_ib_trade(
-            perm_id=999,
+            ibkr_perm_id=999,
             order_id=42,
             log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
         )
@@ -177,13 +177,13 @@ class TestStoreOrderEvent:
         await service._store_order_event(ib_trade)
 
         data = service._orders_repo.upsert.await_args[0][0]
-        assert data["trade_id"] is None
+        assert data["keryx_trade_id"] is None
 
     @pytest.mark.asyncio
     async def test_filled_status_carries_avg_fill_price(self, service):
         """Filled orders pass avg_fill_price through (non-zero, non-nan)."""
         ib_trade = _make_ib_trade(
-            perm_id=2001,
+            ibkr_perm_id=2001,
             order_id=300,
             status="Filled",
             filled=1.0,
@@ -211,7 +211,7 @@ class TestStoreOrderEvent:
         fill_t0 = datetime(2026, 5, 6, 14, 17, 30, tzinfo=timezone.utc)
         fill_t1 = datetime(2026, 5, 6, 14, 17, 31, tzinfo=timezone.utc)
         ib_trade = _make_ib_trade(
-            perm_id=7001,
+            ibkr_perm_id=7001,
             order_id=800,
             action="BUY",
             order_type="MKT",
@@ -244,7 +244,7 @@ class TestStoreOrderEvent:
         """
         fill_t = datetime(2026, 5, 6, 14, 17, 30, tzinfo=timezone.utc)
         ib_trade = _make_ib_trade(
-            perm_id=7003,
+            ibkr_perm_id=7003,
             order_id=0,
             client_id=0,
             quantity=0.0,
@@ -261,7 +261,7 @@ class TestStoreOrderEvent:
         await service._store_order_event(ib_trade)
 
         data = service._orders_repo.upsert.await_args[0][0]
-        assert data["order_id"] == 84
+        assert data["ibkr_order_id"] == 84
         assert data["client_id"] == 1
 
     @pytest.mark.asyncio
@@ -275,7 +275,7 @@ class TestStoreOrderEvent:
         """
         fill_t = datetime(2026, 5, 6, 14, 17, 30, tzinfo=timezone.utc)
         ib_trade = _make_ib_trade(
-            perm_id=7002,
+            ibkr_perm_id=7002,
             order_id=801,
             quantity=0.0,
             status="Filled",
@@ -300,7 +300,7 @@ class TestStoreOrderEvent:
         log_t = datetime(2026, 5, 6, 14, 17, 0, tzinfo=timezone.utc)
         fill_t = datetime(2026, 5, 6, 14, 17, 30, tzinfo=timezone.utc)
         ib_trade = _make_ib_trade(
-            perm_id=7003,
+            ibkr_perm_id=7003,
             order_id=802,
             quantity=0.0,
             status="Filled",
@@ -323,7 +323,7 @@ class TestStoreOrderEvent:
         is filled_qty == 0; this guards against accidental scope creep.)
         """
         ib_trade = _make_ib_trade(
-            perm_id=7004,
+            ibkr_perm_id=7004,
             order_id=803,
             quantity=2.0,
             status="Filled",
@@ -342,17 +342,22 @@ class TestStoreOrderEvent:
         assert data["avg_fill_price"] == 28000.0
 
     @pytest.mark.asyncio
-    async def test_oca_stop_order_projects_aux_price(self, service):
-        """STP order in an OCA group surfaces aux_price + oca_group on the payload."""
+    async def test_stop_order_projects_aux_price_and_parent(self, service):
+        """STP order projects aux_price + ibkr_parent_order_id on the payload.
+
+        Post-migration 145: the OCA columns were dropped — native brackets
+        enforce the "exactly one exit fills" invariant via IBKR's bracket
+        primitive (parent + SL + TP children), not via OCA groups. The
+        parent_order_id rename to ibkr_parent_order_id is part of the same
+        prefix pass that renamed perm_id/order_id/trade_id.
+        """
         ib_trade = _make_ib_trade(
-            perm_id=3001,
+            ibkr_perm_id=3001,
             order_id=400,
             action="SELL",
             order_type="STP",
             lmt_price=None,
             aux_price=5950.0,
-            oca_group="kx_t_abc123",
-            oca_type=2,
             parent_id=399,
             log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
         )
@@ -363,16 +368,17 @@ class TestStoreOrderEvent:
         assert data["order_type"] == "STP"
         assert data["limit_price"] is None  # 0.0 coerced
         assert data["aux_price"] == 5950.0
-        assert data["oca_group"] == "kx_t_abc123"
-        assert data["oca_type"] == 2
-        assert data["parent_order_id"] == 399
+        assert data["ibkr_parent_order_id"] == 399
+        # OCA columns are no longer projected onto the payload.
+        assert "oca_group" not in data
+        assert "oca_type" not in data
 
     @pytest.mark.asyncio
     async def test_upsert_failure_does_not_raise(self, service):
         """Persistence error must not crash the openOrderEvent/orderStatusEvent callback."""
         service._orders_repo.upsert = AsyncMock(side_effect=Exception("DB down"))
         ib_trade = _make_ib_trade(
-            perm_id=4001,
+            ibkr_perm_id=4001,
             order_id=500,
             log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
         )
@@ -382,7 +388,7 @@ class TestStoreOrderEvent:
     @pytest.mark.asyncio
     async def test_no_log_entries_falls_back_to_now(self, service):
         """Trades with empty log fall back to now() for both timestamps."""
-        ib_trade = _make_ib_trade(perm_id=5001, order_id=600, log_times=[])
+        ib_trade = _make_ib_trade(ibkr_perm_id=5001, order_id=600, log_times=[])
 
         await service._store_order_event(ib_trade)
 
@@ -397,7 +403,7 @@ class TestStoreOrderEvent:
         identical (status, filled, remaining) tuple must short-circuit before
         find_by_order_id and the UPSERT."""
         log_times = [datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)]
-        ib_trade = _make_ib_trade(perm_id=6001, order_id=700, log_times=log_times)
+        ib_trade = _make_ib_trade(ibkr_perm_id=6001, order_id=700, log_times=log_times)
 
         await service._store_order_event(ib_trade)
         await service._store_order_event(ib_trade)
@@ -410,9 +416,11 @@ class TestStoreOrderEvent:
     async def test_status_change_breaks_debounce(self, service):
         """A status change must invalidate the cache and trigger another upsert."""
         log_times = [datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)]
-        first = _make_ib_trade(perm_id=6002, order_id=701, status="Submitted", log_times=log_times)
+        first = _make_ib_trade(
+            ibkr_perm_id=6002, order_id=701, status="Submitted", log_times=log_times
+        )
         second = _make_ib_trade(
-            perm_id=6002,
+            ibkr_perm_id=6002,
             order_id=701,
             status="Filled",
             filled=1.0,
@@ -428,16 +436,18 @@ class TestStoreOrderEvent:
 
     @pytest.mark.asyncio
     async def test_cached_trade_id_avoids_resolve_lookup(self, service):
-        """Once trade_id is resolved for a perm_id, subsequent events should
+        """Once trade_id is resolved for a ibkr_perm_id, subsequent events should
         reuse it without another find_by_order_id call."""
         trade_id = uuid4()
         service._trade_repo.find_by_order_id = AsyncMock(
             return_value={"id": trade_id, "status": "open"}
         )
         log_times = [datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)]
-        first = _make_ib_trade(perm_id=6003, order_id=702, status="Submitted", log_times=log_times)
+        first = _make_ib_trade(
+            ibkr_perm_id=6003, order_id=702, status="Submitted", log_times=log_times
+        )
         second = _make_ib_trade(
-            perm_id=6003,
+            ibkr_perm_id=6003,
             order_id=702,
             status="Filled",
             filled=1.0,
@@ -450,15 +460,16 @@ class TestStoreOrderEvent:
         await service._store_order_event(second)
 
         assert service._trade_repo.find_by_order_id.await_count == 1
-        # Both upserts carry the cached trade_id.
+        # Both upserts carry the cached trade_id. Post-migration 145 renamed
+        # the IBKR-side FK column to keryx_trade_id to match its semantics.
         for call in service._orders_repo.upsert.await_args_list:
-            assert call[0][0]["trade_id"] == trade_id
+            assert call[0][0]["keryx_trade_id"] == trade_id
 
     @pytest.mark.asyncio
     async def test_keryx_client_id_captured(self, service):
         """Keryx-issued orders carry clientId=1 from the IBKR connection."""
         ib_trade = _make_ib_trade(
-            perm_id=8001,
+            ibkr_perm_id=8001,
             order_id=900,
             client_id=1,
             log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
@@ -473,7 +484,7 @@ class TestStoreOrderEvent:
     async def test_manual_client_id_captured(self, service):
         """Manual orders from IBKR Mobile / TWS arrive with clientId=0."""
         ib_trade = _make_ib_trade(
-            perm_id=8002,
+            ibkr_perm_id=8002,
             order_id=901,
             client_id=0,
             log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
@@ -488,7 +499,7 @@ class TestStoreOrderEvent:
     async def test_missing_client_id_is_none(self, service):
         """If clientId attribute is absent (older ib_async events), store NULL."""
         ib_trade = _make_ib_trade(
-            perm_id=8003,
+            ibkr_perm_id=8003,
             order_id=902,
             client_id=None,
             log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
@@ -533,7 +544,7 @@ class TestSyncOrders:
 
         ib_trades = [
             _make_ib_trade(
-                perm_id=100 + i,
+                ibkr_perm_id=100 + i,
                 order_id=10 + i,
                 log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
             )
@@ -551,18 +562,18 @@ class TestSyncOrders:
 
     @pytest.mark.asyncio
     async def test_sync_orders_skips_untransmitted_without_raising(self, service, monkeypatch):
-        """perm_id=0 rows are silently skipped; rest of the batch still upserts."""
+        """ibkr_perm_id=0 rows are silently skipped; rest of the batch still upserts."""
         import main as _main
 
         ib_trades = [
             _make_ib_trade(
-                perm_id=200,
+                ibkr_perm_id=200,
                 order_id=20,
                 log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
             ),
-            _make_ib_trade(perm_id=0, order_id=21),  # skipped (perm_id=0, no upsert)
+            _make_ib_trade(ibkr_perm_id=0, order_id=21),  # skipped (ibkr_perm_id=0, no upsert)
             _make_ib_trade(
-                perm_id=202,
+                ibkr_perm_id=202,
                 order_id=22,
                 log_times=[datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)],
             ),
@@ -574,7 +585,7 @@ class TestSyncOrders:
 
         count = await service.sync_orders()
 
-        # Only the two with non-zero perm_id reach the upsert path.
+        # Only the two with non-zero ibkr_perm_id reach the upsert path.
         assert service._orders_repo.upsert.await_count == 2
         # All three are "processed" — the skip is a graceful early return.
         assert count == 3

@@ -151,33 +151,14 @@ def compute_source_breakdown(trades: list[TradeRowWithContext]) -> dict[str, int
     return breakdown
 
 
-def compute_tag_analysis(trades: list[TradeRowWithContext]) -> dict[str, TagAnalysisDict]:
+def compute_tag_analysis(_trades: list[TradeRowWithContext]) -> dict[str, TagAnalysisDict]:
+    """Return empty — trades.tags was dropped, so there's nothing to bucket.
+
+    The API response shape still includes `tag_analysis` for clients that
+    consume the field; this returns an empty dict so the schema stays
+    valid without resurrecting the column.
     """
-    Compute performance breakdown by trade tags.
-
-    Args:
-        trades: List of trade dicts with 'tags' (comma-separated string) and 'pnl_pct', 'pnl_dollars'
-
-    Returns:
-        Dict mapping tag to {count, wins, total_pnl}
-    """
-    tag_stats: dict[str, TagAnalysisDict] = {}
-    for trade in trades:
-        tags_str = trade.get("tags") or ""
-        tags_list = [t.strip() for t in tags_str.split(",") if t.strip()]
-        for tag in tags_list:
-            if tag not in tag_stats:
-                tag_stats[tag] = {"count": 0, "wins": 0, "total_pnl": 0.0}
-            tag_stats[tag]["count"] += 1
-            pnl_pts = float(trade.get("pnl_points") or 0)
-            if pnl_pts > 0:
-                tag_stats[tag]["wins"] += 1
-            tag_stats[tag]["total_pnl"] += get_trade_pnl_dollars(trade)
-
-    for tag in tag_stats:
-        tag_stats[tag]["total_pnl"] = round(tag_stats[tag]["total_pnl"], 2)
-
-    return tag_stats
+    return {}
 
 
 def calc_points_for_trade(t: TradeRowWithContext) -> float:

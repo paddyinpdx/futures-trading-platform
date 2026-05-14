@@ -35,7 +35,7 @@ def make_trade():
         tp_level_price: float = 6060.0,
         stop_level: str | None = None,
         stop_level_price: float | None = None,
-        entry_order_id: str | None = "100",
+        ibkr_entry_order_id: str | None = "100",
     ):
         targets = [
             {
@@ -67,7 +67,7 @@ def make_trade():
             "direction": direction,
             "entry_price": Decimal(str(entry_price)),
             "exit_settings": json.dumps({"stop_loss": stop_loss, "targets": targets}),
-            "entry_order_id": entry_order_id,
+            "ibkr_entry_order_id": ibkr_entry_order_id,
         }
 
     return _make
@@ -183,7 +183,7 @@ class TestDynamicLevelToBracket:
     @pytest.mark.asyncio
     async def test_trade_without_brackets_not_modified_at_broker(self, make_trade, make_engine):
         """SIM/paper trades (no brackets) → DB updated, broker untouched."""
-        trade = make_trade(tp_level="rvw_d", entry_order_id=None)
+        trade = make_trade(tp_level="rvw_d", ibkr_entry_order_id=None)
         engine = make_engine([trade])
         engine.trade_repo.trade_has_brackets = AsyncMock(return_value=False)
 

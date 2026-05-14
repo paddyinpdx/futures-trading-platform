@@ -54,10 +54,17 @@ async def _create_trade_with_two_brackets(
     quantity: int = 2,
     direction: str = "long",
     stop_price: float = 6040.0,
-    bracket_a_state: str = "open",
-    bracket_b_state: str = "open",
+    bracket_a_closed: bool = False,
+    bracket_b_closed: bool = False,
 ) -> UUID:
-    """Insert an open trade with two qty=1 brackets at distinct stop_order_ids."""
+    """Insert an open trade with two qty=1 brackets at distinct ibkr_stop_order_ids.
+
+    Post-migration 145: trade_brackets.bracket_state is dropped. Per-bracket
+    state is derived from trade_orders_keryx (intent) + IBKRClient.get_order_status
+    (broker truth). To simulate a "closed" bracket, the caller's get_order_status
+    mock returns Cancelled for that bracket's legs (the test orchestrates this
+    via the mocked side_effect rather than via a stored column).
+    """
     targets = [
         {"level": "tp1", "points": 10.0, "level_price": 6060.0, "quantity": 1, "status": "pending"},
         {"level": "tp2", "points": 25.0, "level_price": 6075.0, "quantity": 1, "status": "pending"},
@@ -70,11 +77,11 @@ async def _create_trade_with_two_brackets(
             """
             INSERT INTO trades (
                 id, ticker, direction, entry_price, trading_account, status,
-                quantity, remaining_quantity, initial_quantity,
-                opened_at, exit_settings, bracket_state
+                remaining_quantity, initial_quantity,
+                opened_at, exit_settings
             ) VALUES (
                 $1, 'MES', $2, $3, 'Test', 'open',
-                $4, $4, $4, NOW(), $5::jsonb, 'open'
+                $4, $4, NOW(), $5::jsonb
             )
             """,
             trade_id,
@@ -84,24 +91,46 @@ async def _create_trade_with_two_brackets(
             exit_settings,
         )
         for spec in [
-            ("100", "200", "201", 0, bracket_a_state),
-            ("110", "210", "211", 1, bracket_b_state),
+            (100, 200, 201, 1, bracket_a_closed),
+            (110, 210, 211, 2, bracket_b_closed),
         ]:
-            entry_oid, stop_oid, tp_oid, target_index, state = spec
+            entry_oid, stop_oid, tp_oid, tp_rank, _closed = spec
+            bracket_id = uuid4()
             await conn.execute(
                 """
                 INSERT INTO trade_brackets (
-                    trade_id, target_index, quantity,
-                    entry_order_id, stop_order_id, tp_order_id, bracket_state
-                ) VALUES ($1, $2, 1, $3, $4, $5, $6)
+                    id, trade_id, tp_rank, quantity,
+                    ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
+                ) VALUES ($1, $2, $3, 1, $4, $5, $6)
                 """,
+                bracket_id,
                 trade_id,
-                target_index,
+                tp_rank,
                 entry_oid,
                 stop_oid,
                 tp_oid,
-                state,
             )
+            # Intent rows so derive_bracket_state has something to join against;
+            # without these the controller returns 'pending' (pre-placement) and
+            # the safety net's terminal-state gate behaves incorrectly.
+            for role, oid, otype in [
+                ("entry", entry_oid, "MKT"),
+                ("stop_loss", stop_oid, "STP"),
+                ("take_profit", tp_oid, "LMT"),
+            ]:
+                await conn.execute(
+                    """
+                    INSERT INTO trade_orders_keryx (
+                        trade_id, bracket_id, order_role, order_type,
+                        intended_quantity, ibkr_order_id
+                    ) VALUES ($1, $2, $3, $4, 1, $5)
+                    """,
+                    trade_id,
+                    bracket_id,
+                    role,
+                    otype,
+                    oid,
+                )
     return trade_id
 
 
@@ -109,17 +138,9 @@ async def _cleanup(pool, trade_id: UUID) -> None:
     async with pool.acquire() as conn:
         await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trade_orders_keryx WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
-
-
-async def _bracket_states(pool, trade_id: UUID) -> dict[str, str]:
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT stop_order_id, bracket_state FROM trade_brackets WHERE trade_id = $1",
-            trade_id,
-        )
-    return {r["stop_order_id"]: r["bracket_state"] for r in rows}
 
 
 async def _trade(pool, trade_id: UUID) -> dict | None:
@@ -138,17 +159,30 @@ class TestCheckLiveOrdersSlSafetyNet:
 
     @pytest.mark.asyncio
     async def test_routes_filled_sl_to_handle_sl_fill(self, unit_db_pool):
-        """IBKR reports SL Filled → handle_sl_fill called, NOT close_trade."""
+        """IBKR reports SL Filled → handle_sl_fill called, NOT close_trade.
+
+        Post-migration 145: derive_state_for_bracket reads broker truth from
+        get_order_status. For the safety net to fire, the bracket must derive
+        as NON-terminal — i.e. the TP leg is still alive at broker (the
+        narrow window between SL fill landing and IBKR's OCO cancellation
+        of the sibling TP). That's the missed-event scenario the safety net
+        catches.
+        """
         trade_id = await _create_trade_with_two_brackets(unit_db_pool, quantity=2)
         try:
             ibkr = _make_ibkr()
-            # Bracket A's SL (orderId=200) reported Filled at IBKR.
+            # Bracket A: entry Filled, SL Filled (the fill to catch), TP Submitted
+            #            (OCO cancel still propagating) → derive='open' → process.
+            # Bracket B: entry Filled, SL Submitted (still alive), TP Submitted
+            #            → derive='open', but SL not Filled so safety net skips it.
             ibkr.get_order_status = AsyncMock(
                 side_effect=lambda oid: {
                     100: {"status": "Filled", "avgFillPrice": 6050.0},
                     110: {"status": "Filled", "avgFillPrice": 6050.0},
                     200: {"status": "Filled", "avgFillPrice": 6040.0},
+                    201: {"status": "Submitted"},
                     210: {"status": "Submitted"},
+                    211: {"status": "Submitted"},
                 }.get(int(oid))
             )
 
@@ -182,6 +216,9 @@ class TestCheckLiveOrdersSlSafetyNet:
         The legacy implementation had `break  # Only close once per trade`
         which was correct for single-bracket trades but wrong for multi-
         bracket: it skipped the second bracket's SL fill processing.
+
+        Both brackets must derive as non-terminal so the safety net processes
+        them — sibling TPs are still Submitted (OCO cancel propagating).
         """
         trade_id = await _create_trade_with_two_brackets(unit_db_pool, quantity=2)
         try:
@@ -191,7 +228,9 @@ class TestCheckLiveOrdersSlSafetyNet:
                     100: {"status": "Filled", "avgFillPrice": 6050.0},
                     110: {"status": "Filled", "avgFillPrice": 6050.0},
                     200: {"status": "Filled", "avgFillPrice": 6040.0},
+                    201: {"status": "Submitted"},
                     210: {"status": "Filled", "avgFillPrice": 6040.25},
+                    211: {"status": "Submitted"},
                 }.get(int(oid))
             )
 
@@ -215,23 +254,34 @@ class TestCheckLiveOrdersSlSafetyNet:
 
     @pytest.mark.asyncio
     async def test_skips_brackets_already_in_terminal_state(self, unit_db_pool):
-        """Bracket already in 'closed' state → safety net skips (idempotent)."""
-        trade_id = await _create_trade_with_two_brackets(
-            unit_db_pool,
-            quantity=2,
-            bracket_a_state="closed",  # already processed
-            bracket_b_state="open",
-        )
+        """Bracket whose derive_state returns 'closed' → safety net skips (idempotent).
+
+        Post-migration 145: 'closed' is derived from broker truth (entry filled
+        + both exits terminal). The pre-check via derive_state_for_bracket is
+        an optimization — it short-circuits the safety net when IBKR's OCO has
+        already completed (typical happy path: event-then-poll race where the
+        event won and the bracket's exits both report terminal at broker by
+        the time the poll runs). Per-trade bookkeeping idempotency is enforced
+        by partial_close_trade's atomic decrement; this gate just avoids the
+        extra round trip.
+
+        Bracket A: SL Filled + TP Cancelled (OCO completed) → derive='closed' → skip.
+        Bracket B: SL Filled + TP Submitted (OCO still propagating) → derive='open'
+                   → process via handle_sl_fill.
+        """
+        trade_id = await _create_trade_with_two_brackets(unit_db_pool, quantity=2)
         try:
             ibkr = _make_ibkr()
-            # Both still report Filled at IBKR (slow status update / event already
-            # processed). We must skip the closed one and only process the open one.
             ibkr.get_order_status = AsyncMock(
                 side_effect=lambda oid: {
+                    # Bracket A: derived terminal (closed)
                     100: {"status": "Filled", "avgFillPrice": 6050.0},
-                    110: {"status": "Filled", "avgFillPrice": 6050.0},
                     200: {"status": "Filled", "avgFillPrice": 6040.0},
+                    201: {"status": "Cancelled"},
+                    # Bracket B: derived open (TP still alive)
+                    110: {"status": "Filled", "avgFillPrice": 6050.0},
                     210: {"status": "Filled", "avgFillPrice": 6040.0},
+                    211: {"status": "Submitted"},
                 }.get(int(oid))
             )
 
@@ -244,7 +294,7 @@ class TestCheckLiveOrdersSlSafetyNet:
                 await svc.check_live_orders(ticker="MES")
 
             mock_close.assert_not_called()
-            # Only bracket B's SL (210) routed; bracket A skipped because closed.
+            # Only bracket B's SL (210) routed; bracket A skipped (derived terminal).
             assert mock_sl.await_count == 1
             assert mock_sl.call_args.kwargs["order_id"] == "210"
         finally:

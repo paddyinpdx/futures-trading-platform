@@ -269,7 +269,12 @@ class TestClosedPositionsSanityValidation:
 
     @pytest.mark.asyncio
     async def test_quantity_is_present(self, client):
-        """Verify all positions have a quantity field with a positive value."""
+        """Verify all positions have an initial_quantity field with a positive value.
+
+        Post-migration 145: the ``quantity`` column on ``trades`` was dropped;
+        size lives on ``initial_quantity`` / ``remaining_quantity``. The API
+        response uses ``initial_quantity`` (see ClosedPosition schema).
+        """
         response = await client.get("trades/closed")
         assert response.status_code == 200
         data = response.json()
@@ -277,9 +282,11 @@ class TestClosedPositionsSanityValidation:
         assert len(data["trades"]) > 0, "No closed positions found"
 
         for pos in data["trades"]:
-            assert "quantity" in pos, "Position missing 'quantity' field"
-            assert pos["quantity"] is not None, "Position quantity is None"
-            assert pos["quantity"] > 0, f"Position quantity must be positive, got {pos['quantity']}"
+            assert "initial_quantity" in pos, "Position missing 'initial_quantity' field"
+            assert pos["initial_quantity"] is not None, "Position initial_quantity is None"
+            assert pos["initial_quantity"] > 0, (
+                f"Position initial_quantity must be positive, got {pos['initial_quantity']}"
+            )
 
     @pytest.mark.asyncio
     async def test_profitable_trade_has_positive_peak(self, client):
@@ -324,7 +331,7 @@ class TestClosedPositionsSanityValidation:
         for pos in data["trades"]:
             ticker = pos.get("ticker", "MES")
             multiplier = multipliers.get(ticker, 1)
-            quantity = pos.get("quantity", 1)
+            quantity = pos.get("initial_quantity", 1)
 
             entry = pos["entry_price"]
             exit_price = pos.get("exit_price")
@@ -544,7 +551,7 @@ class TestAlertStatsInStats:
         alert2_id = uuid4()
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, created_at, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, 'MES', 'REV', 'bullish', 6000.00, 'REV|MES|bullish|test|6000')
             """,
             alert1_id,
@@ -552,7 +559,7 @@ class TestAlertStatsInStats:
         )
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, created_at, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, 'MES', 'REV', 'bullish', 6010.00, 'REV|MES|bullish|test|6010')
             """,
             alert2_id,
@@ -571,13 +578,15 @@ class TestAlertStatsInStats:
             run_uuid,
         )
 
-        # Create a trade linked to this qualification
+        # Create a trade linked to this qualification. Post-migration 145:
+        # trades.quantity / price_source were dropped; size lives on
+        # initial_quantity / remaining_quantity only.
         trade_id = uuid4()
         await db_pool.execute(
             """
             INSERT INTO trades (id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, status, backtest_run_id, price_source, quantity, initial_quantity, remaining_quantity)
-            VALUES ($1, $2, 'MES', 'Test', 'long', 6000.00, 'closed', $3, 'backtest', 1, 1, 0)
+                entry_price, status, backtest_run_id, initial_quantity, remaining_quantity)
+            VALUES ($1, $2, 'MES', 'Test', 'long', 6000.00, 'closed', $3, 1, 0)
             """,
             trade_id,
             self.qual1_id,
@@ -705,7 +714,7 @@ class TestCarriedOverContent:
         assert trade["entry_price"] == 6000.0
         assert trade["exit_price"] == 6020.0
         assert trade["pnl_dollars"] > 0, "Profitable trade should have positive pnl_dollars"
-        assert trade["quantity"] == 2
+        assert trade["initial_quantity"] == 2
 
     @pytest.mark.asyncio
     async def test_same_day_closed_not_in_carried_over(self, client):
@@ -836,7 +845,7 @@ class TestZoneTvidInClosedTrades:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, alert_tvid, zone_tvid)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, alert_tvid, zone_tvid)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             """,
             self.alert_id,
@@ -857,13 +866,14 @@ class TestZoneTvidInClosedTrades:
             self.alert_id,
             '{"tags": [], "action": "trade"}',
         )
+        # Post-migration 145: trades.quantity / price_source columns dropped.
         await db_pool.execute(
             """
             INSERT INTO trades (id, ticker, direction, entry_price, exit_price, status, opened_at, closed_at,
-                                pnl_points, trade_alert_qualification_id, price_source, quantity, initial_quantity,
+                                pnl_points, trade_alert_qualification_id, initial_quantity, remaining_quantity,
                                 peak_pnl_pts, max_drawdown_pts, trading_account)
             VALUES ($1, 'MNQ', 'short', 25748.50, 25808.50, 'closed', $2, $3,
-                    -60.0, $4, 'test', 3, 3, 37.8, -62.5, 'Paper')
+                    -60.0, $4, 3, 0, 37.8, -62.5, 'Paper')
             """,
             self.trade_id,
             rth,
@@ -1111,16 +1121,17 @@ class TestStatsFormulaConsistency:
                 price_source="backtest",
             )
 
-        # 1 still-open backtest trade (will appear in carried_over_raw as still_open)
+        # 1 still-open backtest trade (will appear in carried_over_raw as still_open).
+        # Post-migration 145: trades.quantity / price_source columns are gone.
         self.open_bt_trade_id = uuid4()
         await db_pool.execute(
             """
             INSERT INTO trades (
                 id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id,
-                exit_settings, price_source, quantity, initial_quantity, remaining_quantity
+                exit_settings, initial_quantity, remaining_quantity
             ) VALUES ($1, 'MES', 'Test', 'long', 6005.00, 'open', $2, $3,
-                      '{"stop_loss": {"initial": 15.0}}', 'backtest', 1, 1, 1)
+                      '{"stop_loss": {"initial": 15.0}}', 1, 1)
             """,
             self.open_bt_trade_id,
             now + timedelta(minutes=20),

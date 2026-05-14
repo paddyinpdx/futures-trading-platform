@@ -30,7 +30,7 @@ from .base import BaseRepository
 
 OPEN_STATUSES = ["open"]
 CLOSED_STATUSES = ["closed"]
-PENDING_STATUSES = ["pending", "cancelled", "expired", "invalidated"]
+PENDING_STATUSES = ["pending", "pending_approval", "cancelled"]
 
 # =============================================================================
 # Backtest Trade Cache — Cache-only in-memory store for backtest mode.
@@ -118,7 +118,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
         trade_records = []
         for t in trades:
             es = t.get("exit_settings")
-            cs = t.get("config_snapshot")
             trade_records.append(
                 (
                     t["id"],
@@ -126,29 +125,20 @@ async def flush_backtest_trades(db_pool: object) -> int:
                     t.get("trading_account"),
                     t.get("direction"),
                     t.get("entry_price"),
-                    t.get("quantity"),
                     t.get("initial_quantity"),
                     t.get("remaining_quantity"),
                     t.get("trade_alert_qualification_id"),
                     t.get("manual", False),
-                    t.get("tags", ""),
-                    t.get("price_source", "live"),
-                    _json.dumps(cs) if isinstance(cs, (dict, list)) else cs,
                     _json.dumps(es) if isinstance(es, (dict, list)) else es,
                     t.get("status"),
                     t.get("opened_at"),
                     t.get("backtest_run_id"),
-                    t.get("ema_at_open"),
                     t.get("closed_at"),
                     t.get("exit_price"),
                     t.get("pnl_points"),
                     t.get("tighter_stop_triggered", False),
                     t.get("max_drawdown_pts"),
                     t.get("peak_pnl_pts"),
-                    t.get("ema_reclaimed", False),
-                    t.get("ema_reclaim_start"),
-                    t.get("expires_at"),
-                    t.get("limit_price"),
                 )
             )
 
@@ -158,29 +148,20 @@ async def flush_backtest_trades(db_pool: object) -> int:
             "trading_account",
             "direction",
             "entry_price",
-            "quantity",
             "initial_quantity",
             "remaining_quantity",
             "trade_alert_qualification_id",
             "manual",
-            "tags",
-            "price_source",
-            "config_snapshot",
             "exit_settings",
             "status",
             "opened_at",
             "backtest_run_id",
-            "ema_at_open",
             "closed_at",
             "exit_price",
             "pnl_points",
             "tighter_stop_triggered",
             "max_drawdown_pts",
             "peak_pnl_pts",
-            "ema_reclaimed",
-            "ema_reclaim_start",
-            "expires_at",
-            "limit_price",
         ]
 
         await conn.copy_records_to_table("trades", records=trade_records, columns=trade_columns)
@@ -268,7 +249,7 @@ class PartialExitInput:
     exit_reason: str
     pnl_points: float
     closed_at: datetime
-    exit_order_id: Optional[str] = None
+    ibkr_exit_order_id: Optional[int] = None
     level_tvid: Optional[str] = None
     closed_by_ref: Optional[str] = None
 
@@ -415,13 +396,26 @@ class TradeRepository(BaseRepository):
         self,
         older_than_seconds: int = 60,
     ) -> List[TradeRowWithContext]:
-        """Get non-backtest trades stuck in 'closing' status for longer than threshold."""
+        """Get non-backtest trades stuck in 'closing' status for longer than threshold.
+
+        The "when did closing start?" timestamp lives on the trade_orders_keryx
+        exit-leg row (`pending_since`); we join through that table for the
+        earliest active exit leg.
+        """
         query = f"""
             {self._TRADE_SELECT}
+            JOIN LATERAL (
+                SELECT MIN(pending_since) AS started_at
+                FROM trade_orders_keryx
+                WHERE trade_id = t.id
+                  AND order_role = 'exit'
+                  AND pending_since IS NOT NULL
+            ) ex ON true
             WHERE t.status = 'closing'
               AND t.backtest_run_id IS NULL
-              AND t.ibkr_closing_initiated_at < NOW() - make_interval(secs => $1)
-            ORDER BY t.ibkr_closing_initiated_at ASC
+              AND ex.started_at IS NOT NULL
+              AND ex.started_at < NOW() - make_interval(secs => $1)
+            ORDER BY ex.started_at ASC
         """
         return cast(
             List[TradeRowWithContext],
@@ -448,12 +442,13 @@ class TradeRepository(BaseRepository):
         row = await self.fetchrow(query, trade_id)
         return cast(TradeRow, row) if row else None
 
-    async def find_by_order_id(self, order_id: str) -> Optional[TradeRow]:
+    async def find_by_order_id(self, ibkr_order_id: int) -> Optional[TradeRow]:
         """Find a trade by IBKR order ID via per-bracket order IDs in
-        `trade_brackets` or Keryx-issued exit orders in `exit_order_ids`.
+        `trade_brackets` (entry/stop/tp legs) or Keryx-issued exit orders
+        in `trade_orders_keryx` (order_role='exit').
 
         Args:
-            order_id: IBKR order ID string
+            ibkr_order_id: IBKR order ID
 
         Returns:
             Trade row or None if not found
@@ -461,20 +456,22 @@ class TradeRepository(BaseRepository):
         # opened_at DESC is the primary ordering so a fill for a freshly-assigned
         # IBKR orderId can't be mis-matched to an old trade that happened to hold
         # the same orderId in a prior TWS session. Status is the tiebreaker in
-        # the rare same-session case. 'cancelled' is included because
-        # cancel_pending_trade appends to exit_order_ids before flipping status,
-        # so the close fill arrives after the transition.
+        # the rare same-session case. 'cancelled' is included because the close
+        # fill can arrive after the trade transitions to cancelled.
         row = await self.fetchrow(
             """
             SELECT t.* FROM trades t
             WHERE (
                 t.id IN (
                     SELECT trade_id FROM trade_brackets
-                    WHERE entry_order_id = $1
-                       OR stop_order_id = $1
-                       OR tp_order_id = $1
+                    WHERE ibkr_entry_order_id = $1
+                       OR ibkr_stop_order_id = $1
+                       OR ibkr_tp_order_id = $1
                 )
-                OR $1 = ANY(t.exit_order_ids)
+                OR t.id IN (
+                    SELECT trade_id FROM trade_orders_keryx
+                    WHERE ibkr_order_id = $1 AND order_role = 'exit'
+                )
             )
             AND t.status IN ('open', 'closing', 'pending', 'closed', 'cancelled')
             ORDER BY t.opened_at DESC,
@@ -487,7 +484,7 @@ class TradeRepository(BaseRepository):
                      END
             LIMIT 1
             """,
-            order_id,
+            ibkr_order_id,
         )
         return cast(TradeRow, row) if row else None
 
@@ -502,7 +499,7 @@ class TradeRepository(BaseRepository):
             SELECT 1
             FROM trade_brackets
             WHERE trade_id = $1
-              AND entry_order_id IS NOT NULL
+              AND ibkr_entry_order_id IS NOT NULL
             LIMIT 1
             """,
             trade_id,
@@ -522,43 +519,44 @@ class TradeRepository(BaseRepository):
 
         Args:
             trade_id: parent trade UUID.
-            slots: list of (target_index, quantity) pairs. One row per pair.
+            slots: list of (tp_rank, quantity) pairs. tp_rank is 1-based
+                (1 or 2 under the current 2-TP invariant). One row per pair.
         """
         if not slots:
             raise ValueError("create_brackets_for_trade: slots must be non-empty")
 
         rows: list[BracketRow] = []
-        for target_index, quantity in slots:
+        for tp_rank, quantity in slots:
             if quantity <= 0:
                 raise ValueError(
-                    f"create_brackets_for_trade: target_index={target_index} "
+                    f"create_brackets_for_trade: tp_rank={tp_rank} "
                     f"has non-positive quantity={quantity}"
                 )
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_brackets (trade_id, target_index, quantity)
+                INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
                 VALUES ($1, $2, $3)
                 RETURNING *
                 """,
                 trade_id,
-                target_index,
+                tp_rank,
                 quantity,
             )
             if row is None:
                 raise RuntimeError(
                     f"create_brackets_for_trade: insert returned no row for "
-                    f"trade_id={trade_id}, target_index={target_index}"
+                    f"trade_id={trade_id}, tp_rank={tp_rank}"
                 )
             rows.append(cast(BracketRow, row))
         return rows
 
     async def get_brackets_for_trade(self, trade_id: UUID) -> list[BracketRow]:
-        """All brackets for a trade, ordered by target_index."""
+        """All brackets for a trade, ordered by tp_rank."""
         results = await self.fetch(
             """
             SELECT * FROM trade_brackets
             WHERE trade_id = $1
-            ORDER BY target_index
+            ORDER BY tp_rank
             """,
             trade_id,
         )
@@ -575,28 +573,28 @@ class TradeRepository(BaseRepository):
         self,
         bracket_id: UUID,
         *,
-        entry_order_id: Optional[str] = None,
-        stop_order_id: Optional[str] = None,
-        tp_order_id: Optional[str] = None,
+        ibkr_entry_order_id: Optional[int] = None,
+        ibkr_stop_order_id: Optional[int] = None,
+        ibkr_tp_order_id: Optional[int] = None,
     ) -> None:
         """Set whichever order-id columns were provided. None means "don't change."
 
-        Pass empty string to explicitly clear (rare).
+        Pass 0 to explicitly clear (rare).
         """
         sets: list[str] = []
         args: list[object] = [bracket_id]
         idx = 2
-        if entry_order_id is not None:
-            sets.append(f"entry_order_id = ${idx}")
-            args.append(entry_order_id or None)
+        if ibkr_entry_order_id is not None:
+            sets.append(f"ibkr_entry_order_id = ${idx}")
+            args.append(ibkr_entry_order_id or None)
             idx += 1
-        if stop_order_id is not None:
-            sets.append(f"stop_order_id = ${idx}")
-            args.append(stop_order_id or None)
+        if ibkr_stop_order_id is not None:
+            sets.append(f"ibkr_stop_order_id = ${idx}")
+            args.append(ibkr_stop_order_id or None)
             idx += 1
-        if tp_order_id is not None:
-            sets.append(f"tp_order_id = ${idx}")
-            args.append(tp_order_id or None)
+        if ibkr_tp_order_id is not None:
+            sets.append(f"ibkr_tp_order_id = ${idx}")
+            args.append(ibkr_tp_order_id or None)
             idx += 1
         if not sets:
             return
@@ -606,45 +604,8 @@ class TradeRepository(BaseRepository):
             *args,
         )
 
-    async def update_bracket_state_row(
-        self,
-        bracket_id: UUID,
-        new_state: str,
-        *,
-        expected_state: Optional[str] = None,
-    ) -> Optional[BracketRow]:
-        """Update a bracket's state. CAS variant when expected_state is given.
-
-        Returns the updated row, or None if the CAS check failed.
-        Named `_row` to avoid colliding with the trade-level `update_bracket_state`.
-        """
-        if expected_state is None:
-            row = await self.fetchrow(
-                """
-                UPDATE trade_brackets
-                SET bracket_state = $2, updated_at = now()
-                WHERE id = $1
-                RETURNING *
-                """,
-                bracket_id,
-                new_state,
-            )
-        else:
-            row = await self.fetchrow(
-                """
-                UPDATE trade_brackets
-                SET bracket_state = $2, updated_at = now()
-                WHERE id = $1 AND bracket_state = $3
-                RETURNING *
-                """,
-                bracket_id,
-                new_state,
-                expected_state,
-            )
-        return cast(BracketRow, row) if row else None
-
-    async def find_bracket_by_order_id(self, order_id: str) -> Optional[BracketRow]:
-        """Locate the bracket whose parent / stop / TP matches `order_id`.
+    async def find_bracket_by_order_id(self, ibkr_order_id: int) -> Optional[BracketRow]:
+        """Locate the bracket whose parent / stop / TP matches `ibkr_order_id`.
 
         Used by the execution service to figure out which leg of which
         bracket a fill belongs to. Returns None if no bracket holds it.
@@ -661,9 +622,9 @@ class TradeRepository(BaseRepository):
             """
             SELECT b.* FROM trade_brackets b
             JOIN trades t ON t.id = b.trade_id
-            WHERE b.entry_order_id = $1
-               OR b.stop_order_id = $1
-               OR b.tp_order_id = $1
+            WHERE b.ibkr_entry_order_id = $1
+               OR b.ibkr_stop_order_id = $1
+               OR b.ibkr_tp_order_id = $1
             ORDER BY t.opened_at DESC,
                      CASE t.status
                          WHEN 'open' THEN 0
@@ -674,59 +635,63 @@ class TradeRepository(BaseRepository):
                      END
             LIMIT 1
             """,
-            order_id,
+            ibkr_order_id,
         )
         return cast(BracketRow, row) if row else None
 
-    async def append_exit_order_id(self, trade_id: UUID, order_id: str) -> None:
-        """Append an exit order ID to the trade's exit_order_ids array."""
-        await self.execute(
-            """
-            UPDATE trades
-            SET exit_order_ids = array_append(exit_order_ids, $2)
-            WHERE id = $1
-            """,
-            trade_id,
-            order_id,
-        )
+    async def set_closing(self, trade_id: UUID) -> None:
+        """Transition a trade to 'closing' status.
 
-    async def set_closing(self, trade_id: UUID, initiated_at: datetime, exit_reason: str) -> None:
-        """Transition a trade to 'closing' state (awaiting IBKR fill confirmation)."""
+        The "when did closing start?" timestamp and close-trigger reason live
+        on the trade_orders_keryx exit-leg row (`pending_since` +
+        `pending_modification.reason`). Callers insert the exit leg via
+        `TradeOrderKeryxRepository.insert_leg` + `mark_pending` in the same
+        transaction as this status flip.
+        """
         await self.execute(
             """
             UPDATE trades
-            SET status = 'closing',
-                ibkr_closing_initiated_at = $2,
-                ibkr_pending_exit_reason = $3
+            SET status = 'closing'
             WHERE id = $1
             """,
             trade_id,
-            initiated_at,
-            exit_reason,
         )
 
     async def revert_closing(self, trade_id: UUID) -> None:
-        """Revert a trade from 'closing' back to 'open' (exit order failed)."""
+        """Revert a trade from 'closing' back to 'open' (exit order failed).
+
+        Caller is responsible for clearing the matching trade_orders_keryx
+        exit-leg row (or marking it terminal) in the same transaction.
+        """
         await self.execute(
             """
             UPDATE trades
-            SET status = 'open',
-                ibkr_closing_initiated_at = NULL,
-                ibkr_pending_exit_reason = NULL
+            SET status = 'open'
             WHERE id = $1 AND status = 'closing'
             """,
             trade_id,
         )
 
     async def get_closing_trades(self, ticker: str) -> List[TradeRow]:
-        """Get trades in 'closing' state for a given ticker (non-backtest only)."""
+        """Get trades in 'closing' state for a given ticker (non-backtest only).
+
+        Ordered by the earliest active exit leg's pending_since (the new
+        equivalent of the dropped trades.ibkr_closing_initiated_at).
+        """
         rows = await self.fetch(
             """
-            SELECT * FROM trades
-            WHERE status = 'closing'
-              AND ticker = $1
-              AND backtest_run_id IS NULL
-            ORDER BY ibkr_closing_initiated_at ASC
+            SELECT t.* FROM trades t
+            LEFT JOIN LATERAL (
+                SELECT MIN(pending_since) AS started_at
+                FROM trade_orders_keryx
+                WHERE trade_id = t.id
+                  AND order_role = 'exit'
+                  AND pending_since IS NOT NULL
+            ) ex ON true
+            WHERE t.status = 'closing'
+              AND t.ticker = $1
+              AND t.backtest_run_id IS NULL
+            ORDER BY ex.started_at ASC NULLS LAST
             """,
             ticker,
         )
@@ -747,8 +712,7 @@ class TradeRepository(BaseRepository):
         for row in rows:
             ticker = row["ticker"]
             qty = row["total_qty"] or 0
-            # Sign: long is positive, short is negative
-            if row["direction"] in ("bearish", "short"):
+            if row["direction"] == "short":
                 qty = -qty
             result[ticker] = result.get(ticker, 0) + qty
         return result
@@ -756,34 +720,40 @@ class TradeRepository(BaseRepository):
     async def get_pending_trades(
         self, today_start: Optional[datetime] = None
     ) -> List[TradeRowWithContext]:
-        """
-        Get pending limit orders with confidence data, including cancelled ones.
+        """Get pending limit orders with qualification context, including cancelled ones.
 
-        Returns both active pending orders AND cancelled pending orders (those that
-        were cancelled manually, at EOD, or invalidated by price movement).
+        limit_price comes from the entry leg of trade_orders_keryx.
 
         Args:
             today_start: If provided, only returns pending trades created on or after this time.
                         Used by dashboard to show only current day's pending orders.
-
-        Returns:
-            List of pending trade rows (active and cancelled)
         """
-        # Include: active pending orders + cancelled pending orders (live only)
         pending_filter = """
-            t.status IN ('pending', 'cancelled', 'expired', 'invalidated')
+            t.status IN ('pending', 'pending_approval', 'cancelled')
             AND t.backtest_run_id IS NULL
+        """
+        # LEFT JOIN trade_orders_keryx on the entry leg to surface limit_price
+        # for pending LMT trades that have a placed-or-intended entry order.
+        entry_join = """
+            LEFT JOIN LATERAL (
+                SELECT intended_price AS limit_price
+                FROM trade_orders_keryx
+                WHERE trade_id = t.id AND order_role = 'entry'
+                LIMIT 1
+            ) tok ON true
         """
         if today_start:
             query = f"""
                 SELECT
                     t.*,
+                    tok.limit_price,
                     c.qualification_details,
                     c.qualification_trace,
                     ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
+                {entry_join}
                 WHERE {pending_filter} AND t.opened_at >= $1
                 ORDER BY t.opened_at ASC
             """
@@ -792,12 +762,14 @@ class TradeRepository(BaseRepository):
             query = f"""
                 SELECT
                     t.*,
+                    tok.limit_price,
                     c.qualification_details,
                     c.qualification_trace,
                     ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
+                {entry_join}
                 WHERE {pending_filter}
                 ORDER BY t.opened_at ASC
             """
@@ -952,7 +924,7 @@ class TradeRepository(BaseRepository):
         for trade in open_trades:
             entry_price = float(trade["entry_price"])
             direction = trade.get("direction", "long")
-            remaining_qty = trade.get("remaining_quantity", trade.get("quantity", 1))
+            remaining_qty = trade.get("remaining_quantity", trade.get("initial_quantity", 1))
 
             # Unrealized P&L for remaining quantity
             if direction == "long":
@@ -975,20 +947,23 @@ class TradeRepository(BaseRepository):
         status: str = "cancelled",
         closed_at: Optional[datetime] = None,
     ) -> str:
-        """
-        Cancel a pending trade.
+        """Cancel a pending trade.
+
+        The only valid status value here is 'cancelled' — 'expired' and
+        'invalidated' have been folded into it. The kwarg remains for callers
+        that haven't been updated yet and is normalized below.
 
         Args:
             trade_id: The trade UUID
-            status: Cancellation status. Values:
-                - 'cancelled': Manual cancellation by user (default)
-                - 'expired': Time-based expiration or market closed
+            status: Cancellation status (must be 'cancelled')
             closed_at: Override for closed_at timestamp (used in backtesting for simulation time).
                        If None, uses NOW().
 
         Returns:
             Command result string (e.g., 'UPDATE 1')
         """
+        if status not in ("cancelled",):
+            status = "cancelled"
         # Backtest fast path: update cache only, skip DB UPDATE
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
@@ -1137,65 +1112,28 @@ class TradeRepository(BaseRepository):
             row = await self.fetchrow(query, stop_price, trade_id)
         return cast(TradeRow, row) if row else None
 
-    async def update_bracket_state(
-        self,
-        trade_id: UUID,
-        new_state: str,
-        expected_state: Optional[str] = None,
-    ) -> Optional[TradeRow]:
-        """Atomic transition of trades.bracket_state.
-
-        If expected_state is provided, the update only happens when the row's
-        current bracket_state matches; this prevents racing transitions from
-        clobbering each other (e.g., concurrent recovery and live placement).
-
-        Returns the updated row, or None if the row didn't exist or the
-        expected_state didn't match.
-        """
-        if expected_state is not None:
-            query = """
-                UPDATE trades
-                SET bracket_state = $1
-                WHERE id = $2 AND bracket_state = $3
-                RETURNING *
-            """
-            row = await self.fetchrow(query, new_state, trade_id, expected_state)
-        else:
-            query = """
-                UPDATE trades
-                SET bracket_state = $1
-                WHERE id = $2
-                RETURNING *
-            """
-            row = await self.fetchrow(query, new_state, trade_id)
-        return cast(TradeRow, row) if row else None
-
     async def activate_pending_to_open(self, trade_id: UUID) -> Optional[TradeRow]:
-        """Atomic entry-fill transition: bracket_state awaiting_entry → open,
-        and (for manual-pending rows) status pending → open in the same UPDATE.
+        """Atomic entry-fill transition: status pending → open.
 
-        Single UPDATE so position_monitor / dashboard / reconciler can never
-        observe a window where bracket_state has advanced but status is still
-        'pending'. The CASE on status is a no-op for direct-alert rows that
-        started at status='open'.
+        The awaiting_entry → open substep is derived from trade_orders_ibkr
+        fill events (see `bracket_state_derivation`), so the trade row only
+        carries the status flip.
 
-        Returns the updated row, or None if the CAS guard didn't match.
+        CAS-guarded on status='pending'. Returns None if the trade is
+        not pending (already promoted, cancelled, etc.).
         """
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
-            if cached is None or cached.get("bracket_state") != "awaiting_entry":
+            if cached is None or cached.get("status") != "pending":
                 return None
-            cached["bracket_state"] = "open"
-            if cached.get("status") == "pending":
-                cached["status"] = "open"
+            cached["status"] = "open"
             _bump_generation()
             return cast(TradeRow, cached)
 
         query = """
             UPDATE trades
-            SET bracket_state = 'open',
-                status = CASE WHEN status = 'pending' THEN 'open' ELSE status END
-            WHERE id = $1 AND bracket_state = 'awaiting_entry'
+            SET status = 'open'
+            WHERE id = $1 AND status = 'pending'
             RETURNING *
         """
         row = await self.fetchrow(query, trade_id)
@@ -1204,64 +1142,81 @@ class TradeRepository(BaseRepository):
     async def reset_pending_for_resubmit(self, trade_id: UUID) -> Optional[TradeRow]:
         """Atomic reset for the edit cancel-and-recreate flow.
 
-        Flips bracket_state back to 'pending' and deletes the trade's
-        cancelled/pending trade_brackets rows in one statement so the
-        next submit_bracket doesn't collide on UNIQUE (trade_id,
-        target_index). Non-terminal bracket rows (open/closing/etc.) are
-        preserved by the bracket-state filter. CAS-guarded on bracket_state
-        IN ('cancelled','pending').
+        Re-flips the trade to status='pending' and deletes its trade_brackets
+        rows so the next submit_bracket doesn't collide on
+        UNIQUE (trade_id, tp_rank). Per-bracket order intent on
+        trade_orders_keryx cascades on the brackets delete (FK ON DELETE
+        CASCADE). A bracket is wipe-able iff every one of its broker-side
+        legs is either never-placed (order_id IS NULL) or terminal at the
+        broker (Cancelled / Filled / Inactive in trade_orders_ibkr). Callers
+        (the router's edit-trade flow) must cancel non-terminal legs at IBKR
+        first via request_close.
 
-        Returns the updated row, or None if the CAS didn't match.
+        CAS-guarded on status IN ('pending','cancelled'). Returns None
+        if the CAS didn't match.
         """
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
-            if cached is None or cached.get("bracket_state") not in ("cancelled", "pending"):
+            if cached is None or cached.get("status") not in ("cancelled", "pending"):
                 return None
-            cached["bracket_state"] = "pending"
+            cached["status"] = "pending"
             _bump_generation()
             return cast(TradeRow, cached)
 
         query = """
             WITH reset AS (
                 UPDATE trades
-                SET bracket_state = 'pending'
-                WHERE id = $1 AND bracket_state IN ('cancelled', 'pending')
+                SET status = 'pending'
+                WHERE id = $1 AND status IN ('cancelled', 'pending')
                 RETURNING *
             ),
             cleanup AS (
-                DELETE FROM trade_brackets
+                DELETE FROM trade_brackets b
                 WHERE trade_id IN (SELECT id FROM reset)
-                  AND bracket_state IN ('cancelled', 'pending')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM trade_orders_ibkr o
+                      WHERE o.ibkr_order_id IN (
+                          b.ibkr_entry_order_id,
+                          b.ibkr_stop_order_id,
+                          b.ibkr_tp_order_id
+                      )
+                      AND o.status NOT IN (
+                          'Cancelled', 'ApiCancelled', 'Filled', 'Inactive', 'PendingCancel'
+                      )
+                  )
             )
             SELECT * FROM reset
         """
         row = await self.fetchrow(query, trade_id)
         return cast(TradeRow, row) if row else None
 
-    async def get_trades_by_bracket_state(
-        self, states: list[str], trading_account: Optional[str] = None
+    async def get_trades_by_status(
+        self, statuses: list[str], trading_account: Optional[str] = None
     ) -> List[TradeRow]:
-        """Fetch trades whose bracket_state is in the provided list.
+        """Fetch trades whose status is in the provided list.
 
         Used by BracketController.recover_on_startup to find trades in
-        transient lifecycle states that need reconciliation.
+        transient lifecycle states (pending / closing) that need
+        reconciliation. Per-bracket transient states (modifying, degraded)
+        are derived from trade_orders_keryx + ibkr_errors and queried
+        separately.
         """
-        if not states:
+        if not statuses:
             return []
         if trading_account:
             query = """
                 SELECT * FROM trades
-                WHERE bracket_state = ANY($1) AND trading_account = $2
+                WHERE status = ANY($1) AND trading_account = $2
                 ORDER BY opened_at ASC
             """
-            rows = await self.fetch(query, states, trading_account)
+            rows = await self.fetch(query, statuses, trading_account)
         else:
             query = """
                 SELECT * FROM trades
-                WHERE bracket_state = ANY($1)
+                WHERE status = ANY($1)
                 ORDER BY opened_at ASC
             """
-            rows = await self.fetch(query, states)
+            rows = await self.fetch(query, statuses)
         return [cast(TradeRow, r) for r in rows]
 
     async def update_entry_price(
@@ -1447,17 +1402,17 @@ class TradeRepository(BaseRepository):
     async def reconcile_exit_by_order_id(
         self,
         trade_id: UUID,
-        order_id: str,
+        ibkr_order_id: int,
         new_exit_price: float,
     ) -> Optional[Decimal]:
         """
-        Reconcile a trade_exits row matching a specific exit_order_id.
+        Reconcile a trade_exits row matching a specific ibkr_exit_order_id.
 
-        Falls back to latest row if no row matches the order_id (pre-migration exits).
+        Falls back to latest row if no row matches the order_id.
 
         Args:
             trade_id: The trade UUID
-            order_id: IBKR order ID string
+            ibkr_order_id: IBKR order ID
             new_exit_price: Actual VWAP fill price from IBKR
 
         Returns:
@@ -1478,14 +1433,12 @@ class TradeRepository(BaseRepository):
         else:
             new_pnl_points = entry_price - new_exit_price
 
-        # Try matching by exit_order_id first
         old_row = await self.fetchrow(
-            "SELECT id, exit_price FROM trade_exits WHERE trade_id = $1 AND exit_order_id = $2",
+            "SELECT id, exit_price FROM trade_exits WHERE trade_id = $1 AND ibkr_exit_order_id = $2",
             trade_id,
-            order_id,
+            ibkr_order_id,
         )
         if not old_row:
-            # Fallback: latest exit row (for pre-migration exits without order_id)
             old_row = await self.fetchrow(
                 "SELECT id, exit_price FROM trade_exits "
                 "WHERE trade_id = $1 ORDER BY exit_sequence DESC LIMIT 1",
@@ -1551,12 +1504,12 @@ class TradeRepository(BaseRepository):
         )
         return cast(TradeRow, row) if row else None
 
-    async def set_exit_order_id(self, exit_id: UUID, order_id: str) -> None:
-        """Set the IBKR exit_order_id on a trade_exits row."""
+    async def set_exit_order_id(self, exit_id: UUID, ibkr_order_id: int) -> None:
+        """Set the IBKR ibkr_exit_order_id on a trade_exits row."""
         await self.execute(
-            "UPDATE trade_exits SET exit_order_id = $2 WHERE id = $1",
+            "UPDATE trade_exits SET ibkr_exit_order_id = $2 WHERE id = $1",
             exit_id,
-            order_id,
+            ibkr_order_id,
         )
 
     # =========================================================================
@@ -1639,11 +1592,15 @@ class TradeRepository(BaseRepository):
         """
         Get pending limit orders for a specific ticker.
 
+        limit_price is surfaced from the trade_orders_keryx entry leg via a
+        LATERAL join so callers (trigger_pending_orders) can read it directly
+        off the returned dict.
+
         Args:
             ticker: Ticker symbol
 
         Returns:
-            List of pending trade rows
+            List of pending trade rows (with limit_price from entry intent leg)
         """
         if _bt_cache is not None:
             results: list[TradeRow] = [
@@ -1655,9 +1612,18 @@ class TradeRepository(BaseRepository):
             return results
 
         query = """
-            SELECT * FROM trades
-            WHERE status = 'pending' AND ticker = $1
-            ORDER BY opened_at ASC
+            SELECT
+                t.*,
+                tok.limit_price
+            FROM trades t
+            LEFT JOIN LATERAL (
+                SELECT intended_price AS limit_price
+                FROM trade_orders_keryx
+                WHERE trade_id = t.id AND order_role = 'entry'
+                LIMIT 1
+            ) tok ON true
+            WHERE t.status = 'pending' AND t.ticker = $1
+            ORDER BY t.opened_at ASC
         """
         return cast(List[TradeRow], await self.fetch(query, ticker))
 
@@ -1825,13 +1791,13 @@ class TradeRepository(BaseRepository):
 
         Reconciliation's orphan-order check needs the broader set: a pending
         trade has a working entry LMT (and, post-attached-stop, a server-held
-        guard stop) at IBKR before its parent fills, so its entry_order_id
-        and stop_order_id must be in the known-orders set. ``get_all_open_trades``
+        guard stop) at IBKR before its parent fills, so its ibkr_entry_order_id
+        and ibkr_stop_order_id must be in the known-orders set. ``get_all_open_trades``
         only returns status='open', which lets the orphan check false-flag
         Keryx's own working LMTs.
 
-        Excludes 'closing' (mid-exit divergence is expected) and pre-submit
-        states ('cancelled', 'expired', 'invalidated', 'closed').
+        Excludes 'closing' (mid-exit divergence is expected) and terminal
+        states ('cancelled', 'closed').
         """
         return cast(
             List[TradeRow],
@@ -1839,32 +1805,18 @@ class TradeRepository(BaseRepository):
         )
 
     async def create_trade(self, trade_data: TradeCreateInput) -> TradeRow:
-        """
-        Create a new open trade.
+        """Create a new open trade.
 
         Supports futures (MES, MNQ) and stocks/ETFs (SPY, QQQ).
-
-        Args:
-            trade_data: Dict with trade fields:
-                - ticker, trading_account, direction, entry_price, quantity
-                - exit_settings: JSONB with stop_loss, take_profit config
-                - And optional: trade_alert_qualification_id, entry_order_id,
-                  live, tags, price_source, config_snapshot, manual
-
-        Returns:
-            Created trade as dict
+        initial_quantity and remaining_quantity carry size; limit_price is
+        plumbed through to the trade_orders_keryx entry leg by the caller.
         """
         import json
 
-        # For backtesting, use simulation_timestamp as opened_at; otherwise defaults to NOW()
         opened_at = trade_data.get("opened_at")
-
-        # Normalize direction to long/short (from bullish/bearish)
         direction = _normalize_direction(trade_data.get("direction", "long"))
-
         quantity = trade_data.get("quantity", 1)
 
-        # Backtest fast path: build trade dict locally, skip DB INSERT
         if _bt_cache is not None:
             global _bt_active_count
             trade_id = uuid4()
@@ -1876,17 +1828,11 @@ class TradeRepository(BaseRepository):
                     "trading_account": trade_data.get("trading_account"),
                     "direction": direction,
                     "entry_price": Decimal(str(trade_data.get("entry_price", 0))),
-                    "quantity": quantity,
                     "initial_quantity": quantity,
                     "remaining_quantity": quantity,
                     "trade_alert_qualification_id": trade_data.get("trade_alert_qualification_id"),
                     "manual": trade_data.get("manual", False),
-                    "tags": trade_data.get("tags", ""),
-                    "price_source": trade_data.get("price_source", "live"),
-                    "config_snapshot": trade_data.get("config_snapshot"),
-                    "exit_settings": trade_data.get(
-                        "exit_settings"
-                    ),  # Keep as dict (no JSON serialization)
+                    "exit_settings": trade_data.get("exit_settings"),
                     "status": "open",
                     "opened_at": opened_at or datetime.now(timezone.utc),
                     "closed_at": None,
@@ -1895,12 +1841,8 @@ class TradeRepository(BaseRepository):
                     "tighter_stop_triggered": False,
                     "max_drawdown_pts": Decimal("0"),
                     "peak_pnl_pts": Decimal("0"),
-                    "ema_reclaimed": False,
-                    "ema_reclaim_start": None,
                     "backtest_run_id": trade_data.get("backtest_run_id"),
-                    "ema_at_open": trade_data.get("ema_at_open"),
-                    "expires_at": trade_data.get("expires_at"),
-                    "limit_price": None,
+                    "contract_ticker": trade_data.get("contract_ticker"),
                 },
             )
             cached = _normalize_for_cache(cast(TradeRowWithContext, result))
@@ -1913,7 +1855,6 @@ class TradeRepository(BaseRepository):
             _bump_generation()
             return result
 
-        # Live path: serialize exit_settings dict to JSON string for asyncpg
         exit_settings = trade_data.get("exit_settings")
         if isinstance(exit_settings, dict):
             exit_settings = json.dumps(exit_settings)
@@ -1921,64 +1862,46 @@ class TradeRepository(BaseRepository):
         trade = await self.fetchrow(
             """
             INSERT INTO trades (
-                ticker, trading_account, direction, entry_price, quantity,
+                ticker, trading_account, direction, entry_price,
                 initial_quantity, remaining_quantity,
                 trade_alert_qualification_id, manual,
-                tags, price_source,
-                config_snapshot, exit_settings, status, opened_at,
-                backtest_run_id, ema_at_open, contract_ticker
+                exit_settings, status, opened_at,
+                backtest_run_id, contract_ticker
             ) VALUES (
-                $1, $2, $3, $4, $5,
+                $1, $2, $3, $4,
                 $5, $5,
                 $6, $7,
-                $8, $9,
-                $10, $11, 'open', COALESCE($12, NOW()),
-                $13, $14, $15
+                $8, 'open', COALESCE($9, NOW()),
+                $10, $11
             ) RETURNING *
-        """,
+            """,
             trade_data.get("ticker"),
             trade_data.get("trading_account"),
-            direction,  # Normalized to long/short
+            direction,
             trade_data.get("entry_price"),
             quantity,
             trade_data.get("trade_alert_qualification_id"),
             trade_data.get("manual", False),
-            trade_data.get("tags", ""),
-            trade_data.get("price_source", "live"),
-            trade_data.get("config_snapshot"),
-            exit_settings,  # JSONB (serialized to JSON string)
-            opened_at,  # For backtesting, uses simulation_timestamp
-            trade_data.get("backtest_run_id"),  # Link to backtest run
-            trade_data.get("ema_at_open"),  # EMA price at trade entry for exit tracking
-            trade_data.get("contract_ticker"),  # IBKR resolved contract (e.g., "MNQM6")
+            exit_settings,
+            opened_at,
+            trade_data.get("backtest_run_id"),
+            trade_data.get("contract_ticker"),
         )
-        assert trade is not None  # INSERT RETURNING always returns a row
-        result = cast(TradeRow, dict(trade))
-        return result
+        assert trade is not None
+        return cast(TradeRow, dict(trade))
 
     async def create_pending_trade(self, trade_data: TradeCreateInput) -> TradeRow:
+        """Create a pending (limit order) trade.
+
+        Callers (TradeService, BracketController) must insert a matching
+        trade_orders_keryx row with order_role='entry' and
+        intended_price=limit_price in the same transaction. The pending trade
+        row only carries entry_price (the original alert price target) and
+        status='pending'.
         """
-        Create a pending (limit order) trade.
-
-        Supports futures (MES, MNQ) and stocks/ETFs (SPY, QQQ).
-
-        Args:
-            trade_data: Dict with trade fields:
-                - trade_alert_qualification_id, ticker, direction, quantity
-                - entry_price, limit_price
-                - trading_account
-                - exit_settings: JSONB with stop_loss, take_profit config
-                - And optional: opened_at (for backtesting with simulation timestamp)
-
-        Returns:
-            Created pending trade as dict
-        """
-        # Normalize direction to long/short (from bullish/bearish)
         direction = _normalize_direction(trade_data.get("direction", "long"))
-
         quantity = trade_data.get("quantity", 1)
 
-        # Backtest fast path: build pending trade dict locally, skip DB INSERT
         if _bt_cache is not None:
             global _bt_active_count
             trade_id = uuid4()
@@ -1989,31 +1912,22 @@ class TradeRepository(BaseRepository):
                     "trade_alert_qualification_id": trade_data.get("trade_alert_qualification_id"),
                     "ticker": trade_data.get("ticker"),
                     "direction": direction,
-                    "quantity": quantity,
                     "initial_quantity": quantity,
                     "remaining_quantity": quantity,
                     "entry_price": Decimal(str(trade_data.get("entry_price", 0))),
                     "status": "pending",
-                    "limit_price": trade_data.get("limit_price"),
                     "trading_account": trade_data.get("trading_account"),
-                    "exit_settings": trade_data.get("exit_settings"),  # Keep as dict
+                    "exit_settings": trade_data.get("exit_settings"),
                     "opened_at": trade_data.get("opened_at") or datetime.now(timezone.utc),
-                    "expires_at": trade_data.get("expires_at"),
                     "backtest_run_id": trade_data.get("backtest_run_id"),
-                    # Defaults for fields not set at pending creation
                     "closed_at": None,
                     "exit_price": None,
                     "pnl_points": None,
                     "tighter_stop_triggered": False,
                     "max_drawdown_pts": Decimal("0"),
                     "peak_pnl_pts": Decimal("0"),
-                    "tags": "",
-                    "price_source": "live",
-                    "config_snapshot": None,
                     "manual": False,
-                    "ema_reclaimed": False,
-                    "ema_reclaim_start": None,
-                    "ema_at_open": None,
+                    "contract_ticker": trade_data.get("contract_ticker"),
                 },
             )
             cached = _normalize_for_cache(cast(TradeRowWithContext, result))
@@ -2024,45 +1938,41 @@ class TradeRepository(BaseRepository):
             _bump_generation()
             return result
 
-        # Live path: serialize exit_settings dict to JSON string for asyncpg
         exit_settings = trade_data.get("exit_settings")
         if isinstance(exit_settings, dict):
             exit_settings = json.dumps(exit_settings)
 
-        trade_id = await self.fetchval(
+        trade_id_val = await self.fetchval(
             """
             INSERT INTO trades (
-                trade_alert_qualification_id, ticker, direction, quantity,
+                trade_alert_qualification_id, ticker, direction,
                 initial_quantity, remaining_quantity,
-                entry_price, status, limit_price,
+                entry_price, status,
                 trading_account, exit_settings,
-                opened_at, expires_at, backtest_run_id
+                opened_at, backtest_run_id, contract_ticker
             ) VALUES (
-                $1, $2, $3, $4,
+                $1, $2, $3,
                 $4, $4,
-                $5, 'pending', $6,
-                $7, $8,
-                COALESCE($9, NOW()), $10, $11
+                $5, 'pending',
+                $6, $7,
+                COALESCE($8, NOW()), $9, $10
             ) RETURNING id
-        """,
+            """,
             trade_data.get("trade_alert_qualification_id"),
             trade_data.get("ticker"),
-            direction,  # Normalized to long/short
+            direction,
             quantity,
             trade_data.get("entry_price"),
-            trade_data.get("limit_price"),
             trade_data.get("trading_account"),
-            exit_settings,  # JSONB serialized to JSON string
-            trade_data.get("opened_at"),  # For backtesting with simulation timestamp
-            trade_data.get("expires_at"),  # Time-based expiration (e.g., 30 min for REV retrace)
-            trade_data.get("backtest_run_id"),  # Link to backtest run
+            exit_settings,
+            trade_data.get("opened_at"),
+            trade_data.get("backtest_run_id"),
+            trade_data.get("contract_ticker"),
         )
 
-        # Fetch the created pending trade
-        trade = await self.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
-        assert trade is not None  # Just inserted, must exist
-        result = cast(TradeRow, dict(trade))
-        return result
+        trade = await self.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id_val)
+        assert trade is not None
+        return cast(TradeRow, dict(trade))
 
     async def close_trade(self, trade_id: UUID, exit_data: TradeCloseInput) -> Optional[TradeRow]:
         """
@@ -2082,7 +1992,6 @@ class TradeRepository(BaseRepository):
         Returns:
             Updated trade or None if trade not found
         """
-        # Backtest fast path: update cache directly, skip DB UPDATE
         if _bt_cache is not None:
             global _bt_active_count
 
@@ -2096,11 +2005,6 @@ class TradeRepository(BaseRepository):
             cached["exit_price"] = exit_data.get("exit_price")
             cached["pnl_points"] = exit_data.get("pnl_points")
             cached["max_drawdown_pts"] = exit_data.get("max_drawdown_pts") or Decimal(0)
-            # Atomic terminal transition: status and bracket_state move together so
-            # the reconciler doesn't catch a window where status=closed while
-            # bracket_state is still 'open' with stale order IDs.
-            if cached.get("bracket_state") != "closed_emergency":
-                cached["bracket_state"] = "closed"
             peak = exit_data.get("peak_pnl_pts")
             if peak is not None:
                 cached["peak_pnl_pts"] = peak
@@ -2109,15 +2013,10 @@ class TradeRepository(BaseRepository):
             _bump_generation()
             return cast(TradeRow, cached)
 
-        # Live path
+        # Emergency closes are surfaced via trade_exits.exit_reason
+        # (callers pass exit_reason='emergency_close' or similar when
+        # inserting the partial-exit row).
         closed_at = exit_data.get("closed_at")
-
-        # Move bracket_state to a terminal value in the same UPDATE as status.
-        # Preserve 'closed_emergency' if that's where the trade landed; otherwise
-        # 'closed'. Without this, reconciliation can race the close path and
-        # see status=closed AND bracket_state=open AND stale stop_order_id —
-        # firing transient stale_ref / unprotected_position alerts (the 8:38
-        # PT 6e97dd46 pattern on 2026-04-30).
         updated = await self.fetchrow(
             """
             UPDATE trades
@@ -2127,14 +2026,10 @@ class TradeRepository(BaseRepository):
                 max_drawdown_pts = $3,
                 peak_pnl_pts = COALESCE($4, peak_pnl_pts),
                 status = 'closed',
-                remaining_quantity = 0,
-                bracket_state = CASE
-                    WHEN bracket_state = 'closed_emergency' THEN 'closed_emergency'
-                    ELSE 'closed'
-                END
+                remaining_quantity = 0
             WHERE id = $6
             RETURNING *
-        """,
+            """,
             exit_data.get("exit_price"),
             exit_data.get("pnl_points"),
             exit_data.get("max_drawdown_pts"),
@@ -2144,8 +2039,7 @@ class TradeRepository(BaseRepository):
         )
         if updated is None:
             return None
-        result = cast(TradeRow, dict(updated))
-        return result
+        return cast(TradeRow, dict(updated))
 
     async def get_trade_by_alert_id(self, alert_id: UUID) -> Optional[TradeRow]:
         """
@@ -2171,19 +2065,21 @@ class TradeRepository(BaseRepository):
         return cast(TradeRow, row) if row else None
 
     async def get_pending_limit_orders(self) -> List[PendingOrderSummaryDict]:
-        """
-        Get pending limit orders that should be cancelled at market close.
+        """Get pending limit orders that should be cancelled at market close.
 
-        Returns:
-            List of PendingOrderSummaryDict with id, direction, limit_price
+        limit_price lives on the trade_orders_keryx entry leg.
         """
         return cast(
             List[PendingOrderSummaryDict],
             await self.fetch(
                 """
-            SELECT id, direction, limit_price FROM trades
-            WHERE status = 'pending'
-            """
+                SELECT t.id, t.direction,
+                       (SELECT intended_price FROM trade_orders_keryx
+                        WHERE trade_id = t.id AND order_role = 'entry'
+                        LIMIT 1) AS limit_price
+                FROM trades t
+                WHERE t.status = 'pending'
+                """
             ),
         )
 
@@ -2199,22 +2095,70 @@ class TradeRepository(BaseRepository):
         result = await self.fetchval("SELECT EXISTS(SELECT 1 FROM trades WHERE status = 'open')")
         return result or False
 
+    async def update_exit_settings_prices(
+        self,
+        trade_id: UUID,
+        *,
+        stop_loss_price: Optional[float] = None,
+        take_profit_price: Optional[float] = None,
+    ) -> None:
+        """Patch SL / TP prices into a pending trade's exit_settings JSONB.
+
+        For pending trades the SL/TP intent is config-only on exit_settings;
+        when the entry fills the bracket controller reads these to size the
+        native SL/TP children. Open trades' live SL/TP prices live on
+        trade_orders_keryx — but the pending edit flow still needs to update
+        exit_settings so submit_bracket sees the right inputs.
+        """
+        if stop_loss_price is None and take_profit_price is None:
+            return
+        if stop_loss_price is not None:
+            await self.execute(
+                """
+                UPDATE trades
+                SET exit_settings = jsonb_set(
+                    COALESCE(exit_settings, '{}'::jsonb),
+                    '{stop_loss,price}',
+                    to_jsonb($2::numeric),
+                    true
+                )
+                WHERE id = $1
+                """,
+                trade_id,
+                stop_loss_price,
+            )
+        if take_profit_price is not None:
+            await self.execute(
+                """
+                UPDATE trades
+                SET exit_settings = jsonb_set(
+                    COALESCE(exit_settings, '{}'::jsonb),
+                    '{take_profit,static_price}',
+                    to_jsonb($2::numeric),
+                    true
+                )
+                WHERE id = $1
+                """,
+                trade_id,
+                take_profit_price,
+            )
+
     async def update_pending_trade_fields(
         self, trade_id: UUID, updates: PendingTradeUpdateInput
     ) -> Optional[TradeRow]:
-        """
-        Update multiple fields on a pending trade.
+        """Update direct fields on a pending trade.
 
-        Args:
-            trade_id: The trade UUID
-            updates: Dict of field -> value to update. Supported fields:
-                - direction, limit_price, entry_price (direct columns)
-                - quantity (writes quantity, initial_quantity, remaining_quantity)
-                - price_stop_loss, price_profit_target (stored in exit_settings)
-                - targets (replaces exit_settings.targets array)
+        Callers that need to change the entry intent must call
+        TradeOrderKeryxRepository.update_intent on the trade's entry leg
+        (limit_price is not a trades column). SL/TP live price changes
+        likewise go through trade_orders_keryx, not exit_settings JSONB.
+        exit_settings.targets[] retains config-only fields (level, tvid,
+        points) and is updated here when callers pass targets[].
 
-        Returns:
-            Updated trade as dict, or None if not found
+        Supported fields:
+            - direction, entry_price (direct columns)
+            - quantity (writes initial_quantity + remaining_quantity)
+            - targets (replaces exit_settings.targets array — config only)
         """
         set_clauses = []
         params = []
@@ -2222,16 +2166,9 @@ class TradeRepository(BaseRepository):
 
         direct_fields = {
             "direction": "direction",
-            "limit_price": "limit_price",
             "entry_price": "entry_price",
         }
 
-        exit_settings_paths = {
-            "price_stop_loss": "{stop_loss,price}",
-            "price_profit_target": "{take_profit,static_price}",
-        }
-
-        exit_settings_updates: list[tuple[str, object]] = []
         targets_value: Optional[list[TargetDict]] = None
 
         for field, value in updates.items():
@@ -2241,27 +2178,17 @@ class TradeRepository(BaseRepository):
                 param_idx += 1
             elif field == "quantity":
                 set_clauses.append(
-                    f"quantity = ${param_idx}, "
-                    f"initial_quantity = ${param_idx}, "
-                    f"remaining_quantity = ${param_idx}"
+                    f"initial_quantity = ${param_idx}, remaining_quantity = ${param_idx}"
                 )
                 params.append(value)
                 param_idx += 1
-            elif field in exit_settings_paths:
-                exit_settings_updates.append((exit_settings_paths[field], value))
             elif field == "targets":
                 targets_value = cast(Optional[list[TargetDict]], value)
 
-        if exit_settings_updates or targets_value is not None:
-            expr = "COALESCE(exit_settings, '{}')"
-            for path, value in exit_settings_updates:
-                expr = f"jsonb_set({expr}, '{path}', to_jsonb(${param_idx}::numeric))"
-                params.append(value)
-                param_idx += 1
-            if targets_value is not None:
-                expr = f"jsonb_set({expr}, '{{targets}}', ${param_idx}::jsonb)"
-                params.append(json.dumps(targets_value))
-                param_idx += 1
+        if targets_value is not None:
+            expr = f"jsonb_set(COALESCE(exit_settings, '{{}}'), '{{targets}}', ${param_idx}::jsonb)"
+            params.append(json.dumps(targets_value))
+            param_idx += 1
             set_clauses.append(f"exit_settings = {expr}")
 
         if not set_clauses:
@@ -2289,6 +2216,23 @@ class TradeRepository(BaseRepository):
     # Scale-Out / Partial Exit Methods
     # =========================================================================
 
+    async def find_trade_exit_by_order_id(
+        self, trade_id: UUID, ibkr_order_id: int
+    ) -> Optional[TradeExitRow]:
+        """Find a trade_exits row already written for a given IBKR order id.
+
+        Used by handle_sl_fill / handle_tp_fill for idempotent re-entry —
+        the row is the canonical Keryx-side signal that this fill has been
+        booked (the broker-side derived state can flip to terminal before
+        the handler runs and is therefore not a safe idempotency key).
+        """
+        row = await self.fetchrow(
+            "SELECT * FROM trade_exits WHERE trade_id = $1 AND ibkr_exit_order_id = $2 LIMIT 1",
+            trade_id,
+            ibkr_order_id,
+        )
+        return cast(TradeExitRow, row) if row else None
+
     async def create_partial_exit(self, exit_data: PartialExitInput) -> TradeExitRow:
         """
         Atomically insert a partial exit, deriving ``exit_sequence`` in-SQL.
@@ -2313,7 +2257,7 @@ class TradeRepository(BaseRepository):
                     "pnl_points": Decimal(str(exit_data.pnl_points)),
                     "closed_at": exit_data.closed_at,
                     "created_at": exit_data.closed_at,
-                    "exit_order_id": exit_data.exit_order_id,
+                    "ibkr_exit_order_id": exit_data.ibkr_exit_order_id,
                     "level_tvid": exit_data.level_tvid,
                     "closed_by_ref": exit_data.closed_by_ref,
                 },
@@ -2325,7 +2269,7 @@ class TradeRepository(BaseRepository):
         query = """
             INSERT INTO trade_exits (
                 trade_id, exit_sequence, quantity, exit_price,
-                exit_reason, pnl_points, closed_at, exit_order_id, level_tvid,
+                exit_reason, pnl_points, closed_at, ibkr_exit_order_id, level_tvid,
                 closed_by_ref
             ) VALUES (
                 $1,
@@ -2349,7 +2293,7 @@ class TradeRepository(BaseRepository):
                     exit_data.exit_reason,
                     Decimal(str(exit_data.pnl_points)),
                     exit_data.closed_at,
-                    exit_data.exit_order_id,
+                    exit_data.ibkr_exit_order_id,
                     exit_data.level_tvid,
                     exit_data.closed_by_ref,
                 )
@@ -2643,7 +2587,7 @@ class TradeRepository(BaseRepository):
         return db_result
 
     async def get_brackets_for_trades(self, trade_ids: List[UUID]) -> Dict[UUID, List[BracketRow]]:
-        """Batch fetch trade_brackets for multiple trades, ordered by target_index."""
+        """Batch fetch trade_brackets for multiple trades, ordered by tp_rank."""
         if not trade_ids:
             return {}
 
@@ -2651,7 +2595,7 @@ class TradeRepository(BaseRepository):
             """
             SELECT * FROM trade_brackets
             WHERE trade_id = ANY($1)
-            ORDER BY trade_id, target_index ASC
+            ORDER BY trade_id, tp_rank ASC
             """,
             trade_ids,
         )

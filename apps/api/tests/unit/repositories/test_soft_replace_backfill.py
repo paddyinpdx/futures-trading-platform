@@ -360,7 +360,7 @@ class TestTradeAlertsSoftReplace:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, created_at)
             VALUES ($1, 'MES', 'REV', 'bullish', 6050, 'REV|MES|bullish|6050', $2)
             """,
             alert_id,
@@ -388,7 +388,7 @@ class TestTradeAlertsSoftReplace:
 
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at, replaced_by_backfill_id)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, created_at, replaced_by_backfill_id)
             VALUES
                 ($1, 'MES', 'REV', 'bullish', 6050, 'REV|MES|bullish|6050', $3, $4),
                 ($2, 'MES', 'REV', 'bearish', 6030, 'REV|MES|bearish|6030', $3, NULL)
@@ -406,7 +406,8 @@ class TestTradeAlertsSoftReplace:
         alerts = await repo.get_trade_alerts_for_backtest(s_start, s_end)
 
         assert len(alerts) == 1
-        assert alerts[0]["direction"] == "bearish"
+        # Post-migration 145: trade_alerts.direction renamed to bias.
+        assert alerts[0]["bias"] == "bearish"
 
     @pytest.mark.asyncio
     async def test_soft_replace_preserves_backtest_trades(self, db):
@@ -420,7 +421,7 @@ class TestTradeAlertsSoftReplace:
         # Create alert → qualification → backtest trade chain
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, created_at)
             VALUES ($1, 'MES', 'REV', 'bullish', 6050, 'REV|MES|bullish|6050', $2)
             """,
             alert_id,
@@ -491,7 +492,7 @@ class TestTradeAlertsSoftReplace:
 
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, created_at)
             VALUES ($1, 'MES', 'REV', 'bullish', 6050, 'REV|MES|bullish|6050', $2)
             """,
             alert_id,

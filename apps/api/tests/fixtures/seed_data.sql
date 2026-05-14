@@ -17,7 +17,7 @@ INSERT INTO trading_profiles (name, settings, is_active, is_system, description)
   ('BACKTEST', '{"position":{"ticker":"MES","quantity":10},"management":{"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"stop_loss":{"initial":10.0,"tighter":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"max_targets":1,"distribution":[100]},"remainder":{"enabled":true,"points":40.0}}},"max_open_trades":5},"qualification":{"alert_types":{"fvgrev":{"enabled":true}}}}', FALSE, FALSE, 'Backtest profile for testing');
 
 -- Trade Alerts
-INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
+INSERT INTO trade_alerts (id, created_at, ticker, source, bias, price, tv_alert_message, icons) VALUES
   ('d90b5907-d832-41b0-ac36-f774e357c5d9', '2026-01-28T18:10:02.835730+00:00', 'SPX', 'FVGREV', 'bullish', 6974.13, 'FVGREV|SPX|bullish|6974.13|Demand zone reversal|6969.13|6959.13|6969.13|10:15', '🟢'),
   ('0ce494d2-8e9a-404a-9f82-9d571af6bf94', '2026-01-28T18:00:04.757545+00:00', 'SPX', 'FVGREV', 'bullish', 6977.21, 'FVGREV|SPX|bullish|6977.21|Demand zone reversal|6972.21|6962.21|6972.21|10:15', '🟢🚀'),
   ('00843443-304b-4f53-b222-aaf0e7450352', '2026-01-28T17:06:21.726643+00:00', 'SPX', 'FVGREV', 'bearish', 6976.85, 'FVGREV|SPX|bearish|6976.85|Supply zone reversal|6981.85|6981.85|6991.85|10:15', '🔴'),
@@ -32,10 +32,14 @@ INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_detail
 INSERT INTO backtest_runs (id, profile_name, config_snapshot, date_range_start, date_range_end, ticker, quantity, status, started_at, completed_at) VALUES
   ('16ca4fff-5467-4cf9-8bea-30ddee80286d', NULL, '{}', '2026-01-28', '2026-01-28', 'SPX', 10, 'completed', '2026-01-28T15:00:00+00:00', '2026-01-28T21:00:00+00:00');
 
--- Trades
-INSERT INTO trades (id, opened_at, ticker, direction, entry_price, closed_at, exit_price, pnl_points, status, tighter_stop_triggered, max_drawdown_pts, tags, peak_pnl_pts, price_source, trading_account, config_snapshot, trade_alert_qualification_id, manual, limit_price, ema_reclaimed, ema_reclaim_start, backtest_run_id, quantity, initial_quantity, remaining_quantity, exit_settings, ema_at_open) VALUES
-  ('52365775-ad5b-41b3-90ce-e3a3071d2327', '2026-01-28T18:10:03.592566+00:00', 'SPX', 'long', 6973.98, '2026-01-28T18:33:24.319077+00:00', 6974.28, 0.30, 'closed', FALSE, -2.79, 'conditions:weak:1.00:-15', 2.79, 'simulated', 'TestAccount', '{"exit_settings": {"ema_exit": {"period": 8, "enabled": true, "timeframe": "5m", "reclaim_minutes": 10, "loss_buffer_points": 3.0}, "breakeven": {"enabled": true, "trigger_type": "points", "trigger_value": 10.0}, "stop_loss": {"zone_type": null, "level_name": null, "trigger_on": "tick", "zone_above": 0.0, "zone_below": 0.0, "level_offset": null, "static_price": 6963.98, "watch_ticker": "SPX", "condition_name": null, "pct_from_entry": null, "condition_value": null, "zone_entry_points": null, "invalidate_zone_above": null, "invalidate_zone_below": null}, "take_profit": {"zone_type": null, "level_name": null, "trigger_on": "tick", "zone_above": 0.0, "zone_below": 0.0, "level_offset": null, "static_price": 6993.98, "watch_ticker": "SPX", "condition_name": null, "pct_from_entry": null, "condition_value": null, "zone_entry_points": null, "invalidate_zone_above": null, "invalidate_zone_below": null}}, "max_open_trades": 5}', '1518d2d9-8564-4a50-a8a7-ce161eb89039', FALSE, NULL, FALSE, NULL, NULL, 10, 10, 0, NULL, 6972.97),
-  ('2619022d-8872-47a5-b66e-d87ea0550cb1', '2026-01-28T15:50:01.533607+00:00', 'SPX', 'short', 6982.19, '2026-01-28T18:10:03.514709+00:00', 6973.98, 8.21, 'closed', FALSE, -4.19, 'conditions:prime:8.0:+20', 13.96, 'backtest', 'TestAccount', '{"exit_settings": {"ema_exit": {"period": 8, "enabled": true, "timeframe": "5m", "reclaim_minutes": 10, "loss_buffer_points": 3.0}, "breakeven": {"enabled": true, "trigger_type": "points", "trigger_value": 10.0}, "stop_loss": {"zone_type": null, "level_name": null, "trigger_on": "tick", "zone_above": 0.0, "zone_below": 0.0, "level_offset": null, "static_price": 6992.19, "watch_ticker": "SPX", "condition_name": null, "pct_from_entry": null, "condition_value": null, "zone_entry_points": null, "invalidate_zone_above": null, "invalidate_zone_below": null}, "take_profit": {"zone_type": null, "level_name": null, "trigger_on": "tick", "zone_above": 0.0, "zone_below": 0.0, "level_offset": null, "static_price": 6962.19, "watch_ticker": "SPX", "condition_name": null, "pct_from_entry": null, "condition_value": null, "zone_entry_points": null, "invalidate_zone_above": null, "invalidate_zone_below": null}}, "max_open_trades": 5}', NULL, FALSE, NULL, FALSE, NULL, '16ca4fff-5467-4cf9-8bea-30ddee80286d', 10, 10, 0, NULL, 6990.04);
+-- Trades. Post-migration 145: trades.quantity / limit_price / tags / price_source /
+-- config_snapshot / ema_at_open / ema_reclaimed / ema_reclaim_start columns are
+-- all dropped. exit_settings is JSONB and lives only on the trade row in its
+-- current shape (`stop_loss.price` + `targets[]`); legacy shapes left here would
+-- not roundtrip cleanly, so the seed leaves it NULL.
+INSERT INTO trades (id, opened_at, ticker, direction, entry_price, closed_at, exit_price, pnl_points, status, tighter_stop_triggered, max_drawdown_pts, peak_pnl_pts, trading_account, trade_alert_qualification_id, manual, backtest_run_id, initial_quantity, remaining_quantity, exit_settings) VALUES
+  ('52365775-ad5b-41b3-90ce-e3a3071d2327', '2026-01-28T18:10:03.592566+00:00', 'SPX', 'long', 6973.98, '2026-01-28T18:33:24.319077+00:00', 6974.28, 0.30, 'closed', FALSE, -2.79, 2.79, 'TestAccount', '1518d2d9-8564-4a50-a8a7-ce161eb89039', FALSE, NULL, 10, 0, NULL),
+  ('2619022d-8872-47a5-b66e-d87ea0550cb1', '2026-01-28T15:50:01.533607+00:00', 'SPX', 'short', 6982.19, '2026-01-28T18:10:03.514709+00:00', 6973.98, 8.21, 'closed', FALSE, -4.19, 13.96, 'TestAccount', NULL, FALSE, '16ca4fff-5467-4cf9-8bea-30ddee80286d', 10, 0, NULL);
 
 -- Conditions
 INSERT INTO conditions (id, ticker, created_at, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation, volume_surge, price_structure, time_multiplier, session_progress, source) VALUES
@@ -175,13 +179,13 @@ INSERT INTO prices (created_at, ticker, price, source) VALUES
 
 -- MES trade alerts for 2025-01-15 (synthetic for backtest tests)
 -- Bullish alert at session low, Bearish alert at session high
-INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
+INSERT INTO trade_alerts (id, created_at, ticker, source, bias, price, tv_alert_message, icons) VALUES
   ('a1111111-1111-1111-1111-111111111111', '2025-01-15T16:45:00+00:00', 'MES', 'FVGREV', 'bullish', 5959.50, 'FVGREV|MES|bullish|5959.50|Demand zone reversal|5954.5|5944.5|5954.5|10:15', '🟢'),
   ('a2222222-2222-2222-2222-222222222222', '2025-01-15T19:40:00+00:00', 'MES', 'FVGREV', 'bearish', 5998.00, 'FVGREV|MES|bearish|5998.00|Supply zone reversal|6003.0|6003.0|6013.0|10:15', '🔴');
 
 -- SPX trade alerts for 2025-01-15 (for cross_ticker and default profile tests)
 -- Format: FVGREV|ticker|direction|entry|reason|extreme|zone_low|zone_high|confirm_time
-INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
+INSERT INTO trade_alerts (id, created_at, ticker, source, bias, price, tv_alert_message, icons) VALUES
   ('42b04d06-4906-4558-99e7-db9a77630541', '2025-01-15T16:30:00+00:00', 'SPX', 'FVGREV', 'bearish', 5931.29, 'FVGREV|SPX|bearish|5931.29|Supply zone reversal|5936.29|5936.29|5946.29|10:15', '🔴'),
   ('e7d5b8ef-67fc-4dc6-baa5-1c5d42b8c0b8', '2025-01-15T19:25:00+00:00', 'SPX', 'FVGREV', 'bullish', 5946.22, 'FVGREV|SPX|bullish|5946.22|Demand zone reversal|5941.22|5931.22|5941.22|10:15', '🟢'),
   ('33852ed5-9033-4b74-acd8-16949d5db303', '2025-01-15T20:50:00+00:00', 'SPX', 'FVGREV', 'bearish', 5957.39, 'FVGREV|SPX|bearish|5957.39|Supply zone reversal|5962.39|5962.39|5972.39|10:15', '🔴'),

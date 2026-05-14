@@ -55,7 +55,7 @@ class TestTradeAlertRouting:
         assert row is not None, "FVGREV alert should be in trade_alerts table"
         assert row["ticker"] == ticker
         assert row["source"] == source
-        assert row["direction"] == "bullish"
+        assert row["bias"] == "bullish"
 
         # Verify NOT in levels table
         levels_count = await db.fetchval(
@@ -142,13 +142,13 @@ class TestPowerMoveAlertRouting:
 
         # Row landed in trade_alerts with full payload preserved
         row = await db.fetchrow(
-            "SELECT source, direction, price, ticker, alert_tvid, metadata, tv_alert_message "
+            "SELECT source, bias, price, ticker, alert_tvid, metadata, tv_alert_message "
             "FROM trade_alerts WHERE id = $1",
             alert_id,
         )
         assert row is not None, "PWR alert should be in trade_alerts table"
         assert row["source"] == "PWR"
-        assert row["direction"] == "bullish"
+        assert row["bias"] == "bullish"
         assert float(row["price"]) == 26015.00
         assert row["alert_tvid"] == "123456"
         assert row["tv_alert_message"] == payload
@@ -238,11 +238,11 @@ class TestPowerMoveAlertRouting:
         )
 
         row = await db.fetchrow(
-            "SELECT source, direction FROM trade_alerts WHERE id = $1",
+            "SELECT source, bias FROM trade_alerts WHERE id = $1",
             alert_id,
         )
         assert row["source"] == "RCLM"
-        assert row["direction"] == "bullish"
+        assert row["bias"] == "bullish"
 
     @pytest.mark.asyncio
     async def test_pin_alert_parsed_and_stored(self, db):
@@ -269,11 +269,11 @@ class TestPowerMoveAlertRouting:
         )
 
         row = await db.fetchrow(
-            "SELECT source, direction, price FROM trade_alerts WHERE id = $1",
+            "SELECT source, bias, price FROM trade_alerts WHERE id = $1",
             alert_id,
         )
         assert row["source"] == "PIN"
-        assert row["direction"] == "bullish"
+        assert row["bias"] == "bullish"
         assert float(row["price"]) == 25515.00
 
     @pytest.mark.asyncio

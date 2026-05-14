@@ -5,21 +5,24 @@ decomposed into N independent IBKR native brackets (parent + SL + TP), each
 sized to its TP slot. IBKR's bracket primitive auto-cancels the sibling on
 fill, so Keryx does no cleanup on that path.
 
-Per-bracket states (trade_brackets.bracket_state):
-    pending          — row created, parent not yet placed at broker
-    awaiting_entry   — parent live at broker, child SL+TP held server-side
-    open             — parent filled, SL+TP active at IBKR
-    modifying        — modify in flight (transient, ~hundreds of ms)
-    closing          — close in flight (transient)
-    closed           — bracket exited (TP fill, SL fill, or operator close)
-    cancelled        — parent cancelled before fill
+Per-bracket lifecycle is DERIVED from joining trade_orders_keryx
+(Keryx-side intent) with trade_orders_ibkr (broker-side state). See
+services.trading.bracket_state_derivation for the canonical mapping:
 
-Trade-level bracket_state (trades.bracket_state) is an aggregate of its
-brackets. A trade is "open" iff at least one bracket is open; "closed"
-when all brackets are terminal.
+    pending          — no entry intent or entry order not yet at broker
+    awaiting_entry   — entry order live at broker, not yet filled
+    open             — entry filled; SL+TP active (or pending placement)
+    modifying        — a leg has a pending modify in flight
+    closing          — Keryx-issued exit order in flight
+    closed           — all legs terminal (filled or cancelled)
+    cancelled        — entry terminal-cancelled before any fill
 
-Public API used by trade_service / routers / subscribers:
+Trade-level state lives in `trades.status` only — six values:
+    pending_approval, pending, open, closing, closed, cancelled
+
+Public API:
     submit_bracket(trade, stop_price, entry_limit_price=None) — places N native brackets
+        AND records the Keryx-side intent in trade_orders_keryx for every leg.
     on_entry_fill(trade_id, entry_order_id, fill_qty, fill_price) — bracket entry fill
     request_modify(trade_id, new_stop_price=None, new_tp_prices=None) — modify legs
     request_close(trade) — initiate close (cancel + flatten)
@@ -42,28 +45,34 @@ import pytz
 
 from domain.types import BracketRow, BracketTPSlot, NativeBracketResult, TargetDict, TradeRow
 from services.pushover_service import send_push
+from services.trading.bracket_state_derivation import (
+    BracketIntent,
+    BracketStateValue,
+    BrokerOrderState,
+    derive_bracket_state,
+)
 from utils.logger import log_error, log_info, log_warning
 from utils.transformers import safe_jsonb
 
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
     from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
+    from repositories.trade_orders_keryx import TradeOrderKeryxRepository
     from repositories.trades import TradeRepository
     from services.trading.trade_logger import TradeLogger
 
 
-TRANSIENT_STATES = {"pending", "awaiting_entry", "modifying"}
-LIVE_BRACKET_STATES = {"open", "modifying"}
-TERMINAL_STATES = {"closed", "closed_emergency", "cancelled"}
+TRANSIENT_STATES = frozenset({"pending", "awaiting_entry", "modifying"})
+LIVE_BRACKET_STATES = frozenset({"open", "modifying"})
+TERMINAL_STATES = frozenset({"closed", "cancelled"})
 # Brackets at or beyond 'open' — used by trade-level promotion logic. A
 # trade aggregates to 'open' iff every bracket has at least passed entry.
 AT_OR_PAST_OPEN_STATES = LIVE_BRACKET_STATES | {"closing", "closed"}
-RECOVERY_SCAN_STATES = ["pending", "awaiting_entry", "modifying", "degraded"]
-# Trade-level bracket_state values where IBKR's native bracket is the
-# authoritative SL/TP trigger. Used by reconciliation, recovery, and order-
-# drift logic to decide whether IBKR's view of a bracket is the source of
-# truth.
-IBKR_OWNED_BRACKET_STATES = {"open", "awaiting_entry", "modifying", "degraded"}
+RECOVERY_SCAN_TRADE_STATUSES = ["pending", "closing"]
+# Derived per-bracket states where IBKR's native bracket is the authoritative
+# SL/TP trigger. Used by reconciliation, recovery, and order-drift logic to
+# decide whether IBKR's view of a bracket is the source of truth.
+IBKR_OWNED_BRACKET_STATES = frozenset({"open", "awaiting_entry", "modifying"})
 
 # Strict superset of IBKR_OWNED_BRACKET_STATES used only by evaluate_trade's
 # price-tick exit gates. "closing" is added because a market exit for the
@@ -124,11 +133,16 @@ class BracketController:
         trade_repo: TradeRepository,
         trade_logger: TradeLogger,
         exec_repo: "TradeExecutionIBKRRepository",
+        keryx_orders_repo: "TradeOrderKeryxRepository",
     ) -> None:
         self._ibkr = ibkr
         self._trade_repo = trade_repo
         self._trade_logger = trade_logger
         self._exec_repo = exec_repo
+        # Keryx-side intent mirror — every bracket leg gets one row here so
+        # the reconciler can compare intent vs broker state without
+        # silently rolling back operator edits.
+        self._keryx_orders_repo = keryx_orders_repo
 
         self._modify_queues: dict[UUID, asyncio.Queue[_ModifyRequest]] = {}
         self._modify_workers: dict[UUID, asyncio.Task[None]] = {}
@@ -136,6 +150,54 @@ class BracketController:
         self._failure_window: deque[datetime] = deque(maxlen=20)
         self._halted: bool = False
         self._halted_reason: Optional[str] = None
+
+    # ------------------------------------------------------------------
+    # Per-bracket state derivation
+    # ------------------------------------------------------------------
+
+    async def derive_state_for_bracket(self, bracket: BracketRow) -> BracketStateValue:
+        """Resolve the canonical per-bracket lifecycle state.
+
+        Loads the bracket's trade_orders_keryx legs + the corresponding
+        broker rows from IBKRClient (single round trip via get_open_orders),
+        then calls bracket_state_derivation.derive_bracket_state.
+
+        Returns 'pending' when no intent rows have been written yet, which
+        matches the pre-migration default value of the dropped column.
+        """
+        intents = cast(
+            list[BracketIntent],
+            await self._keryx_orders_repo.get_for_bracket(bracket["id"]),
+        )
+        if not intents:
+            return "pending"
+
+        broker_orders: dict[int, BrokerOrderState] = {}
+        for intent in intents:
+            oid = intent.get("ibkr_order_id")
+            if oid is None:
+                continue
+            try:
+                status = await self._ibkr.get_order_status(int(oid))
+            except Exception:  # noqa: BLE001 - broker errors → treat as unknown
+                continue
+            if status is not None:
+                broker_orders[int(oid)] = cast(BrokerOrderState, dict(status))
+
+        return derive_bracket_state(bracket, intents, broker_orders)
+
+    async def derive_state_for_trade(self, trade_id: UUID) -> dict[UUID, BracketStateValue]:
+        """Resolve derived state for every bracket on a trade.
+
+        Returns `{bracket_id: state}`. Used by request_close / _reconcile_trade
+        and by the dashboard read path to surface derived state without
+        baking it back into trades.bracket_state.
+        """
+        brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
+        result: dict[UUID, BracketStateValue] = {}
+        for b in brackets:
+            result[b["id"]] = await self.derive_state_for_bracket(b)
+        return result
 
     # ------------------------------------------------------------------
     # Kill switch
@@ -173,7 +235,7 @@ class BracketController:
         trade_id = trade["id"]
         ticker = trade["ticker"]
         direction = trade["direction"]
-        quantity = int(trade.get("quantity", 0) or 0)
+        quantity = int(trade.get("initial_quantity", 0) or 0)
         if quantity <= 0:
             raise ValueError(f"submit_bracket: trade {trade_id} has invalid quantity {quantity}")
         if stop_price <= 0:
@@ -204,37 +266,27 @@ class BracketController:
         except Exception as e:  # noqa: BLE001 — surface as failure, not crash
             log_error(f"submit_bracket: failed to build TP slots for {trade_id}: {e}")
             await self._trade_logger.log_broker_error(trade_id, "submit_bracket build", str(e))
-            await self._trade_repo.update_bracket_state(trade_id, "cancelled")
             await self._trade_repo.cancel_trade(trade_id, status="cancelled")
             return None
 
-        # State CAS. Trade rows can land here from 'pending' (normal path) or
-        # 'closed' (the migration-137 default). Anything else means another
-        # flow already touched this trade — refuse.
-        current_state = str(trade.get("bracket_state") or "")
-        if current_state not in ("pending", "closed"):
+        # Gate placement on trade-level status. Trades can land here from
+        # 'pending' (normal path) or 'closed' (re-submit after a failure).
+        # Anything else means another flow already touched this trade.
+        current_status = str(trade.get("status") or "")
+        if current_status not in ("pending", "closed"):
             log_error(
-                f"submit_bracket: trade {trade_id} bracket_state={current_state!r}, "
+                f"submit_bracket: trade {trade_id} status={current_status!r}, "
                 f"refusing to place (expected pending or closed)"
             )
             await self._trade_logger.log_broker_error(
-                trade_id, "submit_bracket", f"unexpected bracket_state={current_state}"
-            )
-            return None
-        transitioned = await self._trade_repo.update_bracket_state(
-            trade_id, "awaiting_entry", expected_state=current_state
-        )
-        if transitioned is None:
-            log_error(
-                f"submit_bracket: trade {trade_id} CAS to awaiting_entry failed "
-                f"(expected {current_state!r})"
+                trade_id, "submit_bracket", f"unexpected status={current_status}"
             )
             return None
 
         # Persist bracket rows first so order-id columns have a home before the
         # placeOrder calls — if anything blows up between place and persist,
         # we have a per-bracket ledger to clean up against.
-        slot_pairs = [(int(s["target_index"]), int(s["quantity"])) for s in tp_slots]
+        slot_pairs = [(int(s["tp_rank"]), int(s["quantity"])) for s in tp_slots]
         bracket_rows = await self._trade_repo.create_brackets_for_trade(trade_id, slot_pairs)
 
         # Place all N brackets in parallel. Each call hits IBKR independently;
@@ -255,41 +307,83 @@ class BracketController:
 
         # Inspect results. If any failed, cancel whichever succeeded — never
         # leave a Keryx trade with a partial bracket set live at IBKR.
-        succeeded: list[tuple[BracketRow, NativeBracketResult]] = []
+        succeeded: list[tuple[BracketRow, NativeBracketResult, BracketTPSlot]] = []
         failed_errors: list[str] = []
-        for row, result in zip(bracket_rows, results, strict=True):
+        for row, result, slot in zip(bracket_rows, results, tp_slots, strict=True):
             if result["ok"]:
-                succeeded.append((row, result))
+                succeeded.append((row, result, slot))
             else:
                 failed_errors.append(str(result.get("error")) or "<unknown>")
 
         if failed_errors:
-            await self._cleanup_partial_placement(succeeded)
+            await self._cleanup_partial_placement([(r, res) for r, res, _ in succeeded])
             await self._trade_logger.log_broker_error(
                 trade_id,
                 "submit_bracket",
                 f"{len(failed_errors)} of {len(bracket_rows)} brackets failed: "
                 f"{'; '.join(failed_errors)}",
             )
-            await self._trade_repo.update_bracket_state(trade_id, "cancelled")
             await self._trade_repo.cancel_trade(trade_id, status="cancelled")
             self._record_failure(f"native bracket placement failed for {trade_id}")
             return None
 
-        # All N placed. Persist order IDs and transition each row to awaiting_entry.
+        # All N placed. Persist order IDs on trade_brackets (denorm cache)
+        # AND insert trade_orders_keryx intent rows for every leg (entry/SL/TP).
+        # The trade_orders_keryx rows are the canonical Keryx-side intent;
+        # the reconciler joins them on ibkr_order_id with trade_orders_ibkr
+        # state to derive per-bracket lifecycle.
         first_entry_oid: Optional[int] = None
-        for row, result in succeeded:
-            entry_oid = result["entry_order_id"]
-            stop_oid = result["stop_order_id"]
-            tp_oid = result["tp_order_id"]
+        for row, result, slot in succeeded:
+            entry_oid = result["ibkr_entry_order_id"]
+            stop_oid = result["ibkr_stop_order_id"]
+            tp_oid = result["ibkr_tp_order_id"]
             await self._trade_repo.update_bracket_order_ids(
                 row["id"],
-                entry_order_id=str(entry_oid) if entry_oid is not None else None,
-                stop_order_id=str(stop_oid) if stop_oid is not None else None,
-                tp_order_id=str(tp_oid) if tp_oid is not None else None,
+                ibkr_entry_order_id=int(entry_oid) if entry_oid is not None else None,
+                ibkr_stop_order_id=int(stop_oid) if stop_oid is not None else None,
+                ibkr_tp_order_id=int(tp_oid) if tp_oid is not None else None,
             )
-            await self._trade_repo.update_bracket_state_row(
-                row["id"], "awaiting_entry", expected_state="pending"
+            # Entry leg intent.
+            entry_type = "LMT" if entry_limit_price is not None else "MKT"
+            await self._keryx_orders_repo.insert_leg(
+                {
+                    "trade_id": trade_id,
+                    "bracket_id": row["id"],
+                    "order_role": "entry",
+                    "order_type": entry_type,
+                    "intended_price": (
+                        float(entry_limit_price) if entry_limit_price is not None else None
+                    ),
+                    "intended_quantity": int(slot["quantity"]),
+                    "tif": "GTC",
+                    "ibkr_order_id": int(entry_oid) if entry_oid is not None else None,
+                }
+            )
+            # Stop loss leg intent.
+            await self._keryx_orders_repo.insert_leg(
+                {
+                    "trade_id": trade_id,
+                    "bracket_id": row["id"],
+                    "order_role": "stop_loss",
+                    "order_type": "STP",
+                    "intended_price": float(stop_price),
+                    "intended_quantity": int(slot["quantity"]),
+                    "tif": "GTC",
+                    "ibkr_order_id": int(stop_oid) if stop_oid is not None else None,
+                }
+            )
+            # Take profit leg intent.
+            await self._keryx_orders_repo.insert_leg(
+                {
+                    "trade_id": trade_id,
+                    "bracket_id": row["id"],
+                    "order_role": "take_profit",
+                    "order_type": "LMT",
+                    "intended_price": float(slot["price"]),
+                    "intended_quantity": int(slot["quantity"]),
+                    "tif": "GTC",
+                    "ibkr_order_id": int(tp_oid) if tp_oid is not None else None,
+                }
             )
             if first_entry_oid is None and entry_oid is not None:
                 first_entry_oid = int(entry_oid)
@@ -297,7 +391,7 @@ class BracketController:
         await self._trade_logger.log(
             trade_id,
             f"NATIVE BRACKETS PLACED: {len(succeeded)} brackets "
-            f"(entries={[str(r.get('entry_order_id')) for _, r in succeeded]})",
+            f"(entries={[r.get('ibkr_entry_order_id') for _, r, _ in succeeded]})",
         )
         return first_entry_oid
 
@@ -315,17 +409,17 @@ class BracketController:
         """
         for _row, result in placed:
             children: list[Awaitable[None]] = []
-            stop_oid = result.get("stop_order_id")
+            stop_oid = result.get("ibkr_stop_order_id")
             if stop_oid is not None:
-                children.append(self._cancel_quietly(int(stop_oid), label="stop_order_id"))
-            tp_oid = result.get("tp_order_id")
+                children.append(self._cancel_quietly(int(stop_oid), label="ibkr_stop_order_id"))
+            tp_oid = result.get("ibkr_tp_order_id")
             if tp_oid is not None:
-                children.append(self._cancel_quietly(int(tp_oid), label="tp_order_id"))
+                children.append(self._cancel_quietly(int(tp_oid), label="ibkr_tp_order_id"))
             if children:
                 await asyncio.gather(*children)
-            entry_oid = result.get("entry_order_id")
+            entry_oid = result.get("ibkr_entry_order_id")
             if entry_oid is not None:
-                await self._cancel_quietly(int(entry_oid), label="entry_order_id")
+                await self._cancel_quietly(int(entry_oid), label="ibkr_entry_order_id")
 
     async def _cancel_quietly(self, order_id: int, *, label: str) -> None:
         """Best-effort cancel for cleanup paths — swallows exceptions with a warning."""
@@ -341,19 +435,22 @@ class BracketController:
     async def on_entry_fill(
         self,
         trade_id: UUID,
-        entry_order_id: str,
+        entry_order_id: int,
         fill_qty: int,
         fill_price: float,
     ) -> None:
         """Called when one bracket's parent fills.
 
         Native brackets activate the SL+TP children server-side at fill — no
-        Keryx-side phase 2 placement required. We just update state.
+        Keryx-side phase 2 placement required. Per-bracket lifecycle is
+        derived from trade_orders_keryx + trade_orders_ibkr (the entry leg
+        showing Filled at the broker IS the awaiting_entry → open
+        transition; nothing to write).
 
-        When ALL brackets reach `open`, the trade-level bracket_state moves
-        to `open` too. Until then it stays at `awaiting_entry`.
+        Trade-level promotion (status pending → open) happens when the
+        first bracket entry fills.
         """
-        bracket = await self._trade_repo.find_bracket_by_order_id(entry_order_id)
+        bracket = await self._trade_repo.find_bracket_by_order_id(int(entry_order_id))
         if bracket is None or bracket.get("trade_id") != trade_id:
             log_error(
                 f"on_entry_fill: bracket lookup failed for trade={trade_id} "
@@ -364,19 +461,9 @@ class BracketController:
             )
             return
 
-        transitioned = await self._trade_repo.update_bracket_state_row(
-            bracket["id"], "open", expected_state="awaiting_entry"
-        )
-        if transitioned is None:
-            log_warning(
-                f"on_entry_fill: bracket {bracket['id']} CAS to open failed; "
-                f"current state may already have advanced"
-            )
-            return
-
         await self._trade_logger.log(
             trade_id,
-            f"BRACKET ENTRY FILLED: target_index={bracket['target_index']} "
+            f"BRACKET ENTRY FILLED: tp_rank={bracket.get('tp_rank')} "
             f"qty={fill_qty} @ ${fill_price:.2f} (orderId={entry_order_id})",
         )
 
@@ -393,10 +480,14 @@ class BracketController:
         state to 'open' before we decide; only siblings still at
         'awaiting_entry' get cancelled.
         """
-        trade = await self._trade_repo.get_trade_by_id(trade_id)
-        if trade is None:
-            return
-        if trade.get("limit_price") is None:
+        # Detect LMT vs MKT entry by inspecting the trade_orders_keryx
+        # entry leg's intended_price (limit_price isn't on trades).
+        entry_legs = await self._keryx_orders_repo.get_for_trade(trade_id)
+        is_lmt = any(
+            intent.get("order_role") == "entry" and intent.get("intended_price") is not None
+            for intent in entry_legs
+        )
+        if not is_lmt:
             return  # MKT entry — Option A doesn't apply.
 
         await asyncio.sleep(LMT_FIRST_FILL_CANCEL_DELAY_MS / 1000.0)
@@ -406,15 +497,16 @@ class BracketController:
         for sib in siblings:
             if sib["id"] == this_bracket_id:
                 continue
-            if str(sib.get("bracket_state") or "") != "awaiting_entry":
+            sib_state = await self.derive_state_for_bracket(sib)
+            if sib_state != "awaiting_entry":
                 continue
-            entry_oid = sib.get("entry_order_id")
+            entry_oid = sib.get("ibkr_entry_order_id")
             if not entry_oid:
                 continue
-            # Race-proof check: the bracket_state filter above races the
-            # CAS-to-'open' write that on_entry_fill performs. If a fill
-            # for this sibling already landed in the ledger, its handler
-            # is in flight; don't cancel.
+            # Race-proof check: the derived-state filter above races the
+            # broker-side fill event landing. If a fill for this sibling
+            # already landed in the ledger, on_entry_fill is in flight;
+            # don't cancel.
             try:
                 sibling_filled = await self._exec_repo.has_fill_for_order_id(int(entry_oid))
             except Exception as e:  # noqa: BLE001 — fail closed: skip cancel rather than risk a false-cancel
@@ -435,36 +527,28 @@ class BracketController:
                 continue
             if not ok:
                 continue
-            transitioned = await self._trade_repo.update_bracket_state_row(
-                sib["id"], "cancelled", expected_state="awaiting_entry"
-            )
-            if transitioned is None:
-                continue
             cancelled_qty += int(sib.get("quantity") or 0)
             await self._trade_logger.log(
                 trade_id,
                 f"LMT FIRST-FILL: cancelled sibling parent oid={entry_oid} "
-                f"target_index={sib.get('target_index')} (parent never filled)",
+                f"tp_rank={sib.get('tp_rank')} (parent never filled)",
             )
 
         if cancelled_qty > 0:
             await self._trade_repo.adjust_quantity_after_cancel(trade_id, cancelled_qty)
 
     async def _maybe_promote_trade_to_open(self, trade_id: UUID) -> None:
-        """Move trade.bracket_state to 'open' when every bracket is settled
-        (open/closing/closed) or cancelled, and at least one is alive.
+        """Move trade.status from 'pending' to 'open' once entry has filled.
 
-        Uses `activate_pending_to_open` so manual-pending rows flip
-        status='pending' → 'open' in the same UPDATE as bracket_state. Without
-        this atomic flip, position_monitor would observe a window where IBKR
-        parents have filled but status is still 'pending', firing false-
-        positive net-position mismatch alerts. The CAS on
-        bracket_state='awaiting_entry' inside that UPDATE is authoritative — no
-        Python pre-check needed."""
+        Looks at the derived state of every bracket: at least one must be
+        alive (open / closing / closed) and the rest must be alive-or-cancelled.
+        The CAS inside `activate_pending_to_open` is authoritative for the
+        trade-level flip itself.
+        """
         brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
         if not brackets:
             return
-        states = [str(b.get("bracket_state") or "") for b in brackets]
+        states: list[BracketStateValue] = [await self.derive_state_for_bracket(b) for b in brackets]
         any_live = any(s in AT_OR_PAST_OPEN_STATES for s in states)
         all_settled = all(s in AT_OR_PAST_OPEN_STATES or s == "cancelled" for s in states)
         if not (any_live and all_settled):
@@ -546,82 +630,102 @@ class BracketController:
         new_stop_price: Optional[float],
         new_tp_prices: Optional[list[float]],
     ) -> tuple[bool, Optional[str]]:
-        """Modify each bracket's SL (and/or TP) atomically via IBKR's modify path."""
+        """Modify each bracket's SL (and/or TP) atomically via IBKR's modify path.
+
+        Live SL/TP prices live on trade_orders_keryx intent rows (not
+        trades.exit_settings JSONB). Each modify both (a) marks the leg's
+        intent row as pending and updates intended_price, and (b) issues
+        IBKR's modify call. The reconciler clears the pending flag when
+        broker state matches the new intent.
+        """
         trade = await self._trade_repo.get_trade_by_id(trade_id)
         if trade is None:
             return False, "trade not found"
 
-        bracket_state = str(trade.get("bracket_state") or "")
-        if bracket_state not in ("open", "degraded"):
-            return False, f"cannot modify in bracket_state={bracket_state}"
+        if str(trade.get("status") or "") != "open":
+            return False, f"cannot modify in trade status={trade.get('status')!r}"
 
         brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
-        live_brackets = [
-            b for b in brackets if str(b.get("bracket_state") or "") in LIVE_BRACKET_STATES
-        ]
+        live_brackets: list[BracketRow] = []
+        for b in brackets:
+            state = await self.derive_state_for_bracket(b)
+            if state in LIVE_BRACKET_STATES:
+                live_brackets.append(b)
         if not live_brackets:
             return False, "no live brackets to modify"
 
-        transitioned = await self._trade_repo.update_bracket_state(
-            trade_id, "modifying", expected_state=bracket_state
-        )
-        if transitioned is None:
-            return False, "failed to enter modifying"
-
         start = datetime.now(pytz.UTC)
-
-        # Persist new SL / TP prices into trade.exit_settings before issuing
-        # the broker modifies — if the modify partially succeeds and we crash,
-        # the recorded prices reflect intent and the reconciler can converge.
-        if new_stop_price is not None:
-            exit_raw = safe_jsonb(trade.get("exit_settings"))
-            sl = exit_raw.get("stop_loss") if isinstance(exit_raw, dict) else None
-            existing_level = sl.get("level") if isinstance(sl, dict) else None
-            existing_tvid = sl.get("tvid") if isinstance(sl, dict) else None
-            await self._trade_repo.update_trade_stop_price(
-                trade_id, new_stop_price, stop_level=existing_level, stop_tvid=existing_tvid
-            )
-        if new_tp_prices is not None:
-            await self._update_tp_prices_in_settings(trade, new_tp_prices)
 
         # Issue modifies in parallel. Each modify is independently atomic at IBKR.
         modify_tasks: list[asyncio.Future[bool]] = []
         descriptions: list[str] = []
+        pending_ids: list[UUID] = []
         for bracket in live_brackets:
-            stop_oid_raw = bracket.get("stop_order_id")
-            tp_oid_raw = bracket.get("tp_order_id")
-            target_index = int(bracket.get("target_index", -1))
+            stop_oid_raw = bracket.get("ibkr_stop_order_id")
+            tp_oid_raw = bracket.get("ibkr_tp_order_id")
+            tp_rank = int(bracket.get("tp_rank", 0))
 
-            if new_stop_price is not None and stop_oid_raw is not None:
+            # Find the matching trade_orders_keryx legs for this bracket.
+            intents = await self._keryx_orders_repo.get_for_bracket(bracket["id"])
+            sl_intent = next((i for i in intents if i.get("order_role") == "stop_loss"), None)
+            tp_intent = next((i for i in intents if i.get("order_role") == "take_profit"), None)
+
+            if new_stop_price is not None and stop_oid_raw is not None and sl_intent is not None:
+                sl_id = sl_intent.get("id")
+                if sl_id is not None:
+                    await self._keryx_orders_repo.update_intent(
+                        sl_id, intended_price=float(new_stop_price)
+                    )
+                    await self._keryx_orders_repo.mark_pending(
+                        sl_id,
+                        pending_modification={
+                            "submitted_price": float(new_stop_price),
+                            "reason": "modify_stop",
+                        },
+                    )
+                    pending_ids.append(sl_id)
                 modify_tasks.append(
                     asyncio.ensure_future(
                         self._ibkr.modify_order(int(stop_oid_raw), new_aux_price=new_stop_price)
                     )
                 )
-                descriptions.append(f"SL[{target_index}]@${new_stop_price:.2f}")
+                descriptions.append(f"SL[tp_rank={tp_rank}]@${new_stop_price:.2f}")
 
+            # tp_rank is 1-based (1 or 2); index into the new_tp_prices list using tp_rank-1.
             if (
                 new_tp_prices is not None
                 and tp_oid_raw is not None
-                and 0 <= target_index < len(new_tp_prices)
+                and tp_intent is not None
+                and 1 <= tp_rank <= len(new_tp_prices)
             ):
-                tp_price = new_tp_prices[target_index]
+                tp_price = new_tp_prices[tp_rank - 1]
+                tp_id = tp_intent.get("id")
+                if tp_id is not None:
+                    await self._keryx_orders_repo.update_intent(
+                        tp_id, intended_price=float(tp_price)
+                    )
+                    await self._keryx_orders_repo.mark_pending(
+                        tp_id,
+                        pending_modification={
+                            "submitted_price": float(tp_price),
+                            "reason": "modify_tp",
+                        },
+                    )
+                    pending_ids.append(tp_id)
                 modify_tasks.append(
                     asyncio.ensure_future(
                         self._ibkr.modify_order(int(tp_oid_raw), new_limit_price=tp_price)
                     )
                 )
-                descriptions.append(f"TP[{target_index}]@${tp_price:.2f}")
+                descriptions.append(f"TP[tp_rank={tp_rank}]@${tp_price:.2f}")
 
         if not modify_tasks:
-            await self._trade_repo.update_bracket_state(trade_id, bracket_state)
             return False, "no order IDs to modify on live brackets"
 
         results = await asyncio.gather(*modify_tasks, return_exceptions=False)
         all_ok = all(bool(r) for r in results)
         if not all_ok:
             failed_count = sum(1 for r in results if not r)
-            await self._trade_repo.update_bracket_state(trade_id, "degraded")
             self._record_failure(f"modify partial-failed for {trade_id}")
             await send_push(
                 title="CRITICAL: Bracket modify partially failed",
@@ -635,32 +739,19 @@ class BracketController:
             )
             return False, f"{failed_count} of {len(results)} modifies failed"
 
-        await self._trade_repo.update_bracket_state(trade_id, "open")
+        # IBKR accepted every modify. Clear pending_since on the intent rows
+        # so the next derive_state_for_bracket call returns 'open' rather
+        # than 'modifying'. Without this, the bracket stays stuck in
+        # 'modifying' indefinitely (no separate reconciler is wired up).
+        for intent_id in pending_ids:
+            await self._keryx_orders_repo.clear_pending(intent_id)
+
         elapsed_ms = int((datetime.now(pytz.UTC) - start).total_seconds() * 1000)
         await self._trade_logger.log(
             trade_id,
             f"BRACKETS MODIFIED in {elapsed_ms}ms: {', '.join(descriptions)}",
         )
         return True, None
-
-    async def _update_tp_prices_in_settings(
-        self, trade: TradeRow, new_tp_prices: list[float]
-    ) -> None:
-        """Update TP prices in exit_settings.targets, in target_index order."""
-        exit_raw = safe_jsonb(trade.get("exit_settings"))
-        if exit_raw is None:
-            return
-        targets_list = cast(list[TargetDict], exit_raw.get("targets") or [])
-        idx = 0
-        for t in targets_list:
-            if not isinstance(t, dict):
-                continue
-            if int(t.get("quantity", 0)) <= 0:
-                continue
-            if idx < len(new_tp_prices):
-                t["level_price"] = new_tp_prices[idx]
-                idx += 1
-        await self._trade_repo.update_trade_targets(trade["id"], targets_list)
 
     # ------------------------------------------------------------------
     # Close: shape (a) — combined market exit + explicit child cancels
@@ -671,10 +762,11 @@ class BracketController:
 
         Empirically the orphan window between MKT exit fill and explicit cancel
         round-trip is ~111ms on paper (test_separate_market_exit_does_not_cancel),
-        well within tolerance.
+        well within tolerance. Gating is driven by trade.status plus the
+        derived per-bracket state.
         """
         trade_id = trade["id"]
-        bracket_state = str(trade.get("bracket_state") or "open")
+        trade_status = str(trade.get("status") or "")
 
         # Structural guard mirroring _cancel_broker_orders_for_trade's early-
         # zero short-circuit: if Keryx already shows zero remaining (every
@@ -690,32 +782,30 @@ class BracketController:
             )
             return True
 
-        brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
-
-        # Pre-fill case: parents alive, no children active. Cancel parents only.
-        if bracket_state == "awaiting_entry" or not any(
-            str(b.get("bracket_state") or "") == "open" for b in brackets
-        ):
-            return await self._cancel_pending_brackets(trade, brackets)
-
-        if bracket_state in TERMINAL_STATES:
-            log_info(f"request_close: trade {trade_id} already in terminal state {bracket_state}")
+        if trade_status in ("closed", "cancelled"):
+            log_info(f"request_close: trade {trade_id} already terminal status={trade_status}")
             return True
 
-        transitioned = await self._trade_repo.update_bracket_state(
-            trade_id, "closing", expected_state=bracket_state
-        )
-        if transitioned is None:
-            log_warning(
-                f"request_close: trade {trade_id} could not enter closing from {bracket_state}"
-            )
-            return False
-        trade = transitioned
+        brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
+        # Resolve each bracket's derived state once for the rest of the flow.
+        bracket_states: dict[UUID, BracketStateValue] = {}
+        for b in brackets:
+            bracket_states[b["id"]] = await self.derive_state_for_bracket(b)
+
+        # Pre-fill case: no bracket has reached 'open' yet. Cancel parents only.
+        if trade_status == "pending" or not any(s == "open" for s in bracket_states.values()):
+            return await self._cancel_pending_brackets(trade, brackets, bracket_states)
+
+        # Flip status to 'closing' via the repo CAS (open → closing).
+        await self._trade_repo.set_closing(trade_id)
+        trade = await self._trade_repo.get_trade_by_id(trade_id) or trade
 
         # Step 1: cancel all TPs across live brackets.
         for b in brackets:
-            tp_oid = b.get("tp_order_id")
-            if tp_oid and str(b.get("bracket_state") or "") == "open":
+            if bracket_states.get(b["id"]) != "open":
+                continue
+            tp_oid = b.get("ibkr_tp_order_id")
+            if tp_oid:
                 try:
                     await self._ibkr.cancel_order(int(tp_oid))
                 except Exception as e:  # noqa: BLE001 — best effort
@@ -727,8 +817,10 @@ class BracketController:
 
         # Step 3: cancel SLs across live brackets (after MKT exit submitted).
         for b in brackets:
-            stop_oid = b.get("stop_order_id")
-            if stop_oid and str(b.get("bracket_state") or "") == "open":
+            if bracket_states.get(b["id"]) != "open":
+                continue
+            stop_oid = b.get("ibkr_stop_order_id")
+            if stop_oid:
                 try:
                     await self._ibkr.cancel_order(int(stop_oid))
                 except Exception as e:  # noqa: BLE001
@@ -736,28 +828,37 @@ class BracketController:
 
         return True
 
-    async def _cancel_pending_brackets(self, trade: TradeRow, brackets: list[BracketRow]) -> bool:
-        """Cancel parent orders of all pending/awaiting brackets."""
+    async def _cancel_pending_brackets(
+        self,
+        trade: TradeRow,
+        brackets: list[BracketRow],
+        bracket_states: Optional[dict[UUID, BracketStateValue]] = None,
+    ) -> bool:
+        """Cancel parent orders of all pending/awaiting brackets.
+
+        The caller may pass a pre-computed `bracket_states` map to avoid
+        re-querying.
+        """
         trade_id = trade["id"]
+        if bracket_states is None:
+            bracket_states = {b["id"]: await self.derive_state_for_bracket(b) for b in brackets}
         any_failed = False
         for b in brackets:
-            if str(b.get("bracket_state") or "") in TERMINAL_STATES:
+            state = bracket_states.get(b["id"], "pending")
+            if state in TERMINAL_STATES:
                 continue
-            entry_oid = b.get("entry_order_id")
+            entry_oid = b.get("ibkr_entry_order_id")
             if not entry_oid:
-                await self._trade_repo.update_bracket_state_row(b["id"], "cancelled")
-                continue
+                continue  # No broker order to cancel.
             try:
                 ok = await self._ibkr.cancel_order(int(entry_oid))
-                if ok:
-                    await self._trade_repo.update_bracket_state_row(b["id"], "cancelled")
-                else:
+                if not ok:
                     any_failed = True
             except Exception as e:  # noqa: BLE001
                 log_error(f"_cancel_pending_brackets: cancel {entry_oid} for trade {trade_id}: {e}")
                 any_failed = True
         if not any_failed:
-            await self._trade_repo.update_bracket_state(trade_id, "cancelled")
+            await self._trade_repo.cancel_trade(trade_id, status="cancelled")
         return not any_failed
 
     async def cancel_protective_orders(self, trade: TradeRow) -> bool:
@@ -769,18 +870,21 @@ class BracketController:
         """
         trade_id = trade["id"]
         brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
+        bracket_states = {b["id"]: await self.derive_state_for_bracket(b) for b in brackets}
 
-        if str(trade.get("bracket_state") or "") == "awaiting_entry":
-            return await self._cancel_pending_brackets(trade, brackets)
+        # Pre-fill: parents may still be alive; the cancel_pending_brackets
+        # path handles them (no children to clean up).
+        if all(bracket_states.get(b["id"]) in ("pending", "awaiting_entry") for b in brackets):
+            return await self._cancel_pending_brackets(trade, brackets, bracket_states)
 
         any_failed = False
         for b in brackets:
-            state = str(b.get("bracket_state") or "")
+            state = bracket_states.get(b["id"], "pending")
             if state in TERMINAL_STATES:
                 continue
             for oid_key, oid in (
-                ("stop_order_id", b.get("stop_order_id")),
-                ("tp_order_id", b.get("tp_order_id")),
+                ("ibkr_stop_order_id", b.get("ibkr_stop_order_id")),
+                ("ibkr_tp_order_id", b.get("ibkr_tp_order_id")),
             ):
                 if not oid:
                     continue
@@ -823,9 +927,8 @@ class BracketController:
         if quantity <= 0:
             log_info(
                 f"_send_market_exit: trade {trade_id} remaining={quantity} on re-fetch "
-                f"— position is already flat at IBKR; CAS to closed and return True"
+                f"— position is already flat at IBKR; status already reflects this"
             )
-            await self._trade_repo.update_bracket_state(trade_id, "closed")
             return True
 
         # Re-check unreflected fills inside the chokepoint to cover fills that
@@ -843,7 +946,7 @@ class BracketController:
             )
             return False
         if unreflected:
-            order_ids = sorted({str(f.get("order_id")) for f in unreflected})
+            order_ids = sorted({str(f.get("ibkr_order_id")) for f in unreflected})
             log_error(
                 f"_send_market_exit: trade {trade_id} has {len(unreflected)} "
                 f"unreflected bracket fill(s) on order_ids={order_ids} — "
@@ -960,9 +1063,47 @@ class BracketController:
             )
             return False
 
-        await self._trade_repo.append_exit_order_id(trade_id, str(exit_oid))
+        # Record the Keryx-side exit intent before logging — the exit-leg
+        # row replaces the legacy trades.exit_order_ids[] array. The
+        # bracket_id field is required by the table schema; for a
+        # Keryx-issued direct close we attach the exit to the trade's
+        # first bracket as a synthetic anchor. Sessions 4+ may refine
+        # this to one exit leg per bracket when partial-close-by-bracket
+        # is implemented.
+        brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
+        if brackets:
+            anchor_bracket_id = brackets[0]["id"]
+            await self._keryx_orders_repo.insert_leg(
+                {
+                    "trade_id": trade_id,
+                    "bracket_id": anchor_bracket_id,
+                    "order_role": "exit",
+                    "order_type": "MKT",
+                    "intended_price": None,
+                    "intended_quantity": int(quantity),
+                    "tif": "GTC",
+                    "ibkr_order_id": int(exit_oid),
+                }
+            )
+            # mark_pending captures the close-trigger reason so the
+            # reconciler can read it back (replaces ibkr_pending_exit_reason).
+            keryx_legs = await self._keryx_orders_repo.get_for_bracket(
+                anchor_bracket_id, order_role="exit"
+            )
+            for leg in keryx_legs:
+                leg_id = leg.get("id")
+                if leg_id is not None and leg.get("ibkr_order_id") == int(exit_oid):
+                    await self._keryx_orders_repo.mark_pending(
+                        leg_id,
+                        pending_modification={
+                            "reason": "operator_close",
+                            "submitted_qty": int(quantity),
+                        },
+                    )
+                    break
+
         await self._trade_logger.log_broker_exit_order(trade_id, exit_action, quantity, exit_oid)
-        await self._trade_repo.update_bracket_state(trade_id, "closing")
+        await self._trade_repo.set_closing(trade_id)
         return True
 
     # ------------------------------------------------------------------
@@ -970,8 +1111,13 @@ class BracketController:
     # ------------------------------------------------------------------
 
     async def recover_on_startup(self) -> None:
-        """Reconcile trades in transient bracket_states against the broker."""
-        trades = await self._trade_repo.get_trades_by_bracket_state(RECOVERY_SCAN_STATES)
+        """Reconcile trades in transient lifecycle states against the broker.
+
+        Trades in 'pending' have working LMT entries; trades in 'closing'
+        have a market exit in flight. Both classes need broker-state
+        reconciliation on startup.
+        """
+        trades = await self._trade_repo.get_trades_by_status(RECOVERY_SCAN_TRADE_STATUSES)
         if not trades:
             log_info("BracketController.recover_on_startup: no trades to reconcile")
             return
@@ -985,51 +1131,56 @@ class BracketController:
 
     async def _reconcile_trade(self, trade: TradeRow) -> None:
         trade_id = trade["id"]
-        bracket_state = str(trade.get("bracket_state") or "")
-        log_info(f"_reconcile_trade: trade {trade_id} bracket_state={bracket_state}")
-
-        if bracket_state == "pending":
-            # No brokerage orders ever placed. Nothing to do at IBKR.
-            await self._trade_repo.update_bracket_state(trade_id, "cancelled")
-            return
+        status = str(trade.get("status") or "")
+        log_info(f"_reconcile_trade: trade {trade_id} status={status}")
 
         brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
         if not brackets:
             log_warning(
-                f"_reconcile_trade: trade {trade_id} state={bracket_state} but no "
+                f"_reconcile_trade: trade {trade_id} status={status} but no "
                 f"trade_brackets rows — marking cancelled"
             )
-            await self._trade_repo.update_bracket_state(trade_id, "cancelled")
+            await self._trade_repo.cancel_trade(trade_id, status="cancelled")
             return
 
-        # Snapshot each bracket's broker status, transition rows accordingly.
+        # Snapshot each bracket's broker status; the on_entry_fill flow
+        # handles promotion. _reconcile_bracket itself is now read-only
+        # at the bracket level — state derivation makes write-back
+        # unnecessary (the trade_orders_ibkr row IS the canonical state).
         for b in brackets:
             await self._reconcile_bracket(trade_id, b)
 
-        # Re-aggregate trade-level state from the per-bracket states.
-        refreshed = await self._trade_repo.get_brackets_for_trade(trade_id)
-        if all(str(b.get("bracket_state") or "") in TERMINAL_STATES for b in refreshed):
-            await self._trade_repo.update_bracket_state(trade_id, "closed")
-        elif all(str(b.get("bracket_state") or "") == "open" for b in refreshed):
-            # Try the atomic awaiting_entry → open transition first so manual-
-            # pending rows recovered after an API restart get status flipped
-            # alongside bracket_state. CAS miss (trade was past awaiting_entry,
-            # e.g., modifying/degraded) falls back to plain promotion.
-            if await self._trade_repo.activate_pending_to_open(trade_id) is None:
-                await self._trade_repo.update_bracket_state(trade_id, "open")
+        # Re-aggregate trade-level state from the derived per-bracket states.
+        refreshed_states = await self.derive_state_for_trade(trade_id)
+        states = list(refreshed_states.values())
+        if states and all(s in TERMINAL_STATES for s in states):
+            # All brackets terminal; trade is closed (or already cancelled).
+            if status not in ("closed", "cancelled"):
+                # Use cancel_trade with status='cancelled' if entry never
+                # filled; otherwise close_trade should have been called
+                # by the fill handler. For recovery, prefer the more
+                # conservative 'cancelled' since we don't have fill data
+                # here to compute exit_price / pnl.
+                if all(s == "cancelled" for s in states):
+                    await self._trade_repo.cancel_trade(trade_id, status="cancelled")
+        elif states and any(s in AT_OR_PAST_OPEN_STATES for s in states):
+            # At least one bracket entry has filled — promote to 'open'
+            # if we were still pending.
+            await self._trade_repo.activate_pending_to_open(trade_id)
 
     async def _reconcile_bracket(self, trade_id: UUID, bracket: BracketRow) -> None:
-        """Reconcile one bracket against IBKR. Safe to call repeatedly."""
-        state = str(bracket.get("bracket_state") or "")
+        """Trigger on_entry_fill if entry filled while we were offline.
+
+        The only side effect here is firing the entry-fill handler on a
+        Filled-but-not-yet-processed entry order.
+        """
+        state = await self.derive_state_for_bracket(bracket)
         if state in TERMINAL_STATES:
             return
 
-        entry_oid = bracket.get("entry_order_id")
-        stop_oid = bracket.get("stop_order_id")
-        tp_oid = bracket.get("tp_order_id")
-
+        entry_oid = bracket.get("ibkr_entry_order_id")
         if not entry_oid:
-            return  # Never placed; leave for operator review.
+            return  # Never placed.
 
         entry_status = await self._ibkr.get_order_status(int(entry_oid))
         if entry_status is None:
@@ -1039,24 +1190,7 @@ class BracketController:
         if state == "awaiting_entry" and ent_str == "Filled":
             filled = int(entry_status.get("filled", 0) or 0)
             avg = float(entry_status.get("avgFillPrice", 0) or 0)
-            await self.on_entry_fill(trade_id, str(entry_oid), filled, avg)
-            return
-        if ent_str in ("Cancelled", "ApiCancelled", "Inactive") and state == "awaiting_entry":
-            await self._trade_repo.update_bracket_state_row(bracket["id"], "cancelled")
-            return
-
-        # If already open and either child is terminal, the trade has scaled out
-        # or stopped on this bracket — let the fill listener handle the partial
-        # close logic; here we only sync bracket-level state.
-        if state == "open":
-            tp_status, sl_status = await asyncio.gather(
-                self._ibkr.get_order_status(int(tp_oid)) if tp_oid else _none_coro(),
-                self._ibkr.get_order_status(int(stop_oid)) if stop_oid else _none_coro(),
-            )
-            tp_term = tp_status is not None and tp_status.get("status") in _TERMINAL_STATUSES
-            sl_term = sl_status is not None and sl_status.get("status") in _TERMINAL_STATUSES
-            if tp_term and sl_term:
-                await self._trade_repo.update_bracket_state_row(bracket["id"], "closed")
+            await self.on_entry_fill(trade_id, int(entry_oid), filled, avg)
 
     # ------------------------------------------------------------------
     # Helpers
@@ -1081,6 +1215,9 @@ class BracketController:
         targets_list = cast(list[TargetDict], exit_raw.get("targets") or [])
         is_long = trade["direction"] in ("long", "bullish")
 
+        # tp_rank is 1-based (1 or 2 under the current 2-TP invariant);
+        # targets_list is the 0-based JSONB array order, so we use i+1
+        # when constructing each slot.
         candidates: list[BracketTPSlot] = []
         for i, t in enumerate(targets_list):
             if not isinstance(t, dict):
@@ -1093,7 +1230,7 @@ class BracketController:
                     price=target_abs_price(t, ref_price, is_long),
                     quantity=qty,
                     level=str(t.get("level", "")),
-                    target_index=i,
+                    tp_rank=i + 1,
                 )
             )
         if not candidates:
@@ -1119,7 +1256,7 @@ class BracketController:
                     price=slot["price"],
                     quantity=take,
                     level=slot["level"],
-                    target_index=slot["target_index"],
+                    tp_rank=slot["tp_rank"],
                 )
             )
             remaining -= take

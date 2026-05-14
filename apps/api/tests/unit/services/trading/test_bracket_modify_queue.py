@@ -52,9 +52,16 @@ def mock_ibkr():
     ibkr.is_connected = MagicMock(return_value=True)
     ibkr.modify_order = AsyncMock(return_value=True)
     ibkr.cancel_order = AsyncMock(return_value=True)
-    ibkr.get_order_status = AsyncMock(
-        return_value={"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
-    )
+
+    # Derive 'open' state needs entry Filled + SL/TP Submitted. Entry orderIds
+    # are 100/101 (per _insert_open_trade), SL 200/201, TP 300/301.
+    def _status_for(oid: int):
+        oid = int(oid)
+        if oid in (100, 101):
+            return {"status": "Filled", "filled": 1, "remaining": 0, "avgFillPrice": 6050.0}
+        return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
+
+    ibkr.get_order_status = AsyncMock(side_effect=_status_for)
     ibkr.place_market_order = AsyncMock(return_value=999)
     ibkr.find_orders_by_ref = AsyncMock(return_value=[])
     ibkr.get_price = MagicMock(return_value=6050.0)
@@ -66,7 +73,13 @@ async def controller(db, mock_ibkr):
     repo = TradeRepository(db)
     repos = Repositories(db)
     logger = TradeLogger(repos)
-    return BracketController(mock_ibkr, repo, logger, exec_repo=repos.trade_executions_ibkr)
+    return BracketController(
+        mock_ibkr,
+        repo,
+        logger,
+        exec_repo=repos.trade_executions_ibkr,
+        keryx_orders_repo=repos.trade_orders_keryx,
+    )
 
 
 async def _insert_open_trade(db) -> UUID:
@@ -97,11 +110,11 @@ async def _insert_open_trade(db) -> UUID:
         """
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
-            quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state
+            remaining_quantity, initial_quantity,
+            opened_at, exit_settings
         ) VALUES (
             $1, 'MES', 'long', $2, 'Test', 'open',
-            2, 2, 2, NOW(), $3::jsonb, 'open'
+            2, 2, NOW(), $3::jsonb
         )
         """,
         trade_id,
@@ -109,20 +122,46 @@ async def _insert_open_trade(db) -> UUID:
         exit_settings,
     )
     # Two brackets, each (parent=100+i, sl=200+i, tp=300+i), open.
+    # Post-migration 145: tp_rank is 1-based (CHECK constraint: 1 or 2). Per-bracket
+    # state is derived from trade_orders_keryx + broker truth; we insert the intent
+    # rows here so derive_state_for_bracket can resolve a non-pending state.
     for i in range(2):
+        bracket_id = uuid4()
+        entry_oid = 100 + i
+        stop_oid = 200 + i
+        tp_oid = 300 + i
         await db.execute(
             """
             INSERT INTO trade_brackets (
-                trade_id, target_index, quantity,
-                entry_order_id, stop_order_id, tp_order_id, bracket_state
-            ) VALUES ($1, $2, 1, $3, $4, $5, 'open')
+                id, trade_id, tp_rank, quantity,
+                ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
+            ) VALUES ($1, $2, $3, 1, $4, $5, $6)
             """,
+            bracket_id,
             trade_id,
-            i,
-            str(100 + i),
-            str(200 + i),
-            str(300 + i),
+            i + 1,
+            entry_oid,
+            stop_oid,
+            tp_oid,
         )
+        for role, oid, otype in [
+            ("entry", entry_oid, "MKT"),
+            ("stop_loss", stop_oid, "STP"),
+            ("take_profit", tp_oid, "LMT"),
+        ]:
+            await db.execute(
+                """
+                INSERT INTO trade_orders_keryx (
+                    trade_id, bracket_id, order_role, order_type,
+                    intended_quantity, ibkr_order_id
+                ) VALUES ($1, $2, $3, $4, 1, $5)
+                """,
+                trade_id,
+                bracket_id,
+                role,
+                otype,
+                oid,
+            )
     return trade_id
 
 
@@ -179,10 +218,16 @@ class TestModifyQueueSerialization:
         assert {observed_aux[0], observed_aux[2]} == {6045.0, 6047.0}
 
     async def test_modify_in_terminal_state_returns_false(self, controller, mock_ibkr, db):
-        """request_modify on a closed trade returns False without broker calls."""
+        """request_modify on a closed trade returns False without broker calls.
+
+        Post-migration 145: bracket_state is gone; the per-trade terminal check
+        is now driven by trades.status alone (the bracket-substates fold into
+        status, with derive_state_for_bracket reading broker truth for any
+        sub-distinctions the gate needs).
+        """
         trade_id = await _insert_open_trade(db)
         await db.execute(
-            "UPDATE trades SET bracket_state = 'closed', status = 'closed' WHERE id = $1",
+            "UPDATE trades SET status = 'closed' WHERE id = $1",
             trade_id,
         )
 

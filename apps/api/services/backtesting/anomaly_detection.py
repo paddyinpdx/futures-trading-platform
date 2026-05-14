@@ -113,7 +113,7 @@ def _check_contract_limits(
     # Build timeline: opens use initial_quantity, closes use actual exit quantities
     events: list[tuple[datetime, str, int]] = []
     for t in trades:
-        qty = t.get("initial_quantity") or t.get("quantity", 1)
+        qty = int(t.get("initial_quantity") or 1)
         opened = t.get("opened_at")
         if opened:
             events.append((opened, "open", qty))

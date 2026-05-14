@@ -57,15 +57,15 @@ async def test_full_close_open_trade_cancels_brackets_and_flattens(tws_harness, 
     market exit places → fill → `finalize_close`. This is the path that runs
     in production when the operator clicks "Close" in the Dashboard, NOT
     the lower-level `request_close` primitive. Bypassing close_trade misses
-    the status='closing' flip and the ibkr_pending_exit_reason stash that
-    finalize_close needs.
+    the status='closing' flip and the pending_modification.reason stash on
+    the trade_orders_keryx exit leg that finalize_close needs.
 
     Verifies the full chain against the real broker:
       - close_trade returns a row in status='closing'
       - All bracket SLs and TPs reach a terminal state at IBKR
       - The market exit fills (IBKR net position back to 0)
       - finalize_close runs: trade.status='closed', remaining_quantity=0
-      - exit_order_ids on the trade row has the close-side orderId
+      - trade_orders_keryx has a row (order_role='exit') for the close-side oid
     """
     from decimal import Decimal
 
@@ -103,8 +103,8 @@ async def test_full_close_open_trade_cancels_brackets_and_flattens(tws_harness, 
         await wait_for_portfolio_position(ibkr, "MNQ", expected_qty=2)
 
         brackets = await fetch_brackets(pool, trade_id)
-        sl_oids = [int(b["stop_order_id"]) for b in brackets]
-        tp_oids = [int(b["tp_order_id"]) for b in brackets]
+        sl_oids = [int(b["ibkr_stop_order_id"]) for b in brackets]
+        tp_oids = [int(b["ibkr_tp_order_id"]) for b in brackets]
 
         # Production path — same call the router makes.
         closing = await trade_service.close_trade(trade_id, Decimal(str(market)), "manual")
@@ -143,10 +143,17 @@ async def test_full_close_open_trade_cancels_brackets_and_flattens(tws_harness, 
         )
         assert final["remaining_quantity"] == 0
 
-        # The close-side market exit was tagged on the trade.
-        exit_oids = final.get("exit_order_ids") or []
+        # The close-side market exit was recorded on trade_orders_keryx with
+        # order_role='exit' (replacement for the dropped trades.exit_order_ids[]).
+        exit_oids = await pool.fetch(
+            """
+            SELECT ibkr_order_id FROM trade_orders_keryx
+            WHERE trade_id = $1 AND order_role = 'exit' AND ibkr_order_id IS NOT NULL
+            """,
+            trade_id,
+        )
         assert len(exit_oids) >= 1, (
-            f"trade.exit_order_ids={exit_oids}, expected at least the close-side oid"
+            f"trade_orders_keryx exit legs={exit_oids}, expected at least one close-side oid"
         )
 
     finally:
@@ -196,19 +203,54 @@ async def test_modify_stop_price_only_updates_all_bracket_sls(tws_harness, tws_c
         await tws_harness.bracket.submit_bracket(before, stop_price=stop_price_from(before))
         await wait_for_bracket_state(pool, trade_id, "open", timeout=120.0)
 
+        # trade.status='open' flips on the first parent fill; the second
+        # parent's children may still be pre-active. Modifying an inactive
+        # bracket child gets silently overridden when IBKR activates it
+        # with its original params on parent fill. Wait for every bracket
+        # to derive 'open' (all parents filled) before modify.
+        deadline = asyncio.get_event_loop().time() + 30.0
+        states: list[str] = []
+        while asyncio.get_event_loop().time() < deadline:
+            brackets_now = await tws_harness.trade_repo.get_brackets_for_trade(trade_id)
+            states = [await tws_harness.bracket.derive_state_for_bracket(b) for b in brackets_now]
+            if all(s == "open" for s in states):
+                break
+            await asyncio.sleep(0.2)
+        else:
+            raise AssertionError(
+                f"Not every bracket converged to 'open' within 30s: states={states}"
+            )
+
         # Tighten stop closer to entry — half the original distance.
         new_stop = mnq_round(market - 15.0)
         ok = await tws_harness.bracket.request_modify(trade_id, new_stop_price=new_stop)
         assert ok is True, "request_modify returned False for SL-only update"
 
-        # Allow IBKR a beat to acknowledge the modify.
-        await asyncio.sleep(1.0)
-
         post_brackets = await fetch_brackets(pool, trade_id)
-        sl_oids = [int(b["stop_order_id"]) for b in post_brackets]
-        tp_oids = [int(b["tp_order_id"]) for b in post_brackets]
+        sl_oids = [int(b["ibkr_stop_order_id"]) for b in post_brackets]
+        tp_oids = [int(b["ibkr_tp_order_id"]) for b in post_brackets]
 
-        by_id = find_orders_by_id(ibkr, [*sl_oids, *tp_oids])
+        # Poll each SL's IBKR-side aux until it converges to new_stop and
+        # every leg (SL + TP) is back in an alive status. IBKR can briefly
+        # override a modify on a freshly-activated bracket child and IBKR
+        # warnings (e.g. code 2109 about RTH attributes) flip the TP into
+        # 'ValidationError' transiently before settling back to PreSubmitted.
+        # Allow up to 5s for the local cache to reflect both signals.
+        deadline = asyncio.get_event_loop().time() + 5.0
+        by_id: dict = {}
+        while asyncio.get_event_loop().time() < deadline:
+            by_id = find_orders_by_id(ibkr, [*sl_oids, *tp_oids])
+            sl_converged = all(
+                sl_oid in by_id and abs(float(by_id[sl_oid].order.auxPrice) - new_stop) < 0.5
+                for sl_oid in sl_oids
+            )
+            tps_alive = all(
+                tp_oid in by_id and by_id[tp_oid].orderStatus.status in ALIVE_STATUSES
+                for tp_oid in tp_oids
+            )
+            if sl_converged and tps_alive:
+                break
+            await asyncio.sleep(0.1)
 
         for sl_oid in sl_oids:
             leg = by_id.get(sl_oid)
@@ -217,7 +259,9 @@ async def test_modify_stop_price_only_updates_all_bracket_sls(tws_harness, tws_c
                 f"SL {sl_oid} status={leg.orderStatus.status}, expected alive"
             )
             assert abs(float(leg.order.auxPrice) - new_stop) < 0.5, (
-                f"SL {sl_oid} aux={leg.order.auxPrice}, expected {new_stop}"
+                f"SL {sl_oid} aux={leg.order.auxPrice}, expected {new_stop} "
+                f"(did not converge within 5s; IBKR override on bracket-child "
+                f"activation not corrected by reconciler — investigate)"
             )
 
         for tp_oid in tp_oids:
@@ -229,9 +273,8 @@ async def test_modify_stop_price_only_updates_all_bracket_sls(tws_harness, tws_c
 
         # Bracket rows still 'open' — SL-only modify must not flip state.
         for b in post_brackets:
-            assert b["bracket_state"] == "open", (
-                f"bracket {b['target_index']} state={b['bracket_state']!r}, expected 'open'"
-            )
+            state = await tws_harness.bracket.derive_state_for_bracket(b)
+            assert state == "open", f"bracket {b['tp_rank']} state={state!r}, expected 'open'"
 
     finally:
         await cleanup_trade_rows(pool, [trade_id])

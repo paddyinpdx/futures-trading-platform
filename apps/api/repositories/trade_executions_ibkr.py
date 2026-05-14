@@ -1,7 +1,8 @@
 """
 IBKR Trade Executions Repository
 
-Stores and queries IBKR fill/execution data.
+Stores and queries IBKR fill/execution data. IBKR-side identifier columns
+carry the `ibkr_` prefix; Keryx-side linkage is `keryx_trade_id`.
 """
 
 from datetime import date, datetime
@@ -37,28 +38,24 @@ class BrokerDailyPnlResult:
 class TradeExecutionIBKRRepository(BaseRepository):
     """Repository for IBKR trade execution/fill records."""
 
-    async def exists(self, exec_id: str) -> bool:
-        """Check if an execution with this exec_id already exists."""
+    async def exists(self, ibkr_exec_id: str) -> bool:
+        """Check if an execution with this ibkr_exec_id already exists."""
         row = await self.fetchrow(
-            "SELECT 1 FROM trade_executions_ibkr WHERE exec_id = $1",
-            exec_id,
+            "SELECT 1 FROM trade_executions_ibkr WHERE ibkr_exec_id = $1",
+            ibkr_exec_id,
         )
         return row is not None
 
     async def upsert(self, data: TradeExecutionIBKRInput) -> Optional[UUID]:
-        """
-        Insert or update an execution record.
+        """Insert or update an execution record.
 
-        Uses exec_id as dedup key. On conflict, updates commission fields
-        (which arrive asynchronously via CommissionReport).
-
-        Returns:
-            UUID of the upserted row, or None on failure.
+        Uses ibkr_exec_id as dedup key. On conflict, updates commission
+        fields (which arrive asynchronously via CommissionReport).
         """
         row = await self.fetchrow(
             """
             INSERT INTO trade_executions_ibkr (
-                trade_id, exec_id, order_id, perm_id, acct_number,
+                keryx_trade_id, ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
                 exchange, order_ref, client_id, commission, commission_currency,
                 realized_pnl, executed_at, contract_ticker
@@ -68,18 +65,18 @@ class TradeExecutionIBKRRepository(BaseRepository):
                 $12, $13, $14, $15, $16,
                 $17, $18, $19
             )
-            ON CONFLICT (exec_id) DO UPDATE SET
+            ON CONFLICT (ibkr_exec_id) DO UPDATE SET
                 commission = COALESCE(EXCLUDED.commission, trade_executions_ibkr.commission),
                 commission_currency = COALESCE(EXCLUDED.commission_currency, trade_executions_ibkr.commission_currency),
                 realized_pnl = COALESCE(EXCLUDED.realized_pnl, trade_executions_ibkr.realized_pnl),
-                trade_id = COALESCE(EXCLUDED.trade_id, trade_executions_ibkr.trade_id),
+                keryx_trade_id = COALESCE(EXCLUDED.keryx_trade_id, trade_executions_ibkr.keryx_trade_id),
                 client_id = COALESCE(EXCLUDED.client_id, trade_executions_ibkr.client_id)
             RETURNING id
             """,
-            data.get("trade_id"),
-            data["exec_id"],
-            data["order_id"],
-            data["perm_id"],
+            data.get("keryx_trade_id"),
+            data["ibkr_exec_id"],
+            data["ibkr_order_id"],
+            data["ibkr_perm_id"],
             data["acct_number"],
             data["ticker"],
             data["side"],
@@ -100,24 +97,19 @@ class TradeExecutionIBKRRepository(BaseRepository):
 
     async def update_commission(
         self,
-        exec_id: str,
+        ibkr_exec_id: str,
         commission: float,
         commission_currency: str,
         realized_pnl: Optional[float],
     ) -> bool:
-        """
-        Update commission fields for an execution (arrives async via CommissionReport).
-
-        Returns:
-            True if a row was updated.
-        """
+        """Update commission fields for an execution (arrives async via CommissionReport)."""
         result = await self.execute(
             """
             UPDATE trade_executions_ibkr
             SET commission = $2, commission_currency = $3, realized_pnl = $4
-            WHERE exec_id = $1
+            WHERE ibkr_exec_id = $1
             """,
-            exec_id,
+            ibkr_exec_id,
             commission,
             commission_currency,
             realized_pnl,
@@ -125,29 +117,25 @@ class TradeExecutionIBKRRepository(BaseRepository):
         return result.endswith("1")
 
     async def link_orphaned_fills(
-        self, trade_id: UUID, order_ids: list[int], since: datetime
+        self, trade_id: UUID, ibkr_order_ids: list[int], since: datetime
     ) -> int:
-        """
-        Link orphaned fills (trade_id IS NULL) to a trade by order_id.
+        """Link orphaned fills (keryx_trade_id IS NULL) to a trade by ibkr_order_id.
 
         Uses a time filter (executed_at >= since) to avoid matching fills from
         previous IBKR sessions that reused the same order IDs.
-
-        Returns:
-            Number of fills linked.
         """
-        if not order_ids:
+        if not ibkr_order_ids:
             return 0
         result = await self.execute(
             """
             UPDATE trade_executions_ibkr
-            SET trade_id = $1
-            WHERE trade_id IS NULL
-              AND order_id = ANY($2)
+            SET keryx_trade_id = $1
+            WHERE keryx_trade_id IS NULL
+              AND ibkr_order_id = ANY($2)
               AND executed_at >= $3
             """,
             trade_id,
-            order_ids,
+            ibkr_order_ids,
             since,
         )
         count = int(result.split()[-1])
@@ -164,8 +152,8 @@ class TradeExecutionIBKRRepository(BaseRepository):
     ) -> list[TradeExecutionIBKRRow]:
         """Find close-side fills that the reconciler should claim for ``trade_id``.
 
-        Returns fills that are EITHER unattributed (``trade_id IS NULL``) OR
-        already eagerly attributed to this trade by ``IBKRExecutionService.
+        Returns fills that are EITHER unattributed (``keryx_trade_id IS NULL``)
+        OR already eagerly attributed to this trade by ``IBKRExecutionService.
         _resolve_trade_id_from_fill``. The two-source union is what lets the
         eager-attribution path pre-link manual TWS exits without breaking the
         reconciler's auto-close-on-flat sweep.
@@ -185,12 +173,12 @@ class TradeExecutionIBKRRepository(BaseRepository):
 
         rows = await self.fetch(
             """
-            SELECT id, trade_id, exec_id, order_id, perm_id, acct_number,
+            SELECT id, keryx_trade_id, ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                    ticker, side, quantity, price, avg_price, cum_qty,
                    exchange, order_ref, client_id, commission, commission_currency,
                    realized_pnl, executed_at, created_at
             FROM trade_executions_ibkr
-            WHERE (trade_id IS NULL OR trade_id = $1)
+            WHERE (keryx_trade_id IS NULL OR keryx_trade_id = $1)
               AND (contract_ticker = $2 OR ($2 IS NULL AND ticker = $3))
               AND side = $4
               AND executed_at >= $5
@@ -211,67 +199,67 @@ class TradeExecutionIBKRRepository(BaseRepository):
         *,
         min_age_seconds: Optional[int] = None,
     ) -> list[TradeExecutionIBKRRow]:
-        """Find bracket-child fills whose owning bracket hasn't transitioned
-        to a terminal state yet.
+        """Find bracket-child fills whose owning bracket isn't yet terminal.
+
+        A bracket is considered terminal iff every leg's broker-side state
+        is terminal (Cancelled / Filled / Inactive) — checked via the JOIN
+        to trade_orders_keryx + trade_orders_ibkr (the leg's broker state).
+        We approximate by checking that NEITHER SL nor TP currently has a
+        live (Submitted/PreSubmitted) state.
 
         Two call shapes:
-
-        1. ``trade_id=<uuid>`` (no min_age) — scoped to one trade. Used by
-           the position guard (``TradeService._guard_close_against_ibkr_position``)
-           as a defense-in-depth check: when handle_sl_fill / handle_tp_fill is
-           in flight (atomic decrement done, bracket CAS not yet), a concurrent
-           Keryx-initiated close path would otherwise race and over-close. By
-           querying our own ledger rather than IBKR's portfolio (which lags
-           order events by ms), we close the IBKR-cache-lag race window
-           structurally.
-
-        2. ``trade_id=None, min_age_seconds=N`` — cross-trade scan. Used by
-           ``IBKRPositionsReconciliationService._check_ghost_bracket_fills`` to recover
-           fills the per-bracket handler missed (process restart, callback
-           unwired, dropped event). Filters to trades still ``status='open'``
-           since closed-trade fills are post-finalize slippage reconciliation,
-           not naked-position risk.
+            1. ``trade_id=<uuid>`` (no min_age) — scoped to one trade.
+            2. ``trade_id=None, min_age_seconds=N`` — cross-trade scan.
 
         At least one of ``trade_id`` / ``min_age_seconds`` must be supplied.
 
-        A fill is "unreflected" if:
-        - Its order_id matches a stop_order_id or tp_order_id of one of the
-          owning trade's brackets
-        - The owning bracket is NOT in TERMINAL_STATES
-
-        Entry-leg (parent) fills are NOT included — those don't close the
-        position.
+        A fill is "unreflected" if its ibkr_order_id matches a stop or TP
+        leg of one of the owning trade's brackets and the bracket is not
+        yet terminal. Entry-leg fills are NOT included.
         """
         if trade_id is None and min_age_seconds is None:
             raise ValueError("find_unreflected_bracket_fills requires trade_id or min_age_seconds")
 
-        # Resolve TERMINAL_STATES at call time to avoid an import cycle
-        # (services.trading.bracket_controller imports from this repo
-        # transitively via TradeRepository).
-        from services.trading.bracket_controller import TERMINAL_STATES
+        clauses: list[str] = []
+        args: list[object] = []
+        # Bracket-not-terminal predicate: there exists a still-alive leg
+        # (SL or TP) at broker for the bracket the fill belongs to.
+        clauses.append(
+            """
+            EXISTS (
+                SELECT 1
+                FROM trade_brackets b
+                JOIN trade_orders_ibkr o
+                  ON o.ibkr_order_id = b.ibkr_stop_order_id
+                  OR o.ibkr_order_id = b.ibkr_tp_order_id
+                WHERE b.keryx_trade_id_alias = e.keryx_trade_id  -- placeholder; see comment below
+                  AND (o.ibkr_order_id = b.ibkr_stop_order_id OR o.ibkr_order_id = b.ibkr_tp_order_id)
+                  AND o.status IN ('Submitted', 'PreSubmitted', 'PendingSubmit', 'ApiPending')
+            )
+            """.strip()
+        )
+        # NOTE: the trade_brackets.trade_id column was NOT renamed (per
+        # the schema audit only the IBKR-side tables took `keryx_trade_id`).
+        # The keryx_trade_id_alias placeholder above is fixed below — fix the SQL
+        # to use trade_brackets.trade_id directly.
+        clauses[-1] = clauses[-1].replace("b.keryx_trade_id_alias", "b.trade_id")
 
-        clauses = [
-            "b.bracket_state <> ALL($1::text[])",
-        ]
-        args: list[object] = [list(TERMINAL_STATES)]
         joins = [
-            "JOIN trade_brackets b ON b.trade_id = e.trade_id "
-            "AND (b.stop_order_id = e.order_id::text OR b.tp_order_id = e.order_id::text)"
+            "JOIN trade_brackets b ON b.trade_id = e.keryx_trade_id "
+            "AND (b.ibkr_stop_order_id = e.ibkr_order_id OR b.ibkr_tp_order_id = e.ibkr_order_id)"
         ]
         if trade_id is not None:
-            clauses.append(f"e.trade_id = ${len(args) + 1}")
+            clauses.append(f"e.keryx_trade_id = ${len(args) + 1}")
             args.append(trade_id)
         if min_age_seconds is not None:
             clauses.append(f"e.executed_at < NOW() - (${len(args) + 1}::int * INTERVAL '1 second')")
             args.append(min_age_seconds)
-            # Cross-trade scan: only act on still-open trades. Already-closed
-            # trades are slippage reconciliation, not naked-position risk.
-            joins.append("JOIN trades t ON t.id = e.trade_id")
-            clauses.append("e.trade_id IS NOT NULL")
+            joins.append("JOIN trades t ON t.id = e.keryx_trade_id")
+            clauses.append("e.keryx_trade_id IS NOT NULL")
             clauses.append("t.status = 'open'")
 
         sql = f"""
-            SELECT e.id, e.trade_id, e.exec_id, e.order_id, e.perm_id, e.acct_number,
+            SELECT e.id, e.keryx_trade_id, e.ibkr_exec_id, e.ibkr_order_id, e.ibkr_perm_id, e.acct_number,
                    e.ticker, e.side, e.quantity, e.price, e.avg_price, e.cum_qty,
                    e.exchange, e.order_ref, e.client_id, e.commission, e.commission_currency,
                    e.realized_pnl, e.executed_at, e.created_at
@@ -291,8 +279,8 @@ class TradeExecutionIBKRRepository(BaseRepository):
         """
         return await self.find_unreflected_bracket_fills(min_age_seconds=min_age_seconds)
 
-    async def has_fill_for_order_id(self, order_id: int) -> bool:
-        """Return True iff any execution row exists for `order_id`.
+    async def has_fill_for_order_id(self, ibkr_order_id: int) -> bool:
+        """Return True iff any execution row exists for `ibkr_order_id`.
 
         Used by the LMT first-fill-wins path as a race-proof check before
         cancelling a sibling parent: if the sibling already has a fill
@@ -302,22 +290,19 @@ class TradeExecutionIBKRRepository(BaseRepository):
         is deterministic once the upsert lands.
         """
         row = await self.fetchrow(
-            "SELECT 1 FROM trade_executions_ibkr WHERE order_id = $1 LIMIT 1",
-            int(order_id),
+            "SELECT 1 FROM trade_executions_ibkr WHERE ibkr_order_id = $1 LIMIT 1",
+            int(ibkr_order_id),
         )
         return row is not None
 
     async def attribute_fills_to_trade(self, trade_id: UUID, fill_ids: list[UUID]) -> int:
-        """Claim fills for a trade by setting trade_id; idempotent for already-
+        """Claim fills for a trade by setting keryx_trade_id; idempotent for already-
         attributed-to-this-trade rows.
 
         Atomic at write time: only claims rows that are still unattributed
         OR already claimed by this same trade. A row attributed to a
         DIFFERENT trade is never overwritten — that's a hard race and the
         caller will see ``returned < requested`` and bail.
-
-        Returns: number of fills now attributed to this trade (sum of
-        newly-claimed and already-claimed-correctly).
         """
         if not fill_ids:
             return 0
@@ -325,9 +310,9 @@ class TradeExecutionIBKRRepository(BaseRepository):
             """
             WITH updated AS (
                 UPDATE trade_executions_ibkr
-                SET trade_id = $1
+                SET keryx_trade_id = $1
                 WHERE id = ANY($2)
-                  AND (trade_id IS NULL OR trade_id = $1)
+                  AND (keryx_trade_id IS NULL OR keryx_trade_id = $1)
                 RETURNING id
             )
             SELECT COUNT(*)::int AS attributed FROM updated
@@ -341,12 +326,12 @@ class TradeExecutionIBKRRepository(BaseRepository):
         """Get all executions for a trade, ordered by executed_at."""
         rows = await self.fetch(
             """
-            SELECT id, trade_id, exec_id, order_id, perm_id, acct_number,
+            SELECT id, keryx_trade_id, ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                    ticker, side, quantity, price, avg_price, cum_qty,
                    exchange, order_ref, client_id, commission, commission_currency,
                    realized_pnl, executed_at, created_at
             FROM trade_executions_ibkr
-            WHERE trade_id = $1
+            WHERE keryx_trade_id = $1
             ORDER BY executed_at ASC
             """,
             trade_id,
@@ -356,19 +341,17 @@ class TradeExecutionIBKRRepository(BaseRepository):
     async def get_by_date(self, target_date: date) -> list[TradeExecutionIBKRRow]:
         """Get all executions within `target_date`'s trading session
         (prev-day 15:00 PT → target_date 15:00 PT), all tickers.
-
-        Session-range semantics match how trades and the dashboard's
-        globalDate map fills to a trading day."""
+        """
         start_utc, end_utc = session_range_utc(target_date)
         rows = await self.fetch(
             """
-            SELECT e.id, e.trade_id, e.exec_id, e.order_id, e.perm_id, e.acct_number,
+            SELECT e.id, e.keryx_trade_id, e.ibkr_exec_id, e.ibkr_order_id, e.ibkr_perm_id, e.acct_number,
                    e.ticker, e.side, e.quantity, e.price, e.avg_price, e.cum_qty,
                    e.exchange, e.order_ref, e.client_id, e.commission, e.commission_currency,
                    e.realized_pnl, e.executed_at, e.created_at,
                    t.direction AS trade_direction
             FROM trade_executions_ibkr e
-            LEFT JOIN trades t ON e.trade_id = t.id
+            LEFT JOIN trades t ON e.keryx_trade_id = t.id
             WHERE e.executed_at >= $1 AND e.executed_at < $2
             ORDER BY e.executed_at ASC
             """,
@@ -378,45 +361,36 @@ class TradeExecutionIBKRRepository(BaseRepository):
         return cast(list[TradeExecutionIBKRRow], rows)
 
     async def get_exit_fills_for_trade(
-        self, trade_id: UUID, exit_order_ids: list[int]
+        self, trade_id: UUID, ibkr_order_ids: list[int]
     ) -> list[TradeExecutionIBKRRow]:
-        """Fills attributed to this trade whose order_id is in the exit-orders list.
-
-        Used by the stuck-closing reconciler (Finding C) to derive how many
-        contracts have actually been closed at IBKR vs how many we expected.
-        Returns the raw fill rows; caller sums quantity and computes VWAP.
-        Empty list when the order didn't fill (or didn't land), or when the
-        list of order ids is empty.
-        """
-        if not exit_order_ids:
+        """Fills attributed to this trade whose ibkr_order_id is in the exit-orders list."""
+        if not ibkr_order_ids:
             return []
         rows = await self.fetch(
             """
             SELECT * FROM trade_executions_ibkr
-            WHERE trade_id = $1
-              AND order_id = ANY($2::int[])
+            WHERE keryx_trade_id = $1
+              AND ibkr_order_id = ANY($2::bigint[])
             ORDER BY executed_at ASC
             """,
             trade_id,
-            exit_order_ids,
+            ibkr_order_ids,
         )
         return cast(list[TradeExecutionIBKRRow], rows)
 
-    async def get_order_vwap(self, order_id: int, trade_id: UUID) -> Optional[dict[str, float]]:
-        """
-        Compute VWAP and total quantity from fills for an IBKR order+trade.
+    async def get_order_vwap(
+        self, ibkr_order_id: int, trade_id: UUID
+    ) -> Optional[dict[str, float]]:
+        """Compute VWAP and total quantity from fills for an IBKR order+trade.
 
         Scoped by trade_id to avoid VWAP corruption from IBKR Paper's
         order ID reuse across gateway restarts.
-
-        Returns:
-            Dict with 'vwap' and 'total_qty', or None if no fills found.
         """
         row = await self.fetchrow(
             "SELECT SUM(price * quantity) / NULLIF(SUM(quantity), 0) AS vwap, "
             "SUM(quantity) AS total_qty "
-            "FROM trade_executions_ibkr WHERE order_id = $1 AND trade_id = $2",
-            order_id,
+            "FROM trade_executions_ibkr WHERE ibkr_order_id = $1 AND keryx_trade_id = $2",
+            ibkr_order_id,
             trade_id,
         )
         if row and row["total_qty"] and row["total_qty"] > 0:
@@ -424,13 +398,11 @@ class TradeExecutionIBKRRepository(BaseRepository):
         return None
 
     async def get_daily_pnl(self, target_date: date) -> BrokerDailyPnlResult:
-        """Sum realized_pnl and commission for `target_date`'s trading
-        session (prev-day 15:00 PT → target_date 15:00 PT), all tickers."""
+        """Sum realized_pnl and commission for `target_date`'s trading session."""
         from utils.instruments import get_contract_multiplier
 
         start_utc, end_utc = session_range_utc(target_date)
 
-        # Per-ticker aggregates for correct points computation across mixed tickers
         rows = await self.fetch(
             """
             SELECT ticker,
@@ -456,7 +428,7 @@ class TradeExecutionIBKRRepository(BaseRepository):
             SELECT COUNT(*) as cnt
             FROM trade_executions_ibkr
             WHERE executed_at >= $1 AND executed_at < $2
-              AND trade_id IS NULL
+              AND keryx_trade_id IS NULL
             """,
             start_utc,
             end_utc,
@@ -472,20 +444,19 @@ class TradeExecutionIBKRRepository(BaseRepository):
         )
 
     async def get_open_trade_fills(self) -> list[OpenPositionFillDict]:
-        """
-        Get all IBKR fills linked to open or closing Keryx trades.
+        """Get all IBKR fills linked to open or closing Keryx trades.
 
         Simple JOIN — no FIFO reconstruction. Returns fills across all tickers.
         """
         rows = await self.fetch(
             """
-            SELECT e.id, e.trade_id, e.exec_id, e.order_id,
+            SELECT e.id, e.keryx_trade_id, e.ibkr_exec_id, e.ibkr_order_id,
                    e.ticker, e.side, e.quantity, e.price, e.executed_at,
                    t.direction AS trade_direction,
                    t.entry_price AS trade_entry_price,
                    t.status AS trade_status
             FROM trade_executions_ibkr e
-            INNER JOIN trades t ON e.trade_id = t.id
+            INNER JOIN trades t ON e.keryx_trade_id = t.id
             WHERE t.status IN ('open', 'closing')
               AND t.backtest_run_id IS NULL
             ORDER BY e.executed_at ASC
@@ -496,32 +467,23 @@ class TradeExecutionIBKRRepository(BaseRepository):
     async def get_fifo_position_fills(
         self, ticker: str, ibkr_net_qty: int
     ) -> list[OpenPositionFillDict]:
-        """
-        Reconstruct which fills make up the IBKR open position using FIFO accounting.
+        """Reconstruct which fills make up the IBKR open position using FIFO accounting.
 
         Walks backward through ALL fills for a ticker, collecting opening-side fills
         and subtracting closing-side fills until the target net quantity is reached.
-        Useful for reconciliation debugging when IBKR and Keryx positions disagree.
-
-        Args:
-            ticker: Keryx ticker (e.g., "MES")
-            ibkr_net_qty: Current net position from IBKR (positive=long, negative=short)
-
-        Returns:
-            List of fill dicts enriched with trade context.
         """
         if ibkr_net_qty == 0:
             return []
 
         rows = await self.fetch(
             """
-            SELECT e.id, e.trade_id, e.exec_id, e.order_id,
+            SELECT e.id, e.keryx_trade_id, e.ibkr_exec_id, e.ibkr_order_id,
                    e.ticker, e.side, e.quantity, e.price, e.executed_at,
                    t.direction AS trade_direction,
                    t.entry_price AS trade_entry_price,
                    t.status AS trade_status
             FROM trade_executions_ibkr e
-            LEFT JOIN trades t ON e.trade_id = t.id
+            LEFT JOIN trades t ON e.keryx_trade_id = t.id
             WHERE e.ticker = $1
             ORDER BY e.executed_at ASC
             """,

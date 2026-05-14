@@ -46,6 +46,22 @@ def service(mock_db):
     svc._trade_repo.reconcile_exit_by_order_id = AsyncMock()
     svc._trade_repo.recalculate_trade_pnl = AsyncMock()
     svc._trade_repo.set_closing = AsyncMock()
+    # Post-migration 145: the exit-vs-manual-close gate now reads
+    # trade_orders_keryx. Synthesize the lookup from the trade's legacy
+    # exit_order_ids list so tests can continue to express "this is a
+    # Keryx-issued exit" without per-test repo wiring.
+    svc._keryx_orders_repo = MagicMock()
+
+    async def _fake_get_by_ibkr_order_id(oid: int):
+        cur_trade = svc._trade_repo.get_trade_by_id.return_value
+        if cur_trade is None:
+            return None
+        exit_ids = cur_trade.get("exit_order_ids") or []
+        if str(oid) in {str(x) for x in exit_ids}:
+            return {"order_role": "exit", "ibkr_order_id": oid}
+        return None
+
+    svc._keryx_orders_repo.get_by_ibkr_order_id = AsyncMock(side_effect=_fake_get_by_ibkr_order_id)
     # Keep old methods as mocks for assert_not_called checks
     svc._trade_repo.reconcile_exit_price = AsyncMock()
     svc._trade_repo.reconcile_latest_partial_exit = AsyncMock()
@@ -53,52 +69,53 @@ def service(mock_db):
     svc._exec_repo.get_order_vwap = AsyncMock(return_value=None)
 
     # Default: synthesize a bracket lookup from the active trade. Tests that
-    # set get_trade_by_id with a trade whose stop_order_id matches the queried
+    # set get_trade_by_id with a trade whose ibkr_stop_order_id matches the queried
     # orderId get a bracket back; otherwise None. This mirrors what the real
     # repository does for trades placed through the new BracketController.
-    async def _fake_find_bracket_by_order_id(order_id_str: str):
-        # AsyncMock.return_value is the resolved value; pull it directly so
-        # the synthesized bracket reflects whatever trade the test set up.
+    async def _fake_find_bracket_by_order_id(order_id):
+        # Post-migration 145: ibkr_*_order_id columns are bigint; the repo
+        # signature takes int. Accept either int or str for legacy tests.
         cur_trade = svc._trade_repo.get_trade_by_id.return_value
         if cur_trade is None:
             return None
-        # Entry brackets reflect the original trade quantity; tests that need
-        # finer-grained slicing should override find_bracket_by_order_id directly.
+        order_id_int = int(order_id)
+
+        def _as_int(v):
+            return None if v is None else int(v)
+
         bracket_qty = int(cur_trade.get("quantity") or 1)
-        if cur_trade.get("entry_order_id") == order_id_str:
+        if _as_int(cur_trade.get("ibkr_entry_order_id")) == order_id_int:
             return {
                 "id": uuid4(),
                 "trade_id": cur_trade["id"],
-                "target_index": 0,
+                "tp_rank": 1,
                 "quantity": bracket_qty,
-                "entry_order_id": order_id_str,
-                "stop_order_id": cur_trade.get("stop_order_id"),
-                "tp_order_id": None,
-                "bracket_state": "awaiting_entry",
+                "ibkr_entry_order_id": order_id_int,
+                "ibkr_stop_order_id": _as_int(cur_trade.get("ibkr_stop_order_id")),
+                "ibkr_tp_order_id": None,
             }
-        if cur_trade.get("stop_order_id") == order_id_str:
+        if _as_int(cur_trade.get("ibkr_stop_order_id")) == order_id_int:
             return {
                 "id": uuid4(),
                 "trade_id": cur_trade["id"],
-                "target_index": 0,
+                "tp_rank": 1,
                 "quantity": bracket_qty,
-                "entry_order_id": cur_trade.get("entry_order_id"),
-                "stop_order_id": order_id_str,
-                "tp_order_id": None,
-                "bracket_state": "open",
+                "ibkr_entry_order_id": _as_int(cur_trade.get("ibkr_entry_order_id")),
+                "ibkr_stop_order_id": order_id_int,
+                "ibkr_tp_order_id": None,
             }
-        tp_oids = cur_trade.get("tp_order_ids") or {}
-        if order_id_str in tp_oids:
-            return {
-                "id": uuid4(),
-                "trade_id": cur_trade["id"],
-                "target_index": int(tp_oids[order_id_str].get("target_index", 0)),
-                "quantity": int(tp_oids[order_id_str].get("quantity", 1)),
-                "entry_order_id": None,
-                "stop_order_id": None,
-                "tp_order_id": order_id_str,
-                "bracket_state": "open",
-            }
+        tp_oids = cur_trade.get("ibkr_tp_order_ids") or {}
+        for k, meta in tp_oids.items():
+            if int(k) == order_id_int:
+                return {
+                    "id": uuid4(),
+                    "trade_id": cur_trade["id"],
+                    "tp_rank": int(meta.get("tp_rank", 1)),
+                    "quantity": int(meta.get("quantity", 1)),
+                    "ibkr_entry_order_id": None,
+                    "ibkr_stop_order_id": None,
+                    "ibkr_tp_order_id": order_id_int,
+                }
         return None
 
     svc._trade_repo.find_bracket_by_order_id = AsyncMock(side_effect=_fake_find_bracket_by_order_id)
@@ -109,8 +126,8 @@ def make_trade_row(
     *,
     trade_id=None,
     status="closed",
-    entry_order_id="100",
-    stop_order_id="101",
+    ibkr_entry_order_id=100,
+    ibkr_stop_order_id=101,
     exit_order_ids=None,
     exit_price=6050.0,
     pnl_points=10.0,
@@ -120,14 +137,14 @@ def make_trade_row(
     return {
         "id": trade_id or uuid4(),
         "status": status,
-        "entry_order_id": entry_order_id,
-        "stop_order_id": stop_order_id,
+        "ibkr_entry_order_id": ibkr_entry_order_id,
+        "ibkr_stop_order_id": ibkr_stop_order_id,
         "exit_order_ids": exit_order_ids or [],
         "exit_price": exit_price,
         "pnl_points": pnl_points,
         "quantity": quantity,
         "remaining_quantity": remaining_quantity,
-        "tp_order_ids": {},
+        "ibkr_tp_order_ids": {},
     }
 
 
@@ -167,7 +184,7 @@ class TestReconcileExitFillClosed:
         await service._reconcile_exit_fill(trade_id, 200, 6055.00)
 
         service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
-            trade_id, "200", 6055.00
+            trade_id, 200, 6055.00
         )
 
     @pytest.mark.asyncio
@@ -178,7 +195,9 @@ class TestReconcileExitFillClosed:
         — partial fills are not actionable for placing exits.
         """
         trade_id = uuid4()
-        trade = make_trade_row(trade_id=trade_id, status="open", entry_order_id="100", quantity=2)
+        trade = make_trade_row(
+            trade_id=trade_id, status="open", ibkr_entry_order_id=100, quantity=2
+        )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         callback = AsyncMock()
         service.set_entry_fill_callback(callback)
@@ -186,15 +205,18 @@ class TestReconcileExitFillClosed:
         # Full fill (cum=2, expected=2) → callback fires with avg fill price.
         await service._reconcile_exit_fill(trade_id, 100, 6050.00, cum_qty=2.0, avg_price=6050.25)
 
-        # New callback signature: (trade_id, entry_order_id, fill_qty, fill_price)
-        callback.assert_awaited_once_with(trade_id, "100", 2, 6050.25)
+        # Post-migration 145 callback signature: (trade_id, ibkr_entry_order_id, fill_qty, fill_price).
+        # ibkr_*_order_id columns are bigint, so the callback receives an int.
+        callback.assert_awaited_once_with(trade_id, 100, 2, 6050.25)
         # Entry fill must not also try to reconcile as an exit.
         service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 
     async def test_entry_fill_partial_does_not_invoke_callback(self, service):
         """Cumulative qty < expected → callback not fired yet (waits for full fill)."""
         trade_id = uuid4()
-        trade = make_trade_row(trade_id=trade_id, status="open", entry_order_id="100", quantity=2)
+        trade = make_trade_row(
+            trade_id=trade_id, status="open", ibkr_entry_order_id=100, quantity=2
+        )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         callback = AsyncMock()
         service.set_entry_fill_callback(callback)
@@ -207,7 +229,7 @@ class TestReconcileExitFillClosed:
     async def test_entry_fill_no_callback_set_is_noop(self, service):
         """No callback registered → entry fills are skipped silently (legacy mode)."""
         trade_id = uuid4()
-        trade = make_trade_row(trade_id=trade_id, status="closed", entry_order_id="100")
+        trade = make_trade_row(trade_id=trade_id, status="closed", ibkr_entry_order_id=100)
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
 
         # No callback set; should not raise.
@@ -222,8 +244,8 @@ class TestReconcileExitFillClosed:
         trade = make_trade_row(
             trade_id=trade_id,
             status="closed",
-            entry_order_id="100",
-            stop_order_id="101",
+            ibkr_entry_order_id=100,
+            ibkr_stop_order_id=101,
             exit_order_ids=["200"],
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
@@ -257,7 +279,7 @@ class TestReconcileExitFillClosing:
         trade = make_trade_row(
             trade_id=trade_id,
             status="closing",
-            stop_order_id=None,
+            ibkr_stop_order_id=None,
             exit_order_ids=["200"],
             remaining_quantity=3,
         )
@@ -281,7 +303,7 @@ class TestReconcileExitFillClosing:
         trade = make_trade_row(
             trade_id=trade_id,
             status="closing",
-            stop_order_id=None,
+            ibkr_stop_order_id=None,
             exit_order_ids=["200"],
             remaining_quantity=1,
         )
@@ -316,7 +338,11 @@ class TestReconcileBracketSlFill:
         """Bracket stop fill on open trade → _sl_fill_callback invoked. NO finalize_callback."""
         trade_id = uuid4()
         trade = make_trade_row(
-            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1, quantity=1
+            trade_id=trade_id,
+            status="open",
+            ibkr_stop_order_id=101,
+            remaining_quantity=1,
+            quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         service._exec_repo.get_order_vwap = AsyncMock(
@@ -350,7 +376,11 @@ class TestReconcileBracketSlFill:
         """cum_qty < bracket.quantity → is_final=False on callback (multi-slice fill)."""
         trade_id = uuid4()
         trade = make_trade_row(
-            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=3, quantity=3
+            trade_id=trade_id,
+            status="open",
+            ibkr_stop_order_id=101,
+            remaining_quantity=3,
+            quantity=3,
         )
         # Override the fixture's synthesized bracket to have quantity=3.
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
@@ -373,7 +403,11 @@ class TestReconcileBracketSlFill:
         """cum_qty >= bracket.quantity → is_final=True (terminal slice)."""
         trade_id = uuid4()
         trade = make_trade_row(
-            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1, quantity=1
+            trade_id=trade_id,
+            status="open",
+            ibkr_stop_order_id=101,
+            remaining_quantity=1,
+            quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         service._exec_repo.get_order_vwap = AsyncMock(
@@ -396,7 +430,7 @@ class TestReconcileBracketSlFill:
         """
         trade_id = uuid4()
         trade = make_trade_row(
-            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
+            trade_id=trade_id, status="open", ibkr_stop_order_id=101, remaining_quantity=1
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         finalize = AsyncMock()
@@ -441,7 +475,7 @@ class TestReconcileOpenPartialClose:
 
         finalize.assert_not_called()
         service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
-            trade_id, "200", 6764.25
+            trade_id, 200, 6764.25
         )
         service._trade_repo.recalculate_trade_pnl.assert_called_once_with(trade_id)
 
@@ -490,7 +524,7 @@ class TestReconcileOpenPartialClose:
 
         # Should use VWAP (6764.50) not avg_price (6764.25)
         service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
-            trade_id, "200", 6764.50
+            trade_id, 200, 6764.50
         )
 
     @pytest.mark.asyncio
@@ -512,7 +546,7 @@ class TestReconcileOpenPartialClose:
         await service._reconcile_exit_fill(trade_id, 200, 6764.25, cum_qty=2.0, avg_price=0.0)
 
         service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
-            trade_id, "200", 6764.25
+            trade_id, 200, 6764.25
         )
 
     @pytest.mark.asyncio
@@ -537,7 +571,7 @@ class TestReconcileOpenPartialClose:
 
         finalize.assert_not_called()
         service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
-            trade_id, "201", 6770.50
+            trade_id, 201, 6770.50
         )
 
     @pytest.mark.asyncio
@@ -618,7 +652,7 @@ class TestReconcilePartialCloseSequence:
             trade_id=trade_id,
             status="open",
             exit_order_ids=["200"],
-            stop_order_id=None,  # exit_order, not bracket SL
+            ibkr_stop_order_id=None,  # exit_order, not bracket SL
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_open)
@@ -639,7 +673,7 @@ class TestReconcilePartialCloseSequence:
             trade_id=trade_id,
             status="open",
             exit_order_ids=["200"],
-            stop_order_id="101",
+            ibkr_stop_order_id=101,
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_open_after)
@@ -665,7 +699,7 @@ class TestReconcilePartialCloseSequence:
             trade_id=trade_id,
             status="open",
             exit_order_ids=["200"],
-            stop_order_id="101",
+            ibkr_stop_order_id=101,
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_open)
@@ -682,7 +716,7 @@ class TestReconcilePartialCloseSequence:
             trade_id=trade_id,
             status="closing",
             exit_order_ids=["200", "201"],
-            stop_order_id="101",
+            ibkr_stop_order_id=101,
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_closing)
@@ -712,7 +746,7 @@ class TestReconcilePartialCloseSequence:
             trade_id=trade_id,
             status="open",
             exit_order_ids=["200"],
-            stop_order_id=None,
+            ibkr_stop_order_id=None,
             remaining_quantity=2,
             quantity=3,
         )
@@ -730,7 +764,7 @@ class TestReconcilePartialCloseSequence:
             trade_id=trade_id,
             status="open",
             exit_order_ids=["200", "201"],
-            stop_order_id=None,
+            ibkr_stop_order_id=None,
             remaining_quantity=1,
             quantity=3,
         )
@@ -748,7 +782,7 @@ class TestReconcilePartialCloseSequence:
             trade_id=trade_id,
             status="open",
             exit_order_ids=["200", "201"],
-            stop_order_id="101",
+            ibkr_stop_order_id=101,
             remaining_quantity=1,
             quantity=3,
         )
@@ -785,7 +819,7 @@ class TestReconcileExitFillEdgeCases:
     async def test_exception_does_not_propagate(self, service):
         """Reconciliation error → caught, does not crash."""
         trade_id = uuid4()
-        trade = make_trade_row(trade_id=trade_id, status="closed", stop_order_id="101")
+        trade = make_trade_row(trade_id=trade_id, status="closed", ibkr_stop_order_id=101)
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         service._trade_repo.reconcile_exit_by_order_id = AsyncMock(
             side_effect=Exception("DB error")
@@ -798,7 +832,7 @@ class TestReconcileExitFillEdgeCases:
     async def test_entry_order_skip_on_open_trade(self, service):
         """Entry order fill on open trade → skip, no finalize or reconcile."""
         trade_id = uuid4()
-        trade = make_trade_row(trade_id=trade_id, status="open", entry_order_id="100")
+        trade = make_trade_row(trade_id=trade_id, status="open", ibkr_entry_order_id=100)
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
@@ -815,8 +849,8 @@ class TestReconcileExitFillEdgeCases:
         trade = make_trade_row(
             trade_id=trade_id,
             status="open",
-            entry_order_id="100",
-            stop_order_id="101",
+            ibkr_entry_order_id=100,
+            ibkr_stop_order_id=101,
             exit_order_ids=["200"],
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
@@ -832,7 +866,7 @@ class TestReconcileExitFillEdgeCases:
     async def test_pending_trade_ignored(self, service):
         """Pending trade with stop fill → no action (not open/closing/closed)."""
         trade_id = uuid4()
-        trade = make_trade_row(trade_id=trade_id, status="pending", stop_order_id="101")
+        trade = make_trade_row(trade_id=trade_id, status="pending", ibkr_stop_order_id=101)
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
@@ -1022,8 +1056,8 @@ class TestManualCloseFillDispatch:
             status="open",
             quantity=2,
             remaining_quantity=2,
-            entry_order_id="100",
-            stop_order_id="101",
+            ibkr_entry_order_id=100,
+            ibkr_stop_order_id=101,
             exit_order_ids=[],
         )
 
@@ -1048,8 +1082,8 @@ class TestManualCloseFillDispatch:
             status="open",
             quantity=2,
             remaining_quantity=2,
-            entry_order_id="100",
-            stop_order_id="101",
+            ibkr_entry_order_id=100,
+            ibkr_stop_order_id=101,
         )
 
         await service._reconcile_exit_fill(
@@ -1069,7 +1103,7 @@ class TestManualCloseFillDispatch:
         tp_oid = "777"
         service._trade_repo.get_trade_by_id.return_value = {
             **make_trade_row(trade_id=trade_id, status="open", quantity=2),
-            "tp_order_ids": {tp_oid: {"target_index": 0, "quantity": 1}},
+            "ibkr_tp_order_ids": {tp_oid: {"tp_rank": 0, "quantity": 1}},
         }
         service._tp_fill_callback = AsyncMock()
 

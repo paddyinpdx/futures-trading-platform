@@ -152,14 +152,14 @@ class TestBackfillCSVRouting:
 
         # Verify field mapping
         record = await db_pool.fetchrow(
-            "SELECT source, ticker, direction, price FROM trade_alerts WHERE ticker = 'TESTSPX2' AND source = 'PWR'"
+            "SELECT source, ticker, bias, price FROM trade_alerts WHERE ticker = 'TESTSPX2' AND source = 'PWR'"
         )
 
         assert record is not None, "PWR record not found in trade_alerts"
         assert record["source"] == "PWR"
         assert record["ticker"] == "TESTSPX2"
         # Trade alerts use bullish/bearish (NOT long/short)
-        assert record["direction"] == "bullish"
+        assert record["bias"] == "bullish"
         assert float(record["price"]) == 6123.45
 
         # Cleanup - qualifications first due to FK constraint
@@ -275,21 +275,22 @@ class TestBackfillCSVRouting:
 
         assert response.status_code == 200, f"Upload failed: {response.text}"
 
-        # CRITICAL: Verify direction stays as bullish/bearish
-        directions = await db_pool.fetch(
+        # CRITICAL: Verify bias stays as bullish/bearish (column renamed from
+        # direction → bias in migration 145; vocabulary unchanged).
+        rows = await db_pool.fetch(
             """
-            SELECT direction FROM trade_alerts
+            SELECT bias FROM trade_alerts
             WHERE ticker = 'TESTDIR1' AND source = 'FVGREV'
             ORDER BY created_at
             """
         )
 
-        assert len(directions) == 2, f"Expected 2 records, got {len(directions)}"
-        assert directions[0]["direction"] == "bullish", (
-            f"Direction should stay as 'bullish', got '{directions[0]['direction']}'"
+        assert len(rows) == 2, f"Expected 2 records, got {len(rows)}"
+        assert rows[0]["bias"] == "bullish", (
+            f"Bias should stay as 'bullish', got '{rows[0]['bias']}'"
         )
-        assert directions[1]["direction"] == "bearish", (
-            f"Direction should stay as 'bearish', got '{directions[1]['direction']}'"
+        assert rows[1]["bias"] == "bearish", (
+            f"Bias should stay as 'bearish', got '{rows[1]['bias']}'"
         )
 
         # Cleanup
@@ -906,7 +907,7 @@ class TestGlobalMaxTsReplacement:
         # Pre-existing FVGREV alert at T+3h (will be orphaned by new CSV)
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price,
+            INSERT INTO trade_alerts (id, ticker, source, bias, price,
                                       tv_alert_message, created_at)
             VALUES (gen_random_uuid(), $1, 'FVGREV', 'bullish', 25000,
                     'FVGREV|test|bullish|25000', $2)

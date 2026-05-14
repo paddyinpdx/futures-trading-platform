@@ -42,16 +42,16 @@ async def _bracket_leg_ids(pool, trade_id) -> tuple[list[int], list[int], list[i
     """
     rows = await pool.fetch(
         """
-        SELECT entry_order_id, stop_order_id, tp_order_id
+        SELECT ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
         FROM trade_brackets
         WHERE trade_id = $1
-        ORDER BY target_index
+        ORDER BY tp_rank
         """,
         trade_id,
     )
-    entries = [int(r["entry_order_id"]) for r in rows if r["entry_order_id"]]
-    stops = [int(r["stop_order_id"]) for r in rows if r["stop_order_id"]]
-    tps = [int(r["tp_order_id"]) for r in rows if r["tp_order_id"]]
+    entries = [int(r["ibkr_entry_order_id"]) for r in rows if r["ibkr_entry_order_id"]]
+    stops = [int(r["ibkr_stop_order_id"]) for r in rows if r["ibkr_stop_order_id"]]
+    tps = [int(r["ibkr_tp_order_id"]) for r in rows if r["ibkr_tp_order_id"]]
     return entries, stops, tps
 
 
@@ -168,9 +168,10 @@ async def test_full_lifecycle_from_default_state(tws_harness, tws_clean):
     try:
         before = await fetch_trade(pool, trade_id)
         assert before is not None
-        assert before["bracket_state"] in ("pending", "closed"), (
-            f"production INSERT should land in pending (post-#138) or closed "
-            f"(pre-#138); got {before['bracket_state']!r}"
+        # insert_trade_row_default leaves status='pending'; submit_bracket
+        # below places the broker side and the entry fill flips it to 'open'.
+        assert before["status"] == "pending", (
+            f"helper-inserted trade should be status='pending'; got {before['status']!r}"
         )
 
         entry_oid = await tws_harness.bracket.submit_bracket(
@@ -181,7 +182,9 @@ async def test_full_lifecycle_from_default_state(tws_harness, tws_clean):
         await wait_for_bracket_state(pool, trade_id, "open", timeout=120.0)
 
         entry_oids, stop_oids, tp_oids = await _bracket_leg_ids(pool, trade_id)
-        assert entry_oids, "trade_brackets has no entry_order_id — submit_bracket didn't persist"
+        assert entry_oids, (
+            "trade_brackets has no ibkr_entry_order_id — submit_bracket didn't persist"
+        )
         assert len(stop_oids) == len(entry_oids), (
             f"bracket rows have entries {entry_oids} but stops {stop_oids} — "
             "every bracket should carry its own SL leg"
@@ -250,6 +253,23 @@ async def test_tp_edit_reduce_two_to_one_keeps_bracket_alive(tws_harness, tws_cl
         await tws_harness.bracket.submit_bracket(trade, stop_price=stop_price_from(trade))
         await wait_for_bracket_state(pool, trade_id, "open", timeout=120.0)
 
+        # trade.status='open' flips on the FIRST parent fill; the second
+        # parent's children may still be pre-active at IBKR. Modifying an
+        # inactive child gets silently overridden when IBKR activates the
+        # child with its original params on parent fill. Wait for every
+        # bracket to derive 'open' (both parents filled) before modifying.
+        deadline = asyncio.get_event_loop().time() + 30.0
+        while asyncio.get_event_loop().time() < deadline:
+            brackets_now = await tws_harness.trade_repo.get_brackets_for_trade(trade_id)
+            states = [await tws_harness.bracket.derive_state_for_bracket(b) for b in brackets_now]
+            if all(s == "open" for s in states):
+                break
+            await asyncio.sleep(0.2)
+        else:
+            raise AssertionError(
+                f"Not every bracket converged to 'open' within 30s: states={states}"
+            )
+
         # Router builds new_tp_prices via pad_targets_with_placeholders; mirror
         # that shape so the controller sees the post-padded form.
         new_tp_real = ref + 20.0
@@ -260,7 +280,7 @@ async def test_tp_edit_reduce_two_to_one_keeps_bracket_alive(tws_harness, tws_cl
         assert ok is True, "request_modify returned False — broker rejected"
 
         after = await fetch_trade(pool, trade_id)
-        assert after["bracket_state"] == "open"
+        assert after["status"] == "open"
         _entry_oids, stop_oids, tp_oids = await _bracket_leg_ids(pool, trade_id)
 
         assert len(tp_oids) == 2, (
@@ -275,6 +295,23 @@ async def test_tp_edit_reduce_two_to_one_keeps_bracket_alive(tws_harness, tws_cl
             assert by_id[stop_oid].order.orderType == "STP"
         for tp_oid in tp_oids:
             assert by_id[tp_oid].order.orderType == "LMT"
+
+        # Poll IBKR's local cache until the modified TPs converge to the
+        # requested prices (one real, one placeholder). IBKR can briefly
+        # override a modify on a bracket child as the parent activates;
+        # ib_async's openOrderEvent re-syncs once the modify is fully
+        # applied. Up to 5s for the cache to reflect post-modify prices.
+        deadline = asyncio.get_event_loop().time() + 5.0
+        while asyncio.get_event_loop().time() < deadline:
+            by_id = find_orders_by_id(ibkr, all_ids)
+            prices = sorted(by_id[oid].order.lmtPrice for oid in tp_oids if oid in by_id)
+            if (
+                len(prices) == len(tp_oids)
+                and abs(prices[0] - new_tp_real) < 0.5
+                and prices[1] >= ref + 1000.0
+            ):
+                break
+            await asyncio.sleep(0.1)
 
         # TP prices: one real, one unreachable placeholder.
         tp_prices = sorted(by_id[oid].order.lmtPrice for oid in tp_oids)

@@ -73,7 +73,7 @@ class TestStopLossPriceResolution:
             # 2. Create alert and qualification (required for trade)
             await db_pool.execute(
                 """
-                INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+                INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
                 VALUES ($1, $2, $3, $4, $5, $6)
                 """,
                 alert_id,
@@ -256,7 +256,7 @@ class TestAllExitTypesPropagate:
             # 2. Create alert and qualification
             await db_pool.execute(
                 """
-                INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+                INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
                 VALUES ($1, $2, $3, $4, $5, $6)
                 """,
                 alert_id,

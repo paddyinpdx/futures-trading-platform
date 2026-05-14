@@ -31,7 +31,6 @@ function makePosition(overrides: Partial<Position> = {}): Position {
     trading_account: 'Test',
     direction: 'long',
     instrument_type: 'future',
-    quantity: 2,
     contract_multiplier: 5,
     entry_price: 6000,
     current_price: 6010,
@@ -43,11 +42,9 @@ function makePosition(overrides: Partial<Position> = {}): Position {
     max_drawdown_pts: 0,
     max_drawdown_dollars: 0,
     tighter_stop_triggered: false,
-    tags: '',
     manual: true,
     qualification_details: null,
     trade_alert: null,
-    price_source: 'live',
     remaining_quantity: 2,
     initial_quantity: 2,
     status: 'open',
@@ -150,7 +147,12 @@ describe('PositionCard — pending order callbacks', () => {
     expect(screen.queryByRole('button', { name: /^cancel$/i })).not.toBeInTheDocument()
   })
 
-  it('warns about market-close when a bracket is at bracket_state=open', async () => {
+  it('warns about market-close when a bracket derives as open', async () => {
+    // Post-migration 145: per-leg status columns are dropped; the bracket
+    // exposes `derived_state` from the backend (computed from
+    // trade_orders_keryx + trade_orders_ibkr). Column names are now
+    // ibkr_entry_order_id / ibkr_stop_order_id / ibkr_tp_order_id (bigint),
+    // and tp_rank replaces target_index.
     const onCancelPending = vi.fn()
     render(
       <PositionCard
@@ -158,15 +160,12 @@ describe('PositionCard — pending order callbacks', () => {
           brackets: [
             {
               id: 'b1',
-              target_index: 0,
+              tp_rank: 1,
               quantity: 1,
-              entry_order_id: '101',
-              stop_order_id: '102',
-              tp_order_id: '103',
-              parent_status: 'Filled',
-              stop_status: 'Submitted',
-              tp_status: 'Submitted',
-              bracket_state: 'open',
+              ibkr_entry_order_id: 101,
+              ibkr_stop_order_id: 102,
+              ibkr_tp_order_id: 103,
+              derived_state: 'open',
             },
           ],
         })}

@@ -233,10 +233,10 @@ async def concurrent_trade(pool, *, quantity: int, status: str = "open"):
             """
             INSERT INTO trades (
                 id, ticker, direction, entry_price, trading_account, status,
-                quantity, initial_quantity, remaining_quantity,
-                tighter_stop_triggered, manual, tags, opened_at
+                initial_quantity, remaining_quantity,
+                tighter_stop_triggered, manual, opened_at
             ) VALUES ($1, 'MES', 'long', 6000, 'Paper', $2,
-                      $3, $3, $3, FALSE, TRUE, 'concurrency', NOW())
+                      $3, $3, FALSE, TRUE, NOW())
             """,
             trade_id,
             status,
@@ -332,13 +332,14 @@ async def insert_test_trade(
     remaining_quantity: int | None = None,
     initial_quantity: int | None = None,
     limit_price: float | None = None,
-    expires_at: datetime | None = None,
-    entry_order_id: str | None = None,
-    stop_order_id: str | None = None,
+    ibkr_entry_order_id: int | None = None,
+    ibkr_stop_order_id: int | None = None,
 ) -> str:
     """Insert a trade into the real test DB and return its UUID string.
 
-    Sensible defaults for all required columns. Override any field via kwargs.
+    Post-migration 145: trades.quantity / limit_price / expires_at are gone.
+    limit_price is plumbed through to a trade_orders_keryx entry leg when set.
+    Bracket order ids are bigints (renamed from text in migration 145).
     """
     trade_id = uuid4()
     if opened_at is None:
@@ -353,9 +354,8 @@ async def insert_test_trade(
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account,
             status, pnl_points, closed_at, opened_at, backtest_run_id,
-            exit_settings, quantity, remaining_quantity, initial_quantity,
-            limit_price, expires_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+            exit_settings, remaining_quantity, initial_quantity
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         """,
         trade_id,
         ticker,
@@ -368,26 +368,47 @@ async def insert_test_trade(
         opened_at,
         backtest_run_id,
         exit_settings,
-        quantity,
         remaining_quantity,
         initial_quantity,
-        Decimal(str(limit_price)) if limit_price is not None else None,
-        expires_at,
     )
     # Stamp a single bracket row so find_by_order_id-based tests can still
-    # locate the trade by entry/stop orderId.
-    if entry_order_id is not None or stop_order_id is not None:
-        await db.execute(
+    # locate the trade by entry/stop orderId. Also created when limit_price
+    # is set (the entry-leg intent row needs a bracket FK).
+    bracket_id = None
+    needs_bracket = (
+        ibkr_entry_order_id is not None or ibkr_stop_order_id is not None or limit_price is not None
+    )
+    if needs_bracket:
+        bracket_row = await db.fetchrow(
             """
             INSERT INTO trade_brackets (
-                trade_id, target_index, quantity,
-                entry_order_id, stop_order_id, bracket_state
-            ) VALUES ($1, 0, $2, $3, $4, 'open')
+                trade_id, tp_rank, quantity,
+                ibkr_entry_order_id, ibkr_stop_order_id
+            ) VALUES ($1, 1, $2, $3, $4)
+            RETURNING id
             """,
             trade_id,
             quantity,
-            entry_order_id,
-            stop_order_id,
+            ibkr_entry_order_id,
+            ibkr_stop_order_id,
+        )
+        bracket_id = bracket_row["id"] if bracket_row else None
+    # Plumb limit_price to a trade_orders_keryx entry leg (post-migration 145
+    # source of truth for pending LMT entry intent).
+    if limit_price is not None and bracket_id is not None:
+        await db.execute(
+            """
+            INSERT INTO trade_orders_keryx (
+                trade_id, bracket_id, order_role, order_type,
+                intended_price, intended_quantity, tif, ibkr_order_id
+            ) VALUES ($1, $2, 'entry', 'LMT', $3, $4, 'GTC', $5)
+            ON CONFLICT (bracket_id, order_role) DO NOTHING
+            """,
+            trade_id,
+            bracket_id,
+            Decimal(str(limit_price)),
+            quantity,
+            ibkr_entry_order_id,
         )
     return str(trade_id)
 
@@ -425,22 +446,26 @@ async def insert_alert_and_qualification(
 ) -> tuple[str, str]:
     """Insert a trade_alert and a qualification with action='trade'.
 
-    Returns (alert_id_str, qual_id_str).
+    Returns (alert_id_str, qual_id_str). The `direction` kwarg accepts
+    either trade-direction ('long'/'short') or alert-bias ('bullish'/'bearish')
+    forms; it is normalized to bias for storage (post-migration 145 the
+    column is `bias` constrained to bullish/bearish).
     """
     alert_id = uuid4()
     qual_id = uuid4()
+    bias = {"long": "bullish", "short": "bearish"}.get(direction, direction)
 
     await db.execute(
         """
-        INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+        INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
         VALUES ($1, $2, $3, $4, $5, $6)
         """,
         alert_id,
         ticker,
         source,
-        direction,
+        bias,
         Decimal(str(price)),
-        f"{source}|{ticker}|{direction}|{price}",
+        f"{source}|{ticker}|{bias}|{price}",
     )
     await db.execute(
         """

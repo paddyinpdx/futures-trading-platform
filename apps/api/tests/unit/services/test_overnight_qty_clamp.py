@@ -101,7 +101,7 @@ class TestOvernightQtyClamp:
             trade = await _call_create_trade(service, qty_override=4, current_time_pt=on_time)
 
         assert trade is not None
-        assert trade["quantity"] == 3
+        assert trade["initial_quantity"] == 3
 
     @pytest.mark.asyncio
     async def test_clamp_considers_already_open_contracts(self, db):
@@ -127,7 +127,7 @@ class TestOvernightQtyClamp:
         ):
             trade = await _call_create_trade(service, qty_override=4, current_time_pt=on_time)
 
-        assert trade["quantity"] == 1
+        assert trade["initial_quantity"] == 1
 
     @pytest.mark.asyncio
     async def test_raises_when_overnight_cap_exhausted(self, db):
@@ -168,7 +168,7 @@ class TestOvernightQtyClamp:
             trade = await _call_create_trade(service, qty_override=4, current_time_pt=rth_time)
 
         # RTH: qty stays at 4 (overnight cap not applied)
-        assert trade["quantity"] == 4
+        assert trade["initial_quantity"] == 4
 
     @pytest.mark.asyncio
     async def test_no_clamp_when_overnight_cap_not_set(self, db):
@@ -183,4 +183,4 @@ class TestOvernightQtyClamp:
         ):
             trade = await _call_create_trade(service, qty_override=4, current_time_pt=on_time)
 
-        assert trade["quantity"] == 4
+        assert trade["initial_quantity"] == 4

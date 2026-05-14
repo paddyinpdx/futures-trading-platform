@@ -29,7 +29,7 @@ class TestOpenTradesPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -54,14 +54,14 @@ class TestOpenTradesPartialExits:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_settings, status, quantity,
+                entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source
+                peak_pnl_pts, max_drawdown_pts
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9,
-                $10, $11, $12,
-                $13, $14, $15
+                $6, $7, $8,
+                $9, $10, $11,
+                $12, $13
             )
             """,
             trade_id,
@@ -72,13 +72,11 @@ class TestOpenTradesPartialExits:
             Decimal("6000.00"),
             '{"stop_loss": {"initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "open",
-            10,  # quantity
             10,  # initial_quantity
             5,  # remaining_quantity (5 closed via partial exit)
             True,  # tighter_stop_triggered
             Decimal("0"),
             Decimal("0"),
-            "test",
         )
 
         try:
@@ -118,7 +116,7 @@ class TestOpenTradesPartialExits:
         # Create alert and qualification
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -144,14 +142,14 @@ class TestOpenTradesPartialExits:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_settings, status, quantity,
+                entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source
+                peak_pnl_pts, max_drawdown_pts
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9,
-                $10, $11, $12,
-                $13, $14, $15
+                $6, $7, $8,
+                $9, $10, $11,
+                $12, $13
             )
             """,
             trade_id,
@@ -162,13 +160,11 @@ class TestOpenTradesPartialExits:
             Decimal("6000.00"),
             '{"stop_loss": {"initial": 10.0}}',
             "open",
-            10,
             10,  # initial
             5,  # remaining
             False,
             Decimal("0"),
             Decimal("0"),
-            "test",
         )
 
         # Create partial exit record
@@ -233,7 +229,7 @@ class TestOpenTradesPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -258,14 +254,14 @@ class TestOpenTradesPartialExits:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_settings, status, quantity,
+                entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source
+                peak_pnl_pts, max_drawdown_pts
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9,
-                $10, $11, $12,
-                $13, $14, $15
+                $6, $7, $8,
+                $9, $10, $11,
+                $12, $13
             )
             """,
             trade_id,
@@ -276,13 +272,11 @@ class TestOpenTradesPartialExits:
             Decimal("6000.00"),
             '{"stop_loss": {"initial": 10.0}}',
             "open",
-            1,
-            1,  # initial = remaining = 1 (no partial exits)
-            1,
+            1,  # initial_quantity
+            1,  # remaining_quantity = initial (no partial exits)
             False,
             Decimal("0"),
             Decimal("0"),
-            "test",
         )
 
         try:
@@ -324,7 +318,7 @@ class TestClosedTradesPartialExits:
         # Create alert and qualification
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -350,18 +344,18 @@ class TestClosedTradesPartialExits:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_price, exit_settings, status, quantity,
+                entry_price, exit_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
                 pnl_points,
-                peak_pnl_pts, max_drawdown_pts, price_source,
+                peak_pnl_pts, max_drawdown_pts,
                 opened_at, closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9, $10,
-                $11, $12, $13,
-                $14,
-                $15, $16, $17,
-                $18, $19
+                $6, $7, $8, $9,
+                $10, $11, $12,
+                $13,
+                $14, $15,
+                $16, $17
             )
             """,
             trade_id,
@@ -373,14 +367,12 @@ class TestClosedTradesPartialExits:
             Decimal("6020.00"),  # final exit price
             '{"stop_loss": {"initial": 10.0}}',
             "closed",
-            10,
-            10,  # initial
-            0,  # remaining (fully closed)
+            10,  # initial_quantity
+            0,  # remaining_quantity (fully closed)
             True,  # tighter_stop triggered during trade
             Decimal("15.00"),  # pnl_points (750 / (5 * 10))
             Decimal("0.30"),
             Decimal("0.05"),
-            "test",
             opened_at,
             close_time,
         )
@@ -471,7 +463,7 @@ class TestClosedTradesPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -497,18 +489,18 @@ class TestClosedTradesPartialExits:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_price, exit_settings, status, quantity,
+                entry_price, exit_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
                 pnl_points,
-                peak_pnl_pts, max_drawdown_pts, price_source,
+                peak_pnl_pts, max_drawdown_pts,
                 opened_at, closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9, $10,
-                $11, $12, $13,
-                $14,
-                $15, $16, $17,
-                $18, $19
+                $6, $7, $8, $9,
+                $10, $11, $12,
+                $13,
+                $14, $15,
+                $16, $17
             )
             """,
             trade_id,
@@ -520,14 +512,12 @@ class TestClosedTradesPartialExits:
             Decimal("6015.00"),
             '{"stop_loss": {"initial": 10.0}}',
             "closed",
-            1,
-            1,  # initial = 1 (single contract)
-            0,
+            1,  # initial_quantity (single contract)
+            0,  # remaining_quantity (fully closed)
             False,
             Decimal("15.00"),  # pnl_points (75 / (5 * 1))
             Decimal("0.30"),
             Decimal("0.05"),
-            "test",
             opened_at,
             close_time,
         )
@@ -568,7 +558,7 @@ class TestPendingTradesPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -589,19 +579,34 @@ class TestPendingTradesPartialExits:
             '{"tags": [], "action": "trade"}',
         )
 
+        # Post-migration 145: trades.quantity / limit_price / price_source
+        # were dropped. limit_price lives on trade_orders_keryx.intended_price
+        # for the entry leg; size is initial_quantity / remaining_quantity.
         await db_pool.execute(
             """
-            INSERT INTO trades (
-                id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, limit_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source, opened_at
-            ) VALUES (
-                $1, $2, $3, $4, $5,
-                $6, $7, $8, $9, $10,
-                $11, $12, $13,
-                $14, $15, $16, $17
+            WITH inserted AS (
+                INSERT INTO trades (
+                    id, trade_alert_qualification_id, ticker, trading_account, direction,
+                    entry_price, exit_settings, status,
+                    initial_quantity, remaining_quantity, tighter_stop_triggered,
+                    peak_pnl_pts, max_drawdown_pts, opened_at
+                ) VALUES (
+                    $1, $2, $3, $4, $5,
+                    $6, $7, $8,
+                    $9, $9, $10,
+                    $11, $12, $13
+                )
+                RETURNING id, initial_quantity
+            ),
+            brackets AS (
+                INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+                SELECT id, 1, initial_quantity FROM inserted
+                RETURNING id, trade_id
             )
+            INSERT INTO trade_orders_keryx
+              (trade_id, bracket_id, order_role, order_type, intended_price, intended_quantity)
+            SELECT b.trade_id, b.id, 'entry', 'LMT', $14::numeric, i.initial_quantity
+            FROM brackets b JOIN inserted i ON i.id = b.trade_id
             """,
             trade_id,
             confidence_id,
@@ -609,17 +614,14 @@ class TestPendingTradesPartialExits:
             "Test",
             "long",
             Decimal("6000.00"),
-            Decimal("5995.00"),  # limit price below current
             '{"stop_loss": {"initial": 20.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "pending",
             10,
-            10,  # initial_quantity
-            10,  # remaining = initial for pending
             False,
             Decimal("0"),
             Decimal("0"),
-            "test",
             in_session_now(),
+            Decimal("5995.00"),
         )
 
         try:
@@ -654,7 +656,7 @@ class TestPartialExitDataTypes:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -679,14 +681,14 @@ class TestPartialExitDataTypes:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_settings, status, quantity,
+                entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source
+                peak_pnl_pts, max_drawdown_pts
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9,
-                $10, $11, $12,
-                $13, $14, $15
+                $6, $7, $8,
+                $9, $10, $11,
+                $12, $13
             )
             """,
             trade_id,
@@ -697,13 +699,11 @@ class TestPartialExitDataTypes:
             Decimal("6000.00"),
             '{"stop_loss": {"initial": 10.0}}',
             "open",
-            10,
-            10,
-            5,
+            10,  # initial_quantity
+            5,  # remaining_quantity (partial-filled scenario)
             False,
             Decimal("0"),
             Decimal("0"),
-            "test",
         )
 
         await db_pool.execute(
@@ -786,7 +786,7 @@ class TestShortPositionPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -811,14 +811,14 @@ class TestShortPositionPartialExits:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_settings, status, quantity,
+                entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source
+                peak_pnl_pts, max_drawdown_pts
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9,
-                $10, $11, $12,
-                $13, $14, $15
+                $6, $7, $8,
+                $9, $10, $11,
+                $12, $13
             )
             """,
             trade_id,
@@ -829,13 +829,11 @@ class TestShortPositionPartialExits:
             Decimal("6000.00"),
             '{"stop_loss": {"initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "open",
-            10,
             10,  # initial_quantity
             5,  # remaining_quantity (5 closed via partial exit)
             True,
             Decimal("0"),
             Decimal("0"),
-            "test",
         )
 
         try:
@@ -872,7 +870,7 @@ class TestShortPositionPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -897,14 +895,14 @@ class TestShortPositionPartialExits:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_settings, status, quantity,
+                entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source
+                peak_pnl_pts, max_drawdown_pts
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9,
-                $10, $11, $12,
-                $13, $14, $15
+                $6, $7, $8,
+                $9, $10, $11,
+                $12, $13
             )
             """,
             trade_id,
@@ -915,13 +913,11 @@ class TestShortPositionPartialExits:
             Decimal("6000.00"),
             '{"stop_loss": {"initial": 10.0}}',
             "open",
-            10,
-            10,
-            5,
+            10,  # initial_quantity
+            5,  # remaining_quantity
             False,
             Decimal("0"),
             Decimal("0"),
-            "test",
         )
 
         # Create partial exit - for short, exit below entry is profit
@@ -984,7 +980,7 @@ class TestShortPositionPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -1010,18 +1006,18 @@ class TestShortPositionPartialExits:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_price, exit_settings, status, quantity,
+                entry_price, exit_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
                 pnl_points,
-                peak_pnl_pts, max_drawdown_pts, price_source,
+                peak_pnl_pts, max_drawdown_pts,
                 opened_at, closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9, $10,
-                $11, $12, $13,
-                $14,
-                $15, $16, $17,
-                $18, $19
+                $6, $7, $8, $9,
+                $10, $11, $12,
+                $13,
+                $14, $15,
+                $16, $17
             )
             """,
             trade_id,
@@ -1033,14 +1029,12 @@ class TestShortPositionPartialExits:
             Decimal("5980.00"),  # Exit below entry = profit for short
             '{"stop_loss": {"initial": 10.0}}',
             "closed",
-            10,
-            10,
-            0,
+            10,  # initial_quantity
+            0,  # remaining_quantity (all closed)
             True,
             Decimal("15.00"),  # pnl_points (750 / (5 * 10))
             Decimal("0.30"),
             Decimal("0.05"),
-            "test",
             opened_at,
             close_time,
         )
@@ -1127,7 +1121,7 @@ class TestShortPositionPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -1148,37 +1142,48 @@ class TestShortPositionPartialExits:
             '{"tags": [], "action": "trade"}',
         )
 
+        # Post-migration 145: trades.quantity / limit_price / price_source
+        # were dropped. limit_price lives on trade_orders_keryx.intended_price.
         await db_pool.execute(
             """
-            INSERT INTO trades (
-                id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, limit_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source, opened_at
-            ) VALUES (
-                $1, $2, $3, $4, $5,
-                $6, $7, $8, $9, $10,
-                $11, $12, $13,
-                $14, $15, $16, $17
+            WITH inserted AS (
+                INSERT INTO trades (
+                    id, trade_alert_qualification_id, ticker, trading_account, direction,
+                    entry_price, exit_settings, status,
+                    initial_quantity, remaining_quantity, tighter_stop_triggered,
+                    peak_pnl_pts, max_drawdown_pts, opened_at
+                ) VALUES (
+                    $1, $2, $3, $4, $5,
+                    $6, $7, $8,
+                    $9, $9, $10,
+                    $11, $12, $13
+                )
+                RETURNING id, initial_quantity
+            ),
+            brackets AS (
+                INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+                SELECT id, 1, initial_quantity FROM inserted
+                RETURNING id, trade_id
             )
+            INSERT INTO trade_orders_keryx
+              (trade_id, bracket_id, order_role, order_type, intended_price, intended_quantity)
+            SELECT b.trade_id, b.id, 'entry', 'LMT', $14::numeric, i.initial_quantity
+            FROM brackets b JOIN inserted i ON i.id = b.trade_id
             """,
             trade_id,
             confidence_id,
             "MES",
             "Test",
-            "short",  # SHORT position
+            "short",
             Decimal("6000.00"),
-            Decimal("6005.00"),  # Limit above current for short entry
             '{"stop_loss": {"initial": 20.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "pending",
-            10,
-            10,
             10,
             False,
             Decimal("0"),
             Decimal("0"),
-            "test",
             in_session_now(),
+            Decimal("6005.00"),
         )
 
         try:
@@ -1212,7 +1217,7 @@ class TestShortPositionPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -1237,14 +1242,14 @@ class TestShortPositionPartialExits:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_settings, status, quantity,
+                entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source
+                peak_pnl_pts, max_drawdown_pts
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9,
-                $10, $11, $12,
-                $13, $14, $15
+                $6, $7, $8,
+                $9, $10, $11,
+                $12, $13
             )
             """,
             trade_id,
@@ -1255,13 +1260,11 @@ class TestShortPositionPartialExits:
             Decimal("6000.00"),
             '{"stop_loss": {"initial": 20.0}}',
             "open",
-            10,
-            10,
-            5,
+            10,  # initial_quantity
+            5,  # remaining_quantity
             False,
             Decimal("0"),
             Decimal("0"),
-            "test",
         )
 
         # Partial exit at a LOSS for short (exit above entry)
@@ -1337,7 +1340,7 @@ class TestPnlDollarsInvariant:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
@@ -1360,14 +1363,14 @@ class TestPnlDollarsInvariant:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_settings, status, quantity,
+                entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source
+                peak_pnl_pts, max_drawdown_pts
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9,
-                $10, $11, $12,
-                $13, $14, $15
+                $6, $7, $8,
+                $9, $10, $11,
+                $12, $13
             )
             """,
             trade_id,
@@ -1378,13 +1381,11 @@ class TestPnlDollarsInvariant:
             Decimal("6000.00"),
             '{"stop_loss": {"initial": 10.0}}',
             "open",
-            10,
-            10,
-            5,
+            10,  # initial_quantity
+            5,  # remaining_quantity
             False,
             Decimal("0"),
             Decimal("0"),
-            "test",
         )
         exit_time = datetime.now(timezone.utc) - timedelta(minutes=5)
         await db_pool.execute(

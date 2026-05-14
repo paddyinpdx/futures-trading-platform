@@ -59,18 +59,27 @@ def mock_ibkr():
         counter["n"] += 10
         return {
             "ok": True,
-            "entry_order_id": n,
-            "stop_order_id": n + 1,
-            "tp_order_id": n + 2,
+            "ibkr_entry_order_id": n,
+            "ibkr_stop_order_id": n + 1,
+            "ibkr_tp_order_id": n + 2,
             "error": None,
         }
 
     ibkr.place_native_bracket = AsyncMock(side_effect=_place_native_bracket)
     ibkr.modify_order = AsyncMock(return_value=True)
     ibkr.cancel_order = AsyncMock(return_value=True)
-    ibkr.get_order_status = AsyncMock(
-        return_value={"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
-    )
+
+    # Entry orders are (counter + 0): 1000, 1010, ...
+    # SL orders are (counter + 1): 1001, 1011, ...
+    # TP orders are (counter + 2): 1002, 1012, ...
+    # Derive 'open' state requires entry Filled and at least one of SL/TP alive.
+    def _status_for(oid: int):
+        oid = int(oid)
+        if oid % 10 == 0:
+            return {"status": "Filled", "filled": 1, "remaining": 0, "avgFillPrice": 6050.0}
+        return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
+
+    ibkr.get_order_status = AsyncMock(side_effect=_status_for)
     ibkr.place_market_order = AsyncMock(return_value=99999)
     ibkr.find_orders_by_ref = AsyncMock(return_value=[])
     ibkr.get_price = MagicMock(return_value=6050.0)
@@ -84,7 +93,13 @@ async def controller(db, mock_ibkr):
     repo = TradeRepository(db)
     repos = Repositories(db)
     logger = TradeLogger(repos)
-    return BracketController(mock_ibkr, repo, logger, exec_repo=repos.trade_executions_ibkr)
+    return BracketController(
+        mock_ibkr,
+        repo,
+        logger,
+        exec_repo=repos.trade_executions_ibkr,
+        keryx_orders_repo=repos.trade_orders_keryx,
+    )
 
 
 async def _open_trade_with_brackets(controller, mock_ibkr, db) -> UUID:
@@ -112,11 +127,11 @@ async def _open_trade_with_brackets(controller, mock_ibkr, db) -> UUID:
         """
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
-            quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state
+            remaining_quantity, initial_quantity,
+            opened_at, exit_settings
         ) VALUES (
-            $1, 'MES', 'long', $2, 'Test', 'open',
-            2, 2, 2, NOW(), $3::jsonb, 'pending'
+            $1, 'MES', 'long', $2, 'Test', 'pending',
+            2, 2, NOW(), $3::jsonb
         )
         """,
         trade_id,
@@ -126,10 +141,14 @@ async def _open_trade_with_brackets(controller, mock_ibkr, db) -> UUID:
     repo = TradeRepository(db)
     trade = await repo.get_trade_by_id(trade_id)
     assert trade is not None
+    # submit_bracket gates on status ∈ {pending, closed}; on_entry_fill →
+    # _maybe_promote_trade_to_open flips the trade to 'open' once both
+    # brackets' derived state is past-open (entry Filled + SL/TP alive
+    # per the mock_ibkr.get_order_status above).
     await controller.submit_bracket(trade, stop_price=6040.0)
     brackets = await repo.get_brackets_for_trade(trade_id)
     for b in brackets:
-        await controller.on_entry_fill(trade_id, b["entry_order_id"], 1, 6050.0)
+        await controller.on_entry_fill(trade_id, b["ibkr_entry_order_id"], 1, 6050.0)
     return trade_id
 
 
@@ -171,4 +190,9 @@ class TestTraderServiceWiring:
 
         after = await repo.get_trade_by_id(trade_id)
         assert after is not None
-        assert after["bracket_state"] == "closing"
+        # Post-migration 145: bracket_state is folded into trades.status. The
+        # close path leaves status='closing' until the IBKR market exit fills
+        # (then finalize_close → 'closed'). In this test the place_market_order
+        # mock returns an orderId but no fill event is delivered, so we stop at
+        # 'closing'.
+        assert after["status"] == "closing"

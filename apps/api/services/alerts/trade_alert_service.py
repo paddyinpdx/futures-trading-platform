@@ -192,7 +192,10 @@ class TradeAlertService:
             ticker=str(alert.get("ticker", "")),
             source=source,
             message=message,
-            direction=alert.get("direction"),  # type: ignore[arg-type]  # Optional[str] from DB row
+            # Live path stuffs `direction` in the parsed-alert dict; backtest
+            # replay loads straight from the DB which surfaces `bias`. Read
+            # both at the event-publish boundary.
+            direction=alert.get("bias") or alert.get("direction"),  # type: ignore[arg-type]
             price=float(str(alert["price"])) if alert.get("price") else None,
             icons=str(alert.get("icons", "")),
             timestamp=alert.get("created_at") or alert.get("timestamp") or datetime.now(pytz.UTC),  # type: ignore[arg-type]  # datetime from DB row

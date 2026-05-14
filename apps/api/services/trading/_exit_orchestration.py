@@ -135,7 +135,7 @@ def evaluate_margin_trim(
     """
     surviving_trades = [t for t in open_trades if t["id"] not in already_closed_ids]
     total_contracts = sum(
-        t.get("remaining_quantity", t.get("quantity", 1)) for t in surviving_trades
+        t.get("remaining_quantity", t.get("initial_quantity", 1)) for t in surviving_trades
     )
     if total_contracts <= max_open_contracts_overnight:
         return ([], [])
@@ -154,7 +154,7 @@ def evaluate_margin_trim(
     for trade in surviving_trades:
         if contracts_to_close <= 0:
             break
-        qty = trade.get("remaining_quantity", trade.get("quantity", 1))
+        qty = trade.get("remaining_quantity", trade.get("initial_quantity", 1))
         if qty <= contracts_to_close:
             full_exits.append(
                 TradeExitDecision(
@@ -256,14 +256,17 @@ def evaluate_trade(
         return result
 
     exit_settings_dict = parse_exit_settings_json(trade)
-    remaining_qty = trade.get("remaining_quantity", trade.get("quantity", 1))
+    remaining_qty = trade.get("remaining_quantity", trade.get("initial_quantity", 1))
 
     # Price-tick exit gate (TP + SL): when IBKR's native bracket is the
     # authoritative trigger or a Keryx-initiated close is in flight, the
-    # price-based loops below must not generate decisions. See
-    # KERYX_PRICE_EXIT_BLOCKED_STATES for the full rationale.
+    # price-based loops below must not generate decisions. Post-migration
+    # 145: bracket_state is gone — the caller now passes the derived state
+    # via the `derived_bracket_state` key on the trade dict (computed by
+    # BracketStateDerivation against the trade's order rows). Absence means
+    # "no bracket info available" → don't block.
     keryx_price_exit_blocked = (
-        str(trade.get("bracket_state") or "") in KERYX_PRICE_EXIT_BLOCKED_STATES
+        str(trade.get("derived_bracket_state") or "") in KERYX_PRICE_EXIT_BLOCKED_STATES
     )
 
     # =================================================================

@@ -17,7 +17,7 @@ async def db_with_alerts(db):
     """Database connection with sample alert data."""
     # Insert sample trade alerts (traded is now computed via EXISTS on trades table)
     await db.execute("""
-        INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, created_at)
+        INSERT INTO trade_alerts (ticker, source, bias, price, tv_alert_message, created_at)
         VALUES
             ('SPX', 'REV', 'bullish', 6000.00, 'Bullish pin bar', NOW()),
             ('SPX', 'REV', 'bearish', 6010.00, 'Bearish engulfing', NOW() - INTERVAL '1 hour'),
@@ -46,10 +46,11 @@ class TestGetTradeAlerts:
         alerts = await repo.get_trade_alerts()
 
         assert len(alerts) == 3
-        # Check first alert has expected fields
+        # Check first alert has expected fields. Post-migration 145:
+        # trade_alerts.direction was renamed to bias to match Pine vocabulary.
         alert = alerts[0]
         assert "ticker" in alert
-        assert "direction" in alert
+        assert "bias" in alert
         assert "timestamp" in alert
         # qualification_details comes from LEFT JOIN with trade_alert_qualifications (may be None)
 
@@ -93,7 +94,7 @@ class TestSourceTickerPairFiltering:
     async def db_with_mixed_alerts(self, db):
         """Database with alerts from different source+ticker combinations."""
         await db.execute("""
-            INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, created_at)
+            INSERT INTO trade_alerts (ticker, source, bias, price, tv_alert_message, created_at)
             VALUES
                 ('SPX', 'REV', 'bullish', 6000.00, 'REV|SPX|bullish', NOW()),
                 ('MES', 'REV', 'bearish', 5990.00, 'REV|MES|bearish', NOW() - INTERVAL '1 minute'),
@@ -182,7 +183,7 @@ class TestBacktestRunIdFiltering:
         alert1_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, created_at)
             VALUES ($1, 'MES', 'REV', 'bullish', 6000.00, 'REV|MES|bullish|6000', NOW())
             """,
             alert1_id,
@@ -215,7 +216,7 @@ class TestBacktestRunIdFiltering:
         alert2_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, created_at)
             VALUES ($1, 'MES', 'REV', 'bearish', 5990.00, 'REV|MES|bearish|5990', NOW() - INTERVAL '5 minutes')
             """,
             alert2_id,
@@ -235,7 +236,7 @@ class TestBacktestRunIdFiltering:
         alert3_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, created_at)
             VALUES ($1, 'MES', 'FVGREV', 'bullish', 6010.00, 'FVGREV|MES|bullish|6010', NOW() - INTERVAL '10 minutes')
             """,
             alert3_id,
@@ -428,10 +429,12 @@ class TestStoreTradeAlert:
         assert alert_id is not None
         assert is_new is True
 
-        # Verify alert was stored
+        # Verify alert was stored. Post-migration 145: the `direction` column
+        # is renamed to `bias`; the input dict still accepts `direction` for
+        # caller compatibility (the repo maps it onto `bias` on INSERT).
         row = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_id)
         assert row["ticker"] == "SPX"
-        assert row["direction"] == "bullish"
+        assert row["bias"] == "bullish"
 
     @pytest.mark.asyncio
     async def test_deduplicates_recent_alerts(self, db):

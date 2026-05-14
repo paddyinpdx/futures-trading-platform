@@ -154,14 +154,14 @@ async def get_open_position_fills(
 
     items = []
     for f in fills:
-        trade_id_val = f["trade_id"]
+        trade_id_val = f["keryx_trade_id"]
         entry = f["trade_entry_price"]
         items.append(
             {
                 "id": str(f["id"]),
-                "exec_id": f["exec_id"],
-                "order_id": f["order_id"],
-                "trade_id": str(trade_id_val) if trade_id_val else None,
+                "ibkr_exec_id": f["ibkr_exec_id"],
+                "ibkr_order_id": f["ibkr_order_id"],
+                "keryx_trade_id": str(trade_id_val) if trade_id_val else None,
                 "ticker": f["ticker"],
                 "side": f["side"],
                 "quantity": float(f["quantity"]),
@@ -194,15 +194,15 @@ async def get_broker_executions(
 
     items = []
     for ex in executions:
-        trade_id_val = ex.get("trade_id")
+        trade_id_val = ex.get("keryx_trade_id")
         commission = ex.get("commission")
         realized_pnl = ex.get("realized_pnl")
         items.append(
             {
                 "id": str(ex["id"]),
-                "exec_id": ex["exec_id"],
-                "order_id": ex["order_id"],
-                "trade_id": str(trade_id_val) if trade_id_val else None,
+                "ibkr_exec_id": ex["ibkr_exec_id"],
+                "ibkr_order_id": ex["ibkr_order_id"],
+                "keryx_trade_id": str(trade_id_val) if trade_id_val else None,
                 "ticker": ex["ticker"],
                 "contract_ticker": ex.get("contract_ticker"),
                 "side": ex["side"],
@@ -258,15 +258,15 @@ async def sync_broker_executions(
 
 def _to_order_item(row: TradeOrderIbkrRow) -> BrokerOrderItem:
     """Project a trade_orders_ibkr DB row onto the API response shape."""
-    trade_id_val = row.get("trade_id")
+    trade_id_val = row.get("keryx_trade_id")
     limit = row.get("limit_price")
     aux = row.get("aux_price")
     avg = row.get("avg_fill_price")
     return BrokerOrderItem(
         id=str(row["id"]),
-        perm_id=int(row["perm_id"]),
-        order_id=int(row["order_id"]),
-        trade_id=str(trade_id_val) if trade_id_val else None,
+        ibkr_perm_id=int(row["ibkr_perm_id"]),
+        ibkr_order_id=int(row["ibkr_order_id"]),
+        keryx_trade_id=str(trade_id_val) if trade_id_val else None,
         ticker=row["ticker"],
         contract_ticker=row.get("contract_ticker"),
         action=row["action"],
@@ -275,9 +275,7 @@ def _to_order_item(row: TradeOrderIbkrRow) -> BrokerOrderItem:
         limit_price=float(limit) if limit is not None else None,
         aux_price=float(aux) if aux is not None else None,
         tif=row.get("tif"),
-        oca_group=row.get("oca_group"),
-        oca_type=row.get("oca_type"),
-        parent_order_id=row.get("parent_order_id"),
+        ibkr_parent_order_id=row.get("ibkr_parent_order_id"),
         transmit=row.get("transmit"),
         outside_rth=row.get("outside_rth"),
         client_id=row.get("client_id"),

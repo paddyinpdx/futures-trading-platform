@@ -36,7 +36,11 @@ def _skip_trade_logs():
 
 
 async def _insert_trade(pool, *, remaining_quantity: int | None) -> UUID:
-    """Insert an open, bracket_state='open' trade with two qty=1 brackets."""
+    """Insert an open trade with two qty=1 brackets (orderIds 100/200/201, 110/210/211).
+
+    Post-migration 145: trades.quantity / bracket_state / trade_brackets.bracket_state
+    were dropped. tp_rank values renumbered to 1/2.
+    """
     targets = [
         {"level": "tp1", "points": 10.0, "level_price": 6060.0, "quantity": 1, "status": "pending"},
         {"level": "tp2", "points": 25.0, "level_price": 6075.0, "quantity": 1, "status": "pending"},
@@ -48,11 +52,10 @@ async def _insert_trade(pool, *, remaining_quantity: int | None) -> UUID:
             """
             INSERT INTO trades (
                 id, ticker, direction, entry_price, trading_account, status,
-                quantity, remaining_quantity, initial_quantity, opened_at,
-                exit_settings, bracket_state
+                remaining_quantity, initial_quantity, opened_at, exit_settings
             ) VALUES (
                 $1, 'MES', 'long', $2, 'Test', 'open',
-                2, $3, 2, NOW(), $4::jsonb, 'open'
+                $3, 2, NOW(), $4::jsonb
             )
             """,
             trade_id,
@@ -60,17 +63,17 @@ async def _insert_trade(pool, *, remaining_quantity: int | None) -> UUID:
             remaining_quantity,
             exit_settings,
         )
-        for spec in [("100", "200", "201", 0), ("110", "210", "211", 1)]:
-            entry, stop, tp, ti = spec
+        for spec in [(100, 200, 201, 1), (110, 210, 211, 2)]:
+            entry, stop, tp, tp_rank = spec
             await conn.execute(
                 """
                 INSERT INTO trade_brackets (
-                    trade_id, target_index, quantity,
-                    entry_order_id, stop_order_id, tp_order_id, bracket_state
-                ) VALUES ($1, $2, 1, $3, $4, $5, 'open')
+                    trade_id, tp_rank, quantity,
+                    ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
+                ) VALUES ($1, $2, 1, $3, $4, $5)
                 """,
                 trade_id,
-                ti,
+                tp_rank,
                 entry,
                 stop,
                 tp,
@@ -101,6 +104,7 @@ def _make_controller(pool, ibkr) -> BracketController:
         TradeRepository(pool),
         TradeLogger(repos),
         exec_repo=repos.trade_executions_ibkr,
+        keryx_orders_repo=repos.trade_orders_keryx,
     )
 
 
@@ -119,9 +123,8 @@ async def test_request_close_short_circuits_when_remaining_zero(unit_db_pool):
             "id": trade_id,
             "ticker": "MES",
             "direction": "long",
-            "quantity": 2,
+            "initial_quantity": 2,
             "remaining_quantity": 0,
-            "bracket_state": "open",
         }
 
         result = await ctrl.request_close(cast(TradeRow, snapshot))
@@ -148,14 +151,19 @@ async def test_request_close_short_circuits_when_remaining_none():
     trade_repo = MagicMock()
     trade_repo.get_brackets_for_trade = AsyncMock(return_value=[])
     logger = MagicMock()
-    ctrl = BracketController(ibkr, trade_repo, logger, exec_repo=MagicMock())
+    ctrl = BracketController(
+        ibkr,
+        trade_repo,
+        logger,
+        exec_repo=MagicMock(),
+        keryx_orders_repo=MagicMock(),
+    )
     snapshot = {
         "id": uuid4(),
         "ticker": "MES",
         "direction": "long",
-        "quantity": 2,
+        "initial_quantity": 2,
         "remaining_quantity": None,
-        "bracket_state": "open",
     }
 
     result = await ctrl.request_close(cast(TradeRow, snapshot))

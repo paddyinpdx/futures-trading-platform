@@ -186,10 +186,17 @@ class TestWebhookAlertRouting:
 
     @pytest.mark.asyncio
     async def test_trade_alert_queued(self, client):
-        """POST /webhook/alert - trade alert routes to trade stream"""
+        """POST /webhook/alert - trade alert routes to trade stream.
+
+        Bare `REV` was retired from TRADE_ALERT_SOURCES some commits ago in
+        favor of FVGREV (the FVG reversal indicator). Use a current valid
+        source so the test exercises the trade-routing branch.
+        """
         response = await client.post(
             "/webhook/alert",
-            json={"message": "REV|SPX|Bullish|Pin Bar (75%)|6045.25"},
+            json={
+                "message": "FVGREV|SPX|bullish|6045.25|Demand zone reversal|6040|6035|6045|10:15"
+            },
         )
         assert response.status_code == 200
         data = response.json()
@@ -231,4 +238,3 @@ class TestWebhookAlertRouting:
         data = response.json()
         assert data.get("action") == "queued"
         assert data.get("stream") == "alerts:level"
-

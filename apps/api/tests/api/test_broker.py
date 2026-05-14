@@ -47,17 +47,17 @@ class TestTradeExecutionsEndpoint:
         trade_id = await test_data.create_trade()
 
         # Insert execution directly into DB
-        exec_id = f"api-exec-{uuid4().hex[:8]}"
+        ibkr_exec_id = f"api-exec-{uuid4().hex[:8]}"
         await db_pool.execute(
             """
             INSERT INTO trade_executions_ibkr (
-                trade_id, exec_id, order_id, perm_id, acct_number,
+                keryx_trade_id, ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
                 exchange, commission, realized_pnl, executed_at
             ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
             """,
             trade_id,
-            exec_id,
+            ibkr_exec_id,
             101,
             201,
             "DU12345",
@@ -82,9 +82,9 @@ class TestTradeExecutionsEndpoint:
             assert len(data["executions"]) == 1
 
             ex = data["executions"][0]
-            assert ex["exec_id"] == exec_id
-            assert ex["order_id"] == 101
-            assert ex["trade_id"] == trade_id
+            assert ex["ibkr_exec_id"] == ibkr_exec_id
+            assert ex["ibkr_order_id"] == 101
+            assert ex["keryx_trade_id"] == trade_id
             assert ex["ticker"] == "MES"
             assert ex["side"] == "BUY"
             assert ex["quantity"] == 1.0
@@ -100,27 +100,29 @@ class TestTradeExecutionsEndpoint:
             assert isinstance(ex["price"], (int, float))
             assert isinstance(ex["commission"], (int, float))
         finally:
-            await db_pool.execute("DELETE FROM trade_executions_ibkr WHERE exec_id = $1", exec_id)
+            await db_pool.execute(
+                "DELETE FROM trade_executions_ibkr WHERE ibkr_exec_id = $1", ibkr_exec_id
+            )
 
     @pytest.mark.asyncio
     async def test_returns_multiple_fills_ordered(self, client, test_data, db_pool):
         """Multiple fills for same trade are returned in chronological order."""
         trade_id = await test_data.create_trade()
 
-        exec_ids = [f"multi-exec-{i}-{uuid4().hex[:6]}" for i in range(3)]
+        ibkr_exec_ids = [f"multi-exec-{i}-{uuid4().hex[:6]}" for i in range(3)]
 
         # Insert in reverse order to verify ordering
-        for i, exec_id in enumerate(reversed(exec_ids)):
+        for i, ibkr_exec_id in enumerate(reversed(ibkr_exec_ids)):
             await db_pool.execute(
                 """
                 INSERT INTO trade_executions_ibkr (
-                    trade_id, exec_id, order_id, perm_id, acct_number,
+                    keryx_trade_id, ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                     ticker, side, quantity, price, avg_price, cum_qty,
                     exchange, executed_at
                 ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 """,
                 trade_id,
-                exec_id,
+                ibkr_exec_id,
                 100 + i,
                 200 + i,
                 "DU12345",
@@ -131,7 +133,7 @@ class TestTradeExecutionsEndpoint:
                 Decimal("6050.0000"),
                 Decimal("1.00"),
                 "CME",
-                # Reverse timestamps: exec_ids[2] gets earliest time
+                # Reverse timestamps: ibkr_exec_ids[2] gets earliest time
                 datetime(2026, 2, 10, 15 - i, 0, 0, tzinfo=timezone.utc),
             )
 
@@ -146,9 +148,9 @@ class TestTradeExecutionsEndpoint:
             times = [ex["executed_at"] for ex in data["executions"]]
             assert times == sorted(times), "Executions should be ordered chronologically"
         finally:
-            for exec_id in exec_ids:
+            for ibkr_exec_id in ibkr_exec_ids:
                 await db_pool.execute(
-                    "DELETE FROM trade_executions_ibkr WHERE exec_id = $1", exec_id
+                    "DELETE FROM trade_executions_ibkr WHERE ibkr_exec_id = $1", ibkr_exec_id
                 )
 
 
@@ -180,17 +182,17 @@ class TestBrokerExecutionsEndpoint:
     @pytest.mark.asyncio
     async def test_returns_fills_for_date(self, client, db_pool):
         """Fills for the requested date and ticker are returned."""
-        exec_id = f"broker-date-{uuid4().hex[:8]}"
+        ibkr_exec_id = f"broker-date-{uuid4().hex[:8]}"
 
         await db_pool.execute(
             """
             INSERT INTO trade_executions_ibkr (
-                exec_id, order_id, perm_id, acct_number,
+                ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
                 exchange, executed_at
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             """,
-            exec_id,
+            ibkr_exec_id,
             500,
             600,
             "DU12345",
@@ -215,15 +217,19 @@ class TestBrokerExecutionsEndpoint:
             assert data["count"] >= 1
 
             # Find our fill in the results
-            our_fill = next((ex for ex in data["executions"] if ex["exec_id"] == exec_id), None)
-            assert our_fill is not None, f"Expected fill {exec_id} not found in results"
+            our_fill = next(
+                (ex for ex in data["executions"] if ex["ibkr_exec_id"] == ibkr_exec_id), None
+            )
+            assert our_fill is not None, f"Expected fill {ibkr_exec_id} not found in results"
             assert our_fill["side"] == "SELL"
             assert our_fill["quantity"] == 2.0
             assert our_fill["price"] == 6075.50
             assert our_fill["exchange"] == "GLOBEX"
-            assert our_fill["trade_id"] is None  # Orphan fill
+            assert our_fill["keryx_trade_id"] is None  # Orphan fill
         finally:
-            await db_pool.execute("DELETE FROM trade_executions_ibkr WHERE exec_id = $1", exec_id)
+            await db_pool.execute(
+                "DELETE FROM trade_executions_ibkr WHERE ibkr_exec_id = $1", ibkr_exec_id
+            )
 
     @pytest.mark.asyncio
     async def test_response_structure(self, client):
@@ -244,18 +250,18 @@ class TestBrokerExecutionsEndpoint:
 
     @pytest.mark.asyncio
     async def test_orphan_fill_has_null_trade_id(self, client, db_pool):
-        """Fills without a linked Keryx trade have trade_id=null."""
-        exec_id = f"orphan-{uuid4().hex[:8]}"
+        """Fills without a linked Keryx trade have keryx_trade_id=null."""
+        ibkr_exec_id = f"orphan-{uuid4().hex[:8]}"
 
         await db_pool.execute(
             """
             INSERT INTO trade_executions_ibkr (
-                exec_id, order_id, perm_id, acct_number,
+                ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
                 exchange, executed_at
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             """,
-            exec_id,
+            ibkr_exec_id,
             700,
             800,
             "DU12345",
@@ -277,11 +283,15 @@ class TestBrokerExecutionsEndpoint:
             assert response.status_code == 200
 
             data = response.json()
-            our_fill = next((ex for ex in data["executions"] if ex["exec_id"] == exec_id), None)
+            our_fill = next(
+                (ex for ex in data["executions"] if ex["ibkr_exec_id"] == ibkr_exec_id), None
+            )
             assert our_fill is not None
-            assert our_fill["trade_id"] is None
+            assert our_fill["keryx_trade_id"] is None
         finally:
-            await db_pool.execute("DELETE FROM trade_executions_ibkr WHERE exec_id = $1", exec_id)
+            await db_pool.execute(
+                "DELETE FROM trade_executions_ibkr WHERE ibkr_exec_id = $1", ibkr_exec_id
+            )
 
 
 class TestBrokerDailyPnlEndpoint:
@@ -337,17 +347,17 @@ class TestBrokerDailyPnlEndpoint:
     @pytest.mark.asyncio
     async def test_aggregates_pnl_from_fills(self, client, db_pool):
         """Fills with realized_pnl and commission are summed correctly."""
-        exec_ids = [f"pnl-api-{uuid4().hex[:8]}" for _ in range(2)]
+        ibkr_exec_ids = [f"pnl-api-{uuid4().hex[:8]}" for _ in range(2)]
 
         await db_pool.execute(
             """
             INSERT INTO trade_executions_ibkr (
-                exec_id, order_id, perm_id, acct_number,
+                ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
                 exchange, commission, realized_pnl, executed_at
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             """,
-            exec_ids[0],
+            ibkr_exec_ids[0],
             100,
             200,
             "DU12345",
@@ -365,12 +375,12 @@ class TestBrokerDailyPnlEndpoint:
         await db_pool.execute(
             """
             INSERT INTO trade_executions_ibkr (
-                exec_id, order_id, perm_id, acct_number,
+                ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
                 exchange, commission, realized_pnl, executed_at
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             """,
-            exec_ids[1],
+            ibkr_exec_ids[1],
             101,
             201,
             "DU12345",
@@ -404,25 +414,25 @@ class TestBrokerDailyPnlEndpoint:
             assert data["points"] == 14.0
         finally:
             await db_pool.execute(
-                "DELETE FROM trade_executions_ibkr WHERE exec_id = ANY($1::text[])",
-                exec_ids,
+                "DELETE FROM trade_executions_ibkr WHERE ibkr_exec_id = ANY($1::text[])",
+                ibkr_exec_ids,
             )
 
     @pytest.mark.asyncio
     async def test_unlinked_fill_count_with_orphan_fills(self, client, db_pool):
         """Fills without trade_id are counted as unlinked."""
-        exec_ids = [f"unlinked-api-{uuid4().hex[:8]}" for _ in range(3)]
+        ibkr_exec_ids = [f"unlinked-api-{uuid4().hex[:8]}" for _ in range(3)]
 
-        for i, exec_id in enumerate(exec_ids):
+        for i, ibkr_exec_id in enumerate(ibkr_exec_ids):
             await db_pool.execute(
                 """
                 INSERT INTO trade_executions_ibkr (
-                    exec_id, order_id, perm_id, acct_number,
+                    ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                     ticker, side, quantity, price, avg_price, cum_qty,
                     exchange, executed_at
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                 """,
-                exec_id,
+                ibkr_exec_id,
                 300 + i,
                 400 + i,
                 "DU12345",
@@ -447,8 +457,8 @@ class TestBrokerDailyPnlEndpoint:
             assert data["unlinked_fill_count"] >= 3
         finally:
             await db_pool.execute(
-                "DELETE FROM trade_executions_ibkr WHERE exec_id = ANY($1::text[])",
-                exec_ids,
+                "DELETE FROM trade_executions_ibkr WHERE ibkr_exec_id = ANY($1::text[])",
+                ibkr_exec_ids,
             )
 
     @pytest.mark.asyncio
@@ -465,17 +475,17 @@ class TestBrokerDailyPnlEndpoint:
 
         # Add a linked fill
         trade_id = await test_data.create_trade()
-        exec_id = f"linked-api-{uuid4().hex[:8]}"
+        ibkr_exec_id = f"linked-api-{uuid4().hex[:8]}"
         await db_pool.execute(
             """
             INSERT INTO trade_executions_ibkr (
-                trade_id, exec_id, order_id, perm_id, acct_number,
+                keryx_trade_id, ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
                 exchange, executed_at
             ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             """,
             trade_id,
-            exec_id,
+            ibkr_exec_id,
             500,
             600,
             "DU12345",
@@ -499,4 +509,6 @@ class TestBrokerDailyPnlEndpoint:
                 "Linked fill should not increase unlinked count"
             )
         finally:
-            await db_pool.execute("DELETE FROM trade_executions_ibkr WHERE exec_id = $1", exec_id)
+            await db_pool.execute(
+                "DELETE FROM trade_executions_ibkr WHERE ibkr_exec_id = $1", ibkr_exec_id
+            )

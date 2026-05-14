@@ -147,8 +147,8 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
         brackets = await fetch_brackets(pool, trade_id)
         assert len(brackets) == 1, f"expected 1 bracket for qty=1 trade, got {len(brackets)}"
         b = brackets[0]
-        sl_oid = int(b["stop_order_id"])
-        tp_oid = int(b["tp_order_id"])
+        sl_oid = int(b["ibkr_stop_order_id"])
+        tp_oid = int(b["ibkr_tp_order_id"])
 
         sl_terminal = await wait_for_order_status(
             ibkr, sl_oid, TERMINAL_STATUSES, timeout=SL_FIRE_TIMEOUT
@@ -184,7 +184,8 @@ async def test_native_bracket_sl_fill_cancels_tp_keryx_lifecycle(tws_harness, tw
         assert final["remaining_quantity"] == 0
 
         post_brackets = await fetch_brackets(pool, trade_id)
-        assert post_brackets[0]["bracket_state"] == "closed"
+        state = await tws_harness.bracket.derive_state_for_bracket(post_brackets[0])
+        assert state == "closed", f"bracket state={state}, expected 'closed'"
 
         exits = await fetch_exits(pool, trade_id)
         assert len(exits) == 1
@@ -265,9 +266,9 @@ async def test_two_separate_trades_one_sl_fires_other_alive_keryx_lifecycle(tws_
 
         a_brackets = await fetch_brackets(pool, trade_a_id)
         b_brackets = await fetch_brackets(pool, trade_b_id)
-        a_sl_oid = int(a_brackets[0]["stop_order_id"])
-        b_sl_oid = int(b_brackets[0]["stop_order_id"])
-        b_tp_oid = int(b_brackets[0]["tp_order_id"])
+        a_sl_oid = int(a_brackets[0]["ibkr_stop_order_id"])
+        b_sl_oid = int(b_brackets[0]["ibkr_stop_order_id"])
+        b_tp_oid = int(b_brackets[0]["ibkr_tp_order_id"])
 
         # Wait for trade A's SL to fire (1-tick offset → first bid jitter).
         a_terminal = await wait_for_order_status(
@@ -297,11 +298,11 @@ async def test_two_separate_trades_one_sl_fires_other_alive_keryx_lifecycle(tws_
         )
 
         a_post_brackets = await fetch_brackets(pool, trade_a_id)
-        assert a_post_brackets[0]["bracket_state"] == "closed"
+        a_state = await tws_harness.bracket.derive_state_for_bracket(a_post_brackets[0])
+        assert a_state == "closed", f"Trade A's bracket state={a_state}, expected 'closed'"
         b_post_brackets = await fetch_brackets(pool, trade_b_id)
-        assert b_post_brackets[0]["bracket_state"] == "open", (
-            f"Trade B's bracket should still be open; got {b_post_brackets[0]['bracket_state']}"
-        )
+        b_state = await tws_harness.bracket.derive_state_for_bracket(b_post_brackets[0])
+        assert b_state == "open", f"Trade B's bracket should still be open; got {b_state}"
 
         by_id = find_orders_by_id(ibkr, [b_sl_oid, b_tp_oid])
         b_sl_status = (
@@ -386,7 +387,7 @@ async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness
 
         brackets = await fetch_brackets(pool, trade_id)
         assert len(brackets) == 2
-        sl_oids = [int(b["stop_order_id"]) for b in brackets]
+        sl_oids = [int(b["ibkr_stop_order_id"]) for b in brackets]
 
         # Wait for both SLs to fire. With both at the same 1-tick aux they
         # typically fill on the same bid jitter; otherwise the second fires
@@ -425,9 +426,9 @@ async def test_two_brackets_both_sl_fire_no_oversell_keryx_lifecycle(tws_harness
 
         post_brackets = await fetch_brackets(pool, trade_id)
         for b in post_brackets:
-            assert b["bracket_state"] == "closed", (
-                f"Bracket target_index={b['target_index']} expected 'closed'; "
-                f"got {b['bracket_state']}"
+            state = await tws_harness.bracket.derive_state_for_bracket(b)
+            assert state == "closed", (
+                f"Bracket tp_rank={b['tp_rank']} expected 'closed'; got {state}"
             )
 
         exits = await fetch_exits(pool, trade_id)

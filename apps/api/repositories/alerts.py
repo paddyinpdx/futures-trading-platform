@@ -208,7 +208,7 @@ class AlertRepository(BaseRepository):
                 a.created_at as timestamp,
                 a.ticker,
                 a.source,
-                a.direction,
+                a.bias,
                 a.price,
                 a.tv_alert_message,
                 a.icons,
@@ -257,7 +257,7 @@ class AlertRepository(BaseRepository):
         """
         conditions = [
             "a.created_at >= $1 AND a.created_at < $2",
-            "a.direction IS NOT NULL",
+            "a.bias IS NOT NULL",
             "a.replaced_by_backfill_id IS NULL",
         ]
         params: list[object] = [session_start_utc, session_end_utc]
@@ -266,7 +266,7 @@ class AlertRepository(BaseRepository):
             conditions.append(f"a.ticker = ${len(params)}")
 
         query = f"""
-            SELECT a.id, a.ticker, a.direction, a.price,
+            SELECT a.id, a.ticker, a.bias, a.price,
                    a.source, a.tv_alert_message, a.created_at as timestamp,
                    a.metadata
             FROM trade_alerts a
@@ -341,7 +341,7 @@ class AlertRepository(BaseRepository):
                 a.created_at as timestamp,
                 a.ticker,
                 a.source,
-                a.direction,
+                a.bias,
                 a.price,
                 a.tv_alert_message,
                 a.icons,
@@ -413,7 +413,7 @@ class AlertRepository(BaseRepository):
             WHERE ticker = $1
             AND source = $2
             AND price = $3
-            AND direction = $4
+            AND bias = $4
             AND created_at > NOW() - INTERVAL '60 seconds'
             ORDER BY created_at DESC
             LIMIT 1
@@ -438,9 +438,9 @@ class AlertRepository(BaseRepository):
         if custom_timestamp:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
+                INSERT INTO trade_alerts (created_at, ticker, source, bias, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                ON CONFLICT (ticker, source, direction, created_at)
+                ON CONFLICT (ticker, source, bias, created_at)
                     WHERE replaced_by_backfill_id IS NULL
                 DO UPDATE SET price = EXCLUDED.price,
                              tv_alert_message = EXCLUDED.tv_alert_message,
@@ -463,7 +463,7 @@ class AlertRepository(BaseRepository):
         else:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
+                INSERT INTO trade_alerts (ticker, source, bias, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                 RETURNING id
             """,
@@ -496,7 +496,7 @@ class AlertRepository(BaseRepository):
         """Insert a trade alert from CSV backfill. Soft-replace clears the range first."""
         row = await self.fetchrow(
             """
-            INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
+            INSERT INTO trade_alerts (created_at, ticker, source, bias, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             RETURNING id
             """,
@@ -820,7 +820,7 @@ class AlertRepository(BaseRepository):
                 q.id,
                 ta.source,
                 ta.ticker,
-                ta.direction,
+                ta.bias,
                 ta.price,
                 ta.created_at as alert_timestamp,
                 q.qualification_details,
@@ -1138,7 +1138,7 @@ class AlertRepository(BaseRepository):
                 SELECT
                     c.*,
                     a.ticker,
-                    a.direction,
+                    a.bias,
                     a.tv_alert_message,
                     a.price,
                     a.created_at
@@ -1155,7 +1155,7 @@ class AlertRepository(BaseRepository):
                 SELECT
                     c.*,
                     a.ticker,
-                    a.direction,
+                    a.bias,
                     a.tv_alert_message,
                     a.price,
                     a.created_at
@@ -1523,7 +1523,7 @@ class AlertRepository(BaseRepository):
                   AND source = $2
                   AND created_at >= $3
                   AND created_at < $4
-                  AND direction IS NOT NULL
+                  AND bias IS NOT NULL
                   AND replaced_by_backfill_id IS NULL
                 """,
                 ticker,
@@ -1539,7 +1539,7 @@ class AlertRepository(BaseRepository):
                 WHERE ticker = $1
                   AND created_at >= $2
                   AND created_at < $3
-                  AND direction IS NOT NULL
+                  AND bias IS NOT NULL
                   AND replaced_by_backfill_id IS NULL
                 """,
                 ticker,
@@ -1573,7 +1573,7 @@ class AlertRepository(BaseRepository):
                 FROM trade_alerts
                 WHERE created_at >= $1
                   AND created_at < $2
-                  AND direction IS NOT NULL
+                  AND bias IS NOT NULL
                   AND replaced_by_backfill_id IS NULL
                 GROUP BY ticker, source
                 ORDER BY ticker, source
@@ -1615,7 +1615,7 @@ class AlertRepository(BaseRepository):
             FROM trade_alerts
             WHERE created_at >= $1
               AND created_at < $2
-              AND direction IS NOT NULL
+              AND bias IS NOT NULL
               AND replaced_by_backfill_id IS NULL
               AND ({pair_conditions})
             """,

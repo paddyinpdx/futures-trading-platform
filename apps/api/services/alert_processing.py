@@ -277,7 +277,8 @@ class TradeAlertProcessingService:
             open_trades = await self.repos.trades.get_non_backtest_trades(["open"])
             max_contracts = management.max_open_contracts_rth if management else 1
             open_contracts = sum(
-                t.get("remaining_quantity", t.get("quantity", 1)) for t in open_trades
+                int(t.get("remaining_quantity") or t.get("initial_quantity") or 1)
+                for t in open_trades
             )
             if open_contracts >= max_contracts:
                 skip_reason = "max_contracts_reached"

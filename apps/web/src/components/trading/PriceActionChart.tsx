@@ -712,7 +712,7 @@ export const PriceActionChart = memo(function PriceActionChart({
             })
           }
         } else if (trade.closed_at && trade.exit_price) {
-          const prefix = `${idPrefix} ${trade.quantity}x`
+          const prefix = `${idPrefix} ${trade.initial_quantity}x`
           const pts = `${trade.points >= 0 ? '+' : ''}${trade.points.toFixed(1)}pts`
           exitAnnotations.push({
             time: snapToCandle(

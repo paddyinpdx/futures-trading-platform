@@ -124,8 +124,8 @@ async def test_native_bracket_tp_fill_cancels_sl_keryx_lifecycle(tws_harness, tw
         brackets = await fetch_brackets(pool, trade_id)
         assert len(brackets) == 1, f"expected 1 bracket for qty=1 trade, got {len(brackets)}"
         b = brackets[0]
-        sl_oid = int(b["stop_order_id"])
-        tp_oid = int(b["tp_order_id"])
+        sl_oid = int(b["ibkr_stop_order_id"])
+        tp_oid = int(b["ibkr_tp_order_id"])
 
         # Force the TP to fill via marketable modify. No dependence on market motion.
         await force_tp_fill(ibkr, tp_oid, direction="long")
@@ -162,7 +162,8 @@ async def test_native_bracket_tp_fill_cancels_sl_keryx_lifecycle(tws_harness, tw
         assert final["remaining_quantity"] == 0
 
         post_brackets = await fetch_brackets(pool, trade_id)
-        assert post_brackets[0]["bracket_state"] == "closed"
+        state = await tws_harness.bracket.derive_state_for_bracket(post_brackets[0])
+        assert state == "closed", f"bracket state={state}, expected 'closed'"
 
         exits = await fetch_exits(pool, trade_id)
         assert len(exits) == 1
@@ -243,9 +244,9 @@ async def test_two_brackets_one_tp_fires_other_alive_keryx_lifecycle(tws_harness
         assert len(brackets) == 2, f"expected 2 brackets, got {len(brackets)}"
 
         # The bracket we'll force is the one whose TP price is lower (tp1).
-        sorted_brackets = sorted(brackets, key=lambda b: int(b["target_index"]))
+        sorted_brackets = sorted(brackets, key=lambda b: int(b["tp_rank"]))
         target_bracket = sorted_brackets[0]
-        target_tp_oid = int(target_bracket["tp_order_id"])
+        target_tp_oid = int(target_bracket["ibkr_tp_order_id"])
 
         await force_tp_fill(ibkr, target_tp_oid, direction="long")
         await wait_for_order_status(ibkr, target_tp_oid, TERMINAL_STATUSES, timeout=TP_FIRE_TIMEOUT)
@@ -258,16 +259,18 @@ async def test_two_brackets_one_tp_fires_other_alive_keryx_lifecycle(tws_harness
         assert post_trade is not None
 
         first_filled_bracket = next(
-            b for b in post_brackets if int(b["tp_order_id"]) == target_tp_oid
+            b for b in post_brackets if int(b["ibkr_tp_order_id"]) == target_tp_oid
         )
-        assert first_filled_bracket["bracket_state"] == "closed", (
-            f"Bracket whose TP filled should be 'closed'; "
-            f"got {first_filled_bracket['bracket_state']}"
+        first_state = await tws_harness.bracket.derive_state_for_bracket(first_filled_bracket)
+        assert first_state == "closed", (
+            f"Bracket whose TP filled should be 'closed'; got {first_state}"
         )
 
-        other_bracket = next(b for b in post_brackets if int(b["tp_order_id"]) != target_tp_oid)
-        other_sl_oid = int(other_bracket["stop_order_id"])
-        other_tp_oid = int(other_bracket["tp_order_id"])
+        other_bracket = next(
+            b for b in post_brackets if int(b["ibkr_tp_order_id"]) != target_tp_oid
+        )
+        other_sl_oid = int(other_bracket["ibkr_stop_order_id"])
+        other_tp_oid = int(other_bracket["ibkr_tp_order_id"])
 
         # Did the OTHER TP also fire?
         by_id = find_orders_by_id(ibkr, [other_sl_oid, other_tp_oid])
@@ -291,8 +294,9 @@ async def test_two_brackets_one_tp_fires_other_alive_keryx_lifecycle(tws_harness
                 f"remaining_quantity should be 1 after one of two TPs fired; "
                 f"got {post_trade['remaining_quantity']}"
             )
-            assert other_bracket["bracket_state"] == "open", (
-                f"Sibling bracket should still be 'open'; got {other_bracket['bracket_state']}"
+            other_state = await tws_harness.bracket.derive_state_for_bracket(other_bracket)
+            assert other_state == "open", (
+                f"Sibling bracket should still be 'open'; got {other_state}"
             )
             assert other_tp_status in ALIVE_STATUSES, (
                 f"Sibling TP {other_tp_oid} should be alive; got {other_tp_status}"
@@ -384,7 +388,7 @@ async def test_two_brackets_both_tps_fire_no_oversell_keryx_lifecycle(tws_harnes
 
         brackets = await fetch_brackets(pool, trade_id)
         assert len(brackets) == 2
-        tp_oids = [int(b["tp_order_id"]) for b in brackets]
+        tp_oids = [int(b["ibkr_tp_order_id"]) for b in brackets]
 
         # Force BOTH TPs to fill near-simultaneously — the TP twin of the
         # 2026-05-08 incident's simultaneous SL fires.
@@ -418,9 +422,9 @@ async def test_two_brackets_both_tps_fire_no_oversell_keryx_lifecycle(tws_harnes
 
         post_brackets = await fetch_brackets(pool, trade_id)
         for b in post_brackets:
-            assert b["bracket_state"] == "closed", (
-                f"Bracket target_index={b['target_index']} expected 'closed'; "
-                f"got {b['bracket_state']}"
+            state = await tws_harness.bracket.derive_state_for_bracket(b)
+            assert state == "closed", (
+                f"Bracket tp_rank={b['tp_rank']} expected 'closed'; got {state}"
             )
 
         exits = await fetch_exits(pool, trade_id)

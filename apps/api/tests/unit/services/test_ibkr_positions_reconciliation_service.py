@@ -30,29 +30,32 @@ def make_trade(
     contract_ticker="MNQM6",
     direction="long",
     status="open",
-    bracket_state="open",
     quantity=2,
     remaining_quantity=None,
-    entry_order_id=None,
-    stop_order_id=None,
-    exit_order_ids=None,
-    tp_order_ids=None,
+    ibkr_entry_order_id=None,
+    ibkr_stop_order_id=None,
+    ibkr_tp_order_ids=None,
     backtest_run_id=None,
     opened_at=None,
 ):
+    """Build a trade dict with the post-migration 145 shape.
+
+    Dropped fields: bracket_state, quantity (collapsed into initial_quantity),
+    exit_order_ids[] (Keryx-issued exit orders now live on trade_orders_keryx
+    with order_role='exit'). Tests that previously stamped these onto the
+    dict simply omit them.
+    """
     return {
         "id": trade_id or uuid4(),
         "ticker": ticker,
         "contract_ticker": contract_ticker,
         "direction": direction,
         "status": status,
-        "bracket_state": bracket_state,
-        "quantity": quantity,
+        "initial_quantity": quantity,
         "remaining_quantity": remaining_quantity if remaining_quantity is not None else quantity,
-        "entry_order_id": entry_order_id,
-        "stop_order_id": stop_order_id,
-        "exit_order_ids": exit_order_ids or [],
-        "tp_order_ids": tp_order_ids or {},
+        "ibkr_entry_order_id": ibkr_entry_order_id,
+        "ibkr_stop_order_id": ibkr_stop_order_id,
+        "ibkr_tp_order_ids": ibkr_tp_order_ids or {},
         "backtest_run_id": backtest_run_id,
         "opened_at": opened_at or datetime(2026, 5, 6, 14, 0, tzinfo=timezone.utc),
     }
@@ -75,7 +78,7 @@ def mock_trade_repo():
 
     # Reconciler reads per-bracket order IDs via trade_brackets in the new
     # design. These tests historically stamp legacy fields directly on the
-    # trade row (stop_order_id, tp_order_ids); synthesize bracket rows from
+    # trade row (ibkr_stop_order_id, ibkr_tp_order_ids); synthesize bracket rows from
     # those legacy fields so the new code path sees the same picture without
     # forcing every test to construct bracket dicts explicitly.
     async def _synth_brackets(trade_id):
@@ -94,9 +97,9 @@ def mock_trade_repo():
         )
         if explicit:
             return explicit
-        entry_oid = target.get("entry_order_id")
-        stop_oid = target.get("stop_order_id")
-        tp_oids_raw = target.get("tp_order_ids") or {}
+        entry_oid = target.get("ibkr_entry_order_id")
+        stop_oid = target.get("ibkr_stop_order_id")
+        tp_oids_raw = target.get("ibkr_tp_order_ids") or {}
         # Some legacy tests stash this as a JSON string (asyncpg JSONB pattern).
         # Decode here so the bracket synthesis doesn't blow up on non-dict input.
         if isinstance(tp_oids_raw, str):
@@ -118,12 +121,11 @@ def mock_trade_repo():
                 {
                     "id": uuid4(),
                     "trade_id": trade_id,
-                    "target_index": int(meta.get("target_index", i)),
+                    "tp_rank": int(meta.get("tp_rank", i)),
                     "quantity": int(meta.get("quantity", 1)),
-                    "entry_order_id": target.get("entry_order_id"),
-                    "stop_order_id": stop_oid,
-                    "tp_order_id": tp_oid,
-                    "bracket_state": "open",
+                    "ibkr_entry_order_id": target.get("ibkr_entry_order_id"),
+                    "ibkr_stop_order_id": stop_oid,
+                    "ibkr_tp_order_id": tp_oid,
                 }
                 for i, (tp_oid, meta) in enumerate(tp_oids_dict.items())
             ]
@@ -131,12 +133,11 @@ def mock_trade_repo():
             {
                 "id": uuid4(),
                 "trade_id": trade_id,
-                "target_index": 0,
+                "tp_rank": 0,
                 "quantity": int(target.get("quantity") or 1),
-                "entry_order_id": target.get("entry_order_id"),
-                "stop_order_id": stop_oid,
-                "tp_order_id": None,
-                "bracket_state": "open",
+                "ibkr_entry_order_id": target.get("ibkr_entry_order_id"),
+                "ibkr_stop_order_id": stop_oid,
+                "ibkr_tp_order_id": None,
             }
         ]
 
@@ -299,7 +300,7 @@ class TestOrphanOrders:
     async def test_no_orphan_when_order_tracked_via_entry(
         self, service, mock_ibkr, mock_trade_repo
     ):
-        mock_trade_repo.get_active_trades.return_value = [make_trade(entry_order_id="44")]
+        mock_trade_repo.get_active_trades.return_value = [make_trade(ibkr_entry_order_id=44)]
         mock_ibkr.get_open_orders.return_value = [
             BrokerOpenOrderDict(
                 order_id=44,
@@ -318,13 +319,13 @@ class TestOrphanOrders:
         assert [i for i in issues if i.kind == "orphan_order"] == []
 
     @pytest.mark.asyncio
-    async def test_no_orphan_when_order_tracked_via_tp_order_ids(
+    async def test_no_orphan_when_order_tracked_via_ibkr_tp_order_ids(
         self, service, mock_ibkr, mock_trade_repo
     ):
         mock_trade_repo.get_active_trades.return_value = [
             make_trade(
-                entry_order_id="44",
-                tp_order_ids={"46": {"level": "on_high", "quantity": 2}},
+                ibkr_entry_order_id=44,
+                ibkr_tp_order_ids={"46": {"level": "on_high", "quantity": 2}},
             )
         ]
         mock_ibkr.get_open_orders.return_value = [
@@ -345,14 +346,14 @@ class TestOrphanOrders:
         assert [i for i in issues if i.kind == "orphan_order"] == []
 
     @pytest.mark.asyncio
-    async def test_tp_order_ids_stored_as_json_string_also_matches(
+    async def test_ibkr_tp_order_ids_stored_as_json_string_also_matches(
         self, service, mock_ibkr, mock_trade_repo
     ):
         """asyncpg returns JSONB as strings unless a codec is registered."""
         mock_trade_repo.get_active_trades.return_value = [
             make_trade(
-                entry_order_id="44",
-                tp_order_ids='{"46": {"level": "on_high", "quantity": 2}}',
+                ibkr_entry_order_id=44,
+                ibkr_tp_order_ids='{"46": {"level": "on_high", "quantity": 2}}',
             )
         ]
         mock_ibkr.get_open_orders.return_value = [
@@ -459,17 +460,17 @@ class TestOrphanOrders:
         """A live bracket trade with parent + stop + 2 TP children — all known orderIds.
 
         Verifies the poller correctly walks every bracket leg via the same
-        known_oids set used today (entry_order_id, stop_order_id, tp_order_ids).
+        known_oids set used today (ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_ids).
         Confirms bracket-shape state is tracked end-to-end without changes to
         the poller.
         """
         mock_trade_repo.get_active_trades.return_value = [
             make_trade(
-                entry_order_id="100",
-                stop_order_id="101",
-                tp_order_ids={
-                    "201": {"target_index": 0, "level": "tp1", "quantity": 1},
-                    "202": {"target_index": 1, "level": "placeholder", "quantity": 1},
+                ibkr_entry_order_id=100,
+                ibkr_stop_order_id=101,
+                ibkr_tp_order_ids={
+                    "201": {"tp_rank": 0, "level": "tp1", "quantity": 1},
+                    "202": {"tp_rank": 1, "level": "placeholder", "quantity": 1},
                 },
             )
         ]
@@ -528,12 +529,7 @@ class TestOrphanOrders:
         otherwise the orphan check false-flags Keryx's own pre-fill orders.
         """
         mock_trade_repo.get_active_trades.return_value = [
-            make_trade(
-                status="pending",
-                bracket_state="awaiting_entry",
-                entry_order_id="44",
-                stop_order_id="45",
-            )
+            make_trade(status="awaiting_entry", ibkr_entry_order_id=44, ibkr_stop_order_id=45)
         ]
         mock_ibkr.get_open_orders.return_value = [
             BrokerOpenOrderDict(
@@ -574,12 +570,11 @@ class TestOrphanOrders:
         """
         mock_trade_repo.get_active_trades.return_value = [
             make_trade(
-                status="pending",
-                bracket_state="awaiting_entry",
+                status="awaiting_entry",
                 ticker="MNQ",
                 direction="short",
                 quantity=2,
-                entry_order_id="44",
+                ibkr_entry_order_id=44,
             )
         ]
         mock_ibkr.get_open_orders.return_value = [
@@ -616,7 +611,7 @@ class TestStaleReferences:
     ):
         tid = uuid4()
         mock_trade_repo.get_active_trades.return_value = [
-            make_trade(trade_id=tid, entry_order_id="44", stop_order_id="45")
+            make_trade(trade_id=tid, ibkr_entry_order_id=44, ibkr_stop_order_id=45)
         ]
         # Include a position so we don't trigger position_mismatch / ghost_trade
         mock_ibkr.get_positions.return_value = [
@@ -636,7 +631,7 @@ class TestStaleReferences:
     @pytest.mark.asyncio
     async def test_no_flag_when_stop_still_submitted(self, service, mock_ibkr, mock_trade_repo):
         mock_trade_repo.get_active_trades.return_value = [
-            make_trade(entry_order_id="44", stop_order_id="45")
+            make_trade(ibkr_entry_order_id=44, ibkr_stop_order_id=45)
         ]
         mock_ibkr.get_positions.return_value = [
             BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
@@ -671,12 +666,7 @@ class TestUnprotectedPosition:
     ):
         tid = uuid4()
         mock_trade_repo.get_active_trades.return_value = [
-            make_trade(
-                trade_id=tid,
-                bracket_state="open",
-                stop_order_id=None,
-                tp_order_ids={},
-            )
+            make_trade(trade_id=tid, ibkr_stop_order_id=None, ibkr_tp_order_ids={})
         ]
         # Position consistent with Keryx — so position_mismatch / ghost_trade stay quiet
         mock_ibkr.get_positions.return_value = [
@@ -702,9 +692,8 @@ class TestUnprotectedPosition:
         """
         mock_trade_repo.get_active_trades.return_value = [
             make_trade(
-                bracket_state="open",
-                stop_order_id="45",
-                tp_order_ids={"46": {"quantity": 1}, "47": {"quantity": 1}},
+                ibkr_stop_order_id=45,
+                ibkr_tp_order_ids={"46": {"quantity": 1}, "47": {"quantity": 1}},
             )
         ]
         mock_ibkr.get_positions.return_value = [
@@ -726,11 +715,7 @@ class TestUnprotectedPosition:
     async def test_no_flag_when_stop_is_alive(self, service, mock_ibkr, mock_trade_repo):
         """At least the stop is working — that's protected enough to not page."""
         mock_trade_repo.get_active_trades.return_value = [
-            make_trade(
-                bracket_state="open",
-                stop_order_id="45",
-                tp_order_ids={},
-            )
+            make_trade(ibkr_stop_order_id=45, ibkr_tp_order_ids={})
         ]
         mock_ibkr.get_positions.return_value = [
             BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
@@ -746,11 +731,7 @@ class TestUnprotectedPosition:
     async def test_no_flag_when_at_least_one_tp_is_alive(self, service, mock_ibkr, mock_trade_repo):
         """Stop missing, but a TP is live — still considered protected (not naked)."""
         mock_trade_repo.get_active_trades.return_value = [
-            make_trade(
-                bracket_state="open",
-                stop_order_id=None,
-                tp_order_ids={"46": {"quantity": 2}},
-            )
+            make_trade(ibkr_stop_order_id=None, ibkr_tp_order_ids={"46": {"quantity": 2}})
         ]
         mock_ibkr.get_positions.return_value = [
             BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
@@ -763,20 +744,30 @@ class TestUnprotectedPosition:
         assert [i for i in issues if i.kind == "unprotected_position"] == []
 
     @pytest.mark.asyncio
-    async def test_skips_transient_states(self, service, mock_ibkr, mock_trade_repo):
-        """Transient states have legitimate brief unprotected windows; don't page on them."""
+    async def test_skips_non_open_statuses(self, service, mock_ibkr, mock_trade_repo):
+        """Only status='open' trades are checked for unprotected exposure.
+
+        Post-migration 145: bracket-level transients (awaiting_entry, modifying,
+        placing_exits) are derived per-bracket; the unprotected gate now keys
+        on trade.status. 'pending' (entry not yet filled) and 'closing' (exit
+        in flight) legitimately lack live exits and must not page.
+        """
         mock_ibkr.get_positions.return_value = [
             BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=27100, unrealized_pnl=0)
         ]
 
-        for transient in ("pending", "awaiting_entry", "placing_exits", "modifying", "closing"):
+        for transient_status in ("pending", "closing"):
             mock_trade_repo.get_active_trades.return_value = [
-                make_trade(bracket_state=transient, stop_order_id=None, tp_order_ids={})
+                make_trade(
+                    status=transient_status,
+                    ibkr_stop_order_id=None,
+                    ibkr_tp_order_ids={},
+                )
             ]
             issues = await service.run_once()
             unprotected = [i for i in issues if i.kind == "unprotected_position"]
             assert unprotected == [], (
-                f"Should not flag bracket_state={transient!r} as unprotected — "
+                f"Should not flag status={transient_status!r} as unprotected — "
                 f"these states legitimately lack live exits during transitions"
             )
 
@@ -785,11 +776,7 @@ class TestUnprotectedPosition:
         """remaining_quantity=0 means the position is already closed — no exposure to protect."""
         mock_trade_repo.get_active_trades.return_value = [
             make_trade(
-                bracket_state="open",
-                quantity=2,
-                remaining_quantity=0,
-                stop_order_id=None,
-                tp_order_ids={},
+                quantity=2, remaining_quantity=0, ibkr_stop_order_id=None, ibkr_tp_order_ids={}
             )
         ]
         mock_ibkr.get_positions.return_value = []
@@ -803,8 +790,8 @@ class TestUnprotectedPosition:
         tid_a = uuid4()
         tid_b = uuid4()
         mock_trade_repo.get_active_trades.return_value = [
-            make_trade(trade_id=tid_a, bracket_state="open", stop_order_id=None, tp_order_ids={}),
-            make_trade(trade_id=tid_b, bracket_state="open", stop_order_id=None, tp_order_ids={}),
+            make_trade(trade_id=tid_a, ibkr_stop_order_id=None, ibkr_tp_order_ids={}),
+            make_trade(trade_id=tid_b, ibkr_stop_order_id=None, ibkr_tp_order_ids={}),
         ]
         mock_ibkr.get_positions.return_value = [
             BrokerPositionDict(ticker="MNQ", quantity=4, avg_cost=27100, unrealized_pnl=0)
@@ -953,10 +940,7 @@ class TestAlertCadence:
     @pytest.mark.asyncio
     async def test_same_issue_within_cadence_does_not_refire(self, service, mock_ibkr):
         issue = ReconciliationIssue(
-            kind="orphan_order",
-            signature="orphan_order:99",
-            summary="sum",
-            detail="detail",
+            kind="orphan_order", signature="orphan_order:99", summary="sum", detail="detail"
         )
         with patch(
             "services.ibkr_positions_reconciliation_service.send_push", new_callable=AsyncMock
@@ -971,10 +955,7 @@ class TestAlertCadence:
     async def test_same_issue_after_cadence_refires(self, service):
         """After the effective cadence elapses, a persistent issue re-fires."""
         issue = ReconciliationIssue(
-            kind="orphan_order",
-            signature="orphan_order:99",
-            summary="sum",
-            detail="detail",
+            kind="orphan_order", signature="orphan_order:99", summary="sum", detail="detail"
         )
         base = 300
         with patch(
@@ -990,10 +971,7 @@ class TestAlertCadence:
     @pytest.mark.asyncio
     async def test_ack_silences_issue(self, service):
         issue = ReconciliationIssue(
-            kind="orphan_order",
-            signature="orphan_order:99",
-            summary="sum",
-            detail="detail",
+            kind="orphan_order", signature="orphan_order:99", summary="sum", detail="detail"
         )
         service.ack("orphan_order:99", minutes=30)
         with patch(
@@ -1006,10 +984,7 @@ class TestAlertCadence:
     async def test_resolved_issue_clears_state(self, service):
         """When an issue resolves and then recurs, the recurrence should fire immediately."""
         issue = ReconciliationIssue(
-            kind="orphan_order",
-            signature="orphan_order:99",
-            summary="sum",
-            detail="detail",
+            kind="orphan_order", signature="orphan_order:99", summary="sum", detail="detail"
         )
         with patch(
             "services.ibkr_positions_reconciliation_service.send_push", new_callable=AsyncMock
@@ -1116,7 +1091,7 @@ class TestConfirmGracePeriod:
     """Issues only fire if they persist through a re-check.
 
     Witnessed on 2026-04-30 trade 6e97dd46: close path was mid-commit
-    (status=closed already, bracket_state=open still, stop_order_id stale)
+    (status=closed already=open still, ibkr_stop_order_id stale)
     and the watchdog fired stale_ref + unprotected_position alerts that
     self-cleared seconds later.
     """
@@ -1170,14 +1145,7 @@ class TestConfirmGracePeriod:
 # =============================================================================
 
 
-def make_fill(
-    *,
-    fill_id=None,
-    quantity=2.0,
-    price=28430.0,
-    side="SLD",
-    executed_at=None,
-):
+def make_fill(*, fill_id=None, quantity=2.0, price=28430.0, side="SLD", executed_at=None):
     return {
         "id": fill_id or uuid4(),
         "quantity": quantity,
@@ -1201,6 +1169,13 @@ def mock_trade_service():
     # Race-stuck recovery: default returns None so the path is a no-op
     # unless the test wires a successful close.
     svc.close_from_existing_exits = AsyncMock(return_value=None)
+    # Post-migration 145: _collect_known_order_ids walks the exit-leg rows
+    # via trade_service.repos.trade_orders_keryx. Wire the chain with
+    # AsyncMock so the reconciler can `await ...get_for_trade(tid)` without
+    # crashing in unit tests that don't care about exit-leg attribution.
+    svc.repos = MagicMock()
+    svc.repos.trade_orders_keryx = MagicMock()
+    svc.repos.trade_orders_keryx.get_for_trade = AsyncMock(return_value=[])
     return svc
 
 
@@ -1362,11 +1337,7 @@ class TestAutoCloseOnFlat:
 
     @pytest.mark.asyncio
     async def test_position_returns_clears_tracker(
-        self,
-        auto_close_service,
-        mock_ibkr,
-        mock_trade_repo,
-        mock_trade_service,
+        self, auto_close_service, mock_ibkr, mock_trade_repo, mock_trade_service
     ):
         """If IBKR position reappears (e.g. user opened a new manual position on
         the same ticker), drop the tracker so a future flat re-starts the 15s

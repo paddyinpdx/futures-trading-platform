@@ -57,18 +57,16 @@ async def db_with_trades(db):
         trade2_id,
     )
 
-    # Insert a pending trade
-    pending_id = uuid4()
-    await db.execute(
-        """
-        INSERT INTO trades (
-            id, ticker, trading_account, direction,
-            entry_price, status, opened_at, limit_price
-        )
-        VALUES ($1, 'MES', 'Test', 'long',
-                6008.00, 'pending', NOW(), 6008.00)
-    """,
-        pending_id,
+    # Insert a pending trade. Post-migration 145: limit_price lives on
+    # trade_orders_keryx entry leg. insert_test_trade plumbs it through.
+    await insert_test_trade(
+        db,
+        ticker="MES",
+        direction="long",
+        entry_price=6008.00,
+        status="pending",
+        limit_price=6008.00,
+        ibkr_entry_order_id=100001,
     )
 
     # Insert closed trades
@@ -191,43 +189,52 @@ class TestGetPendingTrades:
 
     @pytest.mark.asyncio
     async def test_returns_cancelled_pending_orders(self, db):
-        """Should return cancelled pending orders (status=closed with limit_price)."""
+        """Should return cancelled pending orders alongside active pending ones.
+
+        Post-migration 145: status='expired' and status='invalidated' both
+        fold into 'cancelled'; the distinction lives in `reason` on related
+        rows. The query filter still returns 'cancelled' so the dashboard
+        sees recently-cancelled pending orders.
+        """
         repo = TradeRepository(db)
 
-        # Create an active pending order
-        active_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at, limit_price)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 6000.00)
-        """,
-            active_id,
+        active_id = UUID(
+            await insert_test_trade(
+                db,
+                ticker="MES",
+                direction="long",
+                entry_price=6000.00,
+                status="pending",
+                limit_price=6000.00,
+                ibkr_entry_order_id=200001,
+            )
+        )
+        cancelled_a_id = UUID(
+            await insert_test_trade(
+                db,
+                ticker="MES",
+                direction="short",
+                entry_price=6050.00,
+                status="cancelled",
+                limit_price=6050.00,
+                ibkr_entry_order_id=200002,
+                closed_at=datetime.now(pytz.UTC),
+            )
+        )
+        cancelled_b_id = UUID(
+            await insert_test_trade(
+                db,
+                ticker="MES",
+                direction="long",
+                entry_price=6020.00,
+                status="cancelled",
+                limit_price=6020.00,
+                ibkr_entry_order_id=200003,
+                closed_at=datetime.now(pytz.UTC),
+            )
         )
 
-        # Create an expired pending order (was eod_pending)
-        eod_cancelled_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at, limit_price, closed_at)
-            VALUES ($1, 'MES', 'Test', 'short', 6050.00, 'expired', NOW(), 6050.00, NOW())
-        """,
-            eod_cancelled_id,
-        )
-
-        # Create an invalidated pending order
-        invalidated_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at, limit_price, closed_at)
-            VALUES ($1, 'MES', 'Test', 'long', 6020.00, 'invalidated', NOW(), 6020.00, NOW())
-        """,
-            invalidated_id,
-        )
-
-        # Create a normal closed trade (should NOT be returned)
+        # Normal closed (filled-then-closed) trade — should NOT be returned.
         normal_closed_id = uuid4()
         await db.execute(
             """
@@ -240,24 +247,22 @@ class TestGetPendingTrades:
 
         trades = await repo.get_pending_trades()
 
-        # Should return 3: active, eod_pending, invalidated
         assert len(trades) == 3
         trade_ids = {t["id"] for t in trades}
         assert active_id in trade_ids
-        assert eod_cancelled_id in trade_ids
-        assert invalidated_id in trade_ids
-        assert normal_closed_id not in trade_ids  # Normal closed trade excluded
+        assert cancelled_a_id in trade_ids
+        assert cancelled_b_id in trade_ids
+        assert normal_closed_id not in trade_ids
 
     @pytest.mark.asyncio
     async def test_excludes_regular_closed_trades(self, db):
         """Should NOT return regular closed trades (status='closed' is not a pending status)."""
         repo = TradeRepository(db)
 
-        # Create a regular closed trade (not a cancelled pending)
         await db.execute("""
             INSERT INTO trades (ticker, trading_account, direction,
-                entry_price, status, opened_at, closed_at, exit_price, limit_price)
-            VALUES ('MES', 'Test', 'long', 6000.00, 'closed', NOW(), NOW(), 6030.00, 6000.00)
+                entry_price, status, opened_at, closed_at, exit_price)
+            VALUES ('MES', 'Test', 'long', 6000.00, 'closed', NOW(), NOW(), 6030.00)
         """)
 
         trades = await repo.get_pending_trades()
@@ -465,8 +470,13 @@ class TestGetTradesByRun:
         assert closed_trades[0]["status"] == "closed"
 
     @pytest.mark.asyncio
-    async def test_pending_statuses_include_cancelled_and_expired(self, db):
-        """PENDING_STATUSES should match pending, cancelled, expired, invalidated."""
+    async def test_pending_statuses_include_pending_and_cancelled(self, db):
+        """PENDING_STATUSES should match pending and cancelled.
+
+        Post-migration 145: the status enum collapsed; the former 'expired'
+        and 'invalidated' values both fold into 'cancelled' (the reason
+        lives in trade_exits / trade_orders_keryx, not on the trade row).
+        """
         repo = TradeRepository(db)
 
         run_id = uuid4()
@@ -478,7 +488,7 @@ class TestGetTradesByRun:
             run_id,
         )
 
-        for status in ["pending", "cancelled", "expired", "invalidated"]:
+        for status in ["pending", "cancelled"]:
             await db.execute(
                 """
                 INSERT INTO trades (ticker, trading_account, direction,
@@ -491,9 +501,9 @@ class TestGetTradesByRun:
 
         trades = await repo.get_trades_by_run(PENDING_STATUSES, run_id)
 
-        assert len(trades) == 4
+        assert len(trades) == 2
         statuses = {t["status"] for t in trades}
-        assert statuses == {"pending", "cancelled", "expired", "invalidated"}
+        assert statuses == {"pending", "cancelled"}
 
     @pytest.mark.asyncio
     async def test_excludes_trades_from_other_runs(self, db):
@@ -771,9 +781,9 @@ class TestGetCarriedOverTrades:
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at, limit_price)
+                entry_price, status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending',
-                    $2, 6000.00)
+                    $2)
             """,
             trade_id,
             today_start + timedelta(hours=10),
@@ -888,7 +898,7 @@ class TestGetCarriedOverTrades:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            INSERT INTO trade_alerts (id, tv_alert_message, bias, ticker, source, price)
             VALUES ($1, 'Test alert', 'bullish', 'MES', 'REV', 6000.00)
             """,
             alert_id,
@@ -1098,7 +1108,7 @@ class TestGetOpenTradesCarriedIn:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            INSERT INTO trade_alerts (id, tv_alert_message, bias, ticker, source, price)
             VALUES ($1, 'Test alert', 'bullish', 'MES', 'FVGREV', 6000.00)
             """,
             alert_id,
@@ -1296,25 +1306,28 @@ class TestCancelTrade:
         assert updated["closed_at"] is not None
 
     @pytest.mark.asyncio
-    async def test_cancels_pending_trade_expired(self, db):
-        """Should mark a pending trade as expired (market closed)."""
+    async def test_cancels_pending_trade(self, db):
+        """Should mark a pending trade as cancelled.
+
+        Post-migration 145: status='expired'/'invalidated' both fold into
+        'cancelled' — cancel_trade normalizes any non-'cancelled' status
+        argument back to 'cancelled' (the reason carries the distinction
+        on related rows).
+        """
         repo = TradeRepository(db)
 
-        # Create a pending trade
         row = await db.fetchrow("""
             INSERT INTO trades (ticker, trading_account, direction,
-                entry_price, status, opened_at, limit_price)
-            VALUES ('MES', 'Test', 'long', 6000.00, 'pending', NOW(), 6000.00)
+                entry_price, status, opened_at)
+            VALUES ('MES', 'Test', 'long', 6000.00, 'pending', NOW())
             RETURNING id
         """)
 
-        result = await repo.cancel_trade(row["id"], status="expired")
+        result = await repo.cancel_trade(row["id"], status="cancelled")
 
         assert result == "UPDATE 1"
-
-        # Verify database state
         updated = await db.fetchrow("SELECT status, closed_at FROM trades WHERE id = $1", row["id"])
-        assert updated["status"] == "expired"
+        assert updated["status"] == "cancelled"
         assert updated["closed_at"] is not None
 
 
@@ -1423,7 +1436,7 @@ class TestGetTradeByAlertId:
         # Create alert first
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            INSERT INTO trade_alerts (id, tv_alert_message, bias, ticker, source, price)
             VALUES ($1, 'Test alert', 'bullish', 'MES', 'test', 6000.00)
         """,
             alert_id,
@@ -1769,7 +1782,7 @@ class TestCreateTrade:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            INSERT INTO trade_alerts (id, tv_alert_message, bias, ticker, source, price)
             VALUES ($1, 'Test alert', 'bullish', 'MES', 'test', 6000.00)
         """,
             alert_id,
@@ -1792,9 +1805,6 @@ class TestCreateTrade:
             "trading_account": "Test",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
-            "tags": "reversal,key-level",
-            "price_source": "IBKR",
-            "config_snapshot": '{"tighter_stop": true}',
             "exit_settings": {
                 "stop_loss": {"initial": 20.0},
                 "take_profit": {"remainder": {"enabled": True, "points": 20.0}},
@@ -1804,9 +1814,10 @@ class TestCreateTrade:
 
         trade = await repo.create_trade(trade_data)
 
+        # Post-migration 145: tags / price_source / config_snapshot columns
+        # were dropped; create_trade ignores those keys in the input dict.
         assert trade is not None
         assert trade["trade_alert_qualification_id"] == confidence_id
-        assert trade["tags"] == "reversal,key-level"
         # Verify exit_settings JSONB
         import json
 
@@ -1876,7 +1887,7 @@ class TestCreatePendingTrade:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            INSERT INTO trade_alerts (id, tv_alert_message, bias, ticker, source, price)
             VALUES ($1, 'Test alert', 'bullish', 'MES', 'test', 6000.00)
         """,
             alert_id,
@@ -1897,7 +1908,6 @@ class TestCreatePendingTrade:
             "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
-            "limit_price": Decimal("6000.00"),
             "trading_account": "Test",
             "exit_settings": {
                 "stop_loss": {"initial": 20.0},
@@ -1907,10 +1917,14 @@ class TestCreatePendingTrade:
 
         trade = await repo.create_pending_trade(trade_data)
 
+        # Post-migration 145: limit_price is no longer on trades — it lives on
+        # trade_orders_keryx (the entry intent leg). create_pending_trade
+        # only inserts the trades row; the entry intent is inserted by the
+        # caller (TradeService) in the same transaction.
         assert trade is not None
         assert trade["status"] == "pending"
         assert trade["trade_alert_qualification_id"] == confidence_id
-        assert float(trade["limit_price"]) == 6000.00
+        assert float(trade["entry_price"]) == 6000.00
 
     @pytest.mark.asyncio
     async def test_stores_backtest_run_id(self, db):
@@ -1930,7 +1944,6 @@ class TestCreatePendingTrade:
             "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
-            "limit_price": Decimal("6000.00"),
             "trading_account": "Test",
             "backtest_run_id": run_id,
         }
@@ -1949,7 +1962,6 @@ class TestCreatePendingTrade:
             "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
-            "limit_price": Decimal("6000.00"),
             "trading_account": "Test",
         }
 
@@ -1966,7 +1978,7 @@ class TestCreatePendingTrade:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            INSERT INTO trade_alerts (id, tv_alert_message, bias, ticker, source, price)
             VALUES ($1, 'Test', 'bullish', 'MES', 'test', 5995.00)
         """,
             alert_id,
@@ -1976,7 +1988,6 @@ class TestCreatePendingTrade:
             "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("5995.00"),
-            "limit_price": Decimal("5995.00"),
             "trading_account": "Test",
         }
 
@@ -2091,24 +2102,23 @@ class TestCloseTrade:
         assert trade is None
 
     @pytest.mark.asyncio
-    async def test_close_trade_transitions_bracket_state_to_closed(self, db):
-        """status and bracket_state move to terminal values in the same UPDATE.
+    async def test_close_trade_transitions_status_to_closed(self, db):
+        """status moves to 'closed' in the same UPDATE that records the exit.
 
-        Regression for the 2026-04-30 6e97dd46 race: the watchdog polled mid-
-        commit and saw status=closed AND bracket_state=open AND stale order
-        IDs, firing transient stale_ref alerts that self-cleared seconds later.
+        Post-migration 145: trades.bracket_state was dropped; the per-bracket
+        lifecycle is derived from trade_orders_keryx + trade_orders_ibkr.
+        The trade-level invariant — "status flips to terminal in the same
+        UPDATE as the exit data" — still holds; that's what this test pins.
         """
         repo = TradeRepository(db)
 
         row = await db.fetchrow("""
             INSERT INTO trades (
                 ticker, trading_account, direction,
-                entry_price, status, opened_at,
-                bracket_state
+                entry_price, status, opened_at
             )
             VALUES ('MES', 'Test', 'long',
-                    6000.00, 'open', NOW(),
-                    'open')
+                    6000.00, 'open', NOW())
             RETURNING id
         """)
 
@@ -2119,32 +2129,6 @@ class TestCloseTrade:
 
         assert trade is not None
         assert trade["status"] == "closed"
-        assert trade["bracket_state"] == "closed"
-
-    @pytest.mark.asyncio
-    async def test_close_trade_preserves_closed_emergency_bracket_state(self, db):
-        """A trade closed from a degraded path keeps closed_emergency, not closed."""
-        repo = TradeRepository(db)
-
-        row = await db.fetchrow("""
-            INSERT INTO trades (
-                ticker, trading_account, direction,
-                entry_price, status, opened_at,
-                bracket_state
-            )
-            VALUES ('MES', 'Test', 'long',
-                    6000.00, 'open', NOW(),
-                    'closed_emergency')
-            RETURNING id
-        """)
-
-        trade = await repo.close_trade(
-            row["id"],
-            {"exit_price": Decimal("6025.00"), "pnl_points": Decimal("25.0")},
-        )
-
-        assert trade is not None
-        assert trade["bracket_state"] == "closed_emergency"
 
 
 # =============================================================================
@@ -2157,33 +2141,35 @@ class TestSetClosing:
 
     @pytest.mark.asyncio
     async def test_sets_closing_state(self, db):
-        """set_closing updates status, ibkr_closing_initiated_at, ibkr_pending_exit_reason."""
+        """set_closing flips status to 'closing'.
+
+        Post-migration 145: the "when did closing start" timestamp and
+        the close-trigger reason live on trade_orders_keryx exit-leg rows
+        (`pending_since` + `pending_modification.reason`) — set_closing
+        only flips trades.status now.
+        """
         repo = TradeRepository(db)
-        trade_id_str = await insert_test_trade(db, status="open", entry_order_id="500")
+        trade_id_str = await insert_test_trade(db, status="open", ibkr_entry_order_id=500)
         trade_id = UUID(trade_id_str)
 
-        now = datetime.now(pytz.UTC)
-        await repo.set_closing(trade_id, now, "take_profit")
+        await repo.set_closing(trade_id)
 
         row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
         assert row["status"] == "closing"
-        assert row["ibkr_pending_exit_reason"] == "take_profit"
-        assert row["ibkr_closing_initiated_at"] is not None
         # Closing should NOT touch exit_price or closed_at
         assert row["exit_price"] is None
         assert row["closed_at"] is None
 
     @pytest.mark.asyncio
     async def test_preserves_other_fields(self, db):
-        """set_closing only modifies closing-related fields."""
+        """set_closing only modifies the status field."""
         repo = TradeRepository(db)
         trade_id_str = await insert_test_trade(
             db, status="open", entry_price=6050.0, direction="short"
         )
         trade_id = UUID(trade_id_str)
 
-        now = datetime.now(pytz.UTC)
-        await repo.set_closing(trade_id, now, "stop_loss")
+        await repo.set_closing(trade_id)
 
         row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
         assert float(row["entry_price"]) == 6050.0
@@ -2202,8 +2188,7 @@ class TestGetClosingTrades:
         # Create two trades, set one to closing
         trade_id_str = await insert_test_trade(db, status="open", ticker="MES")
         trade_id = UUID(trade_id_str)
-        now = datetime.now(pytz.UTC)
-        await repo.set_closing(trade_id, now, "take_profit")
+        await repo.set_closing(trade_id)
 
         # Another open trade — should NOT appear
         await insert_test_trade(db, status="open", ticker="MES")
@@ -2219,11 +2204,11 @@ class TestGetClosingTrades:
         repo = TradeRepository(db)
 
         trade_id_str = await insert_test_trade(db, status="open", ticker="MES")
-        await repo.set_closing(UUID(trade_id_str), datetime.now(pytz.UTC), "stop_loss")
+        await repo.set_closing(UUID(trade_id_str))
 
         # Closing trade for different ticker
         other_id_str = await insert_test_trade(db, status="open", ticker="MNQ")
-        await repo.set_closing(UUID(other_id_str), datetime.now(pytz.UTC), "stop_loss")
+        await repo.set_closing(UUID(other_id_str))
 
         result = await repo.get_closing_trades("MES")
         assert len(result) == 1
@@ -2238,7 +2223,7 @@ class TestGetClosingTrades:
         trade_id_str = await insert_test_trade(
             db, status="open", ticker="MES", backtest_run_id=UUID(run_id)
         )
-        await repo.set_closing(UUID(trade_id_str), datetime.now(pytz.UTC), "stop_loss")
+        await repo.set_closing(UUID(trade_id_str))
 
         result = await repo.get_closing_trades("MES")
         assert len(result) == 0
@@ -2263,33 +2248,33 @@ class TestFindByOrderIdClosing:
     """Tests for find_by_order_id() with 'closing' status inclusion."""
 
     @pytest.mark.asyncio
-    async def test_finds_closing_trade_by_entry_order_id(self, db):
-        """Trade in closing state should be found by entry_order_id."""
+    async def test_finds_closing_trade_by_ibkr_entry_order_id(self, db):
+        """Trade in closing state should be found by ibkr_entry_order_id."""
         repo = TradeRepository(db)
 
         trade_id_str = await insert_test_trade(
-            db, status="open", entry_order_id="500", stop_order_id="501"
+            db, status="open", ibkr_entry_order_id=500, ibkr_stop_order_id=501
         )
         trade_id = UUID(trade_id_str)
-        await repo.set_closing(trade_id, datetime.now(pytz.UTC), "take_profit")
+        await repo.set_closing(trade_id)
 
-        found = await repo.find_by_order_id("500")
+        found = await repo.find_by_order_id(500)
         assert found is not None
         assert found["id"] == trade_id
         assert found["status"] == "closing"
 
     @pytest.mark.asyncio
-    async def test_finds_closing_trade_by_stop_order_id(self, db):
-        """Trade in closing state should be found by stop_order_id."""
+    async def test_finds_closing_trade_by_ibkr_stop_order_id(self, db):
+        """Trade in closing state should be found by ibkr_stop_order_id."""
         repo = TradeRepository(db)
 
         trade_id_str = await insert_test_trade(
-            db, status="open", entry_order_id="500", stop_order_id="501"
+            db, status="open", ibkr_entry_order_id=500, ibkr_stop_order_id=501
         )
         trade_id = UUID(trade_id_str)
-        await repo.set_closing(trade_id, datetime.now(pytz.UTC), "stop_loss")
+        await repo.set_closing(trade_id)
 
-        found = await repo.find_by_order_id("501")
+        found = await repo.find_by_order_id(501)
         assert found is not None
         assert found["id"] == trade_id
 
@@ -2301,13 +2286,13 @@ class TestFindByOrderIdClosing:
         trade_id_str = await insert_test_trade(
             db,
             status="closed",
-            entry_order_id="500",
-            stop_order_id="501",
+            ibkr_entry_order_id=500,
+            ibkr_stop_order_id=501,
             closed_at=datetime.now(pytz.UTC),
             pnl_points=-15.0,
         )
 
-        found = await repo.find_by_order_id("500")
+        found = await repo.find_by_order_id(500)
         assert found is not None
         assert str(found["id"]) == trade_id_str
 
@@ -2361,7 +2346,7 @@ class TestGetAggregatePositionByTicker:
         closing_id_str = await insert_test_trade(
             db, status="open", ticker="MES", direction="long", quantity=1
         )
-        await repo.set_closing(UUID(closing_id_str), datetime.now(pytz.UTC), "take_profit")
+        await repo.set_closing(UUID(closing_id_str))
 
         result = await repo.get_aggregate_position_by_ticker()
         assert result == {"MES": 3}  # 2 open + 1 closing
@@ -2590,19 +2575,24 @@ class TestGetTradesUnified:
 class TestActivatePendingToOpen:
     """Tests for activate_pending_to_open — the single-UPDATE atomic transition
     used by BracketController._maybe_promote_trade_to_open when every bracket
-    has reached 'open'."""
+    has reached 'open' at the broker.
+
+    Post-migration 145: trades.bracket_state was dropped. The per-bracket
+    lifecycle is derived from trade_orders_keryx + trade_orders_ibkr (see
+    test_bracket_state_derivation). The trade-level CAS only flips
+    `status` now.
+    """
 
     @pytest.mark.asyncio
-    async def test_manual_pending_flips_status_and_bracket_state_atomically(self, db):
-        """Row that came in via the manual-pending path: status='pending',
-        bracket_state='awaiting_entry' → flip BOTH fields in one UPDATE."""
+    async def test_manual_pending_flips_status_to_open(self, db):
+        """Manual-pending entry path (status='pending'): CAS flips to 'open'."""
         repo = TradeRepository(db)
         trade_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                status, opened_at, bracket_state)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'awaiting_entry')
+                                status, opened_at)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW())
             """,
             trade_id,
         )
@@ -2611,43 +2601,42 @@ class TestActivatePendingToOpen:
 
         assert result is not None
         assert result["status"] == "open"
-        assert result["bracket_state"] == "open"
 
-        row = await db.fetchrow("SELECT status, bracket_state FROM trades WHERE id = $1", trade_id)
+        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
         assert row["status"] == "open"
-        assert row["bracket_state"] == "open"
 
     @pytest.mark.asyncio
-    async def test_direct_alert_row_status_unchanged(self, db):
-        """Row created with status='open' (direct alert path) keeps status='open'
-        — only bracket_state moves. The CASE clause is a no-op."""
+    async def test_already_open_returns_none(self, db):
+        """Row created with status='open' (direct-alert path) is a CAS miss —
+        the WHERE clause filters on status='pending'."""
         repo = TradeRepository(db)
         trade_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                status, opened_at, bracket_state)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', NOW(), 'awaiting_entry')
+                                status, opened_at)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', NOW())
             """,
             trade_id,
         )
 
         result = await repo.activate_pending_to_open(trade_id)
 
-        assert result is not None
-        assert result["status"] == "open"
-        assert result["bracket_state"] == "open"
+        # Already at 'open' — CAS doesn't match.
+        assert result is None
+        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+        assert row["status"] == "open"
 
     @pytest.mark.asyncio
-    async def test_cas_rejects_when_bracket_state_is_not_awaiting_entry(self, db):
-        """CAS guard: returns None if bracket_state isn't 'awaiting_entry'."""
+    async def test_cas_rejects_when_status_is_terminal(self, db):
+        """CAS guard: returns None if status is anything other than 'pending'."""
         repo = TradeRepository(db)
         trade_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                status, opened_at, bracket_state)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'pending')
+                                status, opened_at, closed_at)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
             """,
             trade_id,
         )
@@ -2655,27 +2644,32 @@ class TestActivatePendingToOpen:
         result = await repo.activate_pending_to_open(trade_id)
         assert result is None
 
-        row = await db.fetchrow("SELECT status, bracket_state FROM trades WHERE id = $1", trade_id)
-        assert row["status"] == "pending"
-        assert row["bracket_state"] == "pending"
+        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+        assert row["status"] == "cancelled"
 
 
 class TestResetPendingForResubmit:
     """Tests for reset_pending_for_resubmit — atomic broker-state reset used
-    by the edit cancel-and-recreate flow."""
+    by the edit cancel-and-recreate flow.
+
+    Post-migration 145: trades.bracket_state was dropped. The CAS guard is
+    now on status alone: 'cancelled' or 'pending' → 'pending'; brackets
+    with no broker order IDs bound are deleted so the next submit can
+    reuse tp_rank.
+    """
 
     @pytest.mark.asyncio
     async def test_resets_cancelled_row_to_pending(self, db):
-        """After bracket.request_close cancels the parents (bracket_state='cancelled'),
-        the reset moves bracket_state back to 'pending' so submit_bracket's CAS
+        """After bracket.request_close cancels the parents (status='cancelled'),
+        the reset moves status back to 'pending' so submit_bracket's CAS
         will accept the row."""
         repo = TradeRepository(db)
         trade_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                status, opened_at, bracket_state)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'cancelled')
+                                status, opened_at, closed_at)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
             """,
             trade_id,
         )
@@ -2683,19 +2677,19 @@ class TestResetPendingForResubmit:
         result = await repo.reset_pending_for_resubmit(trade_id)
 
         assert result is not None
-        assert result["bracket_state"] == "pending"
+        assert result["status"] == "pending"
 
     @pytest.mark.asyncio
     async def test_idempotent_on_already_pending_row(self, db):
-        """A row that's already pending (no broker order ever placed) accepts
-        the reset as a no-op equivalent."""
+        """A row that's already pending accepts the reset as a no-op
+        equivalent (CAS still matches because the WHERE includes 'pending')."""
         repo = TradeRepository(db)
         trade_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                status, opened_at, bracket_state)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'pending')
+                                status, opened_at)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW())
             """,
             trade_id,
         )
@@ -2703,19 +2697,19 @@ class TestResetPendingForResubmit:
         result = await repo.reset_pending_for_resubmit(trade_id)
 
         assert result is not None
-        assert result["bracket_state"] == "pending"
+        assert result["status"] == "pending"
 
     @pytest.mark.asyncio
-    async def test_cas_rejects_when_bracket_state_is_advanced(self, db):
-        """If a concurrent flow already moved the row to 'awaiting_entry'
-        (e.g., racing reconciler), reset must NOT clobber it."""
+    async def test_cas_rejects_when_status_is_advanced(self, db):
+        """If a concurrent flow already moved the row to 'open', reset
+        must NOT clobber it — the CAS only matches 'pending'/'cancelled'."""
         repo = TradeRepository(db)
         trade_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                status, opened_at, bracket_state)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'awaiting_entry')
+                                status, opened_at)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', NOW())
             """,
             trade_id,
         )
@@ -2724,72 +2718,87 @@ class TestResetPendingForResubmit:
 
         assert result is None
 
-        row = await db.fetchrow("SELECT bracket_state FROM trades WHERE id = $1", trade_id)
-        assert row["bracket_state"] == "awaiting_entry"
+        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+        assert row["status"] == "open"
 
     @pytest.mark.asyncio
-    async def test_deletes_cancelled_bracket_rows(self, db):
-        """submit_bracket's INSERT collides on UNIQUE (trade_id, target_index)
-        when prior bracket rows are left behind by request_close + reset.
-        The reset must drop the cancelled rows so the fresh submit succeeds.
+    async def test_deletes_unbound_bracket_rows(self, db):
+        """submit_bracket's INSERT collides on UNIQUE (trade_id, tp_rank)
+        when prior bracket rows are left behind. The reset must drop
+        rows that haven't bound a broker order id (entry/stop/tp all NULL)
+        so the fresh submit can re-create them.
         """
         repo = TradeRepository(db)
         trade_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                status, opened_at, bracket_state)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'cancelled')
+                                status, opened_at, closed_at)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
             """,
             trade_id,
         )
-        for target_index in (0, 1):
+        # Bracket rows with no broker order ids — created and then aborted
+        # before broker placement.
+        for tp_rank in (1, 2):
             await db.execute(
                 """
-                INSERT INTO trade_brackets (trade_id, target_index, quantity,
-                                            entry_order_id, stop_order_id, tp_order_id,
-                                            bracket_state)
-                VALUES ($1, $2, 1, $3, $4, $5, 'cancelled')
+                INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+                VALUES ($1, $2, 1)
                 """,
                 trade_id,
-                target_index,
-                str(100 + target_index * 3),
-                str(101 + target_index * 3),
-                str(102 + target_index * 3),
+                tp_rank,
             )
 
         result = await repo.reset_pending_for_resubmit(trade_id)
 
         assert result is not None
-        assert result["bracket_state"] == "pending"
+        assert result["status"] == "pending"
         remaining = await db.fetch("SELECT id FROM trade_brackets WHERE trade_id = $1", trade_id)
         assert remaining == [], (
-            "cancelled bracket rows must be deleted so the next "
+            "unbound bracket rows must be deleted so the next "
             "create_brackets_for_trade INSERT can succeed"
         )
 
     @pytest.mark.asyncio
-    async def test_preserves_non_terminal_bracket_rows(self, db):
-        """Defense in depth: a bracket row in an unexpected non-terminal state
-        (e.g., 'open' — shouldn't happen when the trade-level CAS matches, but
-        if it does) must NOT be dropped. The reset cleans up cancelled/pending
-        only; anything else gets preserved for the reconciler to surface.
+    async def test_preserves_bracket_rows_with_live_broker_orders(self, db):
+        """A bracket whose entry order is still alive at the broker must NOT
+        be dropped. The reset only deletes brackets whose every broker-side
+        leg is terminal (Cancelled / Filled / Inactive) so a stuck `pending`
+        edit-recreate path can't wipe orders the reconciler still needs to
+        surface.
         """
         repo = TradeRepository(db)
         trade_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                status, opened_at, bracket_state)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 'cancelled')
+                                status, opened_at, closed_at)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
             """,
             trade_id,
         )
         await db.execute(
             """
-            INSERT INTO trade_brackets (trade_id, target_index, quantity,
-                                        entry_order_id, bracket_state)
-            VALUES ($1, 0, 1, '999', 'open')
+            INSERT INTO trade_brackets (trade_id, tp_rank, quantity,
+                                        ibkr_entry_order_id)
+            VALUES ($1, 1, 1, 999)
+            """,
+            trade_id,
+        )
+        # Live broker order — non-terminal status. The SQL's NOT EXISTS
+        # check sees this row and skips the bracket delete.
+        await db.execute(
+            """
+            INSERT INTO trade_orders_ibkr (
+                keryx_trade_id, ibkr_perm_id, ibkr_order_id, ticker,
+                action, order_type, quantity, status,
+                submitted_at, last_status_at
+            ) VALUES (
+                $1, 9999, 999, 'MES',
+                'BUY', 'LMT', 1, 'Submitted',
+                NOW(), NOW()
+            )
             """,
             trade_id,
         )
@@ -2798,34 +2807,83 @@ class TestResetPendingForResubmit:
 
         assert result is not None
         remaining = await db.fetch(
-            "SELECT bracket_state FROM trade_brackets WHERE trade_id = $1",
+            "SELECT ibkr_entry_order_id FROM trade_brackets WHERE trade_id = $1",
             trade_id,
         )
         assert len(remaining) == 1
-        assert remaining[0]["bracket_state"] == "open"
+        assert remaining[0]["ibkr_entry_order_id"] == 999
+
+    @pytest.mark.asyncio
+    async def test_clears_bracket_rows_when_broker_orders_all_terminal(self, db):
+        """The cancel-and-recreate edit flow leaves the trade_brackets'
+        ibkr_*_order_id columns set, but the corresponding trade_orders_ibkr
+        rows have terminal status (Cancelled) because `request_close` was
+        called first. Those brackets MUST be cleared so the next
+        submit_bracket can INSERT fresh rows under UNIQUE (trade_id, tp_rank).
+        """
+        repo = TradeRepository(db)
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                                status, opened_at, closed_at)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
+            """,
+            trade_id,
+        )
+        await db.execute(
+            """
+            INSERT INTO trade_brackets (trade_id, tp_rank, quantity,
+                                        ibkr_entry_order_id)
+            VALUES ($1, 1, 1, 999)
+            """,
+            trade_id,
+        )
+        await db.execute(
+            """
+            INSERT INTO trade_orders_ibkr (
+                keryx_trade_id, ibkr_perm_id, ibkr_order_id, ticker,
+                action, order_type, quantity, status,
+                submitted_at, last_status_at
+            ) VALUES (
+                $1, 9999, 999, 'MES',
+                'BUY', 'LMT', 1, 'Cancelled',
+                NOW(), NOW()
+            )
+            """,
+            trade_id,
+        )
+
+        result = await repo.reset_pending_for_resubmit(trade_id)
+
+        assert result is not None
+        remaining = await db.fetch("SELECT id FROM trade_brackets WHERE trade_id = $1", trade_id)
+        assert remaining == [], (
+            "brackets whose broker orders are all terminal must be cleared "
+            "to free the UNIQUE (trade_id, tp_rank) slot for resubmit"
+        )
 
     @pytest.mark.asyncio
     async def test_reset_does_not_touch_other_trades_brackets(self, db):
         """The DELETE in the CTE must be scoped to the target trade_id — a bug
-        where it dropped all cancelled brackets repo-wide would silently wreck
+        where it dropped all unbound brackets repo-wide would silently wreck
         every trade's history on every edit."""
         repo = TradeRepository(db)
         target_trade = uuid4()
         bystander = uuid4()
-        for tid, bstate in ((target_trade, "cancelled"), (bystander, "cancelled")):
+        for tid in (target_trade, bystander):
             await db.execute(
                 """
                 INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
-                                    status, opened_at, bracket_state)
-                VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), $2)
+                                    status, opened_at, closed_at)
+                VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
                 """,
                 tid,
-                bstate,
             )
             await db.execute(
                 """
-                INSERT INTO trade_brackets (trade_id, target_index, quantity, bracket_state)
-                VALUES ($1, 0, 1, 'cancelled')
+                INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+                VALUES ($1, 1, 1)
                 """,
                 tid,
             )

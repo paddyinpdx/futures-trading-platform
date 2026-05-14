@@ -1150,10 +1150,14 @@ class TestEvaluateMarginTrim:
         assert partial == []
         assert full[0].trade_id == t1["id"]
 
-    def test_remaining_quantity_fallback_to_quantity(self):
-        """Falls back to 'quantity' when 'remaining_quantity' is missing."""
-        trade = _trade(entry_price=6030.0, quantity=3)
-        del trade["remaining_quantity"]  # simulate old trade without remaining_quantity
+    def test_remaining_quantity_fallback_to_initial_quantity(self):
+        """Falls back to 'initial_quantity' when 'remaining_quantity' is missing.
+
+        Post-migration 145: trades.quantity is dropped. The fallback target
+        is initial_quantity (the immutable original).
+        """
+        trade = _trade(entry_price=6030.0, initial_quantity=3, remaining_quantity=3)
+        del trade["remaining_quantity"]  # simulate row read where col was NULL
         trades = [trade]
 
         # 3 contracts, limit 2 → partial-close 1 (single trade, can't full-close)
@@ -1163,14 +1167,14 @@ class TestEvaluateMarginTrim:
         assert partial[0].quantity == 1
 
     def test_quantity_fallback_to_one(self):
-        """Falls back to 1 when both remaining_quantity and quantity are missing."""
+        """Falls back to 1 when both remaining_quantity and initial_quantity are missing."""
         trade = _trade(entry_price=6030.0)
         del trade["remaining_quantity"]
-        del trade["quantity"]
+        del trade["initial_quantity"]
         trades = [trade, _trade(entry_price=6000.0)]
         # Remove remaining_quantity from second too
         del trades[1]["remaining_quantity"]
-        del trades[1]["quantity"]
+        del trades[1]["initial_quantity"]
 
         # 2 contracts (1 each), limit 1 → close 1
         full, partial = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)

@@ -17,6 +17,7 @@ them, move them up.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Optional, TypedDict, cast
 from uuid import UUID
@@ -58,7 +59,7 @@ class TradeOrderKeryxInput(TypedDict, total=False):
     ibkr_order_id: Optional[int]
 
 
-# Valid order_role values mirror the CHECK constraint in migration 145.
+# Valid order_role values mirror the trade_orders_keryx CHECK constraint.
 ORDER_ROLES: tuple[str, ...] = ("entry", "stop_loss", "take_profit", "exit")
 
 
@@ -240,16 +241,18 @@ class TradeOrderKeryxRepository(BaseRepository):
         clears. Use a single SQL UPDATE so concurrent edits on different
         legs don't clobber each other.
         """
+        # asyncpg requires a JSON string for jsonb columns; serialize dicts.
+        encoded = json.dumps(pending_modification) if pending_modification is not None else None
         result = await self.execute(
             """
             UPDATE trade_orders_keryx
             SET pending_since = NOW(),
-                pending_modification = $2,
+                pending_modification = $2::jsonb,
                 updated_at = NOW()
             WHERE id = $1
             """,
             leg_id,
-            pending_modification,
+            encoded,
         )
         return self.parse_row_count(result) > 0
 

@@ -46,19 +46,20 @@ export interface Target {
 
 /** One IBKR native bracket (parent + SL + TP) backing a slot of a Keryx trade.
  * Trades have one row per take-profit slot; the trade card joins
- * target_index back to targets[] for the TP price and reads stop.price for SL.
+ * tp_rank back to targets[] for the TP price and reads stop.price for SL.
+ *
+ * Post-migration 145: per-leg status columns are gone. The backend derives
+ * bracket lifecycle from trade_orders_keryx + trade_orders_ibkr and surfaces
+ * the result in `derived_state`.
  */
 export interface Bracket {
   id: string
-  target_index: number
+  tp_rank: number // 1 or 2 (1-based)
   quantity: number
-  entry_order_id: string | null
-  stop_order_id: string | null
-  tp_order_id: string | null
-  parent_status: string | null
-  stop_status: string | null
-  tp_status: string | null
-  bracket_state: string
+  ibkr_entry_order_id: number | null
+  ibkr_stop_order_id: number | null
+  ibkr_tp_order_id: number | null
+  derived_state?: string | null
 }
 
 /** A target as edited in the dialog/editor — flatter than Target. */
@@ -79,7 +80,6 @@ export interface Position {
   direction: 'long' | 'short'
   // Instrument type: 'future' for MES/MNQ, 'stock' for SPY/QQQ (derived from ticker)
   instrument_type: 'future' | 'stock'
-  quantity: number
   contract_multiplier: number
   entry_price: number
   exit_price?: number
@@ -94,24 +94,24 @@ export interface Position {
   max_drawdown_dollars: number
   exit_reason?: string
   tighter_stop_triggered: boolean
-  tags: string
   manual: boolean
   qualification_details: Record<string, unknown> | null
   trade_alert: TradeAlertInfo | null
-  price_source: string
   price_updated_at?: string
   // Price-based management fields
   price_profit_target?: number | null
   stop?: StopInfo | null
   // Scale-out fields
-  initial_quantity?: number
+  initial_quantity: number
   remaining_quantity?: number
   partial_exits?: PartialExit[] // For open trades with partial closes
   realized_pnl_dollars?: number // Sum of P&L from partial exits
   exits?: PartialExit[] // For closed trades (all exits)
   targets?: Target[] // Tiered take profit targets
-  status?: 'pending' | 'open' | 'closing' | 'closed' | 'cancelled' | 'expired' | 'invalidated'
-  // Pending order fields
+  // Post-migration 145: status enum collapsed to 6 values; the former
+  // 'expired' / 'invalidated' both fold into 'cancelled'.
+  status?: 'pending_approval' | 'pending' | 'open' | 'closing' | 'closed' | 'cancelled'
+  // Pending order fields (sourced from trade_orders_keryx entry leg server-side)
   limit_price?: number | null
   backtest_run_id?: string | null
   trade_mode?: 'live' | 'paper' | 'sim'

@@ -69,7 +69,7 @@ class TestSPXAlertStorage:
         """SPX alerts store in trade_alerts with correct source and direction."""
         alert_id = uuid4()
         await db.execute(
-            """INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            """INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
                VALUES ($1, $2, $3, $4, $5, $6)""",
             alert_id,
             "SPX",
@@ -80,12 +80,12 @@ class TestSPXAlertStorage:
         )
 
         row = await db.fetchrow(
-            "SELECT ticker, source, direction FROM trade_alerts WHERE id = $1",
+            "SELECT ticker, source, bias FROM trade_alerts WHERE id = $1",
             alert_id,
         )
         assert row["ticker"] == "SPX"
         assert row["source"] == source
-        assert row["direction"] == direction
+        assert row["bias"] == direction
 
 
 class TestTradeOpeningSkip:

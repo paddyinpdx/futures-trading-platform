@@ -168,12 +168,12 @@ class TestTransformPendingTrade:
         assert result["limit_price"] == 6940.0
         assert isinstance(result["limit_price"], float)
 
-    def test_converts_quantity(self, sample_pending_trade):
-        """Should include quantity in output."""
-        sample_pending_trade["quantity"] = 2
+    def test_includes_initial_quantity(self, sample_pending_trade):
+        """Should include initial_quantity in output (post-migration 145, quantity column dropped)."""
+        sample_pending_trade["initial_quantity"] = 2
         result = transform_pending_trade(sample_pending_trade)
 
-        assert result["quantity"] == 2
+        assert result["initial_quantity"] == 2
 
     def test_extracts_stop_loss_from_exit_settings(self, sample_pending_trade):
         """Should extract stop loss from exit_settings via transform_target_fields."""
@@ -222,7 +222,7 @@ class TestTransformPendingTrade:
             "ticker",
             "direction",
             "status",
-            "quantity",
+            "initial_quantity",
             "opened_at",
             "entry_price",
             "trading_account",
@@ -679,18 +679,18 @@ class TestTransformPartialExitFields:
 
         assert result["realized_pnl_dollars"] == 90.0
 
-    def test_falls_back_to_quantity_when_missing(self):
-        """Should use quantity if initial/remaining not set."""
-        trade = {"quantity": 10}
+    def test_defaults_to_one_when_initial_quantity_missing(self):
+        """Should default initial_quantity to 1 when missing (post-migration 145, quantity column dropped)."""
+        trade: dict = {}
 
         result = transform_partial_exit_fields(trade)
 
-        assert result["initial_quantity"] == 10
-        assert result["remaining_quantity"] == 10
+        assert result["initial_quantity"] == 1
+        assert result["remaining_quantity"] == 1
 
     def test_remaining_quantity_zero_not_treated_as_falsy(self):
         """remaining_quantity=0 (fully closed) must not fall back to initial_quantity."""
-        trade = {"quantity": 5, "initial_quantity": 5, "remaining_quantity": 0}
+        trade = {"initial_quantity": 5, "remaining_quantity": 0}
 
         result = transform_partial_exit_fields(trade)
 
@@ -718,8 +718,8 @@ class TestTransformPendingTradePartialExit:
 
         assert result["initial_quantity"] == 10
 
-    def test_initial_quantity_falls_back_to_quantity(self):
-        """Should use quantity if initial_quantity not set."""
+    def test_initial_quantity_defaults_to_one_when_missing(self):
+        """Should default initial_quantity to 1 when missing (post-migration 145, quantity column dropped)."""
         trade = {
             "id": "test-id",
             "opened_at": datetime.now(pytz.UTC),
@@ -728,12 +728,11 @@ class TestTransformPendingTradePartialExit:
             "status": "pending",
             "direction": "long",
             "entry_price": Decimal("6950.00"),
-            "quantity": 5,
         }
 
         result = transform_pending_trade(trade)
 
-        assert result["initial_quantity"] == 5
+        assert result["initial_quantity"] == 1
 
 
 class TestTransformBaseTradeFieldsTvid:

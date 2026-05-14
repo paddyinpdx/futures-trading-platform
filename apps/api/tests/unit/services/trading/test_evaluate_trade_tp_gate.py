@@ -1,10 +1,13 @@
 """Tests for the TP-leg gate in _exit_orchestration.evaluate_trade.
 
 Symmetric twin of test_exit_orchestration_brackets_gate.py for the TP leg.
-When bracket_state is in KERYX_PRICE_EXIT_BLOCKED_STATES, the TP price-tick
-loop must NOT generate partial-close decisions — IBKR's bracket TP-limit is
-the authoritative trigger and Keryx racing it would over-close (the
-symmetric twin of the 2026-05-08 trade 3dc801cd SL incident).
+When the derived bracket state is in KERYX_PRICE_EXIT_BLOCKED_STATES, the
+TP price-tick loop must NOT generate partial-close decisions — IBKR's
+bracket TP-limit is the authoritative trigger and Keryx racing it would
+over-close (the symmetric twin of the 2026-05-08 trade 3dc801cd SL incident).
+
+Post-migration 145: bracket_state was dropped from trades; callers pass
+the derived value via the `derived_bracket_state` key on the trade dict.
 
 See plans/naked-position-structural-fix.md F1 + F11.
 """
@@ -24,7 +27,7 @@ from services.trading._exit_orchestration import evaluate_trade
 
 def _make_trade_with_tp(
     *,
-    bracket_state: str = "pending",
+    derived_bracket_state: str = "",
     direction: str = "long",
     entry_price: float = 6050.0,
     tp_points: float = 10.0,
@@ -49,10 +52,10 @@ def _make_trade_with_tp(
         "ticker": "MES",
         "direction": direction,
         "entry_price": entry_price,
-        "quantity": 1,
+        "initial_quantity": 1,
         "remaining_quantity": 1,
         "exit_settings": json.dumps(exit_settings),
-        "bracket_state": bracket_state,
+        "derived_bracket_state": derived_bracket_state,
         "tighter_stop_triggered": False,
         "peak_pnl_pts": 0,
         "max_drawdown_pts": 0,
@@ -66,16 +69,16 @@ def _now_utc() -> datetime:
 
 
 @pytest.mark.parametrize(
-    "bracket_state",
-    ["open", "awaiting_entry", "modifying", "degraded", "closing"],
+    "derived_bracket_state",
+    ["open", "awaiting_entry", "modifying", "closing"],
 )
-def test_tp_partial_close_skipped_when_price_exit_blocked(bracket_state: str):
+def test_tp_partial_close_skipped_when_price_exit_blocked(derived_bracket_state: str):
     """For each KERYX_PRICE_EXIT_BLOCKED_STATES value, hitting the TP price
     must NOT generate a partial-close decision. IBKR's bracket TP-limit is
     the authoritative trigger; handle_tp_fill on the actual fill event is
     the only path permitted to close a TP slice.
     """
-    trade = _make_trade_with_tp(bracket_state=bracket_state, tp_points=10.0)
+    trade = _make_trade_with_tp(derived_bracket_state=derived_bracket_state, tp_points=10.0)
 
     eval_ = evaluate_trade(
         trade=cast(TradeRow, trade),
@@ -86,21 +89,21 @@ def test_tp_partial_close_skipped_when_price_exit_blocked(bracket_state: str):
     )
 
     assert eval_.partial_closes == [], (
-        f"bracket_state={bracket_state!r} must suppress price-tick TP partial "
-        f"close; got {eval_.partial_closes!r}"
+        f"derived_bracket_state={derived_bracket_state!r} must suppress price-tick "
+        f"TP partial close; got {eval_.partial_closes!r}"
     )
 
 
 @pytest.mark.parametrize(
-    "bracket_state",
+    "derived_bracket_state",
     ["pending", "closed", "cancelled", ""],
 )
-def test_tp_partial_close_runs_when_price_exit_not_blocked(bracket_state: str):
-    """When bracket_state is NOT in KERYX_PRICE_EXIT_BLOCKED_STATES, the TP
-    loop continues to fire — backtest, recovery, and post-close paths rely
-    on this fallback.
+def test_tp_partial_close_runs_when_price_exit_not_blocked(derived_bracket_state: str):
+    """When derived_bracket_state is NOT in KERYX_PRICE_EXIT_BLOCKED_STATES,
+    the TP loop continues to fire — backtest, recovery, and post-close
+    paths rely on this fallback.
     """
-    trade = _make_trade_with_tp(bracket_state=bracket_state, tp_points=10.0)
+    trade = _make_trade_with_tp(derived_bracket_state=derived_bracket_state, tp_points=10.0)
 
     eval_ = evaluate_trade(
         trade=cast(TradeRow, trade),
@@ -111,20 +114,20 @@ def test_tp_partial_close_runs_when_price_exit_not_blocked(bracket_state: str):
     )
 
     assert len(eval_.partial_closes) == 1, (
-        f"bracket_state={bracket_state!r} must NOT suppress the price-tick "
-        f"TP loop; got {eval_.partial_closes!r}"
+        f"derived_bracket_state={derived_bracket_state!r} must NOT suppress the "
+        f"price-tick TP loop; got {eval_.partial_closes!r}"
     )
     pc = eval_.partial_closes[0]
     assert pc.exit_reason == "tp:tp1"
     assert pc.quantity == 1
 
 
-def test_backtest_trade_with_no_bracket_state_runs_tp_check():
-    """Backtest trades have empty bracket_state; the gate must be transparent
-    so backtest TP exits work as designed.
+def test_backtest_trade_with_no_derived_state_runs_tp_check():
+    """Backtest trades have empty derived_bracket_state; the gate must be
+    transparent so backtest TP exits work as designed.
     """
     backtest_run_id = uuid4()
-    trade = _make_trade_with_tp(bracket_state="", backtest_run_id=backtest_run_id)
+    trade = _make_trade_with_tp(derived_bracket_state="", backtest_run_id=backtest_run_id)
 
     eval_ = evaluate_trade(
         trade=cast(TradeRow, trade),

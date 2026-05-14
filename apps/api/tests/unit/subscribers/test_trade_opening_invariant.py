@@ -45,8 +45,8 @@ async def _insert_alert_and_qualification(db) -> tuple[str, str]:
 
     await db.execute(
         """
-        INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
-        VALUES ($1, 'MES', 'REV', 'long', 6000.00, 'REV|MES|long|6000')
+        INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
+        VALUES ($1, 'MES', 'REV', 'bullish', 6000.00, 'REV|MES|bullish|6000')
         """,
         alert_id,
     )

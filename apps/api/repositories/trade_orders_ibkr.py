@@ -5,6 +5,10 @@ modifications, cancellation, fill). Mirrors trade_executions_ibkr but covers
 ALL orders, not just the fills subset — so an operator diagnosing an incident
 can see cancelled and never-filled orders without leaving Keryx.
 
+IBKR-identifier columns carry the `ibkr_` prefix to make cross-system
+linkage obvious at every call site; the Keryx-side linkage column is
+`keryx_trade_id`.
+
 Types (TradeOrderIbkrRow, TradeOrderIbkrInput) live here rather than in
 domain/types.py because they're scoped to this single feature; if a future
 consumer needs them elsewhere, move them up.
@@ -26,9 +30,9 @@ class TradeOrderIbkrRow(TypedDict, total=False):
     """Raw database row from trade_orders_ibkr table."""
 
     id: UUID
-    perm_id: int
-    order_id: int
-    trade_id: Optional[UUID]
+    ibkr_perm_id: int
+    ibkr_order_id: int
+    keryx_trade_id: Optional[UUID]
     ticker: str
     contract_ticker: Optional[str]
     action: str
@@ -37,9 +41,7 @@ class TradeOrderIbkrRow(TypedDict, total=False):
     limit_price: Optional[Decimal]
     aux_price: Optional[Decimal]
     tif: Optional[str]
-    oca_group: Optional[str]
-    oca_type: Optional[int]
-    parent_order_id: Optional[int]
+    ibkr_parent_order_id: Optional[int]
     transmit: Optional[bool]
     outside_rth: Optional[bool]
     client_id: Optional[int]
@@ -56,9 +58,9 @@ class TradeOrderIbkrRow(TypedDict, total=False):
 class TradeOrderIbkrInput(TypedDict, total=False):
     """Input data for upserting an IBKR order record (full lifecycle row)."""
 
-    perm_id: int
-    order_id: int
-    trade_id: Optional[UUID]
+    ibkr_perm_id: int
+    ibkr_order_id: int
+    keryx_trade_id: Optional[UUID]
     ticker: str
     contract_ticker: Optional[str]
     action: str
@@ -67,9 +69,7 @@ class TradeOrderIbkrInput(TypedDict, total=False):
     limit_price: Optional[float]
     aux_price: Optional[float]
     tif: Optional[str]
-    oca_group: Optional[str]
-    oca_type: Optional[int]
-    parent_order_id: Optional[int]
+    ibkr_parent_order_id: Optional[int]
     transmit: Optional[bool]
     outside_rth: Optional[bool]
     client_id: Optional[int]
@@ -85,7 +85,7 @@ class TradeOrderIbkrRepository(BaseRepository):
     """Repository for IBKR order lifecycle records."""
 
     async def upsert(self, data: TradeOrderIbkrInput) -> Optional[UUID]:
-        """Insert or update an order record by perm_id (the IBKR-stable key).
+        """Insert or update an order record by ibkr_perm_id (the IBKR-stable key).
 
         Idempotent — repeated events for the same order roll forward into the
         same row. Updates on conflict: status, filled_qty, remaining_qty,
@@ -95,24 +95,24 @@ class TradeOrderIbkrRepository(BaseRepository):
         row = await self.fetchrow(
             """
             INSERT INTO trade_orders_ibkr (
-                perm_id, order_id, trade_id, ticker, contract_ticker,
+                ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker, contract_ticker,
                 action, order_type, quantity, limit_price, aux_price,
-                tif, oca_group, oca_type, parent_order_id, transmit, outside_rth,
+                tif, ibkr_parent_order_id, transmit, outside_rth,
                 client_id, status, filled_qty, remaining_qty, avg_fill_price,
                 submitted_at, last_status_at, updated_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
-                $11, $12, $13, $14, $15, $16,
-                $17, $18, $19, $20, $21,
-                $22, $23, NOW()
+                $11, $12, $13, $14,
+                $15, $16, $17, $18, $19,
+                $20, $21, NOW()
             )
-            ON CONFLICT (perm_id) DO UPDATE SET
-                -- Sync-pulled completed orders return order_id=0 / client_id=0 for orders
+            ON CONFLICT (ibkr_perm_id) DO UPDATE SET
+                -- Sync-pulled completed orders return ibkr_order_id=0 / client_id=0 for orders
                 -- that finished in a prior session. Don't let those zero sentinels clobber
                 -- a real value captured earlier from a real-time event.
-                order_id = COALESCE(NULLIF(EXCLUDED.order_id, 0), trade_orders_ibkr.order_id),
-                trade_id = COALESCE(EXCLUDED.trade_id, trade_orders_ibkr.trade_id),
+                ibkr_order_id = COALESCE(NULLIF(EXCLUDED.ibkr_order_id, 0), trade_orders_ibkr.ibkr_order_id),
+                keryx_trade_id = COALESCE(EXCLUDED.keryx_trade_id, trade_orders_ibkr.keryx_trade_id),
                 client_id = COALESCE(NULLIF(EXCLUDED.client_id, 0), trade_orders_ibkr.client_id),
                 quantity = EXCLUDED.quantity,
                 limit_price = EXCLUDED.limit_price,
@@ -125,9 +125,9 @@ class TradeOrderIbkrRepository(BaseRepository):
                 updated_at = NOW()
             RETURNING id
             """,
-            data["perm_id"],
-            data["order_id"],
-            data.get("trade_id"),
+            data["ibkr_perm_id"],
+            data["ibkr_order_id"],
+            data.get("keryx_trade_id"),
             data["ticker"],
             data.get("contract_ticker"),
             data["action"],
@@ -136,9 +136,7 @@ class TradeOrderIbkrRepository(BaseRepository):
             data.get("limit_price"),
             data.get("aux_price"),
             data.get("tif"),
-            data.get("oca_group"),
-            data.get("oca_type"),
-            data.get("parent_order_id"),
+            data.get("ibkr_parent_order_id"),
             data.get("transmit"),
             data.get("outside_rth"),
             data.get("client_id"),
@@ -155,13 +153,13 @@ class TradeOrderIbkrRepository(BaseRepository):
         """Get all orders linked to a trade, ordered by submitted_at."""
         rows = await self.fetch(
             """
-            SELECT id, perm_id, order_id, trade_id, ticker, contract_ticker,
+            SELECT id, ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker, contract_ticker,
                    action, order_type, quantity, limit_price, aux_price,
-                   tif, oca_group, oca_type, parent_order_id, transmit, outside_rth,
+                   tif, ibkr_parent_order_id, transmit, outside_rth,
                    client_id, status, filled_qty, remaining_qty, avg_fill_price,
                    submitted_at, last_status_at, created_at, updated_at
             FROM trade_orders_ibkr
-            WHERE trade_id = $1
+            WHERE keryx_trade_id = $1
             ORDER BY submitted_at ASC
             """,
             trade_id,
@@ -179,9 +177,9 @@ class TradeOrderIbkrRepository(BaseRepository):
         start_utc, end_utc = session_range_utc(target_date)
         rows = await self.fetch(
             """
-            SELECT id, perm_id, order_id, trade_id, ticker, contract_ticker,
+            SELECT id, ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker, contract_ticker,
                    action, order_type, quantity, limit_price, aux_price,
-                   tif, oca_group, oca_type, parent_order_id, transmit, outside_rth,
+                   tif, ibkr_parent_order_id, transmit, outside_rth,
                    client_id, status, filled_qty, remaining_qty, avg_fill_price,
                    submitted_at, last_status_at, created_at, updated_at
             FROM trade_orders_ibkr

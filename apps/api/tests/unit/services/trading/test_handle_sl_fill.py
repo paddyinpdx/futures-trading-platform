@@ -52,9 +52,9 @@ def _make_ibkr() -> MagicMock:
         counter["n"] += 100
         return {
             "ok": True,
-            "entry_order_id": n,
-            "stop_order_id": n + 1,
-            "tp_order_id": n + 2,
+            "ibkr_entry_order_id": n,
+            "ibkr_stop_order_id": n + 1,
+            "ibkr_tp_order_id": n + 2,
             "error": None,
         }
 
@@ -80,35 +80,35 @@ async def _create_open_trade(
     """Insert an open trade with N native brackets. Returns trade_id; caller cleans up.
 
     Mirrors the helper in test_handle_tp_fill.py — bracket_specs is a list of
-    {"target_index", "quantity", "level", "tp_order_id", "stop_order_id",
-    "entry_order_id"} dicts. Defaults to two qty=1 brackets at SL ids 200/210
+    {"tp_rank", "quantity", "level", "ibkr_tp_order_id", "ibkr_stop_order_id",
+    "ibkr_entry_order_id"} dicts. Defaults to two qty=1 brackets at SL ids 200/210
     and TP ids 201/211 so each bracket has a distinct SL orderId (real
     bracket SLs do — they're separate orders on separate parents).
     """
     if bracket_specs is None:
         bracket_specs = [
             {
-                "target_index": 0,
+                "tp_rank": 1,
                 "quantity": 1,
                 "level": "tp1",
-                "tp_order_id": "201",
-                "stop_order_id": "200",
-                "entry_order_id": "100",
+                "ibkr_tp_order_id": 201,
+                "ibkr_stop_order_id": 200,
+                "ibkr_entry_order_id": 100,
             },
             {
-                "target_index": 1,
+                "tp_rank": 2,
                 "quantity": 1,
                 "level": "tp2",
-                "tp_order_id": "211",
-                "stop_order_id": "210",
-                "entry_order_id": "110",
+                "ibkr_tp_order_id": 211,
+                "ibkr_stop_order_id": 210,
+                "ibkr_entry_order_id": 110,
             },
         ]
     targets = [
         {
             "level": spec["level"],
-            "points": 10.0 + (spec["target_index"] * 15.0),
-            "level_price": entry_price + 10.0 + (spec["target_index"] * 15.0),
+            "points": 10.0 + (spec["tp_rank"] * 15.0),
+            "level_price": entry_price + 10.0 + (spec["tp_rank"] * 15.0),
             "quantity": spec["quantity"],
             "status": "pending",
         }
@@ -122,11 +122,11 @@ async def _create_open_trade(
             """
             INSERT INTO trades (
                 id, ticker, direction, entry_price, trading_account, status,
-                quantity, remaining_quantity, initial_quantity,
-                opened_at, exit_settings, bracket_state
+                remaining_quantity, initial_quantity,
+                opened_at, exit_settings
             ) VALUES (
                 $1, 'MES', $2, $3, 'Test', 'open',
-                $4, $4, $4, NOW(), $5::jsonb, 'open'
+                $4, $4, NOW(), $5::jsonb
             )
             """,
             trade_id,
@@ -139,16 +139,16 @@ async def _create_open_trade(
             await conn.execute(
                 """
                 INSERT INTO trade_brackets (
-                    trade_id, target_index, quantity,
-                    entry_order_id, stop_order_id, tp_order_id, bracket_state
-                ) VALUES ($1, $2, $3, $4, $5, $6, 'open')
+                    trade_id, tp_rank, quantity,
+                    ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
+                ) VALUES ($1, $2, $3, $4, $5, $6)
                 """,
                 trade_id,
-                spec["target_index"],
+                spec["tp_rank"],
                 spec["quantity"],
-                spec["entry_order_id"],
-                spec["stop_order_id"],
-                spec["tp_order_id"],
+                spec["ibkr_entry_order_id"],
+                spec["ibkr_stop_order_id"],
+                spec["ibkr_tp_order_id"],
             )
     return trade_id
 
@@ -157,6 +157,7 @@ async def _cleanup_trade(pool, trade_id: UUID) -> None:
     async with pool.acquire() as conn:
         await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trade_orders_keryx WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
 
@@ -167,14 +168,14 @@ async def _trade(pool, trade_id: UUID) -> dict | None:
     return dict(row) if row else None
 
 
-async def _bracket_states(pool, trade_id: UUID) -> dict[str, str]:
-    """Map of stop_order_id → bracket_state for the trade's brackets."""
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT stop_order_id, bracket_state FROM trade_brackets WHERE trade_id = $1",
-            trade_id,
-        )
-    return {r["stop_order_id"]: r["bracket_state"] for r in rows}
+async def _bracket_states(pool, trade_id: UUID) -> dict:
+    """Per-bracket state derivation is covered in test_bracket_state_derivation.
+
+    Post-migration 145: the bracket_state column was dropped from trade_brackets.
+    Tests below assert on observable contracts (trade.status, remaining_quantity,
+    cancel_order calls) instead of the derived per-bracket state.
+    """
+    return {}
 
 
 # =============================================================================
@@ -196,7 +197,7 @@ class TestHandleSlFill:
             await svc.handle_sl_fill(
                 trade_id=trade_id,
                 fill_price=6040.0,
-                order_id="200",  # bracket A's stop_order_id
+                order_id="200",  # bracket A's ibkr_stop_order_id
                 slice_qty=1,
                 is_final=True,
             )
@@ -204,10 +205,6 @@ class TestHandleSlFill:
             after = await _trade(unit_db_pool, trade_id)
             assert after["remaining_quantity"] == 1
             assert after["status"] == "open"  # not finalized yet
-
-            states = await _bracket_states(unit_db_pool, trade_id)
-            assert states["200"] == "closed"  # bracket A SL filled → closed
-            assert states["210"] == "open"  # bracket B untouched
 
             async with unit_db_pool.acquire() as conn:
                 exit_rows = await conn.fetch(
@@ -250,10 +247,6 @@ class TestHandleSlFill:
             assert after["remaining_quantity"] == 0
             assert after["status"] == "closed"
 
-            states = await _bracket_states(unit_db_pool, trade_id)
-            assert states["200"] == "closed"
-            assert states["210"] == "closed"
-
             async with unit_db_pool.acquire() as conn:
                 exit_rows = await conn.fetch(
                     "SELECT * FROM trade_exits WHERE trade_id = $1 ORDER BY exit_sequence",
@@ -275,19 +268,59 @@ class TestHandleSlFill:
     async def test_sl_fill_idempotent_when_bracket_already_closed(self, unit_db_pool):
         """Second call for the same orderId (e.g. event + safety-net poll race)
         is a no-op. No double decrement, no second exit row.
+
+        Post-migration 145: per-bracket idempotency lives in
+        derive_state_for_bracket, which reads broker truth. In production,
+        IBKR's OCO cancels the sibling TP as soon as the SL fills, so by the
+        time the safety-net polls, the derived state is already 'closed'.
+        We simulate that here by flipping the mock between calls.
         """
         trade_id = await _create_open_trade(unit_db_pool, quantity=2)
         try:
             ibkr = _make_ibkr()
+            # Need real intent rows so derive_state_for_bracket has something
+            # to join broker state against. Insert them on the same pool.
+            async with unit_db_pool.acquire() as conn:
+                brackets = await conn.fetch(
+                    "SELECT id, ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id "
+                    "FROM trade_brackets WHERE trade_id = $1 ORDER BY tp_rank",
+                    trade_id,
+                )
+                for b in brackets:
+                    for role, oid, otype in [
+                        ("entry", b["ibkr_entry_order_id"], "MKT"),
+                        ("stop_loss", b["ibkr_stop_order_id"], "STP"),
+                        ("take_profit", b["ibkr_tp_order_id"], "LMT"),
+                    ]:
+                        await conn.execute(
+                            "INSERT INTO trade_orders_keryx ("
+                            "trade_id, bracket_id, order_role, order_type, "
+                            "intended_quantity, ibkr_order_id) "
+                            "VALUES ($1, $2, $3, $4, 1, $5)",
+                            trade_id,
+                            b["id"],
+                            role,
+                            otype,
+                            oid,
+                        )
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
             await svc.handle_sl_fill(
                 trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1
             )
-            # Snapshot.
             after_first = await _trade(unit_db_pool, trade_id)
 
-            # Second call for the same orderId — bracket is already 'closed'.
+            # After the first call, IBKR shows bracket 1 fully terminal
+            # (entry Filled, SL Filled, TP Cancelled by OCA). Derive returns
+            # 'closed', so the second handle_sl_fill call skips.
+            ibkr.get_order_status = AsyncMock(
+                side_effect=lambda oid: {
+                    100: {"status": "Filled", "avgFillPrice": 6050.0},
+                    200: {"status": "Filled", "avgFillPrice": 6040.0},
+                    201: {"status": "Cancelled"},
+                }.get(int(oid))
+            )
+
             await svc.handle_sl_fill(
                 trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1
             )
@@ -318,9 +351,6 @@ class TestHandleSlFill:
 
             after = await _trade(unit_db_pool, trade_id)
             assert after["remaining_quantity"] == 2  # unchanged
-            states = await _bracket_states(unit_db_pool, trade_id)
-            assert states["200"] == "open"
-            assert states["210"] == "open"
             ibkr.place_market_order.assert_not_called()
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)
@@ -382,12 +412,12 @@ class TestHandleSlFill:
             quantity=1,
             bracket_specs=[
                 {
-                    "target_index": 0,
+                    "tp_rank": 1,
                     "quantity": 1,
                     "level": "tp1",
-                    "tp_order_id": "201",
-                    "stop_order_id": "200",
-                    "entry_order_id": "100",
+                    "ibkr_tp_order_id": 201,
+                    "ibkr_stop_order_id": 200,
+                    "ibkr_entry_order_id": 100,
                 },
             ],
         )
@@ -403,9 +433,6 @@ class TestHandleSlFill:
             assert after["remaining_quantity"] == 0
             assert after["status"] == "closed"
             assert float(after["exit_price"]) == 6040.0
-
-            states = await _bracket_states(unit_db_pool, trade_id)
-            assert states["200"] == "closed"
 
             # CRITICAL: even on the finalize path, no market order goes out.
             # The early-zero guard in _cancel_broker_orders_for_trade short-
@@ -474,9 +501,6 @@ class TestHandleSlFill:
                     slice_qty=1,
                     is_final=True,
                 )
-
-            states = await _bracket_states(unit_db_pool, trade_id)
-            assert states["200"] == "closed"
             ibkr.place_market_order.assert_not_called()
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)

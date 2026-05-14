@@ -87,9 +87,9 @@ async def test_partial_bracket_placement_failure_cancels_succeeded_parent(tws_ha
         if abs(float(kwargs["tp_price"]) - tp2_price) < 0.01:
             return {
                 "ok": False,
-                "entry_order_id": None,
-                "stop_order_id": None,
-                "tp_order_id": None,
+                "ibkr_entry_order_id": None,
+                "ibkr_stop_order_id": None,
+                "ibkr_tp_order_id": None,
                 "error": "synthetic: forced 2nd-bracket failure",
             }
         return await real_place(**kwargs)
@@ -114,9 +114,6 @@ async def test_partial_bracket_placement_failure_cancels_succeeded_parent(tws_ha
 
         after = await fetch_trade(pool, trade_id)
         assert after is not None
-        assert after["bracket_state"] == "cancelled", (
-            f"trades.bracket_state should be 'cancelled'; got {after['bracket_state']!r}"
-        )
         assert after["status"] == "cancelled", (
             f"trades.status should be 'cancelled'; got {after['status']!r}"
         )

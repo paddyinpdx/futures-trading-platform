@@ -94,7 +94,7 @@ async def _insert_alert_and_qualification(
     qual_id = uuid4()
     await db_pool.execute(
         """
-        INSERT INTO trade_alerts (id, ticker, source, direction, tv_alert_message, price)
+        INSERT INTO trade_alerts (id, ticker, source, bias, tv_alert_message, price)
         VALUES ($1, $2, $3, $4, $5, 6000.0)
         """,
         alert_id,

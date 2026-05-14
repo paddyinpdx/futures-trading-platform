@@ -120,30 +120,6 @@ def safe_round(value: Any, decimals: int = 0) -> Optional[float]:
         return None
 
 
-def format_tags(tags: Any) -> str:
-    """
-    Convert tags to comma-separated string for frontend compatibility.
-
-    Tags in DB are stored as JSON array strings like '["tag1", "tag2"]'.
-    Frontend expects comma-separated strings like 'tag1,tag2'.
-    """
-    if not tags:
-        return ""
-    if isinstance(tags, str):
-        # Try to parse as JSON array
-        try:
-            parsed = json.loads(tags)
-            if isinstance(parsed, list):
-                return ",".join(str(t) for t in parsed)
-        except (json.JSONDecodeError, TypeError):
-            pass
-        # Already a string, return as-is
-        return tags
-    if isinstance(tags, list):
-        return ",".join(str(t) for t in tags)
-    return str(tags)
-
-
 def get_direction(trade: TradeRow) -> str:
     """Get trade direction from trade record (long/short)."""
     direction = trade.get("direction", "long")
@@ -191,7 +167,7 @@ def transform_partial_exit_fields(
     """
     from utils.instruments import get_contract_multiplier
 
-    initial_qty = trade.get("initial_quantity") or trade.get("quantity", 1)
+    initial_qty = trade.get("initial_quantity") or 1
     rem = trade.get("remaining_quantity")
     remaining_qty = rem if rem is not None else initial_qty
 
@@ -240,6 +216,7 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
     is_live = trading_account == "Live"
     trade_mode: str = "live" if is_live else ("sim" if backtest_run_id else "paper")
 
+    initial_qty = trade.get("initial_quantity") or 1
     return {
         "id": str(trade["id"]),
         "opened_at": trade["opened_at"].isoformat(),
@@ -249,7 +226,6 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
         "entry_price": float(trade["entry_price"]) if trade.get("entry_price") else 0,
         "tighter_stop_triggered": trade.get("tighter_stop_triggered", False),
         "trade_mode": trade_mode,
-        "tags": format_tags(trade.get("tags")),
         "manual": trade.get("manual", False),
         "qualification_details": _merge_qualification_trace(
             safe_jsonb(trade.get("qualification_details")),
@@ -261,12 +237,10 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
             "zone_tvid": trade.get("zone_tvid"),
             "tv_alert_message": trade.get("tv_alert_message"),
         },
-        "price_source": trade.get("price_source", "live"),
         # Instrument type and contract multiplier (derived from ticker)
         "instrument_type": get_instrument_type(ticker),
         "contract_multiplier": get_contract_multiplier(ticker),
-        "quantity": trade.get("quantity", 1),
-        "initial_quantity": trade.get("initial_quantity") or trade.get("quantity", 1),
+        "initial_quantity": initial_qty,
         "backtest_run_id": str(backtest_run_id) if backtest_run_id else None,
         "contract_ticker": trade.get("contract_ticker"),
     }
@@ -393,21 +367,18 @@ def transform_brackets(brackets: list[BracketRow]) -> list[dict[str, Any]]:
     """Serialize trade_brackets rows for the trade-card sub-bracket display.
 
     One row per IBKR native bracket (parent + SL + TP). The frontend joins
-    target_index back to the trade's targets[] for the TP price and reads
-    stop.price for the SL price.
+    tp_rank back to the trade's targets[] for the TP price and reads
+    stop.price for the SL price. Per-leg status is derived from
+    trade_orders_keryx + trade_orders_ibkr (not stored on trade_brackets).
     """
     return [
         {
             "id": str(b["id"]),
-            "target_index": b.get("target_index", 0),
+            "tp_rank": b.get("tp_rank", 1),
             "quantity": b.get("quantity", 0),
-            "entry_order_id": b.get("entry_order_id"),
-            "stop_order_id": b.get("stop_order_id"),
-            "tp_order_id": b.get("tp_order_id"),
-            "parent_status": b.get("parent_status"),
-            "stop_status": b.get("stop_status"),
-            "tp_status": b.get("tp_status"),
-            "bracket_state": b.get("bracket_state", "pending"),
+            "ibkr_entry_order_id": b.get("ibkr_entry_order_id"),
+            "ibkr_stop_order_id": b.get("ibkr_stop_order_id"),
+            "ibkr_tp_order_id": b.get("ibkr_tp_order_id"),
         }
         for b in brackets
     ]
@@ -499,6 +470,10 @@ def transform_pending_trade(trade: TradeRowWithContext) -> dict[str, Any]:
     Reuses transform_base_trade_fields + transform_target_fields so pending
     orders share the same data shape as open/closed trades, with pending-specific
     fields (limit_price, exit_reason) added on top.
+
+    limit_price is sourced from trade_orders_keryx.intended_price for the
+    entry leg; repository queries that produce pending-shaped rows must
+    JOIN that table and surface it as a `limit_price` key.
     """
     position = transform_base_trade_fields(trade)
     position.update(transform_target_fields(trade))
@@ -506,9 +481,7 @@ def transform_pending_trade(trade: TradeRowWithContext) -> dict[str, Any]:
     # Pending-specific fields
     position["status"] = trade.get("status", "pending")
     position["limit_price"] = safe_float(trade.get("limit_price"))
-    position["exit_reason"] = (
-        trade["status"] if trade["status"] in ("cancelled", "expired", "invalidated") else None
-    )
+    position["exit_reason"] = trade["status"] if trade["status"] == "cancelled" else None
 
     # Zero out P&L fields (no price action yet)
     position["current_price"] = None
@@ -528,13 +501,11 @@ def transform_open_trade(trade: TradeRowWithContext) -> dict[str, Any]:
     Transform an open trade record for API response.
 
     Handles JSONB fields that asyncpg returns as strings:
-    - config_snapshot
     - qualification_details
     - exit_settings
     """
     result = dict(trade)
 
-    result["config_snapshot"] = safe_jsonb(trade.get("config_snapshot"))
     result["qualification_details"] = safe_jsonb(trade.get("qualification_details"))
     result["exit_settings"] = safe_jsonb(trade.get("exit_settings"))
 

@@ -27,7 +27,27 @@ _DEFAULT_FINALIZE = object()
 _UNSET = object()
 
 
-def _make_repos(trade, fills, *, finalize_result=_DEFAULT_FINALIZE, finalize_raises=None):
+def _exit_leg(ibkr_order_id):
+    """Build a minimal trade_orders_keryx exit-leg row."""
+    return {"order_role": "exit", "ibkr_order_id": ibkr_order_id}
+
+
+def _make_repos(
+    trade,
+    fills,
+    *,
+    finalize_result=_DEFAULT_FINALIZE,
+    finalize_raises=None,
+    exit_legs=_UNSET,
+):
+    """Wire the three collaborators the reconciler needs.
+
+    Post-migration 145: `trades.exit_order_ids[]` is dropped; exit order ids
+    live on `trade_orders_keryx` rows with `order_role='exit'`. The stuck-
+    closing reconciler reads them via `trade_service.repos.trade_orders_keryx
+    .get_for_trade(trade_id)`. Tests that previously stubbed `exit_order_ids`
+    on the trade dict now provide `exit_legs` here.
+    """
     trade_repo = MagicMock()
     trade_repo.get_stuck_closing_trades = AsyncMock(return_value=[trade] if trade else [])
 
@@ -45,6 +65,16 @@ def _make_repos(trade, fills, *, finalize_result=_DEFAULT_FINALIZE, finalize_rai
     else:
         trade_service.finalize_close = AsyncMock(return_value=finalize_result)
 
+    # `_recover_stuck_closing_trade` reads exit legs via
+    # `trade_service.repos.trade_orders_keryx.get_for_trade`. Default to a
+    # single exit leg pointing at orderId 15 so the happy-path tests have
+    # data to join the fills against.
+    legs = [_exit_leg(15)] if exit_legs is _UNSET else exit_legs
+    keryx_orders_repo = MagicMock()
+    keryx_orders_repo.get_for_trade = AsyncMock(return_value=legs)
+    trade_service.repos = MagicMock()
+    trade_service.repos.trade_orders_keryx = keryx_orders_repo
+
     return trade_repo, executions_repo, trade_service
 
 
@@ -52,21 +82,23 @@ def _stuck_trade(
     *,
     trade_id=None,
     remaining_quantity=2,
-    exit_order_ids=_UNSET,
     direction="long",
     entry_price=29330.00,
 ):
+    """Minimal stuck-in-closing trade row.
+
+    Post-migration 145: `trades.bracket_state`, `trades.quantity` and
+    `trades.exit_order_ids[]` are dropped. Per-bracket lifecycle is derived;
+    `initial_quantity`/`remaining_quantity` carry the live counts.
+    """
     return {
         "id": trade_id or uuid4(),
         "ticker": "MNQ",
         "direction": direction,
         "status": "closing",
-        "bracket_state": "closing",
-        "quantity": 2,
         "initial_quantity": 2,
         "remaining_quantity": remaining_quantity,
         "entry_price": entry_price,
-        "exit_order_ids": [15] if exit_order_ids is _UNSET else exit_order_ids,
         "backtest_run_id": None,
         "opened_at": datetime(2026, 5, 12, 3, 2, tzinfo=timezone.utc),
         "ibkr_closing_initiated_at": datetime(2026, 5, 12, 3, 6, tzinfo=timezone.utc),
@@ -165,9 +197,18 @@ async def test_partial_fills_wait_dont_finalize():
 
 
 @pytest.mark.asyncio
-async def test_empty_exit_order_ids_skipped():
-    trade = _stuck_trade(exit_order_ids=[])
-    trade_repo, exec_repo, trade_service = _make_repos(trade, fills=[_fill(15, 2, 29328.50)])
+async def test_no_exit_legs_skipped():
+    """No trade_orders_keryx rows with order_role='exit' → nothing to recover.
+
+    Post-migration 145: exit order ids live on trade_orders_keryx (per-bracket
+    grain). If none have been written for the trade (e.g., the close path
+    never got far enough to insert them), there's nothing to derive a VWAP
+    from — skip.
+    """
+    trade = _stuck_trade()
+    trade_repo, exec_repo, trade_service = _make_repos(
+        trade, fills=[_fill(15, 2, 29328.50)], exit_legs=[]
+    )
 
     recovered = await _svc(trade_repo, exec_repo, trade_service)._check_and_recover_stuck_closing(5)
     assert recovered == 0
@@ -176,10 +217,19 @@ async def test_empty_exit_order_ids_skipped():
 
 
 @pytest.mark.asyncio
-async def test_bad_exit_order_ids_skipped():
-    """Non-numeric exit_order_ids should log_error and skip (different bug class)."""
-    trade = _stuck_trade(exit_order_ids=["not-a-number"])
-    trade_repo, exec_repo, trade_service = _make_repos(trade, fills=[_fill(15, 2, 29328.50)])
+async def test_non_integer_exit_leg_ids_skipped():
+    """Exit legs with a non-int ibkr_order_id are filtered out → skip recovery.
+
+    `_recover_stuck_closing_trade` only forwards int ids to the executions
+    lookup (broker order ids are bigint post-migration). Anything else is a
+    data bug; skipping is the safe choice.
+    """
+    trade = _stuck_trade()
+    trade_repo, exec_repo, trade_service = _make_repos(
+        trade,
+        fills=[_fill(15, 2, 29328.50)],
+        exit_legs=[{"order_role": "exit", "ibkr_order_id": "not-a-number"}],
+    )
 
     recovered = await _svc(trade_repo, exec_repo, trade_service)._check_and_recover_stuck_closing(5)
     assert recovered == 0

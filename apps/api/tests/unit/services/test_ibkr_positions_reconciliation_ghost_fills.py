@@ -98,10 +98,10 @@ class TestGhostBracketFills:
                 {
                     "id": bracket_id,
                     "trade_id": trade_id,
-                    "target_index": 0,
+                    "tp_rank": 0,
                     "quantity": 1,
-                    "stop_order_id": "200",
-                    "tp_order_id": "201",
+                    "ibkr_stop_order_id": "200",
+                    "ibkr_tp_order_id": "201",
                     "bracket_state": "open",
                 }
             ]
@@ -144,10 +144,10 @@ class TestGhostBracketFills:
                 {
                     "id": uuid4(),
                     "trade_id": trade_id,
-                    "target_index": 0,
+                    "tp_rank": 0,
                     "quantity": 1,
-                    "stop_order_id": "200",
-                    "tp_order_id": "201",
+                    "ibkr_stop_order_id": "200",
+                    "ibkr_tp_order_id": "201",
                     "bracket_state": "open",
                 }
             ]
@@ -185,10 +185,10 @@ class TestGhostBracketFills:
                 {
                     "id": uuid4(),
                     "trade_id": trade_id,
-                    "target_index": 0,
+                    "tp_rank": 0,
                     "quantity": 1,
-                    "stop_order_id": "200",
-                    "tp_order_id": "201",
+                    "ibkr_stop_order_id": "200",
+                    "ibkr_tp_order_id": "201",
                     "bracket_state": "open",
                 }
             ]

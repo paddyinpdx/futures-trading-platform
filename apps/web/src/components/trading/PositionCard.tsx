@@ -86,7 +86,7 @@ function ExitRow(
   )
 }
 
-/** Color a bracket_state for the small badge in BracketRows. */
+/** Color a derived bracket state for the small badge in BracketRows. */
 function bracketStateColor(state: string): string {
   switch (state) {
     case 'open':
@@ -98,8 +98,6 @@ function bracketStateColor(state: string): string {
       return 'text-slate-400 border-slate-500/30 bg-slate-500/10'
     case 'cancelled':
       return 'text-slate-500 border-slate-600/30 bg-slate-700/20'
-    case 'degraded':
-      return 'text-amber-500 border-amber-500/30 bg-amber-500/10'
     case 'closing':
       return 'text-blue-400 border-blue-500/30 bg-blue-500/10'
     default:
@@ -108,9 +106,10 @@ function bracketStateColor(state: string): string {
 }
 
 /** Sub-bracket rows under each open trade. One per IBKR native bracket
- * (parent + SL + TP). Shows bracket_state, SL price + order id, and
- * TP price + order id. Read-only/informational — edits still go through
- * the trade-level Target/Stop blocks above.
+ * (parent + SL + TP). Shows the derived bracket state, SL price + order id,
+ * and TP price + order id. Read-only/informational — edits still go through
+ * the trade-level Target/Stop blocks above. Post-migration 145: per-leg
+ * status is derived server-side from trade_orders_keryx + trade_orders_ibkr.
  */
 function BracketRows(
   { brackets, targets, stopPrice }: {
@@ -123,21 +122,21 @@ function BracketRows(
     <div className='pt-1 pb-[5px] text-xs space-y-0.5'>
       <div className='text-muted-foreground'>Brackets:</div>
       {brackets.map((b, i) => {
-        const tp = targets?.[b.target_index]
+        // tp_rank is 1-based; the targets[] list is 0-indexed.
+        const tp = targets?.[b.tp_rank - 1]
         const tpPrice = tp?.price
+        const derivedState = b.derived_state ?? 'pending'
         return (
           <div key={b.id} className='flex items-center gap-2'>
             <span className='text-muted-foreground w-6 shrink-0'>#{i + 1}</span>
             <span
               className={cn(
                 'px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap',
-                bracketStateColor(b.bracket_state),
+                bracketStateColor(derivedState),
               )}
-              title={`parent: ${b.parent_status ?? '—'} · stop: ${b.stop_status ?? '—'} · tp: ${
-                b.tp_status ?? '—'
-              }`}
+              title='Derived from trade_orders_keryx + trade_orders_ibkr'
             >
-              {b.bracket_state}
+              {derivedState}
             </span>
             <span className='text-muted-foreground'>{b.quantity}×</span>
             <span className='flex items-center gap-1'>
@@ -146,7 +145,7 @@ function BracketRows(
                 {stopPrice != null ? `$${formatPrice(stopPrice)}` : '—'}
               </span>
               <span className='text-muted-foreground font-mono'>
-                {b.stop_order_id ? `#${b.stop_order_id}` : '—'}
+                {b.ibkr_stop_order_id ? `#${b.ibkr_stop_order_id}` : '—'}
               </span>
             </span>
             <span className='flex items-center gap-1'>
@@ -155,7 +154,7 @@ function BracketRows(
                 {tpPrice != null ? `$${formatPrice(tpPrice)}` : '—'}
               </span>
               <span className='text-muted-foreground font-mono'>
-                {b.tp_order_id ? `#${b.tp_order_id}` : '—'}
+                {b.ibkr_tp_order_id ? `#${b.ibkr_tp_order_id}` : '—'}
               </span>
             </span>
           </div>
@@ -266,9 +265,8 @@ export function PositionCard({
   const direction = position.direction
   const isFvgrev = position.trade_alert?.source === 'FVGREV'
   const zoneTvid = isFvgrev ? position.trade_alert?.zone_tvid ?? null : null
-  const isCancelledPending = isPending
-    && (position.status === 'cancelled' || position.status === 'expired'
-      || position.status === 'invalidated')
+  // Post-migration 145: status enum collapsed; 'expired' and 'invalidated' fold into 'cancelled'.
+  const isCancelledPending = isPending && position.status === 'cancelled'
   const duration = isClosed ? formatDuration(position.opened_at, position.closed_at) : null
   // Show date prefix when trade's calendar date (in PT) differs from the trading date
   const ptDateStr = (ts: string) =>
@@ -288,7 +286,7 @@ export function PositionCard({
     ? formatTime(position.closed_at, forceDate ? undefined : position.opened_at, forceDate)
     : null
 
-  const remainingQty = position.remaining_quantity ?? position.quantity
+  const remainingQty = position.remaining_quantity ?? position.initial_quantity
   const [closeQuantity, setCloseQuantity] = useState(remainingQty)
 
   const handleClose = async () => {
@@ -349,13 +347,13 @@ export function PositionCard({
             {!isPending && hasPartialCloses(position) && !isClosed
               ? (
                 <span className='text-muted-foreground'>
-                  {position.remaining_quantity ?? position.quantity}/{position.initial_quantity
-                    ?? position.quantity}
+                  {position.remaining_quantity ?? position.initial_quantity}/{position
+                    .initial_quantity}
                 </span>
               )
               : (
                 <span className='text-muted-foreground'>
-                  ×{position.initial_quantity ?? position.quantity}
+                  ×{position.initial_quantity}
                 </span>
               )}
             <span className={direction === 'long' ? 'text-green-500' : 'text-red-500'}>
@@ -430,13 +428,7 @@ export function PositionCard({
         </div>
         <div className='flex flex-col items-end gap-1'>
           {isCancelledPending && (
-            <Badge className={cn('text-xs', 'bg-red-600 text-white')}>
-              {position.status === 'cancelled'
-                ? 'CANCELLED'
-                : position.status === 'invalidated'
-                ? 'INVALIDATED'
-                : 'EXPIRED'}
-            </Badge>
+            <Badge className={cn('text-xs', 'bg-red-600 text-white')}>CANCELLED</Badge>
           )}
           <div className='flex items-center gap-2'>
             {isCarriedOver && (
@@ -595,8 +587,7 @@ export function PositionCard({
           {isClosed && position.exits && position.exits.length >= 1 && (
             <div className='border-t pt-2'>
               <div className='text-xs text-muted-foreground mb-1'>
-                {position.initial_quantity ?? position.quantity} contracts, {position.exits.length}
-                {' '}
+                {position.initial_quantity} contracts, {position.exits.length}{' '}
                 {position.exits.length === 1 ? 'exit (fill price)' : 'exits (fill price)'}
               </div>
               <div className='space-y-1'>
@@ -1031,7 +1022,7 @@ export function PositionCard({
           }
           {isPending && (() => {
             const hasOpenBracket = (position.brackets ?? []).some(
-              (b) => b.bracket_state === 'open',
+              (b) => b.derived_state === 'open',
             )
             return (
               <Dialog open={showCancelConfirm} onOpenChange={setShowCancelConfirm}>
@@ -1193,8 +1184,8 @@ export function PositionCard({
               currentStop={position.stop?.price}
               initialMode={priceEditorMode}
               entryPrice={position.entry_price}
-              remainingQuantity={position.remaining_quantity ?? position.quantity}
-              initialQuantity={position.initial_quantity ?? position.quantity}
+              remainingQuantity={position.remaining_quantity ?? position.initial_quantity}
+              initialQuantity={position.initial_quantity}
               onUpdate={() => onClose?.()}
               initialTargets={position.targets
                 ?.map(t => ({ points: t.points, quantity: t.quantity, level: t.level.name }))}
@@ -1209,7 +1200,7 @@ export function PositionCard({
         tradeId={position.id}
         ticker={position.ticker}
         direction={direction}
-        quantity={position.initial_quantity ?? position.quantity}
+        quantity={position.initial_quantity}
         entryPrice={position.entry_price}
         pnlDollars={isClosed ? position.pnl_dollars : undefined}
       />

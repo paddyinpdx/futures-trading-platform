@@ -2,15 +2,14 @@
 -- PostgreSQL database dump
 --
 
-\restrict 9NhWoTjW8f5cgHSds1d2cvlCiHEm92uH2UWUaq3Z2YgoH8YprEy2FEQEuvkfaPh
+\restrict dWK3M35DEUQxg5DgWC7UKIMLQX606ZJQ3ImSL33NP5ePV6v2TVk16fJ0uQZjilW
 
 -- Dumped from database version 16.13
--- Dumped by pg_dump version 17.6 (Homebrew)
+-- Dumped by pg_dump version 16.13
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -382,6 +381,23 @@ CREATE TABLE public.gaps (
 ALTER TABLE public.gaps OWNER TO keryx;
 
 --
+-- Name: ibkr_errors; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.ibkr_errors (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    ibkr_error_code integer NOT NULL,
+    ibkr_error_message text,
+    ibkr_order_id bigint,
+    trade_orders_keryx_id uuid,
+    context jsonb
+);
+
+
+ALTER TABLE public.ibkr_errors OWNER TO keryx;
+
+--
 -- Name: indicator_values; Type: TABLE; Schema: public; Owner: keryx
 --
 
@@ -650,16 +666,15 @@ CREATE TABLE public.trade_alerts (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ticker text NOT NULL,
     source text NOT NULL,
-    direction text NOT NULL,
+    bias text NOT NULL,
     price numeric(10,2) NOT NULL,
     tv_alert_message text NOT NULL,
     icons text,
-    internal_source text,
     metadata jsonb,
     replaced_by_backfill_id integer,
     alert_tvid text,
     zone_tvid text,
-    fvgrev_invalid_price numeric
+    CONSTRAINT trade_alerts_bias_check CHECK ((bias = ANY (ARRAY['bullish'::text, 'bearish'::text])))
 );
 
 
@@ -670,13 +685,6 @@ ALTER TABLE public.trade_alerts OWNER TO keryx;
 --
 
 COMMENT ON TABLE public.trade_alerts IS 'Actionable trade signals from indicators (reversals, future strategies)';
-
-
---
--- Name: COLUMN trade_alerts.internal_source; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trade_alerts.internal_source IS 'For internally generated alerts: prior_rth_low_high_scalp (HLS), etc. NULL = from TradingView';
 
 
 --
@@ -693,19 +701,15 @@ COMMENT ON COLUMN public.trade_alerts.metadata IS 'Alert-specific metadata (FVGR
 CREATE TABLE public.trade_brackets (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     trade_id uuid NOT NULL,
-    target_index integer NOT NULL,
+    tp_rank integer NOT NULL,
     quantity integer NOT NULL,
-    entry_order_id text,
-    stop_order_id text,
-    tp_order_id text,
-    parent_status text,
-    stop_status text,
-    tp_status text,
-    bracket_state text DEFAULT 'pending'::text NOT NULL,
+    ibkr_entry_order_id bigint,
+    ibkr_stop_order_id bigint,
+    ibkr_tp_order_id bigint,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT trade_brackets_bracket_state_check CHECK ((bracket_state = ANY (ARRAY['pending'::text, 'awaiting_entry'::text, 'placing_exits'::text, 'open'::text, 'modifying'::text, 'degraded'::text, 'closing'::text, 'closed'::text, 'closed_emergency'::text, 'cancelled'::text]))),
-    CONSTRAINT trade_brackets_quantity_check CHECK ((quantity > 0))
+    CONSTRAINT trade_brackets_quantity_check CHECK ((quantity > 0)),
+    CONSTRAINT trade_brackets_tp_rank_check CHECK ((tp_rank = ANY (ARRAY[1, 2])))
 );
 
 
@@ -719,10 +723,10 @@ COMMENT ON TABLE public.trade_brackets IS 'One row per native IBKR bracket (pare
 
 
 --
--- Name: COLUMN trade_brackets.target_index; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trade_brackets.tp_rank; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_brackets.target_index IS 'Which TP slot this bracket serves (0 or 1 in the current 2-TP invariant).';
+COMMENT ON COLUMN public.trade_brackets.tp_rank IS 'Which TP slot this bracket serves (0 or 1 in the current 2-TP invariant).';
 
 
 --
@@ -733,31 +737,24 @@ COMMENT ON COLUMN public.trade_brackets.quantity IS 'Contracts on this bracket. 
 
 
 --
--- Name: COLUMN trade_brackets.entry_order_id; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trade_brackets.ibkr_entry_order_id; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_brackets.entry_order_id IS 'IBKR orderId for the parent (entry) order of this bracket.';
-
-
---
--- Name: COLUMN trade_brackets.stop_order_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trade_brackets.stop_order_id IS 'IBKR orderId for this bracket''s stop loss leg.';
+COMMENT ON COLUMN public.trade_brackets.ibkr_entry_order_id IS 'IBKR orderId for the parent (entry) order of this bracket.';
 
 
 --
--- Name: COLUMN trade_brackets.tp_order_id; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trade_brackets.ibkr_stop_order_id; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_brackets.tp_order_id IS 'IBKR orderId for this bracket''s take-profit leg.';
+COMMENT ON COLUMN public.trade_brackets.ibkr_stop_order_id IS 'IBKR orderId for this bracket''s stop loss leg.';
 
 
 --
--- Name: COLUMN trade_brackets.bracket_state; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trade_brackets.ibkr_tp_order_id; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_brackets.bracket_state IS 'Per-bracket lifecycle state. Trade-level state aggregates from these.';
+COMMENT ON COLUMN public.trade_brackets.ibkr_tp_order_id IS 'IBKR orderId for this bracket''s take-profit leg.';
 
 
 --
@@ -766,10 +763,10 @@ COMMENT ON COLUMN public.trade_brackets.bracket_state IS 'Per-bracket lifecycle 
 
 CREATE TABLE public.trade_executions_ibkr (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    trade_id uuid,
-    exec_id text NOT NULL,
-    order_id integer NOT NULL,
-    perm_id integer NOT NULL,
+    keryx_trade_id uuid,
+    ibkr_exec_id text NOT NULL,
+    ibkr_order_id bigint NOT NULL,
+    ibkr_perm_id bigint NOT NULL,
     acct_number text NOT NULL,
     ticker text NOT NULL,
     side text NOT NULL,
@@ -805,7 +802,7 @@ CREATE TABLE public.trade_exits (
     pnl_points numeric(10,2) NOT NULL,
     closed_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now(),
-    exit_order_id text,
+    ibkr_exit_order_id bigint,
     level_tvid text,
     closed_by_ref text
 );
@@ -897,9 +894,9 @@ COMMENT ON COLUMN public.trade_logs.context_time_at IS 'The logical time of the 
 
 CREATE TABLE public.trade_orders_ibkr (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    perm_id bigint NOT NULL,
-    order_id integer NOT NULL,
-    trade_id uuid,
+    ibkr_perm_id bigint NOT NULL,
+    ibkr_order_id bigint NOT NULL,
+    keryx_trade_id uuid,
     ticker text NOT NULL,
     contract_ticker text,
     action text NOT NULL,
@@ -908,9 +905,7 @@ CREATE TABLE public.trade_orders_ibkr (
     limit_price numeric(10,4),
     aux_price numeric(10,4),
     tif text,
-    oca_group text,
-    oca_type integer,
-    parent_order_id integer,
+    ibkr_parent_order_id bigint,
     transmit boolean,
     outside_rth boolean,
     status text NOT NULL,
@@ -928,6 +923,32 @@ CREATE TABLE public.trade_orders_ibkr (
 ALTER TABLE public.trade_orders_ibkr OWNER TO keryx;
 
 --
+-- Name: trade_orders_keryx; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.trade_orders_keryx (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    trade_id uuid NOT NULL,
+    bracket_id uuid NOT NULL,
+    order_role text NOT NULL,
+    order_type text NOT NULL,
+    intended_price numeric(10,4),
+    intended_quantity integer NOT NULL,
+    tif text DEFAULT 'GTC'::text NOT NULL,
+    ibkr_order_id bigint,
+    pending_since timestamp with time zone,
+    pending_modification jsonb,
+    last_confirmed_at timestamp with time zone,
+    CONSTRAINT trade_orders_keryx_order_role_check CHECK ((order_role = ANY (ARRAY['entry'::text, 'stop_loss'::text, 'take_profit'::text, 'exit'::text]))),
+    CONSTRAINT trade_orders_keryx_order_type_check CHECK ((order_type = ANY (ARRAY['MKT'::text, 'LMT'::text, 'STP'::text, 'STP_LMT'::text])))
+);
+
+
+ALTER TABLE public.trade_orders_keryx OWNER TO keryx;
+
+--
 -- Name: trades; Type: TABLE; Schema: public; Owner: keryx
 --
 
@@ -941,35 +962,20 @@ CREATE TABLE public.trades (
     exit_price numeric(10,2),
     status text DEFAULT 'open'::character varying,
     max_drawdown_pts numeric(10,2) DEFAULT 0,
-    tags text DEFAULT ''::text,
     peak_pnl_pts numeric(10,2) DEFAULT 0,
-    price_source text DEFAULT 'live'::character varying,
     trading_account text NOT NULL,
-    config_snapshot jsonb,
     trade_alert_qualification_id uuid,
     manual boolean DEFAULT false,
-    limit_price numeric(10,2),
-    ema_reclaimed boolean DEFAULT false,
-    ema_reclaim_start timestamp with time zone,
     backtest_run_id uuid,
-    quantity integer DEFAULT 1 NOT NULL,
     exit_settings jsonb,
-    ema_at_open numeric(10,2),
     remaining_quantity integer DEFAULT 1 NOT NULL,
     initial_quantity integer DEFAULT 1 NOT NULL,
-    fvgrev_invalid_price numeric(10,2),
-    expires_at timestamp with time zone,
     pnl_points numeric(10,2),
     tighter_stop_triggered boolean DEFAULT false NOT NULL,
-    exit_order_ids text[] DEFAULT '{}'::text[] NOT NULL,
-    ibkr_closing_initiated_at timestamp with time zone,
-    ibkr_pending_exit_reason text,
     contract_ticker text,
-    bracket_state text DEFAULT 'pending'::text NOT NULL,
     CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('long'::character varying)::text, ('short'::character varying)::text]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
-    CONSTRAINT trades_bracket_state_check CHECK ((bracket_state = ANY (ARRAY['pending'::text, 'awaiting_entry'::text, 'placing_exits'::text, 'open'::text, 'modifying'::text, 'degraded'::text, 'closing'::text, 'closed'::text, 'closed_emergency'::text, 'cancelled'::text]))),
-    CONSTRAINT trades_status_check CHECK ((status = ANY (ARRAY['open'::text, 'closing'::text, 'closed'::text, 'pending'::text, 'cancelled'::text, 'expired'::text, 'invalidated'::text])))
+    CONSTRAINT trades_status_check CHECK ((status = ANY (ARRAY['pending_approval'::text, 'pending'::text, 'open'::text, 'closing'::text, 'closed'::text, 'cancelled'::text])))
 );
 
 
@@ -1039,13 +1045,6 @@ COMMENT ON COLUMN public.trades.max_drawdown_pts IS '[Performance] Largest drawd
 
 
 --
--- Name: COLUMN trades.tags; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.tags IS '[Identity] Comma-separated tags from signal qualification';
-
-
---
 -- Name: COLUMN trades.peak_pnl_pts; Type: COMMENT; Schema: public; Owner: keryx
 --
 
@@ -1053,24 +1052,10 @@ COMMENT ON COLUMN public.trades.peak_pnl_pts IS '[Performance] Highest P&L in po
 
 
 --
--- Name: COLUMN trades.price_source; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.price_source IS '[Execution] Price source: live or simulated';
-
-
---
 -- Name: COLUMN trades.trading_account; Type: COMMENT; Schema: public; Owner: keryx
 --
 
 COMMENT ON COLUMN public.trades.trading_account IS '[Identity] Account context: Brokerage, Roth IRA, Backtest, etc.';
-
-
---
--- Name: COLUMN trades.config_snapshot; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.config_snapshot IS '[Identity] Trading config snapshot at trade open time';
 
 
 --
@@ -1088,27 +1073,6 @@ COMMENT ON COLUMN public.trades.manual IS '[Identity] True if manually opened by
 
 
 --
--- Name: COLUMN trades.limit_price; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.limit_price IS '[Entry] Limit price for pending orders';
-
-
---
--- Name: COLUMN trades.ema_reclaimed; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.ema_reclaimed IS 'True once price held on favorable side of EMA for reclaim_minutes';
-
-
---
--- Name: COLUMN trades.ema_reclaim_start; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.ema_reclaim_start IS 'When price first crossed to favorable side of EMA (NULL if not yet crossed)';
-
-
---
 -- Name: COLUMN trades.backtest_run_id; Type: COMMENT; Schema: public; Owner: keryx
 --
 
@@ -1116,24 +1080,10 @@ COMMENT ON COLUMN public.trades.backtest_run_id IS 'Reference to backtest run th
 
 
 --
--- Name: COLUMN trades.quantity; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.quantity IS '[Setup] Number of contracts/shares in this trade';
-
-
---
 -- Name: COLUMN trades.exit_settings; Type: COMMENT; Schema: public; Owner: keryx
 --
 
 COMMENT ON COLUMN public.trades.exit_settings IS 'Resolved exit configuration stored at trade entry. Contains stop_loss, take_profit, breakeven, trailing, and ema_exit settings.';
-
-
---
--- Name: COLUMN trades.ema_at_open; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.ema_at_open IS 'The 5m 8 EMA price at trade entry time';
 
 
 --
@@ -1151,31 +1101,10 @@ COMMENT ON COLUMN public.trades.initial_quantity IS 'Original number of contract
 
 
 --
--- Name: COLUMN trades.fvgrev_invalid_price; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.fvgrev_invalid_price IS 'Price that invalidates pending order (FVGREV extreme)';
-
-
---
--- Name: COLUMN trades.expires_at; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.expires_at IS 'When this pending order expires. NULL = no time-based expiration (EOD-only). Used for REV retrace orders (30-min expiration).';
-
-
---
 -- Name: COLUMN trades.pnl_points; Type: COMMENT; Schema: public; Owner: keryx
 --
 
 COMMENT ON COLUMN public.trades.pnl_points IS '[Performance] P&L in points per contract (weighted avg across all exits)';
-
-
---
--- Name: COLUMN trades.bracket_state; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.bracket_state IS 'Granular bracket lifecycle: pending, awaiting_entry, placing_exits, open, modifying, degraded, closing, closed, closed_emergency, cancelled. See plans/bracket-redesign.md.';
 
 
 --
@@ -1395,6 +1324,14 @@ ALTER TABLE ONLY public.gaps
 
 
 --
+-- Name: ibkr_errors ibkr_errors_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.ibkr_errors
+    ADD CONSTRAINT ibkr_errors_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: indicator_values indicator_values_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1471,7 +1408,7 @@ ALTER TABLE ONLY public.trade_brackets
 --
 
 ALTER TABLE ONLY public.trade_brackets
-    ADD CONSTRAINT trade_brackets_trade_id_target_index_key UNIQUE (trade_id, target_index);
+    ADD CONSTRAINT trade_brackets_trade_id_target_index_key UNIQUE (trade_id, tp_rank);
 
 
 --
@@ -1479,7 +1416,7 @@ ALTER TABLE ONLY public.trade_brackets
 --
 
 ALTER TABLE ONLY public.trade_executions_ibkr
-    ADD CONSTRAINT trade_executions_ibkr_exec_id_key UNIQUE (exec_id);
+    ADD CONSTRAINT trade_executions_ibkr_exec_id_key UNIQUE (ibkr_exec_id);
 
 
 --
@@ -1519,7 +1456,7 @@ ALTER TABLE ONLY public.trade_logs
 --
 
 ALTER TABLE ONLY public.trade_orders_ibkr
-    ADD CONSTRAINT trade_orders_ibkr_perm_id_key UNIQUE (perm_id);
+    ADD CONSTRAINT trade_orders_ibkr_perm_id_key UNIQUE (ibkr_perm_id);
 
 
 --
@@ -1528,6 +1465,22 @@ ALTER TABLE ONLY public.trade_orders_ibkr
 
 ALTER TABLE ONLY public.trade_orders_ibkr
     ADD CONSTRAINT trade_orders_ibkr_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: trade_orders_keryx trade_orders_keryx_bracket_id_order_role_key; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_orders_keryx
+    ADD CONSTRAINT trade_orders_keryx_bracket_id_order_role_key UNIQUE (bracket_id, order_role);
+
+
+--
+-- Name: trade_orders_keryx trade_orders_keryx_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_orders_keryx
+    ADD CONSTRAINT trade_orders_keryx_pkey PRIMARY KEY (id);
 
 
 --
@@ -1650,6 +1603,27 @@ CREATE INDEX idx_gaps_replaced ON public.gaps USING btree (replaced_by_backfill_
 --
 
 CREATE INDEX idx_gaps_ticker_time ON public.gaps USING btree (ticker, created_at DESC);
+
+
+--
+-- Name: idx_ibkr_errors_ibkr_order_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_ibkr_errors_ibkr_order_id ON public.ibkr_errors USING btree (ibkr_order_id) WHERE (ibkr_order_id IS NOT NULL);
+
+
+--
+-- Name: idx_ibkr_errors_occurred_at; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_ibkr_errors_occurred_at ON public.ibkr_errors USING btree (occurred_at DESC);
+
+
+--
+-- Name: idx_ibkr_errors_trade_orders_keryx_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_ibkr_errors_trade_orders_keryx_id ON public.ibkr_errors USING btree (trade_orders_keryx_id) WHERE (trade_orders_keryx_id IS NOT NULL);
 
 
 --
@@ -1810,14 +1784,7 @@ CREATE INDEX idx_trade_alert_qualifications_trade_alert_id ON public.trade_alert
 -- Name: idx_trade_alerts_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE UNIQUE INDEX idx_trade_alerts_backfill_unique ON public.trade_alerts USING btree (ticker, source, direction, created_at) WHERE (replaced_by_backfill_id IS NULL);
-
-
---
--- Name: idx_trade_alerts_internal_source; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trade_alerts_internal_source ON public.trade_alerts USING btree (internal_source) WHERE (internal_source IS NOT NULL);
+CREATE UNIQUE INDEX idx_trade_alerts_backfill_unique ON public.trade_alerts USING btree (ticker, source, bias, created_at) WHERE (replaced_by_backfill_id IS NULL);
 
 
 --
@@ -1842,13 +1809,6 @@ CREATE INDEX idx_trade_alerts_timestamp ON public.trade_alerts USING btree (crea
 
 
 --
--- Name: idx_trade_brackets_active_state; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trade_brackets_active_state ON public.trade_brackets USING btree (bracket_state) WHERE (bracket_state <> ALL (ARRAY['closed'::text, 'closed_emergency'::text, 'cancelled'::text]));
-
-
---
 -- Name: idx_trade_brackets_trade_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1863,17 +1823,17 @@ CREATE INDEX idx_trade_exec_ibkr_executed_at ON public.trade_executions_ibkr USI
 
 
 --
+-- Name: idx_trade_exec_ibkr_keryx_trade_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_exec_ibkr_keryx_trade_id ON public.trade_executions_ibkr USING btree (keryx_trade_id);
+
+
+--
 -- Name: idx_trade_exec_ibkr_order_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trade_exec_ibkr_order_id ON public.trade_executions_ibkr USING btree (order_id);
-
-
---
--- Name: idx_trade_exec_ibkr_trade_id; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trade_exec_ibkr_trade_id ON public.trade_executions_ibkr USING btree (trade_id);
+CREATE INDEX idx_trade_exec_ibkr_order_id ON public.trade_executions_ibkr USING btree (ibkr_order_id);
 
 
 --
@@ -1884,10 +1844,10 @@ CREATE INDEX idx_trade_executions_ibkr_client_id ON public.trade_executions_ibkr
 
 
 --
--- Name: idx_trade_exits_exit_order_id; Type: INDEX; Schema: public; Owner: keryx
+-- Name: idx_trade_exits_ibkr_exit_order_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trade_exits_exit_order_id ON public.trade_exits USING btree (exit_order_id) WHERE (exit_order_id IS NOT NULL);
+CREATE INDEX idx_trade_exits_ibkr_exit_order_id ON public.trade_exits USING btree (ibkr_exit_order_id) WHERE (ibkr_exit_order_id IS NOT NULL);
 
 
 --
@@ -1919,10 +1879,17 @@ CREATE INDEX idx_trade_orders_ibkr_client_id ON public.trade_orders_ibkr USING b
 
 
 --
+-- Name: idx_trade_orders_ibkr_keryx_trade_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_orders_ibkr_keryx_trade_id ON public.trade_orders_ibkr USING btree (keryx_trade_id);
+
+
+--
 -- Name: idx_trade_orders_ibkr_order_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trade_orders_ibkr_order_id ON public.trade_orders_ibkr USING btree (order_id);
+CREATE INDEX idx_trade_orders_ibkr_order_id ON public.trade_orders_ibkr USING btree (ibkr_order_id);
 
 
 --
@@ -1933,10 +1900,31 @@ CREATE INDEX idx_trade_orders_ibkr_submitted_at ON public.trade_orders_ibkr USIN
 
 
 --
--- Name: idx_trade_orders_ibkr_trade_id; Type: INDEX; Schema: public; Owner: keryx
+-- Name: idx_trade_orders_keryx_ibkr_order_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trade_orders_ibkr_trade_id ON public.trade_orders_ibkr USING btree (trade_id);
+CREATE INDEX idx_trade_orders_keryx_ibkr_order_id ON public.trade_orders_keryx USING btree (ibkr_order_id);
+
+
+--
+-- Name: idx_trade_orders_keryx_order_role; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_orders_keryx_order_role ON public.trade_orders_keryx USING btree (order_role);
+
+
+--
+-- Name: idx_trade_orders_keryx_pending; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_orders_keryx_pending ON public.trade_orders_keryx USING btree (pending_since) WHERE (pending_since IS NOT NULL);
+
+
+--
+-- Name: idx_trade_orders_keryx_trade_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_orders_keryx_trade_id ON public.trade_orders_keryx USING btree (trade_id);
 
 
 --
@@ -1947,24 +1935,17 @@ CREATE INDEX idx_trades_account ON public.trades USING btree (trading_account, s
 
 
 --
+-- Name: idx_trades_active_lifecycle; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trades_active_lifecycle ON public.trades USING btree (status) WHERE (status = ANY (ARRAY['pending_approval'::text, 'pending'::text]));
+
+
+--
 -- Name: idx_trades_backtest_run; Type: INDEX; Schema: public; Owner: keryx
 --
 
 CREATE INDEX idx_trades_backtest_run ON public.trades USING btree (backtest_run_id) WHERE (backtest_run_id IS NOT NULL);
-
-
---
--- Name: idx_trades_bracket_state; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trades_bracket_state ON public.trades USING btree (bracket_state) WHERE (bracket_state = ANY (ARRAY['pending'::text, 'awaiting_entry'::text, 'placing_exits'::text, 'modifying'::text, 'degraded'::text]));
-
-
---
--- Name: idx_trades_config_snapshot; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trades_config_snapshot ON public.trades USING gin (config_snapshot);
 
 
 --
@@ -2061,6 +2042,14 @@ ALTER TABLE ONLY public.gaps
 
 
 --
+-- Name: ibkr_errors ibkr_errors_trade_orders_keryx_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.ibkr_errors
+    ADD CONSTRAINT ibkr_errors_trade_orders_keryx_id_fkey FOREIGN KEY (trade_orders_keryx_id) REFERENCES public.trade_orders_keryx(id) ON DELETE CASCADE;
+
+
+--
 -- Name: levels levels_replaced_by_backfill_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -2105,7 +2094,7 @@ ALTER TABLE ONLY public.trade_brackets
 --
 
 ALTER TABLE ONLY public.trade_executions_ibkr
-    ADD CONSTRAINT trade_executions_ibkr_trade_id_fkey FOREIGN KEY (trade_id) REFERENCES public.trades(id) ON DELETE CASCADE;
+    ADD CONSTRAINT trade_executions_ibkr_trade_id_fkey FOREIGN KEY (keryx_trade_id) REFERENCES public.trades(id) ON DELETE CASCADE;
 
 
 --
@@ -2129,7 +2118,23 @@ ALTER TABLE ONLY public.trade_logs
 --
 
 ALTER TABLE ONLY public.trade_orders_ibkr
-    ADD CONSTRAINT trade_orders_ibkr_trade_id_fkey FOREIGN KEY (trade_id) REFERENCES public.trades(id) ON DELETE CASCADE;
+    ADD CONSTRAINT trade_orders_ibkr_trade_id_fkey FOREIGN KEY (keryx_trade_id) REFERENCES public.trades(id) ON DELETE CASCADE;
+
+
+--
+-- Name: trade_orders_keryx trade_orders_keryx_bracket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_orders_keryx
+    ADD CONSTRAINT trade_orders_keryx_bracket_id_fkey FOREIGN KEY (bracket_id) REFERENCES public.trade_brackets(id) ON DELETE CASCADE;
+
+
+--
+-- Name: trade_orders_keryx trade_orders_keryx_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_orders_keryx
+    ADD CONSTRAINT trade_orders_keryx_trade_id_fkey FOREIGN KEY (trade_id) REFERENCES public.trades(id) ON DELETE CASCADE;
 
 
 --
@@ -2167,5 +2172,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 9NhWoTjW8f5cgHSds1d2cvlCiHEm92uH2UWUaq3Z2YgoH8YprEy2FEQEuvkfaPh
+\unrestrict dWK3M35DEUQxg5DgWC7UKIMLQX606ZJQ3ImSL33NP5ePV6v2TVk16fJ0uQZjilW
 

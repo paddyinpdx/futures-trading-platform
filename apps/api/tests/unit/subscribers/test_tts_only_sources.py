@@ -87,7 +87,7 @@ class TestQualifierShortCircuit:
         # Insert the alert row (FK required for qualification insert)
         alert_id = uuid4()
         await db.execute(
-            """INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            """INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
                VALUES ($1, $2, $3, $4, $5, $6)""",
             alert_id,
             "MNQ",

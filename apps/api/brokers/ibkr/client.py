@@ -424,9 +424,9 @@ class IBKRClient:
 
         empty: NativeBracketResult = {
             "ok": False,
-            "entry_order_id": None,
-            "stop_order_id": None,
-            "tp_order_id": None,
+            "ibkr_entry_order_id": None,
+            "ibkr_stop_order_id": None,
+            "ibkr_tp_order_id": None,
             "error": None,
         }
 
@@ -526,9 +526,9 @@ class IBKRClient:
         )
         return {
             "ok": True,
-            "entry_order_id": parent_oid,
-            "stop_order_id": sl_oid,
-            "tp_order_id": tp_oid,
+            "ibkr_entry_order_id": parent_oid,
+            "ibkr_stop_order_id": sl_oid,
+            "ibkr_tp_order_id": tp_oid,
             "error": None,
         }
 

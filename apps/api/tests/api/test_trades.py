@@ -141,19 +141,37 @@ class TestPendingTradesDataTypes:
     PENDING_ID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
     CANCELLED_ID = "b2c3d4e5-f6a7-8901-bcde-f12345678901"
 
+    # Post-migration 145: trades.quantity / limit_price / price_source dropped.
+    # The pending entry's limit_price now lives on trade_orders_keryx.intended_price
+    # for the entry leg; the test inserts both rows so the /trades/pending
+    # query returns the surface fields it expects.
     INSERT_PENDING = """
-        INSERT INTO trades (id, opened_at, ticker, direction, entry_price, status,
-            trading_account, price_source, manual,
-            quantity, initial_quantity, remaining_quantity, limit_price, exit_settings)
-        VALUES
-            ($1, $3, 'MES', 'long', 6000.00, 'pending', 'TestAccount', 'simulated',
-             FALSE, 2, 2, 2, 6000.00,
-             '{"stop_loss": {"price": 5990.00, "initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}'),
-            ($2, $3, 'MES', 'short', 6050.00, 'cancelled', 'TestAccount', 'simulated',
-             FALSE, 1, 1, 1, 6050.00,
-             '{"stop_loss": {"price": 6060.00, "initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}')
+        WITH inserted AS (
+          INSERT INTO trades (id, opened_at, ticker, direction, entry_price, status,
+              trading_account, manual,
+              initial_quantity, remaining_quantity, exit_settings)
+          VALUES
+              ($1, $3, 'MES', 'long', 6000.00, 'pending', 'TestAccount',
+               FALSE, 2, 2,
+               '{"stop_loss": {"price": 5990.00, "initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}'),
+              ($2, $3, 'MES', 'short', 6050.00, 'cancelled', 'TestAccount',
+               FALSE, 1, 1,
+               '{"stop_loss": {"price": 6060.00, "initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}')
+          RETURNING id, entry_price, initial_quantity
+        ),
+        brackets AS (
+          INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+          SELECT id, 1, initial_quantity FROM inserted
+          RETURNING id, trade_id
+        )
+        INSERT INTO trade_orders_keryx
+          (trade_id, bracket_id, order_role, order_type, intended_price, intended_quantity)
+        SELECT b.trade_id, b.id, 'entry', 'LMT', i.entry_price, i.initial_quantity
+        FROM brackets b JOIN inserted i ON i.id = b.trade_id
     """
 
+    # FK from trade_orders_keryx → trade_brackets → trades cascades on delete,
+    # so dropping the trades rows cleans everything up.
     CLEANUP = "DELETE FROM trades WHERE id IN ($1, $2)"
 
     @pytest.mark.asyncio
@@ -205,7 +223,9 @@ class TestPendingTradesDataTypes:
                 "ticker",
                 "direction",
                 "status",
-                "quantity",
+                # Post-migration 145: response surfaces initial_quantity (the
+                # immutable original size) — `trades.quantity` was dropped.
+                "initial_quantity",
                 "limit_price",
                 "price_profit_target",
                 "stop",
@@ -415,14 +435,28 @@ class TestUpdatePendingTrade:
 
     PENDING_ID = "c3d4e5f6-a7b8-9012-cdef-123456789012"
 
+    # Post-migration 145: trades.quantity / limit_price / price_source dropped.
+    # limit_price lives on trade_orders_keryx.intended_price for the entry leg.
     INSERT_PENDING = """
-        INSERT INTO trades (id, opened_at, ticker, direction, entry_price, status,
-            trading_account, price_source, manual,
-            quantity, initial_quantity, remaining_quantity, limit_price, exit_settings)
-        VALUES
-            ($1, NOW(), 'MNQ', 'long', 23000.00, 'pending', 'TestAccount', 'simulated',
-             FALSE, 1, 1, 1, 23000.00,
-             '{"stop_loss": {"price": 22950.00, "initial": 50.0}, "take_profit": {"remainder": {"enabled": true, "points": 100.0}}}')
+        WITH inserted AS (
+          INSERT INTO trades (id, opened_at, ticker, direction, entry_price, status,
+              trading_account, manual,
+              initial_quantity, remaining_quantity, exit_settings)
+          VALUES
+              ($1, NOW(), 'MNQ', 'long', 23000.00, 'pending', 'TestAccount',
+               FALSE, 1, 1,
+               '{"stop_loss": {"price": 22950.00, "initial": 50.0}, "take_profit": {"remainder": {"enabled": true, "points": 100.0}}}')
+          RETURNING id, entry_price, initial_quantity
+        ),
+        brackets AS (
+          INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+          SELECT id, 1, initial_quantity FROM inserted
+          RETURNING id, trade_id
+        )
+        INSERT INTO trade_orders_keryx
+          (trade_id, bracket_id, order_role, order_type, intended_price, intended_quantity)
+        SELECT b.trade_id, b.id, 'entry', 'LMT', i.entry_price, i.initial_quantity
+        FROM brackets b JOIN inserted i ON i.id = b.trade_id
     """
 
     CLEANUP = "DELETE FROM trades WHERE id = $1"
@@ -434,6 +468,9 @@ class TestUpdatePendingTrade:
         Regression: when only limit_price was sent, the None values for
         price_stop_loss and price_profit_target generated duplicate
         exit_settings assignments in SQL.
+
+        Post-migration 145: limit_price lives on trade_orders_keryx.intended_price
+        for the entry leg; trades.entry_price is updated to match.
         """
         await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
         try:
@@ -445,12 +482,18 @@ class TestUpdatePendingTrade:
                 f"Expected 200, got {response.status_code}: {response.text}"
             )
 
-            trade = await db_pool.fetchrow(
-                "SELECT limit_price, entry_price FROM trades WHERE id = $1",
+            row = await db_pool.fetchrow(
+                """
+                SELECT t.entry_price,
+                       (SELECT intended_price FROM trade_orders_keryx
+                        WHERE trade_id = t.id AND order_role = 'entry'
+                        LIMIT 1) AS limit_price
+                FROM trades t WHERE t.id = $1
+                """,
                 self.PENDING_ID,
             )
-            assert float(trade["limit_price"]) == 23034.00
-            assert float(trade["entry_price"]) == 23034.00
+            assert float(row["limit_price"]) == 23034.00
+            assert float(row["entry_price"]) == 23034.00
         finally:
             await db_pool.execute(self.CLEANUP, self.PENDING_ID)
 
@@ -531,17 +574,23 @@ class TestUpdatePendingTrade:
                 f"Expected 200, got {response.status_code}: {response.text}"
             )
 
-            trade = await db_pool.fetchrow(
-                "SELECT limit_price, entry_price, exit_settings FROM trades WHERE id = $1",
+            row = await db_pool.fetchrow(
+                """
+                SELECT t.entry_price, t.exit_settings,
+                       (SELECT intended_price FROM trade_orders_keryx
+                        WHERE trade_id = t.id AND order_role = 'entry'
+                        LIMIT 1) AS limit_price
+                FROM trades t WHERE t.id = $1
+                """,
                 self.PENDING_ID,
             )
-            assert float(trade["limit_price"]) == 23050.00
-            assert float(trade["entry_price"]) == 23050.00
+            assert float(row["limit_price"]) == 23050.00
+            assert float(row["entry_price"]) == 23050.00
 
             es = (
-                json.loads(trade["exit_settings"])
-                if isinstance(trade["exit_settings"], str)
-                else trade["exit_settings"]
+                json.loads(row["exit_settings"])
+                if isinstance(row["exit_settings"], str)
+                else row["exit_settings"]
             )
             assert float(es["stop_loss"]["price"]) == 22980.00
             assert float(es["take_profit"]["static_price"]) == 23150.00
@@ -550,7 +599,10 @@ class TestUpdatePendingTrade:
 
     @pytest.mark.asyncio
     async def test_update_quantity_only(self, client, db_pool):
-        """PATCH trades/{id}/pending - quantity writes all 3 quantity columns."""
+        """PATCH trades/{id}/pending - quantity writes initial_quantity and
+        remaining_quantity (the legacy ``quantity`` column was dropped in
+        migration 145).
+        """
         await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
         try:
             response = await client.patch(
@@ -560,10 +612,9 @@ class TestUpdatePendingTrade:
             assert response.status_code == 200, response.text
 
             trade = await db_pool.fetchrow(
-                "SELECT quantity, initial_quantity, remaining_quantity FROM trades WHERE id = $1",
+                "SELECT initial_quantity, remaining_quantity FROM trades WHERE id = $1",
                 self.PENDING_ID,
             )
-            assert trade["quantity"] == 3
             assert trade["initial_quantity"] == 3
             assert trade["remaining_quantity"] == 3
         finally:
@@ -624,10 +675,10 @@ class TestUpdatePendingTrade:
             assert response.status_code == 200, response.text
 
             trade = await db_pool.fetchrow(
-                "SELECT quantity, exit_settings FROM trades WHERE id = $1",
+                "SELECT initial_quantity, exit_settings FROM trades WHERE id = $1",
                 self.PENDING_ID,
             )
-            assert trade["quantity"] == 2
+            assert trade["initial_quantity"] == 2
             es = (
                 json.loads(trade["exit_settings"])
                 if isinstance(trade["exit_settings"], str)

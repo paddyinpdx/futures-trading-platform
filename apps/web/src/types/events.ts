@@ -129,8 +129,11 @@ export interface PendingOrder {
   trading_account: string
   price_profit_target?: number | null
   stop?: StopInfo | null
-  /** Why pending order was cancelled (null if still active) */
-  exit_reason?: 'cancelled' | 'eod_pending' | 'invalidated' | null
+  /** Why pending order was cancelled (null if still active). Post-migration
+   * 145 the status enum collapsed so 'invalidated' and 'expired' fold into
+   * 'cancelled'; the distinction now lives in `reason` rather than status.
+   */
+  exit_reason?: 'cancelled' | 'eod_pending' | null
 }
 
 export interface PositionsSummary {

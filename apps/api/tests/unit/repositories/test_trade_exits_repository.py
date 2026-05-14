@@ -38,9 +38,9 @@ async def sample_trade(db):
         """
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
-            quantity, initial_quantity, remaining_quantity, tighter_stop_triggered,
-            manual, tags, opened_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            initial_quantity, remaining_quantity, tighter_stop_triggered,
+            manual, opened_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         """,
         trade_id,
         "MES",
@@ -48,12 +48,10 @@ async def sample_trade(db):
         Decimal("6000.00"),
         "Paper",
         "open",
-        10,  # quantity
         10,  # initial_quantity
         10,  # remaining_quantity
         False,  # tighter_stop_triggered
         True,  # manual
-        "test",
         datetime.now(pytz.UTC),
     )
     return trade_id
@@ -210,10 +208,9 @@ class TestCreatePartialExit:
                 """
                 INSERT INTO trades (
                     id, ticker, direction, entry_price, trading_account, status,
-                    quantity, initial_quantity, remaining_quantity,
-                    tighter_stop_triggered, manual, tags, opened_at
-                ) VALUES ($1, 'MES', 'long', 6000, 'Paper', 'open',
-                          5, 5, 5, FALSE, TRUE, 'test', NOW())
+                    initial_quantity, remaining_quantity,
+                    tighter_stop_triggered, manual, opened_at
+                ) VALUES ($1, 'MES', 'long', 6000, 'Paper', 'open', 5, 5, FALSE, TRUE, NOW())
                 """,
                 tid,
             )
@@ -383,11 +380,10 @@ class TestSumExitQuantities:
         await db.execute(
             """
             INSERT INTO trades (
-                id, ticker, direction, entry_price, trading_account, status,
-                quantity, initial_quantity, remaining_quantity,
-                tighter_stop_triggered, manual, tags, opened_at
-            ) VALUES ($1, 'MES', 'long', 6000, 'Paper', 'open',
-                      5, 5, 5, FALSE, TRUE, 'iso', NOW())
+                    id, ticker, direction, entry_price, trading_account, status,
+                    initial_quantity, remaining_quantity,
+                    tighter_stop_triggered, manual, opened_at
+                ) VALUES ($1, 'MES', 'long', 6000, 'Paper', 'open', 5, 5, FALSE, TRUE, NOW())
             """,
             other_trade,
         )

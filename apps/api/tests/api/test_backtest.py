@@ -697,11 +697,13 @@ class TestBacktestFuturesInstrumentType:
             run_id = data.get("run_id")
             assert run_id, "Backtest should have created a run"
 
-            # Get trades for this run via direct DB query
+            # Get trades for this run via direct DB query. Post-migration 145
+            # the legacy `quantity` column is dropped; size lives on
+            # `initial_quantity` (and `remaining_quantity`).
             trades = await db_pool.fetch(
                 """
                 SELECT id, ticker, direction, entry_price, exit_price,
-                       pnl_points, quantity, initial_quantity
+                       pnl_points, initial_quantity
                 FROM trades WHERE backtest_run_id = $1::uuid
                 """,
                 run_id,
@@ -718,11 +720,10 @@ class TestBacktestFuturesInstrumentType:
                 exit_p = float(trade["exit_price"])
                 # Contract multiplier is derived from ticker (MES = 5)
                 multiplier = 5  # MES futures multiplier
-                quantity = trade["quantity"] or 1
-                init_qty = trade["initial_quantity"] or quantity
+                quantity = trade["initial_quantity"] or 1
                 direction = trade["direction"]
                 pnl_points = float(trade["pnl_points"])
-                pnl_dollars = pnl_points * multiplier * init_qty
+                pnl_dollars = pnl_points * multiplier * quantity
 
                 # Calculate expected P&L (trades use long/short)
                 if direction == "long":
@@ -781,7 +782,7 @@ class TestBacktestBearishDirection:
             await db_pool.execute(
                 """
                 INSERT INTO trade_alerts (
-                    id, ticker, source, direction, price, tv_alert_message, created_at
+                    id, ticker, source, bias, price, tv_alert_message, created_at
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7)
                 """,
                 bearish_alert_id,
@@ -901,11 +902,11 @@ class TestBacktestBearishDirection:
             if not run_id:
                 return  # No trades created, skip validation
 
-            # Get closed trades
+            # Get closed trades. Post-migration 145: trades.quantity dropped.
             trades = await db_pool.fetch(
                 """
                 SELECT id, ticker, direction, entry_price, exit_price,
-                       pnl_points, quantity, initial_quantity
+                       pnl_points, initial_quantity
                 FROM trades
                 WHERE backtest_run_id = $1::uuid AND exit_price IS NOT NULL
                 """,
@@ -922,10 +923,9 @@ class TestBacktestBearishDirection:
                 entry = float(trade["entry_price"])
                 exit_p = float(trade["exit_price"])
                 multiplier = 5  # MES futures multiplier
-                quantity = trade["quantity"] or 1
-                init_qty = trade["initial_quantity"] or quantity
+                quantity = trade["initial_quantity"] or 1
                 pnl_points = float(trade["pnl_points"])
-                pnl_dollars = pnl_points * multiplier * init_qty
+                pnl_dollars = pnl_points * multiplier * quantity
 
                 # SHORT formula: (entry - exit) * multiplier * quantity
                 expected_pnl = (entry - exit_p) * multiplier * quantity
@@ -999,11 +999,11 @@ class TestBacktestBearishDirection:
             if not run_id:
                 return
 
-            # Get all trades
+            # Get all trades. Post-migration 145: trades.quantity dropped.
             trades = await db_pool.fetch(
                 """
                 SELECT id, direction, entry_price, exit_price,
-                       pnl_points, quantity, initial_quantity
+                       pnl_points, initial_quantity
                 FROM trades WHERE backtest_run_id = $1::uuid
                 """,
                 run_id,
@@ -1024,9 +1024,8 @@ class TestBacktestBearishDirection:
                     continue
                 entry = float(trade["entry_price"])
                 exit_p = float(trade["exit_price"])
-                quantity = trade["quantity"] or 1
-                init_qty = trade["initial_quantity"] or quantity
-                pnl_dollars = float(trade["pnl_points"]) * multiplier * init_qty
+                quantity = trade["initial_quantity"] or 1
+                pnl_dollars = float(trade["pnl_points"]) * multiplier * quantity
 
                 # LONG formula: (exit - entry) * multiplier * quantity
                 expected_pnl = (exit_p - entry) * multiplier * quantity
@@ -1039,9 +1038,8 @@ class TestBacktestBearishDirection:
                     continue
                 entry = float(trade["entry_price"])
                 exit_p = float(trade["exit_price"])
-                quantity = trade["quantity"] or 1
-                init_qty = trade["initial_quantity"] or quantity
-                pnl_dollars = float(trade["pnl_points"]) * multiplier * init_qty
+                quantity = trade["initial_quantity"] or 1
+                pnl_dollars = float(trade["pnl_points"]) * multiplier * quantity
 
                 # SHORT formula: (entry - exit) * multiplier * quantity
                 expected_pnl = (entry - exit_p) * multiplier * quantity

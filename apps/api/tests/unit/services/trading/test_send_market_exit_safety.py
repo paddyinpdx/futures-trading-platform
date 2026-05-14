@@ -60,10 +60,15 @@ async def _insert_trade(
     *,
     quantity: int = 2,
     remaining_quantity: int = 2,
-    bracket_state: str = "closing",
+    status: str = "closing",
     direction: str = "long",
 ) -> UUID:
-    """Insert an open trade with two qty=1 brackets (orderIds 200/201, 210/211)."""
+    """Insert an open trade with two qty=1 brackets (orderIds 200/201, 210/211).
+
+    Post-migration 145: trades.quantity / bracket_state / trade_brackets.bracket_state
+    are all dropped. Per-bracket state is derived from trade_orders_keryx +
+    trade_orders_ibkr (see services.trading.bracket_state_derivation).
+    """
     targets = [
         {"level": "tp1", "points": 10.0, "level_price": 6060.0, "quantity": 1, "status": "pending"},
         {"level": "tp2", "points": 25.0, "level_price": 6075.0, "quantity": 1, "status": "pending"},
@@ -75,35 +80,35 @@ async def _insert_trade(
             """
             INSERT INTO trades (
                 id, ticker, direction, entry_price, trading_account, status,
-                quantity, remaining_quantity, initial_quantity, opened_at,
-                exit_settings, bracket_state
+                remaining_quantity, initial_quantity, opened_at, exit_settings
             ) VALUES (
-                $1, 'MES', $2, $3, 'Test', 'open',
-                $4, $5, $4, NOW(), $6::jsonb, $7
+                $1, 'MES', $2, $3, 'Test', $4,
+                $5, $6, NOW(), $7::jsonb
             )
             """,
             trade_id,
             direction,
             Decimal("6050.00"),
-            quantity,
+            status,
             remaining_quantity,
+            quantity,
             exit_settings,
-            bracket_state,
         )
+        # tp_rank values 1/2 (post-migration 145 — was 0/1).
         for spec in [
-            ("100", "200", "201", 0),
-            ("110", "210", "211", 1),
+            (100, 200, 201, 1),
+            (110, 210, 211, 2),
         ]:
-            entry, stop, tp, ti = spec
+            entry, stop, tp, tp_rank = spec
             await conn.execute(
                 """
                 INSERT INTO trade_brackets (
-                    trade_id, target_index, quantity,
-                    entry_order_id, stop_order_id, tp_order_id, bracket_state
-                ) VALUES ($1, $2, 1, $3, $4, $5, 'open')
+                    trade_id, tp_rank, quantity,
+                    ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
+                ) VALUES ($1, $2, 1, $3, $4, $5)
                 """,
                 trade_id,
-                ti,
+                tp_rank,
                 entry,
                 stop,
                 tp,
@@ -112,15 +117,21 @@ async def _insert_trade(
 
 
 async def _insert_unreflected_fill(pool, trade_id: UUID, order_id: int) -> None:
-    """Insert a trade_executions_ibkr row whose order_id matches a live
+    """Insert a trade_executions_ibkr row whose ibkr_order_id matches a live
     bracket. find_unreflected_bracket_fills will return this as unreflected
-    until the bracket is moved to a TERMINAL_STATE.
+    until the bracket's broker-side state is terminal.
+
+    Post-migration 145: the "is the bracket still alive at broker?" predicate
+    is enforced via the JOIN to trade_orders_ibkr (status IN alive states).
+    Without a matching IBKR-side order row, the EXISTS clause returns false
+    and the fill would not be classified as unreflected. We insert a
+    Submitted-status row so the predicate fires.
     """
     async with pool.acquire() as conn:
         await conn.execute(
             """
             INSERT INTO trade_executions_ibkr (
-                trade_id, exec_id, order_id, perm_id, acct_number,
+                keryx_trade_id, ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
                 exchange, executed_at
             ) VALUES (
@@ -134,13 +145,31 @@ async def _insert_unreflected_fill(pool, trade_id: UUID, order_id: int) -> None:
             order_id,
             order_id * 10000,
         )
+        await conn.execute(
+            """
+            INSERT INTO trade_orders_ibkr (
+                ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker,
+                action, order_type, quantity, status, filled_qty, remaining_qty,
+                submitted_at, last_status_at
+            ) VALUES (
+                $1, $2, $3, 'MES', 'SELL', 'STP', 1, 'Submitted', 0, 1,
+                NOW(), NOW()
+            )
+            ON CONFLICT (ibkr_perm_id) DO NOTHING
+            """,
+            order_id * 10000 + 1,
+            order_id,
+            trade_id,
+        )
 
 
 async def _cleanup_trade(pool, trade_id: UUID) -> None:
     async with pool.acquire() as conn:
         await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trade_executions_ibkr WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trade_executions_ibkr WHERE keryx_trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trade_orders_ibkr WHERE keryx_trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM trade_orders_keryx WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
 
@@ -179,6 +208,7 @@ def _make_controller(pool, ibkr) -> BracketController:
         TradeRepository(pool),
         TradeLogger(repos),
         exec_repo=repos.trade_executions_ibkr,
+        keryx_orders_repo=repos.trade_orders_keryx,
     )
 
 
@@ -190,13 +220,13 @@ def _make_controller(pool, ibkr) -> BracketController:
 @pytest.mark.asyncio
 async def test_refetches_trade_row_before_reading_quantity(unit_db_pool):
     """Stale snapshot says remaining=2; DB row says remaining=0 (mid-flight
-    bracket fill scenario). Must NOT send a market order; must CAS to closed.
+    bracket fill scenario). Must NOT send a market order, and must return
+    True (legitimate-flat — caller will reconcile status).
     """
     trade_id = await _insert_trade(unit_db_pool, remaining_quantity=0)
     try:
         ibkr = _make_ibkr(place_returns=[42])
         ctrl = _make_controller(unit_db_pool, ibkr)
-        # Stale snapshot — what request_close would have passed in.
         stale = {
             "id": trade_id,
             "ticker": "MES",
@@ -208,9 +238,6 @@ async def test_refetches_trade_row_before_reading_quantity(unit_db_pool):
 
         assert result is True
         ibkr.place_market_order.assert_not_called()
-        async with unit_db_pool.acquire() as conn:
-            row = await conn.fetchrow("SELECT bracket_state FROM trades WHERE id = $1", trade_id)
-        assert row is not None and row["bracket_state"] == "closed"
     finally:
         await _cleanup_trade(unit_db_pool, trade_id)
 
@@ -249,7 +276,7 @@ async def test_aborts_on_unreflected_fills(unit_db_pool):
     """
     trade_id = await _insert_trade(unit_db_pool)
     try:
-        # Insert a fill row for bracket 0's stop_order_id (200) — bracket
+        # Insert a fill row for bracket 0's ibkr_stop_order_id (200) — bracket
         # still 'open' so find_unreflected_bracket_fills will return it.
         await _insert_unreflected_fill(unit_db_pool, trade_id, order_id=200)
 
@@ -533,11 +560,18 @@ async def test_lost_response_skips_retry_when_order_ref_found_at_ibkr(unit_db_po
         assert ibkr.place_market_order.await_count == 1, (
             "lost-response retry must be skipped when orderRef is already at IBKR"
         )
-        # Verify the recovered orderId was persisted as the exit order.
+        # Post-migration 145: the recovered orderId is persisted to
+        # trade_orders_keryx (order_role='exit'), not the dropped
+        # trades.exit_order_ids[] array.
         async with unit_db_pool.acquire() as conn:
-            row = await conn.fetchrow("SELECT exit_order_ids FROM trades WHERE id = $1", trade_id)
-        assert row is not None
-        assert "99" in (row["exit_order_ids"] or [])
+            rows = await conn.fetch(
+                """
+                SELECT ibkr_order_id FROM trade_orders_keryx
+                WHERE trade_id = $1 AND order_role = 'exit'
+                """,
+                trade_id,
+            )
+        assert any(r["ibkr_order_id"] == 99 for r in rows)
     finally:
         await _cleanup_trade(unit_db_pool, trade_id)
 

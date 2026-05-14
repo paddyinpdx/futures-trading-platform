@@ -15,7 +15,7 @@ have lost their bracket lifecycle. We catch this here instead.
 
 Under the new design (parallel-native-brackets), each Keryx trade has N
 brackets. Each bracket's parent fills independently; exec_service dispatches
-on the bracket's `entry_order_id` and passes that order_id to the callback.
+on the bracket's `ibkr_entry_order_id` and passes that order_id to the callback.
 """
 
 from __future__ import annotations
@@ -59,9 +59,9 @@ def mock_ibkr():
         counter["n"] += 10
         return {
             "ok": True,
-            "entry_order_id": n,
-            "stop_order_id": n + 1,
-            "tp_order_id": n + 2,
+            "ibkr_entry_order_id": n,
+            "ibkr_stop_order_id": n + 1,
+            "ibkr_tp_order_id": n + 2,
             "error": None,
         }
 
@@ -105,11 +105,11 @@ async def _insert_pending_trade(db, *, quantity: int = 2):
         """
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
-            quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state
+            remaining_quantity, initial_quantity,
+            opened_at, exit_settings
         ) VALUES (
-            $1, 'MES', 'long', $2, 'Test', 'open',
-            $3, $3, $3, NOW(), $4::jsonb, 'pending'
+            $1, 'MES', 'long', $2, 'Test', 'pending',
+            $3, $3, NOW(), $4::jsonb
         )
         """,
         trade_id,
@@ -140,7 +140,13 @@ class TestEntryFillCallbackWiring:
         repo = TradeRepository(db)
         repos = Repositories(db)
         logger = TradeLogger(repos)
-        bracket = BracketController(mock_ibkr, repo, logger, exec_repo=repos.trade_executions_ibkr)
+        bracket = BracketController(
+            mock_ibkr,
+            repo,
+            logger,
+            exec_repo=repos.trade_executions_ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+        )
 
         # Place native brackets so trade_brackets rows exist with order IDs.
         trade = await repo.get_trade_by_id(trade_id)
@@ -149,7 +155,7 @@ class TestEntryFillCallbackWiring:
 
         brackets = await repo.get_brackets_for_trade(trade_id)
         assert len(brackets) == 2
-        first_parent_oid = int(brackets[0]["entry_order_id"])
+        first_parent_oid = int(brackets[0]["ibkr_entry_order_id"])
 
         exec_service = IBKRExecutionService(db)
         exec_service._trade_repo = repo
@@ -163,15 +169,11 @@ class TestEntryFillCallbackWiring:
             trade_id, first_parent_oid, 6050.0, cum_qty=1.0, avg_price=6050.25
         )
 
-        # After fill: first bracket → open, sibling still awaiting.
-        brackets_after = await repo.get_brackets_for_trade(trade_id)
-        assert brackets_after[0]["bracket_state"] == "open"
-        assert brackets_after[1]["bracket_state"] == "awaiting_entry"
-
-        # Trade-level state stays at awaiting_entry until all brackets fill.
+        # After fill: trade.status stays at 'pending' until all brackets fill
+        # (per-bracket derived state covered in test_bracket_state_derivation).
         trade_after = await repo.get_trade_by_id(trade_id)
         assert trade_after is not None
-        assert trade_after["bracket_state"] == "awaiting_entry"
+        assert trade_after["status"] == "pending"
 
     @pytest.mark.asyncio
     async def test_partial_fill_on_a_bracket_does_not_invoke_callback(self, db, mock_ibkr):
@@ -182,7 +184,13 @@ class TestEntryFillCallbackWiring:
         repo = TradeRepository(db)
         repos = Repositories(db)
         logger = TradeLogger(repos)
-        bracket = BracketController(mock_ibkr, repo, logger, exec_repo=repos.trade_executions_ibkr)
+        bracket = BracketController(
+            mock_ibkr,
+            repo,
+            logger,
+            exec_repo=repos.trade_executions_ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+        )
 
         trade = await repo.get_trade_by_id(trade_id)
         assert trade is not None
@@ -194,7 +202,7 @@ class TestEntryFillCallbackWiring:
             "UPDATE trade_brackets SET quantity = 2 WHERE id = $1",
             brackets[0]["id"],
         )
-        first_parent_oid = int(brackets[0]["entry_order_id"])
+        first_parent_oid = int(brackets[0]["ibkr_entry_order_id"])
 
         exec_service = IBKRExecutionService(db)
         exec_service._trade_repo = repo
@@ -207,5 +215,7 @@ class TestEntryFillCallbackWiring:
             trade_id, first_parent_oid, 6050.0, cum_qty=1.0, avg_price=6050.0
         )
 
-        brackets_after = await repo.get_brackets_for_trade(trade_id)
-        assert brackets_after[0]["bracket_state"] == "awaiting_entry"
+        # Trade.status stays at 'pending' — no promotion fired.
+        trade_after = await repo.get_trade_by_id(trade_id)
+        assert trade_after is not None
+        assert trade_after["status"] == "pending"

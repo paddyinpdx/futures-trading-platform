@@ -118,13 +118,16 @@ async def client():
 
 @pytest.fixture
 def sample_trade():
-    """Sample trade record for testing."""
+    """Sample trade record for testing.
+
+    Post-migration 145: trades.price_source column is dropped; not included here.
+    """
     return {
         "id": uuid4(),
         "trade_alert_qualification_id": uuid4(),
         "ticker": "MES",
         "trading_account": "Test",
-        "direction": "long",  # New schema uses long/short
+        "direction": "long",
         "entry_price": Decimal("5995"),
         "exit_settings": {
             "stop_loss": {"price": 5980.0},
@@ -135,7 +138,6 @@ def sample_trade():
         "peak_pnl_pts": Decimal("0"),
         "max_drawdown_pts": Decimal("0"),
         "tighter_stop_triggered": False,
-        "price_source": "simulated",
     }
 
 
@@ -304,21 +306,22 @@ class TestDataHelper:
         alert_id = uuid4()
         confidence_id = uuid4()
 
-        # Normalize direction for trade_alerts (still uses bullish/bearish semantically)
-        alert_direction = "bullish" if direction == "long" else "bearish"
+        # Normalize bias for trade_alerts (uses bullish/bearish semantically;
+        # column renamed direction → bias in migration 145).
+        alert_bias = "bullish" if direction == "long" else "bearish"
 
         # First create a minimal alert (traded is now computed via EXISTS on trades)
         await self.pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
             ticker,
             source,
-            alert_direction,
+            alert_bias,
             Decimal(str(entry_price)),
-            f"{source}|{ticker}|{alert_direction}|Test Signal|{entry_price}",
+            f"{source}|{ticker}|{alert_bias}|Test Signal|{entry_price}",
         )
         self._created_alerts.append(alert_id)
 
@@ -341,20 +344,25 @@ class TestDataHelper:
         if opened_at is None:
             opened_at = in_session_now()
 
+        # Post-migration 145: trades.quantity / price_source columns are
+        # dropped. Size lives on initial_quantity / remaining_quantity; the
+        # price_source distinction (live vs simulated vs backtest) is no
+        # longer recorded on the trade row itself.
+        _ = price_source
         await self.pool.execute(
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status,
-                peak_pnl_pts, max_drawdown_pts, tighter_stop_triggered, price_source,
-                quantity, initial_quantity, remaining_quantity,
+                peak_pnl_pts, max_drawdown_pts, tighter_stop_triggered,
+                initial_quantity, remaining_quantity,
                 opened_at, closed_at, pnl_points, backtest_run_id
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9,
-                $10, $11, $12, $13,
-                $14, $15, $16,
-                COALESCE($17, now()), $18, $19, $20
+                $10, $11, $12,
+                $13, $14,
+                COALESCE($15, now()), $16, $17, $18
             )
             """,
             trade_id,
@@ -376,8 +384,6 @@ class TestDataHelper:
             Decimal(str(peak_pnl_pts)),
             Decimal("0"),
             False,
-            price_source,
-            quantity,
             quantity,
             0 if status == "closed" else quantity,
             opened_at,
@@ -429,7 +435,7 @@ class TestDataHelper:
         alert_id = uuid4()
         await self.pool.execute(
             """
-            INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
+            INSERT INTO trade_alerts (id, created_at, ticker, source, bias, price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6, $7)
             """,
             alert_id,
@@ -505,7 +511,7 @@ class TestDataHelper:
         rows = await self.pool.fetch(
             """
             SELECT id, ticker, direction, entry_price, exit_price,
-                   pnl_points, status, backtest_run_id, quantity
+                   pnl_points, status, backtest_run_id, initial_quantity
             FROM trades
             WHERE backtest_run_id = $1::uuid
             ORDER BY opened_at

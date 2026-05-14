@@ -268,9 +268,9 @@ async def test_modify_stp_qty_atomic(tws_harness, tws_clean):
         tp_price=tp_lmt,
     )
     assert result["ok"], f"place_native_bracket failed: {result.get('error')!r}"
-    parent_oid = result["entry_order_id"]
-    sl_oid = result["stop_order_id"]
-    tp_oid = result["tp_order_id"]
+    parent_oid = result["ibkr_entry_order_id"]
+    sl_oid = result["ibkr_stop_order_id"]
+    tp_oid = result["ibkr_tp_order_id"]
     assert parent_oid is not None and sl_oid is not None and tp_oid is not None
 
     # Wait for parent fill so SL child becomes live. 120s for post-RTH lulls.
@@ -865,8 +865,8 @@ async def test_tighter_stop_modify_two_brackets(tws_harness, tws_clean):
     assert a["ok"] and b["ok"], (
         f"native bracket placement failed: a={a.get('error')!r} b={b.get('error')!r}"
     )
-    a_parent, a_sl = int(a["entry_order_id"]), int(a["stop_order_id"])
-    b_parent, b_sl = int(b["entry_order_id"]), int(b["stop_order_id"])
+    a_parent, a_sl = int(a["ibkr_entry_order_id"]), int(a["ibkr_stop_order_id"])
+    b_parent, b_sl = int(b["ibkr_entry_order_id"]), int(b["ibkr_stop_order_id"])
 
     await _wait_parent_filled(ibkr, a_parent)
     await _wait_parent_filled(ibkr, b_parent)
@@ -974,21 +974,19 @@ async def test_submit_bracket_mkt_resolves_tp_against_entry_price(tws_harness, t
         "entry_price": Decimal(str(entry_price)),
         "trading_account": "Test",
         "status": "pending",
-        "quantity": 2,
         "remaining_quantity": 2,
         "initial_quantity": 2,
         "exit_settings": exit_settings,
-        "bracket_state": "pending",
     }
     await db.execute(
         """
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
-            quantity, remaining_quantity, initial_quantity,
-            opened_at, exit_settings, bracket_state
+            remaining_quantity, initial_quantity,
+            opened_at, exit_settings
         ) VALUES (
             $1, 'MNQ', 'long', $2, 'Test', 'pending',
-            2, 2, 2, NOW(), $3::jsonb, 'pending'
+            2, 2, NOW(), $3::jsonb
         )
         """,
         trade_id,
@@ -1001,12 +999,12 @@ async def test_submit_bracket_mkt_resolves_tp_against_entry_price(tws_harness, t
         assert result is not None, "submit_bracket returned None — placement failed"
 
         brackets = await db.fetch(
-            "SELECT * FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
+            "SELECT * FROM trade_brackets WHERE trade_id = $1 ORDER BY tp_rank",
             trade_id,
         )
         assert len(brackets) == 2, f"expected 2 brackets, got {len(brackets)}"
 
-        tp_oids = [int(b["tp_order_id"]) for b in brackets if b["tp_order_id"]]
+        tp_oids = [int(b["ibkr_tp_order_id"]) for b in brackets if b["ibkr_tp_order_id"]]
         assert len(tp_oids) == 2, f"missing TP order ids on brackets: {brackets}"
 
         # Read each TP's lmtPrice from IBKR. Pre-fix this would be 100.0 / 140.0
@@ -1045,11 +1043,11 @@ async def test_submit_bracket_mkt_resolves_tp_against_entry_price(tws_harness, t
         # parent already filled, parent-only cancel would leave SL/TP live
         # against an open position and rely on tws_clean to flatten.
         for b in await db.fetch(
-            "SELECT entry_order_id, stop_order_id, tp_order_id "
+            "SELECT ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id "
             "FROM trade_brackets WHERE trade_id = $1",
             trade_id,
         ):
-            for oid in (b["entry_order_id"], b["stop_order_id"], b["tp_order_id"]):
+            for oid in (b["ibkr_entry_order_id"], b["ibkr_stop_order_id"], b["ibkr_tp_order_id"]):
                 if oid:
                     try:
                         await ibkr.cancel_order(int(oid))

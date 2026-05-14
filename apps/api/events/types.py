@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
-from domain.types import BracketRow, JsonValue, TradeAlertMetadataDict, TradeRow
+from domain.types import JsonValue, TradeAlertMetadataDict, TradeRow
 
 if TYPE_CHECKING:
     from context import TimeContext
@@ -175,10 +175,10 @@ class TradePromotedToOpenEvent:
     Trade promoted from pending → open via LMT entry-bracket fill.
 
     Distinct from TradeOpenedEvent (which fires on initial trade creation).
-    A LMT trade is created at status='pending'/bracket_state='awaiting_entry';
-    when the broker fills the entry parent, the bracket activates and Keryx
-    flips both status and bracket_state to 'open' atomically. This event is
-    the structural pair to that flip.
+    A LMT trade is created at status='pending'; when the broker fills the
+    entry parent, BracketController flips status to 'open'. The
+    awaiting_entry → open substep is derived from trade_orders_keryx /
+    trade_orders_ibkr (see services.trading.bracket_state_derivation).
 
     Published by: services.trading.trade_state_service.promote_pending_to_open
 
@@ -239,11 +239,11 @@ class TradeClosingRevertedEvent:
 @dataclass
 class TradeCancelledEvent:
     """
-    Trade cancelled / expired / invalidated.
+    Trade cancelled.
 
-    Pending LMT trades that never filled. Today this transition is silent
-    at 8 call sites (see plans/ibkr-airtight-structural-fix.md §2 finding D);
-    routing through TradeStateService.cancel emits this event uniformly.
+    Pending LMT trades that never filled. The status enum has a single
+    'cancelled' terminal-for-pending value; substate distinctions are
+    carried by `reason`.
 
     Published by: services.trading.trade_state_service.cancel
 
@@ -253,32 +253,8 @@ class TradeCancelledEvent:
     """
 
     trade: TradeRow
-    terminal_status: str  # 'cancelled', 'expired', 'invalidated'
-    reason: str
+    reason: str  # 'manual', 'eod', 'price_invalidated', 'expired', etc.
     timestamp: datetime
-    time_context: Optional["TimeContext"] = None
-    backtest_run_id: Optional[str] = None
-
-
-@dataclass
-class TradeBracketStateChangedEvent:
-    """
-    A single trade_brackets row transitioned bracket_state.
-
-    Fine-grained sibling to the trade-level events. Lets the dashboard show
-    per-bracket lifecycle (e.g., one of two brackets closing) without
-    misinterpreting it as the parent trade closing.
-
-    Published by: services.trading.trade_state_service.transition_bracket
-
-    Subscribers:
-        - WebSocket broadcast (bracket_state_changed)
-    """
-
-    bracket: BracketRow
-    new_state: str
-    timestamp: datetime
-    previous_state: Optional[str] = None  # None when caller bypasses CAS
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
 

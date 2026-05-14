@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Callable, Optional, cast
 
 import asyncpg
@@ -38,7 +39,6 @@ from events import (
     ProfileConfigChangedEvent,
     TradeAlertDisqualifiedEvent,
     TradeAlertStoredEvent,
-    TradeBracketStateChangedEvent,
     TradeCancelledEvent,
     TradeClosedEvent,
     TradeClosingEvent,
@@ -343,7 +343,12 @@ class TradePendingSubscriber:
             ticker = trade.get("ticker", "unknown")
             if await tts_enabled("tts_trade_opens", ticker):
                 direction = trade.get("direction", "unknown")
-                limit_price = float(trade.get("limit_price") or trade.get("entry_price", 0))
+                # limit_price arrives via the pending-trades LATERAL join from
+                # trade_orders_keryx; fall back to entry_price if absent.
+                raw_lp = trade.get("limit_price")
+                raw_ep = trade.get("entry_price")
+                src = raw_lp if raw_lp is not None else (raw_ep or 0)
+                limit_price = float(src) if isinstance(src, (int, float, Decimal, str)) else 0.0
                 announce(format_pending_trade_for_tts(ticker, direction, limit_price), icons="⏳")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
@@ -868,38 +873,22 @@ class TradeCancelledSubscriber:
         try:
             if not should_suppress_broadcast():
                 payload = serialize_for_json(event.trade)
-                payload["terminal_status"] = event.terminal_status
                 payload["cancel_reason"] = event.reason
                 await send_to_frontend("TradeCancelledEvent", payload)
 
             ticker = event.trade.get("ticker", "?")
             direction = str(event.trade.get("direction", "")).capitalize() or "trade"
             label_map = {
-                "cancelled": "cancelled",
+                "manual": "cancelled",
+                "eod": "expired",
+                "price_invalidated": "invalidated",
                 "expired": "expired",
-                "invalidated": "invalidated",
             }
-            label = label_map.get(event.terminal_status, event.terminal_status)
+            label = label_map.get(event.reason, event.reason or "cancelled")
             if await tts_enabled("tts_trade_opens", ticker):
                 announce(f"{ticker} {direction} order {label}.", icons="🚫")
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeCancelledSubscriber: {e}")
-
-
-class TradeBracketStateChangedSubscriber:
-    """Handles TradeBracketStateChangedEvent: WebSocket broadcast only."""
-
-    async def handle(self, event: TradeBracketStateChangedEvent) -> None:
-        if event.time_context is not None:
-            return
-        try:
-            if not should_suppress_broadcast():
-                payload = serialize_for_json(event.bracket)
-                payload["previous_state"] = event.previous_state
-                payload["new_state"] = event.new_state
-                await send_to_frontend("TradeBracketStateChangedEvent", payload)
-        except Exception as e:  # noqa: BLE001 - event handler boundary
-            log_error(f"Error in TradeBracketStateChangedSubscriber: {e}")
 
 
 # =============================================================================
@@ -1198,13 +1187,6 @@ def register_subscribers(
 
     trade_cancelled = TradeCancelledSubscriber()
     event_bus.subscribe("TradeCancelledEvent", trade_cancelled.handle, skip_during_backtest=True)
-
-    trade_bracket_state_changed = TradeBracketStateChangedSubscriber()
-    event_bus.subscribe(
-        "TradeBracketStateChangedEvent",
-        trade_bracket_state_changed.handle,
-        skip_during_backtest=True,
-    )
 
     # Alert event subscribers - TTS announcement (skip_during_backtest)
     alert_tts = TradeAlertTTSSubscriber()

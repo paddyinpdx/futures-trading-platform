@@ -448,7 +448,7 @@ class TestPendingOrderEdgeCases:
 
 
 class TestBrokerAwareBranches:
-    """When the LMT lives at IBKR (entry_order_id set), Keryx must NOT
+    """When the LMT lives at IBKR (ibkr_entry_order_id set), Keryx must NOT
     delete-and-recreate on price hit — the broker drives the fill via the
     fill listener. Invalidation and expiration must cancel the parent at the
     broker before marking the row terminal so we don't leave a live LMT
@@ -456,8 +456,8 @@ class TestBrokerAwareBranches:
     """
 
     @pytest.mark.asyncio
-    async def test_trigger_skipped_when_entry_order_id_set(self, db):
-        """Live mode: row has entry_order_id → broker drives the fill, Keryx skips."""
+    async def test_trigger_skipped_when_ibkr_entry_order_id_set(self, db):
+        """Live mode: row has ibkr_entry_order_id → broker drives the fill, Keryx skips."""
         service = TradeService(db, _CONFIG)
 
         trade_id = await insert_test_trade(
@@ -467,7 +467,7 @@ class TestBrokerAwareBranches:
             limit_price=6945.0,
             status="pending",
             exit_settings='{"stop_loss": {"price": 6900.0}}',
-            entry_order_id="555",
+            ibkr_entry_order_id=555,
         )
 
         service._create_trade = AsyncMock()
@@ -484,8 +484,8 @@ class TestBrokerAwareBranches:
         assert row["status"] == "pending"
 
     @pytest.mark.asyncio
-    async def test_trigger_runs_when_no_entry_order_id(self, db):
-        """Backtest path regression: no entry_order_id → delete-and-recreate runs."""
+    async def test_trigger_runs_when_no_ibkr_entry_order_id(self, db):
+        """Backtest path regression: no ibkr_entry_order_id → delete-and-recreate runs."""
         service = TradeService(db, _CONFIG)
 
         await insert_test_trade(

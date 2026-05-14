@@ -220,11 +220,11 @@ async def _create_open_trade(pool, *, quantity: int = 2) -> UUID:
             """
             INSERT INTO trades (
                 id, ticker, direction, entry_price, trading_account, status,
-                quantity, remaining_quantity, initial_quantity, opened_at,
-                exit_settings, bracket_state
+                remaining_quantity, initial_quantity, opened_at,
+                exit_settings
             ) VALUES (
                 $1, 'MES', 'long', $2, 'Test', 'open',
-                $3, $3, $3, NOW(), $4::jsonb, 'open'
+                $3, $3, NOW(), $4::jsonb
             )
             """,
             trade_id,
@@ -233,16 +233,16 @@ async def _create_open_trade(pool, *, quantity: int = 2) -> UUID:
             exit_settings,
         )
         for spec in [
-            ("100", "200", "201", 0),
-            ("110", "210", "211", 1),
+            (100, 200, 201, 1),
+            (110, 210, 211, 2),
         ]:
             entry, stop, tp, ti = spec
             await conn.execute(
                 """
                 INSERT INTO trade_brackets (
-                    trade_id, target_index, quantity,
-                    entry_order_id, stop_order_id, tp_order_id, bracket_state
-                ) VALUES ($1, $2, 1, $3, $4, $5, 'open')
+                    trade_id, tp_rank, quantity,
+                    ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
+                ) VALUES ($1, $2, 1, $3, $4, $5)
                 """,
                 trade_id,
                 ti,
@@ -309,7 +309,7 @@ async def test_inv2_handle_sl_fill_never_calls_place_market_order_finalize(unit_
         # Drop one bracket so this trade has only one — qty=1 single-bracket.
         async with unit_db_pool.acquire() as conn:
             await conn.execute(
-                "DELETE FROM trade_brackets WHERE trade_id = $1 AND target_index = 1",
+                "DELETE FROM trade_brackets WHERE trade_id = $1 AND tp_rank = 2",
                 trade_id,
             )
 
@@ -396,7 +396,7 @@ async def test_inv2_handle_tp_fill_never_calls_place_market_order_finalize(unit_
     try:
         async with unit_db_pool.acquire() as conn:
             await conn.execute(
-                "DELETE FROM trade_brackets WHERE trade_id = $1 AND target_index = 1",
+                "DELETE FROM trade_brackets WHERE trade_id = $1 AND tp_rank = 2",
                 trade_id,
             )
 

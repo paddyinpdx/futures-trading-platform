@@ -1031,9 +1031,7 @@ class AlertQualifierSubscriber:
             open_trades = await repos.trades.get_open_trades_by_ticker(
                 backtest_run_id=backtest_run_uuid,
             )
-            open_contracts = sum(
-                t.get("initial_quantity", t.get("quantity", 1)) for t in open_trades
-            )
+            open_contracts = sum(int(t.get("initial_quantity") or 1) for t in open_trades)
 
             # Count contracts opposing the alert direction that will actually be
             # freed by direction_change before the new trade opens.
@@ -1042,7 +1040,7 @@ class AlertQualifierSubscriber:
 
                 alert_trade_dir = _normalize_direction(event.direction)
                 opposing_contracts = sum(
-                    t.get("initial_quantity", t.get("quantity", 1))
+                    int(t.get("initial_quantity") or 1)
                     for t in open_trades
                     if t.get("direction") != alert_trade_dir
                 )

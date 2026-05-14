@@ -35,11 +35,7 @@ async def insert_trade_row_default(
     tp1_price: float | None = None,
     tp2_price: float | None = None,
 ) -> UUID:
-    """Insert a trade row the way production does.
-
-    Critically: does NOT set bracket_state. The column default applies. This
-    is the path that broke today — every test should exercise it instead of
-    pre-setting bracket_state to 'pending' (which masks the regression).
+    """Insert a trade row the way production does (status='open').
 
     Target qty allocation matches the bracket invariant
     (pad_targets_with_placeholders): for quantity>=2 we emit 2 real targets
@@ -85,17 +81,21 @@ async def insert_trade_row_default(
         ]
     exit_settings = json.dumps({"stop_loss": {"price": stop_price}, "targets": targets})
 
+    # Inserts status='pending' to match what production's create_trade leaves
+    # behind before submit_bracket places the broker side. The test then calls
+    # submit_bracket, waits for the MKT entry to fill at IBKR, and the exec
+    # callback flips status to 'open' via activate_pending_to_open.
     trade_id = uuid4()
     async with pool.acquire() as conn:
         await conn.execute(
             """
             INSERT INTO trades (
                 id, ticker, direction, entry_price, trading_account, status,
-                quantity, remaining_quantity, initial_quantity,
+                remaining_quantity, initial_quantity,
                 opened_at, exit_settings
             ) VALUES (
-                $1, $2, $3, $4, 'TwsTest', 'open',
-                $5, $5, $5, NOW(), $6::jsonb
+                $1, $2, $3, $4, 'TwsTest', 'pending',
+                $5, $5, NOW(), $6::jsonb
             )
             """,
             trade_id,
@@ -160,17 +160,21 @@ async def insert_pending_trade_row(
     ]
     exit_settings = json.dumps({"stop_loss": {"price": stop_price}, "targets": targets})
 
+    # Production inserts the trade_orders_keryx entry leg (with limit_price as
+    # intended_price) during submit_bracket — which the test calls itself after
+    # this helper returns — so we don't insert it here. entry_price carries the
+    # LMT price on the trades row.
     trade_id = uuid4()
     async with pool.acquire() as conn:
         await conn.execute(
             """
             INSERT INTO trades (
-                id, ticker, direction, entry_price, limit_price, trading_account,
-                status, quantity, remaining_quantity, initial_quantity,
+                id, ticker, direction, entry_price, trading_account,
+                status, remaining_quantity, initial_quantity,
                 opened_at, exit_settings
             ) VALUES (
-                $1, $2, $3, $4, $4, 'TwsTest',
-                'pending', $5, $5, $5,
+                $1, $2, $3, $4, 'TwsTest',
+                'pending', $5, $5,
                 NOW(), $6::jsonb
             )
             """,
@@ -209,7 +213,7 @@ async def wait_for_bracket_state(
     timeout: float = 15.0,
     poll: float = 0.1,
 ) -> dict[str, Any]:
-    """Poll until trades.bracket_state == expected (or timeout).
+    """Poll until trades.status == expected (or timeout).
 
     Returns the trade row when matched. Raises AssertionError on timeout
     with the last-seen state to help triage flakiness.
@@ -221,21 +225,21 @@ async def wait_for_bracket_state(
         if trade is None:
             last_state = "<missing>"
         else:
-            last_state = trade.get("bracket_state", "<null>")
+            last_state = trade.get("status", "<null>")
             if last_state == expected:
                 return trade
         await asyncio.sleep(poll)
     raise AssertionError(
-        f"bracket_state never reached {expected!r} within {timeout}s "
+        f"trade.status never reached {expected!r} within {timeout}s "
         f"(last seen={last_state!r}) for trade {trade_id}"
     )
 
 
 async def fetch_brackets(pool: asyncpg.Pool, trade_id: UUID) -> list[dict[str, Any]]:
-    """Snapshot trade_brackets rows for a trade, ordered by target_index."""
+    """Snapshot trade_brackets rows for a trade, ordered by tp_rank."""
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            "SELECT * FROM trade_brackets WHERE trade_id = $1 ORDER BY target_index",
+            "SELECT * FROM trade_brackets WHERE trade_id = $1 ORDER BY tp_rank",
             trade_id,
         )
     return [dict(r) for r in rows]
@@ -373,7 +377,7 @@ def open_orders_for_ticker(ibkr, ticker: str) -> list[Any]:
     ]
 
 
-async def force_tp_fill(ibkr, tp_order_id: int, direction: str, ticker: str = "MNQ") -> None:
+async def force_tp_fill(ibkr, ibkr_tp_order_id: int, direction: str, ticker: str = "MNQ") -> None:
     """Force a bracket's TP to fill immediately by modifying it to a marketable price.
 
     For a long trade, the TP is a SELL LMT above market. Setting its limit price
@@ -394,10 +398,10 @@ async def force_tp_fill(ibkr, tp_order_id: int, direction: str, ticker: str = "M
     # 10pt either side of market is comfortably marketable on MNQ; the tick
     # size is 0.25 so this is ~40 ticks of cushion.
     new_lmt = mnq_round(market - 10.0 if is_long else market + 10.0)
-    ok = await ibkr.modify_order(int(tp_order_id), new_limit_price=new_lmt)
+    ok = await ibkr.modify_order(int(ibkr_tp_order_id), new_limit_price=new_lmt)
     if not ok:
         raise AssertionError(
-            f"force_tp_fill: modify_order returned False for TP {tp_order_id} — "
+            f"force_tp_fill: modify_order returned False for TP {ibkr_tp_order_id} — "
             f"order may have already terminated or client is disconnected"
         )
 
@@ -439,10 +443,10 @@ def inject_synthetic_fill(
             f"test wiring should restrict to MNQ (see conftest._CONTRACT_MAP)."
         )
 
-    exec_id = f"synthetic-{uuid4().hex[:16]}"
+    ibkr_exec_id = f"synthetic-{uuid4().hex[:16]}"
     now = datetime.now(timezone.utc)
     execution = Execution(
-        execId=exec_id,
+        execId=ibkr_exec_id,
         time=now,
         acctNumber="DU000000",
         exchange="CME",

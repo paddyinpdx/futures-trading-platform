@@ -211,7 +211,13 @@ async def tws_harness(tws_available, db_pool: asyncpg.Pool) -> AsyncIterator[Tws
     repos = Repositories(db_pool)
     trade_repo = TradeRepository(db_pool)
     logger = TradeLogger(repos)
-    bracket = BracketController(ibkr, trade_repo, logger, exec_repo=repos.trade_executions_ibkr)
+    bracket = BracketController(
+        ibkr,
+        trade_repo,
+        logger,
+        exec_repo=repos.trade_executions_ibkr,
+        keryx_orders_repo=repos.trade_orders_keryx,
+    )
 
     exec_service = IBKRExecutionService(db_pool)
     ibkr.set_fill_callback(exec_service.on_fill)
