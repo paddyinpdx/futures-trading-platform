@@ -17,6 +17,7 @@ and during error-driven UI rendering.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Optional, TypedDict, cast
 from uuid import UUID
@@ -27,7 +28,12 @@ from .base import BaseRepository
 
 
 class IbkrErrorRow(TypedDict, total=False):
-    """Raw database row from ibkr_errors table."""
+    """Raw database row from ibkr_errors table.
+
+    ``event_class``/``pushed_at``/``dedupe_key`` are populated by writes
+    that go through ``services.ibkr_events.record_ibkr_event`` (post-
+    migration 146). Pre-146 rows leave all three NULL.
+    """
 
     id: UUID
     occurred_at: datetime
@@ -35,17 +41,28 @@ class IbkrErrorRow(TypedDict, total=False):
     ibkr_error_message: Optional[str]
     ibkr_order_id: Optional[int]
     trade_orders_keryx_id: Optional[UUID]
-    context: Optional[JsonValue]
+    context: Optional[str]
+    event_class: Optional[str]
+    pushed_at: Optional[datetime]
+    dedupe_key: Optional[str]
 
 
 class IbkrErrorInput(TypedDict, total=False):
-    """Input data for appending a new error row."""
+    """Input data for appending a new error row.
+
+    ``context`` accepts either a JSON-compatible Python dict (serialized
+    internally to JSON) or a pre-serialized JSON string — both shapes
+    round-trip through asyncpg's JSONB column without a custom codec.
+    """
 
     ibkr_error_code: int
     ibkr_error_message: Optional[str]
     ibkr_order_id: Optional[int]
     trade_orders_keryx_id: Optional[UUID]
     context: Optional[JsonValue]
+    event_class: Optional[str]
+    pushed_at: Optional[datetime]
+    dedupe_key: Optional[str]
 
 
 class IbkrErrorRepository(BaseRepository):
@@ -58,13 +75,16 @@ class IbkrErrorRepository(BaseRepository):
 
     async def append(self, data: IbkrErrorInput) -> UUID:
         """Append a new error row. Returns the new row id."""
+        ctx = data.get("context")
+        context_text = json.dumps(ctx) if isinstance(ctx, (dict, list)) else ctx
         row = await self.fetchrow(
             """
             INSERT INTO ibkr_errors (
                 ibkr_error_code, ibkr_error_message,
-                ibkr_order_id, trade_orders_keryx_id, context
+                ibkr_order_id, trade_orders_keryx_id, context,
+                event_class, pushed_at, dedupe_key
             ) VALUES (
-                $1, $2, $3, $4, $5
+                $1, $2, $3, $4, $5::jsonb, $6, $7, $8
             )
             RETURNING id
             """,
@@ -72,10 +92,33 @@ class IbkrErrorRepository(BaseRepository):
             data.get("ibkr_error_message"),
             data.get("ibkr_order_id"),
             data.get("trade_orders_keryx_id"),
-            data.get("context"),
+            context_text,
+            data.get("event_class"),
+            data.get("pushed_at"),
+            data.get("dedupe_key"),
         )
         assert row is not None  # INSERT RETURNING always returns a row
         return cast(UUID, row["id"])
+
+    async def recent_push_for_dedupe_key(self, dedupe_key: str, *, since: datetime) -> bool:
+        """Return True if a push was already sent for this key in the window.
+
+        Restart-safe replacement for the in-process dedup sets that the
+        stuck-pending poller and the positions reconciler use today —
+        survives a process restart because the state lives in
+        ``ibkr_errors.pushed_at``. The predicate ignores rows where
+        ``pushed_at`` is NULL (the event persisted but no push fired).
+        """
+        row = await self.fetchrow(
+            """
+            SELECT 1 FROM ibkr_errors
+            WHERE dedupe_key = $1 AND pushed_at IS NOT NULL AND pushed_at > $2
+            LIMIT 1
+            """,
+            dedupe_key,
+            since,
+        )
+        return row is not None
 
     async def latest_for_keryx_leg(self, trade_orders_keryx_id: UUID) -> Optional[IbkrErrorRow]:
         """Most recent error attributed to a specific Keryx-intent row."""

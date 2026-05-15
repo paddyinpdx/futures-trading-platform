@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict UJugKn91iTinf05XvPnDsJvnb88MCPtlDcfqvW9b3ZVfwAyTP5hMqc6wcgV26F6
+\restrict TcE51jxY46AOX8GANsyFNB0h5cxg6HppteCxOvDFvJgcnV5fhF6Aj1VjL8CKLh1
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -391,11 +391,35 @@ CREATE TABLE public.ibkr_errors (
     ibkr_error_message text,
     ibkr_order_id bigint,
     trade_orders_keryx_id uuid,
-    context jsonb
+    context jsonb,
+    event_class text,
+    pushed_at timestamp with time zone,
+    dedupe_key text
 );
 
 
 ALTER TABLE public.ibkr_errors OWNER TO keryx;
+
+--
+-- Name: COLUMN ibkr_errors.event_class; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.ibkr_errors.event_class IS 'Discriminator from services/ibkr_events.IbkrEventClass — order_rejection, order_lifecycle, order_warning, connectivity, etc. Null on rows written before migration 146.';
+
+
+--
+-- Name: COLUMN ibkr_errors.pushed_at; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.ibkr_errors.pushed_at IS 'When a Pushover notification was sent for this event. Null = no push (policy said suppress, or pre-146 row).';
+
+
+--
+-- Name: COLUMN ibkr_errors.dedupe_key; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.ibkr_errors.dedupe_key IS 'Per-class natural key for restart-safe dedupe. Example: ''stuck_leg:{leg_id}'', ''position_mismatch:{signature}''. Null on rows that do not participate in dedupe.';
+
 
 --
 -- Name: indicator_values; Type: TABLE; Schema: public; Owner: keryx
@@ -1508,6 +1532,13 @@ ALTER TABLE ONLY public.zones
 
 
 --
+-- Name: ibkr_errors_dedupe_key_pushed_at_idx; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX ibkr_errors_dedupe_key_pushed_at_idx ON public.ibkr_errors USING btree (dedupe_key, pushed_at DESC) WHERE (dedupe_key IS NOT NULL);
+
+
+--
 -- Name: idx_backfill_history_ticker_source; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -2172,5 +2203,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict UJugKn91iTinf05XvPnDsJvnb88MCPtlDcfqvW9b3ZVfwAyTP5hMqc6wcgV26F6
+\unrestrict TcE51jxY46AOX8GANsyFNB0h5cxg6HppteCxOvDFvJgcnV5fhF6Aj1VjL8CKLh1
 
