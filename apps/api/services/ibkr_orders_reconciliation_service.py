@@ -36,6 +36,13 @@ PENDING_TIMEOUT_SECONDS = 30
 # IBKR codes >=2000 are informational (farm status, heartbeats); <2000 are
 # real errors/rejections worth logging and paging.
 INFORMATIONAL_CODE_FLOOR = 2000
+# Order-scoped codes that are NORMAL lifecycle events, not rejections.
+# IBKR fires these on every bracket-cascade cancel, every operator cancel
+# via TWS/UI, every session-end cleanup, every cancel-and-replace teardown.
+# They get persisted to ibkr_errors for audit but DO NOT page — they were
+# generating priority-2 pushes for routine trade-close cleanups.
+#   202: "Order Canceled - reason: ..."
+BENIGN_ORDER_EVENT_CODES: frozenset[int] = frozenset({202})
 
 
 class IBKROrdersReconciliationService:
@@ -266,6 +273,18 @@ class IBKROrdersReconciliationService:
             )
         except Exception as e:  # noqa: BLE001 — log but continue to push path
             log_error(f"errorEvent: append to ibkr_errors failed: {e}")
+
+        # Skip the priority-2 push for benign lifecycle codes (e.g., 202
+        # "Order Canceled" fires on every bracket-cascade cancel after a SL
+        # or TP fill, every operator cancel via TWS/UI, every session-end
+        # cleanup — none of which are rejections). The audit row was already
+        # written above; only the phone alarm is suppressed.
+        if int(error_code) in BENIGN_ORDER_EVENT_CODES:
+            log_info(
+                f"errorEvent (benign): code={error_code} reqId={req_id} "
+                f"msg={error_string!r} — logged to ibkr_errors, push suppressed"
+            )
+            return
 
         leg_tag = f"leg={str(keryx_leg_id)[:8]} " if keryx_leg_id else ""
         cleared_tag = " (pending cleared)" if cleared_pending else ""

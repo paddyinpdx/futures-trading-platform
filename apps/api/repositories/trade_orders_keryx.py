@@ -272,6 +272,36 @@ class TradeOrderKeryxRepository(BaseRepository):
         )
         return self.parse_row_count(result) > 0
 
+    async def clear_pending_for_trade(self, trade_id: UUID) -> int:
+        """Clear pending_since on every leg of a trade. Returns count cleared.
+
+        Called from the trade-close flow once the trade transitions to
+        closed — any leg that was "in flight" is moot since the trade is
+        done. Specifically handles the exit MKT leg, which has
+        ``intended_price IS NULL`` and so doesn't get cleared by the
+        ``_maybe_clear_pending_on_confirmation`` path (that path requires
+        a price to match against). Without this sweep, exit-leg
+        pending_since persists indefinitely and the reconciler's
+        ``_surface_stuck_pending`` keeps alerting >30s after the trade
+        is already closed.
+
+        Idempotent — UPDATE WHERE pending_since IS NOT NULL means
+        already-cleared legs are no-ops.
+        """
+        result = await self.execute(
+            """
+            UPDATE trade_orders_keryx
+            SET pending_since = NULL,
+                pending_modification = NULL,
+                last_confirmed_at = NOW(),
+                updated_at = NOW()
+            WHERE trade_id = $1
+              AND pending_since IS NOT NULL
+            """,
+            trade_id,
+        )
+        return self.parse_row_count(result)
+
     async def confirm_pending_if_matches(
         self, leg_id: UUID, broker_price: float, tolerance: float
     ) -> bool:

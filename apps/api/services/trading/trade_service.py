@@ -1467,6 +1467,17 @@ class TradeService:
             },
         )
 
+        # Sweep stale pending_since on this trade's legs. Exit MKT legs have
+        # intended_price=NULL, which makes _maybe_clear_pending_on_confirmation
+        # return early without clearing — pending_since persists until the
+        # reconciler alerts on it. The trade is now closed; no leg should
+        # still be "in flight." Idempotent.
+        cleared = await self._keryx_orders_repo.clear_pending_for_trade(trade_id)
+        if cleared > 0:
+            log_debug(
+                f"Cleared pending_since on {cleared} leg(s) for trade {str(trade_id)[:8]} on close"
+            )
+
         ctx = exec_context_label(
             is_backtest=bool(trade.get("backtest_run_id")), ibkr_mode=self._ibkr_mode
         )

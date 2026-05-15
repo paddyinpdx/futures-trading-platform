@@ -996,12 +996,21 @@ class IBKRClient:
             return []
 
     async def find_broker_order(self, order_id: int) -> Optional[BrokerOpenOrderDict]:
-        """Return the broker-side projection of a single order by ID, or
-        None if no order with that id is tracked. Reads from the local
-        ``_orders`` cache kept in sync by ib_async's event stream — the
-        synchronous read path for callers that can't wait for an
-        orderStatusEvent (IBKR doesn't reliably emit one for a
-        status-unchanged modify).
+        """Return a projection of a single order from the local ``_orders``
+        cache by ID, or None if no order with that id is tracked.
+
+        **This reads the LOCAL CACHE, not the broker.** The name is a
+        historical misnomer — the method does not query IBKR. Callers
+        who need authoritative broker-side state must use
+        :meth:`get_open_orders` (round-trips IBKR via
+        ``reqOpenOrdersAsync``).
+
+        The cache is updated asynchronously by ib_async's wrapper.openOrder
+        when IBKR pushes events; between Keryx-initiated mutations and the
+        broker's response, the cached values reflect our own writes (the
+        "read-your-own-write" hazard that produced the trade 884fc701
+        silent-revert false confirmation). Do not use this method to confirm
+        that a Keryx-side modify has been applied at IBKR.
         """
         if not self.is_connected():
             return None

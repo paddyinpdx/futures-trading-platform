@@ -149,6 +149,33 @@ class TradeOrderIbkrRepository(BaseRepository):
         )
         return row["id"] if row else None
 
+    async def count_non_terminal_for_trade(self, trade_id: UUID) -> int:
+        """Count broker orders for a trade in a non-terminal status.
+
+        Used by the pending-edit cancel-and-recreate flow to wait for the
+        cancel to propagate from IBKR before reset_pending_for_resubmit
+        deletes the bracket. The DELETE in reset_pending_for_resubmit has
+        a guard that requires no non-terminal references to the bracket's
+        order IDs; without this wait, the DELETE skips because the cancel
+        hasn't yet UPSERTed status='Cancelled' into trade_orders_ibkr, and
+        the subsequent submit_bracket hits UNIQUE(trade_id, tp_rank).
+
+        Terminal statuses (cancel-confirmed OR filled): Cancelled,
+        ApiCancelled, Filled, Inactive, PendingCancel.
+        """
+        row = await self.fetchrow(
+            """
+            SELECT COUNT(*) AS n
+            FROM trade_orders_ibkr
+            WHERE keryx_trade_id = $1
+              AND status NOT IN (
+                  'Cancelled', 'ApiCancelled', 'Filled', 'Inactive', 'PendingCancel'
+              )
+            """,
+            trade_id,
+        )
+        return int(row["n"]) if row else 0
+
     async def get_by_trade_id(self, trade_id: UUID) -> list[TradeOrderIbkrRow]:
         """Get all orders linked to a trade, ordered by submitted_at."""
         rows = await self.fetch(

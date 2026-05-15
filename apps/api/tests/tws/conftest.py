@@ -222,6 +222,7 @@ async def tws_harness(tws_available, db_pool: asyncpg.Pool) -> AsyncIterator[Tws
     exec_service = IBKRExecutionService(db_pool)
     ibkr.set_fill_callback(exec_service.on_fill)
     ibkr.set_commission_callback(exec_service.on_commission)
+    ibkr.set_order_event_callback(exec_service.on_order_event)
     exec_service.set_entry_fill_callback(bracket.on_entry_fill)
 
     # TradeService provides the per-bracket fill handlers (handle_tp_fill,

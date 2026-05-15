@@ -4,6 +4,7 @@ Trading Router
 Handles trade CRUD operations, pending orders, and trade parameter updates.
 """
 
+import asyncio
 from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from decimal import Decimal
@@ -88,6 +89,16 @@ from utils.transformers import transform_pending_trade
 from utils.validation import parse_uuid
 
 router = APIRouter(prefix="/trades", tags=["Trades"])
+
+# Pending-edit cancel-and-recreate flow waits for the broker cancel to
+# propagate to trade_orders_ibkr.status before reset_pending_for_resubmit
+# runs (whose DELETE guard requires no non-terminal references to the
+# bracket's orderIds). Without this wait, the DELETE skips, the bracket
+# stays, and the subsequent submit_bracket hits UNIQUE(trade_id, tp_rank).
+# Empirically observed on trade c7b5f864 (2026-05-15) — IBKR sometimes
+# takes ~90s to push the Cancelled status; typical is sub-second.
+_CANCEL_PROPAGATION_TIMEOUT_S = 10.0
+_CANCEL_PROPAGATION_POLL_INTERVAL_S = 0.25
 
 
 def _parse_date(date_str: str) -> date:
@@ -1108,6 +1119,34 @@ async def update_pending_trade(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
 
+    # Snapshot the trade's pre-edit state so the post-edit audit log can
+    # show old → new values. exit_settings is stored as JSONB; parse if
+    # serialized.
+    import json as _json  # local import — used only on the audit path
+
+    pre_exit_raw = trade.get("exit_settings")
+    if isinstance(pre_exit_raw, str):
+        try:
+            pre_exit = _json.loads(pre_exit_raw)
+        except Exception:  # noqa: BLE001 — bad JSON shouldn't block the edit
+            pre_exit = {}
+    else:
+        pre_exit = pre_exit_raw or {}
+    pre_limit_price = float(trade.get("entry_price") or 0) or None
+    pre_quantity = trade.get("initial_quantity")
+    pre_direction = trade.get("direction")
+    pre_stop = (
+        float((pre_exit.get("stop_loss") or {}).get("price") or 0) or None
+        if isinstance(pre_exit, dict)
+        else None
+    )
+    pre_targets = pre_exit.get("targets") if isinstance(pre_exit, dict) else None
+    pre_tp = (
+        float(pre_targets[0].get("level_price") or 0) or None
+        if isinstance(pre_targets, list) and pre_targets and isinstance(pre_targets[0], dict)
+        else None
+    )
+
     parent_relevant = (
         body.direction is not None or body.limit_price is not None or body.quantity is not None
     )
@@ -1160,6 +1199,27 @@ async def update_pending_trade(
                 detail=(
                     f"Broker rejected cancel for trade {trade_uuid}. "
                     "Edit aborted; original pending order remains; reconciler will retry."
+                ),
+            )
+
+        # Wait for the broker cancel to propagate to trade_orders_ibkr.status
+        # before reset_pending_for_resubmit. See module-level comment on
+        # _CANCEL_PROPAGATION_TIMEOUT_S for the race-window background.
+        loop = asyncio.get_event_loop()
+        deadline = loop.time() + _CANCEL_PROPAGATION_TIMEOUT_S
+        non_terminal = await repos.trade_orders_ibkr.count_non_terminal_for_trade(trade_uuid)
+        while non_terminal > 0 and loop.time() < deadline:
+            await asyncio.sleep(_CANCEL_PROPAGATION_POLL_INTERVAL_S)
+            non_terminal = await repos.trade_orders_ibkr.count_non_terminal_for_trade(trade_uuid)
+        if non_terminal > 0:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Broker cancel for trade {trade_uuid} did not confirm within "
+                    f"{_CANCEL_PROPAGATION_TIMEOUT_S:.0f}s "
+                    f"({non_terminal} orders still in non-terminal status). "
+                    "The cancel was issued but IBKR has not yet acknowledged. "
+                    "Retry the edit; if persistent, investigate IBKR connectivity."
                 ),
             )
 
@@ -1231,6 +1291,26 @@ async def update_pending_trade(
             f"Pending trade edit: trade={str(trade_uuid)[:8]} "
             f"new_entry_order_id={new_entry_oid} new_limit=${new_limit:.2f}"
         )
+        # Persistent audit row — previously the edit was only in API logs.
+        try:
+            edit_parts: list[str] = ["broker recreate"]
+            if pre_limit_price is not None and new_limit is not None:
+                edit_parts.append(f"limit ${pre_limit_price:.2f}→${new_limit:.2f}")
+            if body.quantity is not None and pre_quantity is not None:
+                edit_parts.append(f"qty {pre_quantity}→{int(body.quantity)}")
+            if body.direction is not None and pre_direction is not None:
+                edit_parts.append(f"dir {pre_direction}→{body.direction}")
+            if body.price_stop_loss is not None and pre_stop is not None:
+                edit_parts.append(f"stop ${pre_stop:.2f}→${float(body.price_stop_loss):.2f}")
+            if body.price_profit_target is not None and pre_tp is not None:
+                edit_parts.append(f"tp ${pre_tp:.2f}→${float(body.price_profit_target):.2f}")
+            edit_parts.append(f"new_entry_order_id={new_entry_oid}")
+            await TradeLogger(repos).log(
+                trade_id=trade_uuid,
+                message=f"PENDING ORDER EDITED ({', '.join(edit_parts)})",
+            )
+        except Exception as e:  # noqa: BLE001 — audit log must not break edit
+            log_info(f"Pending edit audit log failed for {trade_uuid}: {e}")
     else:
         if updates:
             updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)
@@ -1284,6 +1364,32 @@ async def update_pending_trade(
             None,
         )
         log_info(f"Updated pending order: limit=${float(limit_price) if limit_price else 0:.2f}")
+        # Persistent audit row — JSONB-only path (no broker recreate).
+        try:
+            edit_parts = ["jsonb only"]
+            new_limit_val = float(limit_price) if limit_price else None
+            if (
+                pre_limit_price is not None
+                and new_limit_val is not None
+                and abs(pre_limit_price - new_limit_val) > 1e-9
+            ):
+                edit_parts.append(f"limit ${pre_limit_price:.2f}→${new_limit_val:.2f}")
+            if body.quantity is not None and pre_quantity is not None:
+                if int(body.quantity) != int(pre_quantity):
+                    edit_parts.append(f"qty {pre_quantity}→{int(body.quantity)}")
+            if body.price_stop_loss is not None and pre_stop is not None:
+                if abs(pre_stop - float(body.price_stop_loss)) > 1e-9:
+                    edit_parts.append(f"stop ${pre_stop:.2f}→${float(body.price_stop_loss):.2f}")
+            if body.price_profit_target is not None and pre_tp is not None:
+                if abs(pre_tp - float(body.price_profit_target)) > 1e-9:
+                    edit_parts.append(f"tp ${pre_tp:.2f}→${float(body.price_profit_target):.2f}")
+            if len(edit_parts) > 1:
+                await TradeLogger(repos).log(
+                    trade_id=trade_uuid,
+                    message=f"PENDING ORDER EDITED ({', '.join(edit_parts)})",
+                )
+        except Exception as e:  # noqa: BLE001 — audit log must not break edit
+            log_info(f"Pending edit audit log failed for {trade_uuid}: {e}")
 
     # Publish pending trade update event (triggers positions broadcast)
     await get_event_bus().publish(
