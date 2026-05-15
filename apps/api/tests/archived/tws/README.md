@@ -1,3 +1,43 @@
+# TWS Integration Tests — ARCHIVED 2026-05-16
+
+**This suite is no longer active.** Files were moved to
+`apps/api/tests/archived/tws/`, the pre-commit `tws-coverage` gate was
+dismantled, and the `/test:tws` skill was deleted in the same commit.
+
+The decision and the analysis behind it live in:
+
+- `plans/ibkr-architecture-status-2026-05-15.md` §8 — decision rationale.
+- `plans/ibkr-test-coverage-baseline.md` — per-test coverage manifest +
+  gap analysis to drive the Keryx-layer coverage audit that follows.
+
+In short:
+
+1. Every recent prod incident (trade `884fc701` `transmit=False`,
+   `3dc801cd` naked-position, read-your-own-write confirmation oracle,
+   callback fixture gap) was **Keryx-side**, not broker-side. The TWS
+   suite was built to catch broker-side regressions, but the failure mode
+   has been the inverse.
+2. IBKR / `ib_async` semantics we depend on are now locked down. Most of
+   what these tests verified are historical canaries — facts encoded in
+   `diagrams/ibkr/*.puml` and memory entries.
+3. The pre-commit gate forced a 3–5 minute live TWS run (or
+   `--no-verify`) on every commit touching IBKR-adjacent code. The
+   friction was disproportionate to the marginal regression value.
+4. Keryx-layer coverage on top of `ib_async` (the `_mock_ibkr` fixture
+   in `apps/api/tests/conftest.py` and the API/integration test surface)
+   is the next investment — see the follow-up audit queued in the
+   planning doc above.
+
+**What's still useful here:** if a future incident points back at
+`ib_async` / IBKR semantics, these tests are the cheapest starting
+point for a bespoke reproducer. They still compile, the harness still
+works (TWS paper on :7497, prod IB gateway off), and the assertions
+encode every broker behavior we've empirically verified through May 2026.
+
+Below is the original documentation, preserved verbatim.
+
+---
+
 # TWS Integration Tests
 
 End-to-end tests that exercise the live trading code paths against a **paper**
@@ -15,8 +55,17 @@ Run these before merging anything that touches:
 - `services/trading/trade_service.py` order-placement paths
 - `services/ibkr_execution_service.py`
 - `brokers/ibkr/client.py` order primitives
-- `subscribers/dynamic_level_subscriber.py` modify routing
-- Any IBKR-related migration
+- `repositories/{trades,trade_orders_ibkr,trade_executions_ibkr}.py`
+- Any IBKR-related migration (`db/migrations/*ibkr*.sql` / `*bracket*.sql` / `*trade_orders*.sql`)
+
+The canonical machine-readable list is `scripts/pre-commit/tws-trigger-paths.txt` — keep both in sync.
+
+Notably **not** in scope (despite touching IBKR concepts): the two
+reconciler services (`ibkr_orders_reconciliation_service.py`,
+`ibkr_positions_reconciliation_service.py`), `_exit_orchestration.py`, and
+`dynamic_level_subscriber.py`. None are exercised by any TWS test; all are
+covered by unit/integration tests instead. The TWS gate was over-broad
+through 2026-05-15.
 
 Otherwise the unit suite is sufficient.
 

@@ -23,11 +23,6 @@ CREATE INDEX ibkr_errors_dedupe_key_pushed_at_idx
     ON ibkr_errors (dedupe_key, pushed_at DESC)
     WHERE dedupe_key IS NOT NULL;
 
-COMMENT ON COLUMN ibkr_errors.event_class IS
-    'Discriminator from services/ibkr_events.IbkrEventClass — order_rejection, order_lifecycle, order_warning, connectivity, etc. Null on rows written before migration 146.';
-
-COMMENT ON COLUMN ibkr_errors.pushed_at IS
-    'When a Pushover notification was sent for this event. Null = no push (policy said suppress, or pre-146 row).';
-
-COMMENT ON COLUMN ibkr_errors.dedupe_key IS
-    'Per-class natural key for restart-safe dedupe. Example: ''stuck_leg:{leg_id}'', ''position_mismatch:{signature}''. Null on rows that do not participate in dedupe.';
+COMMENT ON COLUMN ibkr_errors.event_class IS 'Discriminator from services/ibkr_events.IbkrEventClass. Null on rows written before migration 146.';
+COMMENT ON COLUMN ibkr_errors.pushed_at IS 'When a Pushover notification was sent. Null = no push (policy said suppress, or pre-146 row).';
+COMMENT ON COLUMN ibkr_errors.dedupe_key IS 'Per-class natural key for restart-safe dedupe. Null on rows that do not participate in dedupe.';

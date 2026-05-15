@@ -80,7 +80,7 @@ warn_return_any = true
 warn_unused_ignores = true
 show_error_codes = true
 warn_redundant_casts = true
-exclude = ["scripts/"]  # One-off dev utilities, not worth strict typing
+exclude = ["scripts/", "tests/archived/"]  # One-off dev utilities + archived TWS suite, not worth strict typing
 
 # Ignore missing imports for third-party libraries without stubs
 ignore_missing_imports = true

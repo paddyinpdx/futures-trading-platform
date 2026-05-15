@@ -85,7 +85,7 @@ repos:
         name: mypy (type checking)
         args: [ --config-file=apps/api/pyproject.toml ]
         files: ^apps/api/
-        exclude: ^apps/api/scripts/
+        exclude: ^apps/api/(scripts|tests/archived)/
         additional_dependencies:
           - pydantic>=2.0
           - types-pytz
@@ -123,18 +123,6 @@ repos:
         language: script
         types: [python]
         files: ^apps/api/
-        pass_filenames: false
-        stages: [pre-commit]
-
-      # Block commits that touch IBKR-relevant code without a fresh local TWS
-      # run. Inspects staged paths against scripts/pre-commit/tws-trigger-paths.txt
-      # and verifies .tws-run-receipts/last.json covers them. Bypass with
-      # `git commit --no-verify` when justified.
-      - id: tws-coverage
-        name: tws-coverage (require receipt for IBKR changes)
-        entry: python3 scripts/pre-commit/_tws_receipt.py check
-        language: system
-        always_run: true
         pass_filenames: false
         stages: [pre-commit]
 

@@ -20,9 +20,7 @@ Total wall time: <2 min (Probe 1: ~30-60s, Probe 2: paced by operator,
 from __future__ import annotations
 
 import asyncio
-from decimal import Decimal
 from typing import Any
-from uuid import UUID
 
 import pytest
 from ib_async import StopOrder
@@ -33,7 +31,6 @@ from tests.tws._helpers import (
     cleanup_trade_rows,
     fetch_brackets,
     fetch_trade,
-    find_orders_by_id,
     insert_trade_row_default,
     mnq_round,
     stop_price_from,
@@ -517,8 +514,7 @@ async def test_probe3_in_place_modify_reliability(tws_harness, tws_clean):
             for _ in range(40):
                 async with pool.acquire() as conn:
                     row = await conn.fetchrow(
-                        "SELECT aux_price FROM trade_orders_ibkr "
-                        "WHERE ibkr_order_id = $1",
+                        "SELECT aux_price FROM trade_orders_ibkr WHERE ibkr_order_id = $1",
                         sl_oid,
                     )
                 if row is not None and row["aux_price"] is not None:
@@ -541,10 +537,7 @@ async def test_probe3_in_place_modify_reliability(tws_harness, tws_clean):
                     round_trip_status = bo.get("status")
                     break
 
-            round_trip_match = (
-                round_trip_aux is not None
-                and abs(round_trip_aux - new_aux) <= 0.13
-            )
+            round_trip_match = round_trip_aux is not None and abs(round_trip_aux - new_aux) <= 0.13
 
             results.append(
                 {
@@ -574,11 +567,7 @@ async def test_probe3_in_place_modify_reliability(tws_harness, tws_clean):
         )
         for r in results:
             evt_t = f"{r['event_t']:.2f}s" if r["event_t"] is not None else "—"
-            rt_aux = (
-                f"{r['round_trip_aux']:.2f}"
-                if r["round_trip_aux"] is not None
-                else "—"
-            )
+            rt_aux = f"{r['round_trip_aux']:.2f}" if r["round_trip_aux"] is not None else "—"
             rt_status = r["round_trip_status"] or "—"
             print(
                 f"  {r['iter']:>2} {r['delta']:>+7.2f} {r['new']:>10.2f} "
@@ -597,9 +586,7 @@ async def test_probe3_in_place_modify_reliability(tws_harness, tws_clean):
         print(f"  reqOpenOrdersAsync confirms new aux_price:  {rt_ok_count}/{n}")
 
         rt_fails = [r for r in results if not r["round_trip_match"]]
-        event_only_fails = [
-            r for r in results if r["round_trip_match"] and not r["event_seen"]
-        ]
+        event_only_fails = [r for r in results if r["round_trip_match"] and not r["event_seen"]]
 
         # Decision branches.
         if rt_fails:
