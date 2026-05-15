@@ -440,6 +440,185 @@ class TestProcessErrorEventBranches:
         push.assert_called_once()
 
 
+async def _backdate_pending_since(db, trade_id: UUID, *, seconds: int = 60) -> None:
+    """Age every pending_since on this trade's legs past the threshold.
+
+    PENDING_TIMEOUT_SECONDS = 30; we backdate by 60 so the legs reliably
+    pass the `pending_since < NOW() - INTERVAL` predicate.
+    """
+    await db.execute(
+        """
+        UPDATE trade_orders_keryx
+        SET pending_since = NOW() - make_interval(secs => $2)
+        WHERE trade_id = $1 AND pending_since IS NOT NULL
+        """,
+        trade_id,
+        seconds,
+    )
+
+
+class TestSurfaceStuckPending:
+    """``_surface_stuck_pending`` polls every 30s for legs whose pending
+    modify hasn't confirmed. Each new stuck leg gets a priority-2 push;
+    in-process dedupe via ``_stuck_pending_pushed`` keeps the alarm from
+    re-firing on every tick. When a leg clears (confirm or rejection),
+    the dedupe entry is pruned so a future re-stuck of the SAME leg id
+    fires the push again.
+
+    The dedupe is in-process today — a process restart loses it and the
+    same stuck legs page again. Phase 1 Step B will replace this set
+    with the DB-backed ``recent_push_for_dedupe_key`` query; tests here
+    pin the current contract so the migration target is clear.
+    """
+
+    @pytest.mark.asyncio
+    async def test_no_stuck_legs_no_push(self, db, monkeypatch):
+        """Empty pending set → handler returns 0, no push, dedupe untouched."""
+        ibkr = _make_minimal_ibkr()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        pushed = await reconciler._surface_stuck_pending()
+
+        assert pushed == 0
+        push.assert_not_called()
+        assert reconciler._stuck_pending_pushed == set()
+
+    @pytest.mark.asyncio
+    async def test_stuck_leg_pushes_priority_two_and_adds_dedupe(self, db, monkeypatch):
+        """Leg older than PENDING_TIMEOUT_SECONDS → priority-2 push fires,
+        leg id added to ``_stuck_pending_pushed``."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, controller = await _open_trade_with_brackets(db, ibkr)
+        ok = await controller.request_modify(trade_id, new_stop_price=5985.0)
+        assert ok is True
+        await _backdate_pending_since(db, trade_id)
+
+        sl_rows = await db.fetch(
+            "SELECT id FROM trade_orders_keryx WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            trade_id,
+        )
+        stuck_ids = {row["id"] for row in sl_rows}
+        assert len(stuck_ids) == 2, "expected two stuck SL legs (one per bracket)"
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        pushed = await reconciler._surface_stuck_pending()
+
+        assert pushed == 2
+        assert push.await_count == 2
+        for call in push.await_args_list:
+            assert call.kwargs["priority"] == 2
+        assert reconciler._stuck_pending_pushed == stuck_ids
+
+    @pytest.mark.asyncio
+    async def test_second_poll_skips_already_pushed_leg(self, db, monkeypatch):
+        """Dedup guard: re-polling within the dedupe window must NOT
+        re-fire push. The leg is still stuck, but ``_stuck_pending_pushed``
+        already has its id."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, controller = await _open_trade_with_brackets(db, ibkr)
+        await controller.request_modify(trade_id, new_stop_price=5985.0)
+        await _backdate_pending_since(db, trade_id)
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        first = await reconciler._surface_stuck_pending()
+        second = await reconciler._surface_stuck_pending()
+
+        assert first == 2
+        assert second == 0
+        assert push.await_count == 2, "second poll must not re-fire push on already-pushed legs"
+
+    @pytest.mark.asyncio
+    async def test_cleared_leg_pruned_from_dedupe_set(self, db, monkeypatch):
+        """When a leg clears pending (confirm or rejection), the next
+        poll's intersect must remove its id from ``_stuck_pending_pushed``
+        so a future re-stuck of the same leg id fires push again."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, controller = await _open_trade_with_brackets(db, ibkr)
+        await controller.request_modify(trade_id, new_stop_price=5985.0)
+        await _backdate_pending_since(db, trade_id)
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        await reconciler._surface_stuck_pending()
+        assert len(reconciler._stuck_pending_pushed) == 2
+
+        await db.execute(
+            "UPDATE trade_orders_keryx SET pending_since = NULL "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            trade_id,
+        )
+
+        await reconciler._surface_stuck_pending()
+
+        assert reconciler._stuck_pending_pushed == set(), (
+            "after legs clear pending, the dedupe set must be pruned so a "
+            "future re-stuck pages the operator again"
+        )
+
+    @pytest.mark.asyncio
+    async def test_push_failure_keeps_leg_outside_dedupe_for_retry(self, db, monkeypatch):
+        """``send_push`` failure is swallowed but the leg id is NOT added
+        to dedupe — next poll retries the push. Otherwise a Pushover
+        outage during the first stuck-window silently drops the alarm
+        forever."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, controller = await _open_trade_with_brackets(db, ibkr)
+        await controller.request_modify(trade_id, new_stop_price=5985.0)
+        await _backdate_pending_since(db, trade_id)
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+
+        async def _raise(**_kwargs):
+            raise RuntimeError("pushover unreachable")
+
+        push = AsyncMock(side_effect=_raise)
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        pushed = await reconciler._surface_stuck_pending()
+
+        assert pushed == 0
+        assert push.await_count == 2, "both legs attempted; both failed at send_push"
+        assert reconciler._stuck_pending_pushed == set(), (
+            "send_push failure must NOT mark the leg as pushed — otherwise "
+            "a transient Pushover outage permanently silences the alarm"
+        )
+
+
 class TestApplyDriftCorrectionsWithPending:
     """T2.4 (Bug 13.1): reconciler must skip pending legs, not revert them."""
 
