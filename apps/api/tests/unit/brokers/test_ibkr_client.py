@@ -1161,3 +1161,476 @@ class TestBrokerPositionsEndpoint:
         assert result.positions[1].ticker == "MNQ"
         assert result.positions[1].quantity == -1
         assert result.positions[1].unrealized_pnl == -50.0
+
+
+# =============================================================================
+# place_native_bracket() — field-shape + invariant tests
+# =============================================================================
+
+
+class TestIBKRClientPlaceNativeBracketValidation:
+    """Input validation runs before any broker call. These are sync raises;
+    bad inputs must not reach IBKR or partially place anything."""
+
+    @pytest.mark.asyncio
+    async def test_invalid_parent_type_raises(self, connected_client):
+        with pytest.raises(ValueError, match="parent_type"):
+            await connected_client.place_native_bracket(
+                ticker="MES",
+                direction="long",
+                parent_type="stop",
+                quantity=1,
+                sl_price=6000.0,
+                tp_price=6100.0,
+            )
+
+    @pytest.mark.asyncio
+    async def test_limit_without_parent_limit_price_raises(self, connected_client):
+        with pytest.raises(ValueError, match="parent_limit_price"):
+            await connected_client.place_native_bracket(
+                ticker="MES",
+                direction="long",
+                parent_type="limit",
+                quantity=1,
+                sl_price=6000.0,
+                tp_price=6100.0,
+            )
+
+    @pytest.mark.asyncio
+    async def test_nonpositive_quantity_raises(self, connected_client):
+        with pytest.raises(ValueError, match="quantity"):
+            await connected_client.place_native_bracket(
+                ticker="MES",
+                direction="long",
+                parent_type="market",
+                quantity=0,
+                sl_price=6000.0,
+                tp_price=6100.0,
+            )
+
+    @pytest.mark.asyncio
+    async def test_nonpositive_sl_price_raises(self, connected_client):
+        with pytest.raises(ValueError, match="sl_price"):
+            await connected_client.place_native_bracket(
+                ticker="MES",
+                direction="long",
+                parent_type="market",
+                quantity=1,
+                sl_price=0.0,
+                tp_price=6100.0,
+            )
+
+    @pytest.mark.asyncio
+    async def test_nonpositive_tp_price_raises(self, connected_client):
+        with pytest.raises(ValueError, match="tp_price"):
+            await connected_client.place_native_bracket(
+                ticker="MES",
+                direction="long",
+                parent_type="market",
+                quantity=1,
+                sl_price=6000.0,
+                tp_price=-1.0,
+            )
+
+
+class TestIBKRClientPlaceNativeBracketBoundary:
+    """Pre-broker boundary checks."""
+
+    @pytest.mark.asyncio
+    async def test_not_connected_returns_error(self, client):
+        client._connected = False
+
+        result = await client.place_native_bracket(
+            ticker="MES",
+            direction="long",
+            parent_type="market",
+            quantity=1,
+            sl_price=6000.0,
+            tp_price=6100.0,
+        )
+
+        assert result["ok"] is False
+        assert result["error"] == "not_connected"
+
+    @pytest.mark.asyncio
+    async def test_no_qualified_contract_returns_error(self, client):
+        client._connected = True
+        # No qualified contract for SPX in the fixture.
+
+        result = await client.place_native_bracket(
+            ticker="SPX",
+            direction="long",
+            parent_type="market",
+            quantity=1,
+            sl_price=6000.0,
+            tp_price=6100.0,
+        )
+
+        assert result["ok"] is False
+        assert result["error"] == "no_contract"
+
+
+class TestIBKRClientPlaceNativeBracketFieldShape:
+    """The native-bracket primitive imposes a strict field shape:
+      - parent: transmit=False, no parentId — entry order.
+      - SL:     transmit=False, parentId=parent_oid — protective stop.
+      - TP:     transmit=True,  parentId=parent_oid — last child flushes.
+
+    Get any of these wrong and IBKR either rejects the batch or
+    transmits it partially (the bug class behind 2026-05-08 incidents).
+    Each test pins one invariant.
+    """
+
+    @pytest.mark.asyncio
+    async def test_long_market_entry_constructs_buy_parent_and_sell_children(
+        self, connected_client, mock_ib, patched_orders
+    ):
+        # getReqId returns parent=10, sl=11, tp=12 in order.
+        mock_ib.client.getReqId = MagicMock(side_effect=[10, 11, 12])
+        mock_ib.placeOrder.side_effect = [
+            make_ib_trade(order_id=10),
+            make_ib_trade(order_id=11),
+            make_ib_trade(order_id=12),
+        ]
+
+        result = await connected_client.place_native_bracket(
+            ticker="MES",
+            direction="long",
+            parent_type="market",
+            quantity=1,
+            sl_price=6000.0,
+            tp_price=6100.0,
+        )
+
+        assert result["ok"] is True
+        assert result["ibkr_entry_order_id"] == 10
+        assert result["ibkr_stop_order_id"] == 11
+        assert result["ibkr_tp_order_id"] == 12
+
+        # Inspect the 3 Order objects passed to placeOrder.
+        calls = mock_ib.placeOrder.call_args_list
+        parent_order = calls[0].args[1]
+        sl_order = calls[1].args[1]
+        tp_order = calls[2].args[1]
+
+        assert parent_order.action == "BUY"  # long
+        assert sl_order.action == "SELL"  # exit side opposite
+        assert tp_order.action == "SELL"
+
+    @pytest.mark.asyncio
+    async def test_short_market_entry_flips_actions(
+        self, connected_client, mock_ib, patched_orders
+    ):
+        mock_ib.client.getReqId = MagicMock(side_effect=[20, 21, 22])
+        mock_ib.placeOrder.side_effect = [
+            make_ib_trade(order_id=20),
+            make_ib_trade(order_id=21),
+            make_ib_trade(order_id=22),
+        ]
+
+        await connected_client.place_native_bracket(
+            ticker="MES",
+            direction="short",
+            parent_type="market",
+            quantity=1,
+            sl_price=6100.0,
+            tp_price=6000.0,
+        )
+
+        calls = mock_ib.placeOrder.call_args_list
+        parent_order = calls[0].args[1]
+        sl_order = calls[1].args[1]
+        tp_order = calls[2].args[1]
+
+        assert parent_order.action == "SELL"  # short
+        assert sl_order.action == "BUY"
+        assert tp_order.action == "BUY"
+
+    @pytest.mark.asyncio
+    async def test_transmit_flag_chain_is_false_false_true(
+        self, connected_client, mock_ib, patched_orders
+    ):
+        """parent + SL transmit=False, TP transmit=True. IBKR holds the
+        batch and only transmits when the last child (TP) carries
+        transmit=True. Any other shape transmits partially or not at all."""
+        mock_ib.client.getReqId = MagicMock(side_effect=[30, 31, 32])
+        mock_ib.placeOrder.side_effect = [
+            make_ib_trade(order_id=30),
+            make_ib_trade(order_id=31),
+            make_ib_trade(order_id=32),
+        ]
+
+        await connected_client.place_native_bracket(
+            ticker="MES",
+            direction="long",
+            parent_type="market",
+            quantity=1,
+            sl_price=6000.0,
+            tp_price=6100.0,
+        )
+
+        calls = mock_ib.placeOrder.call_args_list
+        assert calls[0].args[1].transmit is False
+        assert calls[1].args[1].transmit is False
+        assert calls[2].args[1].transmit is True
+
+    @pytest.mark.asyncio
+    async def test_children_share_parent_id_chain(self, connected_client, mock_ib, patched_orders):
+        """SL.parentId and TP.parentId both equal the parent's orderId.
+        Drop the chain and IBKR treats them as standalone orders that
+        won't auto-cancel on each other's fill."""
+        mock_ib.client.getReqId = MagicMock(side_effect=[40, 41, 42])
+        mock_ib.placeOrder.side_effect = [
+            make_ib_trade(order_id=40),
+            make_ib_trade(order_id=41),
+            make_ib_trade(order_id=42),
+        ]
+
+        await connected_client.place_native_bracket(
+            ticker="MES",
+            direction="long",
+            parent_type="market",
+            quantity=1,
+            sl_price=6000.0,
+            tp_price=6100.0,
+        )
+
+        calls = mock_ib.placeOrder.call_args_list
+        parent_oid = calls[0].args[1].orderId
+        sl_parent_id = calls[1].args[1].parentId
+        tp_parent_id = calls[2].args[1].parentId
+
+        assert sl_parent_id == parent_oid
+        assert tp_parent_id == parent_oid
+
+    @pytest.mark.asyncio
+    async def test_all_legs_pin_gtc_and_outside_rth(
+        self, connected_client, mock_ib, patched_orders
+    ):
+        """``tif='GTC'`` and ``outsideRth=True`` are mandatory IBKR
+        invariants for protective orders (DAY orders auto-cancel at
+        session close, leaving naked positions overnight)."""
+        mock_ib.client.getReqId = MagicMock(side_effect=[50, 51, 52])
+        mock_ib.placeOrder.side_effect = [
+            make_ib_trade(order_id=50),
+            make_ib_trade(order_id=51),
+            make_ib_trade(order_id=52),
+        ]
+
+        await connected_client.place_native_bracket(
+            ticker="MES",
+            direction="long",
+            parent_type="market",
+            quantity=1,
+            sl_price=6000.0,
+            tp_price=6100.0,
+        )
+
+        for call in mock_ib.placeOrder.call_args_list:
+            order = call.args[1]
+            assert order.tif == "GTC"
+            assert order.outsideRth is True
+
+    @pytest.mark.asyncio
+    async def test_limit_parent_uses_limit_order_class(
+        self, connected_client, mock_ib, patched_orders
+    ):
+        """LMT entry → parent is a LimitOrder with rounded lmtPrice;
+        children remain STP + LMT regardless of parent type."""
+        mock_ib.client.getReqId = MagicMock(side_effect=[60, 61, 62])
+        mock_ib.placeOrder.side_effect = [
+            make_ib_trade(order_id=60),
+            make_ib_trade(order_id=61),
+            make_ib_trade(order_id=62),
+        ]
+
+        await connected_client.place_native_bracket(
+            ticker="MES",
+            direction="long",
+            parent_type="limit",
+            quantity=1,
+            sl_price=6000.0,
+            tp_price=6100.0,
+            parent_limit_price=6050.0,
+        )
+
+        calls = mock_ib.placeOrder.call_args_list
+        assert calls[0].args[1].orderType == "LMT"
+        assert calls[0].args[1].lmtPrice == 6050.0
+        assert calls[1].args[1].orderType == "STP"
+        assert calls[2].args[1].orderType == "LMT"
+
+    @pytest.mark.asyncio
+    async def test_placement_failure_cleans_up_already_placed(
+        self, connected_client, mock_ib, patched_orders
+    ):
+        """If any leg fails, every already-placed leg must be cancelled —
+        partial brackets are the structural risk path."""
+        mock_ib.client.getReqId = MagicMock(side_effect=[70, 71, 72])
+        # Parent + SL succeed; TP raises.
+        parent_trade = make_ib_trade(order_id=70)
+        sl_trade = make_ib_trade(order_id=71)
+        mock_ib.placeOrder.side_effect = [parent_trade, sl_trade, Exception("TP rejected")]
+
+        result = await connected_client.place_native_bracket(
+            ticker="MES",
+            direction="long",
+            parent_type="market",
+            quantity=1,
+            sl_price=6000.0,
+            tp_price=6100.0,
+        )
+
+        assert result["ok"] is False
+        assert "placement_error" in (result["error"] or "")
+
+        # Both placed legs should have been cancelled.
+        cancelled_orders = [c.args[0] for c in mock_ib.cancelOrder.call_args_list]
+        cancelled_ids = {o.orderId for o in cancelled_orders}
+        assert 70 in cancelled_ids
+        assert 71 in cancelled_ids
+
+
+# =============================================================================
+# modify_order() — including the 884fc701 transmit=True fix
+# =============================================================================
+
+
+class TestIBKRClientModifyOrderValidation:
+    @pytest.mark.asyncio
+    async def test_no_changes_raises(self, connected_client):
+        with pytest.raises(ValueError, match="must provide at least one"):
+            await connected_client.modify_order(order_id=1)
+
+    @pytest.mark.asyncio
+    async def test_nonpositive_new_quantity_raises(self, connected_client):
+        with pytest.raises(ValueError, match="new_quantity"):
+            await connected_client.modify_order(order_id=1, new_quantity=0)
+
+    @pytest.mark.asyncio
+    async def test_nonpositive_new_aux_raises(self, connected_client):
+        with pytest.raises(ValueError, match="new_aux_price"):
+            await connected_client.modify_order(order_id=1, new_aux_price=0.0)
+
+    @pytest.mark.asyncio
+    async def test_nonpositive_new_limit_raises(self, connected_client):
+        with pytest.raises(ValueError, match="new_limit_price"):
+            await connected_client.modify_order(order_id=1, new_limit_price=-1.0)
+
+
+class TestIBKRClientModifyOrderBoundary:
+    @pytest.mark.asyncio
+    async def test_not_connected_returns_false(self, client):
+        client._connected = False
+
+        result = await client.modify_order(order_id=1, new_aux_price=6000.0)
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_unknown_order_returns_false(self, connected_client):
+        # _orders dict is empty.
+        result = await connected_client.modify_order(order_id=999, new_aux_price=6000.0)
+
+        assert result is False
+
+
+class TestIBKRClientModifyOrderFieldShape:
+    """The transmit=True invariant here is the production-side fix for
+    trade 884fc701 (2026-05-15): the cached Order from a native-bracket
+    placement retains ``transmit=False`` on the parent and SL. Reusing
+    those Order objects for a modify must FORCE ``transmit=True``,
+    otherwise IBKR receives a 'stage but do not transmit' request and
+    the modify silently never lands. The handler does this unconditionally;
+    these tests pin that invariant.
+    """
+
+    def _seed_tracked_order(self, client, mock_ib, order_id: int, *, transmit: bool = False):
+        """Insert a tracked IBTrade whose Order matches the cached state
+        we observe in production after a native-bracket placement."""
+        ib_trade = make_ib_trade(order_id=order_id)
+        ib_trade.order.transmit = transmit
+        ib_trade.order.auxPrice = 6000.0
+        ib_trade.order.lmtPrice = 6100.0
+        ib_trade.order.totalQuantity = 1
+        client._orders[order_id] = ib_trade
+        return ib_trade
+
+    @pytest.mark.asyncio
+    async def test_aux_modify_mutates_aux_and_forces_transmit_true(self, connected_client, mock_ib):
+        ib_trade = self._seed_tracked_order(connected_client, mock_ib, 100)
+
+        result = await connected_client.modify_order(order_id=100, new_aux_price=5990.0)
+
+        assert result is True
+        assert ib_trade.order.auxPrice == 5990.0
+        assert ib_trade.order.transmit is True, (
+            "884fc701 root cause: modify must force transmit=True on the "
+            "cached Order — without it IBKR treats the modify as 'stage "
+            "but do not transmit' and never applies the change."
+        )
+        mock_ib.placeOrder.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_limit_modify_mutates_lmt_and_forces_transmit_true(
+        self, connected_client, mock_ib
+    ):
+        ib_trade = self._seed_tracked_order(connected_client, mock_ib, 101)
+
+        result = await connected_client.modify_order(order_id=101, new_limit_price=6120.0)
+
+        assert result is True
+        assert ib_trade.order.lmtPrice == 6120.0
+        assert ib_trade.order.transmit is True
+
+    @pytest.mark.asyncio
+    async def test_quantity_modify_mutates_qty_and_forces_transmit_true(
+        self, connected_client, mock_ib
+    ):
+        ib_trade = self._seed_tracked_order(connected_client, mock_ib, 102)
+
+        result = await connected_client.modify_order(order_id=102, new_quantity=2)
+
+        assert result is True
+        assert ib_trade.order.totalQuantity == 2
+        assert ib_trade.order.transmit is True
+
+    @pytest.mark.asyncio
+    async def test_combined_modify_applies_all_fields(self, connected_client, mock_ib):
+        ib_trade = self._seed_tracked_order(connected_client, mock_ib, 103)
+
+        result = await connected_client.modify_order(
+            order_id=103, new_aux_price=5985.0, new_limit_price=6130.0, new_quantity=3
+        )
+
+        assert result is True
+        assert ib_trade.order.auxPrice == 5985.0
+        assert ib_trade.order.lmtPrice == 6130.0
+        assert ib_trade.order.totalQuantity == 3
+        assert ib_trade.order.transmit is True
+        # Single resubmit — IBKR sees the whole change atomically, not 3 passes.
+        mock_ib.placeOrder.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_place_order_raises_returns_false(self, connected_client, mock_ib):
+        self._seed_tracked_order(connected_client, mock_ib, 104)
+        mock_ib.placeOrder.side_effect = Exception("IBKR rejected modify")
+
+        result = await connected_client.modify_order(order_id=104, new_aux_price=5990.0)
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_modify_reuses_same_order_id(self, connected_client, mock_ib):
+        """A true modify must reuse the same orderId — different orderIds
+        would cancel + replace, which is a different broker semantic
+        (the cancel-and-replace direction was abandoned per
+        plans/ibkr-architecture-status-2026-05-15.md)."""
+        ib_trade = self._seed_tracked_order(connected_client, mock_ib, 105)
+        original_oid = ib_trade.order.orderId
+
+        await connected_client.modify_order(order_id=105, new_aux_price=5990.0)
+
+        # placeOrder was called with the SAME Order object (same orderId).
+        placed_order = mock_ib.placeOrder.call_args.args[1]
+        assert placed_order.orderId == original_oid
