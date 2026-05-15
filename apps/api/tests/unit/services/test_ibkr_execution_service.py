@@ -1284,3 +1284,135 @@ class TestReconcileExitFillFinalizeFailureSurfacing:
 
         # Original ValueError must not propagate; push failure must not propagate.
         await service._reconcile_exit_fill(trade_id, 200, 6050.00, cum_qty=2.0, avg_price=6050.0)
+
+
+def _make_commission_report(
+    *,
+    exec_id: str = "exec-abc",
+    commission: float | None = 5.25,
+    realized_pnl: float | None = 17.50,
+    currency: str | None = "USD",
+):
+    """Build a SimpleNamespace mimicking ib_async's CommissionReport."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        execId=exec_id,
+        commission=commission,
+        realizedPNL=realized_pnl,
+        currency=currency,
+    )
+
+
+class TestStoreCommission:
+    """``IBKRExecutionService._store_commission`` is the persistence half
+    of the ``commissionReportEvent`` chain. IBKR sends commission +
+    realized P&L asynchronously, separately from the original
+    execDetails fill — so we have to UPDATE the previously-inserted
+    ``trade_executions_ibkr`` row by ``ibkr_exec_id``.
+
+    Branches under test:
+      - Commission present (float) → row updated, currency forwarded.
+      - Commission None or NaN → early return, no DB write.
+      - realized_pnl None or NaN → row still updated, pnl=None.
+      - report.currency=None → "USD" default applied.
+      - update_commission raises → exception swallowed.
+    """
+
+    @pytest.mark.asyncio
+    async def test_persists_commission_currency_and_pnl(self, service):
+        service._exec_repo.update_commission = AsyncMock(return_value=True)
+        report = _make_commission_report(
+            exec_id="exec-1", commission=5.25, realized_pnl=17.50, currency="USD"
+        )
+
+        await service._store_commission(report)
+
+        service._exec_repo.update_commission.assert_awaited_once_with(
+            ibkr_exec_id="exec-1",
+            commission=5.25,
+            commission_currency="USD",
+            realized_pnl=17.50,
+        )
+
+    @pytest.mark.asyncio
+    async def test_skips_when_commission_is_none(self, service):
+        service._exec_repo.update_commission = AsyncMock(return_value=True)
+        report = _make_commission_report(commission=None, realized_pnl=17.50)
+
+        await service._store_commission(report)
+
+        service._exec_repo.update_commission.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_skips_when_commission_is_nan(self, service):
+        service._exec_repo.update_commission = AsyncMock(return_value=True)
+        report = _make_commission_report(commission=float("nan"), realized_pnl=17.50)
+
+        await service._store_commission(report)
+
+        service._exec_repo.update_commission.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_realized_pnl_none_persists_with_null_pnl(self, service):
+        service._exec_repo.update_commission = AsyncMock(return_value=True)
+        report = _make_commission_report(commission=5.25, realized_pnl=None)
+
+        await service._store_commission(report)
+
+        kwargs = service._exec_repo.update_commission.await_args.kwargs
+        assert kwargs["realized_pnl"] is None
+        assert kwargs["commission"] == 5.25
+
+    @pytest.mark.asyncio
+    async def test_realized_pnl_nan_persists_with_null_pnl(self, service):
+        service._exec_repo.update_commission = AsyncMock(return_value=True)
+        report = _make_commission_report(commission=5.25, realized_pnl=float("nan"))
+
+        await service._store_commission(report)
+
+        kwargs = service._exec_repo.update_commission.await_args.kwargs
+        assert kwargs["realized_pnl"] is None
+
+    @pytest.mark.asyncio
+    async def test_missing_currency_defaults_to_usd(self, service):
+        service._exec_repo.update_commission = AsyncMock(return_value=True)
+        report = _make_commission_report(commission=5.25, currency=None)
+
+        await service._store_commission(report)
+
+        kwargs = service._exec_repo.update_commission.await_args.kwargs
+        assert kwargs["commission_currency"] == "USD"
+
+    @pytest.mark.asyncio
+    async def test_non_usd_currency_forwarded(self, service):
+        service._exec_repo.update_commission = AsyncMock(return_value=True)
+        report = _make_commission_report(commission=5.25, currency="CAD")
+
+        await service._store_commission(report)
+
+        kwargs = service._exec_repo.update_commission.await_args.kwargs
+        assert kwargs["commission_currency"] == "CAD"
+
+    @pytest.mark.asyncio
+    async def test_repo_exception_is_swallowed(self, service):
+        async def _raise(**_kwargs):
+            raise RuntimeError("FK violation")
+
+        service._exec_repo.update_commission = AsyncMock(side_effect=_raise)
+        report = _make_commission_report(exec_id="exec-boom")
+
+        # Must not propagate — the asyncio event loop would die otherwise.
+        await service._store_commission(report)
+
+    @pytest.mark.asyncio
+    async def test_missing_row_returns_false_no_error(self, service):
+        """update_commission returns False when no row matches the execId
+        (commission arrived before the execution was stored, or row was
+        cleaned up). Handler logs but does not raise."""
+        service._exec_repo.update_commission = AsyncMock(return_value=False)
+        report = _make_commission_report(exec_id="exec-orphan")
+
+        await service._store_commission(report)
+
+        service._exec_repo.update_commission.assert_awaited_once()
