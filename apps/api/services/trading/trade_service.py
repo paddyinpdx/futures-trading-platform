@@ -322,7 +322,7 @@ class TradeService:
             "reason": f"unexpected action: {result.action}",
         }
 
-    async def open_trade_from_qualified_alert(
+    async def create_market_order_for_trade_alert(
         self,
         alert_id: UUID,
         alert: ParsedTradeAlertDict,
@@ -395,7 +395,7 @@ class TradeService:
             "trade": trade,
         }
 
-    async def create_pending_trade(
+    async def create_limit_order_for_manual_trade(
         self,
         alert_id: UUID,
         alert: ParsedTradeAlertDict,
@@ -571,7 +571,7 @@ class TradeService:
         if stop_loss_price is None or float(stop_loss_price) <= 0:
             await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
             raise ValueError(
-                f"create_pending_trade: cannot place broker order — "
+                f"create_limit_order_for_manual_trade: cannot place broker order — "
                 f"exit_settings.stop_loss.price missing or invalid (got {stop_loss_price!r}). "
                 f"Trade {trade['id']} marked cancelled."
             )
@@ -589,7 +589,7 @@ class TradeService:
             if refetched and refetched.get("status") not in ("cancelled",):
                 await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
             log_error(
-                f"create_pending_trade: broker placement failed for trade {trade['id']}; "
+                f"create_limit_order_for_manual_trade: broker placement failed for trade {trade['id']}; "
                 "row marked cancelled."
             )
             raise RuntimeError(
@@ -601,7 +601,7 @@ class TradeService:
         refreshed = await self.trade_repo.get_trade_by_id(trade["id"])
         if refreshed is None:
             raise RuntimeError(
-                f"create_pending_trade: trade {trade['id']} disappeared after broker placement"
+                f"create_limit_order_for_manual_trade: trade {trade['id']} disappeared after broker placement"
             )
         refreshed["limit_price"] = Decimal(str(limit_price))
 

@@ -1285,7 +1285,7 @@ class TradeOpeningSubscriber:
                 ):
                     extra_exit_override["stale_trade_be"] = bbrev_cfg.stale_trade_be.model_dump()
 
-            result = await trading_engine.open_trade_from_qualified_alert(
+            result = await trading_engine.create_market_order_for_trade_alert(
                 alert_id=alert_id,
                 alert=alert_data,
                 trade_alert_qualification_id=trade_alert_qualification_id,

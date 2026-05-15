@@ -110,7 +110,7 @@ class TestTradeOpeningSkip:
         assert result["action"] == "skip"
         assert result["reason"] == "tts_only"
         assert result["trade"] is None
-        mock_engine.open_trade_from_qualified_alert.assert_not_called()
+        mock_engine.create_market_order_for_trade_alert.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_non_spx_sources_still_trade(self):
@@ -118,7 +118,7 @@ class TestTradeOpeningSkip:
         from subscribers.alert_subscriber import TradeOpeningSubscriber
 
         mock_engine = AsyncMock()
-        mock_engine.open_trade_from_qualified_alert = AsyncMock(
+        mock_engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
         )
         subscriber = TradeOpeningSubscriber(

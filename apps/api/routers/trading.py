@@ -1530,8 +1530,8 @@ async def open_manual_trade(
         )
 
         try:
-            # TradePendingEvent is published internally by trade_service.create_pending_trade()
-            pending_trade = await engine.create_pending_trade(
+            # TradePendingEvent is published internally by trade_service.create_limit_order_for_manual_trade()
+            pending_trade = await engine.create_limit_order_for_manual_trade(
                 alert_id,
                 {
                     "ticker": body.ticker,

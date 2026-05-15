@@ -106,7 +106,7 @@ class TestTradeOpeningInvariant:
         """When trade opens successfully, trade_skip_reason remains NULL."""
         alert_id, qual_id = await _insert_alert_and_qualification(db)
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
         )
         subscriber = self._make_subscriber(db, trading_engine=engine)
@@ -122,7 +122,7 @@ class TestTradeOpeningInvariant:
         """When engine returns pending, trade_skip_reason remains NULL."""
         alert_id, qual_id = await _insert_alert_and_qualification(db)
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "pending", "trade_id": str(uuid4()), "trade": {}}
         )
         subscriber = self._make_subscriber(db, trading_engine=engine)
@@ -138,7 +138,7 @@ class TestTradeOpeningInvariant:
         """When engine returns error, trade_skip_reason is written to DB."""
         alert_id, qual_id = await _insert_alert_and_qualification(db)
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "error", "reason": "unexpected action: foo"}
         )
         subscriber = self._make_subscriber(db, trading_engine=engine)
@@ -155,7 +155,7 @@ class TestTradeOpeningInvariant:
         """When engine returns skip action, trade_skip_reason is written to DB."""
         alert_id, qual_id = await _insert_alert_and_qualification(db)
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "skip", "reason": "trading_disabled"}
         )
         subscriber = self._make_subscriber(db, trading_engine=engine)
@@ -172,7 +172,7 @@ class TestTradeOpeningInvariant:
         """When engine raises exception, trade_skip_reason is written to DB."""
         alert_id, qual_id = await _insert_alert_and_qualification(db)
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             side_effect=RuntimeError("connection lost")
         )
         subscriber = self._make_subscriber(db, trading_engine=engine)

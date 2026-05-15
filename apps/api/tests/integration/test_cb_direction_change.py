@@ -877,16 +877,16 @@ class TestCBBufferBlocksNearLimit:
 
 
 class TestCBRecheckCallerHandling:
-    """Test that open_trade_from_qualified_alert catches CircuitBreakerBlockedError."""
+    """Test that create_market_order_for_trade_alert catches CircuitBreakerBlockedError."""
 
     @pytest.mark.asyncio
     async def test_returns_blocked_result(self, db_pool, system_config):
-        """open_trade_from_qualified_alert catches CB error and returns proper result dict."""
+        """create_market_order_for_trade_alert catches CB error and returns proper result dict."""
         service = _make_service(db_pool, system_config)
         service._create_trade = AsyncMock(side_effect=CircuitBreakerBlockedError(-1650.0, 1500.0))
 
         alert_id = uuid4()
-        result = await service.open_trade_from_qualified_alert(
+        result = await service.create_market_order_for_trade_alert(
             alert_id=alert_id,
             alert=_make_alert(),
         )

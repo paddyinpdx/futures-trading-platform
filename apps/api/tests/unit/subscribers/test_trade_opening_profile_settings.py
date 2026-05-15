@@ -68,7 +68,7 @@ class TestTradeOpeningProfileSettings:
         profile_svc = make_profile_config_service(settings)
 
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
         )
 
@@ -78,8 +78,8 @@ class TestTradeOpeningProfileSettings:
         await subscriber.handle(event)
 
         # Verify exit_settings_config was passed (not None)
-        engine.open_trade_from_qualified_alert.assert_called_once()
-        call_kwargs = engine.open_trade_from_qualified_alert.call_args
+        engine.create_market_order_for_trade_alert.assert_called_once()
+        call_kwargs = engine.create_market_order_for_trade_alert.call_args
         exit_config = call_kwargs.kwargs.get("exit_settings_config")
 
         assert exit_config is not None, "exit_settings_config must not be None for live trades"
@@ -114,7 +114,7 @@ class TestTradeOpeningProfileSettings:
         profile_svc = make_profile_config_service(settings)
 
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
         )
 
@@ -123,8 +123,8 @@ class TestTradeOpeningProfileSettings:
 
         await subscriber.handle(event)
 
-        engine.open_trade_from_qualified_alert.assert_called_once()
-        call_kwargs = engine.open_trade_from_qualified_alert.call_args
+        engine.create_market_order_for_trade_alert.assert_called_once()
+        call_kwargs = engine.create_market_order_for_trade_alert.call_args
         exit_config = call_kwargs.kwargs.get("exit_settings_config")
 
         assert exit_config is not None
@@ -145,14 +145,14 @@ class TestTradeOpeningProfileSettings:
         profile_svc = make_profile_config_service(settings)
 
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
         )
 
         subscriber = self._make_subscriber(db, engine, profile_svc)
         await subscriber.handle(_make_event(alert_id, qual_id))
 
-        call_kwargs = engine.open_trade_from_qualified_alert.call_args
+        call_kwargs = engine.create_market_order_for_trade_alert.call_args
         exit_config = call_kwargs.kwargs["exit_settings_config"]
 
         assert exit_config.stop_loss.tighter.enabled is True
@@ -168,14 +168,14 @@ class TestTradeOpeningProfileSettings:
         profile_svc = make_profile_config_service(settings)
 
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
         )
 
         subscriber = self._make_subscriber(db, engine, profile_svc)
         await subscriber.handle(_make_event(alert_id, qual_id))
 
-        call_kwargs = engine.open_trade_from_qualified_alert.call_args
+        call_kwargs = engine.create_market_order_for_trade_alert.call_args
         position_config = call_kwargs.kwargs.get("position_config")
 
         assert position_config is not None
@@ -188,7 +188,7 @@ class TestTradeOpeningProfileSettings:
         alert_id, qual_id = await insert_alert_and_qualification(db)
 
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
         )
 
@@ -196,7 +196,7 @@ class TestTradeOpeningProfileSettings:
         subscriber = self._make_subscriber(db, engine, profile_config_service=None)
         await subscriber.handle(_make_event(alert_id, qual_id))
 
-        engine.open_trade_from_qualified_alert.assert_called_once()
-        call_kwargs = engine.open_trade_from_qualified_alert.call_args
+        engine.create_market_order_for_trade_alert.assert_called_once()
+        call_kwargs = engine.create_market_order_for_trade_alert.call_args
         # Without profile service, exit_settings_config will be None
         assert call_kwargs.kwargs.get("exit_settings_config") is None

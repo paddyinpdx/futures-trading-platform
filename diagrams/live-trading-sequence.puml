@@ -128,7 +128,7 @@ alt any check fails
     TOS -> DB: set_trade_skip_reason(alert_id, reason)
     TOS --> Events: {action: "skip", reason}
 else all checks pass
-    TOS -> TS: open_trade_from_qualified_alert(\n  alert_id, alert_data,\n  confidence_id,\n  qualification_tags)
+    TOS -> TS: create_market_order_for_trade_alert(\n  alert_id, alert_data,\n  confidence_id,\n  qualification_tags)
     activate TS
 
     note right of TS
@@ -165,7 +165,7 @@ legend right
   3. **No re-qualification:**
      - TradeOpeningSubscriber receives already-qualified alerts
      - Uses confidence_id from event
-     - Calls open_trade_from_qualified_alert()
+     - Calls create_market_order_for_trade_alert()
 
   4. **Same code path as backtest:**
      - Backtest calls these same subscriber handlers

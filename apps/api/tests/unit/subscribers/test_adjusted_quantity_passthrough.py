@@ -56,7 +56,7 @@ class TestAdjustedQuantityPassthrough:
         alert_id, qual_id = await insert_alert_and_qualification(db, source="REV")
 
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
         )
         subscriber = self._make_subscriber(db, engine)
@@ -68,8 +68,8 @@ class TestAdjustedQuantityPassthrough:
         )
         await subscriber.handle(event)
 
-        engine.open_trade_from_qualified_alert.assert_awaited_once()
-        call_kwargs = engine.open_trade_from_qualified_alert.call_args.kwargs
+        engine.create_market_order_for_trade_alert.assert_awaited_once()
+        call_kwargs = engine.create_market_order_for_trade_alert.call_args.kwargs
         qr = call_kwargs.get("qualification_result")
         assert qr is not None
         assert qr.adjusted_quantity == 3
@@ -80,7 +80,7 @@ class TestAdjustedQuantityPassthrough:
         alert_id, qual_id = await insert_alert_and_qualification(db, source="REV")
 
         engine = AsyncMock()
-        engine.open_trade_from_qualified_alert = AsyncMock(
+        engine.create_market_order_for_trade_alert = AsyncMock(
             return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
         )
         subscriber = self._make_subscriber(db, engine)
@@ -88,6 +88,6 @@ class TestAdjustedQuantityPassthrough:
         event = _make_event(alert_id, qual_id, {"action": "trade", "tags": []})
         await subscriber.handle(event)
 
-        qr = engine.open_trade_from_qualified_alert.call_args.kwargs.get("qualification_result")
+        qr = engine.create_market_order_for_trade_alert.call_args.kwargs.get("qualification_result")
         assert qr is not None
         assert qr.adjusted_quantity is None

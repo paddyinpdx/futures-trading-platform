@@ -515,8 +515,10 @@ class TestProfileNameRequired:
         mock_repos.trading_profiles.get_active.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_create_pending_trade_uses_active_profile(self, mock_trade_service, mock_repos):
-        """create_pending_trade looks up active profile when no explicit exit settings given."""
+    async def test_create_limit_order_for_manual_trade_uses_active_profile(
+        self, mock_trade_service, mock_repos
+    ):
+        """create_limit_order_for_manual_trade looks up active profile when no explicit exit settings given."""
         from uuid import uuid4
 
         from services.trading.trade_service import TradeService
@@ -556,7 +558,7 @@ class TestProfileNameRequired:
         trade_dict = {"id": trade_id, "ticker": "MES", "direction": "long"}
         mock_trade_service.trade_repo = AsyncMock()
         mock_trade_service.trade_repo.create_pending_trade = AsyncMock(return_value=trade_dict)
-        # Second event publish in create_pending_trade re-fetches the row.
+        # Second event publish in create_limit_order_for_manual_trade re-fetches the row.
         mock_trade_service.trade_repo.get_trade_by_id = AsyncMock(return_value=trade_dict)
 
         from unittest.mock import patch
@@ -569,7 +571,7 @@ class TestProfileNameRequired:
         )
 
         mock_trade_service._trade_logger = AsyncMock()
-        real_method = TradeService.create_pending_trade
+        real_method = TradeService.create_limit_order_for_manual_trade
 
         with (
             patch(

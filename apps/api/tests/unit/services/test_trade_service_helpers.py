@@ -735,12 +735,12 @@ class TestCloseFromExistingExits:
 
 
 # =============================================================================
-# Test: open_trade_from_qualified_alert
+# Test: create_market_order_for_trade_alert
 # =============================================================================
 
 
-class TestOpenTradeFromQualifiedAlert:
-    """Test open_trade_from_qualified_alert for trade opening from qualified alerts."""
+class TestCreateMarketOrderForTradeAlert:
+    """Test create_market_order_for_trade_alert for trade opening from qualified alerts."""
 
     @pytest.fixture
     def sample_alert(self):
@@ -782,7 +782,7 @@ class TestOpenTradeFromQualifiedAlert:
         service._create_trade = AsyncMock(return_value=created_trade)
 
         alert_id = uuid4()
-        result = await service.open_trade_from_qualified_alert(
+        result = await service.create_market_order_for_trade_alert(
             alert_id=alert_id,
             alert=sample_alert,
             position_config=sample_position_config,
@@ -816,7 +816,7 @@ class TestOpenTradeFromQualifiedAlert:
 
         alert_id = uuid4()
         qual_id = uuid4()
-        await service.open_trade_from_qualified_alert(
+        await service.create_market_order_for_trade_alert(
             alert_id=alert_id,
             alert=sample_alert,
             trade_alert_qualification_id=qual_id,
@@ -855,7 +855,7 @@ class TestOpenTradeFromQualifiedAlert:
         time_context = TimeContext(ticker="MES", current_time=sim_time)
 
         alert_id = uuid4()
-        await service.open_trade_from_qualified_alert(
+        await service.create_market_order_for_trade_alert(
             alert_id=alert_id,
             alert=sample_alert,
             time_context=time_context,
@@ -1188,7 +1188,7 @@ class TestCrossTickerScenarios:
         created_trade = {"id": uuid4(), "ticker": "MES", "status": "open"}
         service._create_trade = AsyncMock(return_value=created_trade)
 
-        await service.open_trade_from_qualified_alert(
+        await service.create_market_order_for_trade_alert(
             alert_id=uuid4(),
             alert=spx_alert,  # Alert is from SPX
             position_config=mes1_position_config,  # Trade on MES

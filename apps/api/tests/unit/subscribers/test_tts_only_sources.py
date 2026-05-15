@@ -66,7 +66,7 @@ class TestTradeOpeningGuard:
         assert result["action"] == "skip"
         assert result["reason"] == "tts_only"
         assert result["trade"] is None
-        mock_engine.open_trade_from_qualified_alert.assert_not_called()
+        mock_engine.create_market_order_for_trade_alert.assert_not_called()
 
 
 class TestQualifierShortCircuit:

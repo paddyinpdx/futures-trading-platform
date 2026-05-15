@@ -1,7 +1,7 @@
 """
 Phase 1 / Bug 13.3 integration tests — phantom 'open' trades.
 
-When a qualified trade alert reaches TradeService.open_trade_from_qualified_alert,
+When a qualified trade alert reaches TradeService.create_market_order_for_trade_alert,
 the trade row goes through `create_trade()` (status='pending') and then through
 BracketController.submit_bracket(...) which is the placeholder that actually
 talks to IBKR. The bug: `create_trade()` hardcoded status='open' in its INSERT
@@ -10,7 +10,7 @@ statement, so by the time `submit_bracket` ran the precondition check it saw
 brackets behind it.
 
 These tests go through the real public entry point
-(`open_trade_from_qualified_alert`), use real repositories and a real
+(`create_market_order_for_trade_alert`), use real repositories and a real
 BracketController, and mock only IBKRClient at the external boundary. They
 follow the Phase 4+ testing principles:
 
@@ -162,7 +162,7 @@ async def _insert_alert_and_qualification(
     """Seed a trade_alert + trade_alert_qualification row (FK targets).
 
     These two rows are upstream of the bug — the qualifier subscriber writes
-    them before invoking open_trade_from_qualified_alert in prod. Going
+    them before invoking create_market_order_for_trade_alert in prod. Going
     through the real qualification pipeline here would expand the test
     surface beyond the bug; instead we seed directly and pass the qual id
     into the entry point, matching what the qualifier subscriber does.
@@ -235,7 +235,7 @@ class TestPhantomOpenTrades:
             ):
                 mock_dt.now.return_value = current_time
 
-                result = await service.open_trade_from_qualified_alert(
+                result = await service.create_market_order_for_trade_alert(
                     alert_id=alert_id,
                     alert=_make_alert(direction="bullish"),
                     trade_alert_qualification_id=qual_id,
@@ -300,7 +300,7 @@ class TestPhantomOpenTrades:
                 mock_dt.now.return_value = current_time
 
                 with pytest.raises(ValueError, match="Broker entry order failed"):
-                    await service.open_trade_from_qualified_alert(
+                    await service.create_market_order_for_trade_alert(
                         alert_id=alert_id,
                         alert=_make_alert(direction="bullish"),
                         trade_alert_qualification_id=qual_id,

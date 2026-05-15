@@ -1,4 +1,4 @@
-"""Tests for the broker-aware create_pending_trade flow.
+"""Tests for the broker-aware create_limit_order_for_manual_trade flow.
 
 Covers:
 - Backtest mode is a no-op at the broker (no place_native_bracket call).
@@ -105,7 +105,7 @@ async def test_backtest_skips_broker_placement(db, mock_ibkr):
         patch("services.trading.trade_service.get_event_bus") as mock_bus,
     ):
         mock_bus.return_value = AsyncMock()
-        trade = await service.create_pending_trade(
+        trade = await service.create_limit_order_for_manual_trade(
             alert_id=uuid4(),
             alert=_alert_dict(),
             limit_price=5995.0,
@@ -151,7 +151,7 @@ async def test_live_missing_stop_raises_before_insert(db, mock_ibkr):
     ):
         mock_bus.return_value = AsyncMock()
         with pytest.raises(ValueError, match="stop"):
-            await service.create_pending_trade(
+            await service.create_limit_order_for_manual_trade(
                 alert_id=uuid4(),
                 alert=_alert_dict(),
                 limit_price=5995.0,
@@ -199,7 +199,7 @@ async def test_live_submit_failure_raises_and_cancels_row(db, mock_ibkr):
     ):
         mock_bus.return_value = AsyncMock()
         with pytest.raises(RuntimeError, match="Failed to place pending order"):
-            await service.create_pending_trade(
+            await service.create_limit_order_for_manual_trade(
                 alert_id=uuid4(),
                 alert=_alert_dict(),
                 limit_price=5995.0,
@@ -248,7 +248,7 @@ async def test_live_success_places_parent_and_publishes_second_event(db, mock_ib
     ):
         bus_instance = AsyncMock()
         mock_bus.return_value = bus_instance
-        trade = await service.create_pending_trade(
+        trade = await service.create_limit_order_for_manual_trade(
             alert_id=uuid4(),
             alert=_alert_dict(),
             limit_price=5995.0,
