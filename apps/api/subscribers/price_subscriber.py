@@ -524,20 +524,26 @@ class TradePartialCloseSubscriber:
                     icons="📤",
                 )
 
-            # Push notification
-            try:
-                trade_id = str(event.trade_id)[:8]
-                sign = "+" if event.pnl_points >= 0 else ""
-                body = (
-                    f"{event.ticker} {event.direction.capitalize()}: "
-                    f"{event.quantity} contracts @ {event.exit_price:.2f} ({event.exit_reason})\n"
-                    f"{sign}{event.pnl_points:.2f} pts / {sign}${event.pnl_dollars:.2f} | "
-                    f"{event.remaining_quantity} remaining\n"
-                    f"ID: {trade_id}"
-                )
-                await send_push("Partial Close", body)
-            except Exception:  # noqa: BLE001 - push must never block
-                log_error("Failed to send partial close push notification")
+            # Push notification — only when contracts remain. On final close
+            # trade_service publishes both TradePartialCloseEvent AND
+            # TradeClosedEvent (see trade_service.py:1107-1110); the
+            # TradeClosedSubscriber owns the push for that case. The
+            # WebSocket + TTS above are intentionally not gated — those are
+            # refresh signals where redundancy is harmless.
+            if event.remaining_quantity > 0:
+                try:
+                    trade_id = str(event.trade_id)[:8]
+                    sign = "+" if event.pnl_points >= 0 else ""
+                    body = (
+                        f"{event.ticker} {event.direction.capitalize()}: "
+                        f"{event.quantity} contracts @ {event.exit_price:.2f} ({event.exit_reason})\n"
+                        f"{sign}{event.pnl_points:.2f} pts / {sign}${event.pnl_dollars:.2f} | "
+                        f"{event.remaining_quantity} remaining\n"
+                        f"ID: {trade_id}"
+                    )
+                    await send_push("Partial Close", body)
+                except Exception:  # noqa: BLE001 - push must never block
+                    log_error("Failed to send partial close push notification")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradePartialCloseSubscriber: {e}")  # noqa: E501

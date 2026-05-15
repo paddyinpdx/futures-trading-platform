@@ -277,9 +277,12 @@ class IBKROrdersReconciliationService:
         # Skip the priority-2 push for benign lifecycle codes (e.g., 202
         # "Order Canceled" fires on every bracket-cascade cancel after a SL
         # or TP fill, every operator cancel via TWS/UI, every session-end
-        # cleanup — none of which are rejections). The audit row was already
-        # written above; only the phone alarm is suppressed.
-        if int(error_code) in BENIGN_ORDER_EVENT_CODES:
+        # cleanup — none of which are rejections) and for any message
+        # IBKR explicitly prefixes with "Warning:" (e.g., code 399 advisory
+        # notices about routing / venue / order-attribute adjustments). The
+        # audit row was already written above; only the phone alarm is
+        # suppressed.
+        if int(error_code) in BENIGN_ORDER_EVENT_CODES or "Warning:" in error_string:
             log_info(
                 f"errorEvent (benign): code={error_code} reqId={req_id} "
                 f"msg={error_string!r} — logged to ibkr_errors, push suppressed"
