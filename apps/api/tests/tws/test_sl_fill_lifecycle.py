@@ -3,8 +3,8 @@
 These tests exercise the FULL Keryx code path: real IBKRClient → real
 BracketController.submit_bracket → real native bracket at IBKR → SL fires
 at IBKR → execDetailsEvent → IBKRExecutionService → handle_sl_fill →
-DB state updated. They are the operator-facing acceptance gate for
-plans/sl-fill-naked-position-fix.md.
+DB state updated. They are the operator-facing acceptance gate for the
+per-bracket SL-fill redesign.
 
 Three scenarios:
 

@@ -1,0 +1,323 @@
+@startuml bracket-open-sequence
+!theme plain
+skinparam backgroundColor white
+skinparam sequenceArrowThickness 1.5
+skinparam responseMessageBelowArrow true
+skinparam maxMessageSize 200
+
+title Open Native Bracket Order (target architecture)
+
+note across #FFF3E0
+  **Target architecture for the queued rename refactor** — per
+  `plans/ibkr-architecture-status-2026-05-15.md` §8 (tasks #1–#5):
+   • Tables renamed: `trades` → `keryx_trades`, `trade_brackets` → `keryx_brackets`,
+     `trade_orders_keryx` → `keryx_orders`, `trade_orders_ibkr` → `ibkr_orders`,
+     `trade_executions_ibkr` → `ibkr_executions` (this diagram uses target names)
+   • Placement persistence is intent-first: intent rows are inserted with
+     `ibkr_order_id=NULL` BEFORE the broker call and UPDATEd after the
+     IBKR-assigned orderIds come back. Rigorous form of the unidirectional
+     intent invariant.
+   • Companion diagrams: bracket-edit-from-keryx-sequence (in-place modify),
+     bracket-edit-from-ibkr-sequence (broker → Keryx propagation, R2 reconciler).
+
+  **Current production differs in two ways** not depicted here:
+   • Tables still carry the longer names (`trades`, `trade_brackets`,
+     `trade_orders_keryx`, `trade_orders_ibkr`, `trade_executions_ibkr`).
+   • Intent rows are INSERTed AFTER placement (with `ibkr_order_id` already
+     populated), not BEFORE — see `bracket_controller.submit_bracket`.
+end note
+
+note across #FFFDE7
+  **Verified primary-source facts (ib_async 2.1.0):**
+   • placeOrder is the same primitive for new orders AND modifies. ib_async
+     distinguishes via local cache lookup on (clientId, orderId, permId).
+     [ib_async/ib.py:780]
+   • orderModifyEvent / newOrderEvent are LOCAL submission events. They
+     fire synchronously when ib_async calls client.placeOrder — they do
+     NOT mean IBKR has confirmed. [ib_async/ib.py:801-812]
+   • wrapper.openOrder UPDATES trade.order.auxPrice and .lmtPrice from
+     IBKR's openOrder response. The local cache reflects broker truth
+     whenever IBKR has sent an openOrder back. [ib_async/wrapper.py:686-693]
+   • openOrderEvent fires from wrapper.openOrder unless the call is a
+     response to reqOpenOrders/reqAllOpenOrders. [ib_async/wrapper.py:708-712]
+
+  **Premise this diagram relies on:** for Keryx-initiated placements
+  (this entire flow), IBKR reliably emits openOrder and orderStatus
+  events. Empirically validated via TWS integration suite. The
+  reconciler is the backstop for any missed events.
+end note
+
+actor "TradingView OR\nOperator" as Source
+
+box "API entry (FastAPI)" #E3F2FD
+  participant "routers/trading.py" as Entry
+end box
+
+box "Trading services (Keryx)" #E0F7FA
+  participant "trade_service.py" as TS
+  participant "bracket_controller.py" as BC
+end box
+
+box "Broker integration (Keryx-side)" #FFF3E0
+  participant "client.py\n(IBKRClient)" as Client
+end box
+
+box "ib_async library (in-process Python)" #E1BEE7
+  participant "ib_async" as Ibasync
+end box
+
+box "Broker (external — TCP)" #C8E6C9
+  participant "IBKR Gateway" as IBKR
+end box
+
+box "IBKR event handlers (Keryx)" #F8BBD0
+  participant "ibkr_execution_service.py" as Exec
+end box
+
+database "keryx_trades" as TBL_T
+database "keryx_brackets" as TBL_B
+database "keryx_orders" as TBL_K
+database "ibkr_orders" as TBL_I
+database "ibkr_executions" as TBL_E
+
+== 1. Trade originates ==
+
+Source -> Entry: webhook (trade alert)\n  OR  POST /trades/manual
+activate Entry
+
+alt qualified trade alert (MKT entry)
+  Entry -> TS: create_market_order_for_trade_alert(\n  alert_id, alert, qualification_id, ...)
+else manual pending limit (LMT entry)
+  Entry -> TS: create_limit_order_for_manual_trade(\n  alert_id, alert, limit_price, ...)
+end
+
+activate TS
+TS -> TBL_T: INSERT (status='pending')
+TS -> BC: submit_bracket(trade, stop_price,\n  entry_limit_price?)
+deactivate TS
+activate BC
+
+== 2. Record intent (Keryx-side, broker not yet contacted) ==
+
+note over BC
+  Intent rows recorded BEFORE the broker call.
+  Each leg has ibkr_order_id=NULL until placement.
+  Unidirectional invariant: Keryx commits its
+  intent first, broker call follows.
+end note
+
+BC -> TBL_B: INSERT keryx_brackets x N\n  (tp_rank, quantity)
+
+loop for each bracket (tp_rank = 1..N, qty=1 each)
+  BC -> TBL_K: INSERT keryx_orders x 3\n  (entry/stop_loss/take_profit,\n   intended_price set,\n   ibkr_order_id=NULL)
+end
+
+== 3. Place native bracket(s) at IBKR ==
+
+loop for each bracket (parallel via asyncio.gather)
+  BC -> Client: place_native_bracket(\n  ticker, direction, parent_type,\n  quantity=1, sl_price, tp_price,\n  parent_limit_price?)
+  activate Client
+
+  Client -> Client: getReqId() x3\n→ parent_oid, sl_oid, tp_oid
+  Client -> Ibasync: placeOrder(contract, parent)
+  Client -> Ibasync: placeOrder(contract, SL)
+  Client -> Ibasync: placeOrder(contract, TP)\n[transmit=True flushes the 3-leg batch]
+  Ibasync -> IBKR: placeOrder x3 over TCP\n  (3-leg bracket, atomic)
+
+  note right of Ibasync #FFFDE7
+    placeOrder is synchronous from Keryx's view:
+    it returns a Trade object immediately without
+    waiting for IBKR. The Trade's openOrderEvent
+    will fire later (section 4) when IBKR's
+    openOrder message arrives.
+  end note
+
+  Client --> BC: NativeBracketResult\n  (ok=True, parent_oid, sl_oid, tp_oid)
+  deactivate Client
+end
+
+alt all N brackets placed OK
+  loop for each bracket
+    BC -> TBL_K: UPDATE keryx_orders\n  SET ibkr_order_id\n  WHERE (bracket_id, order_role)
+  end
+  BC --> TS: ok
+else any placement failed
+  note right of BC #FFCDD2
+    _cleanup_partial_placement order matters:
+    cancel children FIRST (SL, TP) on every
+    placed bracket, then cancel the parent.
+    IBKR's bracket cascade-cancel doesn't
+    reliably fire on unfilled LIMIT parent
+    cancel — children-first prevents a parent
+    fill racing cleanup and activating orphans.
+  end note
+  loop for each succeeded bracket
+    BC -> Client: cancel_order(sl_oid)
+    BC -> Client: cancel_order(tp_oid)
+    note right: children-first per bracket
+    BC -> Client: cancel_order(parent_oid)
+  end
+  BC -> TBL_T: UPDATE status='cancelled'\n  (via cancel_trade)
+  BC --> TS: None (placement failed)
+  note right of BC #FFCDD2
+    keryx_orders rows for the failed brackets
+    stay with ibkr_order_id=NULL — operator
+    sees them as "intended but never placed"
+    in audit.
+  end note
+end
+deactivate BC
+deactivate Entry
+
+== 4. IBKR acknowledges placement: per-leg PreSubmitted ==
+
+note over Ibasync, Exec #FFFDE7
+  **Three-layer chain (used at every IBKR-side moment below):**
+
+    [1] IBKR sends a protocol message over TCP   ←── green arrows
+    [2] ib_async wrapper updates _orders cache,
+        then emits a named Python event           ←── purple arrows
+    [3] Keryx subscriber callback fires,
+        synchronously persists to DB              ←── black arrows
+
+  Mapping of IBKR message → ib_async event → Keryx handler:
+   • openOrder        → openOrderEvent       → _on_order_event
+                                              → on_order_event
+                                              → _store_order_event
+                                              → UPSERT ibkr_orders
+   • orderStatus      → orderStatusEvent     → (same chain — same callback
+                                                bound to both events)
+   • execDetails      → execDetailsEvent     → _on_exec_details
+                                              → on_fill
+                                              → _store_fill
+                                              → UPSERT ibkr_executions
+   • commissionReport → commissionReportEvent → _on_commission_report
+                                              → on_commission
+                                              → UPDATE ibkr_executions
+
+  Events arrive asynchronously, no ordering guarantees. Handlers idempotent.
+end note
+
+loop for each of (parent, SL, TP) × N brackets
+  IBKR -[#2E7D32,dashed]-> Ibasync: openOrder\n  (orderId, status=PreSubmitted,\n   auxPrice / lmtPrice)
+  Ibasync -> Ibasync: wrapper.openOrder processes,\nupdates _orders cache
+  Ibasync -[#7B1FA2]->> Client: openOrderEvent fires\n→ _on_order_event(IBTrade)
+  Client ->> Exec: on_order_event(trade)\n→ _store_order_event
+  Exec -> TBL_I: UPSERT ibkr_orders\n  (status='PreSubmitted',\n   aux_price / limit_price)
+end
+
+== 5. Parent fills — three event channels fire (no guaranteed order) ==
+
+note over IBKR
+  When IBKR matches the parent against the book,
+  IBKR sends THREE different protocol messages.
+  Each emits a different ib_async event and feeds
+  a different Keryx handler / DB table.
+end note
+
+group A. execDetails msg → execDetailsEvent → ibkr_executions + entry-fill callback
+  IBKR -[#2E7D32,dashed]-> Ibasync: execDetails\n  (execId, qty, price, time, side)
+  Ibasync -[#7B1FA2]->> Client: execDetailsEvent fires\n→ _on_exec_details(trade, fill)
+  Client ->> Exec: on_fill(fill)
+  activate Exec
+  Exec -> TBL_E: UPSERT ibkr_executions\n  (execId, qty, price, time,\n   ibkr_order_id=parent_oid)
+  Exec ->> BC: on_entry_fill(trade_id,\n  entry_order_id, fill_qty, fill_price)
+  deactivate Exec
+  activate BC
+  BC -> BC: log "BRACKET ENTRY FILLED"\n  (per-bracket)
+  alt LMT entry trade
+    note right of BC
+      Option A first-fill-wins:
+      after a short settle delay,
+      cancel sibling parents still
+      in awaiting_entry. MKT
+      trades: no-op (parents fill
+      at submission).
+    end note
+    BC -> Client: cancel sibling entry parents
+    Client -> Ibasync: cancelOrder per still-pending parent
+  end
+  BC -> BC: _maybe_promote_trade_to_open(trade_id)
+  note right of BC
+    Promote trade.status='pending' → 'open' ONLY when:
+      • at least one bracket is alive (open/closing/closed), AND
+      • all brackets are settled (alive or cancelled).
+    CAS via activate_pending_to_open ensures atomic flip.
+
+    keryx_trades.entry_price and .opened_at are set at trade
+    CREATION (price provider + INSERT default), NOT here.
+    Live fill prices live in ibkr_executions per leg.
+  end note
+  alt conditions met
+    BC -> TBL_T: UPDATE keryx_trades\n  SET status='open' (CAS from 'pending')
+  end
+  deactivate BC
+end
+
+group B. orderStatus msg → orderStatusEvent → ibkr_orders status update
+  IBKR -[#2E7D32,dashed]-> Ibasync: orderStatus\n  (orderId=parent_oid, status=Filled,\n   filled_qty, avg_fill_price)
+  Ibasync -[#7B1FA2]->> Client: orderStatusEvent fires\n→ _on_order_event(IBTrade)
+  Client ->> Exec: on_order_event(trade)\n→ _store_order_event
+  Exec -> TBL_I: UPDATE ibkr_orders\n  (status='Filled', filled_qty,\n   avg_fill_price)
+end
+
+group C. commissionReport msg → commissionReportEvent → ibkr_executions backfill
+  IBKR -[#2E7D32,dashed]-> Ibasync: commissionReport
+  Ibasync -[#7B1FA2]->> Client: commissionReportEvent fires\n→ _on_commission_report
+  Client ->> Exec: on_commission(trade, fill, report)
+  Exec -> TBL_E: UPDATE ibkr_executions\n  SET commission, realized_pnl\n  WHERE execId
+end
+
+== 6. Children activate at IBKR (server-side, no Keryx API call) ==
+
+note right of IBKR
+  Native bracket primitive: on parent fill, IBKR
+  auto-transitions the SL and TP children from
+  PreSubmitted → Submitted server-side. Keryx
+  observes the transitions only via the orderStatus
+  messages → orderStatusEvent → ibkr_orders mirror.
+end note
+
+loop for each child (SL, TP)
+  IBKR -[#2E7D32,dashed]-> Ibasync: orderStatus\n  (orderId=child_oid, status=Submitted)
+  Ibasync -[#7B1FA2]->> Client: orderStatusEvent fires\n→ _on_order_event
+  Client ->> Exec: on_order_event\n→ _store_order_event
+  Exec -> TBL_I: UPDATE ibkr_orders\n  (status='Submitted')
+end
+
+== 7. Dashboard render ==
+
+note over TBL_I, TBL_K #FFEBEE
+  Dashboard reads SL aux_price and TP limit_price
+  from **ibkr_orders** (broker mirror).
+  keryx_orders (intent) is NOT read for display.
+  ibkr_executions feeds P&L and fill history.
+end note
+
+legend top right
+  **Arrow legend**
+  <color:#2E7D32>━━━</color>  protocol message from IBKR (over TCP, broker-truth arrival)
+  <color:#7B1FA2>━━━</color>  ib_async event emission to Keryx subscriber (in-process)
+  ━━━  synchronous Keryx call OR DB write
+
+  **Writer invariants:**
+   • keryx_trades / keryx_brackets / keryx_orders
+       ← Keryx-side action paths only
+   • ibkr_orders / ibkr_executions
+       ← ib_async event handlers only
+
+  **Display:** dashboard reads ibkr_orders for live price/status
+  and ibkr_executions for fills. The reconciler
+  (`_refresh_broker_mirror`, target architecture replacing today's
+  invariant-violating `_apply_drift_corrections`) writes broker
+  truth into the ibkr_orders mirror as a backstop for missed
+  openOrderEvents. Never touches keryx_orders intent. See
+  bracket-edit-from-ibkr-sequence for the R2 reconciler design.
+
+  **Intent lifecycle of a leg:**
+   • ibkr_order_id=NULL              → recorded, not yet placed
+   • ibkr_order_id set, pending=NULL → placed, broker confirms
+   • ibkr_order_id set, pending=SET  → modify in flight
+endlegend
+
+@enduml

@@ -1,8 +1,7 @@
 """TradeStateService — single chokepoint for state mutations + event publication.
 
-Per plans/ibkr-airtight-structural-fix.md §4, every mutation of trades.status
-MUST pair the DB write with publication of the corresponding event. Today
-some state flips slip through unpaired:
+Every mutation of trades.status MUST pair the DB write with publication of
+the corresponding event. Today some state flips slip through unpaired:
 
 - `BracketController._maybe_promote_trade_to_open` flips pending → open with no
   event (verified at bracket_controller.py; grep confirms TradeOpenedEvent

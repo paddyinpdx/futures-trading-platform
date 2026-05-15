@@ -1,0 +1,307 @@
+@startuml bracket-edit-from-keryx-sequence
+!theme plain
+skinparam backgroundColor white
+skinparam sequenceArrowThickness 1.5
+skinparam responseMessageBelowArrow true
+skinparam maxMessageSize 200
+
+title Edit Bracket from Keryx Side — In-Place Modify (target architecture)
+
+note across #FFF3E0
+  **Target architecture for the queued rename refactor** — per
+  `plans/ibkr-architecture-status-2026-05-15.md` §8 (tasks #1–#5):
+   • Tables shown with target names (`keryx_orders`, `ibkr_orders`).
+     Current production: `trade_orders_keryx`, `trade_orders_ibkr`.
+   • Modify behavior is unchanged across current and target — in-place
+     via same-orderId `placeOrder`. Code citations below reflect what
+     production already does.
+
+  **Modify mechanic:**
+   • IBKRClient.modify_order mutates the cached Order.auxPrice/lmtPrice/
+     totalQuantity, sets order.transmit=True, and re-submits via
+     placeOrder(contract, order) with the SAME orderId.
+   • ib_async distinguishes new-order vs modify by looking up an existing
+     Trade in its local cache (ib_async/ib.py:780-814). Native bracket
+     parent-child linkage is preserved across the modify.
+   • Per-trade modify queue serializes concurrent requests on one trade;
+     per-bracket modify_order calls run in parallel via asyncio.gather.
+   • Trade 884fc701 (2026-05-14) revealed that modify_order was reusing
+     the cached Order's `transmit=False` from native bracket placement,
+     causing IBKR to silently stage-but-not-transmit. Fixed in commit
+     `f31a10cc` (modify_order sets `order.transmit = True` before
+     placeOrder). Validated empirically across multiple real trades
+     and via `apps/api/scripts/probe_raw_modify.py` (5/5 lands vs 0/5
+     without the flag).
+end note
+
+note across #FFFDE7
+  **Verified primary-source facts (ib_async 2.1.0):**
+   • placeOrder is the same primitive for new orders AND modifies; ib_async
+     distinguishes via lookup of (clientId, orderId, permId) in its local
+     cache. [ib_async/ib.py:780-814]
+   • wrapper.openOrder OVERWRITES trade.order.auxPrice and .lmtPrice from
+     IBKR's openOrder response. After IBKR pushes openOrder for a modify,
+     the local cache reflects broker truth. [ib_async/wrapper.py:686-693]
+   • openOrderEvent fires from wrapper.openOrder unless the call is a
+     response to reqOpenOrders/reqAllOpenOrders. [ib_async/wrapper.py:708-712]
+
+  **Why in-place modify works at IBKR for bracket children:**
+   • Empirically validated 2026-05-15 across 4 real production trades
+     (2976fc9b TP edit, 97dfd6a1 SL edit + close, 7c6fa3d6, c7b5f864) and
+     via the raw probe. SL/TP modifies on bracket children land at IBKR
+     within seconds. The earlier hypothesis (in-place modify is unreliable
+     on bracket children) traced to TWS test fixtures with a read-your-own-
+     write bug, not to broker behavior.
+end note
+
+actor "Operator\n(Keryx Dashboard)" as Op
+
+box "API entry (FastAPI)" #E3F2FD
+  participant "routers/trading.py" as Router
+end box
+
+box "Trading services (Keryx)" #E0F7FA
+  participant "bracket_controller.py" as BC
+end box
+
+box "Broker integration (Keryx-side)" #FFF3E0
+  participant "client.py\n(IBKRClient)" as Client
+end box
+
+box "ib_async library (in-process Python)" #E1BEE7
+  participant "ib_async" as Ibasync
+end box
+
+box "Broker (external — TCP)" #C8E6C9
+  participant "IBKR Gateway" as IBKR
+end box
+
+box "IBKR event handlers (Keryx)" #F8BBD0
+  participant "ibkr_execution_service.py" as Exec
+end box
+
+database "keryx_orders\n(intent)" as TBL_K
+database "ibkr_orders\n(broker mirror)" as TBL_I
+database "trade_logs" as TBL_L
+
+== 1. UI submits edit ==
+
+Op -> Router: PATCH /trades/{id}/price-stop-loss\n  (or /price-take-profit)\n  body: {price_stop_loss: 29672.00}
+activate Router
+
+Router -> Router: validate trade is 'open'
+Router -> BC: request_modify(trade_id,\n  new_stop_price=29672)
+activate BC
+
+note right of BC #FFFDE7
+  request_modify enqueues onto a per-trade asyncio.Queue
+  serviced by a single _modify_worker task. Concurrent
+  modify requests on the same trade serialize (the
+  per-trade queue is the only serialization point;
+  different trades modify concurrently). Total wall-time
+  budget per request: MODIFY_TOTAL_TIMEOUT_MS = 5000ms.
+end note
+
+== 2. Per-bracket: mark intent pending; issue modify ==
+
+BC -> BC: fetch live brackets for trade\nderive_state_for_bracket per bracket\n→ list[live_brackets]
+
+note across #E0F7FA
+  **The SL modify is the worked example below.**
+  TP modify is structurally identical:
+   • order_role = 'take_profit' (not 'stop_loss')
+   • new_limit_price (not new_aux_price)
+   • mutates order.lmtPrice (not order.auxPrice)
+  modify_order routes them through the same path.
+  Per-bracket SL+TP modifies run in parallel via asyncio.gather.
+end note
+
+loop for each live bracket (parallel via asyncio.gather)
+
+  BC -> TBL_K: SELECT keryx_orders\n  WHERE bracket_id\n→ stop_loss intent row + ibkr_order_id
+  BC -> TBL_K: UPDATE keryx_orders\n  SET intended_price=29672 (update_intent)\nUPDATE keryx_orders\n  SET pending_since=NOW(),\n      pending_modification={\n        submitted_price: 29672,\n        reason: 'modify_stop'\n      } (mark_pending)
+
+  note right of TBL_K #FFFDE7
+    **pending_since != NULL** is the "modify in
+    flight" flag. It tracks Keryx-issued modifies
+    that haven't yet been confirmed against the
+    broker, gating `_surface_stuck_pending`'s 30s
+    timeout push and the errorEvent rejection path
+    (which clears it). Cleared by
+    `_confirm_modify_against_broker` (step 5) on
+    success, or by errorEvent on rejection.
+
+    Under R2, this flag does NOT gate
+    `_refresh_broker_mirror` — that path writes
+    the broker mirror, never the intent table.
+  end note
+
+  == 3. Mutate cached Order; placeOrder with SAME orderId ==
+
+  BC -> Client: modify_order(ibkr_order_id,\n  new_aux_price=29672)
+  activate Client
+
+  Client -> Client: ib_trade = self._orders.get(oid)\norder = ib_trade.order\norder.auxPrice = 29672\n**order.transmit = True**  ← f31a10cc fix
+  Client -> Ibasync: placeOrder(contract, order)\n[SAME orderId]
+  Ibasync -> IBKR: placeOrder over TCP\n  (modify — IBKR distinguishes by\n   existing (clientId, orderId) in its book)
+
+  note right of Client #FFFDE7
+    **The cache-mutate-then-resubmit pattern.**
+    Native bracket placement sets transmit=False on
+    parent and SL so the 3-leg batch flushes only
+    when TP (last) carries transmit=True. The cached
+    Order objects retain transmit=False after placement.
+    Reusing them for a modify resubmits with
+    transmit=False → IBKR silently stages but never
+    transmits → silent revert. The `order.transmit = True`
+    line is the one-line fix. parentId, totalQuantity,
+    tif='GTC' are preserved from the cached Order, so
+    bracket linkage survives.
+  end note
+
+  Client --> BC: True (modify_request submitted)\nfalsy → see M1 failure mode
+  deactivate Client
+
+end
+
+== 4. IBKR acknowledges modify; broker truth back into cache + mirror ==
+
+IBKR -[#2E7D32,dashed]-> Ibasync: openOrder\n  (orderId=10, status=Submitted,\n   aux=29672, transmit=True)
+Ibasync -> Ibasync: wrapper.openOrder OVERWRITES\n_orders[10].order.auxPrice = 29672\n(broker truth replaces the local\n optimistic write — same memory cell)
+Ibasync -[#7B1FA2]->> Client: openOrderEvent fires\n→ _on_order_event(IBTrade)
+Client ->> Exec: on_order_event(trade)\n→ _store_order_event
+Exec -> TBL_I: UPSERT ibkr_orders\n  WHERE ibkr_perm_id matches\n  SET aux_price=29672,\n      status='Submitted',\n      last_status_at=NOW()
+
+note right of Exec #FFFDE7
+  Cache key includes (status, filled, remaining,
+  **aux_price, limit_price**). The aux change makes
+  this a cache MISS so the UPSERT fires. Without the
+  aux_price/limit_price in the key (pre-commit
+  38e38390), modifies that don't change status would
+  be silently skipped.
+end note
+
+== 5. Confirm modify against broker; clear pending ==
+
+BC -> BC: _confirm_modify_against_broker(pending_legs)
+note right of BC #FFFDE7
+  Waits MODIFY_SETTLE_DELAY_S = 0.2s, then for each
+  pending leg polls find_broker_order(oid).
+
+  **Happy-path mechanic:** find_broker_order reads
+  self._orders[oid] — which step 4 just overwrote
+  with broker truth via wrapper.openOrder. So the
+  cache poll returns broker_price even though it
+  never round-tripped IBKR.
+
+  **The accidental correctness.** The cache poll is
+  the same code path that produced the trade 884fc701
+  false confirmation. Today the openOrder push reliably
+  beats the 200ms sleep — but the poll has no oracle
+  for "broker rejected, no openOrder coming." A real
+  errorEvent rejection would leave the cache holding
+  Keryx's optimistic write and the poll would
+  false-confirm. Architecturally a proper oracle would
+  await openOrderEvent on the specific orderId or
+  round-trip via reqOpenOrdersAsync. Tracked as
+  follow-up; no known live incident since f31a10cc.
+end note
+
+loop for each pending leg
+  BC -> Client: find_broker_order(ibkr_order_id)\n[reads self._orders cache]
+  Client --> BC: BrokerOpenOrderDict\n  (status, aux_price, limit_price)
+  alt abs(broker_price - target_price) <= DRIFT_TOLERANCE
+    BC -> TBL_K: confirm_pending_if_matches(leg_id, ...)\n→ pending_since=NULL,\n  last_confirmed_at=NOW()
+  else mismatch
+    note right of BC
+      Leave pending_since SET.
+      Reconciler's _surface_stuck_pending
+      pushes priority-2 at PENDING_TIMEOUT_SECONDS=30.
+    end note
+  end
+end
+
+BC -> TBL_L: INSERT trade_logs\n  "BRACKETS MODIFY REQUESTED in Nms:\n   SL[tp_rank=1]@$29672,\n   SL[tp_rank=2]@$29672, ..."
+
+BC --> Router: success
+deactivate BC
+
+Router --> Op: 200 OK
+deactivate Router
+
+== 6. Failure modes ==
+
+note over BC #FFCDD2
+  **M1 — modify_order returns False for any leg in the gather batch:**
+    Push priority-2 "CRITICAL: Bracket modify partially failed". Intent
+    stays pending. Brackets may be inconsistent (SL on tp_rank=1 modified
+    but SL on tp_rank=2 didn't). _record_failure flagged.
+
+  **M2 — total wall time exceeds MODIFY_TOTAL_TIMEOUT_MS (5000ms):**
+    request_modify returns False to UI. Intent stays pending. Reconciler's
+    _surface_stuck_pending pushes priority-2 at 30s.
+
+  **M3 — modify succeeded at IBKR but _confirm_modify_against_broker
+   sees a mismatch (cache hasn't been overwritten yet, or never will be):**
+    Leg's pending_since stays SET. Reconciler's _surface_stuck_pending
+    pushes at 30s. Recovery path is operator-driven (re-edit via UI).
+
+  **M4 — IBKR rejection (errorEvent, no openOrder):**
+    Separate path through IBKROrdersReconciliationService._process_error_event:
+    writes ibkr_orders error row, clears pending_since, sends
+    priority-2 push (Code 202 filtered as benign per commit 136f2d49).
+    The cache-poll oracle in _confirm_modify_against_broker has no signal
+    that this happened — see "accidental correctness" note in step 5.
+
+  **M5 — concurrent modify requests on same trade:**
+    Per-trade asyncio.Queue serializes; one modify completes before
+    the next dequeues. Different trades modify concurrently.
+
+  **M6 — mobile-app edit during a Keryx-side modify on the same leg:**
+    pending_since gates the reconciler's drift writer. The openOrder push
+    from the mobile edit still lands in ibkr_orders (broker mirror).
+    Operator sees dashboard reflect broker truth; intent reflects the
+    most-recent Keryx-side write. Not currently detected as a divergence
+    — covered by the planned _detect_divergence replacement.
+end note
+
+== 7. Dashboard render ==
+
+note over TBL_I #FFEBEE
+  Dashboard reads SL aux_price and TP limit_price from
+  ibkr_orders (broker mirror) once they exist for
+  the leg. Pre-broker-ack rows fall back to the LATERAL
+  join through keryx_orders.intended_price.
+  After modify completes, both sides agree.
+end note
+
+legend top right
+  **Arrow legend**
+  <color:#2E7D32>━━━</color>  protocol message from IBKR (over TCP, broker-truth arrival)
+  <color:#7B1FA2>━━━</color>  ib_async event emission to Keryx subscriber (in-process)
+  ━━━  synchronous Keryx call OR DB write
+
+  **Writer invariants (target — R2 reconciler design):**
+   • keryx_orders (intent)
+       ← Keryx-side action paths only (this flow)
+   • ibkr_orders (broker mirror)
+       ← ib_async event handlers + reconciler's _refresh_broker_mirror
+         (replaces today's invariant-violating _apply_drift_corrections)
+   • trade_logs
+       ← both + reconciler's optional _log_intent_broker_divergence
+         (audit-only, no push)
+
+  **Coordinated changes that ship with the rename refactor:**
+   • Rename _apply_drift_corrections → _refresh_broker_mirror
+     (same poll cadence; writes to ibkr_orders, never keryx_orders).
+   • Update utils/transformers.py to read SL aux + TP limit from
+     ibkr_orders symmetrically; drop the sl_intended_price LATERAL
+     join and the exit_settings.targets[] JSONB fallback.
+
+  **Known follow-up not coupled to this refactor:**
+   • _confirm_modify_against_broker proper oracle (await
+     openOrderEvent or reqOpenOrdersAsync round-trip — the cache-poll
+     is accidentally correct in happy path, suspect on failure paths).
+endlegend
+
+@enduml

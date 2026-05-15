@@ -157,9 +157,9 @@ class TestReconcileExitFillClosed:
     """Tests for _reconcile_exit_fill() with status='closed' (slippage reconciliation).
 
     NOTE: Tests for bracket-SL fills on closed trades were removed when the
-    SL-fill path was redesigned (plans/sl-fill-naked-position-fix.md). With
-    parallel native brackets, bracket SL fills route through _sl_fill_callback
-    (handle_sl_fill), which is exhaustively tested in test_handle_sl_fill.py.
+    SL-fill path was redesigned. With parallel native brackets, bracket SL
+    fills route through _sl_fill_callback (handle_sl_fill), which is
+    exhaustively tested in test_handle_sl_fill.py.
     Late-arriving bracket SL fills on already-closed trades are no-op'd in
     handle_sl_fill (status != 'open' guard) — slippage correction for those
     is no longer exercised here. See the routing tests in TestReconcileBracketSlFill.
@@ -885,12 +885,12 @@ class TestReconcileExitFillEdgeCases:
 class TestReconcileOpenStopSetClosing:
     """Exit-order vs bracket-SL distinction on open trades.
 
-    The legacy "stop fill on open trade calls set_closing+finalize" path was
-    removed when the SL-fill redesign landed (plans/sl-fill-naked-position-fix.md).
-    set_closing is no longer fired by exit-fill reconciliation at all — it is
-    only called explicitly via close_trade() / set_closing() at the start of
-    a Keryx-initiated exit. These tests now just verify exit-order fills on
-    open trades do partial-close reconciliation, not finalize.
+    The legacy "stop fill on open trade calls set_closing+finalize" path
+    was removed when the SL-fill redesign landed. set_closing is no longer
+    fired by exit-fill reconciliation at all — it is only called explicitly
+    via close_trade() / set_closing() at the start of a Keryx-initiated
+    exit. These tests now just verify exit-order fills on open trades do
+    partial-close reconciliation, not finalize.
     """
 
     @pytest.mark.asyncio

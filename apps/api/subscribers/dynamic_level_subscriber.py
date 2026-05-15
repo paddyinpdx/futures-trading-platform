@@ -143,7 +143,7 @@ class DynamicLevelSubscriber:
 
         # Push the changes through to the broker via a single bracket modify
         # request so each native bracket is only touched once per dynamic-level
-        # update (cancel-and-replace per leg, serialized through the controller).
+        # update (in-place modify per leg, serialized through the controller).
         bracket = getattr(trading_engine, "bracket", None)
         if bracket is not None and await trading_engine.trade_repo.trade_has_brackets(trade_id):
             new_tp_prices: list[float] | None = None

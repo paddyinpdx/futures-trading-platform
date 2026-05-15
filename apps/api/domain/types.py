@@ -141,7 +141,7 @@ class BracketRow(TypedDict, total=False):
 
     Each row represents (parent + SL + TP) for one TP slot of one trade.
     initial_quantity = sum of bracket quantities. parent qty == sl qty == tp qty
-    within a bracket. See plans/parallel-native-brackets.md.
+    within a bracket.
 
     Per-bracket lifecycle state is derived from trade_orders_keryx +
     trade_orders_ibkr joins (not stored on the row).

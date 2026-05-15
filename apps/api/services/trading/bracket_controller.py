@@ -1,9 +1,11 @@
 """BracketController — lifecycle owner for N-bracket-per-trade native IBKR brackets.
 
-See plans/parallel-native-brackets.md. Each Keryx trade with N TP slots is
-decomposed into N independent IBKR native brackets (parent + SL + TP), each
-sized to its TP slot. IBKR's bracket primitive auto-cancels the sibling on
-fill, so Keryx does no cleanup on that path.
+See diagrams/ibkr/ (bracket-open, bracket-edit-from-keryx, bracket-edit-from-ibkr
+sequences) and plans/ibkr-architecture-status-2026-05-15.md for the canonical
+description. Each Keryx trade with N TP slots is decomposed into N independent
+IBKR native brackets (parent + SL + TP), each sized to its TP slot. IBKR's
+bracket primitive auto-cancels the sibling on fill, so Keryx does no cleanup
+on that path.
 
 Per-bracket lifecycle is DERIVED from joining trade_orders_keryx
 (Keryx-side intent) with trade_orders_ibkr (broker-side state). See
@@ -1042,12 +1044,10 @@ class BracketController:
         # contracts in this trade's direction. Catches off-Keryx fills
         # (manual IBKR-mobile order, third-party tool) that flattened the
         # position FIFO-style — without this, Keryx would overshoot into a
-        # fresh opposing position. This is the third guard from
-        # plans/naked-position-structural-fix.md §1, previously only enforced
-        # upstream in TradeService._guard_close_against_ibkr_position; moving
-        # it into the chokepoint covers caller paths that bypass that guard
-        # (e.g. the /trades/{id}/cancel endpoint, which goes directly to
-        # bracket.request_close).
+        # fresh opposing position. Mirrors the upstream guard in
+        # TradeService._guard_close_against_ibkr_position; the chokepoint
+        # guard covers caller paths that bypass that upstream check
+        # (e.g. /trades/{id}/cancel goes directly to bracket.request_close).
         try:
             positions = await self._ibkr.get_positions()
         except Exception as e:  # noqa: BLE001 — fail-closed on uncertain broker state

@@ -39,9 +39,8 @@ TpFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
 # CRITICAL: this callback must NEVER send a market order to IBKR. The native
 # bracket has already closed its chunk and auto-cancelled the sibling TP. The
 # callback only updates Keryx bookkeeping (decrement remaining_quantity, insert
-# trade_exits row, CAS bracket→closed, finalize trade if remaining=0). See
-# plans/sl-fill-naked-position-fix.md and the 2026-05-08 trade 3dc801cd
-# incident.
+# trade_exits row, CAS bracket→closed, finalize trade if remaining=0). See the
+# 2026-05-08 trade 3dc801cd incident.
 StopFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
 # Entry parent fill: (trade_id, entry_order_id, fill_qty, fill_price) -> None
 EntryFillCallback = Callable[[UUID, int, int, float], Awaitable[object]]
@@ -552,19 +551,18 @@ class IBKRExecutionService:
                 await self._reconcile_exit_order(trade_id, order_id_str, vwap, "exit")
 
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
-            # Finding B (plans/ibkr-airtight-structural-fix.md §2): the previous
-            # bare `log_error(f"...: {e}")` silently dropped finalize failures —
-            # any exception inside _finalize_callback / TradeService.finalize_close
-            # / _execute_close (FK error, assertion, JSON parse, TradeLogger pool
-            # issue) collapsed to a single log line. The trade stayed in 'closing'
-            # for hours with no Pushover and no traceback. Witnessed on 2026-05-12
-            # for trades a6004633 and 18dc93c6.
+            # The previous bare `log_error(f"...: {e}")` silently dropped finalize
+            # failures — any exception inside _finalize_callback /
+            # TradeService.finalize_close / _execute_close (FK error, assertion,
+            # JSON parse, TradeLogger pool issue) collapsed to a single log line.
+            # The trade stayed in 'closing' for hours with no Pushover and no
+            # traceback. Witnessed on 2026-05-12 for trades a6004633 and 18dc93c6.
             #
             # Surface the class + traceback so the operator can identify the root
             # cause from logs alone, and fire a priority-2 Pushover so they know
-            # the live finalize path failed. The stuck-closing reconciler (Finding
-            # C, same plan) is the auto-recovery backstop; this branch is the
-            # observability fix.
+            # the live finalize path failed. The stuck-closing reconciler in
+            # IBKRPositionsReconciliationService is the auto-recovery backstop;
+            # this branch is the observability fix.
             exc_class = type(e).__name__
             tb = traceback.format_exc()
             log_error(

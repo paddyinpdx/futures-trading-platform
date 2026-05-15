@@ -38,7 +38,7 @@ PENDING_TIMEOUT_SECONDS = 30
 INFORMATIONAL_CODE_FLOOR = 2000
 # Order-scoped codes that are NORMAL lifecycle events, not rejections.
 # IBKR fires these on every bracket-cascade cancel, every operator cancel
-# via TWS/UI, every session-end cleanup, every cancel-and-replace teardown.
+# via TWS/UI, every session-end cleanup, every Keryx-issued close.
 # They get persisted to ibkr_errors for audit but DO NOT page — they were
 # generating priority-2 pushes for routine trade-close cleanups.
 #   202: "Order Canceled - reason: ..."

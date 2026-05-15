@@ -950,8 +950,8 @@ async def update_trade_price_profit_target(
 
     merged: list[TargetDict] = padded_real + (padded_remainder or existing_remainder)
 
-    # Persist target list first; the BracketController reads exit_settings to
-    # rebuild each native bracket's TP via cancel-and-replace.
+    # Persist target list first; the BracketController issues an in-place
+    # modify on each native bracket's TP child.
     updated = await repos.trades.update_trade_targets(trade_uuid, merged)
 
     if engine and engine.bracket is not None and await repos.trades.trade_has_brackets(trade_uuid):
@@ -1630,12 +1630,11 @@ async def close_trade_manually(
         # `partial_close_trade` (decrements Keryx remaining_quantity, creates a
         # trade_exits row) but does NOT send a broker order — IBKR keeps
         # protecting the original quantity and Keryx/IBKR state diverges until
-        # the reconciler catches up. Per plans/naked-position-structural-fix.md
-        # §6 (Finding 3, Option B), the operator workflow is: flatten N
-        # contracts at IBKR (TWS / mobile), and handle_manual_close_fill will
+        # the reconciler catches up. The operator workflow is instead: flatten
+        # N contracts at IBKR (TWS / mobile), and handle_manual_close_fill will
         # consume the fill, decrement Keryx state, and cancel the orphan SL/TP
-        # for the consumed bracket(s). Option A (active partial close via
-        # BracketController.request_partial_close) is the longer-term unblock
+        # for the consumed bracket(s). Active partial close via
+        # BracketController.request_partial_close is the longer-term unblock
         # for `position.max_open_contracts_overnight`, deferred until needed.
         if quantity < remaining and await repos.trades.trade_has_brackets(trade_uuid):
             raise InvalidTradeOperationError(

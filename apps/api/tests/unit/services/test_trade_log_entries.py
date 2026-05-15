@@ -279,9 +279,9 @@ class TestCircuitBreakerLogs:
 class TestExitReconciliationLogs:
     """Verify trade_log entry when exit fill has slippage.
 
-    NOTE: After the SL-fill redesign (plans/sl-fill-naked-position-fix.md),
-    bracket SL fills route through _sl_fill_callback (handle_sl_fill) and do
-    NOT go through _reconcile_exit_fill's slippage-reconciliation branch.
+    NOTE: After the SL-fill redesign, bracket SL fills route through
+    _sl_fill_callback (handle_sl_fill) and do NOT go through
+    _reconcile_exit_fill's slippage-reconciliation branch.
     Slippage on bracket SL fills is captured in trade_exits at handle_sl_fill
     time, not via after-the-fact reconciliation. The exit-order slippage
     path tested below (Keryx-issued market exit) is unchanged.

@@ -5,12 +5,10 @@ error from the IBKR API — either order-scoped (rejected modify, code
 110/162/200/201, etc.) or session-scoped (connection loss, market data
 issues, account constraints).
 
-Operator-approved structural design 2026-05-12. Replaces the earlier
-proposal of `last_error_*` columns on `trade_orders_keryx` — see
-`plans/db-schema-audit-2026-05-12.md` cross-cutting §6a. A separate
-append-only log preserves the full sequence of errors per order (modify
-retries that fail with different codes, escalating patterns) that a
-single-row design would throw away.
+An append-only log preserves the full sequence of errors per order
+(modify retries that fail with different codes, escalating patterns) that
+a single-row design (e.g. `last_error_*` columns on `trade_orders_keryx`)
+would throw away.
 
 Populated by the `IBKROrdersReconciliationService.errorEvent` handler.
 Reads happen during operator audit ("what did IBKR say two days ago")

@@ -1,0 +1,320 @@
+@startuml bracket-edit-from-ibkr-sequence
+!theme plain
+skinparam backgroundColor white
+skinparam sequenceArrowThickness 1.5
+skinparam responseMessageBelowArrow true
+skinparam maxMessageSize 200
+
+title Edit Bracket from IBKR Side (Mobile App) — Broker → Keryx Propagation (target architecture)
+
+note across #FFF3E0
+  **Target architecture for the queued rename refactor** — per
+  `plans/ibkr-architecture-status-2026-05-15.md` §8 (tasks #1–#5):
+   • Tables shown with target names (`keryx_orders`, `ibkr_orders`,
+     `keryx_brackets`). Current production uses the longer
+     `trade_orders_keryx` / `trade_orders_ibkr` / `trade_brackets`.
+   • **R2 reconciler design** (chosen 2026-05-15): the reconciler refreshes
+     the broker mirror (writes to `ibkr_orders`) and never touches
+     `keryx_orders` intent. R3 (operator-ack divergence flow) was
+     considered and rejected; the audit trail is preserved by an
+     optional `trade_logs` divergence row instead. See §4 below.
+   • **Display reads broker mirror symmetrically.** Transformer reads SL
+     `aux_price` and TP `limit_price` from `ibkr_orders`. Drops the
+     current SL-only LATERAL join into intent and the TP fallback
+     to `exit_settings.targets[]` JSONB template.
+
+  **Broker-side propagation (the part that's already current):** when the
+  operator edits a bracket child via IBKR mobile or TWS UI, IBKR emits
+  an openOrder protocol message to every connected API client. Keryx
+  propagates that into `ibkr_orders` via `_store_order_event`. TWS Probe 2
+  (2026-05-15) empirically confirmed openOrder emission on bracket-child
+  modifies. Validated additionally during the f31a10cc rollout across
+  real production trades.
+end note
+
+note across #FFFDE7
+  **Verified primary-source facts (ib_async 2.1.0):**
+   • wrapper.openOrder UPDATES trade.order.auxPrice and .lmtPrice from
+     IBKR's openOrder response. The local cache reflects broker truth
+     whenever IBKR has pushed openOrder. [ib_async/wrapper.py:686-693]
+   • openOrderEvent fires from wrapper.openOrder unless the call is a
+     response to reqOpenOrders/reqAllOpenOrders. [ib_async/wrapper.py:708-712]
+   • reqOpenOrdersAsync round-trips IBKR for an authoritative snapshot
+     (not a cache read).
+
+  **Cache key for ibkr_orders UPSERT detection** (commit 38e38390):
+  (status, filled, remaining, aux_price, limit_price). Without
+  aux_price/limit_price in the key, a price-only modify (status unchanged)
+  would be a cache HIT and the UPSERT would be silently skipped.
+end note
+
+actor "Operator\n(IBKR mobile / TWS UI)" as Mobile
+
+box "Broker (external — TCP)" #C8E6C9
+  participant "IBKR Gateway" as IBKR
+end box
+
+box "ib_async library (in-process Python)" #E1BEE7
+  participant "ib_async" as Ibasync
+end box
+
+box "Broker integration (Keryx-side)" #FFF3E0
+  participant "client.py\n(IBKRClient)" as Client
+end box
+
+box "IBKR event handlers (Keryx)" #F8BBD0
+  participant "ibkr_execution_service.py" as Exec
+end box
+
+box "Reconciliation (Keryx)" #FFFDE7
+  participant "ibkr_orders_reconciliation_service.py" as Recon
+  participant "pushover_service.py" as Push
+end box
+
+box "Display path (Keryx)" #E3F2FD
+  participant "routers + transformers" as Render
+end box
+
+actor "Operator\n(Keryx dashboard)" as KOp
+
+database "ibkr_orders\n(broker mirror)" as TBL_I
+database "keryx_orders\n(intent)" as TBL_K
+database "keryx_brackets" as TBL_B
+database "trade_logs" as TBL_L
+
+== 1. Operator edits via IBKR mobile / TWS UI ==
+
+note right of Mobile
+  Mobile/TWS routes the modify through
+  IBKR's internal channels. All API clients
+  connected to the same account observe
+  the result via the standard event stream.
+  Empirically validated: bracket-child
+  modifies emit openOrder (Probe 2,
+  2026-05-15).
+end note
+
+Mobile -> IBKR: edit SL aux 29646.25 → 29630\n  (or TP limit 30685.00 → 30685.50)
+IBKR -> IBKR: apply modify to bracket child\n  (status='Submitted', aux updated)
+
+IBKR -[#2E7D32,dashed]-> Ibasync: openOrder\n  (orderId=10, status=Submitted,\n   aux=29630)
+Ibasync -> Ibasync: wrapper.openOrder updates\n_orders[10].order.auxPrice = 29630\n(broker truth overwrites the cache)
+
+== 2. Mirror update: broker truth → ibkr_orders ==
+
+note over Ibasync, Exec #FFFDE7
+  Three-layer chain (consistent across all IBKR-side events):
+   [1] IBKR sends protocol message       ←── green
+   [2] ib_async emits Python event       ←── purple
+   [3] Keryx handler persists state      ←── black
+
+  For this case:
+    openOrder → openOrderEvent → _on_order_event
+              → on_order_event → _store_order_event
+              → UPSERT ibkr_orders
+end note
+
+Ibasync -[#7B1FA2]->> Client: openOrderEvent fires\n→ _on_order_event(IBTrade)
+Client ->> Exec: on_order_event(trade)\n→ _store_order_event
+activate Exec
+
+Exec -> TBL_I: UPSERT ibkr_orders\n  WHERE ibkr_perm_id matches\n  SET aux_price=29630,\n      status='Submitted',\n      last_status_at=NOW()
+deactivate Exec
+
+note over TBL_K #FFFDE7
+  At this point, keryx_orders still holds
+  the Keryx-recorded intended_price (29646.25).
+  The operator's mobile edit was their own
+  expression of intent through a broker channel;
+  Keryx-side intent legitimately stays at the
+  last Keryx-issued directive. **This is the
+  correct R2 behavior — not a divergence to
+  be auto-resolved.** The optional reconciler
+  observability (§4) will write a trade_logs
+  audit row, no push.
+end note
+
+== 3. Dashboard reflects broker truth immediately ==
+
+KOp -> Render: GET /trades or /positions/open\n  (or dashboard auto-poll)
+activate Render
+
+Render -> TBL_B: SELECT keryx_brackets\n  WHERE trade_id\n→ per-bracket tp_rank, quantity,\n  ibkr_stop_order_id, ibkr_tp_order_id
+Render -> TBL_I: SELECT aux_price, limit_price,\n  status FROM ibkr_orders\n  WHERE ibkr_order_id IN (...)
+
+note right of Render #FFFDE7
+  **Symmetric broker-mirror read.** Transformer reads
+  SL `aux_price` and TP `limit_price` from `ibkr_orders`
+  via `keryx_brackets.ibkr_*_order_id` joins. Single
+  code path for both legs.
+
+  **Drops** (vs current production):
+   • SL-only LATERAL join through `keryx_orders` for
+     `intended_price` fallback (`utils/transformers.py:299-315`).
+   • TP fallback to `exit_settings.targets[]` JSONB
+     template (`utils/transformers.py:320-348`).
+
+  Pre-broker-ack window (between trade creation and
+  first openOrderEvent) is handled at the trade-status
+  layer, not by reading intent. Once broker has acked,
+  the mirror always wins.
+end note
+
+Render --> KOp: position payload\n  stop.price = 29630  ← matches mobile
+deactivate Render
+
+note right of KOp #FFCDD2
+  **UI staleness caveat (current limitation, not addressed by this refactor).**
+  The trade card on the dashboard does not auto-refresh
+  on a fresh openOrderEvent. The dashboard polls; broker
+  truth becomes visible at the next refresh. Tracked
+  separately as a frontend concern.
+end note
+
+== 4. Reconciler tick: refresh broker mirror (R2 design) ==
+
+note over Recon #E8F5E9
+  **R2 reconciler — `_refresh_broker_mirror`.** Replaces today's
+  invariant-violating `_apply_drift_corrections`. Same poll cadence
+  (DEFAULT_POLL_SECONDS = 30s), same DRIFT_TOLERANCE (0.005). The
+  difference is the WRITE TARGET: writes broker truth into
+  `ibkr_orders.aux_price` / `limit_price` (the broker mirror), never
+  into `keryx_orders.intended_price` (intent).
+
+  **Two responsibilities, distinct data flows:**
+   1. _surface_stuck_pending — pushes priority-2 if a Keryx-issued
+      modify hasn't cleared pending_since within PENDING_TIMEOUT_SECONDS
+      = 30s. Unchanged from current.
+   2. _refresh_broker_mirror — backstop for the rare case where
+      `_store_order_event` missed an `openOrderEvent` (race condition,
+      handler bug, etc.). Polls broker; if `ibkr_orders` mirror is stale,
+      UPDATEs it. Does NOT compare against intent.
+   3. (optional) _log_intent_broker_divergence — for observability,
+      writes a `trade_logs` row tagged `intent_broker_divergence` when
+      broker price ≠ intent. **No push** — operator made the mobile
+      edit themselves. Audit trail without alert fatigue.
+
+  **errorEvent subscription** (separate path, unchanged): order-scoped
+  rejections clear pending, write `ibkr_errors` rows, push priority-2
+  (Code 202 filtered as benign per commit 136f2d49).
+end note
+
+loop every poll interval (DEFAULT_POLL_SECONDS = 30s)
+  Recon -> Recon: sync_once()
+  Recon -> Recon: _surface_stuck_pending() (unchanged)
+
+  == 4a. Mirror refresh ==
+
+  Recon -> Recon: _refresh_broker_mirror()
+  Recon -> TBL_I: get_mirror_refresh_candidates()\n→ live ibkr_orders rows\n  (status in active set)
+
+  Recon -> Client: get_open_orders()
+  activate Client
+  Client -> Ibasync: reqOpenOrdersAsync()
+  Ibasync -[#2E7D32,dashed]-> IBKR: query open orders
+  IBKR -[#2E7D32,dashed]-> Ibasync: open orders snapshot
+  Ibasync --> Client: list[BrokerOpenOrderDict]\n  (status, aux_price, limit_price)
+  Client --> Recon: broker truth per orderId
+  deactivate Client
+
+  loop for each (mirror_row, broker_order) pair
+    Recon -> Recon: broker_price =\n  _broker_price_for_role(role, broker_order)\nmirror_price = mirror_row.aux_price | limit_price\ndiff = abs(broker_price - mirror_price)
+
+    alt diff <= DRIFT_TOLERANCE (0.005)
+      note right of Recon: Mirror up to date. No action.
+    else diff > DRIFT_TOLERANCE
+      Recon -> TBL_I: refresh_from_broker(\n  ibkr_order_id, broker_price)\nUPDATE ibkr_orders SET\n  aux_price | limit_price = broker_price,\n  last_status_at = NOW()
+      note right of Recon #FFFDE7
+        Broker truth → broker mirror.
+        Honors unidirectional invariant.
+        Indicates _store_order_event
+        missed an openOrderEvent —
+        rare; worth a log_warning for
+        diagnostic purposes.
+      end note
+    end
+  end
+
+  == 4b. (Optional) Intent-vs-broker divergence audit ==
+
+  Recon -> Recon: _log_intent_broker_divergence()
+  Recon -> TBL_K: SELECT id, ibkr_order_id, intended_price\n  FROM keryx_orders\n  WHERE pending_since IS NULL\n    AND ibkr_order_id IS NOT NULL
+
+  loop for each (keryx_leg, broker_order) pair
+    Recon -> Recon: broker_price = ...\nintent = keryx_leg.intended_price\ndiff = abs(broker_price - intent)
+
+    alt diff <= DRIFT_TOLERANCE
+      note right of Recon: Aligned. No action.
+    else diff > DRIFT_TOLERANCE\n  AND no recent divergence row for this leg
+      Recon -> TBL_L: INSERT trade_logs\n  (trade_id, kind='intent_broker_divergence',\n   message='SL on bracket <id8>:\n     intent $29646.25, broker $29630')
+      note right of Recon #E8F5E9
+        Audit-only. No push.
+        Operator can grep trade_logs
+        if they want to review when
+        intent and broker disagreed.
+      end note
+    end
+  end
+end
+
+== 5. Stuck-pending push (if a Keryx-side modify is in flight) ==
+
+note over Recon #FFFDE7
+  Independent of this flow: if a Keryx-issued modify
+  has been in flight (`pending_since != NULL`) for
+  more than PENDING_TIMEOUT_SECONDS = 30s, the
+  reconciler pushes priority-2 with siren ("Keryx:
+  order modify stuck"). Dedup is in-process only
+  (self._stuck_pending_pushed: set[UUID]) — restart
+  loses dedupe, causing re-push of still-stuck legs.
+  Tracked under `plans/ibkr-event-observability.md`.
+end note
+
+legend top right
+  **Arrow legend**
+  <color:#2E7D32>━━━</color>  protocol message from IBKR (over TCP, broker-truth arrival)
+  <color:#7B1FA2>━━━</color>  ib_async event emission to Keryx subscriber (in-process)
+  ━━━  synchronous Keryx call OR DB write
+
+  **Writer invariants (target — R2 reconciler design):**
+   • keryx_orders (intent)
+       ← Keryx-side action paths only (modify flow,
+         operator-edit endpoint, bracket creation)
+   • ibkr_orders (broker mirror)
+       ← ib_async event handlers (`_store_order_event`)
+       ← reconciler `_refresh_broker_mirror` (backstop
+         for missed openOrderEvents — broker truth into
+         the broker mirror, NOT into intent)
+   • trade_logs
+       ← bracket controller, trade service
+       ← reconciler `_log_intent_broker_divergence`
+         (audit-only; no push)
+
+  **Coordinated changes that ship with the rename refactor:**
+   • Rename `_apply_drift_corrections` → `_refresh_broker_mirror`;
+     change write target from `keryx_orders.intended_price`
+     to `ibkr_orders.aux_price`/`limit_price`.
+   • Update `utils/transformers.py` to read SL aux + TP limit
+     from `ibkr_orders` symmetrically; drop the
+     `sl_intended_price` LATERAL join and the `exit_settings.targets[]`
+     JSONB fallback.
+   • Optionally add `_log_intent_broker_divergence` for
+     observability (writes `trade_logs`, no push).
+
+  **Considered and rejected:**
+   • R3 — operator-ack divergence flow with new `ibkr_divergences`
+     table, new POST `/ack` endpoint, dashboard divergence banner.
+     Solo-trader workflow would generate alert fatigue (every mobile
+     edit = a push the operator dismisses); the R2 trade_logs ledger
+     preserves audit visibility without the noise. Switch to R3 only
+     if multi-operator or compliance workflow emerges.
+
+  **Known follow-ups (not in this diagram):**
+   • IBKR-event observability refactor (single classifier,
+     dispatch helper, restart-safe dedupe via DB) —
+     see `plans/ibkr-event-observability.md`.
+   • UI trade card auto-refresh on openOrderEvent
+     (operator-acknowledged known issue).
+endlegend
+
+@enduml

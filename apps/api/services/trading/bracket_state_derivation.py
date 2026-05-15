@@ -12,7 +12,7 @@ This module is the single source of truth for the derivation. Every former
 call site that branched on `bracket["bracket_state"]` now calls
 `derive_bracket_state(bracket, intents, broker_orders)` and gets the same
 canonical enum value back — without the column lying about reality (the
-Finding G class that the audit was designed to make impossible).
+failure class where a stored bracket_state diverged from join-derived truth).
 
 Vocabulary (matches the pre-migration values for downstream compatibility
 during the transition):

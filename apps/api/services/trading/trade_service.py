@@ -1258,8 +1258,7 @@ class TradeService:
         # user still holds at IBKR, leaving a naked fragment until the
         # reconciler catches up. Hard-fail and skip bracket cleanup; let the
         # reconciler surface the misalignment as an issue. The legacy code
-        # consumed the full bracket regardless of size; that path is the F6
-        # latent bug from plans/naked-position-structural-fix.md.
+        # consumed the full bracket regardless of size.
         consumed: list[BracketRow] = []
         consumed_qty = 0
         for b in live_brackets:
@@ -1794,8 +1793,9 @@ class TradeService:
         for trade_id, stop_price, level in result.tighter_stop_triggers:
             await self.trade_repo.activate_tighter_stop(trade_id, stop_price, level)
 
-            # Modify broker stop order via BracketController (cancel-and-replace
-            # each native bracket's SL with the new stop price).
+            # Modify broker stop order via BracketController (in-place modify
+            # of each native bracket's SL with the new stop price; same
+            # orderId, transmit=True on resubmit).
             if self.bracket is not None:
                 ok = await self.bracket.request_modify(trade_id, new_stop_price=stop_price)
                 if ok:

@@ -96,13 +96,12 @@ DEFAULT_AUTO_CLOSE_CONFIRM_SECONDS = 15
 # can't push the next fire arbitrarily far into the future.
 MAX_ALERT_CADENCE_SECONDS = 14_400  # 4 hours
 
-# Stuck-closing reconciler (Finding C, plans/ibkr-airtight-structural-fix.md §5.1).
-# Runs on a separate, fast loop from the main 60s reconciliation pipeline. The
-# main pipeline does 7 heavy checks with IBKR API calls and is rate-shaped for
-# alerting; stuck-closing recovery only reads the DB (cheap) and writes only
-# when fills cover the remaining quantity (idempotent). Operator wants
-# near-instant recovery so trades don't stay stuck for hours like a6004633
-# and 18dc93c6 did on 2026-05-12.
+# Stuck-closing reconciler. Runs on a separate, fast loop from the main 60s
+# reconciliation pipeline. The main pipeline does 7 heavy checks with IBKR API
+# calls and is rate-shaped for alerting; stuck-closing recovery only reads the
+# DB (cheap) and writes only when fills cover the remaining quantity
+# (idempotent). Operator wants near-instant recovery so trades don't stay stuck
+# for hours like a6004633 and 18dc93c6 did on 2026-05-12.
 STUCK_CLOSING_POLL_SECONDS = 5
 STUCK_CLOSING_AGE_SECONDS = 5
 
@@ -128,7 +127,7 @@ class IBKRPositionsReconciliationService:
         self._executions_repo = executions_repo
         self._trade_service = trade_service
         self._flat_first_seen_at: dict[UUID, datetime] = {}
-        # Separate task for the stuck-closing fast loop (Finding C).
+        # Separate task for the stuck-closing fast loop.
         self._stuck_closing_task: Optional[asyncio.Task[None]] = None
 
     async def run_once(self) -> list[ReconciliationIssue]:
@@ -347,7 +346,7 @@ class IBKRPositionsReconciliationService:
                 message=(
                     f"Trade {str(trade_id)[:8]} ({ticker} {direction}) — "
                     f"finalized via canonical close path (vwap=${vwap:.2f}, "
-                    f"{total_qty} contracts). Check Finding B logs for the "
+                    f"{total_qty} contracts). Check API logs for the "
                     f"original finalize exception that caused the stick."
                 ),
                 priority=1,

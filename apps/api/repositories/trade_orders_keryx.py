@@ -1,8 +1,7 @@
 """Keryx Trade Orders Repository.
 
 Keryx-side intent mirror of `trade_orders_ibkr`. One row per
-`(bracket_id, order_role)`. Operator-approved structural redesign
-2026-05-12 — see `plans/db-schema-audit-2026-05-12.md`.
+`(bracket_id, order_role)`.
 
 Conceptual contract: each row is what Keryx WANTS IBKR to do for a
 specific bracket leg. The IBKROrdersReconciliationService joins this
@@ -334,8 +333,8 @@ class TradeOrderKeryxRepository(BaseRepository):
         """Bind an IBKR orderId to a leg's intent row.
 
         Called after the broker accepts a new order — e.g., a fresh entry
-        LMT placement or a cancel-and-replace. Modify-in-place keeps the
-        same orderId and doesn't need to re-bind.
+        LMT placement. In-place modify keeps the same orderId and doesn't
+        need to re-bind.
         """
         result = await self.execute(
             """

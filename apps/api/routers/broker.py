@@ -245,7 +245,6 @@ async def sync_broker_executions(
     bracket-fill callbacks wired). A fresh instance — as the legacy code did
     — would have all callback slots at None and silently drop bracket SL/TP
     fills when `_reconcile_exit_fill` reaches the per-bracket dispatch.
-    See plans/naked-position-structural-fix.md F4.
     """
     from main import ibkr_execution_service
 
@@ -324,9 +323,9 @@ async def get_broker_orders_by_trade(
 ) -> BrokerOrdersByTradeResponse:
     """Every IBKR order linked to a specific Keryx trade.
 
-    Includes each native bracket's entry parent + SL + TP, any modifications
-    (cancel-and-replace produces fresh rows), and any market-exit children —
-    the full audit trail for a single trade.
+    Includes each native bracket's entry parent + SL + TP, any status/price
+    updates (in-place modifies update the existing row), and any market-exit
+    children — the full audit trail for a single trade.
     """
     trade_uuid = parse_uuid(trade_id, "trade_id")
     rows = await repos.trade_orders_ibkr.get_by_trade_id(trade_uuid)
