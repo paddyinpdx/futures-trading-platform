@@ -596,6 +596,16 @@ class IBKRClient:
             order.lmtPrice = new_limit_price
         if new_quantity is not None:
             order.totalQuantity = new_quantity
+        # Native bracket placement sets transmit=False on the parent and SL
+        # so the 3-leg batch transmits atomically only when the TP (the last
+        # child) carries transmit=True. The cached Order objects retain
+        # transmit=False after placement. Reusing them for a modify resubmits
+        # with transmit=False, and IBKR silently treats it as "stage but do
+        # not transmit" — the modify is accepted locally but never applied
+        # at the broker. Validated empirically via scripts/probe_raw_modify.py
+        # (2026-05-15): same mutate-and-resubmit path with transmit=True
+        # lands 5/5, without it 0/5. Root cause of trade 884fc701.
+        order.transmit = True
 
         try:
             self._ib.placeOrder(ib_trade.contract, order)
