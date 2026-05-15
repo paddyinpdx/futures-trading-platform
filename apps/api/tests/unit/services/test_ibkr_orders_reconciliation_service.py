@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from constants.ibkr import DRIFT_TOLERANCE
 from domain.types import BrokerOpenOrderDict, TradeRow
 from repositories import Repositories
 from repositories.ibkr_errors import IbkrErrorRepository
@@ -175,7 +176,7 @@ def _broker_open_order_for(
     aux_price: float,
     action: str = "SELL",
 ) -> BrokerOpenOrderDict:
-    """Build a get_open_orders entry simulating IBKR's still-stale SL price."""
+    """STP get_open_orders entry — SL leg shape (broker price in aux_price)."""
     return {
         "order_id": int(ibkr_oid),
         "client_id": 1,
@@ -187,6 +188,27 @@ def _broker_open_order_for(
         "order_type": "STP",
         "limit_price": None,
         "aux_price": float(aux_price),
+    }
+
+
+def _broker_open_order_for_tp(
+    ibkr_oid: int,
+    *,
+    limit_price: float,
+    action: str = "SELL",
+) -> BrokerOpenOrderDict:
+    """LMT get_open_orders entry — TP leg shape (broker price in limit_price)."""
+    return {
+        "order_id": int(ibkr_oid),
+        "client_id": 1,
+        "status": "Submitted",
+        "action": action,
+        "quantity": 1.0,
+        "ticker": "MES",
+        "contract_ticker": "MESM6",
+        "order_type": "LMT",
+        "limit_price": float(limit_price),
+        "aux_price": None,
     }
 
 
@@ -617,6 +639,293 @@ class TestSurfaceStuckPending:
             "send_push failure must NOT mark the leg as pushed — otherwise "
             "a transient Pushover outage permanently silences the alarm"
         )
+
+
+class TestApplyDriftCorrectionsEndToEnd:
+    """``_apply_drift_corrections`` is the IBKR→Keryx price authority pass.
+
+    Non-pending legs whose broker price disagrees with Keryx-side
+    ``intended_price`` get rewritten to broker truth. These tests cover
+    the realistic end-to-end loop:
+      - SL leg drift uses ``aux_price`` (STP order field)
+      - TP leg drift uses ``limit_price`` (LMT order field)
+      - Differences within ``DRIFT_TOLERANCE`` are no-ops (avoids
+        ping-ponging on float rounding noise)
+      - Legs whose broker order has disappeared (filled / cancelled
+        between the candidate query and the open-orders query) skip
+        silently — no exception, no spurious write
+      - A pending leg next to a non-pending leg on the same trade
+        proves the pending guard is per-leg, not whole-trade
+    """
+
+    @pytest.mark.asyncio
+    async def test_drift_on_sl_leg_writes_broker_price_back_to_intent(self, db):
+        """Intent 5990 vs broker 5985 (drift > DRIFT_TOLERANCE) →
+        ``update_intent`` writes 5985 to both SL legs."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
+
+        sl_legs = await db.fetch(
+            "SELECT id, intended_price, ibkr_order_id "
+            "FROM trade_orders_keryx WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            trade_id,
+        )
+        assert len(sl_legs) == 2
+        assert all(float(r["intended_price"]) == 5990.0 for r in sl_legs)
+
+        broker_orders = [
+            _broker_open_order_for(int(r["ibkr_order_id"]), aux_price=5985.0) for r in sl_legs
+        ]
+        ibkr.get_open_orders = AsyncMock(return_value=broker_orders)
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+
+        corrections = await reconciler._apply_drift_corrections()
+
+        assert corrections == 2
+        after = await db.fetch(
+            "SELECT intended_price FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            trade_id,
+        )
+        assert all(float(r["intended_price"]) == 5985.0 for r in after)
+
+    @pytest.mark.asyncio
+    async def test_drift_on_tp_leg_uses_limit_price_field(self, db):
+        """TP legs are LMT orders — broker price lives in ``limit_price``,
+        not ``aux_price``. This pins the role→field dispatch in
+        ``_broker_price_for_role``."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
+
+        tp_legs = await db.fetch(
+            "SELECT id, intended_price, ibkr_order_id "
+            "FROM trade_orders_keryx WHERE trade_id = $1 AND order_role = 'take_profit' "
+            "ORDER BY intended_price",
+            trade_id,
+        )
+        assert len(tp_legs) == 2
+        broker_orders = [
+            _broker_open_order_for_tp(
+                int(r["ibkr_order_id"]), limit_price=float(r["intended_price"]) + 1.0
+            )
+            for r in tp_legs
+        ]
+        ibkr.get_open_orders = AsyncMock(return_value=broker_orders)
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+
+        corrections = await reconciler._apply_drift_corrections()
+        assert corrections == 2
+
+        after = await db.fetch(
+            "SELECT intended_price FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'take_profit' ORDER BY intended_price",
+            trade_id,
+        )
+        assert float(after[0]["intended_price"]) == 6006.0
+        assert float(after[1]["intended_price"]) == 6011.0
+
+    @pytest.mark.asyncio
+    async def test_within_tolerance_no_correction(self, db):
+        """Diff ≤ DRIFT_TOLERANCE is float-rounding noise and must not
+        trigger a write — otherwise the reconciler would ping-pong on
+        identical-looking prices forever."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
+
+        sl_legs = await db.fetch(
+            "SELECT id, intended_price, ibkr_order_id "
+            "FROM trade_orders_keryx WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            trade_id,
+        )
+        broker_orders = [
+            _broker_open_order_for(
+                int(r["ibkr_order_id"]), aux_price=5990.0 + DRIFT_TOLERANCE * 0.6
+            )
+            for r in sl_legs
+        ]
+        ibkr.get_open_orders = AsyncMock(return_value=broker_orders)
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+
+        corrections = await reconciler._apply_drift_corrections()
+        assert corrections == 0
+        after = await db.fetch(
+            "SELECT intended_price FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            trade_id,
+        )
+        assert all(float(r["intended_price"]) == 5990.0 for r in after)
+
+    @pytest.mark.asyncio
+    async def test_leg_missing_from_broker_skipped_silently(self, db):
+        """If the broker no longer reports a leg (filled or cancelled
+        between ``get_drift_candidates`` and ``get_open_orders``), the
+        loop must continue, not raise. Otherwise a routine TP-fill
+        cancelling its SL sibling would crash the next reconciler tick."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
+
+        ibkr.get_open_orders = AsyncMock(
+            return_value=[_broker_open_order_for(99999, aux_price=5985.0)]
+        )
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+
+        corrections = await reconciler._apply_drift_corrections()
+        assert corrections == 0
+        after = await db.fetch(
+            "SELECT intended_price FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role IN ('stop_loss', 'take_profit')",
+            trade_id,
+        )
+        assert all(float(r["intended_price"]) in (5990.0, 6005.0, 6010.0) for r in after)
+
+    @pytest.mark.asyncio
+    async def test_pending_leg_alongside_clean_leg_corrects_only_clean(self, db):
+        """Pending guard is per-leg via ``get_drift_candidates`` SQL filter,
+        not whole-trade. A trade with one pending SL and one non-pending
+        TP must correct the TP and leave the SL alone."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
+
+        sl_legs = await db.fetch(
+            "SELECT id, ibkr_order_id FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            trade_id,
+        )
+        await db.execute(
+            "UPDATE trade_orders_keryx SET pending_since = NOW() "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            trade_id,
+        )
+
+        tp_legs = await db.fetch(
+            "SELECT id, intended_price, ibkr_order_id FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'take_profit'",
+            trade_id,
+        )
+        broker_orders: list[BrokerOpenOrderDict] = [
+            _broker_open_order_for(int(r["ibkr_order_id"]), aux_price=5985.0) for r in sl_legs
+        ] + [
+            _broker_open_order_for_tp(
+                int(r["ibkr_order_id"]), limit_price=float(r["intended_price"]) + 2.0
+            )
+            for r in tp_legs
+        ]
+        ibkr.get_open_orders = AsyncMock(return_value=broker_orders)
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+
+        corrections = await reconciler._apply_drift_corrections()
+        assert corrections == 2, "TPs should correct; SLs must be skipped (pending)"
+
+        sl_after = await db.fetch(
+            "SELECT intended_price FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            trade_id,
+        )
+        assert all(float(r["intended_price"]) == 5990.0 for r in sl_after), (
+            "pending SL legs must retain their original intent"
+        )
+        tp_after = await db.fetch(
+            "SELECT intended_price FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'take_profit' ORDER BY intended_price",
+            trade_id,
+        )
+        assert float(tp_after[0]["intended_price"]) == 6007.0
+        assert float(tp_after[1]["intended_price"]) == 6012.0
+
+
+class TestSyncOnce:
+    """``sync_once`` is the 30s poll-loop entry point. It short-circuits
+    on disconnect and otherwise returns the sum of actions taken by the
+    two subroutines (stuck-pending pushes + drift corrections). Tests
+    here pin the orchestration contract without re-testing the
+    subroutines' internals."""
+
+    @pytest.mark.asyncio
+    async def test_disconnected_client_returns_zero_without_db_work(self, db, monkeypatch):
+        """Disconnected IBKR client → return 0 immediately. Do NOT call
+        either subroutine — both would hit the DB pool needlessly and
+        the broker mirror would be stale anyway."""
+        ibkr = _make_minimal_ibkr()
+        ibkr.is_connected = MagicMock(return_value=False)
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+
+        surface = AsyncMock(return_value=5)
+        drift = AsyncMock(return_value=7)
+        monkeypatch.setattr(reconciler, "_surface_stuck_pending", surface)
+        monkeypatch.setattr(reconciler, "_apply_drift_corrections", drift)
+
+        actions = await reconciler.sync_once()
+
+        assert actions == 0
+        surface.assert_not_called()
+        drift.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_returns_sum_of_stuck_pending_and_drift_actions(self, db, monkeypatch):
+        """Connected client → both subroutines run; sync_once returns
+        their sum. Stuck-pending runs first because a stuck modify is an
+        operator-actionable alarm; drift correction is silent housekeeping."""
+        ibkr = _make_minimal_ibkr()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+
+        call_order: list[str] = []
+
+        async def _surface() -> int:
+            call_order.append("surface")
+            return 3
+
+        async def _drift() -> int:
+            call_order.append("drift")
+            return 4
+
+        monkeypatch.setattr(reconciler, "_surface_stuck_pending", _surface)
+        monkeypatch.setattr(reconciler, "_apply_drift_corrections", _drift)
+
+        actions = await reconciler.sync_once()
+
+        assert actions == 7
+        assert call_order == ["surface", "drift"]
 
 
 class TestApplyDriftCorrectionsWithPending:
