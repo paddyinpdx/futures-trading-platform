@@ -195,6 +195,251 @@ def _broker_open_order_for(
 # ---------------------------------------------------------------------------
 
 
+def _make_minimal_ibkr() -> MagicMock:
+    """IBKR mock for errorEvent tests that don't exercise the modify flow.
+
+    Only the boundary methods the reconciler hits during ``_process_error_event``
+    construction need stubs: ``set_error_event_callback`` is called in
+    ``IBKROrdersReconciliationService.__init__``. No order placement needed.
+    """
+    ibkr = MagicMock()
+    ibkr.is_connected = MagicMock(return_value=True)
+    ibkr.set_error_event_callback = MagicMock()
+    return ibkr
+
+
+async def _read_ibkr_errors(db, *, ibkr_order_id: int | None = None) -> list[dict]:
+    """Read every ibkr_errors row written for a given orderId (or all rows)."""
+    if ibkr_order_id is not None:
+        rows = await db.fetch(
+            "SELECT * FROM ibkr_errors WHERE ibkr_order_id = $1 ORDER BY occurred_at",
+            ibkr_order_id,
+        )
+    else:
+        rows = await db.fetch("SELECT * FROM ibkr_errors ORDER BY occurred_at")
+    return [dict(r) for r in rows]
+
+
+class TestProcessErrorEventBranches:
+    """``_process_error_event`` is the only consumer of ``ib.errorEvent``.
+
+    Each test pins one branch of the handler's policy decision tree:
+      - session-scoped events (req_id <= 0) and informational codes
+        (>= 2000) return silently, no DB write, no push.
+      - Order-scoped events persist to ``ibkr_errors``.
+      - Benign lifecycle codes (202) and any message prefixed
+        ``Warning:`` persist but suppress the priority-2 push (the
+        operator's phone alarm).
+      - Real rejections persist AND push. When the rejected order has a
+        pending modify in flight, the corresponding leg's
+        ``pending_since`` is cleared.
+      - Push delivery failure is swallowed; the audit row still lands.
+
+    The handler is the central pinch point for IBKR-side broker noise vs
+    Keryx-side bug surfaces — every recent push misclassification
+    (code 202 spam, 399 warnings firing as rejections) was in this code.
+    """
+
+    @pytest.mark.asyncio
+    async def test_session_scoped_event_skips_db_and_push(self, db, monkeypatch):
+        """req_id <= 0 means session-scoped (connectivity, market-data) —
+        handler returns before any persistence or paging."""
+        ibkr = _make_minimal_ibkr()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        await reconciler._process_error_event(
+            req_id=-1, error_code=1100, error_string="Connectivity lost"
+        )
+
+        assert await _read_ibkr_errors(db) == []
+        push.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_informational_code_skips_db_and_push(self, db, monkeypatch):
+        """error_code >= 2000 is the heartbeat / farm-status range —
+        bursts at multiple events/sec; persisting them would burn the
+        DB pool. Handler short-circuits before persistence."""
+        ibkr = _make_minimal_ibkr()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        await reconciler._process_error_event(
+            req_id=42, error_code=2158, error_string="Sec-def data farm connection is OK"
+        )
+
+        assert await _read_ibkr_errors(db) == []
+        push.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_benign_lifecycle_code_persists_without_push(self, db, monkeypatch):
+        """Code 202 (Order Canceled - reason: ...) fires on every routine
+        bracket-cascade cancel, every operator cancel via TWS, every
+        session-end cleanup. Persist for audit, suppress the push."""
+        ibkr = _make_minimal_ibkr()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        await reconciler._process_error_event(
+            req_id=12345, error_code=202, error_string="Order Canceled - reason: bracket cascade"
+        )
+
+        rows = await _read_ibkr_errors(db, ibkr_order_id=12345)
+        assert len(rows) == 1
+        assert rows[0]["ibkr_error_code"] == 202
+        push.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_warning_prefixed_message_persists_without_push(self, db, monkeypatch):
+        """IBKR code 399 (Order Message) and similar advisory notices
+        carry a ``Warning:`` prefix in the message body. They're not
+        rejections — IBKR auto-adjusted routing/venue/order attributes.
+        Audit row only; push suppressed."""
+        ibkr = _make_minimal_ibkr()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        msg = "Order Message: Warning: Your order was repriced to avoid crossing..."
+        await reconciler._process_error_event(req_id=12346, error_code=399, error_string=msg)
+
+        rows = await _read_ibkr_errors(db, ibkr_order_id=12346)
+        assert len(rows) == 1
+        assert rows[0]["ibkr_error_code"] == 399
+        assert rows[0]["ibkr_error_message"] == msg
+        push.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_real_rejection_persists_and_pushes(self, db, monkeypatch):
+        """Code outside the benign / informational sets with an
+        order-scoped req_id is a genuine rejection — persists AND fires
+        priority-2 push."""
+        ibkr = _make_minimal_ibkr()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        await reconciler._process_error_event(
+            req_id=12347, error_code=201, error_string="Order rejected — reason: invalid contract"
+        )
+
+        rows = await _read_ibkr_errors(db, ibkr_order_id=12347)
+        assert len(rows) == 1
+        assert rows[0]["ibkr_error_code"] == 201
+
+        push.assert_called_once()
+        kwargs = push.await_args.kwargs
+        assert kwargs["priority"] == 2
+
+    @pytest.mark.asyncio
+    async def test_rejection_with_matching_pending_leg_clears_pending(self, db, monkeypatch):
+        """When the rejected order matches a Keryx-intent row whose
+        pending_since is set (modify in flight at IBKR), the handler
+        must clear the pending flag — otherwise the stuck-pending
+        poller surfaces the leg forever even though IBKR already
+        rejected the modify."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, controller = await _open_trade_with_brackets(db, ibkr)
+        ok = await controller.request_modify(trade_id, new_stop_price=5985.0)
+        assert ok is True
+
+        sl_rows = await db.fetch(
+            """
+            SELECT id, ibkr_order_id, pending_since
+            FROM trade_orders_keryx
+            WHERE trade_id = $1 AND order_role = 'stop_loss'
+            """,
+            trade_id,
+        )
+        assert sl_rows, "request_modify should have written a pending SL intent row"
+        assert all(r["pending_since"] is not None for r in sl_rows)
+        target = sl_rows[0]
+        leg_id: UUID = target["id"]
+        broker_oid: int = int(target["ibkr_order_id"])
+
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        await reconciler._process_error_event(
+            req_id=broker_oid, error_code=201, error_string="Order rejected — reason: bad price"
+        )
+
+        after = await db.fetchrow(
+            "SELECT pending_since FROM trade_orders_keryx WHERE id = $1", leg_id
+        )
+        assert after is not None
+        assert after["pending_since"] is None, (
+            "rejected order must clear pending_since on its bound leg — "
+            "otherwise the stuck-pending poller pages the operator forever"
+        )
+
+        rows = await _read_ibkr_errors(db, ibkr_order_id=broker_oid)
+        assert len(rows) == 1
+        assert rows[0]["trade_orders_keryx_id"] == leg_id
+        push.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_push_failure_does_not_lose_audit_row(self, db, monkeypatch):
+        """send_push can fail (Pushover outage, transient network).
+        Audit row must still land; exception must not propagate."""
+        ibkr = _make_minimal_ibkr()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+
+        async def _raise(**_kwargs):
+            raise RuntimeError("Pushover unreachable")
+
+        push = AsyncMock(side_effect=_raise)
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        await reconciler._process_error_event(
+            req_id=12348, error_code=201, error_string="Order rejected"
+        )
+
+        rows = await _read_ibkr_errors(db, ibkr_order_id=12348)
+        assert len(rows) == 1
+        push.assert_called_once()
+
+
 class TestApplyDriftCorrectionsWithPending:
     """T2.4 (Bug 13.1): reconciler must skip pending legs, not revert them."""
 
