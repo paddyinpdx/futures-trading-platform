@@ -1,17 +1,32 @@
-"""Keryx Trade Orders Repository.
+"""keryx_orders — per-leg INTENT.
 
-Keryx-side intent mirror of `ibkr_orders`. One row per
-`(bracket_id, order_role)`.
+`keryx_orders` is the **intent** side of the order pair. Each row records
+what *Keryx decided to ask IBKR for* on a specific bracket leg. The
+companion table `ibkr_orders` is the **broker mirror** — what IBKR
+currently has on its book. The two tables look superficially symmetric
+(same suffix, same `ibkr_order_id` key) but they are NOT parallel views
+of the same object — they carry different writer invariants:
 
-Conceptual contract: each row is what Keryx WANTS IBKR to do for a
-specific bracket leg. The IBKROrdersReconciliationService joins this
-table against `ibkr_orders` on `ibkr_order_id` to confirm intent
-vs broker state, honoring `pending_since` so in-flight modifies are
-never silently rolled back.
+    keryx_orders (this table)  ← Keryx action paths ONLY
+                                 (bracket placement, modify, manual edit)
+    ibkr_orders                 ← ib_async event handlers + reconciler's
+                                 _refresh_broker_mirror
 
-Types live in this file rather than `domain/types.py` because they are
-scoped to this single repository's use cases; if other modules need
-them, move them up.
+This invariant is load-bearing. The 2026-05-14 trade `884fc701`
+incident was triggered by the prior reconciler (`_apply_drift_corrections`)
+writing broker state back into intent — flattening Keryx's decision
+into broker truth and masking a `transmit=False` bug for weeks. R2
+fixed this by repointing the reconciler at the mirror; the rule "**no
+ib_async-event-driven code path writes to keryx_orders**" is what
+prevents recurrence.
+
+If a future change feels like it wants to write to `keryx_orders`
+from inside an event handler, callback, or reconciler tick, that's a
+red flag — the right place is almost certainly `ibkr_orders`.
+
+One row per `(bracket_id, order_role)`. Types are co-located here
+rather than in `domain/types.py` because they are scoped to this
+repository's use cases.
 """
 
 from __future__ import annotations
@@ -27,7 +42,16 @@ from .base import BaseRepository
 
 
 class KeryxOrderRow(TypedDict, total=False):
-    """Raw database row from keryx_orders table."""
+    """Raw database row from keryx_orders table.
+
+    NOTE on `intended_price`: a single column carries **role-dependent**
+    semantics — it's the *aux* price (stop trigger) for STP legs and the
+    *limit* price for LMT / MKT-as-limit legs. The broker mirror splits
+    these into `ibkr_orders.aux_price` vs `ibkr_orders.limit_price`,
+    matching ib_async's `Order.auxPrice` / `lmtPrice`. To read
+    `intended_price` correctly, you MUST know `order_role` (or
+    `order_type`) — never compare it cross-role.
+    """
 
     id: UUID
     trade_id: UUID

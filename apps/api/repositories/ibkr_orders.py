@@ -1,17 +1,39 @@
-"""IBKR Trade Orders Repository.
+"""ibkr_orders — BROKER MIRROR.
+
+`ibkr_orders` is the **broker mirror** side of the order pair. Each row
+records what IBKR currently has on its book for a given orderId
+(captured from `openOrderEvent` / `orderStatusEvent`). The companion
+table `keryx_orders` is **Keryx-side intent** — what Keryx decided to
+ask IBKR for. The two tables look superficially symmetric (same suffix,
+same `ibkr_order_id` key) but they are NOT parallel views of the same
+object — they carry different writer invariants:
+
+    keryx_orders               ← Keryx action paths ONLY
+                                 (bracket placement, modify, manual edit)
+    ibkr_orders (this table)   ← ib_async event handlers
+                                 (IBKREventService._store_order_event)
+                                 + reconciler's _refresh_broker_mirror
+
+This invariant is load-bearing. The 2026-05-14 trade `884fc701`
+incident was triggered by the prior reconciler (`_apply_drift_corrections`)
+writing broker state back into intent — flattening Keryx's decision
+into broker truth and masking a `transmit=False` bug for weeks. R2
+fixed this by repointing the reconciler at the mirror; the rule "**no
+Keryx action-path writes to ibkr_orders**" is what prevents recurrence.
+
+If a future change feels like it wants to write to `ibkr_orders` from
+a router, a service, or a bracket controller, that's a red flag — the
+write should land in `keryx_orders` (intent) and the broker mirror
+should follow via the event handler. The mirror is downstream.
 
 Captures every IBKR order's full lifecycle (placement, status transitions,
-modifications, cancellation, fill). Mirrors ibkr_executions but covers
-ALL orders, not just the fills subset — so an operator diagnosing an incident
-can see cancelled and never-filled orders without leaving Keryx.
+modifications, cancellation, fill). Mirrors `ibkr_executions` but covers
+ALL orders, not just the fills subset — so an operator diagnosing an
+incident can see cancelled and never-filled orders without leaving Keryx.
 
 IBKR-identifier columns carry the `ibkr_` prefix to make cross-system
-linkage obvious at every call site; the Keryx-side linkage column is
+linkage obvious at every call site; the Keryx-side FK column is
 `keryx_trade_id`.
-
-Types (IbkrOrderRow, IbkrOrderInput) live here rather than in
-domain/types.py because they're scoped to this single feature; if a future
-consumer needs them elsewhere, move them up.
 """
 
 from __future__ import annotations
