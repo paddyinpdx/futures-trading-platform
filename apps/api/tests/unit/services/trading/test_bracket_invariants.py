@@ -237,19 +237,34 @@ async def _create_open_trade(pool, *, quantity: int = 2) -> UUID:
             (110, 210, 211, 2),
         ]:
             entry, stop, tp, ti = spec
-            await conn.execute(
+            bracket_row = await conn.fetchrow(
                 """
-                INSERT INTO keryx_brackets (
-                    trade_id, tp_rank, quantity,
-                    ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
-                ) VALUES ($1, $2, 1, $3, $4, $5)
+                INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
+                VALUES ($1, $2, 1)
+                RETURNING id
                 """,
                 trade_id,
                 ti,
-                entry,
-                stop,
-                tp,
             )
+            bracket_id = bracket_row["id"]
+            for role, oid, otype in (
+                ("entry", entry, "MKT"),
+                ("stop_loss", stop, "STP"),
+                ("take_profit", tp, "LMT"),
+            ):
+                await conn.execute(
+                    """
+                    INSERT INTO keryx_orders (
+                        trade_id, bracket_id, order_role, order_type,
+                        intended_quantity, tif, ibkr_order_id
+                    ) VALUES ($1, $2, $3, $4, 1, 'GTC', $5)
+                    """,
+                    trade_id,
+                    bracket_id,
+                    role,
+                    otype,
+                    oid,
+                )
     return trade_id
 
 

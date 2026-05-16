@@ -150,12 +150,19 @@ async def _open_trade_with_brackets(db, ibkr) -> tuple[UUID, BracketController]:
     assert trade is not None
     await controller.submit_bracket(cast(TradeRow, trade), stop_price=5990.0)
 
-    brackets = await db.fetch(
-        "SELECT * FROM keryx_brackets WHERE trade_id = $1 ORDER BY tp_rank", trade_id
+    legs = await db.fetch(
+        """
+        SELECT b.id AS bracket_id, ko.order_role, ko.ibkr_order_id
+        FROM keryx_brackets b
+        JOIN keryx_orders ko ON ko.bracket_id = b.id
+        WHERE b.trade_id = $1
+        ORDER BY b.tp_rank
+        """,
+        trade_id,
     )
-    entry_oids = {int(b["ibkr_entry_order_id"]) for b in brackets}
-    stop_oids = {int(b["ibkr_stop_order_id"]) for b in brackets}
-    tp_oids = {int(b["ibkr_tp_order_id"]) for b in brackets}
+    entry_oids = {int(r["ibkr_order_id"]) for r in legs if r["order_role"] == "entry"}
+    stop_oids = {int(r["ibkr_order_id"]) for r in legs if r["order_role"] == "stop_loss"}
+    tp_oids = {int(r["ibkr_order_id"]) for r in legs if r["order_role"] == "take_profit"}
 
     async def _status(oid: int) -> dict | None:
         oid = int(oid)
@@ -167,10 +174,8 @@ async def _open_trade_with_brackets(db, ibkr) -> tuple[UUID, BracketController]:
 
     ibkr.get_order_status = AsyncMock(side_effect=_status)
 
-    for b in brackets:
-        await controller.on_entry_fill(
-            trade_id, b["ibkr_entry_order_id"], fill_qty=1, fill_price=6000.0
-        )
+    for entry_oid in sorted(entry_oids):
+        await controller.on_entry_fill(trade_id, entry_oid, fill_qty=1, fill_price=6000.0)
     return trade_id, controller
 
 

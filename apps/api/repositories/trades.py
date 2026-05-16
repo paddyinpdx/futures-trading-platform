@@ -463,17 +463,9 @@ class TradeRepository(BaseRepository):
         row = await self.fetchrow(
             """
             SELECT t.* FROM keryx_trades t
-            WHERE (
-                t.id IN (
-                    SELECT trade_id FROM keryx_brackets
-                    WHERE ibkr_entry_order_id = $1
-                       OR ibkr_stop_order_id = $1
-                       OR ibkr_tp_order_id = $1
-                )
-                OR t.id IN (
-                    SELECT trade_id FROM keryx_orders
-                    WHERE ibkr_order_id = $1 AND order_role = 'exit'
-                )
+            WHERE t.id IN (
+                SELECT trade_id FROM keryx_orders
+                WHERE ibkr_order_id = $1
             )
             AND t.status IN ('open', 'closing', 'pending', 'closed', 'cancelled')
             ORDER BY t.opened_at DESC,
@@ -491,17 +483,14 @@ class TradeRepository(BaseRepository):
         return cast(TradeRow, row) if row else None
 
     async def trade_has_brackets(self, trade_id: UUID) -> bool:
-        """True if any bracket exists for this trade with a placed parent orderId.
-
-        Replaces the legacy `trade.entry_order_id IS NOT NULL` predicate that
-        gated broker-side actions before per-bracket bookkeeping.
-        """
+        """True if any bracket exists for this trade with a placed parent orderId."""
         row = await self.fetchrow(
             """
             SELECT 1
-            FROM keryx_brackets
-            WHERE trade_id = $1
-              AND ibkr_entry_order_id IS NOT NULL
+            FROM keryx_brackets b
+            JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'entry'
+            WHERE b.trade_id = $1
+              AND ko.ibkr_order_id IS NOT NULL
             LIMIT 1
             """,
             trade_id,
@@ -538,7 +527,10 @@ class TradeRepository(BaseRepository):
                 """
                 INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
                 VALUES ($1, $2, $3)
-                RETURNING *
+                RETURNING id, trade_id, tp_rank, quantity, created_at, updated_at,
+                          NULL::bigint AS ibkr_entry_order_id,
+                          NULL::bigint AS ibkr_stop_order_id,
+                          NULL::bigint AS ibkr_tp_order_id
                 """,
                 trade_id,
                 tp_rank,
@@ -552,13 +544,27 @@ class TradeRepository(BaseRepository):
             rows.append(cast(BracketRow, row))
         return rows
 
+    # BracketRow's three ibkr_(entry|stop|tp)_order_id fields are derived
+    # from keryx_orders(bracket_id, order_role) — never SELECT b.* directly,
+    # those denorm columns no longer exist.
+    _BRACKET_SELECT = """
+        SELECT b.id, b.trade_id, b.tp_rank, b.quantity, b.created_at, b.updated_at,
+               oe.ibkr_order_id AS ibkr_entry_order_id,
+               os.ibkr_order_id AS ibkr_stop_order_id,
+               ot.ibkr_order_id AS ibkr_tp_order_id
+        FROM keryx_brackets b
+        LEFT JOIN keryx_orders oe ON oe.bracket_id = b.id AND oe.order_role = 'entry'
+        LEFT JOIN keryx_orders os ON os.bracket_id = b.id AND os.order_role = 'stop_loss'
+        LEFT JOIN keryx_orders ot ON ot.bracket_id = b.id AND ot.order_role = 'take_profit'
+    """
+
     async def get_brackets_for_trade(self, trade_id: UUID) -> list[BracketRow]:
         """All brackets for a trade, ordered by tp_rank."""
         results = await self.fetch(
-            """
-            SELECT * FROM keryx_brackets
-            WHERE trade_id = $1
-            ORDER BY tp_rank
+            f"""
+            {self._BRACKET_SELECT}
+            WHERE b.trade_id = $1
+            ORDER BY b.tp_rank
             """,
             trade_id,
         )
@@ -566,45 +572,10 @@ class TradeRepository(BaseRepository):
 
     async def get_bracket_by_id(self, bracket_id: UUID) -> Optional[BracketRow]:
         row = await self.fetchrow(
-            "SELECT * FROM keryx_brackets WHERE id = $1",
+            f"{self._BRACKET_SELECT} WHERE b.id = $1",
             bracket_id,
         )
         return cast(BracketRow, row) if row else None
-
-    async def update_bracket_order_ids(
-        self,
-        bracket_id: UUID,
-        *,
-        ibkr_entry_order_id: Optional[int] = None,
-        ibkr_stop_order_id: Optional[int] = None,
-        ibkr_tp_order_id: Optional[int] = None,
-    ) -> None:
-        """Set whichever order-id columns were provided. None means "don't change."
-
-        Pass 0 to explicitly clear (rare).
-        """
-        sets: list[str] = []
-        args: list[object] = [bracket_id]
-        idx = 2
-        if ibkr_entry_order_id is not None:
-            sets.append(f"ibkr_entry_order_id = ${idx}")
-            args.append(ibkr_entry_order_id or None)
-            idx += 1
-        if ibkr_stop_order_id is not None:
-            sets.append(f"ibkr_stop_order_id = ${idx}")
-            args.append(ibkr_stop_order_id or None)
-            idx += 1
-        if ibkr_tp_order_id is not None:
-            sets.append(f"ibkr_tp_order_id = ${idx}")
-            args.append(ibkr_tp_order_id or None)
-            idx += 1
-        if not sets:
-            return
-        sets.append("updated_at = now()")
-        await self.execute(
-            f"UPDATE keryx_brackets SET {', '.join(sets)} WHERE id = $1",
-            *args,
-        )
 
     async def find_bracket_by_order_id(self, ibkr_order_id: int) -> Optional[BracketRow]:
         """Locate the bracket whose parent / stop / TP matches `ibkr_order_id`.
@@ -621,12 +592,10 @@ class TradeRepository(BaseRepository):
         the resolved trade.
         """
         row = await self.fetchrow(
-            """
-            SELECT b.* FROM keryx_brackets b
+            f"""
+            {self._BRACKET_SELECT}
             JOIN keryx_trades t ON t.id = b.trade_id
-            WHERE b.ibkr_entry_order_id = $1
-               OR b.ibkr_stop_order_id = $1
-               OR b.ibkr_tp_order_id = $1
+            WHERE $1 IN (oe.ibkr_order_id, os.ibkr_order_id, ot.ibkr_order_id)
             ORDER BY t.opened_at DESC,
                      CASE t.status
                          WHEN 'open' THEN 0
@@ -1176,15 +1145,13 @@ class TradeRepository(BaseRepository):
                 DELETE FROM keryx_brackets b
                 WHERE trade_id IN (SELECT id FROM reset)
                   AND NOT EXISTS (
-                      SELECT 1 FROM ibkr_orders o
-                      WHERE o.ibkr_order_id IN (
-                          b.ibkr_entry_order_id,
-                          b.ibkr_stop_order_id,
-                          b.ibkr_tp_order_id
-                      )
-                      AND o.status NOT IN (
-                          'Cancelled', 'ApiCancelled', 'Filled', 'Inactive', 'PendingCancel'
-                      )
+                      SELECT 1
+                      FROM keryx_orders ko
+                      JOIN ibkr_orders o ON o.ibkr_order_id = ko.ibkr_order_id
+                      WHERE ko.bracket_id = b.id
+                        AND o.status NOT IN (
+                            'Cancelled', 'ApiCancelled', 'Filled', 'Inactive', 'PendingCancel'
+                        )
                   )
             )
             SELECT * FROM reset
@@ -2621,10 +2588,10 @@ class TradeRepository(BaseRepository):
             return {}
 
         rows = await self.fetch(
-            """
-            SELECT * FROM keryx_brackets
-            WHERE trade_id = ANY($1)
-            ORDER BY trade_id, tp_rank ASC
+            f"""
+            {self._BRACKET_SELECT}
+            WHERE b.trade_id = ANY($1)
+            ORDER BY b.trade_id, b.tp_rank ASC
             """,
             trade_ids,
         )

@@ -408,32 +408,27 @@ class BracketController:
             self._record_failure(f"native bracket placement failed for {trade_id}")
             return None
 
-        # All N placed. Persist order IDs on keryx_brackets (denorm cache)
-        # AND bind the broker-issued orderIds to the pre-inserted intent rows.
+        # Bind broker-issued orderIds to the pre-inserted keryx_orders intent
+        # rows — the single source of truth for leg ↔ orderId mapping.
         first_entry_oid: Optional[int] = None
-        for row, result, _slot, (entry_leg_id, stop_leg_id, tp_leg_id) in succeeded:
+        entry_oids_for_log: list[Optional[int]] = []
+        for _row, result, _slot, (entry_leg_id, stop_leg_id, tp_leg_id) in succeeded:
             entry_oid = result["ibkr_entry_order_id"]
             stop_oid = result["ibkr_stop_order_id"]
             tp_oid = result["ibkr_tp_order_id"]
-            await self._trade_repo.update_bracket_order_ids(
-                row["id"],
-                ibkr_entry_order_id=int(entry_oid) if entry_oid is not None else None,
-                ibkr_stop_order_id=int(stop_oid) if stop_oid is not None else None,
-                ibkr_tp_order_id=int(tp_oid) if tp_oid is not None else None,
-            )
             if entry_leg_id is not None and entry_oid is not None:
                 await self._keryx_orders_repo.bind_ibkr_order_id(entry_leg_id, int(entry_oid))
             if stop_leg_id is not None and stop_oid is not None:
                 await self._keryx_orders_repo.bind_ibkr_order_id(stop_leg_id, int(stop_oid))
             if tp_leg_id is not None and tp_oid is not None:
                 await self._keryx_orders_repo.bind_ibkr_order_id(tp_leg_id, int(tp_oid))
+            entry_oids_for_log.append(int(entry_oid) if entry_oid is not None else None)
             if first_entry_oid is None and entry_oid is not None:
                 first_entry_oid = int(entry_oid)
 
         await self._trade_logger.log(
             trade_id,
-            f"NATIVE BRACKETS PLACED: {len(succeeded)} brackets "
-            f"(entries={[r.get('ibkr_entry_order_id') for _, r, _, _ in succeeded]})",
+            f"NATIVE BRACKETS PLACED: {len(succeeded)} brackets (entries={entry_oids_for_log})",
         )
         return first_entry_oid
 

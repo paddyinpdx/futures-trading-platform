@@ -132,17 +132,12 @@ async def _insert_open_trade(db) -> UUID:
         tp_oid = 300 + i
         await db.execute(
             """
-            INSERT INTO keryx_brackets (
-                id, trade_id, tp_rank, quantity,
-                ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
-            ) VALUES ($1, $2, $3, 1, $4, $5, $6)
+            INSERT INTO keryx_brackets (id, trade_id, tp_rank, quantity)
+            VALUES ($1, $2, $3, 1)
             """,
             bracket_id,
             trade_id,
             i + 1,
-            entry_oid,
-            stop_oid,
-            tp_oid,
         )
         for role, oid, otype in [
             ("entry", entry_oid, "MKT"),

@@ -123,20 +123,36 @@ async def _create_open_trade(
             exit_settings,
         )
         for spec in bracket_specs:
-            await conn.execute(
+            bracket_row = await conn.fetchrow(
                 """
-                INSERT INTO keryx_brackets (
-                    trade_id, tp_rank, quantity,
-                    ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
-                ) VALUES ($1, $2, $3, $4, $5, $6)
+                INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
+                VALUES ($1, $2, $3)
+                RETURNING id
                 """,
                 trade_id,
                 spec["tp_rank"],
                 spec["quantity"],
-                spec["ibkr_entry_order_id"],
-                spec["ibkr_stop_order_id"],
-                spec["ibkr_tp_order_id"],
             )
+            bracket_id = bracket_row["id"]
+            for role, oid, otype in (
+                ("entry", spec["ibkr_entry_order_id"], "MKT"),
+                ("stop_loss", spec["ibkr_stop_order_id"], "STP"),
+                ("take_profit", spec["ibkr_tp_order_id"], "LMT"),
+            ):
+                await conn.execute(
+                    """
+                    INSERT INTO keryx_orders (
+                        trade_id, bracket_id, order_role, order_type,
+                        intended_quantity, tif, ibkr_order_id
+                    ) VALUES ($1, $2, $3, $4, $5, 'GTC', $6)
+                    """,
+                    trade_id,
+                    bracket_id,
+                    role,
+                    otype,
+                    spec["quantity"],
+                    oid,
+                )
     return trade_id
 
 
@@ -163,15 +179,37 @@ async def _bracket_order_ids(pool, trade_id: UUID) -> dict[int, dict]:
     These tests instead verify observable side effects (cancel_order calls,
     trade_exits inserted, trade.status transitions).
     """
+    # Pivot per-role keryx_orders rows into the bracket-shaped dict tests expect.
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT ibkr_tp_order_id, ibkr_stop_order_id, ibkr_entry_order_id
-            FROM keryx_brackets WHERE trade_id = $1
+            SELECT b.id AS bracket_id, ko.order_role, ko.ibkr_order_id
+            FROM keryx_brackets b
+            JOIN keryx_orders ko ON ko.bracket_id = b.id
+            WHERE b.trade_id = $1
             """,
             trade_id,
         )
-    return {r["ibkr_tp_order_id"]: dict(r) for r in rows}
+    by_bracket: dict = {}
+    for r in rows:
+        bid = r["bracket_id"]
+        slot = by_bracket.setdefault(
+            bid,
+            {
+                "ibkr_entry_order_id": None,
+                "ibkr_stop_order_id": None,
+                "ibkr_tp_order_id": None,
+            },
+        )
+        role_to_field = {
+            "entry": "ibkr_entry_order_id",
+            "stop_loss": "ibkr_stop_order_id",
+            "take_profit": "ibkr_tp_order_id",
+        }
+        field = role_to_field.get(r["order_role"])
+        if field is not None:
+            slot[field] = r["ibkr_order_id"]
+    return {slot["ibkr_tp_order_id"]: slot for slot in by_bracket.values()}
 
 
 # =============================================================================

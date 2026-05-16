@@ -98,17 +98,12 @@ async def _create_trade_with_two_brackets(
             bracket_id = uuid4()
             await conn.execute(
                 """
-                INSERT INTO keryx_brackets (
-                    id, trade_id, tp_rank, quantity,
-                    ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
-                ) VALUES ($1, $2, $3, 1, $4, $5, $6)
+                INSERT INTO keryx_brackets (id, trade_id, tp_rank, quantity)
+                VALUES ($1, $2, $3, 1)
                 """,
                 bracket_id,
                 trade_id,
                 tp_rank,
-                entry_oid,
-                stop_oid,
-                tp_oid,
             )
             # Intent rows so derive_bracket_state has something to join against;
             # without these the controller returns 'pending' (pre-placement) and

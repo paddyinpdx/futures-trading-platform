@@ -144,17 +144,12 @@ async def _setup_open_bracket(
     for tp_oid, meta in ibkr_tp_order_ids.items():
         bracket_id = await db_pool.fetchval(
             """
-            INSERT INTO keryx_brackets (
-                trade_id, tp_rank, quantity,
-                ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
-            ) VALUES ($1, $2, 1, $3, $4, $5)
+            INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
+            VALUES ($1, $2, 1)
             RETURNING id
             """,
             trade_uuid,
             meta["tp_rank"],
-            entry_oid,
-            stop_oid,
-            int(tp_oid),
         )
         # keryx_orders intent rows so derive_bracket_state can resolve
         # the bracket's lifecycle. last_confirmed_at populated to indicate

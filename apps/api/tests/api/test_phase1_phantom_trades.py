@@ -260,7 +260,14 @@ class TestPhantomOpenTrades:
             assert trade["status"] == "pending"
 
             brackets = await db_pool.fetch(
-                "SELECT * FROM keryx_brackets WHERE trade_id = $1", trade["id"]
+                """
+                SELECT b.id, oe.ibkr_order_id AS ibkr_entry_order_id
+                FROM keryx_brackets b
+                LEFT JOIN keryx_orders oe
+                  ON oe.bracket_id = b.id AND oe.order_role = 'entry'
+                WHERE b.trade_id = $1
+                """,
+                trade["id"],
             )
             assert len(brackets) == 2
             assert all(b["ibkr_entry_order_id"] is not None for b in brackets)
@@ -317,7 +324,12 @@ class TestPhantomOpenTrades:
                 SELECT t.id, t.status
                 FROM keryx_trades t
                 LEFT JOIN keryx_brackets b ON b.trade_id = t.id
-                  AND b.ibkr_entry_order_id IS NOT NULL
+                  AND EXISTS (
+                      SELECT 1 FROM keryx_orders o
+                      WHERE o.bracket_id = b.id
+                        AND o.order_role = 'entry'
+                        AND o.ibkr_order_id IS NOT NULL
+                  )
                 WHERE t.trade_alert_qualification_id = $1
                   AND t.status = 'open'
                   AND b.id IS NULL

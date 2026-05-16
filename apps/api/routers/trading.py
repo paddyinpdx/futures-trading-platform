@@ -937,11 +937,9 @@ async def update_trade_price_profit_target(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
-    # Preserve the qty=0 'remainder' slot if the user didn't replace it. IBKR
-    # bracket TP order IDs live on `keryx_brackets.ibkr_tp_order_id` (the
-    # post-migration bigint denorm cache; canonical Keryx-intent is on
-    # keryx_orders), NOT on `targets[].order_id`, so there's no orderId
-    # pointer to carry across edits.
+    # Preserve the qty=0 'remainder' slot if the user didn't replace it.
+    # `targets[].order_id` is not an IBKR orderId pointer (those live on
+    # keryx_orders), so there's nothing to carry across edits.
     existing_remainder = [
         t for t in existing_targets if isinstance(t, dict) and t.get("level") == "remainder"
     ]

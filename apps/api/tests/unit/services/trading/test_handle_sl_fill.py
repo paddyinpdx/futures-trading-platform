@@ -136,20 +136,36 @@ async def _create_open_trade(
             exit_settings,
         )
         for spec in bracket_specs:
-            await conn.execute(
+            bracket_row = await conn.fetchrow(
                 """
-                INSERT INTO keryx_brackets (
-                    trade_id, tp_rank, quantity,
-                    ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
-                ) VALUES ($1, $2, $3, $4, $5, $6)
+                INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
+                VALUES ($1, $2, $3)
+                RETURNING id
                 """,
                 trade_id,
                 spec["tp_rank"],
                 spec["quantity"],
-                spec["ibkr_entry_order_id"],
-                spec["ibkr_stop_order_id"],
-                spec["ibkr_tp_order_id"],
             )
+            bracket_id = bracket_row["id"]
+            for role, oid, otype in (
+                ("entry", spec["ibkr_entry_order_id"], "MKT"),
+                ("stop_loss", spec["ibkr_stop_order_id"], "STP"),
+                ("take_profit", spec["ibkr_tp_order_id"], "LMT"),
+            ):
+                await conn.execute(
+                    """
+                    INSERT INTO keryx_orders (
+                        trade_id, bracket_id, order_role, order_type,
+                        intended_quantity, tif, ibkr_order_id
+                    ) VALUES ($1, $2, $3, $4, $5, 'GTC', $6)
+                    """,
+                    trade_id,
+                    bracket_id,
+                    role,
+                    otype,
+                    spec["quantity"],
+                    oid,
+                )
     return trade_id
 
 
@@ -278,31 +294,6 @@ class TestHandleSlFill:
         trade_id = await _create_open_trade(unit_db_pool, quantity=2)
         try:
             ibkr = _make_ibkr()
-            # Need real intent rows so derive_state_for_bracket has something
-            # to join broker state against. Insert them on the same pool.
-            async with unit_db_pool.acquire() as conn:
-                brackets = await conn.fetch(
-                    "SELECT id, ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id "
-                    "FROM keryx_brackets WHERE trade_id = $1 ORDER BY tp_rank",
-                    trade_id,
-                )
-                for b in brackets:
-                    for role, oid, otype in [
-                        ("entry", b["ibkr_entry_order_id"], "MKT"),
-                        ("stop_loss", b["ibkr_stop_order_id"], "STP"),
-                        ("take_profit", b["ibkr_tp_order_id"], "LMT"),
-                    ]:
-                        await conn.execute(
-                            "INSERT INTO keryx_orders ("
-                            "trade_id, bracket_id, order_role, order_type, "
-                            "intended_quantity, ibkr_order_id) "
-                            "VALUES ($1, $2, $3, $4, 1, $5)",
-                            trade_id,
-                            b["id"],
-                            role,
-                            otype,
-                            oid,
-                        )
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
             await svc.handle_sl_fill(

@@ -2916,13 +2916,24 @@ class TestResetPendingForResubmit:
             """,
             trade_id,
         )
-        await db.execute(
+        bracket_row = await db.fetchrow(
             """
-            INSERT INTO keryx_brackets (trade_id, tp_rank, quantity,
-                                        ibkr_entry_order_id)
-            VALUES ($1, 1, 1, 999)
+            INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
+            VALUES ($1, 1, 1)
+            RETURNING id
             """,
             trade_id,
+        )
+        bracket_id = bracket_row["id"]
+        await db.execute(
+            """
+            INSERT INTO keryx_orders (
+                trade_id, bracket_id, order_role, order_type,
+                intended_quantity, tif, ibkr_order_id
+            ) VALUES ($1, $2, 'entry', 'LMT', 1, 'GTC', 999)
+            """,
+            trade_id,
+            bracket_id,
         )
         # Live broker order — non-terminal status. The SQL's NOT EXISTS
         # check sees this row and skips the bracket delete.
@@ -2944,12 +2955,18 @@ class TestResetPendingForResubmit:
         result = await repo.reset_pending_for_resubmit(trade_id)
 
         assert result is not None
+        # The bracket should still exist (its entry order is alive at broker).
         remaining = await db.fetch(
-            "SELECT ibkr_entry_order_id FROM keryx_brackets WHERE trade_id = $1",
+            """
+            SELECT ko.ibkr_order_id
+            FROM keryx_brackets b
+            JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'entry'
+            WHERE b.trade_id = $1
+            """,
             trade_id,
         )
         assert len(remaining) == 1
-        assert remaining[0]["ibkr_entry_order_id"] == 999
+        assert remaining[0]["ibkr_order_id"] == 999
 
     @pytest.mark.asyncio
     async def test_clears_bracket_rows_when_broker_orders_all_terminal(self, db):
@@ -2969,13 +2986,24 @@ class TestResetPendingForResubmit:
             """,
             trade_id,
         )
-        await db.execute(
+        bracket_row = await db.fetchrow(
             """
-            INSERT INTO keryx_brackets (trade_id, tp_rank, quantity,
-                                        ibkr_entry_order_id)
-            VALUES ($1, 1, 1, 999)
+            INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
+            VALUES ($1, 1, 1)
+            RETURNING id
             """,
             trade_id,
+        )
+        bracket_id = bracket_row["id"]
+        await db.execute(
+            """
+            INSERT INTO keryx_orders (
+                trade_id, bracket_id, order_role, order_type,
+                intended_quantity, tif, ibkr_order_id
+            ) VALUES ($1, $2, 'entry', 'LMT', 1, 'GTC', 999)
+            """,
+            trade_id,
+            bracket_id,
         )
         await db.execute(
             """

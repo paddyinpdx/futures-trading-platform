@@ -267,7 +267,13 @@ async def test_live_success_places_parent_and_publishes_second_event(db, mock_ib
     )
     assert row["status"] == "pending"
     brackets = await db.fetch(
-        "SELECT ibkr_entry_order_id FROM keryx_brackets WHERE trade_id = $1 ORDER BY tp_rank",
+        """
+        SELECT ko.ibkr_order_id AS ibkr_entry_order_id
+        FROM keryx_brackets b
+        JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'entry'
+        WHERE b.trade_id = $1
+        ORDER BY b.tp_rank
+        """,
         UUID(str(trade["id"])),
     )
     assert len(brackets) == 1, "qty=1 trade → 1 bracket"

@@ -229,24 +229,21 @@ class IbkrExecutionsRepository(BaseRepository):
             EXISTS (
                 SELECT 1
                 FROM keryx_brackets b
-                JOIN ibkr_orders o
-                  ON o.ibkr_order_id = b.ibkr_stop_order_id
-                  OR o.ibkr_order_id = b.ibkr_tp_order_id
-                WHERE b.keryx_trade_id_alias = e.keryx_trade_id  -- placeholder; see comment below
-                  AND (o.ibkr_order_id = b.ibkr_stop_order_id OR o.ibkr_order_id = b.ibkr_tp_order_id)
+                JOIN keryx_orders ko_alive
+                  ON ko_alive.bracket_id = b.id
+                  AND ko_alive.order_role IN ('stop_loss', 'take_profit')
+                JOIN ibkr_orders o ON o.ibkr_order_id = ko_alive.ibkr_order_id
+                WHERE b.trade_id = e.keryx_trade_id
                   AND o.status IN ('Submitted', 'PreSubmitted', 'PendingSubmit', 'ApiPending')
             )
             """.strip()
         )
-        # NOTE: the keryx_brackets.trade_id column was NOT renamed (per
-        # the schema audit only the IBKR-side tables took `keryx_trade_id`).
-        # The keryx_trade_id_alias placeholder above is fixed below — fix the SQL
-        # to use keryx_brackets.trade_id directly.
-        clauses[-1] = clauses[-1].replace("b.keryx_trade_id_alias", "b.trade_id")
 
         joins = [
-            "JOIN keryx_brackets b ON b.trade_id = e.keryx_trade_id "
-            "AND (b.ibkr_stop_order_id = e.ibkr_order_id OR b.ibkr_tp_order_id = e.ibkr_order_id)"
+            "JOIN keryx_brackets b ON b.trade_id = e.keryx_trade_id",
+            "JOIN keryx_orders ko_match ON ko_match.bracket_id = b.id "
+            "AND ko_match.order_role IN ('stop_loss', 'take_profit') "
+            "AND ko_match.ibkr_order_id = e.ibkr_order_id",
         ]
         if trade_id is not None:
             clauses.append(f"e.keryx_trade_id = ${len(args) + 1}")

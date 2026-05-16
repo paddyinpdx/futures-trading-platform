@@ -218,7 +218,18 @@ async def _trade_state(db, trade_id: UUID) -> dict | None:
 
 async def _brackets_for_trade(db, trade_id: UUID) -> list[dict]:
     rows = await db.fetch(
-        "SELECT * FROM keryx_brackets WHERE trade_id = $1 ORDER BY tp_rank",
+        """
+        SELECT b.id, b.trade_id, b.tp_rank, b.quantity, b.created_at, b.updated_at,
+               oe.ibkr_order_id AS ibkr_entry_order_id,
+               os.ibkr_order_id AS ibkr_stop_order_id,
+               ot.ibkr_order_id AS ibkr_tp_order_id
+        FROM keryx_brackets b
+        LEFT JOIN keryx_orders oe ON oe.bracket_id = b.id AND oe.order_role = 'entry'
+        LEFT JOIN keryx_orders os ON os.bracket_id = b.id AND os.order_role = 'stop_loss'
+        LEFT JOIN keryx_orders ot ON ot.bracket_id = b.id AND ot.order_role = 'take_profit'
+        WHERE b.trade_id = $1
+        ORDER BY b.tp_rank
+        """,
         trade_id,
     )
     return [dict(r) for r in rows]

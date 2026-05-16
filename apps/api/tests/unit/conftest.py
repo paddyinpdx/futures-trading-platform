@@ -381,34 +381,46 @@ async def insert_test_trade(
     if needs_bracket:
         bracket_row = await db.fetchrow(
             """
-            INSERT INTO keryx_brackets (
-                trade_id, tp_rank, quantity,
-                ibkr_entry_order_id, ibkr_stop_order_id
-            ) VALUES ($1, 1, $2, $3, $4)
+            INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
+            VALUES ($1, 1, $2)
             RETURNING id
             """,
             trade_id,
             quantity,
-            ibkr_entry_order_id,
-            ibkr_stop_order_id,
         )
         bracket_id = bracket_row["id"] if bracket_row else None
-    # Plumb limit_price to a keryx_orders entry leg (post-migration 145
-    # source of truth for pending LMT entry intent).
-    if limit_price is not None and bracket_id is not None:
+    # Plumb the orderIds (and limit_price) through keryx_orders rows —
+    # entry leg picks up ibkr_entry_order_id, stop_loss leg picks up
+    # ibkr_stop_order_id. Tests can wire just one or both.
+    if bracket_id is not None and (ibkr_entry_order_id is not None or limit_price is not None):
         await db.execute(
             """
             INSERT INTO keryx_orders (
                 trade_id, bracket_id, order_role, order_type,
                 intended_price, intended_quantity, tif, ibkr_order_id
-            ) VALUES ($1, $2, 'entry', 'LMT', $3, $4, 'GTC', $5)
+            ) VALUES ($1, $2, 'entry', $3, $4, $5, 'GTC', $6)
             ON CONFLICT (bracket_id, order_role) DO NOTHING
             """,
             trade_id,
             bracket_id,
-            Decimal(str(limit_price)),
+            "LMT" if limit_price is not None else "MKT",
+            Decimal(str(limit_price)) if limit_price is not None else None,
             quantity,
             ibkr_entry_order_id,
+        )
+    if bracket_id is not None and ibkr_stop_order_id is not None:
+        await db.execute(
+            """
+            INSERT INTO keryx_orders (
+                trade_id, bracket_id, order_role, order_type,
+                intended_quantity, tif, ibkr_order_id
+            ) VALUES ($1, $2, 'stop_loss', 'STP', $3, 'GTC', $4)
+            ON CONFLICT (bracket_id, order_role) DO NOTHING
+            """,
+            trade_id,
+            bracket_id,
+            quantity,
+            ibkr_stop_order_id,
         )
     return str(trade_id)
 
