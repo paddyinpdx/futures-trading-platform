@@ -5,32 +5,31 @@ skinparam sequenceArrowThickness 1.5
 skinparam responseMessageBelowArrow true
 skinparam maxMessageSize 200
 
-title Edit Bracket from Keryx Side — In-Place Modify (target architecture)
+title Edit Bracket from Keryx Side — In-Place Modify
 
 note across #FFF3E0
-  **Target architecture for the queued rename refactor** — per
-  `plans/ibkr-architecture-status-2026-05-15.md` §8 (tasks #1–#5):
-   • Tables shown with target names (`keryx_orders`, `ibkr_orders`).
-     Current production: `trade_orders_keryx`, `trade_orders_ibkr`.
-   • Modify behavior is unchanged across current and target — in-place
-     via same-orderId `placeOrder`. Code citations below reflect what
-     production already does.
+  **Current architecture** — rename refactor + R2 reconciler shipped.
+  Tables: `keryx_orders` (intent), `ibkr_orders` (broker mirror).
 
   **Modify mechanic:**
-   • IBKRClient.modify_order mutates the cached Order.auxPrice/lmtPrice/
-     totalQuantity, sets order.transmit=True, and re-submits via
-     placeOrder(contract, order) with the SAME orderId.
-   • ib_async distinguishes new-order vs modify by looking up an existing
-     Trade in its local cache (ib_async/ib.py:780-814). Native bracket
-     parent-child linkage is preserved across the modify.
-   • Per-trade modify queue serializes concurrent requests on one trade;
-     per-bracket modify_order calls run in parallel via asyncio.gather.
-   • Trade 884fc701 (2026-05-14) revealed that modify_order was reusing
-     the cached Order's `transmit=False` from native bracket placement,
-     causing IBKR to silently stage-but-not-transmit. Fixed in commit
-     `f31a10cc` (modify_order sets `order.transmit = True` before
-     placeOrder). Validated empirically across multiple real trades
-     and via `apps/api/scripts/probe_raw_modify.py` (5/5 lands vs 0/5
+   • `IBKRClient.modify_order` mutates the cached Order's
+     `auxPrice`/`lmtPrice`/`totalQuantity`, sets `order.transmit=True`,
+     and re-submits via `placeOrder(contract, order)` with the SAME
+     orderId.
+   • ib_async distinguishes new-order vs modify by looking up an
+     existing Trade in its local cache (`ib_async/ib.py:780-814`).
+     Native bracket parent-child linkage is preserved across the
+     modify.
+   • Per-trade modify queue serializes concurrent requests on one
+     trade; per-bracket modify_order calls run in parallel via
+     `asyncio.gather`.
+   • Trade `884fc701` (2026-05-14) revealed that `modify_order` was
+     reusing the cached Order's `transmit=False` from native bracket
+     placement, causing IBKR to silently stage-but-not-transmit.
+     Fixed in commit `f31a10cc` (`modify_order` sets
+     `order.transmit = True` before `placeOrder`). Validated
+     empirically across multiple real trades and via
+     `apps/api/scripts/probe_raw_modify.py` (5/5 lands vs 0/5
      without the flag).
 end note
 
@@ -77,7 +76,7 @@ box "Broker (external — TCP)" #C8E6C9
 end box
 
 box "IBKR event handlers (Keryx)" #F8BBD0
-  participant "ibkr_execution_service.py" as Exec
+  participant "ibkr_event_service.py" as Exec
 end box
 
 database "keryx_orders\n(intent)" as TBL_K
@@ -258,21 +257,23 @@ note over BC #FFCDD2
     the next dequeues. Different trades modify concurrently.
 
   **M6 — mobile-app edit during a Keryx-side modify on the same leg:**
-    pending_since gates the reconciler's drift writer. The openOrder push
-    from the mobile edit still lands in ibkr_orders (broker mirror).
-    Operator sees dashboard reflect broker truth; intent reflects the
-    most-recent Keryx-side write. Not currently detected as a divergence
-    — covered by the planned _detect_divergence replacement.
+    pending_since gates the reconciler's mirror writer. The openOrder
+    push from the mobile edit still lands in ibkr_orders (broker mirror).
+    Once pending clears, the repo LATERAL surfaces broker over intent
+    via COALESCE, and the `from_ibkr` flag fires — the trade card renders
+    the leg as `Custom (from IBKR)` so the operator sees the divergence
+    immediately. (A separate `_log_intent_broker_divergence` audit row
+    was specced but DEFERRED — the UI flag is sufficient.)
 end note
 
 == 7. Dashboard render ==
 
 note over TBL_I #FFEBEE
-  Dashboard reads SL aux_price and TP limit_price from
-  ibkr_orders (broker mirror) once they exist for
-  the leg. Pre-broker-ack rows fall back to the LATERAL
-  join through keryx_orders.intended_price.
-  After modify completes, both sides agree.
+  Dashboard reads SL aux_price + TP limit_price via
+  `COALESCE(io.<price>, ko.intended_price)` on a LATERAL join.
+  After a Keryx-side modify completes, both sides agree —
+  no `from_ibkr` flag fires. (Compare with the IBKR-side
+  edit case where intent stays stale and the flag does fire.)
 end note
 
 legend top right
@@ -281,27 +282,21 @@ legend top right
   <color:#7B1FA2>━━━</color>  ib_async event emission to Keryx subscriber (in-process)
   ━━━  synchronous Keryx call OR DB write
 
-  **Writer invariants (target — R2 reconciler design):**
+  **Writer invariants** (see `CLAUDE.md` §"keryx_orders vs ibkr_orders"):
    • keryx_orders (intent)
-       ← Keryx-side action paths only (this flow)
+       ← Keryx-side action paths ONLY (this flow)
    • ibkr_orders (broker mirror)
-       ← ib_async event handlers + reconciler's _refresh_broker_mirror
-         (replaces today's invariant-violating _apply_drift_corrections)
+       ← ib_async event handlers (`IBKREventService`) +
+         reconciler `_refresh_broker_mirror` (backstop for missed
+         openOrderEvents)
    • trade_logs
-       ← both + reconciler's optional _log_intent_broker_divergence
-         (audit-only, no push)
-
-  **Coordinated changes that ship with the rename refactor:**
-   • Rename _apply_drift_corrections → _refresh_broker_mirror
-     (same poll cadence; writes to ibkr_orders, never keryx_orders).
-   • Update utils/transformers.py to read SL aux + TP limit from
-     ibkr_orders symmetrically; drop the sl_intended_price LATERAL
-     join and the exit_settings.targets[] JSONB fallback.
+       ← bracket controller, trade service
 
   **Known follow-up not coupled to this refactor:**
-   • _confirm_modify_against_broker proper oracle (await
-     openOrderEvent or reqOpenOrdersAsync round-trip — the cache-poll
-     is accidentally correct in happy path, suspect on failure paths).
+   • `_confirm_modify_against_broker` proper oracle (await
+     `openOrderEvent` or `reqOpenOrdersAsync` round-trip — the
+     cache-poll is accidentally correct in happy path, suspect on
+     failure paths).
 endlegend
 
 @enduml

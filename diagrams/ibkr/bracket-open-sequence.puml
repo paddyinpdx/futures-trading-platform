@@ -5,26 +5,21 @@ skinparam sequenceArrowThickness 1.5
 skinparam responseMessageBelowArrow true
 skinparam maxMessageSize 200
 
-title Open Native Bracket Order (target architecture)
+title Open Native Bracket Order
 
 note across #FFF3E0
-  **Target architecture for the queued rename refactor** — per
-  `plans/ibkr-architecture-status-2026-05-15.md` §8 (tasks #1–#5):
-   • Tables renamed: `trades` → `keryx_trades`, `trade_brackets` → `keryx_brackets`,
-     `trade_orders_keryx` → `keryx_orders`, `trade_orders_ibkr` → `ibkr_orders`,
-     `trade_executions_ibkr` → `ibkr_executions` (this diagram uses target names)
-   • Placement persistence is intent-first: intent rows are inserted with
-     `ibkr_order_id=NULL` BEFORE the broker call and UPDATEd after the
-     IBKR-assigned orderIds come back. Rigorous form of the unidirectional
-     intent invariant.
-   • Companion diagrams: bracket-edit-from-keryx-sequence (in-place modify),
-     bracket-edit-from-ibkr-sequence (broker → Keryx propagation, R2 reconciler).
+  **Current architecture** — rename refactor + intent-first placement
+  shipped (PRs `24cd49f4` / `72f391f2` / `927aeb3f`). Tables:
+  `keryx_trades`, `keryx_brackets`, `keryx_orders` (intent),
+  `ibkr_orders` (broker mirror), `ibkr_executions`.
 
-  **Current production differs in two ways** not depicted here:
-   • Tables still carry the longer names (`trades`, `trade_brackets`,
-     `trade_orders_keryx`, `trade_orders_ibkr`, `trade_executions_ibkr`).
-   • Intent rows are INSERTed AFTER placement (with `ibkr_order_id` already
-     populated), not BEFORE — see `bracket_controller.submit_bracket`.
+   • **Intent-first placement.** Intent rows are inserted with
+     `ibkr_order_id=NULL` BEFORE the broker call, then UPDATEd with
+     IBKR-assigned orderIds. Unidirectional invariant: Keryx commits
+     its intent first, broker call follows.
+   • Companion diagrams: `bracket-edit-from-keryx-sequence` (in-place
+     modify), `bracket-edit-from-ibkr-sequence` (broker → Keryx
+     propagation, R2 reconciler + `from_ibkr` UI flag).
 end note
 
 note across #FFFDE7
@@ -71,7 +66,7 @@ box "Broker (external — TCP)" #C8E6C9
 end box
 
 box "IBKR event handlers (Keryx)" #F8BBD0
-  participant "ibkr_execution_service.py" as Exec
+  participant "ibkr_event_service.py" as Exec
 end box
 
 database "keryx_trades" as TBL_T
@@ -288,10 +283,13 @@ end
 == 7. Dashboard render ==
 
 note over TBL_I, TBL_K #FFEBEE
-  Dashboard reads SL aux_price and TP limit_price
-  from **ibkr_orders** (broker mirror).
-  keryx_orders (intent) is NOT read for display.
-  ibkr_executions feeds P&L and fill history.
+  Dashboard reads SL aux_price + TP limit_price + entry limit_price
+  via `COALESCE(io.<price>, ko.intended_price)` on a LATERAL join.
+  Broker mirror wins; `keryx_orders` intent is the fallback for
+  pending trades and the pre-broker-ack window. When broker diverges
+  from intent (mobile / TWS edit), the `from_ibkr` flag fires and the
+  trade card renders "Custom (from IBKR)".
+  `ibkr_executions` feeds P&L and fill history.
 end note
 
 legend top right
@@ -300,19 +298,20 @@ legend top right
   <color:#7B1FA2>━━━</color>  ib_async event emission to Keryx subscriber (in-process)
   ━━━  synchronous Keryx call OR DB write
 
-  **Writer invariants:**
+  **Writer invariants** (see `CLAUDE.md` §"keryx_orders vs ibkr_orders"):
    • keryx_trades / keryx_brackets / keryx_orders
        ← Keryx-side action paths only
    • ibkr_orders / ibkr_executions
-       ← ib_async event handlers only
+       ← ib_async event handlers (`IBKREventService`) +
+         reconciler `_refresh_broker_mirror` (backstop)
 
-  **Display:** dashboard reads ibkr_orders for live price/status
-  and ibkr_executions for fills. The reconciler
-  (`_refresh_broker_mirror`, target architecture replacing today's
-  invariant-violating `_apply_drift_corrections`) writes broker
-  truth into the ibkr_orders mirror as a backstop for missed
-  openOrderEvents. Never touches keryx_orders intent. See
-  bracket-edit-from-ibkr-sequence for the R2 reconciler design.
+  **Display:** the trade card reads SL aux + TP limit + entry limit
+  via `COALESCE(io.<price>, ko.intended_price)` on a LATERAL join —
+  broker mirror wins, intent is the fallback. The reconciler
+  (`_refresh_broker_mirror`) writes broker truth into the mirror
+  as a backstop for missed openOrderEvents; it never touches
+  `keryx_orders` intent. See `bracket-edit-from-ibkr-sequence`
+  for the full R2 flow.
 
   **Intent lifecycle of a leg:**
    • ibkr_order_id=NULL              → recorded, not yet placed
