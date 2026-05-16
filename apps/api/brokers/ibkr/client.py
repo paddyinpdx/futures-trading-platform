@@ -783,7 +783,7 @@ class IBKRClient:
         except Exception as e:  # noqa: BLE001 - callback failure must not crash event loop
             log_error(f"Error event callback error: {e}")
 
-    def _on_exec_details(self, trade: IBTrade, fill: Fill) -> None:
+    def _on_exec_details(self, ib_trade: IBTrade, fill: Fill) -> None:
         """Handle execDetailsEvent from ib_async."""
         log_info(
             f"IBKR fill: {fill.execution.side} {fill.execution.shares} "
@@ -796,7 +796,9 @@ class IBKRClient:
             except Exception as e:  # noqa: BLE001 - callback failure must not crash event loop
                 log_error(f"Fill callback error: {e}")
 
-    def _on_commission_report(self, trade: IBTrade, fill: Fill, report: CommissionReport) -> None:
+    def _on_commission_report(
+        self, ib_trade: IBTrade, fill: Fill, report: CommissionReport
+    ) -> None:
         """Handle commissionReportEvent from ib_async."""
         log_debug(
             f"IBKR commission: execId={report.execId} "
@@ -804,11 +806,11 @@ class IBKRClient:
         )
         if self._on_commission_callback:
             try:
-                self._on_commission_callback(trade, fill, report)
+                self._on_commission_callback(ib_trade, fill, report)
             except Exception as e:  # noqa: BLE001 - callback failure must not crash event loop
                 log_error(f"Commission callback error: {e}")
 
-    def _on_order_event(self, trade: IBTrade) -> None:
+    def _on_order_event(self, ib_trade: IBTrade) -> None:
         """Bound to both openOrderEvent and orderStatusEvent.
 
         ib_async fires both — sometimes redundantly — for a single transition;
@@ -816,7 +818,7 @@ class IBKRClient:
         """
         if self._on_order_event_callback:
             try:
-                self._on_order_event_callback(trade)
+                self._on_order_event_callback(ib_trade)
             except Exception as e:  # noqa: BLE001 - callback failure must not crash event loop
                 log_error(f"Order event callback error: {e}")
 

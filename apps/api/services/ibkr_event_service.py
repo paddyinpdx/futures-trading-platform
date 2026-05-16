@@ -159,7 +159,7 @@ class IBKREventService:
         except RuntimeError:
             log_error("No event loop for storing IBKR fill")
 
-    def on_commission(self, trade: IBTrade, fill: Fill, report: CommissionReport) -> None:
+    def on_commission(self, ib_trade: IBTrade, fill: Fill, report: CommissionReport) -> None:
         """
         Callback for IBKRClient commissionReportEvent.
 
@@ -171,7 +171,7 @@ class IBKREventService:
         except RuntimeError:
             log_error("No event loop for storing IBKR commission")
 
-    def on_order_event(self, trade: IBTrade) -> None:
+    def on_order_event(self, ib_trade: IBTrade) -> None:
         """Callback for openOrderEvent + orderStatusEvent.
 
         Schedules an async upsert into ibkr_orders so the operator's
@@ -180,7 +180,7 @@ class IBKREventService:
         """
         try:
             loop = asyncio.get_running_loop()
-            loop.create_task(self._store_order_event(trade))
+            loop.create_task(self._store_order_event(ib_trade))
         except RuntimeError:
             log_error("No event loop for storing IBKR order event")
 
@@ -298,9 +298,9 @@ class IBKREventService:
     async def _resolve_trade_id(self, order_id: int) -> Optional[UUID]:
         """Resolve Keryx trade_id from IBKR order_id."""
         try:
-            trade = await self._trade_repo.find_by_order_id(int(order_id))
-            if trade:
-                return trade["id"]
+            keryx_trade = await self._trade_repo.find_by_order_id(int(order_id))
+            if keryx_trade:
+                return keryx_trade["id"]
         except Exception as e:  # noqa: BLE001 - resolution failure is non-fatal
             log_debug(f"Could not resolve trade_id for orderId={order_id}: {e}")
         return None
@@ -343,16 +343,18 @@ class IBKREventService:
         candidates = [t for t in open_trades if t.get("direction") in target_dirs]
         if len(candidates) != 1:
             return None
-        trade = candidates[0]
-        remaining = int(trade.get("remaining_quantity") or trade.get("initial_quantity") or 0)
+        keryx_trade = candidates[0]
+        remaining = int(
+            keryx_trade.get("remaining_quantity") or keryx_trade.get("initial_quantity") or 0
+        )
         if remaining <= 0 or quantity > remaining:
             return None
 
         log_info(
             f"Eager fill attribution: linking unattributed {side} {quantity:g} {ticker} "
-            f"fill to trade {str(trade['id'])[:8]} (remaining={remaining})"
+            f"fill to trade {str(keryx_trade['id'])[:8]} (remaining={remaining})"
         )
-        return trade["id"]
+        return keryx_trade["id"]
 
     async def _reconcile_exit_fill(
         self,
@@ -375,8 +377,8 @@ class IBKREventService:
         Entry price reconciliation is handled by check_live_orders().
         """
         try:
-            trade = await self._trade_repo.get_trade_by_id(trade_id)
-            if not trade:
+            keryx_trade = await self._trade_repo.get_trade_by_id(trade_id)
+            if not keryx_trade:
                 return
 
             order_id_str = str(order_id)
@@ -502,8 +504,8 @@ class IBKREventService:
                 and not is_bracket_tp
                 and not is_bracket_stop
                 and not is_exit
-                and trade.get("status") == "open"
-                and not trade.get("backtest_run_id")
+                and keryx_trade.get("status") == "open"
+                and not keryx_trade.get("backtest_run_id")
                 and self._manual_close_fill_callback is not None
             ):
                 effective_qty = int(round(slice_qty)) if slice_qty > 0 else 0
@@ -539,7 +541,7 @@ class IBKREventService:
             if vwap is None:
                 vwap = avg_price if avg_price > 0 else fill_price
 
-            status = trade.get("status")
+            status = keryx_trade.get("status")
 
             if status == "closing":
                 # Trade awaiting fill confirmation. Two ways to know we're
@@ -551,9 +553,11 @@ class IBKREventService:
                 # forever with the fill row present but no finalize call.
                 # Mirrors the TP/SL pattern at lines 378/419 — those got
                 # this fallback in d2a3559c; this branch was missed.
-                raw_remaining = trade.get("remaining_quantity")
+                raw_remaining = keryx_trade.get("remaining_quantity")
                 remaining = (
-                    raw_remaining if raw_remaining is not None else trade.get("initial_quantity", 1)
+                    raw_remaining
+                    if raw_remaining is not None
+                    else keryx_trade.get("initial_quantity", 1)
                 )
                 is_final = await self._is_order_done(order_id)
                 if is_final is None:
@@ -675,7 +679,7 @@ class IBKREventService:
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
             log_error(f"Failed to reconcile {fill_type} fill for trade {trade_id}: {e}")
 
-    async def _store_order_event(self, trade: IBTrade) -> None:
+    async def _store_order_event(self, ib_trade: IBTrade) -> None:
         """Persist an IBTrade's current state to ibkr_orders.
 
         Idempotent — repeated events for the same order roll forward into the
@@ -683,9 +687,9 @@ class IBKREventService:
         yet (perm_id == 0) since perm_id is the only IBKR-stable identifier
         across reconnects.
         """
-        order = trade.order
-        contract = trade.contract
-        status = trade.orderStatus
+        order = ib_trade.order
+        contract = ib_trade.contract
+        status = ib_trade.orderStatus
 
         perm_id = int(getattr(order, "permId", 0) or 0)
         if perm_id == 0:
@@ -706,11 +710,11 @@ class IBKREventService:
 
         # IBKR's reqCompletedOrders / reqAllOpenOrders returns sync-pulled
         # orders with empty orderStatus.filled/avgFillPrice and (sometimes)
-        # totalQuantity=0; the actual execution detail lives on trade.fills[].
+        # totalQuantity=0; the actual execution detail lives on ib_trade.fills[].
         # Derive these BEFORE the cache check so the (status, filled, remaining)
         # tuple matches what was stored — otherwise sync-pulled rows would
         # re-derive + re-upsert on every poll.
-        fills = list(getattr(trade, "fills", None) or [])
+        fills = list(getattr(ib_trade, "fills", None) or [])
         quantity = float(getattr(order, "totalQuantity", 0) or 0)
         avg_fill_price = _coerce_price(getattr(status, "avgFillPrice", None))
         derived_submitted_at: Optional[datetime] = None
@@ -784,7 +788,7 @@ class IBKREventService:
         else:
             trade_id = None
 
-        log_entries = trade.log or []
+        log_entries = ib_trade.log or []
         now = datetime.now(timezone.utc)
         submitted_at = log_entries[0].time if log_entries else (derived_submitted_at or now)
         last_status_at = log_entries[-1].time if log_entries else now
