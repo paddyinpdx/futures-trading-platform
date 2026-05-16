@@ -11,7 +11,7 @@
 -- ============================================================================
 
 -- Clear existing data for Dec 10
-DELETE FROM trades WHERE opened_at::date = '2025-12-10';
+DELETE FROM keryx_trades WHERE opened_at::date = '2025-12-10';
 DELETE FROM trade_alerts WHERE created_at::date = '2025-12-10';
 DELETE FROM price_snapshots WHERE timestamp::date = '2025-12-10';
 DELETE FROM levels WHERE timestamp::date = '2025-12-10';

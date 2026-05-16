@@ -16,10 +16,10 @@ from ib_async import CommissionReport, Fill
 from ib_async import Trade as IBTrade
 
 from constants.ibkr import DRIFT_TOLERANCE, broker_price_for_role
-from domain.types import TradeExecutionIBKRInput
+from domain.types import IbkrExecutionInput
 from repositories.base import DbConnection
-from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
-from repositories.trade_orders_ibkr import TradeOrderIbkrInput, TradeOrderIbkrRepository
+from repositories.ibkr_executions import IbkrExecutionsRepository
+from repositories.ibkr_orders import IbkrOrderInput, IbkrOrdersRepository
 from repositories.trades import TradeRepository
 from repositories import Repositories
 from services.pushover_service import send_push
@@ -59,15 +59,15 @@ class IBKRExecutionService:
 
     def __init__(self, db: DbConnection) -> None:
         self._db = db
-        self._exec_repo = TradeExecutionIBKRRepository(db)
-        self._orders_repo = TradeOrderIbkrRepository(db)
+        self._exec_repo = IbkrExecutionsRepository(db)
+        self._orders_repo = IbkrOrdersRepository(db)
         self._trade_repo = TradeRepository(db)
-        # The reconciler consults trade_orders_keryx (order_role='exit')
+        # The reconciler consults keryx_orders (order_role='exit')
         # to decide whether an unattached fill is an exit vs a manual close
         # from the IBKR app.
-        from repositories.trade_orders_keryx import TradeOrderKeryxRepository
+        from repositories.keryx_orders import KeryxOrdersRepository
 
-        self._keryx_orders_repo = TradeOrderKeryxRepository(db)
+        self._keryx_orders_repo = KeryxOrdersRepository(db)
         # Debounce cache for order events. Both openOrderEvent and orderStatusEvent
         # fire frequently (often duplicated for the same transition). aux_price
         # and limit_price participate in the key — a price-only modification
@@ -146,7 +146,7 @@ class IBKRExecutionService:
     def on_order_event(self, trade: IBTrade) -> None:
         """Callback for openOrderEvent + orderStatusEvent.
 
-        Schedules an async upsert into trade_orders_ibkr so the operator's
+        Schedules an async upsert into ibkr_orders so the operator's
         dashboard reflects every placement, modification, status transition,
         cancellation, and fill — not just the fills subset.
         """
@@ -186,7 +186,7 @@ class IBKRExecutionService:
                 eager_attributed = True
 
         client_id_raw = getattr(execution, "clientId", None)
-        data: TradeExecutionIBKRInput = {
+        data: IbkrExecutionInput = {
             "keryx_trade_id": trade_id,
             "ibkr_exec_id": execution.execId,
             "ibkr_order_id": int(execution.orderId),
@@ -353,7 +353,7 @@ class IBKRExecutionService:
 
             order_id_str = str(order_id)
 
-            # Per-bracket lookup. The new design routes fills via trade_brackets:
+            # Per-bracket lookup. The new design routes fills via keryx_brackets:
             # any orderId belongs to at most one bracket, in one of three roles
             # (parent/stop/tp). Each role triggers a different downstream path.
             bracket = await self._trade_repo.find_bracket_by_order_id(int(order_id))
@@ -505,7 +505,7 @@ class IBKRExecutionService:
             if not is_exit:
                 return
 
-            # Keryx-issued market exit fill (trade_orders_keryx order_role='exit')
+            # Keryx-issued market exit fill (keryx_orders order_role='exit')
             # — finalize the closing trade or reconcile a partial-close exit row.
             vwap = await self._compute_order_vwap(order_id, trade_id=trade_id)
             if vwap is None:
@@ -648,7 +648,7 @@ class IBKRExecutionService:
             log_error(f"Failed to reconcile {fill_type} fill for trade {trade_id}: {e}")
 
     async def _store_order_event(self, trade: IBTrade) -> None:
-        """Persist an IBTrade's current state to trade_orders_ibkr.
+        """Persist an IBTrade's current state to ibkr_orders.
 
         Idempotent — repeated events for the same order roll forward into the
         same row keyed on perm_id. Skips orders that haven't been transmitted
@@ -760,7 +760,7 @@ class IBKRExecutionService:
         now = datetime.now(timezone.utc)
         submitted_at = log_entries[0].time if log_entries else (derived_submitted_at or now)
         last_status_at = log_entries[-1].time if log_entries else now
-        data: TradeOrderIbkrInput = {
+        data: IbkrOrderInput = {
             "ibkr_perm_id": perm_id,
             "ibkr_order_id": order_id,
             "keryx_trade_id": trade_id,
@@ -827,7 +827,7 @@ class IBKRExecutionService:
     ) -> None:
         """Clear pending_since when broker price matches intended_price.
 
-        Looks up the trade_orders_keryx leg bound to ``order_id``. If the
+        Looks up the keryx_orders leg bound to ``order_id``. If the
         leg has ``pending_since`` set and the broker price (aux for STP,
         limit for LMT/MKT) is within DRIFT_TOLERANCE of ``intended_price``,
         clear the pending flag — IBKR has observed and applied the modify.
@@ -902,7 +902,7 @@ class IBKRExecutionService:
         """Sync orders from IBKR for the current session.
 
         Pulls everything ib_async knows about (open + completed) and upserts
-        each into trade_orders_ibkr. Used at startup to fill in orders the
+        each into ibkr_orders. Used at startup to fill in orders the
         live event listener may have missed (e.g., during a Keryx restart).
 
         IBKR's reqCompletedOrders retains ~24h, so multi-day order history

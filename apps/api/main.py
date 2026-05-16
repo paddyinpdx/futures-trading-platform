@@ -208,8 +208,8 @@ async def get_db_pool():
                         ibkr_client,
                         trading_engine.trade_repo,
                         trading_engine._trade_logger,
-                        exec_repo=trading_engine.repos.trade_executions_ibkr,
-                        keryx_orders_repo=trading_engine.repos.trade_orders_keryx,
+                        exec_repo=trading_engine.repos.ibkr_executions,
+                        keryx_orders_repo=trading_engine.repos.keryx_orders,
                     )
 
                     # Initialize IBKR execution service for fill capture
@@ -245,14 +245,14 @@ async def get_db_pool():
                     log_info("IBKR execution service initialized")
 
                     from repositories.ibkr_errors import IbkrErrorRepository as _IbkrErrorsRepo
-                    from repositories.trade_executions_ibkr import (
-                        TradeExecutionIBKRRepository as _TradeExecsIBKR,
+                    from repositories.ibkr_executions import (
+                        IbkrExecutionsRepository as _TradeExecsIBKR,
                     )
-                    from repositories.trade_orders_ibkr import (
-                        TradeOrderIbkrRepository as _IbkrOrdersRepo,
+                    from repositories.ibkr_orders import (
+                        IbkrOrdersRepository as _IbkrOrdersRepo,
                     )
-                    from repositories.trade_orders_keryx import (
-                        TradeOrderKeryxRepository as _KeryxOrdersRepo,
+                    from repositories.keryx_orders import (
+                        KeryxOrdersRepository as _KeryxOrdersRepo,
                     )
                     from repositories.trades import TradeRepository as _TradeRepo
                     from services.ibkr_orders_reconciliation_service import (

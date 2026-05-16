@@ -13,7 +13,7 @@ AST level; these tests pin the runtime behavior:
 Post-migration 145: `transition_bracket` was removed (bracket state is now
 derived — see test_bracket_state_derivation.py). `enter_closing` no longer
 takes `initiated_at` (the "when did closing start" timestamp lives on the
-trade_orders_keryx exit-leg row). `cancel` no longer takes `terminal_status`
+keryx_orders exit-leg row). `cancel` no longer takes `terminal_status`
 (the status enum collapsed; 'expired'/'invalidated' both fold into
 'cancelled' with `reason` carrying the distinction).
 

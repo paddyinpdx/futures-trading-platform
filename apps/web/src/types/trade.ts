@@ -15,7 +15,7 @@ export interface Trade {
   stop_loss_pct: number
   max_drawdown_pts: number
   peak_pnl_pts: number
-  // Post-migration 145: entry order ids live on trade_brackets.ibkr_entry_order_id
+  // Post-migration 145: entry order ids live on keryx_brackets.ibkr_entry_order_id
   // (bigint) and are no longer surfaced individually on the trade payload.
   action: string | null
   action_reason: string | null

@@ -231,7 +231,7 @@ async def concurrent_trade(pool, *, quantity: int, status: str = "open"):
     async with pool.acquire() as conn:
         await conn.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, ticker, direction, entry_price, trading_account, status,
                 initial_quantity, remaining_quantity,
                 tighter_stop_triggered, manual, opened_at
@@ -247,8 +247,8 @@ async def concurrent_trade(pool, *, quantity: int, status: str = "open"):
     finally:
         async with pool.acquire() as conn:
             await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
-            await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
-            await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await conn.execute("DELETE FROM keryx_brackets WHERE trade_id = $1", trade_id)
+            await conn.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
 
 
 @pytest.fixture
@@ -338,7 +338,7 @@ async def insert_test_trade(
     """Insert a trade into the real test DB and return its UUID string.
 
     Post-migration 145: trades.quantity / limit_price / expires_at are gone.
-    limit_price is plumbed through to a trade_orders_keryx entry leg when set.
+    limit_price is plumbed through to a keryx_orders entry leg when set.
     Bracket order ids are bigints (renamed from text in migration 145).
     """
     trade_id = uuid4()
@@ -351,7 +351,7 @@ async def insert_test_trade(
 
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account,
             status, pnl_points, closed_at, opened_at, backtest_run_id,
             exit_settings, remaining_quantity, initial_quantity
@@ -381,7 +381,7 @@ async def insert_test_trade(
     if needs_bracket:
         bracket_row = await db.fetchrow(
             """
-            INSERT INTO trade_brackets (
+            INSERT INTO keryx_brackets (
                 trade_id, tp_rank, quantity,
                 ibkr_entry_order_id, ibkr_stop_order_id
             ) VALUES ($1, 1, $2, $3, $4)
@@ -393,12 +393,12 @@ async def insert_test_trade(
             ibkr_stop_order_id,
         )
         bracket_id = bracket_row["id"] if bracket_row else None
-    # Plumb limit_price to a trade_orders_keryx entry leg (post-migration 145
+    # Plumb limit_price to a keryx_orders entry leg (post-migration 145
     # source of truth for pending LMT entry intent).
     if limit_price is not None and bracket_id is not None:
         await db.execute(
             """
-            INSERT INTO trade_orders_keryx (
+            INSERT INTO keryx_orders (
                 trade_id, bracket_id, order_role, order_type,
                 intended_price, intended_quantity, tif, ibkr_order_id
             ) VALUES ($1, $2, 'entry', 'LMT', $3, $4, 'GTC', $5)

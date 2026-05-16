@@ -1,6 +1,6 @@
 """Unit tests for IBKRExecutionService._store_order_event().
 
-Covers the IBTrade → trade_orders_ibkr upsert path: the projection of
+Covers the IBTrade → ibkr_orders upsert path: the projection of
 ib_async fields onto the repository input, the ibkr_perm_id=0 skip rule, and
 trade_id resolution via the existing entry/stop/exit_order_ids lookup.
 """
@@ -274,7 +274,7 @@ class TestStoreOrderEvent:
         an aux-only change at IBKR (operator edits SL via the IBKR mobile
         app, or BC issues a modify the broker accepts price-side only)
         looked identical to the cached state and ``_store_order_event``
-        early-returned — never persisting to ``trade_orders_ibkr`` and
+        early-returned — never persisting to ``ibkr_orders`` and
         never running the B2 pending-clear check.
 
         Fix: aux_price and limit_price participate in the cache key.

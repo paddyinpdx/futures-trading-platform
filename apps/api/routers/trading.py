@@ -91,7 +91,7 @@ from utils.validation import parse_uuid
 router = APIRouter(prefix="/trades", tags=["Trades"])
 
 # Pending-edit cancel-and-recreate flow waits for the broker cancel to
-# propagate to trade_orders_ibkr.status before reset_pending_for_resubmit
+# propagate to ibkr_orders.status before reset_pending_for_resubmit
 # runs (whose DELETE guard requires no non-terminal references to the
 # bracket's orderIds). Without this wait, the DELETE skips, the bracket
 # stays, and the subsequent submit_bracket hits UNIQUE(trade_id, tp_rank).
@@ -839,7 +839,7 @@ async def cancel_pending_trade(
 
     await repos.trades.cancel_trade(trade_uuid)
 
-    entry_legs = await repos.trade_orders_keryx.get_for_trade(trade_uuid)
+    entry_legs = await repos.keryx_orders.get_for_trade(trade_uuid)
     intended_price = next(
         (leg.get("intended_price") for leg in entry_legs if leg.get("order_role") == "entry"),
         None,
@@ -938,9 +938,9 @@ async def update_trade_price_profit_target(
         raise HTTPException(status_code=422, detail=str(e)) from e
 
     # Preserve the qty=0 'remainder' slot if the user didn't replace it. IBKR
-    # bracket TP order IDs live on `trade_brackets.ibkr_tp_order_id` (the
+    # bracket TP order IDs live on `keryx_brackets.ibkr_tp_order_id` (the
     # post-migration bigint denorm cache; canonical Keryx-intent is on
-    # trade_orders_keryx), NOT on `targets[].order_id`, so there's no orderId
+    # keryx_orders), NOT on `targets[].order_id`, so there's no orderId
     # pointer to carry across edits.
     existing_remainder = [
         t for t in existing_targets if isinstance(t, dict) and t.get("level") == "remainder"
@@ -1161,9 +1161,9 @@ async def update_pending_trade(
         updates["direction"] = body.direction
     # limit_price isn't a trades column — we still update entry_price
     # (the alert-time anchor) when the limit changes, then write the new
-    # limit_price to trade_orders_keryx after the resubmit lands. SL/TP
+    # limit_price to keryx_orders after the resubmit lands. SL/TP
     # prices are config-only in exit_settings; live values live on
-    # trade_orders_keryx and the resubmit path repopulates them.
+    # keryx_orders and the resubmit path repopulates them.
     if body.limit_price is not None:
         updates["entry_price"] = body.limit_price
     if body.quantity is not None:
@@ -1202,15 +1202,15 @@ async def update_pending_trade(
                 ),
             )
 
-        # Wait for the broker cancel to propagate to trade_orders_ibkr.status
+        # Wait for the broker cancel to propagate to ibkr_orders.status
         # before reset_pending_for_resubmit. See module-level comment on
         # _CANCEL_PROPAGATION_TIMEOUT_S for the race-window background.
         loop = asyncio.get_event_loop()
         deadline = loop.time() + _CANCEL_PROPAGATION_TIMEOUT_S
-        non_terminal = await repos.trade_orders_ibkr.count_non_terminal_for_trade(trade_uuid)
+        non_terminal = await repos.ibkr_orders.count_non_terminal_for_trade(trade_uuid)
         while non_terminal > 0 and loop.time() < deadline:
             await asyncio.sleep(_CANCEL_PROPAGATION_POLL_INTERVAL_S)
-            non_terminal = await repos.trade_orders_ibkr.count_non_terminal_for_trade(trade_uuid)
+            non_terminal = await repos.ibkr_orders.count_non_terminal_for_trade(trade_uuid)
         if non_terminal > 0:
             raise HTTPException(
                 status_code=502,
@@ -1239,9 +1239,9 @@ async def update_pending_trade(
 
         # exit_settings is config-only. The intended stop price for resubmit
         # comes from body.price_stop_loss if the operator provided one;
-        # otherwise carry the previous trade_orders_keryx stop_loss intent
+        # otherwise carry the previous keryx_orders stop_loss intent
         # forward.
-        keryx_pre = await repos.trade_orders_keryx.get_for_trade(trade_uuid)
+        keryx_pre = await repos.keryx_orders.get_for_trade(trade_uuid)
         prev_stop_intent = next(
             (leg for leg in keryx_pre if leg.get("order_role") == "stop_loss"),
             None,
@@ -1336,7 +1336,7 @@ async def update_pending_trade(
         # (The broker-recreate path above repopulates intents via
         # _place_broker_orders_for_trade.)
         if body.limit_price is not None or body.quantity is not None:
-            entry_legs_pre = await repos.trade_orders_keryx.get_for_trade(trade_uuid)
+            entry_legs_pre = await repos.keryx_orders.get_for_trade(trade_uuid)
             entry_leg = next(
                 (leg for leg in entry_legs_pre if leg.get("order_role") == "entry"),
                 None,
@@ -1344,7 +1344,7 @@ async def update_pending_trade(
             if entry_leg is not None:
                 leg_id = entry_leg.get("id")
                 if leg_id is not None:
-                    await repos.trade_orders_keryx.update_intent(
+                    await repos.keryx_orders.update_intent(
                         leg_id,
                         intended_price=(
                             float(body.limit_price) if body.limit_price is not None else None
@@ -1354,7 +1354,7 @@ async def update_pending_trade(
                         ),
                     )
 
-        entry_legs_after = await repos.trade_orders_keryx.get_for_trade(trade_uuid)
+        entry_legs_after = await repos.keryx_orders.get_for_trade(trade_uuid)
         limit_price = next(
             (
                 leg.get("intended_price")
@@ -1835,7 +1835,7 @@ async def get_trade_executions(
     if not trade:
         raise TradeNotFoundError(trade_id)
 
-    executions = await repos.trade_executions_ibkr.get_by_trade_id(trade_uuid)
+    executions = await repos.ibkr_executions.get_by_trade_id(trade_uuid)
 
     items = []
     for ex in executions:

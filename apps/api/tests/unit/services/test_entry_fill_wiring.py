@@ -103,7 +103,7 @@ async def _insert_pending_trade(db, *, quantity: int = 2):
     exit_settings = json.dumps({"stop_loss": {"price": 6040.0}, "targets": targets})
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status,
             remaining_quantity, initial_quantity,
             opened_at, exit_settings
@@ -144,11 +144,11 @@ class TestEntryFillCallbackWiring:
             mock_ibkr,
             repo,
             logger,
-            exec_repo=repos.trade_executions_ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
+            exec_repo=repos.ibkr_executions,
+            keryx_orders_repo=repos.keryx_orders,
         )
 
-        # Place native brackets so trade_brackets rows exist with order IDs.
+        # Place native brackets so keryx_brackets rows exist with order IDs.
         trade = await repo.get_trade_by_id(trade_id)
         assert trade is not None
         await bracket.submit_bracket(trade, stop_price=6040.0)
@@ -188,8 +188,8 @@ class TestEntryFillCallbackWiring:
             mock_ibkr,
             repo,
             logger,
-            exec_repo=repos.trade_executions_ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
+            exec_repo=repos.ibkr_executions,
+            keryx_orders_repo=repos.keryx_orders,
         )
 
         trade = await repo.get_trade_by_id(trade_id)
@@ -199,7 +199,7 @@ class TestEntryFillCallbackWiring:
         # Tamper: make this bracket's qty=2 so a cum_qty=1 fill is partial.
         brackets = await repo.get_brackets_for_trade(trade_id)
         await db.execute(
-            "UPDATE trade_brackets SET quantity = 2 WHERE id = $1",
+            "UPDATE keryx_brackets SET quantity = 2 WHERE id = $1",
             brackets[0]["id"],
         )
         first_parent_oid = int(brackets[0]["ibkr_entry_order_id"])

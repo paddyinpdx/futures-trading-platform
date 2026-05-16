@@ -351,7 +351,7 @@ class TestDataHelper:
         _ = price_source
         await self.pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status,
                 peak_pnl_pts, max_drawdown_pts, tighter_stop_triggered,
@@ -512,7 +512,7 @@ class TestDataHelper:
             """
             SELECT id, ticker, direction, entry_price, exit_price,
                    pnl_points, status, backtest_run_id, initial_quantity
-            FROM trades
+            FROM keryx_trades
             WHERE backtest_run_id = $1::uuid
             ORDER BY opened_at
             """,
@@ -533,7 +533,7 @@ class TestDataHelper:
         # Delete trades (foreign key to trade_alert_qualifications)
         if self._created_trades:
             await self.pool.execute(
-                "DELETE FROM trades WHERE id = ANY($1::uuid[])",
+                "DELETE FROM keryx_trades WHERE id = ANY($1::uuid[])",
                 self._created_trades,
             )
             self._created_trades = []

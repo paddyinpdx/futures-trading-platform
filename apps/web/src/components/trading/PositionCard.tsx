@@ -109,7 +109,7 @@ function bracketStateColor(state: string): string {
  * (parent + SL + TP). Shows the derived bracket state, SL price + order id,
  * and TP price + order id. Read-only/informational — edits still go through
  * the trade-level Target/Stop blocks above. Post-migration 145: per-leg
- * status is derived server-side from trade_orders_keryx + trade_orders_ibkr.
+ * status is derived server-side from keryx_orders + ibkr_orders.
  */
 function BracketRows(
   { brackets, targets, stopPrice }: {
@@ -134,7 +134,7 @@ function BracketRows(
                 'px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap',
                 bracketStateColor(derivedState),
               )}
-              title='Derived from trade_orders_keryx + trade_orders_ibkr'
+              title='Derived from keryx_orders + ibkr_orders'
             >
               {derivedState}
             </span>
@@ -981,7 +981,7 @@ export function PositionCard({
           {
             /* Per-slot IBKR brackets (parallel-native-brackets, Chunk 7).
               Shown for any position the API returned brackets for — open trades
-              and pending LMTs both have rows in trade_brackets once submitted. */
+              and pending LMTs both have rows in keryx_brackets once submitted. */
           }
           {!isClosed && position.brackets && position.brackets.length > 0 && (
             <BracketRows

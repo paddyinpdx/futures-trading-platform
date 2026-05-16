@@ -119,7 +119,7 @@ class TestPartialCloseTrade:
 
         # Verify DB: remaining_quantity updated
         row = await db.fetchrow(
-            "SELECT remaining_quantity FROM trades WHERE id = $1", UUID(trade_id)
+            "SELECT remaining_quantity FROM keryx_trades WHERE id = $1", UUID(trade_id)
         )
         assert row["remaining_quantity"] == 3
 
@@ -224,7 +224,7 @@ class TestPartialCloseTrade:
 
         # remaining_quantity must be unchanged (atomic guard rejected the update)
         row = await db.fetchrow(
-            "SELECT remaining_quantity, status FROM trades WHERE id = $1", UUID(trade_id)
+            "SELECT remaining_quantity, status FROM keryx_trades WHERE id = $1", UUID(trade_id)
         )
         assert row["remaining_quantity"] == 2
         assert row["status"] == "open"
@@ -249,7 +249,7 @@ class TestPartialCloseTrade:
         assert result["trade_closed"] is True
 
         # Verify trade is actually closed in DB
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
+        row = await db.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", UUID(trade_id))
         assert row["status"] == "closed"
 
     @pytest.mark.asyncio
@@ -332,7 +332,7 @@ class TestPartialCloseTrade:
 
         # Remaining quantity should be 3 (5 - 1 - 1)
         row = await db.fetchrow(
-            "SELECT remaining_quantity FROM trades WHERE id = $1", UUID(trade_id)
+            "SELECT remaining_quantity FROM keryx_trades WHERE id = $1", UUID(trade_id)
         )
         assert row["remaining_quantity"] == 3
 
@@ -380,7 +380,9 @@ class TestPartialCloseTrade:
         )
 
         # Verify target is marked filled, remainder still pending
-        row = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
+        row = await db.fetchrow(
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
         es = row["exit_settings"]
         if isinstance(es, str):
             es = json.loads(es)
@@ -426,7 +428,9 @@ class TestPartialCloseTrade:
         )
 
         # Verify target is still pending
-        row = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
+        row = await db.fetchrow(
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
         es = row["exit_settings"]
         if isinstance(es, str):
             es = json.loads(es)
@@ -500,7 +504,7 @@ class TestPartialCloseTradeConcurrency:
 
             async with unit_db_pool.acquire() as conn:
                 trade_row = await conn.fetchrow(
-                    "SELECT remaining_quantity, status FROM trades WHERE id = $1", trade_id
+                    "SELECT remaining_quantity, status FROM keryx_trades WHERE id = $1", trade_id
                 )
                 exit_rows = await conn.fetch(
                     "SELECT exit_sequence, quantity, pnl_points FROM trade_exits "
@@ -572,7 +576,7 @@ class TestPartialCloseTradeConcurrency:
 
             async with unit_db_pool.acquire() as conn:
                 trade_row = await conn.fetchrow(
-                    "SELECT remaining_quantity, status FROM trades WHERE id = $1", trade_id
+                    "SELECT remaining_quantity, status FROM keryx_trades WHERE id = $1", trade_id
                 )
                 exit_count = await conn.fetchval(
                     "SELECT COUNT(*) FROM trade_exits WHERE trade_id = $1", trade_id
@@ -652,7 +656,7 @@ class TestCloseFromExistingExits:
         assert result is not None, "race-stuck trade must be recovered"
 
         row = await db.fetchrow(
-            "SELECT status, remaining_quantity, exit_price FROM trades WHERE id = $1",
+            "SELECT status, remaining_quantity, exit_price FROM keryx_trades WHERE id = $1",
             UUID(trade_id),
         )
         assert row["status"] == "closed"
@@ -706,7 +710,7 @@ class TestCloseFromExistingExits:
         assert result is None, "must not finalize when exits sum < initial"
 
         row = await db.fetchrow(
-            "SELECT status, remaining_quantity FROM trades WHERE id = $1", UUID(trade_id)
+            "SELECT status, remaining_quantity FROM keryx_trades WHERE id = $1", UUID(trade_id)
         )
         assert row["status"] == "open", f"trade must stay open; got {row['status']}"
         assert row["remaining_quantity"] == 1

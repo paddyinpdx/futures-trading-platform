@@ -93,7 +93,9 @@ class TestMarkTargetFilled:
         repo = TradeRepository(db)
         await repo.mark_target_filled(UUID(trade_id), 30.0, "custom")
 
-        trade = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
+        trade = await db.fetchrow(
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
         es = json.loads(trade["exit_settings"])
         assert es["targets"][0]["status"] == "filled"
         assert es["targets"][1]["status"] == "pending"
@@ -113,7 +115,9 @@ class TestMarkTargetFilled:
         repo = TradeRepository(db)
         await repo.mark_target_filled(UUID(trade_id), 40.0, "custom")
 
-        trade = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
+        trade = await db.fetchrow(
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
         es = json.loads(trade["exit_settings"])
         assert es["targets"][0]["status"] == "pending"  # 120.0 untouched
         assert es["targets"][1]["status"] == "filled"  # 40.0 marked
@@ -132,7 +136,9 @@ class TestMarkTargetFilled:
         repo = TradeRepository(db)
         await repo.mark_target_filled(UUID(trade_id), 50.0, "D21EMA")
 
-        trade = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
+        trade = await db.fetchrow(
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
         es = json.loads(trade["exit_settings"])
         assert es["targets"][0]["status"] == "pending"  # custom untouched
         assert es["targets"][1]["status"] == "filled"  # D21EMA marked
@@ -161,7 +167,9 @@ class TestMarkTargetFilled:
         repo = TradeRepository(db)
         await repo.mark_target_filled(UUID(trade_id), 30.0, "custom")
 
-        trade = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
+        trade = await db.fetchrow(
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
         es = json.loads(trade["exit_settings"])
         assert es["targets"][0]["status"] == "filled"
 
@@ -178,7 +186,9 @@ class TestMarkTargetFilled:
         repo = TradeRepository(db)
         await repo.mark_target_filled(UUID(trade_id), 100.0, "remainder")
 
-        trade = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
+        trade = await db.fetchrow(
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
         es = json.loads(trade["exit_settings"])
         assert es["targets"][0]["status"] == "filled"
 
@@ -215,7 +225,9 @@ class TestMonitoringTargetConsumption:
 
         # Simulate consumption (fixture state — production path covered elsewhere)
         repo = TradeRepository(db)
-        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
+        await db.execute(
+            "UPDATE keryx_trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id)
+        )
         await repo.mark_target_filled(UUID(trade_id), 30.0, "custom")
 
         # Tick 2: same price, should NOT re-trigger
@@ -248,7 +260,9 @@ class TestMonitoringTargetConsumption:
 
         # Consume first target (fixture state)
         repo = TradeRepository(db)
-        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
+        await db.execute(
+            "UPDATE keryx_trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id)
+        )
         await repo.mark_target_filled(UUID(trade_id), 30.0, "custom")
 
         # Tick 2: same price, first doesn't re-fire
@@ -319,7 +333,9 @@ class TestMixedOriginTargets:
 
         # Consume KL TP (fixture state)
         repo = TradeRepository(db)
-        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
+        await db.execute(
+            "UPDATE keryx_trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id)
+        )
         await repo.mark_target_filled(UUID(trade_id), 20.0, "POC")
 
         # Tick 2: manual target triggers
@@ -353,7 +369,9 @@ class TestMixedOriginTargets:
         result1 = await svc.check_exits("MES", 6025.0, time_context=tc)
         assert len(result1.partial_close_exits) == 1
         assert result1.partial_close_exits[0].exit_reason == "tp:POC"
-        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
+        await db.execute(
+            "UPDATE keryx_trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id)
+        )
         await repo.mark_target_filled(UUID(trade_id), 20.0, "POC")
 
         # Manual fires
@@ -361,7 +379,9 @@ class TestMixedOriginTargets:
         assert len(result2.partial_close_exits) == 1
         assert result2.partial_close_exits[0].exit_reason == "tp:custom"
         assert result2.partial_close_exits[0].quantity == 2
-        await db.execute("UPDATE trades SET remaining_quantity = 7 WHERE id = $1", UUID(trade_id))
+        await db.execute(
+            "UPDATE keryx_trades SET remaining_quantity = 7 WHERE id = $1", UUID(trade_id)
+        )
         await repo.mark_target_filled(UUID(trade_id), 40.0, "custom")
 
         # Remainder fires (all remaining = 7)
@@ -540,7 +560,9 @@ class TestEdgeCases:
 
         # Consume (fixture state)
         repo = TradeRepository(db)
-        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
+        await db.execute(
+            "UPDATE keryx_trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id)
+        )
         await repo.mark_target_filled(UUID(trade_id), 62.01, "custom")
 
         # Tick 2: first target consumed, second not reached
@@ -586,7 +608,9 @@ class TestEdgeCases:
 
         # Consume the 40 pt target (fixture state)
         repo = TradeRepository(db)
-        await db.execute("UPDATE trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id))
+        await db.execute(
+            "UPDATE keryx_trades SET remaining_quantity = 9 WHERE id = $1", UUID(trade_id)
+        )
         await repo.mark_target_filled(UUID(trade_id), 40.0, "custom")
 
         # Same price — zero exits (40 pt consumed, 120 pt not reached)
@@ -594,7 +618,9 @@ class TestEdgeCases:
         assert len(result2.partial_close_exits) == 0
 
         # Verify 120 pt target is still pending
-        trade = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
+        trade = await db.fetchrow(
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
         es = json.loads(trade["exit_settings"])
         d21 = [t for t in es["targets"] if t["level"] == "D21EMA"][0]
         assert d21["status"] == "pending"

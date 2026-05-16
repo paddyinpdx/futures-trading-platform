@@ -117,9 +117,9 @@ async def test_backtest_skips_broker_placement(db, mock_ibkr):
         )
 
     mock_ibkr.place_native_bracket.assert_not_called()
-    row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", trade["id"])
+    row = await db.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade["id"])
     assert row["status"] == "pending"
-    brackets = await db.fetch("SELECT 1 FROM trade_brackets WHERE trade_id = $1", trade["id"])
+    brackets = await db.fetch("SELECT 1 FROM keryx_brackets WHERE trade_id = $1", trade["id"])
     assert len(brackets) == 0
 
 
@@ -161,7 +161,7 @@ async def test_live_missing_stop_raises_before_insert(db, mock_ibkr):
             )
 
     mock_ibkr.place_native_bracket.assert_not_called()
-    rows = await db.fetch("SELECT status FROM trades WHERE ticker = 'MES'")
+    rows = await db.fetch("SELECT status FROM keryx_trades WHERE ticker = 'MES'")
     assert len(rows) == 0
 
 
@@ -211,8 +211,8 @@ async def test_live_submit_failure_raises_and_cancels_row(db, mock_ibkr):
     mock_ibkr.place_native_bracket.assert_awaited()
     # Post-migration 145: bracket_state was folded into trades.status. A
     # cancelled trade has status='cancelled'; the per-bracket sub-states
-    # are now derived from trade_orders_keryx + trade_orders_ibkr.
-    rows = await db.fetch("SELECT status FROM trades WHERE ticker = 'MES'")
+    # are now derived from keryx_orders + ibkr_orders.
+    rows = await db.fetch("SELECT status FROM keryx_trades WHERE ticker = 'MES'")
     assert any(r["status"] == "cancelled" for r in rows)
 
 
@@ -223,7 +223,7 @@ async def test_live_success_places_parent_and_publishes_second_event(db, mock_ib
     is queued at IBKR).
 
     Post-migration 145 the per-bracket 'awaiting_entry' substate is derived
-    from trade_orders_keryx + broker truth, not stored on the trade row. The
+    from keryx_orders + broker truth, not stored on the trade row. The
     invariants we assert here are the observable ones: trade is pending, a
     bracket row exists, and the entry orderId on the bracket matches the
     mocked IBKR return.
@@ -262,12 +262,12 @@ async def test_live_success_places_parent_and_publishes_second_event(db, mock_ib
 
     mock_ibkr.place_native_bracket.assert_awaited()
     row = await db.fetchrow(
-        "SELECT status FROM trades WHERE id = $1",
+        "SELECT status FROM keryx_trades WHERE id = $1",
         UUID(str(trade["id"])),
     )
     assert row["status"] == "pending"
     brackets = await db.fetch(
-        "SELECT ibkr_entry_order_id FROM trade_brackets WHERE trade_id = $1 ORDER BY tp_rank",
+        "SELECT ibkr_entry_order_id FROM keryx_brackets WHERE trade_id = $1 ORDER BY tp_rank",
         UUID(str(trade["id"])),
     )
     assert len(brackets) == 1, "qty=1 trade → 1 bracket"

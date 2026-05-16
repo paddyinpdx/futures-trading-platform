@@ -1,6 +1,6 @@
 """Tests for _check_ghost_bracket_fills auto-recovery.
 
-When a bracket-child fill lands in trade_executions_ibkr but the owning
+When a bracket-child fill lands in ibkr_executions but the owning
 bracket never transitions to terminal (missed execDetailsEvent, callback
 unwired, reconnect race), the reconciler retroactively invokes
 handle_sl_fill / handle_tp_fill. The per-bracket handlers are idempotent

@@ -218,7 +218,7 @@ class AlertRepository(BaseRepository):
                 eq.trade_skip_reason,
                 eq.backtest_run_id,
                 EXISTS (
-                    SELECT 1 FROM trades t
+                    SELECT 1 FROM keryx_trades t
                     {traded_filter}
                       AND t.status IN ('open', 'closed', 'closing')
                 ) as traded,
@@ -348,7 +348,7 @@ class AlertRepository(BaseRepository):
                 a.metadata,
                 c.id as trade_alert_qualification_id,
                 EXISTS (
-                    SELECT 1 FROM trades t
+                    SELECT 1 FROM keryx_trades t
                     JOIN trade_alert_qualifications c2 ON t.trade_alert_qualification_id = c2.id
                     WHERE c2.trade_alert_id = a.id AND t.status IN ('open', 'closed', 'closing')
                 ) as traded
@@ -785,7 +785,7 @@ class AlertRepository(BaseRepository):
                 COUNT(CASE WHEN q.trade_skip_reason IS NOT NULL THEN 1 END) as skipped
             FROM trade_alert_qualifications q
             JOIN trade_alerts ta ON q.trade_alert_id = ta.id
-            LEFT JOIN trades t ON t.trade_alert_qualification_id = q.id
+            LEFT JOIN keryx_trades t ON t.trade_alert_qualification_id = q.id
             WHERE q.backtest_run_id = $1
             AND ta.created_at >= $2
             AND ta.created_at < $3
@@ -854,7 +854,7 @@ class AlertRepository(BaseRepository):
                 COUNT(CASE WHEN q.trade_skip_reason IS NOT NULL THEN 1 END) as skipped
             FROM trade_alert_qualifications q
             JOIN trade_alerts ta ON q.trade_alert_id = ta.id
-            LEFT JOIN trades t ON t.trade_alert_qualification_id = q.id
+            LEFT JOIN keryx_trades t ON t.trade_alert_qualification_id = q.id
             WHERE q.backtest_run_id IS NULL
             AND ta.created_at >= $1
             AND ta.created_at < $2
@@ -1267,7 +1267,7 @@ class AlertRepository(BaseRepository):
         # First delete trades that reference qualifications for these alerts
         await self.execute(
             """
-            DELETE FROM trades WHERE trade_alert_qualification_id IN (
+            DELETE FROM keryx_trades WHERE trade_alert_qualification_id IN (
                 SELECT taq.id FROM trade_alert_qualifications taq
                 JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
                 WHERE ta.source = ANY($1)
@@ -1346,7 +1346,7 @@ class AlertRepository(BaseRepository):
         # First delete trades that reference qualifications for these alerts
         await self.execute(
             """
-            DELETE FROM trades WHERE trade_alert_qualification_id IN (
+            DELETE FROM keryx_trades WHERE trade_alert_qualification_id IN (
                 SELECT taq.id FROM trade_alert_qualifications taq
                 JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
                 WHERE ta.source = ANY($1)

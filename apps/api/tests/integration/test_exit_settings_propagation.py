@@ -116,7 +116,7 @@ class TestStopLossPriceResolution:
             # 5. Create trade with resolved exit_settings
             await db_pool.execute(
                 """
-                INSERT INTO trades (
+                INSERT INTO keryx_trades (
                     id, trade_alert_qualification_id, ticker, trading_account, direction,
                     entry_price, exit_settings, status, quantity, price_source
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -135,7 +135,7 @@ class TestStopLossPriceResolution:
 
             # 6. Verify DATABASE state - this is the critical check
             row = await db_pool.fetchrow(
-                "SELECT exit_settings FROM trades WHERE id = $1",
+                "SELECT exit_settings FROM keryx_trades WHERE id = $1",
                 trade_id,
             )
 
@@ -152,7 +152,7 @@ class TestStopLossPriceResolution:
 
         finally:
             # Clean up in correct order (foreign key constraints)
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute(
                 "DELETE FROM trade_alert_qualifications WHERE id = $1", qualification_id
             )
@@ -300,7 +300,7 @@ class TestAllExitTypesPropagate:
             # 6. Create trade and verify DB state
             await db_pool.execute(
                 """
-                INSERT INTO trades (
+                INSERT INTO keryx_trades (
                     id, trade_alert_qualification_id, ticker, trading_account, direction,
                     entry_price, exit_settings, status, quantity, price_source
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -318,7 +318,7 @@ class TestAllExitTypesPropagate:
             )
 
             row = await db_pool.fetchrow(
-                "SELECT exit_settings FROM trades WHERE id = $1",
+                "SELECT exit_settings FROM keryx_trades WHERE id = $1",
                 trade_id,
             )
 
@@ -335,7 +335,7 @@ class TestAllExitTypesPropagate:
             assert db_exit_settings["stop_loss"]["tighter"]["trigger_points"] == 10.0
 
         finally:
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute(
                 "DELETE FROM trade_alert_qualifications WHERE id = $1", qualification_id
             )

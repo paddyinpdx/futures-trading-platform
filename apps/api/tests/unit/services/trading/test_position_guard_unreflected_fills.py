@@ -43,16 +43,16 @@ def _make_service(
     unreflected_fills: list[dict] | None = None,
     unreflected_raises: bool = False,
 ) -> TradeService:
-    """Build a minimal TradeService with mocked repos.trade_executions_ibkr."""
+    """Build a minimal TradeService with mocked repos.ibkr_executions."""
     svc = TradeService(MagicMock(), SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
     svc.repos = MagicMock()
-    svc.repos.trade_executions_ibkr = MagicMock()
+    svc.repos.ibkr_executions = MagicMock()
     if unreflected_raises:
-        svc.repos.trade_executions_ibkr.find_unreflected_bracket_fills = AsyncMock(
+        svc.repos.ibkr_executions.find_unreflected_bracket_fills = AsyncMock(
             side_effect=Exception("boom")
         )
     else:
-        svc.repos.trade_executions_ibkr.find_unreflected_bracket_fills = AsyncMock(
+        svc.repos.ibkr_executions.find_unreflected_bracket_fills = AsyncMock(
             return_value=unreflected_fills or []
         )
     svc._trade_logger = MagicMock()
@@ -70,7 +70,7 @@ class TestPositionGuardUnreflectedFills:
 
     @pytest.mark.asyncio
     async def test_aborts_when_unreflected_bracket_fill_exists(self):
-        """Bracket SL fill in trade_executions_ibkr but bracket still 'open' →
+        """Bracket SL fill in ibkr_executions but bracket still 'open' →
         guard returns False without querying IBKR positions.
         """
         trade_id = uuid4()

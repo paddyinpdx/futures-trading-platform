@@ -229,7 +229,7 @@ class TestProfitTargetWithAutoTargets:
             "targets": auto_targets,
         }
         await db_pool.execute(
-            "UPDATE trades SET exit_settings = $1 WHERE id = $2::uuid",
+            "UPDATE keryx_trades SET exit_settings = $1 WHERE id = $2::uuid",
             json.dumps(exit_settings),
             trade_id,
         )
@@ -302,7 +302,7 @@ class TestProfitTargetWithAutoTargets:
         assert response.status_code == 200
 
         row = await db_pool.fetchval(
-            "SELECT exit_settings FROM trades WHERE id = $1::uuid", trade_id
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1::uuid", trade_id
         )
         stored = json.loads(row) if isinstance(row, str) else row
         stored_targets = stored.get("targets", [])
@@ -332,7 +332,7 @@ class TestProfitTargetWithAutoTargets:
         # after a partial fill, but we're testing that filled targets don't count.
         # Update remaining_quantity to reflect the partial fill.
         await db_pool.execute(
-            "UPDATE trades SET remaining_quantity = 1 WHERE id = $1::uuid", trade_id
+            "UPDATE keryx_trades SET remaining_quantity = 1 WHERE id = $1::uuid", trade_id
         )
 
         response = await client.patch(
@@ -343,7 +343,7 @@ class TestProfitTargetWithAutoTargets:
         assert response.status_code == 200
 
         row = await db_pool.fetchval(
-            "SELECT exit_settings FROM trades WHERE id = $1::uuid", trade_id
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1::uuid", trade_id
         )
         stored = json.loads(row) if isinstance(row, str) else row
         real_targets = [
@@ -393,7 +393,7 @@ class TestProfitTargetBracketInvariant:
             ],
         }
         await db_pool.execute(
-            "UPDATE trades SET exit_settings = $1 WHERE id = $2::uuid",
+            "UPDATE keryx_trades SET exit_settings = $1 WHERE id = $2::uuid",
             json.dumps(exit_settings),
             trade_id,
         )
@@ -437,7 +437,7 @@ class TestProfitTargetBracketInvariant:
         assert response.status_code == 200, response.json()
 
         row = await db_pool.fetchval(
-            "SELECT exit_settings FROM trades WHERE id = $1::uuid", trade_id
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1::uuid", trade_id
         )
         stored = json.loads(row) if isinstance(row, str) else row
         targets = stored.get("targets", [])
@@ -459,7 +459,7 @@ class TestProfitTargetBracketInvariant:
         assert response.status_code == 200, response.json()
 
         row = await db_pool.fetchval(
-            "SELECT exit_settings FROM trades WHERE id = $1::uuid", trade_id
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1::uuid", trade_id
         )
         stored = json.loads(row) if isinstance(row, str) else row
         targets = [t for t in stored.get("targets", []) if int(t.get("quantity", 0)) > 0]
@@ -488,7 +488,7 @@ class TestProfitTargetBracketInvariant:
         assert response.status_code == 200, response.json()
 
         row = await db_pool.fetchval(
-            "SELECT exit_settings FROM trades WHERE id = $1::uuid", trade_id
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1::uuid", trade_id
         )
         stored = json.loads(row) if isinstance(row, str) else row
         targets = [t for t in stored.get("targets", []) if int(t.get("quantity", 0)) > 0]

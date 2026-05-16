@@ -462,7 +462,7 @@ class BracketItem(BaseModel):
     back to the trade's ``targets[]`` for the TP price and reads
     ``stop.price`` for the SL price; the IBKR order IDs describe the live
     broker side. Per-leg / per-bracket status is no longer stored — the
-    backend derives bracket lifecycle from trade_orders_keryx + trade_orders_ibkr
+    backend derives bracket lifecycle from keryx_orders + ibkr_orders
     via BracketStateDerivation and surfaces the result in ``derived_state``.
     """
 
@@ -481,7 +481,7 @@ class BracketItem(BaseModel):
     derived_state: Optional[str] = Field(
         default=None,
         description=(
-            "Derived lifecycle state from trade_orders_keryx + trade_orders_ibkr: "
+            "Derived lifecycle state from keryx_orders + ibkr_orders: "
             "pending, awaiting_entry, open, modifying, closing, closed, cancelled. "
             "Not stored — computed at read time."
         ),
@@ -498,7 +498,7 @@ class TradeItem(BaseModel):
     """Trade item in a list (open trades from GET /trades).
 
     Quantity is surfaced as initial_quantity; limit_price for pending trades
-    is sourced from trade_orders_keryx (entry leg).
+    is sourced from keryx_orders (entry leg).
     """
 
     # Core identification
@@ -550,7 +550,7 @@ class TradeItem(BaseModel):
     # Management
     exit_settings: Optional[dict[str, Any]] = Field(
         default=None,
-        description="Resolved exit CONFIG (stop_loss, take_profit). Live SL/TP prices live on trade_orders_keryx.",
+        description="Resolved exit CONFIG (stop_loss, take_profit). Live SL/TP prices live on keryx_orders.",
     )
     manual: Optional[bool] = Field(default=None, description="Was trade manually created")
 
@@ -583,7 +583,7 @@ class PendingTradeItem(BaseModel):
 
     Uses the same base fields as open/closed trade responses (from
     transform_base_trade_fields + transform_target_fields), plus pending-specific
-    fields: limit_price (from trade_orders_keryx entry leg), exit_reason.
+    fields: limit_price (from keryx_orders entry leg), exit_reason.
     """
 
     id: Any = Field(description="Trade UUID")
@@ -598,7 +598,7 @@ class PendingTradeItem(BaseModel):
     # Pending-specific fields
     limit_price: Optional[float] = Field(
         default=None,
-        description="Limit entry price (sourced from trade_orders_keryx entry leg)",
+        description="Limit entry price (sourced from keryx_orders entry leg)",
     )
     exit_reason: Optional[str] = Field(
         default=None,
@@ -760,7 +760,7 @@ class BrokerSyncResponse(BaseModel):
 
 
 class BrokerOrderItem(BaseModel):
-    """One row from trade_orders_ibkr (full lifecycle of a single IBKR order).
+    """One row from ibkr_orders (full lifecycle of a single IBKR order).
 
     IBKR identifiers carry the `ibkr_` prefix; the Keryx-side linkage is
     `keryx_trade_id`.

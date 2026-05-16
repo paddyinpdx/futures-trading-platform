@@ -22,7 +22,7 @@ SELECT
     ROUND(AVG(outcome_pnl_pct), 2) as avg_pnl_pct,
     ROUND(AVG(max_favorable_pnl_pct), 2) as avg_peak_pnl_pct,
     ROUND(AVG(max_adverse_pnl_pct), 2) as avg_drawdown_pct
-FROM trades
+FROM keryx_trades
 WHERE outcome IS NOT NULL
   AND entry_conditions_score IS NOT NULL
 GROUP BY 1
@@ -39,7 +39,7 @@ SELECT
     ROUND(100.0 * SUM(CASE WHEN outcome = 'hit_target' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) as win_rate_pct,
     ROUND(AVG(outcome_pnl_pct), 2) as avg_pnl_pct,
     ROUND(AVG(max_favorable_pnl_pct), 2) as avg_peak_pnl_pct
-FROM trades
+FROM keryx_trades
 WHERE outcome IS NOT NULL
   AND entry_time_of_day IS NOT NULL
 GROUP BY 1
@@ -60,7 +60,7 @@ SELECT
     SUM(CASE WHEN outcome = 'hit_target' THEN 1 ELSE 0 END) as wins,
     ROUND(100.0 * SUM(CASE WHEN outcome = 'hit_target' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) as win_rate_pct,
     ROUND(AVG(outcome_pnl_pct), 2) as avg_pnl_pct
-FROM trades
+FROM keryx_trades
 WHERE outcome IS NOT NULL
   AND entry_nearest_level_distance IS NOT NULL
 GROUP BY 1
@@ -80,7 +80,7 @@ SELECT
     SUM(CASE WHEN outcome = 'hit_target' THEN 1 ELSE 0 END) as wins,
     ROUND(100.0 * SUM(CASE WHEN outcome = 'hit_target' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) as win_rate_pct,
     ROUND(AVG(outcome_pnl_pct), 2) as avg_pnl_pct
-FROM trades
+FROM keryx_trades
 WHERE outcome IS NOT NULL
 GROUP BY 1
 ORDER BY 4 DESC NULLS LAST;
@@ -94,7 +94,7 @@ WITH tag_analysis AS (
         unnest(string_to_array(tags, ',')) as tag,
         outcome,
         outcome_pnl_pct
-    FROM trades
+    FROM keryx_trades
     WHERE outcome IS NOT NULL
       AND tags IS NOT NULL
       AND tags != ''
@@ -122,7 +122,7 @@ SELECT
     SUM(CASE WHEN outcome = 'hit_target' THEN 1 ELSE 0 END) as wins,
     ROUND(100.0 * SUM(CASE WHEN outcome = 'hit_target' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) as win_rate_pct,
     ROUND(AVG(outcome_pnl_pct), 2) as avg_pnl_pct
-FROM trades
+FROM keryx_trades
 WHERE outcome IS NOT NULL
   AND entry_conditions_score IS NOT NULL
   AND entry_time_of_day IS NOT NULL
@@ -142,7 +142,7 @@ SELECT
     ROUND(100.0 * SUM(CASE WHEN outcome = 'hit_target' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) as win_rate_pct,
     ROUND(AVG(outcome_pnl_pct), 2) as avg_pnl_pct,
     ROUND(AVG(entry_conditions_score), 1) as avg_entry_conditions_score
-FROM trades
+FROM keryx_trades
 WHERE outcome IS NOT NULL
   AND opened_at >= CURRENT_DATE - INTERVAL '30 days'
 GROUP BY 1
@@ -159,7 +159,7 @@ WITH blocked_analysis AS (
             WHEN tags LIKE '%blocked:%' THEN 'Blocked'
             ELSE 'Not Blocked'
         END as was_blocked
-    FROM trades
+    FROM keryx_trades
     WHERE outcome IS NOT NULL
 )
 SELECT
@@ -183,7 +183,7 @@ SELECT
     ROUND(AVG(mc.volatility_percentile), 1) as avg_vol_pct,
     COUNT(DISTINCT mc.momentum_state) as momentum_states,
     STRING_AGG(DISTINCT mc.momentum_state, ', ') as momentum_states_list
-FROM trades t
+FROM keryx_trades t
 JOIN market_conditions mc ON
     mc.ticker = t.ticker
     AND mc.timestamp >= t.opened_at - INTERVAL '5 minutes'

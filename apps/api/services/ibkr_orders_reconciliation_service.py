@@ -1,13 +1,13 @@
 """IBKR Orders Reconciliation Service.
 
-Mirrors IBKR's Orders tab: refreshes ``trade_orders_ibkr`` (broker mirror)
+Mirrors IBKR's Orders tab: refreshes ``ibkr_orders`` (broker mirror)
 against live ``get_open_orders`` (broker truth) on a 30s cadence.
 
 Does three things:
   1. Broker-mirror refresh — non-terminal mirror rows get their price
      fields overwritten from ``ib.get_open_orders()`` (operator edits at
      IBKR mobile, or events we missed during a reconnect window). Intent
-     in ``trade_orders_keryx`` is never touched here — intent flows
+     in ``keryx_orders`` is never touched here — intent flows
      unidirectionally Keryx→IBKR.
   2. Stuck-pending surfacing — modifies that never confirmed within
      ``PENDING_TIMEOUT_SECONDS`` page priority-2.
@@ -23,8 +23,8 @@ from uuid import UUID
 
 from brokers.ibkr.client import IBKRClient
 from repositories.ibkr_errors import IbkrErrorRepository
-from repositories.trade_orders_ibkr import TradeOrderIbkrRepository
-from repositories.trade_orders_keryx import TradeOrderKeryxRepository
+from repositories.ibkr_orders import IbkrOrdersRepository
+from repositories.keryx_orders import KeryxOrdersRepository
 from services.pushover_service import send_push
 from utils.logger import log_error, log_info, log_warning
 
@@ -48,7 +48,7 @@ BENIGN_ORDER_EVENT_CODES: frozenset[int] = frozenset({202})
 
 
 class IBKROrdersReconciliationService:
-    """Reconcile ``trade_orders_keryx`` intent against IBKR broker truth.
+    """Reconcile ``keryx_orders`` intent against IBKR broker truth.
 
     Owns the IBKR ``errorEvent`` subscription — the client allows only one
     callback at a time and this service is the canonical consumer.
@@ -57,8 +57,8 @@ class IBKROrdersReconciliationService:
     def __init__(
         self,
         ibkr_client: IBKRClient,
-        keryx_orders_repo: TradeOrderKeryxRepository,
-        ibkr_orders_repo: TradeOrderIbkrRepository,
+        keryx_orders_repo: KeryxOrdersRepository,
+        ibkr_orders_repo: IbkrOrdersRepository,
         ibkr_errors_repo: IbkrErrorRepository,
     ) -> None:
         self._ibkr = ibkr_client
@@ -129,7 +129,7 @@ class IBKROrdersReconciliationService:
         This is the safety net for the event-handler path: if an
         ``openOrder`` event was missed (operator edit via IBKR mobile
         during a reconnect window, network blip), the 30s poll catches it
-        here. Intent in ``trade_orders_keryx`` is never touched — it
+        here. Intent in ``keryx_orders`` is never touched — it
         flows unidirectionally Keryx→IBKR; broker drift updates only the
         mirror.
 
@@ -281,7 +281,7 @@ class IBKROrdersReconciliationService:
                     "ibkr_error_code": int(error_code),
                     "ibkr_error_message": error_string,
                     "ibkr_order_id": int(req_id),
-                    "trade_orders_keryx_id": keryx_leg_id,
+                    "keryx_orders_id": keryx_leg_id,
                 }
             )
         except Exception as e:  # noqa: BLE001 — log but continue to push path

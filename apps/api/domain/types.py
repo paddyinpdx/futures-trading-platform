@@ -137,14 +137,14 @@ class BracketTPSlot(TypedDict):
 
 
 class BracketRow(TypedDict, total=False):
-    """A row from `trade_brackets` — one IBKR native bracket per Keryx trade-slot.
+    """A row from `keryx_brackets` — one IBKR native bracket per Keryx trade-slot.
 
     Each row represents (parent + SL + TP) for one TP slot of one trade.
     initial_quantity = sum of bracket quantities. parent qty == sl qty == tp qty
     within a bracket.
 
-    Per-bracket lifecycle state is derived from trade_orders_keryx +
-    trade_orders_ibkr joins (not stored on the row).
+    Per-bracket lifecycle state is derived from keryx_orders +
+    ibkr_orders joins (not stored on the row).
     """
 
     id: UUID
@@ -184,7 +184,7 @@ class TradeRow(TypedDict, total=False):
     Status is the single canonical lifecycle column with six values:
     'pending_approval', 'pending', 'open', 'closing', 'closed', 'cancelled'.
     Per-bracket transient states are derived from
-    trade_orders_keryx.pending_since (modifying) / ibkr_errors (degraded);
+    keryx_orders.pending_since (modifying) / ibkr_errors (degraded);
     emergency close substate is recorded on trade_exits.exit_reason.
     """
 
@@ -212,7 +212,7 @@ class TradeRow(TypedDict, total=False):
     # Scale-out
     remaining_quantity: int
     initial_quantity: int
-    # Surfaced from trade_orders_keryx.intended_price (entry leg) by repository
+    # Surfaced from keryx_orders.intended_price (entry leg) by repository
     # LATERAL joins or set in-memory before event publish — not a trades column.
     limit_price: Optional[Decimal]
 
@@ -241,7 +241,7 @@ class TradePnlRow(TypedDict):
 class PendingOrderSummaryDict(TypedDict):
     """Partial trade row for pending limit orders summary.
 
-    limit_price is sourced from trade_orders_keryx.intended_price WHERE
+    limit_price is sourced from keryx_orders.intended_price WHERE
     order_role='entry' (joined in the repository query — not a trades column).
     """
 
@@ -294,7 +294,7 @@ class TradeCreateInput(TypedDict, total=False):
 
     quantity here is the size-at-creation; the repository writes it to
     initial_quantity and remaining_quantity. limit_price is plumbed
-    through to the trade_orders_keryx entry leg by the repository (not
+    through to the keryx_orders entry leg by the repository (not
     stored on the trades row).
     """
 
@@ -891,8 +891,8 @@ class TradeLogRow(TypedDict, total=False):
     created_at: Optional[datetime]
 
 
-class TradeExecutionIBKRRow(TypedDict, total=False):
-    """Raw database row from trade_executions_ibkr table."""
+class IbkrExecutionRow(TypedDict, total=False):
+    """Raw database row from ibkr_executions table."""
 
     id: UUID
     keryx_trade_id: Optional[UUID]
@@ -942,7 +942,7 @@ class PositionMismatchDict(TypedDict):
     difference: int  # ibkr - keryx
 
 
-class TradeExecutionIBKRInput(TypedDict, total=False):
+class IbkrExecutionInput(TypedDict, total=False):
     """Input data for upserting an IBKR execution record.
 
     Required fields use total=False because TypedDict doesn't support

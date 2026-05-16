@@ -52,7 +52,7 @@ class TestOpenTradesPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -102,7 +102,7 @@ class TestOpenTradesPartialExits:
 
         finally:
             # Cleanup
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
     @pytest.mark.asyncio
@@ -140,7 +140,7 @@ class TestOpenTradesPartialExits:
         # Create trade with partial exit
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -217,7 +217,7 @@ class TestOpenTradesPartialExits:
 
         finally:
             await db_pool.execute("DELETE FROM trade_exits WHERE id = $1", exit_id)
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
     @pytest.mark.asyncio
@@ -252,7 +252,7 @@ class TestOpenTradesPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -299,7 +299,7 @@ class TestOpenTradesPartialExits:
                 assert partial_exits == [], "partial_exits should be empty or absent"
 
         finally:
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
 
@@ -342,7 +342,7 @@ class TestClosedTradesPartialExits:
         opened_at, close_time = in_session_open_close(duration_minutes=45)
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -451,7 +451,7 @@ class TestClosedTradesPartialExits:
 
         finally:
             await db_pool.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
     @pytest.mark.asyncio
@@ -487,7 +487,7 @@ class TestClosedTradesPartialExits:
         opened_at, close_time = in_session_open_close(duration_minutes=15)
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -542,7 +542,7 @@ class TestClosedTradesPartialExits:
             assert test_trade.get("initial_quantity") == 1
 
         finally:
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
 
@@ -580,12 +580,12 @@ class TestPendingTradesPartialExits:
         )
 
         # Post-migration 145: trades.quantity / limit_price / price_source
-        # were dropped. limit_price lives on trade_orders_keryx.intended_price
+        # were dropped. limit_price lives on keryx_orders.intended_price
         # for the entry leg; size is initial_quantity / remaining_quantity.
         await db_pool.execute(
             """
             WITH inserted AS (
-                INSERT INTO trades (
+                INSERT INTO keryx_trades (
                     id, trade_alert_qualification_id, ticker, trading_account, direction,
                     entry_price, exit_settings, status,
                     initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -599,11 +599,11 @@ class TestPendingTradesPartialExits:
                 RETURNING id, initial_quantity
             ),
             brackets AS (
-                INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+                INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
                 SELECT id, 1, initial_quantity FROM inserted
                 RETURNING id, trade_id
             )
-            INSERT INTO trade_orders_keryx
+            INSERT INTO keryx_orders
               (trade_id, bracket_id, order_role, order_type, intended_price, intended_quantity)
             SELECT b.trade_id, b.id, 'entry', 'LMT', $14::numeric, i.initial_quantity
             FROM brackets b JOIN inserted i ON i.id = b.trade_id
@@ -639,7 +639,7 @@ class TestPendingTradesPartialExits:
             assert test_trade["initial_quantity"] == 10
 
         finally:
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
 
@@ -679,7 +679,7 @@ class TestPartialExitDataTypes:
 
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -764,7 +764,7 @@ class TestPartialExitDataTypes:
 
         finally:
             await db_pool.execute("DELETE FROM trade_exits WHERE id = $1", exit_id)
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
 
@@ -809,7 +809,7 @@ class TestShortPositionPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -853,7 +853,7 @@ class TestShortPositionPartialExits:
             assert test_trade["tighter_stop_triggered"] is True
 
         finally:
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
     @pytest.mark.asyncio
@@ -893,7 +893,7 @@ class TestShortPositionPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -966,7 +966,7 @@ class TestShortPositionPartialExits:
 
         finally:
             await db_pool.execute("DELETE FROM trade_exits WHERE id = $1", exit_id)
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
     @pytest.mark.asyncio
@@ -1004,7 +1004,7 @@ class TestShortPositionPartialExits:
         opened_at, close_time = in_session_open_close(duration_minutes=45)
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -1109,7 +1109,7 @@ class TestShortPositionPartialExits:
 
         finally:
             await db_pool.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
     @pytest.mark.asyncio
@@ -1143,11 +1143,11 @@ class TestShortPositionPartialExits:
         )
 
         # Post-migration 145: trades.quantity / limit_price / price_source
-        # were dropped. limit_price lives on trade_orders_keryx.intended_price.
+        # were dropped. limit_price lives on keryx_orders.intended_price.
         await db_pool.execute(
             """
             WITH inserted AS (
-                INSERT INTO trades (
+                INSERT INTO keryx_trades (
                     id, trade_alert_qualification_id, ticker, trading_account, direction,
                     entry_price, exit_settings, status,
                     initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -1161,11 +1161,11 @@ class TestShortPositionPartialExits:
                 RETURNING id, initial_quantity
             ),
             brackets AS (
-                INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+                INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
                 SELECT id, 1, initial_quantity FROM inserted
                 RETURNING id, trade_id
             )
-            INSERT INTO trade_orders_keryx
+            INSERT INTO keryx_orders
               (trade_id, bracket_id, order_role, order_type, intended_price, intended_quantity)
             SELECT b.trade_id, b.id, 'entry', 'LMT', $14::numeric, i.initial_quantity
             FROM brackets b JOIN inserted i ON i.id = b.trade_id
@@ -1200,7 +1200,7 @@ class TestShortPositionPartialExits:
             assert test_trade["initial_quantity"] == 10
 
         finally:
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
     @pytest.mark.asyncio
@@ -1240,7 +1240,7 @@ class TestShortPositionPartialExits:
 
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -1309,7 +1309,7 @@ class TestShortPositionPartialExits:
 
         finally:
             await db_pool.execute("DELETE FROM trade_exits WHERE id = $1", exit_id)
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
 
@@ -1361,7 +1361,7 @@ class TestPnlDollarsInvariant:
         )
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
@@ -1439,7 +1439,7 @@ class TestPnlDollarsInvariant:
 
         finally:
             await db_pool.execute("DELETE FROM trade_exits WHERE id = $1", exit_id)
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
             if price_id:
                 await db_pool.execute("DELETE FROM prices WHERE id = $1", price_id)

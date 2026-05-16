@@ -190,7 +190,9 @@ async def _insert_alert_and_qualification(
 
 
 async def _cleanup(db_pool, alert_id: UUID, qual_id: UUID) -> None:
-    await db_pool.execute("DELETE FROM trades WHERE trade_alert_qualification_id = $1", qual_id)
+    await db_pool.execute(
+        "DELETE FROM keryx_trades WHERE trade_alert_qualification_id = $1", qual_id
+    )
     await db_pool.execute("DELETE FROM trade_alert_qualifications WHERE id = $1", qual_id)
     await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
@@ -247,7 +249,7 @@ class TestPhantomOpenTrades:
             assert result["action"] == "opened", f"Expected opened, got {result}"
 
             trades = await db_pool.fetch(
-                "SELECT * FROM trades WHERE trade_alert_qualification_id = $1",
+                "SELECT * FROM keryx_trades WHERE trade_alert_qualification_id = $1",
                 qual_id,
             )
             assert len(trades) == 1
@@ -258,7 +260,7 @@ class TestPhantomOpenTrades:
             assert trade["status"] == "pending"
 
             brackets = await db_pool.fetch(
-                "SELECT * FROM trade_brackets WHERE trade_id = $1", trade["id"]
+                "SELECT * FROM keryx_brackets WHERE trade_id = $1", trade["id"]
             )
             assert len(brackets) == 2
             assert all(b["ibkr_entry_order_id"] is not None for b in brackets)
@@ -313,8 +315,8 @@ class TestPhantomOpenTrades:
             phantom = await db_pool.fetchrow(
                 """
                 SELECT t.id, t.status
-                FROM trades t
-                LEFT JOIN trade_brackets b ON b.trade_id = t.id
+                FROM keryx_trades t
+                LEFT JOIN keryx_brackets b ON b.trade_id = t.id
                   AND b.ibkr_entry_order_id IS NOT NULL
                 WHERE t.trade_alert_qualification_id = $1
                   AND t.status = 'open'
@@ -330,7 +332,7 @@ class TestPhantomOpenTrades:
             # must be in a terminal/cancelled state when broker placement
             # failed end-to-end.
             rows = await db_pool.fetch(
-                "SELECT status FROM trades WHERE trade_alert_qualification_id = $1",
+                "SELECT status FROM keryx_trades WHERE trade_alert_qualification_id = $1",
                 qual_id,
             )
             for r in rows:

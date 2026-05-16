@@ -6,8 +6,8 @@ PostgreSQL (via the `db` fixture), real TradeRepository, and real TradeLogger.
 Only IBKRClient is mocked — that's the external broker boundary.
 
 Per CLAUDE-testing.md: avoid mocking internal services. Real DB tests catch
-schema-level invariants like the trade_brackets state CHECK and CAS guards
-that pure-mock tests miss. Tests assert against trade_brackets and trades
+schema-level invariants like the keryx_brackets state CHECK and CAS guards
+that pure-mock tests miss. Tests assert against keryx_brackets and trades
 DB rows directly, not just controller return values.
 
 Coverage map:
@@ -138,8 +138,8 @@ async def controller(db, mock_ibkr):
         mock_ibkr,
         trade_repo,
         logger,
-        exec_repo=repos.trade_executions_ibkr,
-        keryx_orders_repo=repos.trade_orders_keryx,
+        exec_repo=repos.ibkr_executions,
+        keryx_orders_repo=repos.keryx_orders,
     )
 
 
@@ -190,7 +190,7 @@ async def _insert_trade(
     trade_id = uuid4()
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status,
             remaining_quantity, initial_quantity,
             opened_at, exit_settings
@@ -212,13 +212,13 @@ async def _insert_trade(
 
 
 async def _trade_state(db, trade_id: UUID) -> dict | None:
-    row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+    row = await db.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_id)
     return dict(row) if row else None
 
 
 async def _brackets_for_trade(db, trade_id: UUID) -> list[dict]:
     rows = await db.fetch(
-        "SELECT * FROM trade_brackets WHERE trade_id = $1 ORDER BY tp_rank",
+        "SELECT * FROM keryx_brackets WHERE trade_id = $1 ORDER BY tp_rank",
         trade_id,
     )
     return [dict(r) for r in rows]
@@ -231,7 +231,7 @@ async def _brackets_for_trade(db, trade_id: UUID) -> list[dict]:
 
 class TestSubmitBracket:
     async def test_places_n_native_brackets_and_persists_state(self, controller, mock_ibkr, db):
-        """Submit creates N rows in trade_brackets, calls place_native_bracket
+        """Submit creates N rows in keryx_brackets, calls place_native_bracket
         N times in parallel, persists order IDs onto each row, and transitions
         each bracket to 'awaiting_entry'."""
         trade_id = await _insert_trade(db, status="pending", quantity=2)
@@ -260,7 +260,7 @@ class TestSubmitBracket:
         # Intent rows persisted (replaces the dropped bracket_state='awaiting_entry'
         # column — per-bracket state is derived; see test_bracket_state_derivation).
         intent_rows = await db.fetch(
-            "SELECT order_role FROM trade_orders_keryx WHERE trade_id = $1", trade_id
+            "SELECT order_role FROM keryx_orders WHERE trade_id = $1", trade_id
         )
         roles_per_bracket = sorted(r["order_role"] for r in intent_rows)
         assert roles_per_bracket == [
@@ -915,7 +915,7 @@ class TestRequestModify:
         sl_intents = await db.fetch(
             """
             SELECT id, intended_price, pending_since
-            FROM trade_orders_keryx
+            FROM keryx_orders
             WHERE trade_id = $1 AND order_role = 'stop_loss'
             """,
             trade_id,

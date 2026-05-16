@@ -41,7 +41,7 @@ def make_trade(
     """Build a trade dict with the post-migration 145 shape.
 
     Dropped fields: bracket_state, quantity (collapsed into initial_quantity),
-    exit_order_ids[] (Keryx-issued exit orders now live on trade_orders_keryx
+    exit_order_ids[] (Keryx-issued exit orders now live on keryx_orders
     with order_role='exit'). Tests that previously stamped these onto the
     dict simply omit them.
     """
@@ -76,7 +76,7 @@ def mock_trade_repo():
     repo = MagicMock()
     repo.get_active_trades = AsyncMock(return_value=[])
 
-    # Reconciler reads per-bracket order IDs via trade_brackets in the new
+    # Reconciler reads per-bracket order IDs via keryx_brackets in the new
     # design. These tests historically stamp legacy fields directly on the
     # trade row (ibkr_stop_order_id, ibkr_tp_order_ids); synthesize bracket rows from
     # those legacy fields so the new code path sees the same picture without
@@ -1170,12 +1170,12 @@ def mock_trade_service():
     # unless the test wires a successful close.
     svc.close_from_existing_exits = AsyncMock(return_value=None)
     # Post-migration 145: _collect_known_order_ids walks the exit-leg rows
-    # via trade_service.repos.trade_orders_keryx. Wire the chain with
+    # via trade_service.repos.keryx_orders. Wire the chain with
     # AsyncMock so the reconciler can `await ...get_for_trade(tid)` without
     # crashing in unit tests that don't care about exit-leg attribution.
     svc.repos = MagicMock()
-    svc.repos.trade_orders_keryx = MagicMock()
-    svc.repos.trade_orders_keryx.get_for_trade = AsyncMock(return_value=[])
+    svc.repos.keryx_orders = MagicMock()
+    svc.repos.keryx_orders.get_for_trade = AsyncMock(return_value=[])
     return svc
 
 

@@ -292,7 +292,7 @@ class TestExitReconciliationLogs:
         """Exit order fill with slippage also writes EXIT RECONCILED log.
 
         Post-migration 145: the Keryx-issued exit orderId is no longer stored
-        on `trades.exit_order_ids[]`; it lives on a `trade_orders_keryx` row
+        on `trades.exit_order_ids[]`; it lives on a `keryx_orders` row
         with `order_role='exit'`. The exec service detects "is this an exit
         order?" via `get_by_ibkr_order_id`, so the mock wires that path.
         """

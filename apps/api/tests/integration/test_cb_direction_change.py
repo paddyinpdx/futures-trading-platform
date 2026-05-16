@@ -147,7 +147,7 @@ async def _insert_trade(
 
     await db_pool.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account,
             status, pnl_points, closed_at, opened_at, backtest_run_id,
             exit_settings, trade_alert_qualification_id
@@ -174,11 +174,11 @@ async def _cleanup(db_pool, trade_ids: list, backtest_run_id=None) -> None:
     qual_ids = []
     for tid in trade_ids:
         row = await db_pool.fetchrow(
-            "SELECT trade_alert_qualification_id FROM trades WHERE id = $1", tid
+            "SELECT trade_alert_qualification_id FROM keryx_trades WHERE id = $1", tid
         )
         if row and row["trade_alert_qualification_id"]:
             qual_ids.append(row["trade_alert_qualification_id"])
-        await db_pool.execute("DELETE FROM trades WHERE id = $1", tid)
+        await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", tid)
     for qid in qual_ids:
         alert_row = await db_pool.fetchrow(
             "SELECT trade_alert_id FROM trade_alert_qualifications WHERE id = $1", qid
@@ -300,11 +300,13 @@ class TestCBRecheckAfterDirectionChange:
             assert exc_info.value.details["daily_loss_limit"] == 1500.0
             assert exc_info.value.details["combined_pnl"] < -1500.0
 
-            row = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", open_short_id)
+            row = await db_pool.fetchrow(
+                "SELECT status FROM keryx_trades WHERE id = $1", open_short_id
+            )
             assert row["status"] == "closed"
 
             new_trades = await db_pool.fetch(
-                "SELECT id FROM trades WHERE backtest_run_id = $1 AND id NOT IN ($2, $3, $4)",
+                "SELECT id FROM keryx_trades WHERE backtest_run_id = $1 AND id NOT IN ($2, $3, $4)",
                 bt_run_id,
                 tid1,
                 tid2,
@@ -374,7 +376,9 @@ class TestCBRecheckAfterDirectionChange:
             trade_ids.append(trade["id"])
 
             # Short was closed by direction_change
-            row = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", open_short_id)
+            row = await db_pool.fetchrow(
+                "SELECT status FROM keryx_trades WHERE id = $1", open_short_id
+            )
             assert row["status"] == "closed"
 
         finally:
@@ -545,7 +549,7 @@ class TestCBRecheckAfterDirectionChange:
 
             # Collect any extra trades
             all_trades = await db_pool.fetch(
-                "SELECT id FROM trades WHERE backtest_run_id = $1", bt_run_id
+                "SELECT id FROM keryx_trades WHERE backtest_run_id = $1", bt_run_id
             )
             for t in all_trades:
                 if t["id"] not in trade_ids:
@@ -642,7 +646,7 @@ class TestCBRecheckIncludesCarryoverTrades:
             assert exc_info.value.details["combined_pnl"] < -1500.0
 
             all_trades = await db_pool.fetch(
-                "SELECT id FROM trades WHERE backtest_run_id = $1", bt_run_id
+                "SELECT id FROM keryx_trades WHERE backtest_run_id = $1", bt_run_id
             )
             for t in all_trades:
                 if t["id"] not in trade_ids:
@@ -804,7 +808,7 @@ class TestCBBufferBlocksNearLimit:
                     )
 
             all_trades = await db_pool.fetch(
-                "SELECT id FROM trades WHERE backtest_run_id = $1", bt_run_id
+                "SELECT id FROM keryx_trades WHERE backtest_run_id = $1", bt_run_id
             )
             for t in all_trades:
                 if t["id"] not in trade_ids:

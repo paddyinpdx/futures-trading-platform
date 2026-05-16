@@ -309,7 +309,7 @@ class TestTransformTargetFields:
 
     def test_prefers_sl_intended_price_over_exit_settings(self):
         """T3.3 (Bug 13.2 / C3): when the repo provides ``sl_intended_price``
-        (the live trade_orders_keryx intent), the transformer must surface
+        (the live keryx_orders intent), the transformer must surface
         it as the canonical SL price — even when ``exit_settings.stop_loss.price``
         carries a stale value.
 

@@ -10,7 +10,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
-from repositories.trade_orders_ibkr import TradeOrderIbkrRow
+from repositories.ibkr_orders import IbkrOrderRow
 from schemas.responses import (
     BrokerDailyPnlResponse,
     BrokerExecutionsResponse,
@@ -100,7 +100,7 @@ async def get_broker_daily_pnl(
     repos: Repositories = Depends(get_repositories),
 ) -> BrokerDailyPnlResponse:
     """Get aggregated IBKR P&L for a given date, all tickers."""
-    result = await repos.trade_executions_ibkr.get_daily_pnl(target_date)
+    result = await repos.ibkr_executions.get_daily_pnl(target_date)
 
     return BrokerDailyPnlResponse(
         date=target_date.isoformat(),
@@ -129,7 +129,7 @@ async def get_open_position_fills(
 
     ibkr_positions, fills, keryx_qty_by_ticker = await asyncio.gather(
         ibkr_client.get_positions(),
-        repos.trade_executions_ibkr.get_open_trade_fills(),
+        repos.ibkr_executions.get_open_trade_fills(),
         repos.trades.get_aggregate_position_by_ticker(),
     )
 
@@ -190,7 +190,7 @@ async def get_broker_executions(
     repos: Repositories = Depends(get_repositories),
 ) -> BrokerExecutionsResponse:
     """Get all IBKR execution/fill records for a given date, all tickers."""
-    executions = await repos.trade_executions_ibkr.get_by_date(target_date)
+    executions = await repos.ibkr_executions.get_by_date(target_date)
 
     items = []
     for ex in executions:
@@ -255,8 +255,8 @@ async def sync_broker_executions(
     return BrokerSyncResponse(synced=count)
 
 
-def _to_order_item(row: TradeOrderIbkrRow) -> BrokerOrderItem:
-    """Project a trade_orders_ibkr DB row onto the API response shape."""
+def _to_order_item(row: IbkrOrderRow) -> BrokerOrderItem:
+    """Project a ibkr_orders DB row onto the API response shape."""
     trade_id_val = row.get("keryx_trade_id")
     limit = row.get("limit_price")
     aux = row.get("aux_price")
@@ -299,11 +299,11 @@ async def get_broker_orders(
     """Full order lifecycle (placement, status, modify, cancel, fill) for a date.
 
     Use this to diagnose what IBKR did with each order without leaving Keryx.
-    The trade_executions_ibkr fills view shows only Filled rows; this view
+    The ibkr_executions fills view shows only Filled rows; this view
     shows everything — including the Cancelled and never-filled orders that
     are usually only visible in the IBKR mobile app.
     """
-    rows = await repos.trade_orders_ibkr.get_by_date(target_date)
+    rows = await repos.ibkr_orders.get_by_date(target_date)
     items = [_to_order_item(r) for r in rows]
     return BrokerOrdersResponse(
         date=target_date.isoformat(),
@@ -328,7 +328,7 @@ async def get_broker_orders_by_trade(
     children — the full audit trail for a single trade.
     """
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    rows = await repos.trade_orders_ibkr.get_by_trade_id(trade_uuid)
+    rows = await repos.ibkr_orders.get_by_trade_id(trade_uuid)
     items = [_to_order_item(r) for r in rows]
     return BrokerOrdersByTradeResponse(
         trade_id=str(trade_uuid),

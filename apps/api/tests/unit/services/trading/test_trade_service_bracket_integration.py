@@ -97,8 +97,8 @@ async def controller(db, mock_ibkr):
         mock_ibkr,
         repo,
         logger,
-        exec_repo=repos.trade_executions_ibkr,
-        keryx_orders_repo=repos.trade_orders_keryx,
+        exec_repo=repos.ibkr_executions,
+        keryx_orders_repo=repos.keryx_orders,
     )
 
 
@@ -125,7 +125,7 @@ async def _open_trade_with_brackets(controller, mock_ibkr, db) -> UUID:
     exit_settings = json.dumps({"stop_loss": {"price": 6040.0}, "targets": targets})
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status,
             remaining_quantity, initial_quantity,
             opened_at, exit_settings

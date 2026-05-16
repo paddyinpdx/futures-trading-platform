@@ -65,7 +65,7 @@ class TradeStateService:
         Wraps `TradeRepository.activate_pending_to_open`, which CAS's
         status from 'pending' to 'open' and returns the updated row, or
         None on CAS miss. The awaiting_entry → open substep is derived from
-        trade_orders_keryx / trade_orders_ibkr.
+        keryx_orders / ibkr_orders.
 
         Publishes `TradePromotedToOpenEvent` on success.
         """
@@ -88,9 +88,9 @@ class TradeStateService:
 
         Wraps `TradeRepository.set_closing`. The "when did closing start"
         timestamp and the close-trigger reason now live on the
-        trade_orders_keryx exit-leg row (`pending_since` +
+        keryx_orders exit-leg row (`pending_since` +
         `pending_modification.reason`) — callers insert that row via the
-        TradeOrderKeryxRepository in the same transaction.
+        KeryxOrdersRepository in the same transaction.
 
         Publishes `TradeClosingEvent` when the row is observed in
         'closing' state.

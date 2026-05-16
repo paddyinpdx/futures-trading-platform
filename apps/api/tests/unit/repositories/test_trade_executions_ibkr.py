@@ -1,5 +1,5 @@
 """
-Unit tests for TradeExecutionIBKRRepository.
+Unit tests for IbkrExecutionsRepository.
 
 Tests upsert, update_commission, get_by_trade_id, get_by_date,
 get_open_position_fills, and related TradeRepository methods
@@ -12,8 +12,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from domain.types import TradeExecutionIBKRInput
-from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
+from domain.types import IbkrExecutionInput
+from repositories.ibkr_executions import IbkrExecutionsRepository
 from repositories.trades import TradeRepository
 
 from tests.unit.conftest import insert_test_trade
@@ -38,7 +38,7 @@ def _make_execution_data(
     commission_currency=None,
     realized_pnl=None,
     executed_at=None,
-) -> TradeExecutionIBKRInput:
+) -> IbkrExecutionInput:
     """Build an execution data dict with sensible defaults."""
     return {
         "keryx_trade_id": keryx_trade_id,
@@ -67,7 +67,7 @@ class TestUpsert:
     @pytest.mark.asyncio
     async def test_insert_new_execution(self, db):
         """Inserting a new execution returns the row ID and stores all fields."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         data = _make_execution_data(
             ibkr_exec_id="exec-new-001",
             ibkr_order_id=101,
@@ -83,7 +83,7 @@ class TestUpsert:
 
         # Verify stored data
         row = await db.fetchrow(
-            "SELECT * FROM trade_executions_ibkr WHERE ibkr_exec_id = $1",
+            "SELECT * FROM ibkr_executions WHERE ibkr_exec_id = $1",
             "exec-new-001",
         )
         assert row is not None
@@ -98,25 +98,23 @@ class TestUpsert:
     @pytest.mark.asyncio
     async def test_insert_with_trade_id(self, db):
         """Execution linked to a Keryx trade stores the FK correctly."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id_str = await insert_test_trade(db, ibkr_entry_order_id=101)
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         data = _make_execution_data(keryx_trade_id=trade_uuid, ibkr_order_id=101)
         row_id = await repo.upsert(data)
         assert row_id is not None
 
-        row = await db.fetchrow(
-            "SELECT keryx_trade_id FROM trade_executions_ibkr WHERE id = $1", row_id
-        )
+        row = await db.fetchrow("SELECT keryx_trade_id FROM ibkr_executions WHERE id = $1", row_id)
         assert row["keryx_trade_id"] == trade_uuid
 
     @pytest.mark.asyncio
     async def test_upsert_updates_commission_on_conflict(self, db):
         """Re-upserting same ibkr_exec_id updates commission fields (ON CONFLICT)."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ibkr_exec_id = "exec-conflict-001"
 
         # First insert — no commission
@@ -124,7 +122,7 @@ class TestUpsert:
         await repo.upsert(data)
 
         row = await db.fetchrow(
-            "SELECT commission, realized_pnl FROM trade_executions_ibkr WHERE ibkr_exec_id = $1",
+            "SELECT commission, realized_pnl FROM ibkr_executions WHERE ibkr_exec_id = $1",
             ibkr_exec_id,
         )
         assert row["commission"] is None
@@ -140,7 +138,7 @@ class TestUpsert:
         await repo.upsert(data2)
 
         row = await db.fetchrow(
-            "SELECT commission, commission_currency, realized_pnl FROM trade_executions_ibkr WHERE ibkr_exec_id = $1",
+            "SELECT commission, commission_currency, realized_pnl FROM ibkr_executions WHERE ibkr_exec_id = $1",
             ibkr_exec_id,
         )
         assert row["commission"] == Decimal("2.5000")
@@ -150,7 +148,7 @@ class TestUpsert:
     @pytest.mark.asyncio
     async def test_upsert_does_not_overwrite_commission_with_null(self, db):
         """COALESCE logic: re-upserting with NULL commission keeps existing value."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ibkr_exec_id = "exec-coalesce-001"
 
         # Insert with commission
@@ -167,7 +165,7 @@ class TestUpsert:
         await repo.upsert(data2)
 
         row = await db.fetchrow(
-            "SELECT commission, commission_currency, realized_pnl FROM trade_executions_ibkr WHERE ibkr_exec_id = $1",
+            "SELECT commission, commission_currency, realized_pnl FROM ibkr_executions WHERE ibkr_exec_id = $1",
             ibkr_exec_id,
         )
         assert row["commission"] == Decimal("3.2500"), (
@@ -179,7 +177,7 @@ class TestUpsert:
     @pytest.mark.asyncio
     async def test_upsert_updates_trade_id_on_conflict(self, db):
         """Re-upserting with a trade_id links an orphan execution to a trade."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ibkr_exec_id = "exec-orphan-link-001"
 
         # Insert as orphan (no trade_id)
@@ -187,33 +185,33 @@ class TestUpsert:
         await repo.upsert(data)
 
         row = await db.fetchrow(
-            "SELECT keryx_trade_id FROM trade_executions_ibkr WHERE ibkr_exec_id = $1", ibkr_exec_id
+            "SELECT keryx_trade_id FROM ibkr_executions WHERE ibkr_exec_id = $1", ibkr_exec_id
         )
         assert row["keryx_trade_id"] is None
 
         # Re-upsert with trade_id
         trade_id_str = await insert_test_trade(db)
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         data2 = _make_execution_data(ibkr_exec_id=ibkr_exec_id, keryx_trade_id=trade_uuid)
         await repo.upsert(data2)
 
         row = await db.fetchrow(
-            "SELECT keryx_trade_id FROM trade_executions_ibkr WHERE ibkr_exec_id = $1", ibkr_exec_id
+            "SELECT keryx_trade_id FROM ibkr_executions WHERE ibkr_exec_id = $1", ibkr_exec_id
         )
         assert row["keryx_trade_id"] == trade_uuid
 
     @pytest.mark.asyncio
     async def test_ibkr_exec_id_uniqueness(self, db):
         """Two inserts with different ibkr_exec_ids create separate rows."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         await repo.upsert(_make_execution_data(ibkr_exec_id="exec-a"))
         await repo.upsert(_make_execution_data(ibkr_exec_id="exec-b"))
 
         count = await db.fetchval(
-            "SELECT COUNT(*) FROM trade_executions_ibkr WHERE ibkr_exec_id IN ($1, $2)",
+            "SELECT COUNT(*) FROM ibkr_executions WHERE ibkr_exec_id IN ($1, $2)",
             "exec-a",
             "exec-b",
         )
@@ -226,7 +224,7 @@ class TestUpdateCommission:
     @pytest.mark.asyncio
     async def test_updates_existing_execution(self, db):
         """update_commission sets commission, currency, and realized_pnl."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ibkr_exec_id = "exec-comm-001"
         await repo.upsert(_make_execution_data(ibkr_exec_id=ibkr_exec_id))
 
@@ -239,7 +237,7 @@ class TestUpdateCommission:
         assert updated is True
 
         row = await db.fetchrow(
-            "SELECT commission, commission_currency, realized_pnl FROM trade_executions_ibkr WHERE ibkr_exec_id = $1",
+            "SELECT commission, commission_currency, realized_pnl FROM ibkr_executions WHERE ibkr_exec_id = $1",
             ibkr_exec_id,
         )
         assert row["commission"] == Decimal("1.8500")
@@ -249,7 +247,7 @@ class TestUpdateCommission:
     @pytest.mark.asyncio
     async def test_returns_false_for_nonexistent(self, db):
         """update_commission returns False when ibkr_exec_id doesn't exist."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         updated = await repo.update_commission(
             ibkr_exec_id="nonexistent-exec",
             commission=1.0,
@@ -261,7 +259,7 @@ class TestUpdateCommission:
     @pytest.mark.asyncio
     async def test_updates_with_null_realized_pnl(self, db):
         """update_commission handles NULL realized_pnl (e.g. for entry fills)."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ibkr_exec_id = "exec-comm-null-pnl"
         await repo.upsert(_make_execution_data(ibkr_exec_id=ibkr_exec_id))
 
@@ -274,7 +272,7 @@ class TestUpdateCommission:
         assert updated is True
 
         row = await db.fetchrow(
-            "SELECT commission, realized_pnl FROM trade_executions_ibkr WHERE ibkr_exec_id = $1",
+            "SELECT commission, realized_pnl FROM ibkr_executions WHERE ibkr_exec_id = $1",
             ibkr_exec_id,
         )
         assert row["commission"] == Decimal("2.0000")
@@ -287,11 +285,11 @@ class TestGetByTradeId:
     @pytest.mark.asyncio
     async def test_returns_executions_for_trade(self, db):
         """get_by_trade_id returns all fills linked to a trade, ordered by executed_at."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id_str = await insert_test_trade(db)
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         # Insert two fills at different times
         await repo.upsert(
@@ -325,11 +323,11 @@ class TestGetByTradeId:
     @pytest.mark.asyncio
     async def test_returns_empty_for_trade_with_no_fills(self, db):
         """get_by_trade_id returns empty list when no fills exist for trade."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id_str = await insert_test_trade(db)
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         results = await repo.get_by_trade_id(trade_uuid)
         assert results == []
@@ -337,11 +335,15 @@ class TestGetByTradeId:
     @pytest.mark.asyncio
     async def test_does_not_return_other_trades_fills(self, db):
         """get_by_trade_id only returns fills for the requested trade."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_a = await insert_test_trade(db)
         trade_b = await insert_test_trade(db)
-        uuid_a = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_a))["id"]
-        uuid_b = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_b))["id"]
+        uuid_a = (await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_a))[
+            "id"
+        ]
+        uuid_b = (await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_b))[
+            "id"
+        ]
 
         await repo.upsert(_make_execution_data(keryx_trade_id=uuid_a, ibkr_exec_id="fill-a"))
         await repo.upsert(_make_execution_data(keryx_trade_id=uuid_b, ibkr_exec_id="fill-b"))
@@ -357,7 +359,7 @@ class TestGetByDate:
     @pytest.mark.asyncio
     async def test_returns_fills_for_date(self, db):
         """get_by_date returns fills matching the target date and ticker."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
 
         # Insert fill on 2026-02-10 (UTC 15:30 = PT 07:30)
         await repo.upsert(
@@ -383,7 +385,7 @@ class TestGetByDate:
     @pytest.mark.asyncio
     async def test_returns_all_tickers(self, db):
         """get_by_date returns fills for all tickers on the date."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
 
         await repo.upsert(
@@ -401,14 +403,14 @@ class TestGetByDate:
     @pytest.mark.asyncio
     async def test_returns_empty_for_date_with_no_fills(self, db):
         """get_by_date returns empty list when no fills exist for the date."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         results = await repo.get_by_date(date(2099, 1, 1))
         assert results == []
 
     @pytest.mark.asyncio
     async def test_ordered_by_executed_at(self, db):
         """get_by_date returns fills ordered by execution time ascending."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
 
         await repo.upsert(
             _make_execution_data(
@@ -435,7 +437,7 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_returns_zeros_for_date_with_no_fills(self, db):
         """Date with no fills returns zero P&L and zero unlinked count."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         result = await repo.get_daily_pnl(date(2099, 1, 1))
 
         assert result.realized_pnl == 0.0
@@ -447,7 +449,7 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_sums_realized_pnl_and_commission(self, db):
         """Multiple fills on same date: P&L and commission are summed correctly."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
 
         await repo.upsert(
@@ -477,7 +479,7 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_net_pnl_is_realized_minus_commission(self, db):
         """net_pnl = realized_pnl - commission."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         await repo.upsert(
             _make_execution_data(
                 ibkr_exec_id="net-calc",
@@ -494,7 +496,7 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_aggregates_all_tickers(self, db):
         """Fills from all tickers are included in the P&L."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
 
         await repo.upsert(
@@ -526,7 +528,7 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_filters_by_date(self, db):
         """Only fills on the target date (in PT) are included."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
 
         await repo.upsert(
             _make_execution_data(
@@ -553,7 +555,7 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_unlinked_fill_count_all_unlinked(self, db):
         """Fills with trade_id IS NULL are counted as unlinked."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
 
         # Two orphan fills (no trade_id)
@@ -574,14 +576,14 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_unlinked_fill_count_mixed(self, db):
         """Mix of linked and unlinked fills: only unlinked are counted."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
 
         # Create a trade to link to
         trade_id_str = await insert_test_trade(db)
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         # Linked fill
         await repo.upsert(
@@ -606,11 +608,11 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_unlinked_fill_count_all_linked(self, db):
         """All fills linked to trades: unlinked count is zero."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id_str = await insert_test_trade(db)
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         await repo.upsert(
             _make_execution_data(
@@ -626,7 +628,7 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_unlinked_count_includes_all_tickers(self, db):
         """Unlinked fill count includes all tickers."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
 
         await repo.upsert(
@@ -646,7 +648,7 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_handles_negative_pnl(self, db):
         """Losing day: negative realized_pnl is summed correctly."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
 
         await repo.upsert(
@@ -676,7 +678,7 @@ class TestGetDailyPnl:
     @pytest.mark.asyncio
     async def test_null_pnl_and_commission_treated_as_zero(self, db):
         """Fills with NULL realized_pnl and NULL commission → treated as 0 by COALESCE."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         await repo.upsert(
             _make_execution_data(
                 ibkr_exec_id="null-fields",
@@ -724,10 +726,10 @@ class TestFindByOrderId:
 
     @pytest.mark.asyncio
     async def test_finds_trade_by_exit_order_id(self, db):
-        """find_by_order_id matches trades via trade_orders_keryx exit legs.
+        """find_by_order_id matches trades via keryx_orders exit legs.
 
         Post-migration 145: Keryx-issued exit orders live on
-        trade_orders_keryx with order_role='exit' (replaces the dropped
+        keryx_orders with order_role='exit' (replaces the dropped
         trades.exit_order_ids[] array).
         """
         trade_id_str = await insert_test_trade(db, ibkr_entry_order_id=10000)
@@ -736,11 +738,11 @@ class TestFindByOrderId:
 
         # Insert an exit-leg intent row.
         bracket = await db.fetchrow(
-            "SELECT id FROM trade_brackets WHERE trade_id = $1 LIMIT 1", trade_uuid
+            "SELECT id FROM keryx_brackets WHERE trade_id = $1 LIMIT 1", trade_uuid
         )
         await db.execute(
             """
-            INSERT INTO trade_orders_keryx (
+            INSERT INTO keryx_orders (
                 trade_id, bracket_id, order_role, order_type,
                 intended_quantity, tif, ibkr_order_id
             ) VALUES ($1, $2, 'exit', 'MKT', 1, 'GTC', 77777)
@@ -768,19 +770,19 @@ class TestFindByOrderId:
         # Add a second bracket so we can attach two exit-leg rows.
         await db.execute(
             """
-            INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+            INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
             VALUES ($1, 2, 1)
             """,
             trade_uuid,
         )
         brackets = await db.fetch(
-            "SELECT id FROM trade_brackets WHERE trade_id = $1 ORDER BY tp_rank",
+            "SELECT id FROM keryx_brackets WHERE trade_id = $1 ORDER BY tp_rank",
             trade_uuid,
         )
         for b, oid in zip(brackets, (111, 222), strict=True):
             await db.execute(
                 """
-                INSERT INTO trade_orders_keryx (
+                INSERT INTO keryx_orders (
                     trade_id, bracket_id, order_role, order_type,
                     intended_quantity, tif, ibkr_order_id
                 ) VALUES ($1, $2, 'exit', 'MKT', 1, 'GTC', $3)
@@ -812,7 +814,7 @@ class TestFindByOrderId:
     async def test_matches_cancelled_trade_via_exit_order_id(self, db):
         """Cancelled trades retain orderId attribution.
 
-        Post-migration 145: the exit-leg intent row on trade_orders_keryx
+        Post-migration 145: the exit-leg intent row on keryx_orders
         outlives the trade's status transition to 'cancelled', so a late
         market-exit fill still resolves to the right trade.
         """
@@ -820,11 +822,11 @@ class TestFindByOrderId:
         repo = TradeRepository(db)
         trade_uuid = UUID(trade_id_str)
         bracket = await db.fetchrow(
-            "SELECT id FROM trade_brackets WHERE trade_id = $1 LIMIT 1", trade_uuid
+            "SELECT id FROM keryx_brackets WHERE trade_id = $1 LIMIT 1", trade_uuid
         )
         await db.execute(
             """
-            INSERT INTO trade_orders_keryx (
+            INSERT INTO keryx_orders (
                 trade_id, bracket_id, order_role, order_type,
                 intended_quantity, tif, ibkr_order_id
             ) VALUES ($1, $2, 'exit', 'MKT', 1, 'GTC', 15)
@@ -961,9 +963,9 @@ class TestFindBracketByOrderId:
 
 # NOTE: The pre-migration `TestAppendExitOrderId` class was deleted.
 # Post-migration 145: trades.exit_order_ids[] was dropped; Keryx-issued
-# exit orders now live on trade_orders_keryx rows with order_role='exit'.
+# exit orders now live on keryx_orders rows with order_role='exit'.
 # Exit-order attribution is covered above in `test_finds_trade_by_exit_order_id`
-# and friends, which insert directly into trade_orders_keryx.
+# and friends, which insert directly into keryx_orders.
 
 
 class TestReconcileExitPrice:
@@ -980,9 +982,9 @@ class TestReconcileExitPrice:
             pnl_points=10.0,
             closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
         )
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         # Insert a trade_exits row (the final close)
         await db.execute(
@@ -1020,9 +1022,9 @@ class TestReconcileExitPrice:
             pnl_points=10.0,
             closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
         )
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
         await db.execute(
             """
             INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason, pnl_points, closed_at)
@@ -1045,9 +1047,9 @@ class TestReconcileExitPrice:
         """reconcile_exit_price returns None for open trades."""
         trade_id_str = await insert_test_trade(db, status="open")
         repo = TradeRepository(db)
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         result = await repo.reconcile_exit_price(trade_uuid, 6010.50)
 
@@ -1068,7 +1070,7 @@ class TestLinkOrphanedFills:
     @pytest.mark.asyncio
     async def test_links_orphaned_fill_by_order_id(self, db):
         """Orphaned fill matching order_id and time gets linked to trade."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db))
         opened_at = datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc)
 
@@ -1085,7 +1087,7 @@ class TestLinkOrphanedFills:
 
         # Verify fill is now linked
         row = await db.fetchrow(
-            "SELECT keryx_trade_id FROM trade_executions_ibkr WHERE ibkr_exec_id = $1",
+            "SELECT keryx_trade_id FROM ibkr_executions WHERE ibkr_exec_id = $1",
             "orphan-001",
         )
         assert row["keryx_trade_id"] == trade_id
@@ -1093,7 +1095,7 @@ class TestLinkOrphanedFills:
     @pytest.mark.asyncio
     async def test_ignores_fills_before_since(self, db):
         """Fills executed before 'since' are not linked (stale session protection)."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db))
         opened_at = datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc)
 
@@ -1110,7 +1112,7 @@ class TestLinkOrphanedFills:
 
         # Verify fill still orphaned
         row = await db.fetchrow(
-            "SELECT keryx_trade_id FROM trade_executions_ibkr WHERE ibkr_exec_id = $1",
+            "SELECT keryx_trade_id FROM ibkr_executions WHERE ibkr_exec_id = $1",
             "stale-001",
         )
         assert row["keryx_trade_id"] is None
@@ -1118,7 +1120,7 @@ class TestLinkOrphanedFills:
     @pytest.mark.asyncio
     async def test_skips_already_linked_fills(self, db):
         """Fills already linked to another trade are not re-linked."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_1 = UUID(await insert_test_trade(db))
         trade_2 = UUID(await insert_test_trade(db))
         opened_at = datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc)
@@ -1137,7 +1139,7 @@ class TestLinkOrphanedFills:
 
         # Verify fill still linked to trade_1
         row = await db.fetchrow(
-            "SELECT keryx_trade_id FROM trade_executions_ibkr WHERE ibkr_exec_id = $1",
+            "SELECT keryx_trade_id FROM ibkr_executions WHERE ibkr_exec_id = $1",
             "linked-001",
         )
         assert row["keryx_trade_id"] == trade_1
@@ -1145,7 +1147,7 @@ class TestLinkOrphanedFills:
     @pytest.mark.asyncio
     async def test_links_multiple_order_ids(self, db):
         """Links fills for both entry and stop order IDs."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db))
         opened_at = datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc)
 
@@ -1172,7 +1174,7 @@ class TestLinkOrphanedFills:
     @pytest.mark.asyncio
     async def test_empty_order_ids_returns_zero(self, db):
         """Empty order_ids list returns 0 without querying."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db))
 
         linked = await repo.link_orphaned_fills(
@@ -1187,12 +1189,12 @@ class TestLinkOrphanedFills:
 
 
 class TestGetOrderVwap:
-    """Tests for TradeExecutionIBKRRepository.get_order_vwap()."""
+    """Tests for IbkrExecutionsRepository.get_order_vwap()."""
 
     @pytest.mark.asyncio
     async def test_single_fill_returns_price_as_vwap(self, db):
         """Single fill → VWAP equals fill price."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db))
 
         await repo.upsert(
@@ -1213,7 +1215,7 @@ class TestGetOrderVwap:
     @pytest.mark.asyncio
     async def test_multiple_fills_computes_correct_vwap(self, db):
         """Multiple partial fills → VWAP is quantity-weighted average."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db))
 
         # Recreate the exact MNQ scenario: order 251 filled as 2+6+1
@@ -1259,14 +1261,14 @@ class TestGetOrderVwap:
     @pytest.mark.asyncio
     async def test_no_fills_returns_none(self, db):
         """No fills for order → returns None."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         result = await repo.get_order_vwap(99999, uuid4())
         assert result is None
 
     @pytest.mark.asyncio
     async def test_reused_order_id_scoped_by_trade(self, db):
         """IBKR Paper reuses order IDs — VWAP must be scoped to the correct trade."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_a = UUID(await insert_test_trade(db))
         trade_b = UUID(await insert_test_trade(db))
 
@@ -1325,9 +1327,9 @@ class TestReconcileExitByOrderId:
             remaining_quantity=3,
             initial_quantity=12,
         )
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         # Insert two exit rows with different order IDs
         await db.execute(
@@ -1381,9 +1383,9 @@ class TestReconcileExitByOrderId:
             pnl_points=10.0,
             closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
         )
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         # Exit row without exit_order_id (pre-migration)
         await db.execute(
@@ -1420,9 +1422,9 @@ class TestReconcileExitByOrderId:
             pnl_points=10.0,
             closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
         )
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         await db.execute(
             """
@@ -1475,9 +1477,9 @@ class TestRecalculateTradePnl:
             pnl_points=63.31,  # Stale value
             closed_at=datetime(2026, 3, 5, 19, 25, 8, tzinfo=timezone.utc),
         )
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         # Exit 1: 9 contracts at corrected VWAP
         await db.execute(
@@ -1526,9 +1528,9 @@ class TestRecalculateTradePnl:
             pnl_points=10.0,
             closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
         )
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         await db.execute(
             """
@@ -1567,9 +1569,9 @@ class TestSetExitOrderId:
     async def test_sets_order_id_on_exit_row(self, db):
         """Sets exit_order_id on a trade_exits row."""
         trade_id_str = await insert_test_trade(db, status="open")
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         exit_id = uuid4()
         await db.execute(
@@ -1607,9 +1609,9 @@ class TestCreatePartialExitWithOrderId:
         from repositories.trades import PartialExitInput
 
         trade_id_str = await insert_test_trade(db, status="open", quantity=5, remaining_quantity=5)
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         repo = TradeRepository(db)
         exit_data = PartialExitInput(
@@ -1637,9 +1639,9 @@ class TestCreatePartialExitWithOrderId:
         from repositories.trades import PartialExitInput
 
         trade_id_str = await insert_test_trade(db, status="open", quantity=5, remaining_quantity=5)
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         repo = TradeRepository(db)
         exit_data = PartialExitInput(
@@ -1678,7 +1680,7 @@ class TestMultiFillReconciliationScenario:
     @pytest.mark.asyncio
     async def test_two_exit_orders_with_partial_fills(self, db):
         """Each exit order's fills produce correct VWAP per exit row."""
-        exec_repo = TradeExecutionIBKRRepository(db)
+        exec_repo = IbkrExecutionsRepository(db)
         trade_repo = TradeRepository(db)
 
         trade_id_str = await insert_test_trade(
@@ -1693,9 +1695,9 @@ class TestMultiFillReconciliationScenario:
             pnl_points=63.31,  # Stale — will be corrected
             closed_at=datetime(2026, 3, 5, 19, 25, 8, tzinfo=timezone.utc),
         )
-        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
-            "id"
-        ]
+        trade_uuid = (
+            await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1::uuid", trade_id_str)
+        )["id"]
 
         # Exit row 1: 9 contracts via order 251 (initially at TP target price)
         await db.execute(
@@ -1811,7 +1813,7 @@ class TestGetOpenTradeFills:
     @pytest.mark.asyncio
     async def test_returns_fills_from_open_trade(self, db):
         """Fills linked to an open trade are returned."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db, status="open"))
 
         await repo.upsert(
@@ -1838,7 +1840,7 @@ class TestGetOpenTradeFills:
     @pytest.mark.asyncio
     async def test_returns_fills_from_closing_trade(self, db):
         """Fills linked to a closing trade are returned."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db, status="closing"))
 
         await repo.upsert(
@@ -1862,7 +1864,7 @@ class TestGetOpenTradeFills:
     @pytest.mark.asyncio
     async def test_excludes_closed_trade_fills(self, db):
         """Fills linked to closed trades are NOT returned."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         closed_id = UUID(
             await insert_test_trade(
                 db,
@@ -1906,7 +1908,7 @@ class TestGetOpenTradeFills:
     @pytest.mark.asyncio
     async def test_excludes_orphaned_fills(self, db):
         """Fills with no trade_id are NOT returned (INNER JOIN)."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
 
         await repo.upsert(
             _make_execution_data(
@@ -1927,7 +1929,7 @@ class TestGetOpenTradeFills:
     @pytest.mark.asyncio
     async def test_multi_ticker_returns_all(self, db):
         """Fills from open trades across multiple tickers are all returned."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         mes_trade = UUID(await insert_test_trade(db, ticker="MES", status="open"))
         mnq_trade = UUID(
             await insert_test_trade(db, ticker="MNQ", status="open", entry_price=24000.0)
@@ -1967,7 +1969,7 @@ class TestGetOpenTradeFills:
     @pytest.mark.asyncio
     async def test_enriched_with_trade_context(self, db):
         """Fills include trade_direction, trade_entry_price, trade_status."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(
             await insert_test_trade(db, direction="short", entry_price=6100.0, status="open")
         )
@@ -1995,7 +1997,7 @@ class TestGetOpenTradeFills:
     @pytest.mark.asyncio
     async def test_ordered_by_executed_at(self, db):
         """Fills are returned in chronological order."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db, status="open"))
 
         await repo.upsert(
@@ -2034,7 +2036,7 @@ class TestGetOpenTradeFills:
         """Fills linked to backtest trades are NOT returned."""
         from tests.unit.conftest import insert_backtest_run
 
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         backtest_run_id = str(uuid4())
         await insert_backtest_run(db, run_id=backtest_run_id)
         trade_id = UUID(await insert_test_trade(db, status="open", backtest_run_id=backtest_run_id))
@@ -2058,7 +2060,7 @@ class TestGetOpenTradeFills:
     @pytest.mark.asyncio
     async def test_no_open_trades_returns_empty(self, db):
         """When no open/closing trades exist, returns empty list."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         fills = await repo.get_open_trade_fills()
         assert fills == []
 
@@ -2078,7 +2080,7 @@ class TestAttributeFillsToTrade:
     @pytest.mark.asyncio
     async def test_claims_unattributed_fills(self, db):
         """Newly attributing NULL trade_id fills returns the count claimed."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db, status="open"))
 
         row_id_a = await repo.upsert(_make_execution_data(ibkr_exec_id="ex-A", ibkr_order_id=900))
@@ -2089,7 +2091,7 @@ class TestAttributeFillsToTrade:
         assert claimed == 2, f"both unattributed fills must be claimed; got {claimed}"
 
         rows = await db.fetch(
-            "SELECT keryx_trade_id FROM trade_executions_ibkr WHERE id = ANY($1)",
+            "SELECT keryx_trade_id FROM ibkr_executions WHERE id = ANY($1)",
             [row_id_a, row_id_b],
         )
         assert all(r["keryx_trade_id"] == trade_id for r in rows), (
@@ -2105,7 +2107,7 @@ class TestAttributeFillsToTrade:
         Without idempotent semantics that second call would return 0,
         and the caller's strict equality check would bail.
         """
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db, status="open"))
 
         row_id = await repo.upsert(
@@ -2121,7 +2123,7 @@ class TestAttributeFillsToTrade:
     @pytest.mark.asyncio
     async def test_does_not_overwrite_other_trade_attribution(self, db):
         """Fills attributed to a DIFFERENT trade are never re-claimed."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_a = UUID(await insert_test_trade(db, status="open"))
         trade_b = UUID(await insert_test_trade(db, status="open"))
 
@@ -2135,9 +2137,7 @@ class TestAttributeFillsToTrade:
         claimed = await repo.attribute_fills_to_trade(trade_b, [row_id])
         assert claimed == 0, f"must not overwrite trade_a attribution; got {claimed}"
 
-        row = await db.fetchrow(
-            "SELECT keryx_trade_id FROM trade_executions_ibkr WHERE id = $1", row_id
-        )
+        row = await db.fetchrow("SELECT keryx_trade_id FROM ibkr_executions WHERE id = $1", row_id)
         assert row["keryx_trade_id"] == trade_a, (
             f"original attribution must be preserved; got {row['keryx_trade_id']}"
         )
@@ -2157,7 +2157,7 @@ class TestGetAttributableCloseFills:
     @pytest.mark.asyncio
     async def test_returns_unattributed_candidate(self, db):
         """An unattributed SLD fill on the right ticker since opened_at returns."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db, direction="long", status="open"))
 
         await repo.upsert(
@@ -2189,7 +2189,7 @@ class TestGetAttributableCloseFills:
         Without this, the eager-attribution path would hide manual fills from
         the reconciler's auto-close-on-flat sweep.
         """
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db, direction="long", status="open"))
 
         await repo.upsert(
@@ -2220,7 +2220,7 @@ class TestGetAttributableCloseFills:
     @pytest.mark.asyncio
     async def test_excludes_fills_attributed_to_other_trade(self, db):
         """Fills attributed to a different open trade do NOT leak into our result."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_a = UUID(await insert_test_trade(db, direction="long", status="open"))
         trade_b = UUID(await insert_test_trade(db, direction="long", status="open"))
 
@@ -2248,13 +2248,13 @@ class TestGetAttributableCloseFills:
     @pytest.mark.asyncio
     async def test_excludes_keryx_issued_fills(self, db):
         """``client_id = 1`` (Keryx-issued) fills are filtered out."""
-        repo = TradeExecutionIBKRRepository(db)
+        repo = IbkrExecutionsRepository(db)
         trade_id = UUID(await insert_test_trade(db, direction="long", status="open"))
 
         # Keryx-issued (client_id=1) — must NOT match
         await db.execute(
             """
-            INSERT INTO trade_executions_ibkr (
+            INSERT INTO ibkr_executions (
                 ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number, ticker, side, quantity,
                 price, avg_price, cum_qty, exchange, executed_at, client_id, keryx_trade_id
             ) VALUES ($1, $2, $3, 'DU', 'MES', 'SLD', 1.0, 6010, 6010, 1.0, 'CME',

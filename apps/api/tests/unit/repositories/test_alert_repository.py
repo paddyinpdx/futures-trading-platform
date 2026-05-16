@@ -328,7 +328,7 @@ class TestBacktestRunIdFiltering:
         trade_id = uuid4()
         await data["db"].execute(
             """
-            INSERT INTO trades (id, ticker, direction, status, entry_price,
+            INSERT INTO keryx_trades (id, ticker, direction, status, entry_price,
                               trade_alert_qualification_id, backtest_run_id,
                               trading_account, exit_settings)
             VALUES ($1, 'MES', 'long', 'open', 6000.00, $2, $3, 'test',

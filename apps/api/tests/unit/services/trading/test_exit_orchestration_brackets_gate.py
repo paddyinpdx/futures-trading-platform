@@ -1,7 +1,7 @@
 """Unit tests for the price-tick exit gate in _exit_orchestration.evaluate_trade.
 
 Post-migration 145: trades.bracket_state is gone; per-bracket lifecycle is
-derived from trade_orders_keryx + trade_orders_ibkr. Callers pass the
+derived from keryx_orders + ibkr_orders. Callers pass the
 derived value into evaluate_trade via the `derived_bracket_state` key on
 the trade dict so the gate logic can still suppress price-tick stop checks
 when the bracket is in an IBKR-owned or closing state.

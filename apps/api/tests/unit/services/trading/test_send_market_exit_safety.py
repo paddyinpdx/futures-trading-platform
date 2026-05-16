@@ -65,9 +65,9 @@ async def _insert_trade(
 ) -> UUID:
     """Insert an open trade with two qty=1 brackets (orderIds 200/201, 210/211).
 
-    Post-migration 145: trades.quantity / bracket_state / trade_brackets.bracket_state
-    are all dropped. Per-bracket state is derived from trade_orders_keryx +
-    trade_orders_ibkr (see services.trading.bracket_state_derivation).
+    Post-migration 145: trades.quantity / bracket_state / keryx_brackets.bracket_state
+    are all dropped. Per-bracket state is derived from keryx_orders +
+    ibkr_orders (see services.trading.bracket_state_derivation).
     """
     targets = [
         {"level": "tp1", "points": 10.0, "level_price": 6060.0, "quantity": 1, "status": "pending"},
@@ -78,7 +78,7 @@ async def _insert_trade(
     async with pool.acquire() as conn:
         await conn.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, ticker, direction, entry_price, trading_account, status,
                 remaining_quantity, initial_quantity, opened_at, exit_settings
             ) VALUES (
@@ -102,7 +102,7 @@ async def _insert_trade(
             entry, stop, tp, tp_rank = spec
             await conn.execute(
                 """
-                INSERT INTO trade_brackets (
+                INSERT INTO keryx_brackets (
                     trade_id, tp_rank, quantity,
                     ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
                 ) VALUES ($1, $2, 1, $3, $4, $5)
@@ -117,12 +117,12 @@ async def _insert_trade(
 
 
 async def _insert_unreflected_fill(pool, trade_id: UUID, order_id: int) -> None:
-    """Insert a trade_executions_ibkr row whose ibkr_order_id matches a live
+    """Insert a ibkr_executions row whose ibkr_order_id matches a live
     bracket. find_unreflected_bracket_fills will return this as unreflected
     until the bracket's broker-side state is terminal.
 
     Post-migration 145: the "is the bracket still alive at broker?" predicate
-    is enforced via the JOIN to trade_orders_ibkr (status IN alive states).
+    is enforced via the JOIN to ibkr_orders (status IN alive states).
     Without a matching IBKR-side order row, the EXISTS clause returns false
     and the fill would not be classified as unreflected. We insert a
     Submitted-status row so the predicate fires.
@@ -130,7 +130,7 @@ async def _insert_unreflected_fill(pool, trade_id: UUID, order_id: int) -> None:
     async with pool.acquire() as conn:
         await conn.execute(
             """
-            INSERT INTO trade_executions_ibkr (
+            INSERT INTO ibkr_executions (
                 keryx_trade_id, ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
                 exchange, executed_at
@@ -147,7 +147,7 @@ async def _insert_unreflected_fill(pool, trade_id: UUID, order_id: int) -> None:
         )
         await conn.execute(
             """
-            INSERT INTO trade_orders_ibkr (
+            INSERT INTO ibkr_orders (
                 ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker,
                 action, order_type, quantity, status, filled_qty, remaining_qty,
                 submitted_at, last_status_at
@@ -166,12 +166,12 @@ async def _insert_unreflected_fill(pool, trade_id: UUID, order_id: int) -> None:
 async def _cleanup_trade(pool, trade_id: UUID) -> None:
     async with pool.acquire() as conn:
         await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trade_executions_ibkr WHERE keryx_trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trade_orders_ibkr WHERE keryx_trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM ibkr_executions WHERE keryx_trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM ibkr_orders WHERE keryx_trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trade_orders_keryx WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_orders WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_brackets WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
 
 
 def _make_ibkr(
@@ -207,8 +207,8 @@ def _make_controller(pool, ibkr) -> BracketController:
         ibkr,
         TradeRepository(pool),
         TradeLogger(repos),
-        exec_repo=repos.trade_executions_ibkr,
-        keryx_orders_repo=repos.trade_orders_keryx,
+        exec_repo=repos.ibkr_executions,
+        keryx_orders_repo=repos.keryx_orders,
     )
 
 
@@ -561,12 +561,12 @@ async def test_lost_response_skips_retry_when_order_ref_found_at_ibkr(unit_db_po
             "lost-response retry must be skipped when orderRef is already at IBKR"
         )
         # Post-migration 145: the recovered orderId is persisted to
-        # trade_orders_keryx (order_role='exit'), not the dropped
+        # keryx_orders (order_role='exit'), not the dropped
         # trades.exit_order_ids[] array.
         async with unit_db_pool.acquire() as conn:
             rows = await conn.fetch(
                 """
-                SELECT ibkr_order_id FROM trade_orders_keryx
+                SELECT ibkr_order_id FROM keryx_orders
                 WHERE trade_id = $1 AND order_role = 'exit'
                 """,
                 trade_id,

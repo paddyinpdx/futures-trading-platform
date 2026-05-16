@@ -67,7 +67,7 @@ class TestBullishLimitOrders:
         service._create_trade.assert_called_once()
 
         # Pending trade should be deleted from DB
-        row = await db.fetchval("SELECT COUNT(*) FROM trades WHERE status = 'pending'")
+        row = await db.fetchval("SELECT COUNT(*) FROM keryx_trades WHERE status = 'pending'")
         assert row == 0
 
     @pytest.mark.asyncio
@@ -115,7 +115,7 @@ class TestBullishLimitOrders:
         service._create_trade.assert_not_called()
 
         # Pending trade should still exist
-        row = await db.fetchval("SELECT COUNT(*) FROM trades WHERE status = 'pending'")
+        row = await db.fetchval("SELECT COUNT(*) FROM keryx_trades WHERE status = 'pending'")
         assert row == 1
 
 
@@ -307,7 +307,7 @@ class TestPendingOrderEdgeCases:
         assert service._create_trade.call_count == 1
 
         # Bearish pending should still exist
-        row = await db.fetchval("SELECT COUNT(*) FROM trades WHERE status = 'pending'")
+        row = await db.fetchval("SELECT COUNT(*) FROM keryx_trades WHERE status = 'pending'")
         assert row == 1
 
     @pytest.mark.asyncio
@@ -480,7 +480,7 @@ class TestBrokerAwareBranches:
 
         service._create_trade.assert_not_called()
 
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
+        row = await db.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", UUID(trade_id))
         assert row["status"] == "pending"
 
     @pytest.mark.asyncio

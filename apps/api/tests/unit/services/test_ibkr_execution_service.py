@@ -47,7 +47,7 @@ def service(mock_db):
     svc._trade_repo.recalculate_trade_pnl = AsyncMock()
     svc._trade_repo.set_closing = AsyncMock()
     # Post-migration 145: the exit-vs-manual-close gate now reads
-    # trade_orders_keryx. Synthesize the lookup from the trade's legacy
+    # keryx_orders. Synthesize the lookup from the trade's legacy
     # exit_order_ids list so tests can continue to express "this is a
     # Keryx-issued exit" without per-test repo wiring.
     svc._keryx_orders_repo = MagicMock()
@@ -1309,7 +1309,7 @@ class TestStoreCommission:
     of the ``commissionReportEvent`` chain. IBKR sends commission +
     realized P&L asynchronously, separately from the original
     execDetails fill — so we have to UPDATE the previously-inserted
-    ``trade_executions_ibkr`` row by ``ibkr_exec_id``.
+    ``ibkr_executions`` row by ``ibkr_exec_id``.
 
     Branches under test:
       - Commission present (float) → row updated, currency forwarded.

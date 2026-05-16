@@ -1,4 +1,4 @@
-"""Unit tests for TradeOrderIbkrRepository.
+"""Unit tests for IbkrOrdersRepository.
 
 Tests use a real PostgreSQL database via testcontainers, with each test
 isolated via transaction rollback (db fixture).
@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 
-from repositories.trade_orders_ibkr import TradeOrderIbkrInput, TradeOrderIbkrRepository
+from repositories.ibkr_orders import IbkrOrderInput, IbkrOrdersRepository
 
 
 def _input(
@@ -27,8 +27,8 @@ def _input(
     filled_qty: float = 0.0,
     remaining_qty: float = 1.0,
     avg_fill_price: float | None = None,
-) -> TradeOrderIbkrInput:
-    """Build a minimal TradeOrderIbkrInput for tests.
+) -> IbkrOrderInput:
+    """Build a minimal IbkrOrderInput for tests.
 
     Post-migration 145: the input shape uses the new prefixed names
     (`ibkr_order_id` / `keryx_trade_id` / `ibkr_parent_order_id`). The
@@ -62,13 +62,13 @@ def _input(
 
 @pytest.mark.asyncio
 async def test_upsert_inserts_new_row(db):
-    repo = TradeOrderIbkrRepository(db)
+    repo = IbkrOrdersRepository(db)
 
     row_id = await repo.upsert(_input(ibkr_perm_id=1001, order_id=42))
 
     assert row_id is not None
     fetched = await db.fetchrow(
-        "SELECT ibkr_perm_id, ibkr_order_id, status FROM trade_orders_ibkr WHERE id = $1",
+        "SELECT ibkr_perm_id, ibkr_order_id, status FROM ibkr_orders WHERE id = $1",
         row_id,
     )
     assert fetched["ibkr_perm_id"] == 1001
@@ -79,7 +79,7 @@ async def test_upsert_inserts_new_row(db):
 @pytest.mark.asyncio
 async def test_upsert_idempotent_on_ibkr_perm_id(db):
     """Second upsert with same ibkr_perm_id rolls forward into the same row, doesn't duplicate."""
-    repo = TradeOrderIbkrRepository(db)
+    repo = IbkrOrdersRepository(db)
 
     first_id = await repo.upsert(_input(ibkr_perm_id=2001, order_id=100, status="Submitted"))
     second_id = await repo.upsert(
@@ -94,12 +94,10 @@ async def test_upsert_idempotent_on_ibkr_perm_id(db):
     )
 
     assert first_id == second_id
-    count = await db.fetchval(
-        "SELECT COUNT(*) FROM trade_orders_ibkr WHERE ibkr_perm_id = $1", 2001
-    )
+    count = await db.fetchval("SELECT COUNT(*) FROM ibkr_orders WHERE ibkr_perm_id = $1", 2001)
     assert count == 1
     row = await db.fetchrow(
-        "SELECT status, filled_qty, avg_fill_price FROM trade_orders_ibkr WHERE ibkr_perm_id = $1",
+        "SELECT status, filled_qty, avg_fill_price FROM ibkr_orders WHERE ibkr_perm_id = $1",
         2001,
     )
     assert row["status"] == "Filled"
@@ -111,21 +109,21 @@ async def test_upsert_idempotent_on_ibkr_perm_id(db):
 async def test_upsert_preserves_trade_id_when_subsequent_event_lacks_it(db):
     """If a later event upserts with trade_id=None (e.g., status change before
     backfill), the previously-linked trade_id must NOT be wiped out."""
-    repo = TradeOrderIbkrRepository(db)
+    repo = IbkrOrdersRepository(db)
     trade_id = await _insert_trade(db)
 
     await repo.upsert(_input(ibkr_perm_id=3001, order_id=200, trade_id=trade_id))
     await repo.upsert(_input(ibkr_perm_id=3001, order_id=200, status="Filled", trade_id=None))
 
     fetched = await db.fetchrow(
-        "SELECT keryx_trade_id FROM trade_orders_ibkr WHERE ibkr_perm_id = $1", 3001
+        "SELECT keryx_trade_id FROM ibkr_orders WHERE ibkr_perm_id = $1", 3001
     )
     assert fetched["keryx_trade_id"] == trade_id
 
 
 @pytest.mark.asyncio
 async def test_get_by_trade_id_returns_in_submitted_order(db):
-    repo = TradeOrderIbkrRepository(db)
+    repo = IbkrOrdersRepository(db)
     trade_id = await _insert_trade(db)
 
     base = datetime.now(timezone.utc)
@@ -146,7 +144,7 @@ async def test_get_by_trade_id_returns_in_submitted_order(db):
 
 @pytest.mark.asyncio
 async def test_get_by_date_filters_to_trading_session_in_pt(db):
-    repo = TradeOrderIbkrRepository(db)
+    repo = IbkrOrdersRepository(db)
 
     # Two orders on the target PT date, one on a different PT date.
     target_pt = datetime(2026, 5, 5, 9, 30, tzinfo=timezone.utc)  # 2:30 AM PT (still 5/4 PT)
@@ -169,7 +167,7 @@ async def _insert_trade(db):
     trade_id = uuid4()
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status,
             remaining_quantity, initial_quantity, opened_at
         )

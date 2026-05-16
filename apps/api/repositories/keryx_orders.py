@@ -1,11 +1,11 @@
 """Keryx Trade Orders Repository.
 
-Keryx-side intent mirror of `trade_orders_ibkr`. One row per
+Keryx-side intent mirror of `ibkr_orders`. One row per
 `(bracket_id, order_role)`.
 
 Conceptual contract: each row is what Keryx WANTS IBKR to do for a
 specific bracket leg. The IBKROrdersReconciliationService joins this
-table against `trade_orders_ibkr` on `ibkr_order_id` to confirm intent
+table against `ibkr_orders` on `ibkr_order_id` to confirm intent
 vs broker state, honoring `pending_since` so in-flight modifies are
 never silently rolled back.
 
@@ -26,8 +26,8 @@ from domain.types import JsonValue
 from .base import BaseRepository
 
 
-class TradeOrderKeryxRow(TypedDict, total=False):
-    """Raw database row from trade_orders_keryx table."""
+class KeryxOrderRow(TypedDict, total=False):
+    """Raw database row from keryx_orders table."""
 
     id: UUID
     trade_id: UUID
@@ -45,7 +45,7 @@ class TradeOrderKeryxRow(TypedDict, total=False):
     updated_at: datetime
 
 
-class TradeOrderKeryxInput(TypedDict, total=False):
+class KeryxOrderInput(TypedDict, total=False):
     """Input data for inserting/updating a Keryx-intent row."""
 
     trade_id: UUID
@@ -58,18 +58,18 @@ class TradeOrderKeryxInput(TypedDict, total=False):
     ibkr_order_id: Optional[int]
 
 
-# Valid order_role values mirror the trade_orders_keryx CHECK constraint.
+# Valid order_role values mirror the keryx_orders CHECK constraint.
 ORDER_ROLES: tuple[str, ...] = ("entry", "stop_loss", "take_profit", "exit")
 
 
-class TradeOrderKeryxRepository(BaseRepository):
+class KeryxOrdersRepository(BaseRepository):
     """Repository for Keryx-intent order rows.
 
     The reconciliation flow lives in IBKROrdersReconciliationService;
     this repo only owns CRUD on the intent rows.
     """
 
-    async def insert_leg(self, data: TradeOrderKeryxInput) -> Optional[UUID]:
+    async def insert_leg(self, data: KeryxOrderInput) -> Optional[UUID]:
         """Insert a new intent row for a bracket leg.
 
         Returns the new row id, or None if the (bracket_id, order_role)
@@ -78,7 +78,7 @@ class TradeOrderKeryxRepository(BaseRepository):
         """
         row = await self.fetchrow(
             """
-            INSERT INTO trade_orders_keryx (
+            INSERT INTO keryx_orders (
                 trade_id, bracket_id, order_role, order_type,
                 intended_price, intended_quantity, tif, ibkr_order_id
             ) VALUES (
@@ -103,12 +103,12 @@ class TradeOrderKeryxRepository(BaseRepository):
 
     async def get_for_bracket(
         self, bracket_id: UUID, *, order_role: Optional[str] = None
-    ) -> list[TradeOrderKeryxRow]:
+    ) -> list[KeryxOrderRow]:
         """Fetch all intent rows for a bracket, optionally filtered by role."""
         if order_role is not None:
             rows = await self.fetch(
                 """
-                SELECT * FROM trade_orders_keryx
+                SELECT * FROM keryx_orders
                 WHERE bracket_id = $1 AND order_role = $2
                 """,
                 bracket_id,
@@ -117,39 +117,39 @@ class TradeOrderKeryxRepository(BaseRepository):
         else:
             rows = await self.fetch(
                 """
-                SELECT * FROM trade_orders_keryx
+                SELECT * FROM keryx_orders
                 WHERE bracket_id = $1
                 ORDER BY order_role
                 """,
                 bracket_id,
             )
-        return [cast(TradeOrderKeryxRow, dict(r)) for r in rows]
+        return [cast(KeryxOrderRow, dict(r)) for r in rows]
 
-    async def get_for_trade(self, trade_id: UUID) -> list[TradeOrderKeryxRow]:
+    async def get_for_trade(self, trade_id: UUID) -> list[KeryxOrderRow]:
         """Fetch every intent row for a trade across all its brackets."""
         rows = await self.fetch(
             """
-            SELECT * FROM trade_orders_keryx
+            SELECT * FROM keryx_orders
             WHERE trade_id = $1
             ORDER BY bracket_id, order_role
             """,
             trade_id,
         )
-        return [cast(TradeOrderKeryxRow, dict(r)) for r in rows]
+        return [cast(KeryxOrderRow, dict(r)) for r in rows]
 
-    async def get_by_ibkr_order_id(self, ibkr_order_id: int) -> Optional[TradeOrderKeryxRow]:
+    async def get_by_ibkr_order_id(self, ibkr_order_id: int) -> Optional[KeryxOrderRow]:
         """Find the Keryx-intent row currently bound to a given IBKR order id."""
         row = await self.fetchrow(
-            "SELECT * FROM trade_orders_keryx WHERE ibkr_order_id = $1",
+            "SELECT * FROM keryx_orders WHERE ibkr_order_id = $1",
             ibkr_order_id,
         )
         if row is None:
             return None
-        return cast(TradeOrderKeryxRow, dict(row))
+        return cast(KeryxOrderRow, dict(row))
 
     async def get_pending_legs(
         self, *, max_age_seconds: Optional[int] = None
-    ) -> list[TradeOrderKeryxRow]:
+    ) -> list[KeryxOrderRow]:
         """Fetch all legs with a pending modify/place in flight.
 
         If `max_age_seconds` is set, restrict to pending_since values older
@@ -159,7 +159,7 @@ class TradeOrderKeryxRepository(BaseRepository):
         if max_age_seconds is not None:
             rows = await self.fetch(
                 """
-                SELECT * FROM trade_orders_keryx
+                SELECT * FROM keryx_orders
                 WHERE pending_since IS NOT NULL
                   AND pending_since < NOW() - make_interval(secs => $1)
                 ORDER BY pending_since
@@ -169,12 +169,12 @@ class TradeOrderKeryxRepository(BaseRepository):
         else:
             rows = await self.fetch(
                 """
-                SELECT * FROM trade_orders_keryx
+                SELECT * FROM keryx_orders
                 WHERE pending_since IS NOT NULL
                 ORDER BY pending_since
                 """,
             )
-        return [cast(TradeOrderKeryxRow, dict(r)) for r in rows]
+        return [cast(KeryxOrderRow, dict(r)) for r in rows]
 
     async def update_intent(
         self,
@@ -182,7 +182,7 @@ class TradeOrderKeryxRepository(BaseRepository):
         *,
         intended_price: Optional[float] = None,
         intended_quantity: Optional[int] = None,
-    ) -> Optional[TradeOrderKeryxRow]:
+    ) -> Optional[KeryxOrderRow]:
         """Update the intent fields for an existing leg.
 
         Returns the updated row, or None if the leg doesn't exist.
@@ -195,7 +195,7 @@ class TradeOrderKeryxRepository(BaseRepository):
 
         row = await self.fetchrow(
             """
-            UPDATE trade_orders_keryx
+            UPDATE keryx_orders
             SET intended_price = COALESCE($2, intended_price),
                 intended_quantity = COALESCE($3, intended_quantity),
                 updated_at = NOW()
@@ -208,7 +208,7 @@ class TradeOrderKeryxRepository(BaseRepository):
         )
         if row is None:
             return None
-        return cast(TradeOrderKeryxRow, dict(row))
+        return cast(KeryxOrderRow, dict(row))
 
     async def mark_pending(
         self,
@@ -226,7 +226,7 @@ class TradeOrderKeryxRepository(BaseRepository):
         encoded = json.dumps(pending_modification) if pending_modification is not None else None
         result = await self.execute(
             """
-            UPDATE trade_orders_keryx
+            UPDATE keryx_orders
             SET pending_since = NOW(),
                 pending_modification = $2::jsonb,
                 updated_at = NOW()
@@ -242,7 +242,7 @@ class TradeOrderKeryxRepository(BaseRepository):
         modify or when a session/reject closes the window."""
         result = await self.execute(
             """
-            UPDATE trade_orders_keryx
+            UPDATE keryx_orders
             SET pending_since = NULL,
                 pending_modification = NULL,
                 last_confirmed_at = NOW(),
@@ -271,7 +271,7 @@ class TradeOrderKeryxRepository(BaseRepository):
         """
         result = await self.execute(
             """
-            UPDATE trade_orders_keryx
+            UPDATE keryx_orders
             SET pending_since = NULL,
                 pending_modification = NULL,
                 last_confirmed_at = NOW(),
@@ -295,7 +295,7 @@ class TradeOrderKeryxRepository(BaseRepository):
         """
         result = await self.execute(
             """
-            UPDATE trade_orders_keryx
+            UPDATE keryx_orders
             SET pending_since = NULL,
                 pending_modification = NULL,
                 last_confirmed_at = NOW(),
@@ -320,7 +320,7 @@ class TradeOrderKeryxRepository(BaseRepository):
         """
         result = await self.execute(
             """
-            UPDATE trade_orders_keryx
+            UPDATE keryx_orders
             SET ibkr_order_id = $2,
                 updated_at = NOW()
             WHERE id = $1

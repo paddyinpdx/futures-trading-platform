@@ -120,7 +120,7 @@ async def _create_open_trade(
     async with pool.acquire() as conn:
         await conn.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, ticker, direction, entry_price, trading_account, status,
                 remaining_quantity, initial_quantity,
                 opened_at, exit_settings
@@ -138,7 +138,7 @@ async def _create_open_trade(
         for spec in bracket_specs:
             await conn.execute(
                 """
-                INSERT INTO trade_brackets (
+                INSERT INTO keryx_brackets (
                     trade_id, tp_rank, quantity,
                     ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
                 ) VALUES ($1, $2, $3, $4, $5, $6)
@@ -157,21 +157,21 @@ async def _cleanup_trade(pool, trade_id: UUID) -> None:
     async with pool.acquire() as conn:
         await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trade_orders_keryx WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_orders WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_brackets WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
 
 
 async def _trade(pool, trade_id: UUID) -> dict | None:
     async with pool.acquire() as conn:
-        row = await conn.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        row = await conn.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_id)
     return dict(row) if row else None
 
 
 async def _bracket_states(pool, trade_id: UUID) -> dict:
     """Per-bracket state derivation is covered in test_bracket_state_derivation.
 
-    Post-migration 145: the bracket_state column was dropped from trade_brackets.
+    Post-migration 145: the bracket_state column was dropped from keryx_brackets.
     Tests below assert on observable contracts (trade.status, remaining_quantity,
     cancel_order calls) instead of the derived per-bracket state.
     """
@@ -283,7 +283,7 @@ class TestHandleSlFill:
             async with unit_db_pool.acquire() as conn:
                 brackets = await conn.fetch(
                     "SELECT id, ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id "
-                    "FROM trade_brackets WHERE trade_id = $1 ORDER BY tp_rank",
+                    "FROM keryx_brackets WHERE trade_id = $1 ORDER BY tp_rank",
                     trade_id,
                 )
                 for b in brackets:
@@ -293,7 +293,7 @@ class TestHandleSlFill:
                         ("take_profit", b["ibkr_tp_order_id"], "LMT"),
                     ]:
                         await conn.execute(
-                            "INSERT INTO trade_orders_keryx ("
+                            "INSERT INTO keryx_orders ("
                             "trade_id, bracket_id, order_role, order_type, "
                             "intended_quantity, ibkr_order_id) "
                             "VALUES ($1, $2, $3, $4, 1, $5)",
@@ -360,7 +360,7 @@ class TestHandleSlFill:
         """trade.status='closed' → handler returns silently."""
         trade_id = await _create_open_trade(unit_db_pool, quantity=2)
         async with unit_db_pool.acquire() as conn:
-            await conn.execute("UPDATE trades SET status = 'closed' WHERE id = $1", trade_id)
+            await conn.execute("UPDATE keryx_trades SET status = 'closed' WHERE id = $1", trade_id)
 
         try:
             ibkr = _make_ibkr()
@@ -384,7 +384,9 @@ class TestHandleSlFill:
         """slice_qty > remaining (impossible per IBKR but defensive) → capped."""
         trade_id = await _create_open_trade(unit_db_pool, quantity=2)
         async with unit_db_pool.acquire() as conn:
-            await conn.execute("UPDATE trades SET remaining_quantity = 1 WHERE id = $1", trade_id)
+            await conn.execute(
+                "UPDATE keryx_trades SET remaining_quantity = 1 WHERE id = $1", trade_id
+            )
 
         try:
             ibkr = _make_ibkr()

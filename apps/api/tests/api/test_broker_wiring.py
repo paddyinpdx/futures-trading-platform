@@ -96,13 +96,13 @@ async def _setup_open_bracket(
 
     Post-migration 145:
     - trades.bracket_state was dropped — per-bracket state is derived from
-      trade_orders_keryx + trade_orders_ibkr via bracket_state_derivation.
+      keryx_orders + ibkr_orders via bracket_state_derivation.
       To exercise the production gating that branches on derived state,
-      trade_orders_keryx rows (one entry + one stop_loss + one take_profit
-      per bracket) are inserted alongside the trade_brackets rows.
-    - trade_brackets.bracket_state was dropped, and tp_rank is 1-based
+      keryx_orders rows (one entry + one stop_loss + one take_profit
+      per bracket) are inserted alongside the keryx_brackets rows.
+    - keryx_brackets.bracket_state was dropped, and tp_rank is 1-based
       (CHECK tp_rank IN (1, 2)) instead of the old 0/1 target_index.
-    - The IBKR orderId columns on trade_brackets are bigint, not text.
+    - The IBKR orderId columns on keryx_brackets are bigint, not text.
     """
     import json as _json
 
@@ -129,7 +129,7 @@ async def _setup_open_bracket(
     ]
     await db_pool.execute(
         """
-        UPDATE trades
+        UPDATE keryx_trades
         SET status = 'open',
             exit_settings = jsonb_set(exit_settings, '{targets}', $1::jsonb)
         WHERE id = $2
@@ -144,7 +144,7 @@ async def _setup_open_bracket(
     for tp_oid, meta in ibkr_tp_order_ids.items():
         bracket_id = await db_pool.fetchval(
             """
-            INSERT INTO trade_brackets (
+            INSERT INTO keryx_brackets (
                 trade_id, tp_rank, quantity,
                 ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
             ) VALUES ($1, $2, 1, $3, $4, $5)
@@ -156,7 +156,7 @@ async def _setup_open_bracket(
             stop_oid,
             int(tp_oid),
         )
-        # trade_orders_keryx intent rows so derive_bracket_state can resolve
+        # keryx_orders intent rows so derive_bracket_state can resolve
         # the bracket's lifecycle. last_confirmed_at populated to indicate
         # we've seen broker confirmation (state derivation requires the
         # broker_orders dict lookup to find a matching status; production
@@ -169,7 +169,7 @@ async def _setup_open_bracket(
         ):
             await db_pool.execute(
                 """
-                INSERT INTO trade_orders_keryx (
+                INSERT INTO keryx_orders (
                     trade_id, bracket_id, order_role, order_type,
                     intended_price, intended_quantity, ibkr_order_id, last_confirmed_at
                 ) VALUES ($1, $2, $3, $4, NULL, 1, $5, now())
@@ -199,7 +199,7 @@ class TestCloseTradeDBState:
         (ibkr_pending_exit_reason / ibkr_closing_initiated_at / bracket_state)
         no longer lives on `trades`. Status='closing' is the on-trade
         signal; the close reason and start timestamp live on the
-        trade_orders_keryx exit-leg row (`pending_modification.reason` and
+        keryx_orders exit-leg row (`pending_modification.reason` and
         `pending_since`).
         """
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
@@ -218,7 +218,7 @@ class TestCloseTradeDBState:
         assert result["status"] == "closing"
 
         # Verify trade is in closing state in DB
-        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closing"
 
         # Cancel each native bracket's children + a single combined market exit.
@@ -235,7 +235,7 @@ class TestCloseTradeDBState:
         closed = await svc.finalize_close(trade_uuid, 6060.0)
         assert closed is not None
 
-        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
         assert float(row["exit_price"]) == 6060.0
         # Long: (6060 - 6050) = 10 pts; MES multiplier=5, qty=1 → $50 / (5*1) = 10.0
@@ -249,7 +249,7 @@ class TestCloseTradeDBState:
         assert float(exit_row["exit_price"]) == 6060.0
         # finalize_close pulls exit_reason from trade.get('ibkr_pending_exit_reason')
         # which is None post-migration-145 (column dropped); the close reason
-        # now lives on trade_orders_keryx.pending_modification.reason but the
+        # now lives on keryx_orders.pending_modification.reason but the
         # finalize path hasn't been updated to read it back yet. Until prod
         # plumbs that, exit_reason on the row is the fallback 'unknown'.
         assert exit_row["exit_reason"] == "unknown"
@@ -276,7 +276,7 @@ class TestCloseTradeDBState:
         closed = await svc.finalize_close(trade_uuid, 6040.0)
         assert closed is not None
 
-        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
         # Short: (6050 - 6040) = 10 pts
         assert float(row["pnl_points"]) == 10.0
@@ -316,7 +316,7 @@ class TestCloseTradeDBState:
         assert ibkr.place_market_order.await_count == 2
 
         # Trade must still be open in DB
-        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_uuid)
         assert row["status"] == "open"
         assert row["exit_price"] is None
 
@@ -363,7 +363,9 @@ class TestCheckLiveOrdersDB:
         assert result == []
 
         # Verify DB was updated to fill price
-        row = await db_pool.fetchrow("SELECT entry_price FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow(
+            "SELECT entry_price FROM keryx_trades WHERE id = $1", trade_uuid
+        )
         assert float(row["entry_price"]) == 6050.50
 
     @pytest.mark.asyncio
@@ -409,7 +411,9 @@ class TestCheckLiveOrdersDB:
         # That price is in exit_settings.stop_loss.price after the modify.
         import json as _json
 
-        row = await db_pool.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow(
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1", trade_uuid
+        )
         es = row["exit_settings"]
         if isinstance(es, str):
             es = _json.loads(es)
@@ -448,7 +452,9 @@ class TestCheckLiveOrdersDB:
         await svc.check_live_orders("MES")
 
         # entry_price must not have been corrected — the gate deferred.
-        row = await db_pool.fetchrow("SELECT entry_price FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow(
+            "SELECT entry_price FROM keryx_trades WHERE id = $1", trade_uuid
+        )
         assert float(row["entry_price"]) == 6050.0, (
             f"entry_price must not be updated while derived state=awaiting_entry; "
             f"got {row['entry_price']}"
@@ -466,7 +472,7 @@ class TestCheckLiveOrdersDB:
         update), fill correction defers — request_modify would also reject it.
 
         Post-migration 145: 'modifying' is derived from any
-        trade_orders_keryx leg with `pending_since` set. Setting it here
+        keryx_orders leg with `pending_since` set. Setting it here
         mirrors the on-disk state that the controller would produce
         mid-modify.
         """
@@ -479,7 +485,7 @@ class TestCheckLiveOrdersDB:
         # Mark any leg as pending → derived state = 'modifying'.
         await db_pool.execute(
             """
-            UPDATE trade_orders_keryx
+            UPDATE keryx_orders
             SET pending_since = now()
             WHERE trade_id = $1
               AND order_role = 'stop_loss'
@@ -499,7 +505,9 @@ class TestCheckLiveOrdersDB:
 
         await svc.check_live_orders("MES")
 
-        row = await db_pool.fetchrow("SELECT entry_price FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow(
+            "SELECT entry_price FROM keryx_trades WHERE id = $1", trade_uuid
+        )
         assert float(row["entry_price"]) == 6050.0
         assert ibkr.modify_order.await_args_list == []
 
@@ -520,7 +528,7 @@ class TestCheckLiveOrdersDB:
         await _setup_open_bracket(
             db_pool, trade_uuid, ibkr_entry_order_id="500", ibkr_stop_order_id="501"
         )
-        # Post-migration 145: trade_brackets.bracket_state was dropped; the
+        # Post-migration 145: keryx_brackets.bracket_state was dropped; the
         # awaiting_entry sub-state is derived from broker truth (entry not
         # yet Filled). The trade.status was set to 'open' by _setup_open_bracket;
         # to simulate the awaiting_entry edge case we don't need to UPDATE
@@ -553,7 +561,7 @@ class TestCheckLiveOrdersDB:
         assert result == [], f"SL safety-net does not append to updated[]; got {result!r}"
 
         # Trade must be closed, with stop_loss exit recorded.
-        row = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed", (
             f"stop-fill detection must close trade regardless of bracket_state; "
             f"status={row['status']}"
@@ -596,7 +604,9 @@ class TestCheckLiveOrdersDB:
 
         await svc.check_live_orders("MES")
 
-        row = await db_pool.fetchrow("SELECT entry_price FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow(
+            "SELECT entry_price FROM keryx_trades WHERE id = $1", trade_uuid
+        )
         assert float(row["entry_price"]) == 6050.50, (
             "open-derived trades must have entry_price corrected"
         )
@@ -655,7 +665,7 @@ class TestCheckLiveOrdersDB:
         assert result == [], f"SL safety-net does not append to updated[]; got {result!r}"
 
         # Trade must be closed directly, with stop_loss exit recorded.
-        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
         assert float(row["exit_price"]) == 6035.0
         # Long: (6035 - 6050) = -15 pts
@@ -703,7 +713,7 @@ class TestSimCloseStillImmediate:
         # Verify DB — should be closed, not closing. Post-migration 145 the
         # ibkr_closing_initiated_at / ibkr_pending_exit_reason columns are
         # gone; the on-trade signal is status alone.
-        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
 
         # Verify trade_exits record was created
@@ -758,7 +768,7 @@ class TestFinalizeCloseEdgeCases:
         assert result is not None
 
         # Trade should be closed
-        row = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
 
     @pytest.mark.asyncio
@@ -777,7 +787,7 @@ class TestFinalizeCloseEdgeCases:
         assert result is None
 
         # Original close values should be preserved
-        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
         assert float(row["exit_price"]) == 6060.0  # original, not 6065
 
@@ -811,7 +821,7 @@ class TestFinalizeCloseEdgeCases:
         closed = await svc.finalize_close(trade_uuid, 6058.50)
         assert closed is not None
 
-        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        row = await db_pool.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_uuid)
         assert float(row["exit_price"]) == 6058.50  # IBKR fill price, not 6060
         # Long: (6058.5 - 6050) = 8.5 pts
         assert float(row["pnl_points"]) == 8.5
@@ -833,7 +843,7 @@ class TestCheckClosingTimeouts:
 
         Post-migration 145: the on-trade ``ibkr_closing_initiated_at`` /
         ``ibkr_pending_exit_reason`` columns were dropped. The 'when did
-        closing start?' timestamp lives on the ``trade_orders_keryx``
+        closing start?' timestamp lives on the ``keryx_orders``
         exit-leg row (`pending_since`); the close reason lives on
         ``pending_modification.reason``. The test inserts the exit leg
         directly so check_closing_timeouts has the lifecycle metadata it
@@ -846,15 +856,17 @@ class TestCheckClosingTimeouts:
 
         await _setup_open_bracket(db_pool, trade_uuid, ibkr_stop_order_id="101")
         old_time = datetime.now(pytz.UTC) - timedelta(seconds=60)
-        await db_pool.execute("UPDATE trades SET status = 'closing' WHERE id = $1", trade_uuid)
+        await db_pool.execute(
+            "UPDATE keryx_trades SET status = 'closing' WHERE id = $1", trade_uuid
+        )
         # Anchor the closing exit-leg with a stale pending_since so the
         # watchdog sees >30s elapsed.
         bracket_id = await db_pool.fetchval(
-            "SELECT id FROM trade_brackets WHERE trade_id = $1 LIMIT 1", trade_uuid
+            "SELECT id FROM keryx_brackets WHERE trade_id = $1 LIMIT 1", trade_uuid
         )
         await db_pool.execute(
             """
-            INSERT INTO trade_orders_keryx (
+            INSERT INTO keryx_orders (
                 trade_id, bracket_id, order_role, order_type,
                 intended_price, intended_quantity, pending_since,
                 pending_modification
@@ -895,13 +907,15 @@ class TestCheckClosingTimeouts:
 
         await _setup_open_bracket(db_pool, trade_uuid, ibkr_stop_order_id="101")
         recent_time = datetime.now(pytz.UTC) - timedelta(seconds=5)
-        await db_pool.execute("UPDATE trades SET status = 'closing' WHERE id = $1", trade_uuid)
+        await db_pool.execute(
+            "UPDATE keryx_trades SET status = 'closing' WHERE id = $1", trade_uuid
+        )
         bracket_id = await db_pool.fetchval(
-            "SELECT id FROM trade_brackets WHERE trade_id = $1 LIMIT 1", trade_uuid
+            "SELECT id FROM keryx_brackets WHERE trade_id = $1 LIMIT 1", trade_uuid
         )
         await db_pool.execute(
             """
-            INSERT INTO trade_orders_keryx (
+            INSERT INTO keryx_orders (
                 trade_id, bracket_id, order_role, order_type,
                 intended_price, intended_quantity, pending_since,
                 pending_modification
@@ -935,13 +949,15 @@ class TestCheckClosingTimeouts:
 
         await _setup_open_bracket(db_pool, trade_uuid, ibkr_stop_order_id="101")
         old_time = datetime.now(pytz.UTC) - timedelta(seconds=60)
-        await db_pool.execute("UPDATE trades SET status = 'closing' WHERE id = $1", trade_uuid)
+        await db_pool.execute(
+            "UPDATE keryx_trades SET status = 'closing' WHERE id = $1", trade_uuid
+        )
         bracket_id = await db_pool.fetchval(
-            "SELECT id FROM trade_brackets WHERE trade_id = $1 LIMIT 1", trade_uuid
+            "SELECT id FROM keryx_brackets WHERE trade_id = $1 LIMIT 1", trade_uuid
         )
         await db_pool.execute(
             """
-            INSERT INTO trade_orders_keryx (
+            INSERT INTO keryx_orders (
                 trade_id, bracket_id, order_role, order_type,
                 intended_price, intended_quantity, pending_since,
                 pending_modification

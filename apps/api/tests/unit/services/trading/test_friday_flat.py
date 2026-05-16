@@ -43,7 +43,7 @@ async def _insert_trade(
     trade_id = uuid4()
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account,
             status, opened_at, backtest_run_id, exit_settings
         ) VALUES ($1, $2, 'long', $3, 'Test', 'open', $4, $5, $6)

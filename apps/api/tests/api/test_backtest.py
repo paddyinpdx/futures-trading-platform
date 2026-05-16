@@ -542,7 +542,7 @@ class TestBacktestFuturesInstrumentType:
             trades = await db_pool.fetch(
                 """
                 SELECT id, ticker, direction, entry_price, opened_at
-                FROM trades WHERE backtest_run_id = $1::uuid
+                FROM keryx_trades WHERE backtest_run_id = $1::uuid
                 """,
                 run_id,
             )
@@ -575,7 +575,9 @@ class TestBacktestFuturesInstrumentType:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
@@ -628,7 +630,7 @@ class TestBacktestFuturesInstrumentType:
 
             # Get trades for this run via direct DB query
             trades = await db_pool.fetch(
-                "SELECT id, ticker FROM trades WHERE backtest_run_id = $1::uuid",
+                "SELECT id, ticker FROM keryx_trades WHERE backtest_run_id = $1::uuid",
                 run_id,
             )
 
@@ -648,7 +650,9 @@ class TestBacktestFuturesInstrumentType:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
@@ -704,7 +708,7 @@ class TestBacktestFuturesInstrumentType:
                 """
                 SELECT id, ticker, direction, entry_price, exit_price,
                        pnl_points, initial_quantity
-                FROM trades WHERE backtest_run_id = $1::uuid
+                FROM keryx_trades WHERE backtest_run_id = $1::uuid
                 """,
                 run_id,
             )
@@ -741,7 +745,9 @@ class TestBacktestFuturesInstrumentType:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
 
@@ -828,7 +834,7 @@ class TestBacktestBearishDirection:
             trades = await db_pool.fetch(
                 """
                 SELECT id, ticker, direction, entry_price
-                FROM trades WHERE backtest_run_id = $1::uuid
+                FROM keryx_trades WHERE backtest_run_id = $1::uuid
                 """,
                 run_id,
             )
@@ -857,7 +863,9 @@ class TestBacktestBearishDirection:
                 )
                 await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", bearish_alert_id)
             if run_id:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
@@ -907,7 +915,7 @@ class TestBacktestBearishDirection:
                 """
                 SELECT id, ticker, direction, entry_price, exit_price,
                        pnl_points, initial_quantity
-                FROM trades
+                FROM keryx_trades
                 WHERE backtest_run_id = $1::uuid AND exit_price IS NOT NULL
                 """,
                 run_id,
@@ -953,7 +961,9 @@ class TestBacktestBearishDirection:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
@@ -1004,7 +1014,7 @@ class TestBacktestBearishDirection:
                 """
                 SELECT id, direction, entry_price, exit_price,
                        pnl_points, initial_quantity
-                FROM trades WHERE backtest_run_id = $1::uuid
+                FROM keryx_trades WHERE backtest_run_id = $1::uuid
                 """,
                 run_id,
             )
@@ -1050,7 +1060,9 @@ class TestBacktestBearishDirection:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
 
@@ -1100,7 +1112,7 @@ class TestBacktestRunTradesLinkage:
 
             # Verify trades have the correct backtest_run_id in database
             db_trades = await db_pool.fetch(
-                "SELECT id, backtest_run_id FROM trades WHERE backtest_run_id = $1::uuid",
+                "SELECT id, backtest_run_id FROM keryx_trades WHERE backtest_run_id = $1::uuid",
                 run_id,
             )
 
@@ -1112,7 +1124,9 @@ class TestBacktestRunTradesLinkage:
 
         finally:
             if run_id:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
 
@@ -1207,7 +1221,9 @@ class TestBacktestFieldNameConsistency:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute(
                     "DELETE FROM trade_alert_qualifications WHERE backtest_run_id = $1::uuid",
                     run_id,
@@ -1288,7 +1304,7 @@ class TestBacktestRunIsolation:
             for run_id in run_ids:
                 # Count trades with this backtest_run_id
                 correct_count = await db_pool.fetchval(
-                    "SELECT COUNT(*) FROM trades WHERE backtest_run_id = $1::uuid",
+                    "SELECT COUNT(*) FROM keryx_trades WHERE backtest_run_id = $1::uuid",
                     run_id,
                 )
 
@@ -1303,7 +1319,7 @@ class TestBacktestRunIsolation:
             test_date = dt.strptime(self.TEST_DATE, "%Y-%m-%d").date()
             total_trades_for_date = await db_pool.fetchval(
                 """
-                SELECT COUNT(*) FROM trades t
+                SELECT COUNT(*) FROM keryx_trades t
                 WHERE DATE(t.opened_at AT TIME ZONE 'America/Los_Angeles') = $1
                   AND t.trading_account = 'Backtest'
                   AND t.backtest_run_id = ANY($2::uuid[])
@@ -1315,7 +1331,7 @@ class TestBacktestRunIsolation:
             individual_sums = 0
             for run_id in run_ids:
                 count = await db_pool.fetchval(
-                    "SELECT COUNT(*) FROM trades WHERE backtest_run_id = $1::uuid",
+                    "SELECT COUNT(*) FROM keryx_trades WHERE backtest_run_id = $1::uuid",
                     run_id,
                 )
                 individual_sums += count
@@ -1328,7 +1344,9 @@ class TestBacktestRunIsolation:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             for run_id in run_ids:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
@@ -1388,13 +1406,13 @@ class TestBacktestRunIsolation:
 
             # Count trades before deletion
             trades_to_keep_before = await db_pool.fetchval(
-                "SELECT COUNT(*) FROM trades WHERE backtest_run_id = $1::uuid",
+                "SELECT COUNT(*) FROM keryx_trades WHERE backtest_run_id = $1::uuid",
                 run_id_to_keep,
             )
 
             # Delete first run and its trades via direct DB queries
             await db_pool.execute(
-                "DELETE FROM trades WHERE backtest_run_id = $1::uuid",
+                "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid",
                 run_id_to_delete,
             )
             await db_pool.execute(
@@ -1404,7 +1422,7 @@ class TestBacktestRunIsolation:
 
             # CRITICAL: Verify run B's trades are still intact
             trades_to_keep_after = await db_pool.fetchval(
-                "SELECT COUNT(*) FROM trades WHERE backtest_run_id = $1::uuid",
+                "SELECT COUNT(*) FROM keryx_trades WHERE backtest_run_id = $1::uuid",
                 run_id_to_keep,
             )
 
@@ -1420,7 +1438,9 @@ class TestBacktestRunIsolation:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             for run_id in run_ids:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
 
@@ -1472,7 +1492,7 @@ class TestBacktestTradeTimestampInvariants:
             all_trades = await db_pool.fetch(
                 """
                 SELECT id, opened_at, closed_at, direction, entry_price, status
-                FROM trades
+                FROM keryx_trades
                 WHERE backtest_run_id = $1::uuid
                 """,
                 run_id,
@@ -1506,7 +1526,9 @@ class TestBacktestTradeTimestampInvariants:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
                 await db_pool.execute(
                     "DELETE FROM trade_alert_qualifications WHERE backtest_run_id = $1::uuid",
                     run_id,

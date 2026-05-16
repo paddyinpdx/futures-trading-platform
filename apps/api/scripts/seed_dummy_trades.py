@@ -45,13 +45,13 @@ def _utcnow() -> datetime:
 
 async def _wipe_prior_seed(conn: asyncpg.Connection) -> int:
     """Remove all trades + dependents for the seed account."""
-    ids = await conn.fetch("SELECT id FROM trades WHERE trading_account = $1", SEED_ACCOUNT)
+    ids = await conn.fetch("SELECT id FROM keryx_trades WHERE trading_account = $1", SEED_ACCOUNT)
     if not ids:
         return 0
     id_list = [r["id"] for r in ids]
     await conn.execute("DELETE FROM trade_logs WHERE trade_id = ANY($1::uuid[])", id_list)
     await conn.execute("DELETE FROM trade_exits WHERE trade_id = ANY($1::uuid[])", id_list)
-    await conn.execute("DELETE FROM trades WHERE id = ANY($1::uuid[])", id_list)
+    await conn.execute("DELETE FROM keryx_trades WHERE id = ANY($1::uuid[])", id_list)
     return len(id_list)
 
 
@@ -81,7 +81,7 @@ async def _insert_open_mes_multi_tp(conn: asyncpg.Connection) -> str:
     }
     await conn.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status, manual,
             quantity, remaining_quantity, initial_quantity,
             opened_at, exit_settings, bracket_state, price_source
@@ -126,7 +126,7 @@ async def _insert_open_mnq_single_full_tp(conn: asyncpg.Connection) -> str:
     }
     await conn.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status, manual,
             quantity, remaining_quantity, initial_quantity,
             opened_at, exit_settings, bracket_state, price_source
@@ -162,7 +162,7 @@ async def _insert_pending_mes(conn: asyncpg.Connection) -> str:
     }
     await conn.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, limit_price, trading_account, status, manual,
             quantity, remaining_quantity, initial_quantity,
             opened_at, exit_settings, bracket_state, price_source
@@ -202,7 +202,7 @@ async def _insert_closed_mes_yesterday(conn: asyncpg.Connection) -> str:
     }
     await conn.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, exit_price, trading_account, status, manual,
             quantity, remaining_quantity, initial_quantity, pnl_points,
             opened_at, closed_at, exit_settings, bracket_state, price_source

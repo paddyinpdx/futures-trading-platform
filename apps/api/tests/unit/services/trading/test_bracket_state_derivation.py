@@ -1,8 +1,8 @@
 """Pure-function unit tests for `derive_bracket_state`.
 
-Post-migration 145 the per-bracket lifecycle moved off `trade_brackets.bracket_state`
-(stored) onto a derivation over `trade_orders_keryx` (intent) joined to broker
-truth (`trade_orders_ibkr` rows or live `IBKRClient.get_order_status` results).
+Post-migration 145 the per-bracket lifecycle moved off `keryx_brackets.bracket_state`
+(stored) onto a derivation over `keryx_orders` (intent) joined to broker
+truth (`ibkr_orders` rows or live `IBKRClient.get_order_status` results).
 The function is intentionally pure so it can be unit-tested against synthetic
 inputs without a database; this file is the contract.
 
@@ -71,7 +71,7 @@ def _intent(
     pending_since: object | None = None,
     bracket_id: UUID | None = None,
 ) -> BracketIntent:
-    """Build a minimal trade_orders_keryx-shaped intent row."""
+    """Build a minimal keryx_orders-shaped intent row."""
     return {
         "id": uuid4(),
         "bracket_id": bracket_id or uuid4(),

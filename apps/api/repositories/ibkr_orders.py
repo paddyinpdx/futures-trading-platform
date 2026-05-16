@@ -1,7 +1,7 @@
 """IBKR Trade Orders Repository.
 
 Captures every IBKR order's full lifecycle (placement, status transitions,
-modifications, cancellation, fill). Mirrors trade_executions_ibkr but covers
+modifications, cancellation, fill). Mirrors ibkr_executions but covers
 ALL orders, not just the fills subset — so an operator diagnosing an incident
 can see cancelled and never-filled orders without leaving Keryx.
 
@@ -9,7 +9,7 @@ IBKR-identifier columns carry the `ibkr_` prefix to make cross-system
 linkage obvious at every call site; the Keryx-side linkage column is
 `keryx_trade_id`.
 
-Types (TradeOrderIbkrRow, TradeOrderIbkrInput) live here rather than in
+Types (IbkrOrderRow, IbkrOrderInput) live here rather than in
 domain/types.py because they're scoped to this single feature; if a future
 consumer needs them elsewhere, move them up.
 """
@@ -26,8 +26,8 @@ from utils.time import session_range_utc
 from .base import BaseRepository
 
 
-class TradeOrderIbkrRow(TypedDict, total=False):
-    """Raw database row from trade_orders_ibkr table."""
+class IbkrOrderRow(TypedDict, total=False):
+    """Raw database row from ibkr_orders table."""
 
     id: UUID
     ibkr_perm_id: int
@@ -55,7 +55,7 @@ class TradeOrderIbkrRow(TypedDict, total=False):
     updated_at: Optional[datetime]
 
 
-class TradeOrderIbkrInput(TypedDict, total=False):
+class IbkrOrderInput(TypedDict, total=False):
     """Input data for upserting an IBKR order record (full lifecycle row)."""
 
     ibkr_perm_id: int
@@ -81,10 +81,10 @@ class TradeOrderIbkrInput(TypedDict, total=False):
     last_status_at: datetime
 
 
-class TradeOrderIbkrRepository(BaseRepository):
+class IbkrOrdersRepository(BaseRepository):
     """Repository for IBKR order lifecycle records."""
 
-    async def upsert(self, data: TradeOrderIbkrInput) -> Optional[UUID]:
+    async def upsert(self, data: IbkrOrderInput) -> Optional[UUID]:
         """Insert or update an order record by ibkr_perm_id (the IBKR-stable key).
 
         Idempotent — repeated events for the same order roll forward into the
@@ -94,7 +94,7 @@ class TradeOrderIbkrRepository(BaseRepository):
         """
         row = await self.fetchrow(
             """
-            INSERT INTO trade_orders_ibkr (
+            INSERT INTO ibkr_orders (
                 ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker, contract_ticker,
                 action, order_type, quantity, limit_price, aux_price,
                 tif, ibkr_parent_order_id, transmit, outside_rth,
@@ -111,9 +111,9 @@ class TradeOrderIbkrRepository(BaseRepository):
                 -- Sync-pulled completed orders return ibkr_order_id=0 / client_id=0 for orders
                 -- that finished in a prior session. Don't let those zero sentinels clobber
                 -- a real value captured earlier from a real-time event.
-                ibkr_order_id = COALESCE(NULLIF(EXCLUDED.ibkr_order_id, 0), trade_orders_ibkr.ibkr_order_id),
-                keryx_trade_id = COALESCE(EXCLUDED.keryx_trade_id, trade_orders_ibkr.keryx_trade_id),
-                client_id = COALESCE(NULLIF(EXCLUDED.client_id, 0), trade_orders_ibkr.client_id),
+                ibkr_order_id = COALESCE(NULLIF(EXCLUDED.ibkr_order_id, 0), ibkr_orders.ibkr_order_id),
+                keryx_trade_id = COALESCE(EXCLUDED.keryx_trade_id, ibkr_orders.keryx_trade_id),
+                client_id = COALESCE(NULLIF(EXCLUDED.client_id, 0), ibkr_orders.client_id),
                 quantity = EXCLUDED.quantity,
                 limit_price = EXCLUDED.limit_price,
                 aux_price = EXCLUDED.aux_price,
@@ -157,7 +157,7 @@ class TradeOrderIbkrRepository(BaseRepository):
         deletes the bracket. The DELETE in reset_pending_for_resubmit has
         a guard that requires no non-terminal references to the bracket's
         order IDs; without this wait, the DELETE skips because the cancel
-        hasn't yet UPSERTed status='Cancelled' into trade_orders_ibkr, and
+        hasn't yet UPSERTed status='Cancelled' into ibkr_orders, and
         the subsequent submit_bracket hits UNIQUE(trade_id, tp_rank).
 
         Terminal statuses (cancel-confirmed OR filled): Cancelled,
@@ -166,7 +166,7 @@ class TradeOrderIbkrRepository(BaseRepository):
         row = await self.fetchrow(
             """
             SELECT COUNT(*) AS n
-            FROM trade_orders_ibkr
+            FROM ibkr_orders
             WHERE keryx_trade_id = $1
               AND status NOT IN (
                   'Cancelled', 'ApiCancelled', 'Filled', 'Inactive', 'PendingCancel'
@@ -176,7 +176,7 @@ class TradeOrderIbkrRepository(BaseRepository):
         )
         return int(row["n"]) if row else 0
 
-    async def get_by_trade_id(self, trade_id: UUID) -> list[TradeOrderIbkrRow]:
+    async def get_by_trade_id(self, trade_id: UUID) -> list[IbkrOrderRow]:
         """Get all orders linked to a trade, ordered by submitted_at."""
         rows = await self.fetch(
             """
@@ -185,15 +185,15 @@ class TradeOrderIbkrRepository(BaseRepository):
                    tif, ibkr_parent_order_id, transmit, outside_rth,
                    client_id, status, filled_qty, remaining_qty, avg_fill_price,
                    submitted_at, last_status_at, created_at, updated_at
-            FROM trade_orders_ibkr
+            FROM ibkr_orders
             WHERE keryx_trade_id = $1
             ORDER BY submitted_at ASC
             """,
             trade_id,
         )
-        return cast(list[TradeOrderIbkrRow], rows)
+        return cast(list[IbkrOrderRow], rows)
 
-    async def get_mirror_refresh_candidates(self) -> list[TradeOrderIbkrRow]:
+    async def get_mirror_refresh_candidates(self) -> list[IbkrOrderRow]:
         """Rows the reconciler should refresh against ``ib.get_open_orders()``.
 
         Returns mirror rows whose broker order is still live (non-terminal
@@ -208,7 +208,7 @@ class TradeOrderIbkrRepository(BaseRepository):
                    tif, ibkr_parent_order_id, transmit, outside_rth,
                    client_id, status, filled_qty, remaining_qty, avg_fill_price,
                    submitted_at, last_status_at, created_at, updated_at
-            FROM trade_orders_ibkr
+            FROM ibkr_orders
             WHERE ibkr_order_id IS NOT NULL
               AND ibkr_order_id > 0
               AND status NOT IN (
@@ -216,7 +216,7 @@ class TradeOrderIbkrRepository(BaseRepository):
               )
             """,
         )
-        return cast(list[TradeOrderIbkrRow], rows)
+        return cast(list[IbkrOrderRow], rows)
 
     async def refresh_broker_prices(
         self,
@@ -238,7 +238,7 @@ class TradeOrderIbkrRepository(BaseRepository):
         """
         result = await self.execute(
             """
-            UPDATE trade_orders_ibkr
+            UPDATE ibkr_orders
             SET aux_price = $2,
                 limit_price = $3,
                 last_status_at = NOW(),
@@ -254,7 +254,7 @@ class TradeOrderIbkrRepository(BaseRepository):
         )
         return self.parse_row_count(result) > 0
 
-    async def get_by_date(self, target_date: date) -> list[TradeOrderIbkrRow]:
+    async def get_by_date(self, target_date: date) -> list[IbkrOrderRow]:
         """Get all orders submitted within `target_date`'s trading session
         (prev-day 15:00 PT → target_date 15:00 PT), all tickers.
 
@@ -270,11 +270,11 @@ class TradeOrderIbkrRepository(BaseRepository):
                    tif, ibkr_parent_order_id, transmit, outside_rth,
                    client_id, status, filled_qty, remaining_qty, avg_fill_price,
                    submitted_at, last_status_at, created_at, updated_at
-            FROM trade_orders_ibkr
+            FROM ibkr_orders
             WHERE submitted_at >= $1 AND submitted_at < $2
             ORDER BY submitted_at ASC
             """,
             start_utc,
             end_utc,
         )
-        return cast(list[TradeOrderIbkrRow], rows)
+        return cast(list[IbkrOrderRow], rows)

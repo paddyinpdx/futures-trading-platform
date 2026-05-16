@@ -38,7 +38,7 @@ def _skip_trade_logs():
 async def _insert_trade(pool, *, remaining_quantity: int | None) -> UUID:
     """Insert an open trade with two qty=1 brackets (orderIds 100/200/201, 110/210/211).
 
-    Post-migration 145: trades.quantity / bracket_state / trade_brackets.bracket_state
+    Post-migration 145: trades.quantity / bracket_state / keryx_brackets.bracket_state
     were dropped. tp_rank values renumbered to 1/2.
     """
     targets = [
@@ -50,7 +50,7 @@ async def _insert_trade(pool, *, remaining_quantity: int | None) -> UUID:
     async with pool.acquire() as conn:
         await conn.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, ticker, direction, entry_price, trading_account, status,
                 remaining_quantity, initial_quantity, opened_at, exit_settings
             ) VALUES (
@@ -67,7 +67,7 @@ async def _insert_trade(pool, *, remaining_quantity: int | None) -> UUID:
             entry, stop, tp, tp_rank = spec
             await conn.execute(
                 """
-                INSERT INTO trade_brackets (
+                INSERT INTO keryx_brackets (
                     trade_id, tp_rank, quantity,
                     ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
                 ) VALUES ($1, $2, 1, $3, $4, $5)
@@ -84,8 +84,8 @@ async def _insert_trade(pool, *, remaining_quantity: int | None) -> UUID:
 async def _cleanup_trade(pool, trade_id: UUID) -> None:
     async with pool.acquire() as conn:
         await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_brackets WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
 
 
 def _make_ibkr() -> MagicMock:
@@ -103,8 +103,8 @@ def _make_controller(pool, ibkr) -> BracketController:
         ibkr,
         TradeRepository(pool),
         TradeLogger(repos),
-        exec_repo=repos.trade_executions_ibkr,
-        keryx_orders_repo=repos.trade_orders_keryx,
+        exec_repo=repos.ibkr_executions,
+        keryx_orders_repo=repos.keryx_orders,
     )
 
 

@@ -49,7 +49,7 @@ export interface Target {
  * tp_rank back to targets[] for the TP price and reads stop.price for SL.
  *
  * Post-migration 145: per-leg status columns are gone. The backend derives
- * bracket lifecycle from trade_orders_keryx + trade_orders_ibkr and surfaces
+ * bracket lifecycle from keryx_orders + ibkr_orders and surfaces
  * the result in `derived_state`.
  */
 export interface Bracket {
@@ -111,7 +111,7 @@ export interface Position {
   // Post-migration 145: status enum collapsed to 6 values; the former
   // 'expired' / 'invalidated' both fold into 'cancelled'.
   status?: 'pending_approval' | 'pending' | 'open' | 'closing' | 'closed' | 'cancelled'
-  // Pending order fields (sourced from trade_orders_keryx entry leg server-side)
+  // Pending order fields (sourced from keryx_orders entry leg server-side)
   limit_price?: number | null
   backtest_run_id?: string | null
   trade_mode?: 'live' | 'paper' | 'sim'

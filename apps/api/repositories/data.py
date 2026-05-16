@@ -24,7 +24,7 @@ class DataRepository(BaseRepository):
             # Delete in order respecting foreign keys
             trades_deleted = await conn.execute(
                 """
-                DELETE FROM trades
+                DELETE FROM keryx_trades
                 WHERE opened_at >= $1 AND opened_at < $2
                 """,
                 start_utc,

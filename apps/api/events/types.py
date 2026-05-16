@@ -177,8 +177,8 @@ class TradePromotedToOpenEvent:
     Distinct from TradeOpenedEvent (which fires on initial trade creation).
     A LMT trade is created at status='pending'; when the broker fills the
     entry parent, BracketController flips status to 'open'. The
-    awaiting_entry → open substep is derived from trade_orders_keryx /
-    trade_orders_ibkr (see services.trading.bracket_state_derivation).
+    awaiting_entry → open substep is derived from keryx_orders /
+    ibkr_orders (see services.trading.bracket_state_derivation).
 
     Published by: services.trading.trade_state_service.promote_pending_to_open
 

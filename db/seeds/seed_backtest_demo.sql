@@ -11,7 +11,7 @@
 -- ============================================================================
 
 -- Clear existing demo data for these dates (delete trades first to avoid FK constraint)
-DELETE FROM trades WHERE opened_at::date IN ('2025-12-18', '2025-12-17', '2025-12-16');
+DELETE FROM keryx_trades WHERE opened_at::date IN ('2025-12-18', '2025-12-17', '2025-12-16');
 DELETE FROM trade_alerts WHERE created_at::date IN ('2025-12-18', '2025-12-17', '2025-12-16');
 DELETE FROM price_snapshots WHERE timestamp::date IN ('2025-12-18', '2025-12-17', '2025-12-16');
 DELETE FROM levels WHERE timestamp::date IN ('2025-12-18', '2025-12-17', '2025-12-16');

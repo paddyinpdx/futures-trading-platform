@@ -32,7 +32,7 @@ async def db_with_trades(db):
     trade2_id = uuid4()
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, trading_account, direction,
             entry_price, status, opened_at,
             exit_settings
@@ -45,7 +45,7 @@ async def db_with_trades(db):
     )
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, trading_account, direction,
             entry_price, status, opened_at,
             exit_settings
@@ -58,7 +58,7 @@ async def db_with_trades(db):
     )
 
     # Insert a pending trade. Post-migration 145: limit_price lives on
-    # trade_orders_keryx entry leg. insert_test_trade plumbs it through.
+    # keryx_orders entry leg. insert_test_trade plumbs it through.
     await insert_test_trade(
         db,
         ticker="MES",
@@ -76,7 +76,7 @@ async def db_with_trades(db):
     closed2_id = uuid4()
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, trading_account, direction,
             entry_price, exit_price,
             status, opened_at, closed_at, pnl_points
@@ -91,7 +91,7 @@ async def db_with_trades(db):
     )
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, trading_account, direction,
             entry_price, exit_price,
             status, opened_at, closed_at, pnl_points
@@ -117,7 +117,9 @@ class TestGetTradeById:
         repo = TradeRepository(db_with_trades)
 
         # Get a trade ID
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+        row = await db_with_trades.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status = 'open' LIMIT 1"
+        )
 
         trade = await repo.get_trade_by_id(row["id"])
 
@@ -175,7 +177,7 @@ class TestGetOpenTrades:
 
 class TestGetOpenTradesByTickerWithIntent:
     """T3.5 (Bug 13.2 / C2): get_open_trades_by_ticker surfaces the
-    live SL intent price from trade_orders_keryx via a LATERAL join.
+    live SL intent price from keryx_orders via a LATERAL join.
 
     The Dashboard read path uses this to render the up-to-date SL price
     instead of the stale exit_settings.stop_loss.price template that was
@@ -204,7 +206,7 @@ class TestGetOpenTradesByTickerWithIntent:
         bracket_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_brackets (id, trade_id, tp_rank, quantity)
+            INSERT INTO keryx_brackets (id, trade_id, tp_rank, quantity)
             VALUES ($1, $2, 1, 1)
             """,
             bracket_id,
@@ -212,7 +214,7 @@ class TestGetOpenTradesByTickerWithIntent:
         )
         await db.execute(
             """
-            INSERT INTO trade_orders_keryx (
+            INSERT INTO keryx_orders (
                 id, trade_id, bracket_id, order_role, order_type,
                 intended_price, intended_quantity, tif,
                 ibkr_order_id, last_confirmed_at
@@ -233,7 +235,7 @@ class TestGetOpenTradesByTickerWithIntent:
         result = trades[0]
 
         assert "sl_intended_price" in result, (
-            "get_open_trades_by_ticker must LATERAL-join trade_orders_keryx "
+            "get_open_trades_by_ticker must LATERAL-join keryx_orders "
             "intent row for stop_loss role (Bug 13.2 / C2)"
         )
         assert float(result["sl_intended_price"]) == 5985.0
@@ -304,7 +306,7 @@ class TestGetPendingTrades:
         normal_closed_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, closed_at, exit_price)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'closed', NOW(), NOW(), 6030.00)
         """,
@@ -326,7 +328,7 @@ class TestGetPendingTrades:
         repo = TradeRepository(db)
 
         await db.execute("""
-            INSERT INTO trades (ticker, trading_account, direction,
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, closed_at, exit_price)
             VALUES ('MES', 'Test', 'long', 6000.00, 'closed', NOW(), NOW(), 6030.00)
         """)
@@ -379,7 +381,7 @@ class TestGetClosedTradesToday:
         real_trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, ticker, trading_account, direction,
                 entry_price, exit_price,
                 status, opened_at, closed_at, pnl_points
@@ -397,7 +399,7 @@ class TestGetClosedTradesToday:
         backtest_trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, ticker, trading_account, direction,
                 entry_price, exit_price,
                 status, opened_at, closed_at, pnl_points,
@@ -441,7 +443,7 @@ class TestGetTradesByRun:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', NOW(), $2)
             """,
@@ -474,7 +476,7 @@ class TestGetTradesByRun:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points, backtest_run_id)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
@@ -510,7 +512,7 @@ class TestGetTradesByRun:
         # Insert one open and one closed trade for the same run
         await db.execute(
             """
-            INSERT INTO trades (ticker, trading_account, direction,
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES ('MES', 'Test', 'long', 6000.00, 'open', NOW(), $1)
             """,
@@ -518,7 +520,7 @@ class TestGetTradesByRun:
         )
         await db.execute(
             """
-            INSERT INTO trades (ticker, trading_account, direction,
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points, backtest_run_id)
             VALUES ('MES', 'Test', 'short', 6050.00, 6030.00, 'closed',
@@ -541,7 +543,7 @@ class TestGetTradesByRun:
 
         Post-migration 145: the status enum collapsed; the former 'expired'
         and 'invalidated' values both fold into 'cancelled' (the reason
-        lives in trade_exits / trade_orders_keryx, not on the trade row).
+        lives in trade_exits / keryx_orders, not on the trade row).
         """
         repo = TradeRepository(db)
 
@@ -557,7 +559,7 @@ class TestGetTradesByRun:
         for status in ["pending", "cancelled"]:
             await db.execute(
                 """
-                INSERT INTO trades (ticker, trading_account, direction,
+                INSERT INTO keryx_trades (ticker, trading_account, direction,
                     entry_price, status, opened_at, backtest_run_id)
                 VALUES ('MES', 'Test', 'long', 6000.00, $1, NOW(), $2)
                 """,
@@ -591,7 +593,7 @@ class TestGetTradesByRun:
         trade_b = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', NOW(), $2)
             """,
@@ -600,7 +602,7 @@ class TestGetTradesByRun:
         )
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES ($1, 'MES', 'Test', 'short', 6050.00, 'open', NOW(), $2)
             """,
@@ -632,7 +634,7 @@ class TestDateFieldFiltering:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
@@ -666,7 +668,7 @@ class TestDateFieldFiltering:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
@@ -702,7 +704,7 @@ class TestDateFieldFiltering:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points, backtest_run_id)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
@@ -746,7 +748,7 @@ class TestGetCarriedOverTrades:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
@@ -772,7 +774,7 @@ class TestGetCarriedOverTrades:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open',
                     $2)
@@ -797,7 +799,7 @@ class TestGetCarriedOverTrades:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
@@ -823,7 +825,7 @@ class TestGetCarriedOverTrades:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open',
                     $2)
@@ -846,7 +848,7 @@ class TestGetCarriedOverTrades:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending',
                     $2)
@@ -879,7 +881,7 @@ class TestGetCarriedOverTrades:
         bt_trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open',
                     $2, $3)
@@ -893,7 +895,7 @@ class TestGetCarriedOverTrades:
         live_trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open',
                     $2)
@@ -926,7 +928,7 @@ class TestGetCarriedOverTrades:
         # Backtest trade (should be excluded)
         await db.execute(
             """
-            INSERT INTO trades (ticker, trading_account, direction,
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES ('MES', 'Test', 'long', 6000.00, 'open',
                     $1, $2)
@@ -939,7 +941,7 @@ class TestGetCarriedOverTrades:
         live_trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open',
                     $2)
@@ -982,7 +984,7 @@ class TestGetCarriedOverTrades:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, trade_alert_qualification_id)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2, $3)
             """,
@@ -1015,7 +1017,7 @@ class TestGetOpenTradesCarriedIn:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
             """,
@@ -1037,7 +1039,7 @@ class TestGetOpenTradesCarriedIn:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
@@ -1062,7 +1064,7 @@ class TestGetOpenTradesCarriedIn:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
             """,
@@ -1083,7 +1085,7 @@ class TestGetOpenTradesCarriedIn:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
@@ -1107,7 +1109,7 @@ class TestGetOpenTradesCarriedIn:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', $2)
             """,
@@ -1138,7 +1140,7 @@ class TestGetOpenTradesCarriedIn:
         bt_trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2, $3)
             """,
@@ -1151,7 +1153,7 @@ class TestGetOpenTradesCarriedIn:
         live_trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
             """,
@@ -1192,7 +1194,7 @@ class TestGetOpenTradesCarriedIn:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, trade_alert_qualification_id)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2, $3)
             """,
@@ -1233,7 +1235,7 @@ class TestGetClosedTradesByDateRange:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, ticker, trading_account, direction,
                 entry_price, exit_price,
                 status, opened_at, closed_at, pnl_points
@@ -1303,7 +1305,7 @@ class TestGetTodayClosedPnl:
         # Insert a REAL closed trade with 20 pts profit ($100 for MES)
         await db.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 ticker, trading_account, direction,
                 entry_price, exit_price,
                 status, opened_at, closed_at, pnl_points
@@ -1319,7 +1321,7 @@ class TestGetTodayClosedPnl:
         # Insert a BACKTEST closed trade with 100 pts profit (should be ignored)
         await db.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 ticker, trading_account, direction,
                 entry_price, exit_price,
                 status, opened_at, closed_at, pnl_points,
@@ -1357,7 +1359,7 @@ class TestCancelTrade:
 
         # Get pending trade
         row = await db_with_trades.fetchrow(
-            "SELECT id FROM trades WHERE status = 'pending' LIMIT 1"
+            "SELECT id FROM keryx_trades WHERE status = 'pending' LIMIT 1"
         )
 
         result = await repo.cancel_trade(row["id"])
@@ -1366,7 +1368,7 @@ class TestCancelTrade:
 
         # Verify it's cancelled (status='cancelled')
         updated = await db_with_trades.fetchrow(
-            "SELECT status, closed_at FROM trades WHERE id = $1", row["id"]
+            "SELECT status, closed_at FROM keryx_trades WHERE id = $1", row["id"]
         )
         assert updated["status"] == "cancelled"
         assert updated["closed_at"] is not None
@@ -1383,7 +1385,7 @@ class TestCancelTrade:
         repo = TradeRepository(db)
 
         row = await db.fetchrow("""
-            INSERT INTO trades (ticker, trading_account, direction,
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ('MES', 'Test', 'long', 6000.00, 'pending', NOW())
             RETURNING id
@@ -1392,7 +1394,9 @@ class TestCancelTrade:
         result = await repo.cancel_trade(row["id"], status="cancelled")
 
         assert result == "UPDATE 1"
-        updated = await db.fetchrow("SELECT status, closed_at FROM trades WHERE id = $1", row["id"])
+        updated = await db.fetchrow(
+            "SELECT status, closed_at FROM keryx_trades WHERE id = $1", row["id"]
+        )
         assert updated["status"] == "cancelled"
         assert updated["closed_at"] is not None
 
@@ -1405,7 +1409,9 @@ class TestUpdateTradeTargets:
         """Should update targets[] in exit_settings JSONB."""
         repo = TradeRepository(db_with_trades)
 
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+        row = await db_with_trades.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status = 'open' LIMIT 1"
+        )
 
         targets = [
             {
@@ -1442,7 +1448,9 @@ class TestUpdateTradeStopPrice:
         """Should update stop_loss.price in exit_settings JSONB."""
         repo = TradeRepository(db_with_trades)
 
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+        row = await db_with_trades.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status = 'open' LIMIT 1"
+        )
 
         updated = await repo.update_trade_stop_price(row["id"], 5980.0)
 
@@ -1466,11 +1474,13 @@ class TestUpdateTradeStopPrice:
 
         repo = TradeRepository(db_with_trades)
 
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+        row = await db_with_trades.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status = 'open' LIMIT 1"
+        )
 
         # Simulate tighter stop having already fired
         await db_with_trades.execute(
-            "UPDATE trades SET tighter_stop_triggered = TRUE, "
+            "UPDATE keryx_trades SET tighter_stop_triggered = TRUE, "
             "exit_settings = $1::jsonb WHERE id = $2",
             json.dumps({"stop_loss": {"price": 5997.0}}),
             row["id"],
@@ -1521,7 +1531,7 @@ class TestGetTradeByAlertId:
         # Create trade linked to confidence
         await db.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, status, opened_at
             )
@@ -1595,7 +1605,7 @@ class TestGetOpenTradesByTicker:
         # Insert a live trade and a backtest trade
         await db.execute(
             """
-            INSERT INTO trades (ticker, trading_account, direction,
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES
                 ('MES', 'Brokerage', 'long', 5995.00, 'open', NOW(), NULL),
@@ -1627,7 +1637,7 @@ class TestGetOpenTradesByTicker:
 
         await db.execute(
             """
-            INSERT INTO trades (ticker, trading_account, direction,
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES
                 ('MES', 'Brokerage', 'long', 5995.00, 'open', NOW(), NULL),
@@ -1651,7 +1661,7 @@ class TestGetPendingTradesByTicker:
         repo = TradeRepository(db)
 
         await db.execute("""
-            INSERT INTO trades (ticker, trading_account, direction,
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ('MES', 'Test', 'long', 5995.00, 'pending', NOW())
         """)
@@ -1679,12 +1689,14 @@ class TestUpdatePeakPnl:
         """Should update peak P&L in points."""
         repo = TradeRepository(db_with_trades)
 
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+        row = await db_with_trades.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status = 'open' LIMIT 1"
+        )
 
         await repo.update_peak_pnl(row["id"], Decimal("45.5"))
 
         updated = await db_with_trades.fetchrow(
-            "SELECT peak_pnl_pts FROM trades WHERE id = $1", row["id"]
+            "SELECT peak_pnl_pts FROM keryx_trades WHERE id = $1", row["id"]
         )
         assert float(updated["peak_pnl_pts"]) == 45.5
 
@@ -1697,12 +1709,14 @@ class TestUpdateMaxDrawdown:
         """Should update max drawdown in points."""
         repo = TradeRepository(db_with_trades)
 
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+        row = await db_with_trades.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status = 'open' LIMIT 1"
+        )
 
         await repo.update_max_drawdown(row["id"], Decimal("-25.0"))
 
         updated = await db_with_trades.fetchrow(
-            "SELECT max_drawdown_pts FROM trades WHERE id = $1", row["id"]
+            "SELECT max_drawdown_pts FROM keryx_trades WHERE id = $1", row["id"]
         )
         assert float(updated["max_drawdown_pts"]) == -25.0
 
@@ -1717,11 +1731,13 @@ class TestActivateTighterStop:
 
         repo = TradeRepository(db_with_trades)
 
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+        row = await db_with_trades.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status = 'open' LIMIT 1"
+        )
 
         # Set up exit_settings with stop_loss
         await db_with_trades.execute(
-            "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
+            "UPDATE keryx_trades SET exit_settings = $1::jsonb WHERE id = $2",
             json.dumps({"stop_loss": {"initial": 10.0}}),
             row["id"],
         )
@@ -1729,7 +1745,8 @@ class TestActivateTighterStop:
         await repo.activate_tighter_stop(row["id"], 5997.0)
 
         updated = await db_with_trades.fetchrow(
-            "SELECT tighter_stop_triggered, exit_settings FROM trades WHERE id = $1", row["id"]
+            "SELECT tighter_stop_triggered, exit_settings FROM keryx_trades WHERE id = $1",
+            row["id"],
         )
         assert updated["tighter_stop_triggered"] is True
         exit_settings = (
@@ -1746,10 +1763,12 @@ class TestActivateTighterStop:
 
         repo = TradeRepository(db_with_trades)
 
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+        row = await db_with_trades.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status = 'open' LIMIT 1"
+        )
 
         await db_with_trades.execute(
-            "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
+            "UPDATE keryx_trades SET exit_settings = $1::jsonb WHERE id = $2",
             json.dumps({"stop_loss": {"initial": 10.0}}),
             row["id"],
         )
@@ -1757,7 +1776,8 @@ class TestActivateTighterStop:
         await repo.activate_tighter_stop(row["id"], 6000.0)
 
         updated = await db_with_trades.fetchrow(
-            "SELECT tighter_stop_triggered, exit_settings FROM trades WHERE id = $1", row["id"]
+            "SELECT tighter_stop_triggered, exit_settings FROM keryx_trades WHERE id = $1",
+            row["id"],
         )
         assert updated["tighter_stop_triggered"] is True
         exit_settings = (
@@ -1778,7 +1798,7 @@ class TestDeletePendingTrade:
 
         # Insert a pending trade
         row = await db.fetchrow("""
-            INSERT INTO trades (ticker, trading_account, direction,
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
                 entry_price, status, opened_at)
             VALUES ('MES', 'Test', 'long', 5995.00, 'pending', NOW())
             RETURNING id
@@ -1786,7 +1806,7 @@ class TestDeletePendingTrade:
 
         await repo.delete_pending_trade(row["id"])
 
-        result = await db.fetchrow("SELECT id FROM trades WHERE id = $1", row["id"])
+        result = await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1", row["id"])
         assert result is None
 
 
@@ -1919,7 +1939,7 @@ class TestCreateTrade:
 
         assert trade["id"] is not None
         # Verify it exists in the database
-        found = await db.fetchrow("SELECT id FROM trades WHERE id = $1", trade["id"])
+        found = await db.fetchrow("SELECT id FROM keryx_trades WHERE id = $1", trade["id"])
         assert found is not None
 
     @pytest.mark.asyncio
@@ -2036,7 +2056,7 @@ class TestCreatePendingTrade:
         trade = await repo.create_pending_trade(trade_data)
 
         # Post-migration 145: limit_price is no longer on trades — it lives on
-        # trade_orders_keryx (the entry intent leg). create_pending_trade
+        # keryx_orders (the entry intent leg). create_pending_trade
         # only inserts the trades row; the entry intent is inserted by the
         # caller (TradeService) in the same transaction.
         assert trade is not None
@@ -2125,7 +2145,7 @@ class TestCloseTrade:
 
         # First create an open trade
         row = await db.fetchrow("""
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 ticker, trading_account, direction,
                 entry_price, status, opened_at,
                 exit_settings
@@ -2159,7 +2179,7 @@ class TestCloseTrade:
         repo = TradeRepository(db)
 
         row = await db.fetchrow("""
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 ticker, trading_account, direction,
                 entry_price, status, opened_at,
                 initial_quantity, remaining_quantity
@@ -2184,7 +2204,7 @@ class TestCloseTrade:
         repo = TradeRepository(db)
 
         row = await db.fetchrow("""
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 ticker, trading_account, direction,
                 entry_price, status, opened_at
             )
@@ -2224,14 +2244,14 @@ class TestCloseTrade:
         """status moves to 'closed' in the same UPDATE that records the exit.
 
         Post-migration 145: trades.bracket_state was dropped; the per-bracket
-        lifecycle is derived from trade_orders_keryx + trade_orders_ibkr.
+        lifecycle is derived from keryx_orders + ibkr_orders.
         The trade-level invariant — "status flips to terminal in the same
         UPDATE as the exit data" — still holds; that's what this test pins.
         """
         repo = TradeRepository(db)
 
         row = await db.fetchrow("""
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 ticker, trading_account, direction,
                 entry_price, status, opened_at
             )
@@ -2262,7 +2282,7 @@ class TestSetClosing:
         """set_closing flips status to 'closing'.
 
         Post-migration 145: the "when did closing start" timestamp and
-        the close-trigger reason live on trade_orders_keryx exit-leg rows
+        the close-trigger reason live on keryx_orders exit-leg rows
         (`pending_since` + `pending_modification.reason`) — set_closing
         only flips trades.status now.
         """
@@ -2272,7 +2292,7 @@ class TestSetClosing:
 
         await repo.set_closing(trade_id)
 
-        row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        row = await db.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_id)
         assert row["status"] == "closing"
         # Closing should NOT touch exit_price or closed_at
         assert row["exit_price"] is None
@@ -2289,7 +2309,7 @@ class TestSetClosing:
 
         await repo.set_closing(trade_id)
 
-        row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        row = await db.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_id)
         assert float(row["entry_price"]) == 6050.0
         assert row["direction"] == "short"
         assert row["remaining_quantity"] == 1  # unchanged
@@ -2696,7 +2716,7 @@ class TestActivatePendingToOpen:
     has reached 'open' at the broker.
 
     Post-migration 145: trades.bracket_state was dropped. The per-bracket
-    lifecycle is derived from trade_orders_keryx + trade_orders_ibkr (see
+    lifecycle is derived from keryx_orders + ibkr_orders (see
     test_bracket_state_derivation). The trade-level CAS only flips
     `status` now.
     """
@@ -2708,7 +2728,7 @@ class TestActivatePendingToOpen:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction, entry_price,
                                 status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW())
             """,
@@ -2720,7 +2740,7 @@ class TestActivatePendingToOpen:
         assert result is not None
         assert result["status"] == "open"
 
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+        row = await db.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
         assert row["status"] == "open"
 
     @pytest.mark.asyncio
@@ -2731,7 +2751,7 @@ class TestActivatePendingToOpen:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction, entry_price,
                                 status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', NOW())
             """,
@@ -2742,7 +2762,7 @@ class TestActivatePendingToOpen:
 
         # Already at 'open' — CAS doesn't match.
         assert result is None
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+        row = await db.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
         assert row["status"] == "open"
 
     @pytest.mark.asyncio
@@ -2752,7 +2772,7 @@ class TestActivatePendingToOpen:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction, entry_price,
                                 status, opened_at, closed_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
             """,
@@ -2762,7 +2782,7 @@ class TestActivatePendingToOpen:
         result = await repo.activate_pending_to_open(trade_id)
         assert result is None
 
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+        row = await db.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
         assert row["status"] == "cancelled"
 
 
@@ -2785,7 +2805,7 @@ class TestResetPendingForResubmit:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction, entry_price,
                                 status, opened_at, closed_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
             """,
@@ -2805,7 +2825,7 @@ class TestResetPendingForResubmit:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction, entry_price,
                                 status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW())
             """,
@@ -2825,7 +2845,7 @@ class TestResetPendingForResubmit:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction, entry_price,
                                 status, opened_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', NOW())
             """,
@@ -2836,7 +2856,7 @@ class TestResetPendingForResubmit:
 
         assert result is None
 
-        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+        row = await db.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
         assert row["status"] == "open"
 
     @pytest.mark.asyncio
@@ -2850,7 +2870,7 @@ class TestResetPendingForResubmit:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction, entry_price,
                                 status, opened_at, closed_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
             """,
@@ -2861,7 +2881,7 @@ class TestResetPendingForResubmit:
         for tp_rank in (1, 2):
             await db.execute(
                 """
-                INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+                INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
                 VALUES ($1, $2, 1)
                 """,
                 trade_id,
@@ -2872,7 +2892,7 @@ class TestResetPendingForResubmit:
 
         assert result is not None
         assert result["status"] == "pending"
-        remaining = await db.fetch("SELECT id FROM trade_brackets WHERE trade_id = $1", trade_id)
+        remaining = await db.fetch("SELECT id FROM keryx_brackets WHERE trade_id = $1", trade_id)
         assert remaining == [], (
             "unbound bracket rows must be deleted so the next "
             "create_brackets_for_trade INSERT can succeed"
@@ -2890,7 +2910,7 @@ class TestResetPendingForResubmit:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction, entry_price,
                                 status, opened_at, closed_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
             """,
@@ -2898,7 +2918,7 @@ class TestResetPendingForResubmit:
         )
         await db.execute(
             """
-            INSERT INTO trade_brackets (trade_id, tp_rank, quantity,
+            INSERT INTO keryx_brackets (trade_id, tp_rank, quantity,
                                         ibkr_entry_order_id)
             VALUES ($1, 1, 1, 999)
             """,
@@ -2908,7 +2928,7 @@ class TestResetPendingForResubmit:
         # check sees this row and skips the bracket delete.
         await db.execute(
             """
-            INSERT INTO trade_orders_ibkr (
+            INSERT INTO ibkr_orders (
                 keryx_trade_id, ibkr_perm_id, ibkr_order_id, ticker,
                 action, order_type, quantity, status,
                 submitted_at, last_status_at
@@ -2925,7 +2945,7 @@ class TestResetPendingForResubmit:
 
         assert result is not None
         remaining = await db.fetch(
-            "SELECT ibkr_entry_order_id FROM trade_brackets WHERE trade_id = $1",
+            "SELECT ibkr_entry_order_id FROM keryx_brackets WHERE trade_id = $1",
             trade_id,
         )
         assert len(remaining) == 1
@@ -2933,8 +2953,8 @@ class TestResetPendingForResubmit:
 
     @pytest.mark.asyncio
     async def test_clears_bracket_rows_when_broker_orders_all_terminal(self, db):
-        """The cancel-and-recreate edit flow leaves the trade_brackets'
-        ibkr_*_order_id columns set, but the corresponding trade_orders_ibkr
+        """The cancel-and-recreate edit flow leaves the keryx_brackets'
+        ibkr_*_order_id columns set, but the corresponding ibkr_orders
         rows have terminal status (Cancelled) because `request_close` was
         called first. Those brackets MUST be cleared so the next
         submit_bracket can INSERT fresh rows under UNIQUE (trade_id, tp_rank).
@@ -2943,7 +2963,7 @@ class TestResetPendingForResubmit:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction, entry_price,
                                 status, opened_at, closed_at)
             VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
             """,
@@ -2951,7 +2971,7 @@ class TestResetPendingForResubmit:
         )
         await db.execute(
             """
-            INSERT INTO trade_brackets (trade_id, tp_rank, quantity,
+            INSERT INTO keryx_brackets (trade_id, tp_rank, quantity,
                                         ibkr_entry_order_id)
             VALUES ($1, 1, 1, 999)
             """,
@@ -2959,7 +2979,7 @@ class TestResetPendingForResubmit:
         )
         await db.execute(
             """
-            INSERT INTO trade_orders_ibkr (
+            INSERT INTO ibkr_orders (
                 keryx_trade_id, ibkr_perm_id, ibkr_order_id, ticker,
                 action, order_type, quantity, status,
                 submitted_at, last_status_at
@@ -2975,7 +2995,7 @@ class TestResetPendingForResubmit:
         result = await repo.reset_pending_for_resubmit(trade_id)
 
         assert result is not None
-        remaining = await db.fetch("SELECT id FROM trade_brackets WHERE trade_id = $1", trade_id)
+        remaining = await db.fetch("SELECT id FROM keryx_brackets WHERE trade_id = $1", trade_id)
         assert remaining == [], (
             "brackets whose broker orders are all terminal must be cleared "
             "to free the UNIQUE (trade_id, tp_rank) slot for resubmit"
@@ -2992,7 +3012,7 @@ class TestResetPendingForResubmit:
         for tid in (target_trade, bystander):
             await db.execute(
                 """
-                INSERT INTO trades (id, ticker, trading_account, direction, entry_price,
+                INSERT INTO keryx_trades (id, ticker, trading_account, direction, entry_price,
                                     status, opened_at, closed_at)
                 VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'cancelled', NOW(), NOW())
                 """,
@@ -3000,7 +3020,7 @@ class TestResetPendingForResubmit:
             )
             await db.execute(
                 """
-                INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+                INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
                 VALUES ($1, 1, 1)
                 """,
                 tid,
@@ -3009,10 +3029,10 @@ class TestResetPendingForResubmit:
         await repo.reset_pending_for_resubmit(target_trade)
 
         target_rows = await db.fetch(
-            "SELECT id FROM trade_brackets WHERE trade_id = $1", target_trade
+            "SELECT id FROM keryx_brackets WHERE trade_id = $1", target_trade
         )
         bystander_rows = await db.fetch(
-            "SELECT id FROM trade_brackets WHERE trade_id = $1", bystander
+            "SELECT id FROM keryx_brackets WHERE trade_id = $1", bystander
         )
         assert target_rows == []
         assert len(bystander_rows) == 1

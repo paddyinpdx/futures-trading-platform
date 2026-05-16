@@ -150,7 +150,7 @@ describe('PositionCard — pending order callbacks', () => {
   it('warns about market-close when a bracket derives as open', async () => {
     // Post-migration 145: per-leg status columns are dropped; the bracket
     // exposes `derived_state` from the backend (computed from
-    // trade_orders_keryx + trade_orders_ibkr). Column names are now
+    // keryx_orders + ibkr_orders). Column names are now
     // ibkr_entry_order_id / ibkr_stop_order_id / ibkr_tp_order_id (bigint),
     // and tp_rank replaces target_index.
     const onCancelPending = vi.fn()

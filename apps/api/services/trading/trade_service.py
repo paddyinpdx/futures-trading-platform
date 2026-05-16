@@ -49,7 +49,7 @@ from domain.types import (
     TradeActionResultDict,
     TradeAlertWithQualification,
     TradeCreateInput,
-    TradeExecutionIBKRRow,
+    IbkrExecutionRow,
     TradeRow,
     TradeRowWithContext,
     ZoneLikeDict,
@@ -181,15 +181,15 @@ class TradeService:
                 ibkr_client,
                 self.trade_repo,
                 self._trade_logger,
-                exec_repo=self.repos.trade_executions_ibkr,
-                keryx_orders_repo=self.repos.trade_orders_keryx,
+                exec_repo=self.repos.ibkr_executions,
+                keryx_orders_repo=self.repos.keryx_orders,
             )
             if ibkr_client is not None
             else None
         )
         # Convenience alias for the Keryx-intent repository — used by the
         # close path to look up the most recent exit-leg's broker order id.
-        self._keryx_orders_repo = self.repos.trade_orders_keryx
+        self._keryx_orders_repo = self.repos.keryx_orders
 
         self.price_provider = price_provider
 
@@ -525,7 +525,7 @@ class TradeService:
 
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(trade_data)
-        # limit_price lives on the trade_orders_keryx entry leg, not trades.
+        # limit_price lives on the keryx_orders entry leg, not trades.
         # Inject it into the in-memory dict so WS broadcasts of TradePendingEvent
         # carry it without a re-fetch through get_pending_trades_by_ticker.
         # Use Decimal to match the LATERAL-join path's wire type.
@@ -768,7 +768,7 @@ class TradeService:
             # Enter closing state BEFORE placing exit order to avoid race condition
             # where fill arrives before status is set to 'closing'. Post-migration
             # 145: set_closing only flips status; the 'when' / 'why' live on the
-            # trade_orders_keryx exit-leg row inserted by the close path.
+            # keryx_orders exit-leg row inserted by the close path.
             await self.trade_repo.set_closing(trade_id)
 
             exit_success = await self._cancel_broker_orders_for_trade(trade)
@@ -873,7 +873,7 @@ class TradeService:
     async def close_from_manual_fills(
         self,
         trade_id: UUID,
-        fills: list[TradeExecutionIBKRRow],
+        fills: list[IbkrExecutionRow],
     ) -> Optional[TradeRow]:
         """Auto-close a trade using fills from a manual IBKR-side flatten.
 
@@ -908,9 +908,7 @@ class TradeService:
                 return None
 
         fill_ids = [f["id"] for f in fills]
-        claimed = await self.repos.trade_executions_ibkr.attribute_fills_to_trade(
-            trade_id, fill_ids
-        )
+        claimed = await self.repos.ibkr_executions.attribute_fills_to_trade(trade_id, fill_ids)
         if claimed != len(fill_ids):
             log_error(
                 f"close_from_manual_fills: attributed {claimed}/{len(fill_ids)} fills "
@@ -1408,7 +1406,7 @@ class TradeService:
         # This ensures ALL exits appear in the exits breakdown, not just partial close exits
         if quantity > 0:
             context_time = simulation_timestamp or datetime.now(pytz.UTC)
-            # The exit order id lives on the trade_orders_keryx exit-leg
+            # The exit order id lives on the keryx_orders exit-leg
             # row (order_role='exit'). Look up the most-recent exit leg.
             final_exit_oid: int | None = None
             keryx_exit_legs = await self._keryx_orders_repo.get_for_trade(trade_id)
@@ -1516,7 +1514,7 @@ class TradeService:
         """Alert on trades stuck in closing state. Called from price subscriber.
 
         The "when did closing start?" timestamp lives on the
-        trade_orders_keryx exit-leg row as pending_since; pick the
+        keryx_orders exit-leg row as pending_since; pick the
         most recent exit leg per trade.
         """
         closing = await self.trade_repo.get_closing_trades(ticker)
@@ -2000,7 +1998,7 @@ class TradeService:
         decisions = []
 
         for pending in pending_trades:
-            # limit_price comes from the trade_orders_keryx entry leg via the
+            # limit_price comes from the keryx_orders entry leg via the
             # repository's LATERAL join; falls back to the trade's entry_price
             # if the entry-leg row is missing.
             raw_lp = pending.get("limit_price")
@@ -2078,7 +2076,7 @@ class TradeService:
             pending_run_id = pending_data.get("backtest_run_id")
             pending_run_id_str = str(pending_run_id) if pending_run_id else None
             # Limit price for IBKR order (not the trigger price). Sourced
-            # from the trade_orders_keryx entry leg.
+            # from the keryx_orders entry leg.
             limit_val = pending_data.get("limit_price")
             pending_limit = (
                 float(limit_val) if isinstance(limit_val, (int, float, Decimal, str)) else None
@@ -3053,7 +3051,7 @@ class TradeService:
 
             # Link any orphaned fills that arrived before order IDs were persisted
             # (race condition: fill callback fires before submit_bracket returns).
-            linked = await self.repos.trade_executions_ibkr.link_orphaned_fills(
+            linked = await self.repos.ibkr_executions.link_orphaned_fills(
                 trade["id"], [entry_oid], trade["opened_at"]
             )
             if linked:
@@ -3394,9 +3392,7 @@ class TradeService:
         # yet 'closed', the per-bracket handler is mid-flight (or dropped).
         # Don't race it.
         try:
-            unreflected = await self.repos.trade_executions_ibkr.find_unreflected_bracket_fills(
-                trade_id
-            )
+            unreflected = await self.repos.ibkr_executions.find_unreflected_bracket_fills(trade_id)
         except Exception as e:  # noqa: BLE001
             log_error(
                 f"Position guard ({context}): unreflected-fills check failed for "
@@ -3411,7 +3407,7 @@ class TradeService:
             msg = (
                 f"Position guard ABORTED {context} for trade {trade_id}: "
                 f"{len(unreflected)} bracket fill(s) on order_ids={order_ids} are "
-                f"recorded in trade_executions_ibkr but the owning bracket(s) are "
+                f"recorded in ibkr_executions but the owning bracket(s) are "
                 f"not yet in a terminal state. Per-bracket handler is mid-flight "
                 f"or was dropped. Closing on top would risk over-sell."
             )

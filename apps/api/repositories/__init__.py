@@ -24,10 +24,10 @@ from .gaps import GapRepository
 from .levels import LevelRepository
 from .prices import PriceRepository
 from .system_settings import SystemSettingsRepository
-from .trade_executions_ibkr import TradeExecutionIBKRRepository
+from .ibkr_executions import IbkrExecutionsRepository
 from .trade_logs import TradeLogRepository
-from .trade_orders_ibkr import TradeOrderIbkrRepository
-from .trade_orders_keryx import TradeOrderKeryxRepository
+from .ibkr_orders import IbkrOrdersRepository
+from .keryx_orders import KeryxOrdersRepository
 from .trades import TradeRepository
 from .trading_profiles import TradingProfileRepository
 from .zones import ZoneRepository
@@ -50,9 +50,9 @@ class Repositories:
         self._trade_logs: Optional[TradeLogRepository] = None
         self._system_settings: Optional[SystemSettingsRepository] = None
         self._events: Optional[EventRepository] = None
-        self._trade_executions_ibkr: Optional[TradeExecutionIBKRRepository] = None
-        self._trade_orders_ibkr: Optional[TradeOrderIbkrRepository] = None
-        self._trade_orders_keryx: Optional[TradeOrderKeryxRepository] = None
+        self._ibkr_executions: Optional[IbkrExecutionsRepository] = None
+        self._ibkr_orders: Optional[IbkrOrdersRepository] = None
+        self._keryx_orders: Optional[KeryxOrdersRepository] = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -127,22 +127,22 @@ class Repositories:
         return self._events
 
     @property
-    def trade_executions_ibkr(self) -> TradeExecutionIBKRRepository:
-        if self._trade_executions_ibkr is None:
-            self._trade_executions_ibkr = TradeExecutionIBKRRepository(self.db)
-        return self._trade_executions_ibkr
+    def ibkr_executions(self) -> IbkrExecutionsRepository:
+        if self._ibkr_executions is None:
+            self._ibkr_executions = IbkrExecutionsRepository(self.db)
+        return self._ibkr_executions
 
     @property
-    def trade_orders_ibkr(self) -> TradeOrderIbkrRepository:
-        if self._trade_orders_ibkr is None:
-            self._trade_orders_ibkr = TradeOrderIbkrRepository(self.db)
-        return self._trade_orders_ibkr
+    def ibkr_orders(self) -> IbkrOrdersRepository:
+        if self._ibkr_orders is None:
+            self._ibkr_orders = IbkrOrdersRepository(self.db)
+        return self._ibkr_orders
 
     @property
-    def trade_orders_keryx(self) -> TradeOrderKeryxRepository:
-        if self._trade_orders_keryx is None:
-            self._trade_orders_keryx = TradeOrderKeryxRepository(self.db)
-        return self._trade_orders_keryx
+    def keryx_orders(self) -> KeryxOrdersRepository:
+        if self._keryx_orders is None:
+            self._keryx_orders = KeryxOrdersRepository(self.db)
+        return self._keryx_orders
 
     @classmethod
     def create(cls, db) -> "Repositories":

@@ -328,8 +328,8 @@ class TestRecordIbkrEventContext:
 
 
 @pytest.mark.asyncio
-class TestRecordIbkrEventTradeOrderKeryxLinkage:
-    async def test_trade_orders_keryx_id_round_trips(
+class TestRecordIbkrEventKeryxOrderLinkage:
+    async def test_keryx_orders_id_round_trips(
         self, fake_repo: _FakeRepo, push_mock: AsyncMock
     ) -> None:
         leg_id: UUID = uuid4()
@@ -346,10 +346,10 @@ class TestRecordIbkrEventTradeOrderKeryxLinkage:
             code=201,
             message="Order rejected",
             req_id=11,
-            trade_orders_keryx_id=leg_id,
+            keryx_orders_id=leg_id,
         )
 
-        assert fake_repo.appended[0]["trade_orders_keryx_id"] == leg_id
+        assert fake_repo.appended[0]["keryx_orders_id"] == leg_id
 
 
 @pytest.mark.asyncio

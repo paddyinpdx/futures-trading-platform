@@ -170,7 +170,7 @@ class TestActivateTighterStopLevel:
         await repo.activate_tighter_stop(trade_id, 5995.0)
 
         row = await db.fetchrow(
-            "SELECT exit_settings, tighter_stop_triggered FROM trades WHERE id = $1", trade_id
+            "SELECT exit_settings, tighter_stop_triggered FROM keryx_trades WHERE id = $1", trade_id
         )
         assert row["tighter_stop_triggered"] is True
         es = row["exit_settings"]
@@ -191,7 +191,7 @@ class TestActivateTighterStopLevel:
 
         await repo.activate_tighter_stop(trade_id, 5998.0)
 
-        row = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", trade_id)
+        row = await db.fetchrow("SELECT exit_settings FROM keryx_trades WHERE id = $1", trade_id)
         es = row["exit_settings"]
         if isinstance(es, str):
             es = json.loads(es)
@@ -209,7 +209,7 @@ class TestActivateTighterStopLevel:
 
         await repo.activate_tighter_stop(trade_id, 5995.0)
 
-        row = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", trade_id)
+        row = await db.fetchrow("SELECT exit_settings FROM keryx_trades WHERE id = $1", trade_id)
         es = row["exit_settings"]
         if isinstance(es, str):
             es = json.loads(es)
@@ -229,7 +229,7 @@ class TestActivateTighterStopLevel:
         await repo.activate_tighter_stop(trade_id, 6000.0, level="stop_on_tp")
 
         row = await db.fetchrow(
-            "SELECT exit_settings, tighter_stop_triggered FROM trades WHERE id = $1",
+            "SELECT exit_settings, tighter_stop_triggered FROM keryx_trades WHERE id = $1",
             trade_id,
         )
         assert row["tighter_stop_triggered"] is True

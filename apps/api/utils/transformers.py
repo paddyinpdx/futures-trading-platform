@@ -296,7 +296,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
             # Extract stop loss — nested object
             sl_dict = cast("StopLossSettingsDict | None", exit_settings.get("stop_loss"))
             if isinstance(sl_dict, dict):
-                # Prefer live intent from trade_orders_keryx (joined in by
+                # Prefer live intent from keryx_orders (joined in by
                 # the repo as ``sl_intended_price``) over the at-creation
                 # exit_settings template, which goes stale on every
                 # operator SL edit. Falls back for legacy rows without
@@ -375,12 +375,12 @@ def compute_points(entry_price: float, compare_price: float, direction: str) -> 
 
 
 def transform_brackets(brackets: list[BracketRow]) -> list[dict[str, Any]]:
-    """Serialize trade_brackets rows for the trade-card sub-bracket display.
+    """Serialize keryx_brackets rows for the trade-card sub-bracket display.
 
     One row per IBKR native bracket (parent + SL + TP). The frontend joins
     tp_rank back to the trade's targets[] for the TP price and reads
     stop.price for the SL price. Per-leg status is derived from
-    trade_orders_keryx + trade_orders_ibkr (not stored on trade_brackets).
+    keryx_orders + ibkr_orders (not stored on keryx_brackets).
     """
     return [
         {
@@ -482,7 +482,7 @@ def transform_pending_trade(trade: TradeRowWithContext) -> dict[str, Any]:
     orders share the same data shape as open/closed trades, with pending-specific
     fields (limit_price, exit_reason) added on top.
 
-    limit_price is sourced from trade_orders_keryx.intended_price for the
+    limit_price is sourced from keryx_orders.intended_price for the
     entry leg; repository queries that produce pending-shaped rows must
     JOIN that table and surface it as a `limit_price` key.
     """

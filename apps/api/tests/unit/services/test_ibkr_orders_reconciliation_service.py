@@ -1,9 +1,9 @@
 """Unit tests for IBKROrdersReconciliationService.
 
 Covers the three branches of the reconciler:
-  - ``_refresh_broker_mirror`` overwrites ``trade_orders_ibkr`` price
+  - ``_refresh_broker_mirror`` overwrites ``ibkr_orders`` price
     fields with ``ib.get_open_orders()`` truth. Intent in
-    ``trade_orders_keryx`` is never touched — the R2 decision
+    ``keryx_orders`` is never touched — the R2 decision
     (2026-05-15) pins intent as unidirectional Keryx→IBKR.
   - ``_surface_stuck_pending`` pages priority-2 when a modify never
     confirms within ``PENDING_TIMEOUT_SECONDS``.
@@ -104,7 +104,7 @@ async def _insert_trade(db) -> UUID:
     trade_id = uuid4()
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status,
             remaining_quantity, initial_quantity,
             opened_at, exit_settings
@@ -125,7 +125,7 @@ async def _insert_trade(db) -> UUID:
 
 
 async def _trade_state(db, trade_id: UUID) -> dict | None:
-    row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+    row = await db.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_id)
     return dict(row) if row else None
 
 
@@ -142,8 +142,8 @@ async def _open_trade_with_brackets(db, ibkr) -> tuple[UUID, BracketController]:
         ibkr,
         trade_repo,
         logger,
-        exec_repo=repos.trade_executions_ibkr,
-        keryx_orders_repo=repos.trade_orders_keryx,
+        exec_repo=repos.ibkr_executions,
+        keryx_orders_repo=repos.keryx_orders,
     )
 
     trade = await _trade_state(db, trade_id)
@@ -151,7 +151,7 @@ async def _open_trade_with_brackets(db, ibkr) -> tuple[UUID, BracketController]:
     await controller.submit_bracket(cast(TradeRow, trade), stop_price=5990.0)
 
     brackets = await db.fetch(
-        "SELECT * FROM trade_brackets WHERE trade_id = $1 ORDER BY tp_rank", trade_id
+        "SELECT * FROM keryx_brackets WHERE trade_id = $1 ORDER BY tp_rank", trade_id
     )
     entry_oids = {int(b["ibkr_entry_order_id"]) for b in brackets}
     stop_oids = {int(b["ibkr_stop_order_id"]) for b in brackets}
@@ -274,8 +274,8 @@ class TestProcessErrorEventBranches:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -298,8 +298,8 @@ class TestProcessErrorEventBranches:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -321,8 +321,8 @@ class TestProcessErrorEventBranches:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -347,8 +347,8 @@ class TestProcessErrorEventBranches:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -372,8 +372,8 @@ class TestProcessErrorEventBranches:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -406,7 +406,7 @@ class TestProcessErrorEventBranches:
         sl_rows = await db.fetch(
             """
             SELECT id, ibkr_order_id, pending_since
-            FROM trade_orders_keryx
+            FROM keryx_orders
             WHERE trade_id = $1 AND order_role = 'stop_loss'
             """,
             trade_id,
@@ -420,8 +420,8 @@ class TestProcessErrorEventBranches:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -431,9 +431,7 @@ class TestProcessErrorEventBranches:
             req_id=broker_oid, error_code=201, error_string="Order rejected — reason: bad price"
         )
 
-        after = await db.fetchrow(
-            "SELECT pending_since FROM trade_orders_keryx WHERE id = $1", leg_id
-        )
+        after = await db.fetchrow("SELECT pending_since FROM keryx_orders WHERE id = $1", leg_id)
         assert after is not None
         assert after["pending_since"] is None, (
             "rejected order must clear pending_since on its bound leg — "
@@ -442,7 +440,7 @@ class TestProcessErrorEventBranches:
 
         rows = await _read_ibkr_errors(db, ibkr_order_id=broker_oid)
         assert len(rows) == 1
-        assert rows[0]["trade_orders_keryx_id"] == leg_id
+        assert rows[0]["keryx_orders_id"] == leg_id
         push.assert_called_once()
 
     @pytest.mark.asyncio
@@ -453,8 +451,8 @@ class TestProcessErrorEventBranches:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -481,7 +479,7 @@ async def _backdate_pending_since(db, trade_id: UUID, *, seconds: int = 60) -> N
     """
     await db.execute(
         """
-        UPDATE trade_orders_keryx
+        UPDATE keryx_orders
         SET pending_since = NOW() - make_interval(secs => $2)
         WHERE trade_id = $1 AND pending_since IS NOT NULL
         """,
@@ -511,8 +509,8 @@ class TestSurfaceStuckPending:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -535,7 +533,7 @@ class TestSurfaceStuckPending:
         await _backdate_pending_since(db, trade_id)
 
         sl_rows = await db.fetch(
-            "SELECT id FROM trade_orders_keryx WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            "SELECT id FROM keryx_orders WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
         stuck_ids = {row["id"] for row in sl_rows}
@@ -544,8 +542,8 @@ class TestSurfaceStuckPending:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -572,8 +570,8 @@ class TestSurfaceStuckPending:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -599,8 +597,8 @@ class TestSurfaceStuckPending:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -610,7 +608,7 @@ class TestSurfaceStuckPending:
         assert len(reconciler._stuck_pending_pushed) == 2
 
         await db.execute(
-            "UPDATE trade_orders_keryx SET pending_since = NULL "
+            "UPDATE keryx_orders SET pending_since = NULL "
             "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
@@ -636,8 +634,8 @@ class TestSurfaceStuckPending:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -667,7 +665,7 @@ async def _seed_mirror_for_oid(
     status: str = "Submitted",
     keryx_trade_id: Optional[UUID] = None,
 ) -> None:
-    """Insert a trade_orders_ibkr row keyed by ibkr_order_id.
+    """Insert a ibkr_orders row keyed by ibkr_order_id.
 
     The reconciler refreshes broker prices on rows it can match by
     ibkr_order_id. Tests seed the mirror directly so they don't depend on
@@ -676,7 +674,7 @@ async def _seed_mirror_for_oid(
     """
     await db.execute(
         """
-        INSERT INTO trade_orders_ibkr (
+        INSERT INTO ibkr_orders (
             ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker, contract_ticker,
             action, order_type, quantity, limit_price, aux_price,
             tif, status, filled_qty, remaining_qty,
@@ -699,16 +697,16 @@ async def _seed_mirror_for_oid(
 
 
 class TestRefreshBrokerMirrorEndToEnd:
-    """``_refresh_broker_mirror`` overwrites ``trade_orders_ibkr`` price
+    """``_refresh_broker_mirror`` overwrites ``ibkr_orders`` price
     fields with ``ib.get_open_orders()`` truth.
 
     The reconciler is the safety net for missed openOrder events on the
-    IBKR→Keryx path. ``trade_orders_keryx`` (Keryx intent) is **never**
+    IBKR→Keryx path. ``keryx_orders`` (Keryx intent) is **never**
     touched here — intent flows unidirectionally Keryx→IBKR. The tests
     pin:
       - SL leg drift updates ``aux_price`` on the mirror
       - TP leg drift updates ``limit_price`` on the mirror
-      - Intent in ``trade_orders_keryx`` stays untouched in all cases
+      - Intent in ``keryx_orders`` stays untouched in all cases
       - Identical prices skip the UPDATE (cheap no-op short-circuit)
       - Terminal mirror rows are filtered out by the candidates query
       - Mismatched broker orderIds (mirror has it, broker doesn't) skip
@@ -723,7 +721,7 @@ class TestRefreshBrokerMirrorEndToEnd:
         trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
 
         sl_legs = await db.fetch(
-            "SELECT ibkr_order_id, intended_price FROM trade_orders_keryx "
+            "SELECT ibkr_order_id, intended_price FROM keryx_orders "
             "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
@@ -744,8 +742,8 @@ class TestRefreshBrokerMirrorEndToEnd:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -753,13 +751,13 @@ class TestRefreshBrokerMirrorEndToEnd:
 
         assert refreshed == 2
         mirror_after = await db.fetch(
-            "SELECT aux_price FROM trade_orders_ibkr WHERE ibkr_order_id = ANY($1::bigint[])",
+            "SELECT aux_price FROM ibkr_orders WHERE ibkr_order_id = ANY($1::bigint[])",
             [int(r["ibkr_order_id"]) for r in sl_legs],
         )
         assert all(float(r["aux_price"]) == 5985.0 for r in mirror_after)
 
         intent_after = await db.fetch(
-            "SELECT intended_price FROM trade_orders_keryx "
+            "SELECT intended_price FROM keryx_orders "
             "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
@@ -775,7 +773,7 @@ class TestRefreshBrokerMirrorEndToEnd:
         trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
 
         tp_legs = await db.fetch(
-            "SELECT ibkr_order_id, intended_price FROM trade_orders_keryx "
+            "SELECT ibkr_order_id, intended_price FROM keryx_orders "
             "WHERE trade_id = $1 AND order_role = 'take_profit' ORDER BY intended_price",
             trade_id,
         )
@@ -799,8 +797,8 @@ class TestRefreshBrokerMirrorEndToEnd:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -808,7 +806,7 @@ class TestRefreshBrokerMirrorEndToEnd:
         assert refreshed == 2
 
         mirror_after = await db.fetch(
-            "SELECT limit_price FROM trade_orders_ibkr "
+            "SELECT limit_price FROM ibkr_orders "
             "WHERE ibkr_order_id = ANY($1::bigint[]) ORDER BY limit_price",
             [int(r["ibkr_order_id"]) for r in tp_legs],
         )
@@ -823,7 +821,7 @@ class TestRefreshBrokerMirrorEndToEnd:
         trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
 
         sl_legs = await db.fetch(
-            "SELECT ibkr_order_id FROM trade_orders_keryx "
+            "SELECT ibkr_order_id FROM keryx_orders "
             "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
@@ -844,8 +842,8 @@ class TestRefreshBrokerMirrorEndToEnd:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -861,7 +859,7 @@ class TestRefreshBrokerMirrorEndToEnd:
         trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
 
         sl_legs = await db.fetch(
-            "SELECT ibkr_order_id FROM trade_orders_keryx "
+            "SELECT ibkr_order_id FROM keryx_orders "
             "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
@@ -881,8 +879,8 @@ class TestRefreshBrokerMirrorEndToEnd:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -911,16 +909,14 @@ class TestRefreshBrokerMirrorEndToEnd:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
         refreshed = await reconciler._refresh_broker_mirror()
         assert refreshed == 0
-        row = await db.fetchrow(
-            "SELECT aux_price FROM trade_orders_ibkr WHERE ibkr_order_id = 8888"
-        )
+        row = await db.fetchrow("SELECT aux_price FROM ibkr_orders WHERE ibkr_order_id = 8888")
         assert float(row["aux_price"]) == 5990.0, "terminal row must not be touched"
 
 
@@ -942,8 +938,8 @@ class TestSyncOnce:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -967,8 +963,8 @@ class TestSyncOnce:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -993,7 +989,7 @@ class TestSyncOnce:
 
 class TestIntentUnidirectionalInvariant:
     """The unidirectional-intent invariant (R2 decision, 2026-05-15): the
-    reconciler never writes ``trade_orders_keryx.intended_price``. Even
+    reconciler never writes ``keryx_orders.intended_price``. Even
     when the broker reports a different price for a leg with a stale
     cached mirror, only the mirror gets overwritten — intent reflects
     the last Keryx-issued modify, full stop.
@@ -1017,12 +1013,12 @@ class TestIntentUnidirectionalInvariant:
         NEW_SL = 5985.0
 
         sl_legs = await db.fetch(
-            "SELECT id, ibkr_order_id FROM trade_orders_keryx "
+            "SELECT id, ibkr_order_id FROM keryx_orders "
             "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
         await db.execute(
-            "UPDATE trade_orders_keryx SET intended_price = $2 "
+            "UPDATE keryx_orders SET intended_price = $2 "
             "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
             NEW_SL,
@@ -1044,15 +1040,15 @@ class TestIntentUnidirectionalInvariant:
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
-            keryx_orders_repo=repos.trade_orders_keryx,
-            ibkr_orders_repo=repos.trade_orders_ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
         await reconciler._refresh_broker_mirror()
 
         intent_after = await db.fetch(
-            "SELECT intended_price FROM trade_orders_keryx "
+            "SELECT intended_price FROM keryx_orders "
             "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )

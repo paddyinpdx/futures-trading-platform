@@ -77,13 +77,13 @@ async def controller(db, mock_ibkr):
         mock_ibkr,
         repo,
         logger,
-        exec_repo=repos.trade_executions_ibkr,
-        keryx_orders_repo=repos.trade_orders_keryx,
+        exec_repo=repos.ibkr_executions,
+        keryx_orders_repo=repos.keryx_orders,
     )
 
 
 async def _insert_open_trade(db) -> UUID:
-    """Insert a fully-open trade with 2 trade_brackets rows in 'open' state.
+    """Insert a fully-open trade with 2 keryx_brackets rows in 'open' state.
 
     Mirrors what submit_bracket + on_entry_fill produce after both parents
     fill. request_modify can then iterate the brackets' SL order IDs.
@@ -108,7 +108,7 @@ async def _insert_open_trade(db) -> UUID:
     exit_settings = json.dumps({"stop_loss": {"price": 6040.0}, "targets": targets})
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status,
             remaining_quantity, initial_quantity,
             opened_at, exit_settings
@@ -123,7 +123,7 @@ async def _insert_open_trade(db) -> UUID:
     )
     # Two brackets, each (parent=100+i, sl=200+i, tp=300+i), open.
     # Post-migration 145: tp_rank is 1-based (CHECK constraint: 1 or 2). Per-bracket
-    # state is derived from trade_orders_keryx + broker truth; we insert the intent
+    # state is derived from keryx_orders + broker truth; we insert the intent
     # rows here so derive_state_for_bracket can resolve a non-pending state.
     for i in range(2):
         bracket_id = uuid4()
@@ -132,7 +132,7 @@ async def _insert_open_trade(db) -> UUID:
         tp_oid = 300 + i
         await db.execute(
             """
-            INSERT INTO trade_brackets (
+            INSERT INTO keryx_brackets (
                 id, trade_id, tp_rank, quantity,
                 ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
             ) VALUES ($1, $2, $3, 1, $4, $5, $6)
@@ -151,7 +151,7 @@ async def _insert_open_trade(db) -> UUID:
         ]:
             await db.execute(
                 """
-                INSERT INTO trade_orders_keryx (
+                INSERT INTO keryx_orders (
                     trade_id, bracket_id, order_role, order_type,
                     intended_quantity, ibkr_order_id
                 ) VALUES ($1, $2, $3, $4, 1, $5)
@@ -227,7 +227,7 @@ class TestModifyQueueSerialization:
         """
         trade_id = await _insert_open_trade(db)
         await db.execute(
-            "UPDATE trades SET status = 'closed' WHERE id = $1",
+            "UPDATE keryx_trades SET status = 'closed' WHERE id = $1",
             trade_id,
         )
 

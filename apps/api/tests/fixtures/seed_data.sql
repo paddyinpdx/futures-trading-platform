@@ -37,7 +37,7 @@ INSERT INTO backtest_runs (id, profile_name, config_snapshot, date_range_start, 
 -- all dropped. exit_settings is JSONB and lives only on the trade row in its
 -- current shape (`stop_loss.price` + `targets[]`); legacy shapes left here would
 -- not roundtrip cleanly, so the seed leaves it NULL.
-INSERT INTO trades (id, opened_at, ticker, direction, entry_price, closed_at, exit_price, pnl_points, status, tighter_stop_triggered, max_drawdown_pts, peak_pnl_pts, trading_account, trade_alert_qualification_id, manual, backtest_run_id, initial_quantity, remaining_quantity, exit_settings) VALUES
+INSERT INTO keryx_trades (id, opened_at, ticker, direction, entry_price, closed_at, exit_price, pnl_points, status, tighter_stop_triggered, max_drawdown_pts, peak_pnl_pts, trading_account, trade_alert_qualification_id, manual, backtest_run_id, initial_quantity, remaining_quantity, exit_settings) VALUES
   ('52365775-ad5b-41b3-90ce-e3a3071d2327', '2026-01-28T18:10:03.592566+00:00', 'SPX', 'long', 6973.98, '2026-01-28T18:33:24.319077+00:00', 6974.28, 0.30, 'closed', FALSE, -2.79, 2.79, 'TestAccount', '1518d2d9-8564-4a50-a8a7-ce161eb89039', FALSE, NULL, 10, 0, NULL),
   ('2619022d-8872-47a5-b66e-d87ea0550cb1', '2026-01-28T15:50:01.533607+00:00', 'SPX', 'short', 6982.19, '2026-01-28T18:10:03.514709+00:00', 6973.98, 8.21, 'closed', FALSE, -4.19, 13.96, 'TestAccount', NULL, FALSE, '16ca4fff-5467-4cf9-8bea-30ddee80286d', 10, 0, NULL);
 
@@ -89,7 +89,7 @@ INSERT INTO level_alerts (id, created_at, ticker, source, level_name, level_pric
 
 -- Dynamic date adjustments for time-sensitive tests
 -- Updates closed trades to appear as closed TODAY
-UPDATE trades SET closed_at = NOW() - INTERVAL '1 hour'
+UPDATE keryx_trades SET closed_at = NOW() - INTERVAL '1 hour'
 WHERE status = 'closed' AND closed_at IS NOT NULL;
 -- Note: conditions timestamps are kept as-is to avoid unique constraint violations
 -- The original timestamps should be preserved for test reproducibility

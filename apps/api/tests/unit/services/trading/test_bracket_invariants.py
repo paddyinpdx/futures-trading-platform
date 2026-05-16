@@ -218,7 +218,7 @@ async def _create_open_trade(pool, *, quantity: int = 2) -> UUID:
     async with pool.acquire() as conn:
         await conn.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, ticker, direction, entry_price, trading_account, status,
                 remaining_quantity, initial_quantity, opened_at,
                 exit_settings
@@ -239,7 +239,7 @@ async def _create_open_trade(pool, *, quantity: int = 2) -> UUID:
             entry, stop, tp, ti = spec
             await conn.execute(
                 """
-                INSERT INTO trade_brackets (
+                INSERT INTO keryx_brackets (
                     trade_id, tp_rank, quantity,
                     ibkr_entry_order_id, ibkr_stop_order_id, ibkr_tp_order_id
                 ) VALUES ($1, $2, 1, $3, $4, $5)
@@ -257,8 +257,8 @@ async def _cleanup(pool, trade_id: UUID) -> None:
     async with pool.acquire() as conn:
         await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trade_brackets WHERE trade_id = $1", trade_id)
-        await conn.execute("DELETE FROM trades WHERE id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_brackets WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
 
 
 def _make_ibkr() -> MagicMock:
@@ -309,7 +309,7 @@ async def test_inv2_handle_sl_fill_never_calls_place_market_order_finalize(unit_
         # Drop one bracket so this trade has only one — qty=1 single-bracket.
         async with unit_db_pool.acquire() as conn:
             await conn.execute(
-                "DELETE FROM trade_brackets WHERE trade_id = $1 AND tp_rank = 2",
+                "DELETE FROM keryx_brackets WHERE trade_id = $1 AND tp_rank = 2",
                 trade_id,
             )
 
@@ -321,7 +321,7 @@ async def test_inv2_handle_sl_fill_never_calls_place_market_order_finalize(unit_
         )
 
         async with unit_db_pool.acquire() as conn:
-            row = await conn.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+            row = await conn.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
         assert row is not None and row["status"] == "closed"
 
         # Even though the trade finalized, no Keryx-issued market order.
@@ -348,7 +348,7 @@ async def test_inv2_handle_sl_fill_never_calls_place_market_order_concurrent(uni
         )
 
         async with unit_db_pool.acquire() as conn:
-            row = await conn.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+            row = await conn.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
         assert row is not None and row["status"] == "closed"
 
         # THE invariant under the most stressful path.
@@ -396,7 +396,7 @@ async def test_inv2_handle_tp_fill_never_calls_place_market_order_finalize(unit_
     try:
         async with unit_db_pool.acquire() as conn:
             await conn.execute(
-                "DELETE FROM trade_brackets WHERE trade_id = $1 AND tp_rank = 2",
+                "DELETE FROM keryx_brackets WHERE trade_id = $1 AND tp_rank = 2",
                 trade_id,
             )
 
@@ -408,7 +408,7 @@ async def test_inv2_handle_tp_fill_never_calls_place_market_order_finalize(unit_
         )
 
         async with unit_db_pool.acquire() as conn:
-            row = await conn.fetchrow("SELECT status FROM trades WHERE id = $1", trade_id)
+            row = await conn.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
         assert row is not None and row["status"] == "closed"
         ibkr.place_market_order.assert_not_called()
     finally:

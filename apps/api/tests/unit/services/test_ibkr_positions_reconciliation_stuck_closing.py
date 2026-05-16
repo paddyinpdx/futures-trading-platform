@@ -28,7 +28,7 @@ _UNSET = object()
 
 
 def _exit_leg(ibkr_order_id):
-    """Build a minimal trade_orders_keryx exit-leg row."""
+    """Build a minimal keryx_orders exit-leg row."""
     return {"order_role": "exit", "ibkr_order_id": ibkr_order_id}
 
 
@@ -43,8 +43,8 @@ def _make_repos(
     """Wire the three collaborators the reconciler needs.
 
     Post-migration 145: `trades.exit_order_ids[]` is dropped; exit order ids
-    live on `trade_orders_keryx` rows with `order_role='exit'`. The stuck-
-    closing reconciler reads them via `trade_service.repos.trade_orders_keryx
+    live on `keryx_orders` rows with `order_role='exit'`. The stuck-
+    closing reconciler reads them via `trade_service.repos.keryx_orders
     .get_for_trade(trade_id)`. Tests that previously stubbed `exit_order_ids`
     on the trade dict now provide `exit_legs` here.
     """
@@ -66,14 +66,14 @@ def _make_repos(
         trade_service.finalize_close = AsyncMock(return_value=finalize_result)
 
     # `_recover_stuck_closing_trade` reads exit legs via
-    # `trade_service.repos.trade_orders_keryx.get_for_trade`. Default to a
+    # `trade_service.repos.keryx_orders.get_for_trade`. Default to a
     # single exit leg pointing at orderId 15 so the happy-path tests have
     # data to join the fills against.
     legs = [_exit_leg(15)] if exit_legs is _UNSET else exit_legs
     keryx_orders_repo = MagicMock()
     keryx_orders_repo.get_for_trade = AsyncMock(return_value=legs)
     trade_service.repos = MagicMock()
-    trade_service.repos.trade_orders_keryx = keryx_orders_repo
+    trade_service.repos.keryx_orders = keryx_orders_repo
 
     return trade_repo, executions_repo, trade_service
 
@@ -198,9 +198,9 @@ async def test_partial_fills_wait_dont_finalize():
 
 @pytest.mark.asyncio
 async def test_no_exit_legs_skipped():
-    """No trade_orders_keryx rows with order_role='exit' → nothing to recover.
+    """No keryx_orders rows with order_role='exit' → nothing to recover.
 
-    Post-migration 145: exit order ids live on trade_orders_keryx (per-bracket
+    Post-migration 145: exit order ids live on keryx_orders (per-bracket
     grain). If none have been written for the trade (e.g., the close path
     never got far enough to insert them), there's nothing to derive a VWAP
     from — skip.

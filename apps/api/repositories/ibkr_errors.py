@@ -7,7 +7,7 @@ issues, account constraints).
 
 An append-only log preserves the full sequence of errors per order
 (modify retries that fail with different codes, escalating patterns) that
-a single-row design (e.g. `last_error_*` columns on `trade_orders_keryx`)
+a single-row design (e.g. `last_error_*` columns on `keryx_orders`)
 would throw away.
 
 Populated by the `IBKROrdersReconciliationService.errorEvent` handler.
@@ -40,7 +40,7 @@ class IbkrErrorRow(TypedDict, total=False):
     ibkr_error_code: int
     ibkr_error_message: Optional[str]
     ibkr_order_id: Optional[int]
-    trade_orders_keryx_id: Optional[UUID]
+    keryx_orders_id: Optional[UUID]
     context: Optional[str]
     event_class: Optional[str]
     pushed_at: Optional[datetime]
@@ -58,7 +58,7 @@ class IbkrErrorInput(TypedDict, total=False):
     ibkr_error_code: int
     ibkr_error_message: Optional[str]
     ibkr_order_id: Optional[int]
-    trade_orders_keryx_id: Optional[UUID]
+    keryx_orders_id: Optional[UUID]
     context: Optional[JsonValue]
     event_class: Optional[str]
     pushed_at: Optional[datetime]
@@ -81,7 +81,7 @@ class IbkrErrorRepository(BaseRepository):
             """
             INSERT INTO ibkr_errors (
                 ibkr_error_code, ibkr_error_message,
-                ibkr_order_id, trade_orders_keryx_id, context,
+                ibkr_order_id, keryx_orders_id, context,
                 event_class, pushed_at, dedupe_key
             ) VALUES (
                 $1, $2, $3, $4, $5::jsonb, $6, $7, $8
@@ -91,7 +91,7 @@ class IbkrErrorRepository(BaseRepository):
             data["ibkr_error_code"],
             data.get("ibkr_error_message"),
             data.get("ibkr_order_id"),
-            data.get("trade_orders_keryx_id"),
+            data.get("keryx_orders_id"),
             context_text,
             data.get("event_class"),
             data.get("pushed_at"),
@@ -120,16 +120,16 @@ class IbkrErrorRepository(BaseRepository):
         )
         return row is not None
 
-    async def latest_for_keryx_leg(self, trade_orders_keryx_id: UUID) -> Optional[IbkrErrorRow]:
+    async def latest_for_keryx_leg(self, keryx_orders_id: UUID) -> Optional[IbkrErrorRow]:
         """Most recent error attributed to a specific Keryx-intent row."""
         row = await self.fetchrow(
             """
             SELECT * FROM ibkr_errors
-            WHERE trade_orders_keryx_id = $1
+            WHERE keryx_orders_id = $1
             ORDER BY occurred_at DESC
             LIMIT 1
             """,
-            trade_orders_keryx_id,
+            keryx_orders_id,
         )
         if row is None:
             return None
@@ -156,7 +156,7 @@ class IbkrErrorRepository(BaseRepository):
         return cast(IbkrErrorRow, dict(row))
 
     async def history_for_keryx_leg(
-        self, trade_orders_keryx_id: UUID, *, limit: int = 50
+        self, keryx_orders_id: UUID, *, limit: int = 50
     ) -> list[IbkrErrorRow]:
         """Full error history for a Keryx-intent row (most recent first).
 
@@ -166,11 +166,11 @@ class IbkrErrorRepository(BaseRepository):
         rows = await self.fetch(
             """
             SELECT * FROM ibkr_errors
-            WHERE trade_orders_keryx_id = $1
+            WHERE keryx_orders_id = $1
             ORDER BY occurred_at DESC
             LIMIT $2
             """,
-            trade_orders_keryx_id,
+            keryx_orders_id,
             limit,
         )
         return [cast(IbkrErrorRow, dict(r)) for r in rows]
@@ -187,7 +187,7 @@ class IbkrErrorRepository(BaseRepository):
         rows = await self.fetch(
             """
             SELECT * FROM ibkr_errors
-            WHERE trade_orders_keryx_id IS NULL
+            WHERE keryx_orders_id IS NULL
               AND occurred_at >= $1
             ORDER BY occurred_at DESC
             LIMIT $2

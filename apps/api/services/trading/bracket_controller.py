@@ -7,8 +7,8 @@ IBKR native brackets (parent + SL + TP), each sized to its TP slot. IBKR's
 bracket primitive auto-cancels the sibling on fill, so Keryx does no cleanup
 on that path.
 
-Per-bracket lifecycle is DERIVED from joining trade_orders_keryx
-(Keryx-side intent) with trade_orders_ibkr (broker-side state). See
+Per-bracket lifecycle is DERIVED from joining keryx_orders
+(Keryx-side intent) with ibkr_orders (broker-side state). See
 services.trading.bracket_state_derivation for the canonical mapping:
 
     pending          — no entry intent or entry order not yet at broker
@@ -24,7 +24,7 @@ Trade-level state lives in `trades.status` only — six values:
 
 Public API:
     submit_bracket(trade, stop_price, entry_limit_price=None) — places N native brackets
-        AND records the Keryx-side intent in trade_orders_keryx for every leg.
+        AND records the Keryx-side intent in keryx_orders for every leg.
     on_entry_fill(trade_id, entry_order_id, fill_qty, fill_price) — bracket entry fill
     request_modify(trade_id, new_stop_price=None, new_tp_prices=None) — modify legs
     request_close(trade) — initiate close (cancel + flatten)
@@ -59,8 +59,8 @@ from utils.transformers import safe_jsonb
 
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
-    from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
-    from repositories.trade_orders_keryx import TradeOrderKeryxRepository
+    from repositories.ibkr_executions import IbkrExecutionsRepository
+    from repositories.keryx_orders import KeryxOrdersRepository
     from repositories.trades import TradeRepository
     from services.trading.trade_logger import TradeLogger
 
@@ -146,8 +146,8 @@ class BracketController:
         ibkr: IBKRClient,
         trade_repo: TradeRepository,
         trade_logger: TradeLogger,
-        exec_repo: "TradeExecutionIBKRRepository",
-        keryx_orders_repo: "TradeOrderKeryxRepository",
+        exec_repo: "IbkrExecutionsRepository",
+        keryx_orders_repo: "KeryxOrdersRepository",
     ) -> None:
         self._ibkr = ibkr
         self._trade_repo = trade_repo
@@ -172,7 +172,7 @@ class BracketController:
     async def derive_state_for_bracket(self, bracket: BracketRow) -> BracketStateValue:
         """Resolve the canonical per-bracket lifecycle state.
 
-        Loads the bracket's trade_orders_keryx legs + the corresponding
+        Loads the bracket's keryx_orders legs + the corresponding
         broker rows from IBKRClient (single round trip via get_open_orders),
         then calls bracket_state_derivation.derive_bracket_state.
 
@@ -408,7 +408,7 @@ class BracketController:
             self._record_failure(f"native bracket placement failed for {trade_id}")
             return None
 
-        # All N placed. Persist order IDs on trade_brackets (denorm cache)
+        # All N placed. Persist order IDs on keryx_brackets (denorm cache)
         # AND bind the broker-issued orderIds to the pre-inserted intent rows.
         first_entry_oid: Optional[int] = None
         for row, result, _slot, (entry_leg_id, stop_leg_id, tp_leg_id) in succeeded:
@@ -485,7 +485,7 @@ class BracketController:
 
         Native brackets activate the SL+TP children server-side at fill — no
         Keryx-side phase 2 placement required. Per-bracket lifecycle is
-        derived from trade_orders_keryx + trade_orders_ibkr (the entry leg
+        derived from keryx_orders + ibkr_orders (the entry leg
         showing Filled at the broker IS the awaiting_entry → open
         transition; nothing to write).
 
@@ -522,7 +522,7 @@ class BracketController:
         state to 'open' before we decide; only siblings still at
         'awaiting_entry' get cancelled.
         """
-        # Detect LMT vs MKT entry by inspecting the trade_orders_keryx
+        # Detect LMT vs MKT entry by inspecting the keryx_orders
         # entry leg's intended_price (limit_price isn't on trades).
         entry_legs = await self._keryx_orders_repo.get_for_trade(trade_id)
         is_lmt = any(
@@ -674,7 +674,7 @@ class BracketController:
     ) -> tuple[bool, Optional[str]]:
         """Modify each bracket's SL (and/or TP) atomically via IBKR's modify path.
 
-        Live SL/TP prices live on trade_orders_keryx intent rows (not
+        Live SL/TP prices live on keryx_orders intent rows (not
         trades.exit_settings JSONB). Each modify both (a) marks the leg's
         intent row as pending and updates intended_price, and (b) issues
         IBKR's modify call. The reconciler clears the pending flag when
@@ -707,7 +707,7 @@ class BracketController:
             tp_oid_raw = bracket.get("ibkr_tp_order_id")
             tp_rank = int(bracket.get("tp_rank", 0))
 
-            # Find the matching trade_orders_keryx legs for this bracket.
+            # Find the matching keryx_orders legs for this bracket.
             intents = await self._keryx_orders_repo.get_for_bracket(bracket["id"])
             sl_intent = next((i for i in intents if i.get("order_role") == "stop_loss"), None)
             tp_intent = next((i for i in intents if i.get("order_role") == "take_profit"), None)
@@ -1237,7 +1237,7 @@ class BracketController:
         if not brackets:
             log_warning(
                 f"_reconcile_trade: trade {trade_id} status={status} but no "
-                f"trade_brackets rows — marking cancelled"
+                f"keryx_brackets rows — marking cancelled"
             )
             await self._trade_repo.cancel_trade(trade_id, status="cancelled")
             return
@@ -1245,7 +1245,7 @@ class BracketController:
         # Snapshot each bracket's broker status; the on_entry_fill flow
         # handles promotion. _reconcile_bracket itself is now read-only
         # at the bracket level — state derivation makes write-back
-        # unnecessary (the trade_orders_ibkr row IS the canonical state).
+        # unnecessary (the ibkr_orders row IS the canonical state).
         for b in brackets:
             await self._reconcile_bracket(trade_id, b)
 

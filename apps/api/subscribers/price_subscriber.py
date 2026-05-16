@@ -344,7 +344,7 @@ class TradePendingSubscriber:
             if await tts_enabled("tts_trade_opens", ticker):
                 direction = trade.get("direction", "unknown")
                 # limit_price arrives via the pending-trades LATERAL join from
-                # trade_orders_keryx; fall back to entry_price if absent.
+                # keryx_orders; fall back to entry_price if absent.
                 raw_lp = trade.get("limit_price")
                 raw_ep = trade.get("entry_price")
                 src = raw_lp if raw_lp is not None else (raw_ep or 0)

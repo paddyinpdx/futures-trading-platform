@@ -1,12 +1,12 @@
-"""Derive per-bracket lifecycle state from trade_orders_keryx + trade_orders_ibkr.
+"""Derive per-bracket lifecycle state from keryx_orders + ibkr_orders.
 
 Operator-approved 5th design decision 2026-05-13. The migration-145 schema
-drops `trade_brackets.bracket_state` (and the per-leg `parent_status`,
+drops `keryx_brackets.bracket_state` (and the per-leg `parent_status`,
 `stop_status`, `tp_status` columns). Under the IBKR-truth model, per-bracket
 state is no longer a stored column — it is *derived* from the join of:
 
-    trade_orders_keryx (Keryx-side intent) on (bracket_id, order_role)
-    trade_orders_ibkr  (broker-side state)  on (ibkr_order_id, status, filled)
+    keryx_orders (Keryx-side intent) on (bracket_id, order_role)
+    ibkr_orders  (broker-side state)  on (ibkr_order_id, status, filled)
 
 This module is the single source of truth for the derivation. Every former
 call site that branched on `bracket["bracket_state"]` now calls
@@ -56,7 +56,7 @@ _FILLED_BROKER_STATUS: str = "Filled"
 
 
 class BracketIntent(TypedDict, total=False):
-    """A row from trade_orders_keryx — Keryx-side intent for one bracket leg."""
+    """A row from keryx_orders — Keryx-side intent for one bracket leg."""
 
     id: UUID
     bracket_id: UUID
@@ -66,7 +66,7 @@ class BracketIntent(TypedDict, total=False):
 
 
 class BrokerOrderState(TypedDict, total=False):
-    """A row from trade_orders_ibkr (or the equivalent IBKRClient.get_order_status)."""
+    """A row from ibkr_orders (or the equivalent IBKRClient.get_order_status)."""
 
     ibkr_order_id: int
     status: str
@@ -82,13 +82,13 @@ def derive_bracket_state(
     """Compute the canonical per-bracket state from intent + broker rows.
 
     Args:
-        bracket: the trade_brackets row (only needs `id` and the
+        bracket: the keryx_brackets row (only needs `id` and the
             `ibkr_entry/stop/tp_order_id` columns for fast-path checks).
-        intents: trade_orders_keryx rows for this bracket. The caller
+        intents: keryx_orders rows for this bracket. The caller
             usually pre-filters to `bracket_id == bracket["id"]`.
         broker_orders: lookup of `ibkr_order_id -> broker-side state`.
             Source is normally `IBKRClient.get_open_orders()` plus
-            `trade_orders_ibkr` rows for completed/terminal orders the
+            `ibkr_orders` rows for completed/terminal orders the
             broker no longer reports.
 
     Returns:

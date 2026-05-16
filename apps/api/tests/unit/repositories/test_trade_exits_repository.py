@@ -36,7 +36,7 @@ async def sample_trade(db):
     trade_id = uuid4()
     await db.execute(
         """
-        INSERT INTO trades (
+        INSERT INTO keryx_trades (
             id, ticker, direction, entry_price, trading_account, status,
             initial_quantity, remaining_quantity, tighter_stop_triggered,
             manual, opened_at
@@ -93,7 +93,7 @@ async def sample_trade_with_partial_exits(db, sample_trade):
     )
     # Update remaining quantity
     await db.execute(
-        "UPDATE trades SET remaining_quantity = 4 WHERE id = $1",
+        "UPDATE keryx_trades SET remaining_quantity = 4 WHERE id = $1",
         sample_trade,
     )
     return sample_trade
@@ -206,7 +206,7 @@ class TestCreatePartialExit:
         for tid in (trade_a, trade_b):
             await db.execute(
                 """
-                INSERT INTO trades (
+                INSERT INTO keryx_trades (
                     id, ticker, direction, entry_price, trading_account, status,
                     initial_quantity, remaining_quantity,
                     tighter_stop_triggered, manual, opened_at
@@ -264,7 +264,9 @@ class TestDecrementRemainingQuantity:
         new_qty = await trade_repo.decrement_remaining_quantity(sample_trade, 3)
 
         assert new_qty == 7
-        row = await db.fetchrow("SELECT remaining_quantity FROM trades WHERE id = $1", sample_trade)
+        row = await db.fetchrow(
+            "SELECT remaining_quantity FROM keryx_trades WHERE id = $1", sample_trade
+        )
         assert row["remaining_quantity"] == 7
 
     @pytest.mark.asyncio
@@ -273,7 +275,9 @@ class TestDecrementRemainingQuantity:
         new_qty = await trade_repo.decrement_remaining_quantity(sample_trade, 10)
 
         assert new_qty == 0
-        row = await db.fetchrow("SELECT remaining_quantity FROM trades WHERE id = $1", sample_trade)
+        row = await db.fetchrow(
+            "SELECT remaining_quantity FROM keryx_trades WHERE id = $1", sample_trade
+        )
         assert row["remaining_quantity"] == 0
 
     @pytest.mark.asyncio
@@ -282,18 +286,22 @@ class TestDecrementRemainingQuantity:
         new_qty = await trade_repo.decrement_remaining_quantity(sample_trade, 11)
 
         assert new_qty is None
-        row = await db.fetchrow("SELECT remaining_quantity FROM trades WHERE id = $1", sample_trade)
+        row = await db.fetchrow(
+            "SELECT remaining_quantity FROM keryx_trades WHERE id = $1", sample_trade
+        )
         assert row["remaining_quantity"] == 10, "atomic guard must not partially write"
 
     @pytest.mark.asyncio
     async def test_decrement_returns_none_when_closed(self, trade_repo, sample_trade, db):
         """Closed trades cannot be decremented (status guard)."""
-        await db.execute("UPDATE trades SET status = 'closed' WHERE id = $1", sample_trade)
+        await db.execute("UPDATE keryx_trades SET status = 'closed' WHERE id = $1", sample_trade)
 
         new_qty = await trade_repo.decrement_remaining_quantity(sample_trade, 1)
 
         assert new_qty is None
-        row = await db.fetchrow("SELECT remaining_quantity FROM trades WHERE id = $1", sample_trade)
+        row = await db.fetchrow(
+            "SELECT remaining_quantity FROM keryx_trades WHERE id = $1", sample_trade
+        )
         assert row["remaining_quantity"] == 10
 
     @pytest.mark.asyncio
@@ -379,7 +387,7 @@ class TestSumExitQuantities:
         other_trade = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                     id, ticker, direction, entry_price, trading_account, status,
                     initial_quantity, remaining_quantity,
                     tighter_stop_triggered, manual, opened_at
@@ -416,7 +424,7 @@ class TestActivateTighterStop:
 
         # Set up exit_settings with stop_loss
         await db.execute(
-            "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
+            "UPDATE keryx_trades SET exit_settings = $1::jsonb WHERE id = $2",
             json.dumps({"stop_loss": {"initial": 10.0}}),
             sample_trade,
         )
@@ -424,7 +432,7 @@ class TestActivateTighterStop:
         await trade_repo.activate_tighter_stop(sample_trade, 5997.0)
 
         row = await db.fetchrow(
-            "SELECT tighter_stop_triggered, exit_settings FROM trades WHERE id = $1",
+            "SELECT tighter_stop_triggered, exit_settings FROM keryx_trades WHERE id = $1",
             sample_trade,
         )
         assert row["tighter_stop_triggered"] is True
@@ -441,7 +449,7 @@ class TestActivateTighterStop:
         import json
 
         await db.execute(
-            "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
+            "UPDATE keryx_trades SET exit_settings = $1::jsonb WHERE id = $2",
             json.dumps({"stop_loss": {"initial": 10.0}}),
             sample_trade,
         )
@@ -450,7 +458,7 @@ class TestActivateTighterStop:
         await trade_repo.activate_tighter_stop(sample_trade, 5997.0)
 
         row = await db.fetchrow(
-            "SELECT tighter_stop_triggered FROM trades WHERE id = $1",
+            "SELECT tighter_stop_triggered FROM keryx_trades WHERE id = $1",
             sample_trade,
         )
         assert row["tighter_stop_triggered"] is True
@@ -510,7 +518,7 @@ class TestGetTradesWithRemainingQuantity:
     async def test_excludes_zero_remaining(self, trade_repo, sample_trade, db):
         """Should exclude trades with remaining_quantity = 0."""
         await db.execute(
-            "UPDATE trades SET remaining_quantity = 0 WHERE id = $1",
+            "UPDATE keryx_trades SET remaining_quantity = 0 WHERE id = $1",
             sample_trade,
         )
 
@@ -521,7 +529,7 @@ class TestGetTradesWithRemainingQuantity:
     async def test_excludes_closed_trades(self, trade_repo, sample_trade, db):
         """Should exclude closed trades."""
         await db.execute(
-            "UPDATE trades SET status = 'closed' WHERE id = $1",
+            "UPDATE keryx_trades SET status = 'closed' WHERE id = $1",
             sample_trade,
         )
 
@@ -584,7 +592,7 @@ class TestDecrementConcurrency:
 
             async with unit_db_pool.acquire() as conn:
                 final = await conn.fetchval(
-                    "SELECT remaining_quantity FROM trades WHERE id = $1", trade_id
+                    "SELECT remaining_quantity FROM keryx_trades WHERE id = $1", trade_id
                 )
             assert final == 0, f"final remaining must be 0; got {final}"
 
@@ -609,7 +617,7 @@ class TestDecrementConcurrency:
 
             async with unit_db_pool.acquire() as conn:
                 final = await conn.fetchval(
-                    "SELECT remaining_quantity FROM trades WHERE id = $1", trade_id
+                    "SELECT remaining_quantity FROM keryx_trades WHERE id = $1", trade_id
                 )
             assert final == 0, f"final remaining must be 0 (no negative drift); got {final}"
 
@@ -631,7 +639,7 @@ class TestDecrementConcurrency:
 
             async with unit_db_pool.acquire() as conn:
                 final = await conn.fetchval(
-                    "SELECT remaining_quantity FROM trades WHERE id = $1", trade_id
+                    "SELECT remaining_quantity FROM keryx_trades WHERE id = $1", trade_id
                 )
             assert final == 0, f"final remaining must be 0; got {final}"
 

@@ -584,7 +584,7 @@ class TestAlertStatsInStats:
         trade_id = uuid4()
         await db_pool.execute(
             """
-            INSERT INTO trades (id, trade_alert_qualification_id, ticker, trading_account, direction,
+            INSERT INTO keryx_trades (id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, status, backtest_run_id, initial_quantity, remaining_quantity)
             VALUES ($1, $2, 'MES', 'Test', 'long', 6000.00, 'closed', $3, 1, 0)
             """,
@@ -614,7 +614,9 @@ class TestAlertStatsInStats:
         yield
 
         # Cleanup in reverse FK order
-        await db_pool.execute("DELETE FROM trades WHERE id = ANY($1::uuid[])", self._trade_ids)
+        await db_pool.execute(
+            "DELETE FROM keryx_trades WHERE id = ANY($1::uuid[])", self._trade_ids
+        )
         await db_pool.execute(
             "DELETE FROM trade_alert_qualifications WHERE id = ANY($1::uuid[])", self._qual_ids
         )
@@ -869,7 +871,7 @@ class TestZoneTvidInClosedTrades:
         # Post-migration 145: trades.quantity / price_source columns dropped.
         await db_pool.execute(
             """
-            INSERT INTO trades (id, ticker, direction, entry_price, exit_price, status, opened_at, closed_at,
+            INSERT INTO keryx_trades (id, ticker, direction, entry_price, exit_price, status, opened_at, closed_at,
                                 pnl_points, trade_alert_qualification_id, initial_quantity, remaining_quantity,
                                 peak_pnl_pts, max_drawdown_pts, trading_account)
             VALUES ($1, 'MNQ', 'short', 25748.50, 25808.50, 'closed', $2, $3,
@@ -881,7 +883,7 @@ class TestZoneTvidInClosedTrades:
             self.qual_id,
         )
         yield
-        await db_pool.execute("DELETE FROM trades WHERE id = $1", self.trade_id)
+        await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", self.trade_id)
         await db_pool.execute("DELETE FROM trade_alert_qualifications WHERE id = $1", self.qual_id)
         await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", self.alert_id)
 
@@ -1126,7 +1128,7 @@ class TestStatsFormulaConsistency:
         self.open_bt_trade_id = uuid4()
         await db_pool.execute(
             """
-            INSERT INTO trades (
+            INSERT INTO keryx_trades (
                 id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id,
                 exit_settings, initial_quantity, remaining_quantity

@@ -142,12 +142,12 @@ class TestPendingTradesDataTypes:
     CANCELLED_ID = "b2c3d4e5-f6a7-8901-bcde-f12345678901"
 
     # Post-migration 145: trades.quantity / limit_price / price_source dropped.
-    # The pending entry's limit_price now lives on trade_orders_keryx.intended_price
+    # The pending entry's limit_price now lives on keryx_orders.intended_price
     # for the entry leg; the test inserts both rows so the /trades/pending
     # query returns the surface fields it expects.
     INSERT_PENDING = """
         WITH inserted AS (
-          INSERT INTO trades (id, opened_at, ticker, direction, entry_price, status,
+          INSERT INTO keryx_trades (id, opened_at, ticker, direction, entry_price, status,
               trading_account, manual,
               initial_quantity, remaining_quantity, exit_settings)
           VALUES
@@ -160,19 +160,19 @@ class TestPendingTradesDataTypes:
           RETURNING id, entry_price, initial_quantity
         ),
         brackets AS (
-          INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+          INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
           SELECT id, 1, initial_quantity FROM inserted
           RETURNING id, trade_id
         )
-        INSERT INTO trade_orders_keryx
+        INSERT INTO keryx_orders
           (trade_id, bracket_id, order_role, order_type, intended_price, intended_quantity)
         SELECT b.trade_id, b.id, 'entry', 'LMT', i.entry_price, i.initial_quantity
         FROM brackets b JOIN inserted i ON i.id = b.trade_id
     """
 
-    # FK from trade_orders_keryx → trade_brackets → trades cascades on delete,
+    # FK from keryx_orders → keryx_brackets → trades cascades on delete,
     # so dropping the trades rows cleans everything up.
-    CLEANUP = "DELETE FROM trades WHERE id IN ($1, $2)"
+    CLEANUP = "DELETE FROM keryx_trades WHERE id IN ($1, $2)"
 
     @pytest.mark.asyncio
     async def test_get_pending_trades_returns_float_limit_price(self, client, db_pool):
@@ -436,10 +436,10 @@ class TestUpdatePendingTrade:
     PENDING_ID = "c3d4e5f6-a7b8-9012-cdef-123456789012"
 
     # Post-migration 145: trades.quantity / limit_price / price_source dropped.
-    # limit_price lives on trade_orders_keryx.intended_price for the entry leg.
+    # limit_price lives on keryx_orders.intended_price for the entry leg.
     INSERT_PENDING = """
         WITH inserted AS (
-          INSERT INTO trades (id, opened_at, ticker, direction, entry_price, status,
+          INSERT INTO keryx_trades (id, opened_at, ticker, direction, entry_price, status,
               trading_account, manual,
               initial_quantity, remaining_quantity, exit_settings)
           VALUES
@@ -449,17 +449,17 @@ class TestUpdatePendingTrade:
           RETURNING id, entry_price, initial_quantity
         ),
         brackets AS (
-          INSERT INTO trade_brackets (trade_id, tp_rank, quantity)
+          INSERT INTO keryx_brackets (trade_id, tp_rank, quantity)
           SELECT id, 1, initial_quantity FROM inserted
           RETURNING id, trade_id
         )
-        INSERT INTO trade_orders_keryx
+        INSERT INTO keryx_orders
           (trade_id, bracket_id, order_role, order_type, intended_price, intended_quantity)
         SELECT b.trade_id, b.id, 'entry', 'LMT', i.entry_price, i.initial_quantity
         FROM brackets b JOIN inserted i ON i.id = b.trade_id
     """
 
-    CLEANUP = "DELETE FROM trades WHERE id = $1"
+    CLEANUP = "DELETE FROM keryx_trades WHERE id = $1"
 
     @pytest.mark.asyncio
     async def test_update_limit_price_only(self, client, db_pool):
@@ -469,7 +469,7 @@ class TestUpdatePendingTrade:
         price_stop_loss and price_profit_target generated duplicate
         exit_settings assignments in SQL.
 
-        Post-migration 145: limit_price lives on trade_orders_keryx.intended_price
+        Post-migration 145: limit_price lives on keryx_orders.intended_price
         for the entry leg; trades.entry_price is updated to match.
         """
         await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
@@ -485,10 +485,10 @@ class TestUpdatePendingTrade:
             row = await db_pool.fetchrow(
                 """
                 SELECT t.entry_price,
-                       (SELECT intended_price FROM trade_orders_keryx
+                       (SELECT intended_price FROM keryx_orders
                         WHERE trade_id = t.id AND order_role = 'entry'
                         LIMIT 1) AS limit_price
-                FROM trades t WHERE t.id = $1
+                FROM keryx_trades t WHERE t.id = $1
                 """,
                 self.PENDING_ID,
             )
@@ -511,7 +511,7 @@ class TestUpdatePendingTrade:
             )
 
             trade = await db_pool.fetchrow(
-                "SELECT exit_settings FROM trades WHERE id = $1",
+                "SELECT exit_settings FROM keryx_trades WHERE id = $1",
                 self.PENDING_ID,
             )
             es = (
@@ -544,7 +544,7 @@ class TestUpdatePendingTrade:
             )
 
             trade = await db_pool.fetchrow(
-                "SELECT exit_settings FROM trades WHERE id = $1",
+                "SELECT exit_settings FROM keryx_trades WHERE id = $1",
                 self.PENDING_ID,
             )
             es = (
@@ -577,10 +577,10 @@ class TestUpdatePendingTrade:
             row = await db_pool.fetchrow(
                 """
                 SELECT t.entry_price, t.exit_settings,
-                       (SELECT intended_price FROM trade_orders_keryx
+                       (SELECT intended_price FROM keryx_orders
                         WHERE trade_id = t.id AND order_role = 'entry'
                         LIMIT 1) AS limit_price
-                FROM trades t WHERE t.id = $1
+                FROM keryx_trades t WHERE t.id = $1
                 """,
                 self.PENDING_ID,
             )
@@ -612,7 +612,7 @@ class TestUpdatePendingTrade:
             assert response.status_code == 200, response.text
 
             trade = await db_pool.fetchrow(
-                "SELECT initial_quantity, remaining_quantity FROM trades WHERE id = $1",
+                "SELECT initial_quantity, remaining_quantity FROM keryx_trades WHERE id = $1",
                 self.PENDING_ID,
             )
             assert trade["initial_quantity"] == 3
@@ -637,7 +637,7 @@ class TestUpdatePendingTrade:
             assert response.status_code == 200, response.text
 
             trade = await db_pool.fetchrow(
-                "SELECT exit_settings FROM trades WHERE id = $1",
+                "SELECT exit_settings FROM keryx_trades WHERE id = $1",
                 self.PENDING_ID,
             )
             es = (
@@ -675,7 +675,7 @@ class TestUpdatePendingTrade:
             assert response.status_code == 200, response.text
 
             trade = await db_pool.fetchrow(
-                "SELECT initial_quantity, exit_settings FROM trades WHERE id = $1",
+                "SELECT initial_quantity, exit_settings FROM keryx_trades WHERE id = $1",
                 self.PENDING_ID,
             )
             assert trade["initial_quantity"] == 2

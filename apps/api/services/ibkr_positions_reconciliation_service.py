@@ -37,7 +37,7 @@ from domain.types import (
     TradeRow,
 )
 from constants.market import RTH_CLOSE_TIME, RTH_OPEN_TIME
-from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
+from repositories.ibkr_executions import IbkrExecutionsRepository
 from repositories.trades import TradeRepository
 from services.pushover_service import send_push
 from utils.logger import log_error, log_info
@@ -90,7 +90,7 @@ DEFAULT_CONFIRM_DELAY_SECONDS = 3
 # auto-closing the trade row from the manual fills. Separate from the 3s alert
 # confirm — auto-close is a higher-stakes write (closes a trade with real P&L,
 # cancels broker orders) and benefits from extra time for in-flight IBKR fill
-# events to land in trade_executions_ibkr (so VWAP across slices is complete).
+# events to land in ibkr_executions (so VWAP across slices is complete).
 DEFAULT_AUTO_CLOSE_CONFIRM_SECONDS = 15
 # Cap on the exponential-backoff per-signature cadence so a stuck signature
 # can't push the next fire arbitrarily far into the future.
@@ -113,7 +113,7 @@ class IBKRPositionsReconciliationService:
         trade_repo: TradeRepository,
         contracts: Iterable[str] = DEFAULT_CONTRACTS,
         *,
-        executions_repo: Optional[TradeExecutionIBKRRepository] = None,
+        executions_repo: Optional[IbkrExecutionsRepository] = None,
         trade_service: Optional["TradeService"] = None,
     ) -> None:
         self._ibkr = ibkr_client
@@ -151,7 +151,7 @@ class IBKRPositionsReconciliationService:
         ibkr_orders = await self._ibkr.get_open_orders()
 
         # One-shot per-trade bracket fetch reused across the checks that
-        # need it. Without this, each check re-queries trade_brackets and
+        # need it. Without this, each check re-queries keryx_brackets and
         # we'd do 3× the DB work per tick.
         active_trade_ids = [t["id"] for t in active_trades if isinstance(t.get("id"), UUID)]
         brackets_by_trade: dict[UUID, list[BracketRow]] = (
@@ -256,7 +256,7 @@ class IBKRPositionsReconciliationService:
         """Fast loop: detect and auto-recover trades stuck in 'closing'.
 
         Independent of the main 60s loop. Each tick is cheap (one indexed
-        SELECT on trades + a per-stuck-trade SELECT on trade_executions_ibkr).
+        SELECT on trades + a per-stuck-trade SELECT on ibkr_executions).
         No IBKR API calls — recovery is derived entirely from the executions
         ledger that has already received the fills.
         """
@@ -275,7 +275,7 @@ class IBKRPositionsReconciliationService:
 
         Recovery mirrors the manual SQL operators have been running by hand
         (a6004633 + 18dc93c6 on 2026-05-12): derive total filled qty from
-        trade_executions_ibkr matching the trade_orders_keryx exit legs;
+        ibkr_executions matching the keryx_orders exit legs;
         when it covers remaining_quantity, write per-bracket trade_exits
         rows and flip trades to 'closed'. Idempotent — re-running on an
         already-closed trade is a no-op (it won't be in the stuck set).
@@ -297,8 +297,8 @@ class IBKRPositionsReconciliationService:
     async def _recover_stuck_closing_trade(self, trade: TradeRow) -> bool:
         """Recover one stuck-closing trade by retrying the canonical finalize path.
 
-        Computes VWAP from `trade_executions_ibkr` fills matching the trade's
-        trade_orders_keryx exit legs (order_role='exit'), then delegates to
+        Computes VWAP from `ibkr_executions` fills matching the trade's
+        keryx_orders exit legs (order_role='exit'), then delegates to
         `TradeService.finalize_close` — the same code path the live event
         handler invokes.
 
@@ -307,7 +307,7 @@ class IBKRPositionsReconciliationService:
         assert self._executions_repo is not None  # caller checks
         assert self._trade_service is not None  # caller checks
         trade_id = trade["id"]
-        keryx_legs = await self._trade_service.repos.trade_orders_keryx.get_for_trade(trade_id)
+        keryx_legs = await self._trade_service.repos.keryx_orders.get_for_trade(trade_id)
         exit_order_ids_int: list[int] = []
         for leg in keryx_legs:
             if leg.get("order_role") != "exit":
@@ -579,7 +579,7 @@ class IBKRPositionsReconciliationService:
         brackets_by_trade: dict[UUID, list[BracketRow]],
     ) -> list[ReconciliationIssue]:
         """Per-bracket stale-ref check. For each open trade, walk its
-        trade_brackets rows and verify each non-terminal bracket's SL and TP
+        keryx_brackets rows and verify each non-terminal bracket's SL and TP
         are alive at IBKR.
 
         Per-bracket terminality is derived from the order tables. We
@@ -753,7 +753,7 @@ class IBKRPositionsReconciliationService:
                             f"auto-recovery failed"
                         ),
                         detail=(
-                            f"Bracket child fill recorded in trade_executions_ibkr "
+                            f"Bracket child fill recorded in ibkr_executions "
                             f"but owning bracket still non-terminal after >30s. "
                             f"handle_{role}_fill retry raised: {e}. "
                             f"Manual investigation required."
@@ -976,7 +976,7 @@ class IBKRPositionsReconciliationService:
         # quantity but the trade itself never finalized (e.g. a future
         # regression of the partial-close race that #1+#2 closed in
         # commit 7209e7e4), finalize from the existing trade_exits without
-        # consulting trade_executions_ibkr at all.
+        # consulting ibkr_executions at all.
         initial_qty = int(trade.get("initial_quantity") or 0)
         exits_sum = await self._trade_repo.sum_exit_quantities(tid)
         if initial_qty > 0 and exits_sum >= initial_qty:
@@ -1004,7 +1004,7 @@ class IBKRPositionsReconciliationService:
                 detail=(
                     f"Trade {tid_short} ({ticker} {direction}) has been flat at IBKR for "
                     f">{DEFAULT_AUTO_CLOSE_CONFIRM_SECONDS}s but no unattributed closing "
-                    f"fills found in trade_executions_ibkr. Manual SQL needed."
+                    f"fills found in ibkr_executions. Manual SQL needed."
                 ),
             )
 
@@ -1058,7 +1058,7 @@ class IBKRPositionsReconciliationService:
         """All IBKR order IDs Keryx considers 'owned' across open trades.
 
         Walks per-bracket ibkr_*_order_id columns plus Keryx-issued exit
-        order ids from trade_orders_keryx (order_role='exit'). Post-migration
+        order ids from keryx_orders (order_role='exit'). Post-migration
         145 replaces the dropped trades.exit_order_ids[] array.
 
         When _trade_service is not wired (e.g., the reconciler is running in
@@ -1070,9 +1070,9 @@ class IBKRPositionsReconciliationService:
             tid = t.get("id")
             if not isinstance(tid, UUID):
                 continue
-            # trade_orders_keryx exit legs — requires trade_service wiring.
+            # keryx_orders exit legs — requires trade_service wiring.
             if self._trade_service is not None:
-                keryx_legs = await self._trade_service.repos.trade_orders_keryx.get_for_trade(tid)
+                keryx_legs = await self._trade_service.repos.keryx_orders.get_for_trade(tid)
                 for leg in keryx_legs:
                     if leg.get("order_role") != "exit":
                         continue

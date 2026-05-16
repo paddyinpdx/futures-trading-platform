@@ -452,7 +452,7 @@ class TestTradeAlertsSoftReplace:
         )
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, direction, entry_price, status, backtest_run_id,
+            INSERT INTO keryx_trades (id, ticker, direction, entry_price, status, backtest_run_id,
                                 trade_alert_qualification_id, exit_settings, trading_account)
             VALUES ($1, 'MES', 'long', 6050, 'closed', $2, $3, '{}', 'test')
             """,
@@ -469,7 +469,7 @@ class TestTradeAlertsSoftReplace:
         )
 
         # Backtest trade still exists with FK intact
-        trade = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        trade = await db.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_id)
         assert trade is not None
         assert trade["trade_alert_qualification_id"] == qual_id
 
@@ -508,7 +508,7 @@ class TestTradeAlertsSoftReplace:
         )
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, direction, entry_price, status,
+            INSERT INTO keryx_trades (id, ticker, direction, entry_price, status,
                                 trade_alert_qualification_id, exit_settings, trading_account)
             VALUES ($1, 'MES', 'long', 6050, 'closed', $2, '{}', 'test')
             """,
@@ -524,7 +524,7 @@ class TestTradeAlertsSoftReplace:
         )
 
         # Live trade still exists with FK intact
-        trade = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        trade = await db.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_id)
         assert trade is not None
         assert trade["trade_alert_qualification_id"] == qual_id
 

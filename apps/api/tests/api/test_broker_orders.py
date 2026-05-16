@@ -31,7 +31,7 @@ async def _insert_order(
     avg_fill_price: float | None = None,
     submitted_at: datetime | None = None,
 ):
-    """Insert a trade_orders_ibkr row directly for endpoint tests.
+    """Insert a ibkr_orders row directly for endpoint tests.
 
     Post-migration 145: oca_group/oca_type columns were dropped (vestigial
     pre-parallel-native-brackets). IBKR identifiers carry the ibkr_ prefix
@@ -40,7 +40,7 @@ async def _insert_order(
     when = submitted_at or datetime(2026, 5, 5, 16, 30, tzinfo=timezone.utc)
     await db_pool.execute(
         """
-        INSERT INTO trade_orders_ibkr (
+        INSERT INTO ibkr_orders (
             ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker, contract_ticker,
             action, order_type, quantity, limit_price, aux_price,
             tif, ibkr_parent_order_id, transmit, outside_rth,
@@ -116,9 +116,7 @@ class TestBrokerOrdersByDate:
             assert ours["status"] == "Submitted"
             assert ours["keryx_trade_id"] is None
         finally:
-            await db_pool.execute(
-                "DELETE FROM trade_orders_ibkr WHERE ibkr_perm_id = $1", ibkr_perm_id
-            )
+            await db_pool.execute("DELETE FROM ibkr_orders WHERE ibkr_perm_id = $1", ibkr_perm_id)
 
     @pytest.mark.asyncio
     async def test_filters_other_pt_dates(self, client, db_pool):
@@ -136,9 +134,7 @@ class TestBrokerOrdersByDate:
             ibkr_perm_ids = {o["ibkr_perm_id"] for o in response.json()["orders"]}
             assert ibkr_perm_id not in ibkr_perm_ids
         finally:
-            await db_pool.execute(
-                "DELETE FROM trade_orders_ibkr WHERE ibkr_perm_id = $1", ibkr_perm_id
-            )
+            await db_pool.execute("DELETE FROM ibkr_orders WHERE ibkr_perm_id = $1", ibkr_perm_id)
 
 
 class TestBrokerOrdersByTrade:
@@ -183,7 +179,7 @@ class TestBrokerOrdersByTrade:
             assert returned_ibkr_perm_ids == ibkr_perm_ids  # ASC by submitted_at
         finally:
             await db_pool.execute(
-                "DELETE FROM trade_orders_ibkr WHERE ibkr_perm_id = ANY($1::bigint[])",
+                "DELETE FROM ibkr_orders WHERE ibkr_perm_id = ANY($1::bigint[])",
                 ibkr_perm_ids,
             )
 
