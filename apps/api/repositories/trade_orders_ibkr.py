@@ -193,6 +193,67 @@ class TradeOrderIbkrRepository(BaseRepository):
         )
         return cast(list[TradeOrderIbkrRow], rows)
 
+    async def get_mirror_refresh_candidates(self) -> list[TradeOrderIbkrRow]:
+        """Rows the reconciler should refresh against ``ib.get_open_orders()``.
+
+        Returns mirror rows whose broker order is still live (non-terminal
+        status) and has a usable ``ibkr_order_id`` to join broker truth on.
+        Terminal rows (Filled, Cancelled, Inactive) are excluded — there's
+        no broker price to refresh against.
+        """
+        rows = await self.fetch(
+            """
+            SELECT id, ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker, contract_ticker,
+                   action, order_type, quantity, limit_price, aux_price,
+                   tif, ibkr_parent_order_id, transmit, outside_rth,
+                   client_id, status, filled_qty, remaining_qty, avg_fill_price,
+                   submitted_at, last_status_at, created_at, updated_at
+            FROM trade_orders_ibkr
+            WHERE ibkr_order_id IS NOT NULL
+              AND ibkr_order_id > 0
+              AND status NOT IN (
+                  'Cancelled', 'ApiCancelled', 'Filled', 'Inactive', 'PendingCancel'
+              )
+            """,
+        )
+        return cast(list[TradeOrderIbkrRow], rows)
+
+    async def refresh_broker_prices(
+        self,
+        ibkr_order_id: int,
+        *,
+        aux_price: Optional[float],
+        limit_price: Optional[float],
+    ) -> bool:
+        """Overwrite the mirror's price fields with broker truth.
+
+        Called by the reconciler when ``ib.get_open_orders()`` reports a
+        different ``aux_price`` / ``limit_price`` than the cached mirror.
+        Targets the still-live row for ``ibkr_order_id`` (terminal rows are
+        intentionally untouched — historical truth, not live state).
+
+        No tolerance check: broker is always authoritative, so the update
+        runs unconditionally when this method is called. Returns True iff
+        a row was updated.
+        """
+        result = await self.execute(
+            """
+            UPDATE trade_orders_ibkr
+            SET aux_price = $2,
+                limit_price = $3,
+                last_status_at = NOW(),
+                updated_at = NOW()
+            WHERE ibkr_order_id = $1
+              AND status NOT IN (
+                  'Cancelled', 'ApiCancelled', 'Filled', 'Inactive', 'PendingCancel'
+              )
+            """,
+            ibkr_order_id,
+            aux_price,
+            limit_price,
+        )
+        return self.parse_row_count(result) > 0
+
     async def get_by_date(self, target_date: date) -> list[TradeOrderIbkrRow]:
         """Get all orders submitted within `target_date`'s trading session
         (prev-day 15:00 PT → target_date 15:00 PT), all tickers.

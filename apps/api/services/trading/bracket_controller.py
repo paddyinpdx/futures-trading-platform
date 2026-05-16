@@ -311,6 +311,54 @@ class BracketController:
         slot_pairs = [(int(s["tp_rank"]), int(s["quantity"])) for s in tp_slots]
         bracket_rows = await self._trade_repo.create_brackets_for_trade(trade_id, slot_pairs)
 
+        # Intent-first: write the Keryx-side intent rows with ibkr_order_id=NULL
+        # BEFORE the broker call. If the broker call dies partway, the intent
+        # ledger still shows what Keryx tried to place — the operator can see
+        # "intended but never placed" rows during incident review without
+        # needing IBKR's TWS logs.
+        entry_type = "LMT" if entry_limit_price is not None else "MKT"
+        intent_ids: list[tuple[Optional[UUID], Optional[UUID], Optional[UUID]]] = []
+        for row, slot in zip(bracket_rows, tp_slots, strict=True):
+            entry_leg_id = await self._keryx_orders_repo.insert_leg(
+                {
+                    "trade_id": trade_id,
+                    "bracket_id": row["id"],
+                    "order_role": "entry",
+                    "order_type": entry_type,
+                    "intended_price": (
+                        float(entry_limit_price) if entry_limit_price is not None else None
+                    ),
+                    "intended_quantity": int(slot["quantity"]),
+                    "tif": "GTC",
+                    "ibkr_order_id": None,
+                }
+            )
+            stop_leg_id = await self._keryx_orders_repo.insert_leg(
+                {
+                    "trade_id": trade_id,
+                    "bracket_id": row["id"],
+                    "order_role": "stop_loss",
+                    "order_type": "STP",
+                    "intended_price": float(stop_price),
+                    "intended_quantity": int(slot["quantity"]),
+                    "tif": "GTC",
+                    "ibkr_order_id": None,
+                }
+            )
+            tp_leg_id = await self._keryx_orders_repo.insert_leg(
+                {
+                    "trade_id": trade_id,
+                    "bracket_id": row["id"],
+                    "order_role": "take_profit",
+                    "order_type": "LMT",
+                    "intended_price": float(slot["price"]),
+                    "intended_quantity": int(slot["quantity"]),
+                    "tif": "GTC",
+                    "ibkr_order_id": None,
+                }
+            )
+            intent_ids.append((entry_leg_id, stop_leg_id, tp_leg_id))
+
         # Place all N brackets in parallel. Each call hits IBKR independently;
         # asyncio.gather lets the network round-trips overlap.
         placement_tasks = [
@@ -328,17 +376,28 @@ class BracketController:
         results = await asyncio.gather(*placement_tasks, return_exceptions=False)
 
         # Inspect results. If any failed, cancel whichever succeeded — never
-        # leave a Keryx trade with a partial bracket set live at IBKR.
-        succeeded: list[tuple[BracketRow, NativeBracketResult, BracketTPSlot]] = []
+        # leave a Keryx trade with a partial bracket set live at IBKR. The
+        # intent rows inserted above are left in place: their NULL ibkr_order_id
+        # is the audit signal that the broker call never bound them.
+        succeeded: list[
+            tuple[
+                BracketRow,
+                NativeBracketResult,
+                BracketTPSlot,
+                tuple[Optional[UUID], Optional[UUID], Optional[UUID]],
+            ]
+        ] = []
         failed_errors: list[str] = []
-        for row, result, slot in zip(bracket_rows, results, tp_slots, strict=True):
+        for row, result, slot, leg_ids in zip(
+            bracket_rows, results, tp_slots, intent_ids, strict=True
+        ):
             if result["ok"]:
-                succeeded.append((row, result, slot))
+                succeeded.append((row, result, slot, leg_ids))
             else:
                 failed_errors.append(str(result.get("error")) or "<unknown>")
 
         if failed_errors:
-            await self._cleanup_partial_placement([(r, res) for r, res, _ in succeeded])
+            await self._cleanup_partial_placement([(r, res) for r, res, _, _ in succeeded])
             await self._trade_logger.log_broker_error(
                 trade_id,
                 "submit_bracket",
@@ -350,12 +409,9 @@ class BracketController:
             return None
 
         # All N placed. Persist order IDs on trade_brackets (denorm cache)
-        # AND insert trade_orders_keryx intent rows for every leg (entry/SL/TP).
-        # The trade_orders_keryx rows are the canonical Keryx-side intent;
-        # the reconciler joins them on ibkr_order_id with trade_orders_ibkr
-        # state to derive per-bracket lifecycle.
+        # AND bind the broker-issued orderIds to the pre-inserted intent rows.
         first_entry_oid: Optional[int] = None
-        for row, result, slot in succeeded:
+        for row, result, _slot, (entry_leg_id, stop_leg_id, tp_leg_id) in succeeded:
             entry_oid = result["ibkr_entry_order_id"]
             stop_oid = result["ibkr_stop_order_id"]
             tp_oid = result["ibkr_tp_order_id"]
@@ -365,55 +421,19 @@ class BracketController:
                 ibkr_stop_order_id=int(stop_oid) if stop_oid is not None else None,
                 ibkr_tp_order_id=int(tp_oid) if tp_oid is not None else None,
             )
-            # Entry leg intent.
-            entry_type = "LMT" if entry_limit_price is not None else "MKT"
-            await self._keryx_orders_repo.insert_leg(
-                {
-                    "trade_id": trade_id,
-                    "bracket_id": row["id"],
-                    "order_role": "entry",
-                    "order_type": entry_type,
-                    "intended_price": (
-                        float(entry_limit_price) if entry_limit_price is not None else None
-                    ),
-                    "intended_quantity": int(slot["quantity"]),
-                    "tif": "GTC",
-                    "ibkr_order_id": int(entry_oid) if entry_oid is not None else None,
-                }
-            )
-            # Stop loss leg intent.
-            await self._keryx_orders_repo.insert_leg(
-                {
-                    "trade_id": trade_id,
-                    "bracket_id": row["id"],
-                    "order_role": "stop_loss",
-                    "order_type": "STP",
-                    "intended_price": float(stop_price),
-                    "intended_quantity": int(slot["quantity"]),
-                    "tif": "GTC",
-                    "ibkr_order_id": int(stop_oid) if stop_oid is not None else None,
-                }
-            )
-            # Take profit leg intent.
-            await self._keryx_orders_repo.insert_leg(
-                {
-                    "trade_id": trade_id,
-                    "bracket_id": row["id"],
-                    "order_role": "take_profit",
-                    "order_type": "LMT",
-                    "intended_price": float(slot["price"]),
-                    "intended_quantity": int(slot["quantity"]),
-                    "tif": "GTC",
-                    "ibkr_order_id": int(tp_oid) if tp_oid is not None else None,
-                }
-            )
+            if entry_leg_id is not None and entry_oid is not None:
+                await self._keryx_orders_repo.bind_ibkr_order_id(entry_leg_id, int(entry_oid))
+            if stop_leg_id is not None and stop_oid is not None:
+                await self._keryx_orders_repo.bind_ibkr_order_id(stop_leg_id, int(stop_oid))
+            if tp_leg_id is not None and tp_oid is not None:
+                await self._keryx_orders_repo.bind_ibkr_order_id(tp_leg_id, int(tp_oid))
             if first_entry_oid is None and entry_oid is not None:
                 first_entry_oid = int(entry_oid)
 
         await self._trade_logger.log(
             trade_id,
             f"NATIVE BRACKETS PLACED: {len(succeeded)} brackets "
-            f"(entries={[r.get('ibkr_entry_order_id') for _, r, _ in succeeded]})",
+            f"(entries={[r.get('ibkr_entry_order_id') for _, r, _, _ in succeeded]})",
         )
         return first_entry_oid
 

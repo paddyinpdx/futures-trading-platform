@@ -147,24 +147,6 @@ class TradeOrderKeryxRepository(BaseRepository):
             return None
         return cast(TradeOrderKeryxRow, dict(row))
 
-    async def get_drift_candidates(self) -> list[TradeOrderKeryxRow]:
-        """Fetch legs eligible for IBKR→Keryx drift correction.
-
-        Returned rows have ``pending_since IS NULL`` (no in-flight modify
-        the reconciler must respect) AND ``ibkr_order_id IS NOT NULL`` (a
-        live binding exists at the broker to compare against). The
-        reconciler then joins broker truth from ``get_open_orders()`` on
-        ``ibkr_order_id`` to spot price divergences.
-        """
-        rows = await self.fetch(
-            """
-            SELECT * FROM trade_orders_keryx
-            WHERE pending_since IS NULL
-              AND ibkr_order_id IS NOT NULL
-            """,
-        )
-        return [cast(TradeOrderKeryxRow, dict(r)) for r in rows]
-
     async def get_pending_legs(
         self, *, max_age_seconds: Optional[int] = None
     ) -> list[TradeOrderKeryxRow]:

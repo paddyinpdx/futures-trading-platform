@@ -248,6 +248,9 @@ async def get_db_pool():
                     from repositories.trade_executions_ibkr import (
                         TradeExecutionIBKRRepository as _TradeExecsIBKR,
                     )
+                    from repositories.trade_orders_ibkr import (
+                        TradeOrderIbkrRepository as _IbkrOrdersRepo,
+                    )
                     from repositories.trade_orders_keryx import (
                         TradeOrderKeryxRepository as _KeryxOrdersRepo,
                     )
@@ -271,6 +274,7 @@ async def get_db_pool():
                     ibkr_orders_reconciliation_service = _IBKROrdersReconService(
                         ibkr_client,
                         _KeryxOrdersRepo(db_pool),
+                        _IbkrOrdersRepo(db_pool),
                         _IbkrErrorsRepo(db_pool),
                     )
 

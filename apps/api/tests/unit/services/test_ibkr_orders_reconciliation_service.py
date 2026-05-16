@@ -1,15 +1,20 @@
 """Unit tests for IBKROrdersReconciliationService.
 
-This file fills the coverage gap noted in the Phase 1-3 plan (no existing
-tests). The visible failure-mode of Bug 13.1 surfaces here: when
-``_apply_drift_corrections`` runs after an optimistic ``clear_pending``,
-the broker's still-stale price gets written back to the Keryx intent row
-and the operator's edit is silently reverted.
+Covers the three branches of the reconciler:
+  - ``_refresh_broker_mirror`` overwrites ``trade_orders_ibkr`` price
+    fields with ``ib.get_open_orders()`` truth. Intent in
+    ``trade_orders_keryx`` is never touched — the R2 decision
+    (2026-05-15) pins intent as unidirectional Keryx→IBKR.
+  - ``_surface_stuck_pending`` pages priority-2 when a modify never
+    confirms within ``PENDING_TIMEOUT_SECONDS``.
+  - ``_process_error_event`` handles ``ib.errorEvent`` — order-scoped
+    rejections clear pending, write to ``ibkr_errors``, and page
+    priority-2 unless benign.
 
 Tests follow the Phase 4+ paradigm:
-  - real testcontainers DB, real TradeOrderKeryxRepository
+  - real testcontainers DB, real repositories
   - real IBKROrdersReconciliationService
-  - real BracketController for the modify path (T2.4)
+  - real BracketController for the modify path
   - only ``IBKRClient`` mocked at the external broker boundary
 """
 
@@ -17,13 +22,12 @@ from __future__ import annotations
 
 import json
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Optional, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 
-from constants.ibkr import DRIFT_TOLERANCE
 from domain.types import BrokerOpenOrderDict, TradeRow
 from repositories import Repositories
 from repositories.ibkr_errors import IbkrErrorRepository
@@ -271,6 +275,7 @@ class TestProcessErrorEventBranches:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -294,6 +299,7 @@ class TestProcessErrorEventBranches:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -316,6 +322,7 @@ class TestProcessErrorEventBranches:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -341,6 +348,7 @@ class TestProcessErrorEventBranches:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -365,6 +373,7 @@ class TestProcessErrorEventBranches:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -412,6 +421,7 @@ class TestProcessErrorEventBranches:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -444,6 +454,7 @@ class TestProcessErrorEventBranches:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -501,6 +512,7 @@ class TestSurfaceStuckPending:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -533,6 +545,7 @@ class TestSurfaceStuckPending:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -560,6 +573,7 @@ class TestSurfaceStuckPending:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -586,6 +600,7 @@ class TestSurfaceStuckPending:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
         push = AsyncMock()
@@ -622,6 +637,7 @@ class TestSurfaceStuckPending:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -641,37 +657,84 @@ class TestSurfaceStuckPending:
         )
 
 
-class TestApplyDriftCorrectionsEndToEnd:
-    """``_apply_drift_corrections`` is the IBKR→Keryx price authority pass.
+async def _seed_mirror_for_oid(
+    db,
+    *,
+    ibkr_order_id: int,
+    aux_price: Optional[float] = None,
+    limit_price: Optional[float] = None,
+    order_type: str = "STP",
+    status: str = "Submitted",
+    keryx_trade_id: Optional[UUID] = None,
+) -> None:
+    """Insert a trade_orders_ibkr row keyed by ibkr_order_id.
 
-    Non-pending legs whose broker price disagrees with Keryx-side
-    ``intended_price`` get rewritten to broker truth. These tests cover
-    the realistic end-to-end loop:
-      - SL leg drift uses ``aux_price`` (STP order field)
-      - TP leg drift uses ``limit_price`` (LMT order field)
-      - Differences within ``DRIFT_TOLERANCE`` are no-ops (avoids
-        ping-ponging on float rounding noise)
-      - Legs whose broker order has disappeared (filled / cancelled
-        between the candidate query and the open-orders query) skip
+    The reconciler refreshes broker prices on rows it can match by
+    ibkr_order_id. Tests seed the mirror directly so they don't depend on
+    the IBKRExecutionService event-handler path, which has its own
+    coverage.
+    """
+    await db.execute(
+        """
+        INSERT INTO trade_orders_ibkr (
+            ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker, contract_ticker,
+            action, order_type, quantity, limit_price, aux_price,
+            tif, status, filled_qty, remaining_qty,
+            submitted_at, last_status_at
+        ) VALUES (
+            $1, $2, $3, 'MES', 'MESM6',
+            'SELL', $4, 1, $5, $6,
+            'GTC', $7, 0, 1,
+            NOW(), NOW()
+        )
+        """,
+        ibkr_order_id * 100000 + 1,  # unique perm_id derived from order_id
+        ibkr_order_id,
+        keryx_trade_id,
+        order_type,
+        limit_price,
+        aux_price,
+        status,
+    )
+
+
+class TestRefreshBrokerMirrorEndToEnd:
+    """``_refresh_broker_mirror`` overwrites ``trade_orders_ibkr`` price
+    fields with ``ib.get_open_orders()`` truth.
+
+    The reconciler is the safety net for missed openOrder events on the
+    IBKR→Keryx path. ``trade_orders_keryx`` (Keryx intent) is **never**
+    touched here — intent flows unidirectionally Keryx→IBKR. The tests
+    pin:
+      - SL leg drift updates ``aux_price`` on the mirror
+      - TP leg drift updates ``limit_price`` on the mirror
+      - Intent in ``trade_orders_keryx`` stays untouched in all cases
+      - Identical prices skip the UPDATE (cheap no-op short-circuit)
+      - Terminal mirror rows are filtered out by the candidates query
+      - Mismatched broker orderIds (mirror has it, broker doesn't) skip
         silently — no exception, no spurious write
-      - A pending leg next to a non-pending leg on the same trade
-        proves the pending guard is per-leg, not whole-trade
     """
 
     @pytest.mark.asyncio
-    async def test_drift_on_sl_leg_writes_broker_price_back_to_intent(self, db):
-        """Intent 5990 vs broker 5985 (drift > DRIFT_TOLERANCE) →
-        ``update_intent`` writes 5985 to both SL legs."""
+    async def test_aux_price_refreshed_when_broker_disagrees(self, db):
+        """Mirror has aux=5990 cached; broker reports 5985 → mirror
+        becomes 5985. Intent (5990) is untouched."""
         ibkr = _make_ibkr_for_modify()
         trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
 
         sl_legs = await db.fetch(
-            "SELECT id, intended_price, ibkr_order_id "
-            "FROM trade_orders_keryx WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            "SELECT ibkr_order_id, intended_price FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
-        assert len(sl_legs) == 2
-        assert all(float(r["intended_price"]) == 5990.0 for r in sl_legs)
+        for r in sl_legs:
+            await _seed_mirror_for_oid(
+                db,
+                ibkr_order_id=int(r["ibkr_order_id"]),
+                aux_price=5990.0,
+                order_type="STP",
+                keryx_trade_id=trade_id,
+            )
 
         broker_orders = [
             _broker_open_order_for(int(r["ibkr_order_id"]), aux_price=5985.0) for r in sl_legs
@@ -682,34 +745,49 @@ class TestApplyDriftCorrectionsEndToEnd:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
-        corrections = await reconciler._apply_drift_corrections()
+        refreshed = await reconciler._refresh_broker_mirror()
 
-        assert corrections == 2
-        after = await db.fetch(
+        assert refreshed == 2
+        mirror_after = await db.fetch(
+            "SELECT aux_price FROM trade_orders_ibkr WHERE ibkr_order_id = ANY($1::bigint[])",
+            [int(r["ibkr_order_id"]) for r in sl_legs],
+        )
+        assert all(float(r["aux_price"]) == 5985.0 for r in mirror_after)
+
+        intent_after = await db.fetch(
             "SELECT intended_price FROM trade_orders_keryx "
             "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
-        assert all(float(r["intended_price"]) == 5985.0 for r in after)
+        assert all(float(r["intended_price"]) == 5990.0 for r in intent_after), (
+            "Intent must be untouched — unidirectional Keryx→IBKR invariant"
+        )
 
     @pytest.mark.asyncio
-    async def test_drift_on_tp_leg_uses_limit_price_field(self, db):
-        """TP legs are LMT orders — broker price lives in ``limit_price``,
-        not ``aux_price``. This pins the role→field dispatch in
-        ``_broker_price_for_role``."""
+    async def test_limit_price_refreshed_on_tp_leg(self, db):
+        """TP legs are LMT; broker carries limit_price, not aux. Mirror
+        update goes through the same code path with different fields."""
         ibkr = _make_ibkr_for_modify()
         trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
 
         tp_legs = await db.fetch(
-            "SELECT id, intended_price, ibkr_order_id "
-            "FROM trade_orders_keryx WHERE trade_id = $1 AND order_role = 'take_profit' "
-            "ORDER BY intended_price",
+            "SELECT ibkr_order_id, intended_price FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'take_profit' ORDER BY intended_price",
             trade_id,
         )
-        assert len(tp_legs) == 2
+        for r in tp_legs:
+            await _seed_mirror_for_oid(
+                db,
+                ibkr_order_id=int(r["ibkr_order_id"]),
+                limit_price=float(r["intended_price"]),
+                order_type="LMT",
+                keryx_trade_id=trade_id,
+            )
+
         broker_orders = [
             _broker_open_order_for_tp(
                 int(r["ibkr_order_id"]), limit_price=float(r["intended_price"]) + 1.0
@@ -722,38 +800,44 @@ class TestApplyDriftCorrectionsEndToEnd:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
-        corrections = await reconciler._apply_drift_corrections()
-        assert corrections == 2
+        refreshed = await reconciler._refresh_broker_mirror()
+        assert refreshed == 2
 
-        after = await db.fetch(
-            "SELECT intended_price FROM trade_orders_keryx "
-            "WHERE trade_id = $1 AND order_role = 'take_profit' ORDER BY intended_price",
-            trade_id,
+        mirror_after = await db.fetch(
+            "SELECT limit_price FROM trade_orders_ibkr "
+            "WHERE ibkr_order_id = ANY($1::bigint[]) ORDER BY limit_price",
+            [int(r["ibkr_order_id"]) for r in tp_legs],
         )
-        assert float(after[0]["intended_price"]) == 6006.0
-        assert float(after[1]["intended_price"]) == 6011.0
+        assert float(mirror_after[0]["limit_price"]) == 6006.0
+        assert float(mirror_after[1]["limit_price"]) == 6011.0
 
     @pytest.mark.asyncio
-    async def test_within_tolerance_no_correction(self, db):
-        """Diff ≤ DRIFT_TOLERANCE is float-rounding noise and must not
-        trigger a write — otherwise the reconciler would ping-pong on
-        identical-looking prices forever."""
+    async def test_identical_prices_skip_update(self, db):
+        """Broker price equals the cached mirror → no UPDATE. Reconciler
+        runs every 30s; constant work on an idle book would burn the pool."""
         ibkr = _make_ibkr_for_modify()
         trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
 
         sl_legs = await db.fetch(
-            "SELECT id, intended_price, ibkr_order_id "
-            "FROM trade_orders_keryx WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            "SELECT ibkr_order_id FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
-        broker_orders = [
-            _broker_open_order_for(
-                int(r["ibkr_order_id"]), aux_price=5990.0 + DRIFT_TOLERANCE * 0.6
+        for r in sl_legs:
+            await _seed_mirror_for_oid(
+                db,
+                ibkr_order_id=int(r["ibkr_order_id"]),
+                aux_price=5990.0,
+                order_type="STP",
+                keryx_trade_id=trade_id,
             )
-            for r in sl_legs
+
+        broker_orders = [
+            _broker_open_order_for(int(r["ibkr_order_id"]), aux_price=5990.0) for r in sl_legs
         ]
         ibkr.get_open_orders = AsyncMock(return_value=broker_orders)
 
@@ -761,26 +845,34 @@ class TestApplyDriftCorrectionsEndToEnd:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
-        corrections = await reconciler._apply_drift_corrections()
-        assert corrections == 0
-        after = await db.fetch(
-            "SELECT intended_price FROM trade_orders_keryx "
+        refreshed = await reconciler._refresh_broker_mirror()
+        assert refreshed == 0
+
+    @pytest.mark.asyncio
+    async def test_broker_has_no_matching_order_skipped(self, db):
+        """Mirror row exists but broker no longer reports it (filled or
+        cancelled between candidates query and get_open_orders) → skip
+        silently. Routine bracket cascades would crash the tick otherwise."""
+        ibkr = _make_ibkr_for_modify()
+        trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
+
+        sl_legs = await db.fetch(
+            "SELECT ibkr_order_id FROM trade_orders_keryx "
             "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
-        assert all(float(r["intended_price"]) == 5990.0 for r in after)
-
-    @pytest.mark.asyncio
-    async def test_leg_missing_from_broker_skipped_silently(self, db):
-        """If the broker no longer reports a leg (filled or cancelled
-        between ``get_drift_candidates`` and ``get_open_orders``), the
-        loop must continue, not raise. Otherwise a routine TP-fill
-        cancelling its SL sibling would crash the next reconciler tick."""
-        ibkr = _make_ibkr_for_modify()
-        trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
+        for r in sl_legs:
+            await _seed_mirror_for_oid(
+                db,
+                ibkr_order_id=int(r["ibkr_order_id"]),
+                aux_price=5990.0,
+                order_type="STP",
+                keryx_trade_id=trade_id,
+            )
 
         ibkr.get_open_orders = AsyncMock(
             return_value=[_broker_open_order_for(99999, aux_price=5985.0)]
@@ -790,84 +882,53 @@ class TestApplyDriftCorrectionsEndToEnd:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
-        corrections = await reconciler._apply_drift_corrections()
-        assert corrections == 0
-        after = await db.fetch(
-            "SELECT intended_price FROM trade_orders_keryx "
-            "WHERE trade_id = $1 AND order_role IN ('stop_loss', 'take_profit')",
-            trade_id,
-        )
-        assert all(float(r["intended_price"]) in (5990.0, 6005.0, 6010.0) for r in after)
+        refreshed = await reconciler._refresh_broker_mirror()
+        assert refreshed == 0
 
     @pytest.mark.asyncio
-    async def test_pending_leg_alongside_clean_leg_corrects_only_clean(self, db):
-        """Pending guard is per-leg via ``get_drift_candidates`` SQL filter,
-        not whole-trade. A trade with one pending SL and one non-pending
-        TP must correct the TP and leave the SL alone."""
+    async def test_terminal_mirror_rows_not_refreshed(self, db):
+        """Mirror rows in terminal status (Cancelled, Filled, etc.) are
+        excluded from refresh candidates — they're historical truth, not
+        live state. A stale broker hit on a terminal row would scribble
+        over the original fill price."""
         ibkr = _make_ibkr_for_modify()
-        trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
-
-        sl_legs = await db.fetch(
-            "SELECT id, ibkr_order_id FROM trade_orders_keryx "
-            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
-            trade_id,
-        )
-        await db.execute(
-            "UPDATE trade_orders_keryx SET pending_since = NOW() "
-            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
-            trade_id,
+        await _seed_mirror_for_oid(
+            db,
+            ibkr_order_id=8888,
+            aux_price=5990.0,
+            order_type="STP",
+            status="Filled",
         )
 
-        tp_legs = await db.fetch(
-            "SELECT id, intended_price, ibkr_order_id FROM trade_orders_keryx "
-            "WHERE trade_id = $1 AND order_role = 'take_profit'",
-            trade_id,
+        ibkr.get_open_orders = AsyncMock(
+            return_value=[_broker_open_order_for(8888, aux_price=5985.0)]
         )
-        broker_orders: list[BrokerOpenOrderDict] = [
-            _broker_open_order_for(int(r["ibkr_order_id"]), aux_price=5985.0) for r in sl_legs
-        ] + [
-            _broker_open_order_for_tp(
-                int(r["ibkr_order_id"]), limit_price=float(r["intended_price"]) + 2.0
-            )
-            for r in tp_legs
-        ]
-        ibkr.get_open_orders = AsyncMock(return_value=broker_orders)
 
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
-        corrections = await reconciler._apply_drift_corrections()
-        assert corrections == 2, "TPs should correct; SLs must be skipped (pending)"
-
-        sl_after = await db.fetch(
-            "SELECT intended_price FROM trade_orders_keryx "
-            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
-            trade_id,
+        refreshed = await reconciler._refresh_broker_mirror()
+        assert refreshed == 0
+        row = await db.fetchrow(
+            "SELECT aux_price FROM trade_orders_ibkr WHERE ibkr_order_id = 8888"
         )
-        assert all(float(r["intended_price"]) == 5990.0 for r in sl_after), (
-            "pending SL legs must retain their original intent"
-        )
-        tp_after = await db.fetch(
-            "SELECT intended_price FROM trade_orders_keryx "
-            "WHERE trade_id = $1 AND order_role = 'take_profit' ORDER BY intended_price",
-            trade_id,
-        )
-        assert float(tp_after[0]["intended_price"]) == 6007.0
-        assert float(tp_after[1]["intended_price"]) == 6012.0
+        assert float(row["aux_price"]) == 5990.0, "terminal row must not be touched"
 
 
 class TestSyncOnce:
     """``sync_once`` is the 30s poll-loop entry point. It short-circuits
     on disconnect and otherwise returns the sum of actions taken by the
-    two subroutines (stuck-pending pushes + drift corrections). Tests
-    here pin the orchestration contract without re-testing the
+    two subroutines (stuck-pending pushes + broker-mirror refresh).
+    Tests here pin the orchestration contract without re-testing the
     subroutines' internals."""
 
     @pytest.mark.asyncio
@@ -882,30 +943,32 @@ class TestSyncOnce:
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
         surface = AsyncMock(return_value=5)
-        drift = AsyncMock(return_value=7)
+        refresh = AsyncMock(return_value=7)
         monkeypatch.setattr(reconciler, "_surface_stuck_pending", surface)
-        monkeypatch.setattr(reconciler, "_apply_drift_corrections", drift)
+        monkeypatch.setattr(reconciler, "_refresh_broker_mirror", refresh)
 
         actions = await reconciler.sync_once()
 
         assert actions == 0
         surface.assert_not_called()
-        drift.assert_not_called()
+        refresh.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_returns_sum_of_stuck_pending_and_drift_actions(self, db, monkeypatch):
+    async def test_returns_sum_of_stuck_pending_and_mirror_refresh(self, db, monkeypatch):
         """Connected client → both subroutines run; sync_once returns
         their sum. Stuck-pending runs first because a stuck modify is an
-        operator-actionable alarm; drift correction is silent housekeeping."""
+        operator-actionable alarm; mirror refresh is silent housekeeping."""
         ibkr = _make_minimal_ibkr()
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
@@ -915,95 +978,85 @@ class TestSyncOnce:
             call_order.append("surface")
             return 3
 
-        async def _drift() -> int:
-            call_order.append("drift")
+        async def _refresh() -> int:
+            call_order.append("refresh")
             return 4
 
         monkeypatch.setattr(reconciler, "_surface_stuck_pending", _surface)
-        monkeypatch.setattr(reconciler, "_apply_drift_corrections", _drift)
+        monkeypatch.setattr(reconciler, "_refresh_broker_mirror", _refresh)
 
         actions = await reconciler.sync_once()
 
         assert actions == 7
-        assert call_order == ["surface", "drift"]
+        assert call_order == ["surface", "refresh"]
 
 
-class TestApplyDriftCorrectionsWithPending:
-    """T2.4 (Bug 13.1): reconciler must skip pending legs, not revert them."""
+class TestIntentUnidirectionalInvariant:
+    """The unidirectional-intent invariant (R2 decision, 2026-05-15): the
+    reconciler never writes ``trade_orders_keryx.intended_price``. Even
+    when the broker reports a different price for a leg with a stale
+    cached mirror, only the mirror gets overwritten — intent reflects
+    the last Keryx-issued modify, full stop.
+
+    Previously, the reconciler's drift correction wrote broker prices
+    back to intent, which masked the ``transmit=False`` bug for weeks
+    (trade 884fc701) by silently overwriting Keryx's intent with the
+    broker's outdated cache."""
 
     @pytest.mark.asyncio
-    async def test_modify_then_reconciler_tick_does_not_revert_intent(self, db):
-        """End-to-end Bug 13.1 guard: open trade, modify SL, run one
-        reconciler pass while IBKR still reports the OLD price. Intent
-        must stay at NEW because pending_since blocks the drift correction.
-
-        Today this fails: BracketController._perform_modify optimistically
-        clears pending_since after modify_order returns True. The reconciler
-        then sees no pending flag, queries IBKR (mocked to return OLD), and
-        rewrites intent NEW → OLD.
-
-        The fix (B1) removes that optimistic clear. pending_since stays set
-        until a confirming orderStatus event lands (B2). The reconciler's
-        ``get_drift_candidates`` excludes pending legs, so the broker's
-        still-stale price is ignored on this tick.
-        """
+    async def test_broker_disagreement_never_writes_intent(self, db):
+        """Intent=NEW_SL after a Keryx-side modify; broker still reports
+        OLD_SL (e.g., modify race or missed event). The reconciler
+        refreshes the MIRROR aux_price to OLD_SL but leaves intent at
+        NEW_SL — the operator's modify is preserved as the canonical
+        Keryx-side fact."""
         ibkr = _make_ibkr_for_modify()
-        trade_id, controller = await _open_trade_with_brackets(db, ibkr)
+        trade_id, _controller = await _open_trade_with_brackets(db, ibkr)
 
         OLD_SL = 5990.0
         NEW_SL = 5985.0
 
-        ok = await controller.request_modify(trade_id, new_stop_price=NEW_SL)
-        assert ok is True
-
-        sl_intents = await db.fetch(
-            """
-            SELECT id, intended_price, pending_since, ibkr_order_id
-            FROM trade_orders_keryx
-            WHERE trade_id = $1 AND order_role = 'stop_loss'
-            """,
+        sl_legs = await db.fetch(
+            "SELECT id, ibkr_order_id FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
-        assert len(sl_intents) == 2
-        # Every SL leg should be marked pending (the controller invariant).
-        assert all(row["pending_since"] is not None for row in sl_intents), (
-            "BracketController._perform_modify must leave pending_since SET "
-            "after the modify — without that the reconciler reverts intent."
+        await db.execute(
+            "UPDATE trade_orders_keryx SET intended_price = $2 "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
+            trade_id,
+            NEW_SL,
         )
+        for r in sl_legs:
+            await _seed_mirror_for_oid(
+                db,
+                ibkr_order_id=int(r["ibkr_order_id"]),
+                aux_price=NEW_SL,
+                order_type="STP",
+                keryx_trade_id=trade_id,
+            )
 
-        # IBKR still reports the OLD stop price (modify in flight, not yet
-        # observed broker-side). This is the exact race that produces the
-        # silent revert in prod.
-        broker_open_orders = [
-            _broker_open_order_for(int(row["ibkr_order_id"]), aux_price=OLD_SL)
-            for row in sl_intents
+        broker_orders = [
+            _broker_open_order_for(int(r["ibkr_order_id"]), aux_price=OLD_SL) for r in sl_legs
         ]
-        ibkr.get_open_orders = AsyncMock(return_value=broker_open_orders)
+        ibkr.get_open_orders = AsyncMock(return_value=broker_orders)
 
         repos = Repositories(db)
         reconciler = IBKROrdersReconciliationService(
             ibkr_client=ibkr,
             keryx_orders_repo=repos.trade_orders_keryx,
+            ibkr_orders_repo=repos.trade_orders_ibkr,
             ibkr_errors_repo=IbkrErrorRepository(db),
         )
 
-        corrections = await reconciler._apply_drift_corrections()
-        assert corrections == 0, (
-            f"Reconciler ran {corrections} drift corrections — pending legs "
-            "must be skipped to avoid reverting the operator's modify."
-        )
+        await reconciler._refresh_broker_mirror()
 
-        sl_intents_after = await db.fetch(
-            """
-            SELECT intended_price, pending_since
-            FROM trade_orders_keryx
-            WHERE trade_id = $1 AND order_role = 'stop_loss'
-            """,
+        intent_after = await db.fetch(
+            "SELECT intended_price FROM trade_orders_keryx "
+            "WHERE trade_id = $1 AND order_role = 'stop_loss'",
             trade_id,
         )
-        for row in sl_intents_after:
-            assert float(row["intended_price"]) == NEW_SL, (
-                f"intent must stay at NEW ({NEW_SL}); reconciler reverted to "
-                f"{row['intended_price']} (broker truth) — that is the Bug 13.1 race."
-            )
-            assert row["pending_since"] is not None
+        assert all(float(r["intended_price"]) == NEW_SL for r in intent_after), (
+            f"Intent must stay at NEW_SL ({NEW_SL}); reconciler wrote broker "
+            "truth back to intent — that violates the unidirectional invariant."
+        )

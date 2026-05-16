@@ -1,11 +1,14 @@
 """IBKR Orders Reconciliation Service.
 
-Mirrors IBKR's Orders tab: joins ``trade_orders_keryx`` (Keryx intent)
+Mirrors IBKR's Orders tab: refreshes ``trade_orders_ibkr`` (broker mirror)
 against live ``get_open_orders`` (broker truth) on a 30s cadence.
 
 Does three things:
-  1. Drift correction — non-pending legs whose broker price disagrees
-     get Keryx-side intent rewritten to broker truth.
+  1. Broker-mirror refresh — non-terminal mirror rows get their price
+     fields overwritten from ``ib.get_open_orders()`` (operator edits at
+     IBKR mobile, or events we missed during a reconnect window). Intent
+     in ``trade_orders_keryx`` is never touched here — intent flows
+     unidirectionally Keryx→IBKR.
   2. Stuck-pending surfacing — modifies that never confirmed within
      ``PENDING_TIMEOUT_SECONDS`` page priority-2.
   3. ``ib.errorEvent`` subscription — order-scoped rejections clear
@@ -19,9 +22,8 @@ from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
 from brokers.ibkr.client import IBKRClient
-from constants.ibkr import DRIFT_TOLERANCE
-from domain.types import BrokerOpenOrderDict
 from repositories.ibkr_errors import IbkrErrorRepository
+from repositories.trade_orders_ibkr import TradeOrderIbkrRepository
 from repositories.trade_orders_keryx import TradeOrderKeryxRepository
 from services.pushover_service import send_push
 from utils.logger import log_error, log_info, log_warning
@@ -56,10 +58,12 @@ class IBKROrdersReconciliationService:
         self,
         ibkr_client: IBKRClient,
         keryx_orders_repo: TradeOrderKeryxRepository,
+        ibkr_orders_repo: TradeOrderIbkrRepository,
         ibkr_errors_repo: IbkrErrorRepository,
     ) -> None:
         self._ibkr = ibkr_client
         self._keryx_orders = keryx_orders_repo
+        self._ibkr_orders = ibkr_orders_repo
         self._ibkr_errors = ibkr_errors_repo
         self._stop_event = asyncio.Event()
         self._task: Optional[asyncio.Task[None]] = None
@@ -116,60 +120,69 @@ class IBKROrdersReconciliationService:
 
         actions = 0
         actions += await self._surface_stuck_pending()
-        actions += await self._apply_drift_corrections()
+        actions += await self._refresh_broker_mirror()
         return actions
 
-    async def _apply_drift_corrections(self) -> int:
-        """Write IBKR broker prices back to Keryx-intent rows.
+    async def _refresh_broker_mirror(self) -> int:
+        """Overwrite broker-mirror price fields with ``ib.get_open_orders()``.
 
-        Non-pending legs only — pending_since != NULL means a modify is in
-        flight and Keryx-side intent is the authority until it confirms.
+        This is the safety net for the event-handler path: if an
+        ``openOrder`` event was missed (operator edit via IBKR mobile
+        during a reconnect window, network blip), the 30s poll catches it
+        here. Intent in ``trade_orders_keryx`` is never touched — it
+        flows unidirectionally Keryx→IBKR; broker drift updates only the
+        mirror.
+
+        Returns the number of mirror rows updated. A no-op (broker price
+        already equals the cached mirror price) still counts as 0.
         """
-        legs = await self._keryx_orders.get_drift_candidates()
-        if not legs:
+        candidates = await self._ibkr_orders.get_mirror_refresh_candidates()
+        if not candidates:
             return 0
 
-        ibkr_orders = await self._ibkr.get_open_orders()
-        if not ibkr_orders:
+        broker_orders = await self._ibkr.get_open_orders()
+        if not broker_orders:
             return 0
-        ibkr_by_oid: dict[int, BrokerOpenOrderDict] = {int(o["order_id"]): o for o in ibkr_orders}
+        broker_by_oid = {int(o["order_id"]): o for o in broker_orders}
 
-        corrections = 0
-        for leg in legs:
-            ibkr_oid = leg.get("ibkr_order_id")
+        refreshed = 0
+        for row in candidates:
+            ibkr_oid = row.get("ibkr_order_id")
             if ibkr_oid is None:
                 continue
-            ibkr_order = ibkr_by_oid.get(int(ibkr_oid))
-            if ibkr_order is None:
+            broker = broker_by_oid.get(int(ibkr_oid))
+            if broker is None:
                 continue
-            broker_price = _broker_price_for_role(leg.get("order_role"), ibkr_order)
-            if broker_price is None:
-                continue
-            intended_raw = leg.get("intended_price")
-            if intended_raw is None:
-                continue
-            try:
-                intended = float(intended_raw)
-            except (TypeError, ValueError):
-                continue
-            if abs(broker_price - intended) <= DRIFT_TOLERANCE:
-                continue
-            leg_id = leg.get("id")
-            if leg_id is None:
+            broker_aux = broker.get("aux_price")
+            broker_lmt = broker.get("limit_price")
+            cached_aux = row.get("aux_price")
+            cached_lmt = row.get("limit_price")
+            cached_aux_f = float(cached_aux) if cached_aux is not None else None
+            cached_lmt_f = float(cached_lmt) if cached_lmt is not None else None
+            if cached_aux_f == broker_aux and cached_lmt_f == broker_lmt:
                 continue
             try:
-                await self._keryx_orders.update_intent(leg_id, intended_price=broker_price)
-            except Exception as e:  # noqa: BLE001 — per-leg isolation
-                log_error(f"IBKROrdersReconciliation: failed drift write leg={leg_id}: {e}")
+                updated = await self._ibkr_orders.refresh_broker_prices(
+                    int(ibkr_oid),
+                    aux_price=broker_aux,
+                    limit_price=broker_lmt,
+                )
+            except Exception as e:  # noqa: BLE001 — per-row isolation
+                log_error(
+                    f"IBKROrdersReconciliation: mirror refresh failed for "
+                    f"ibkr_order_id={ibkr_oid}: {e}"
+                )
                 continue
-            log_warning(
-                f"IBKR drift corrected leg={str(leg_id)[:8]} "
-                f"role={leg.get('order_role')} "
-                f"intended ${intended:.2f} → ${broker_price:.2f} "
-                f"(IBKR is source of truth)"
-            )
-            corrections += 1
-        return corrections
+            if updated:
+                log_warning(
+                    f"IBKR mirror refreshed ibkr_order_id={ibkr_oid} "
+                    f"aux ${cached_aux_f if cached_aux_f is not None else 'n/a'} → "
+                    f"${broker_aux if broker_aux is not None else 'n/a'} "
+                    f"lmt ${cached_lmt_f if cached_lmt_f is not None else 'n/a'} → "
+                    f"${broker_lmt if broker_lmt is not None else 'n/a'}"
+                )
+                refreshed += 1
+        return refreshed
 
     async def _surface_stuck_pending(self) -> int:
         """Page priority-2 for legs whose pending modify never confirmed.
@@ -306,27 +319,3 @@ class IBKROrdersReconciliationService:
             )
         except Exception as e:  # noqa: BLE001 — push failure must not lose the log row
             log_error(f"errorEvent: push send failed for reqId={req_id}: {e}")
-
-
-def _broker_price_for_role(
-    order_role: Optional[str], ibkr_order: BrokerOpenOrderDict
-) -> Optional[float]:
-    """Live broker price for this leg's role.
-
-    entry/take_profit → ``limit_price``; stop_loss → ``aux_price``;
-    MKT entries/exits have no comparable price.
-    """
-    if not order_role:
-        return None
-    if order_role in ("entry", "take_profit"):
-        price = ibkr_order.get("limit_price")
-    elif order_role == "stop_loss":
-        price = ibkr_order.get("aux_price")
-    else:
-        return None
-    if price is None:
-        return None
-    try:
-        return float(price)
-    except (TypeError, ValueError):
-        return None
