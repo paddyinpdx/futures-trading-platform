@@ -13,7 +13,8 @@ import {
 } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { Check, Copy, Info, Play, Trash2 } from 'lucide-react'
+import type { FVGREVAlertTypeConfig, TimeWindow } from '@/types/profile'
+import { Check, Copy, Info, Play, Plus, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -219,15 +220,16 @@ export function TradingProfiles() {
   }
 
   // FVGREV helpers
+  const getFvgrevConfig = (): FVGREVAlertTypeConfig => {
+    const cfg = editedSettings.qualification.alert_types?.fvgrev
+    return typeof cfg === 'object' && cfg !== null ? cfg : { enabled: false }
+  }
+
   const updateFvgrevConfig = (updates: Record<string, unknown>) => {
-    const existing = editedSettings.qualification.alert_types?.fvgrev
-    const base = typeof existing === 'object' && existing !== null
-      ? existing
-      : { enabled: false }
     updateQualification({
       alert_types: {
         ...editedSettings.qualification.alert_types,
-        fvgrev: { ...base, ...updates },
+        fvgrev: { ...getFvgrevConfig(), ...updates },
       },
     })
   }
@@ -890,6 +892,12 @@ export function TradingProfiles() {
                           </Tooltip>
                         </TooltipProvider>
                       </div>
+                      {getAlertTypeEnabled('fvgrev') && (
+                        <FvgrevWindowsEditor
+                          windows={getFvgrevConfig().allowed_windows ?? []}
+                          onChange={(allowed_windows) => updateFvgrevConfig({ allowed_windows })}
+                        />
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1440,6 +1448,86 @@ export function TradingProfiles() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  )
+}
+
+function FvgrevWindowsEditor(
+  { windows, onChange }: { windows: TimeWindow[]; onChange: (next: TimeWindow[]) => void },
+) {
+  const update = (idx: number, patch: Partial<TimeWindow>) => {
+    const next = windows.map((w, i) => (i === idx ? { ...w, ...patch } : w))
+    onChange(next)
+  }
+  const remove = (idx: number) => onChange(windows.filter((_, i) => i !== idx))
+  const add = () => onChange([...windows, { enabled: true, start: '07:30', end: '13:00' }])
+
+  return (
+    <div className='ml-7 space-y-2'>
+      <div className='flex items-center gap-2 text-xs text-muted-foreground'>
+        <span>Allowed windows (PT). Start &gt; End wraps past midnight. Empty = all hours.</span>
+        <TooltipProvider delayDuration={200}>
+          <Tooltip>
+            <TooltipTrigger>
+              <Info size={12} />
+            </TooltipTrigger>
+            <TooltipContent
+              side='right'
+              className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+            >
+              <p>
+                FVGREV alerts firing outside any enabled window are skipped (badge: "Outside Allowed
+                Window"). Bounds are inclusive HH:MM. If Start &gt; End the window wraps past
+                midnight (e.g. 06:30 → 04:59 blocks only 05:00-06:29 PT).
+              </p>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </div>
+      {windows.map((w, idx) => (
+        <div key={idx} className='flex items-center gap-2 flex-wrap'>
+          <input
+            type='checkbox'
+            checked={w.enabled ?? true}
+            onChange={(e) => update(idx, { enabled: e.target.checked })}
+            className='h-4 w-4'
+            title={w.enabled === false ? 'Disabled (persists but ignored)' : 'Enabled'}
+          />
+          <input
+            type='time'
+            value={w.start}
+            onChange={(e) => update(idx, { start: e.target.value })}
+            className='w-24 px-1 py-1 border rounded-md bg-background text-sm'
+          />
+          <span className='text-xs text-muted-foreground'>to</span>
+          <input
+            type='time'
+            value={w.end}
+            onChange={(e) => update(idx, { end: e.target.value })}
+            className='w-24 px-1 py-1 border rounded-md bg-background text-sm'
+          />
+          <input
+            type='text'
+            value={w.label ?? ''}
+            placeholder='label (optional)'
+            onChange={(e) => update(idx, { label: e.target.value || undefined })}
+            className='flex-1 min-w-[120px] px-2 py-1 border rounded-md bg-background text-xs'
+          />
+          <Button
+            size='sm'
+            variant='ghost'
+            onClick={() => remove(idx)}
+            title='Remove window'
+            className='h-8 w-8 p-0'
+          >
+            <Trash2 size={14} />
+          </Button>
+        </div>
+      ))}
+      <Button size='sm' variant='outline' onClick={add} className='h-7 text-xs'>
+        <Plus size={12} className='mr-1' />
+        Add window
+      </Button>
     </div>
   )
 }
