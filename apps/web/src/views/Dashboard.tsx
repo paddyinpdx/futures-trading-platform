@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
+import { isInsideApprovalWindow, nowHHMMInPT } from '@/utils/approvalWindow'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { AlertTriangle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -76,6 +77,35 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const abortControllerRef = useRef<AbortController | null>(null)
 
   const isToday = isGlobalDateToday()
+
+  // Banner flips on PT minute boundaries; profile is refetched on date change.
+  const [approvalWindow, setApprovalWindow] = useState<
+    { enabled?: boolean; start: string; end: string } | null
+  >(null)
+  const [nowPtMinute, setNowPtMinute] = useState(() => nowHHMMInPT())
+  useEffect(() => {
+    if (!isToday) return
+    let cancelled = false
+    api.getActiveProfile()
+      .then((p) => {
+        if (cancelled) return
+        const aw = p.settings?.management?.approval_window ?? null
+        setApprovalWindow(aw)
+      })
+      .catch(() => {
+        if (!cancelled) setApprovalWindow(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isToday])
+  useEffect(() => {
+    if (!approvalWindow?.enabled) return
+    const tick = () => setNowPtMinute(nowHHMMInPT())
+    const interval = setInterval(tick, 30_000)
+    return () => clearInterval(interval)
+  }, [approvalWindow?.enabled])
+  const inApprovalWindow = isToday && isInsideApprovalWindow(approvalWindow, nowPtMinute)
 
   // Fetch stats and positions for any date (unified approach)
   const fetchData = useCallback(async () => {
@@ -307,6 +337,17 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         </Card>
       )}
 
+      {inApprovalWindow && (
+        <div
+          className='text-center font-bold text-red-500 mb-2 leading-none'
+          style={{ fontSize: '2.625rem' }}
+          role='alert'
+          aria-label='Trade approval required'
+          title='Active profile is inside its approval-required window — qualified alerts will create pending_approval trades.'
+        >
+          Trade Approval Required Until {approvalWindow?.end}
+        </div>
+      )}
       {(() => {
         const d = new Date(globalDate + 'T15:00:00')
         const dayOfWeek = d.getDay() // 0=Sun, 6=Sat

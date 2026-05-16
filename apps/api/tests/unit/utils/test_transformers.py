@@ -198,6 +198,51 @@ class TestTransformPendingTrade:
         assert result["stop"] is None
         assert result["targets"] is None
 
+    def test_pending_approval_falls_back_to_entry_price_when_limit_null(self, sample_pending_trade):
+        """pending_approval rows have no keryx_orders entry leg yet, so the
+        LATERAL join returns NULL for limit_price. The transformer must fall
+        back to entry_price so the card shows the proposed limit instead of "—".
+        """
+        sample_pending_trade["status"] = "pending_approval"
+        sample_pending_trade["limit_price"] = None
+        sample_pending_trade["entry_price"] = Decimal("21450.00")
+
+        result = transform_pending_trade(sample_pending_trade)
+
+        assert result["limit_price"] == 21450.0, (
+            "pending_approval with limit_price=None must fall back to entry_price; "
+            f"got {result['limit_price']!r}"
+        )
+        assert isinstance(result["limit_price"], float)
+
+    def test_pending_status_does_not_fall_back_to_entry_price(self, sample_pending_trade):
+        """For regular 'pending' trades, a null limit_price must stay null —
+        falling back would mask a missing keryx_orders entry leg (a bug)."""
+        sample_pending_trade["status"] = "pending"
+        sample_pending_trade["limit_price"] = None
+        sample_pending_trade["entry_price"] = Decimal("21450.00")
+
+        result = transform_pending_trade(sample_pending_trade)
+
+        assert result["limit_price"] is None, (
+            "Regular pending with limit_price=None must NOT fall back to entry_price "
+            f"(would hide a missing keryx_orders leg); got {result['limit_price']!r}"
+        )
+
+    def test_pending_approval_with_explicit_limit_price_does_not_overwrite(
+        self, sample_pending_trade
+    ):
+        """If limit_price IS set on a pending_approval row (e.g. after the operator
+        approved and a keryx_orders entry leg was written), the explicit value wins
+        over the entry_price fallback."""
+        sample_pending_trade["status"] = "pending_approval"
+        sample_pending_trade["limit_price"] = Decimal("21425.50")
+        sample_pending_trade["entry_price"] = Decimal("21450.00")
+
+        result = transform_pending_trade(sample_pending_trade)
+
+        assert result["limit_price"] == 21425.50
+
     def test_converts_uuid_to_string(self, sample_pending_trade):
         """Should convert id to string."""
         result = transform_pending_trade(sample_pending_trade)

@@ -629,6 +629,21 @@ export function AlertCard({ alert }: AlertCardProps) {
             Pending Trade at {(alert.pending_limit_retracement * 100).toFixed(1)}% Retrace
           </button>
         )
+        : alert.pending_approval
+        ? (
+          <button
+            onClick={() => hasQualTrace && setShowQualification(true)}
+            title='Awaiting operator approval — alert fired during the approval window'
+            className={cn(
+              'px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold whitespace-nowrap',
+              hasQualTrace
+                ? 'cursor-pointer hover:bg-emerald-500/30 transition-colors'
+                : 'cursor-default',
+            )}
+          >
+            <span className='text-yellow-400'>⚠</span> Trade (AR)
+          </button>
+        )
         : (alert.has_trade || alert.traded)
         ? (
           <button

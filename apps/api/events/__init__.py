@@ -52,6 +52,7 @@ from events.types import (
     TradeClosingEvent,
     TradeClosingRevertedEvent,
     TradeOpenedEvent,
+    TradePendingApprovalEvent,
     TradePendingEvent,
     TradePartialCloseEvent,
     TradePromotedToOpenEvent,
@@ -86,6 +87,7 @@ __all__ = [
     # Price Events
     "PriceUpdatedEvent",
     # Trade Lifecycle Events
+    "TradePendingApprovalEvent",
     "TradePendingEvent",
     "TradeTriggeredEvent",
     "TradeOpenedEvent",

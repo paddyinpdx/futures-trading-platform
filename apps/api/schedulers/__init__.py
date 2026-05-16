@@ -8,7 +8,9 @@ Trade monitoring is event-driven (triggered by price updates).
 """
 
 from .announcements import announcement_scheduler
+from .candle_close import candle_close_scheduler
 
 __all__ = [
     "announcement_scheduler",
+    "candle_close_scheduler",
 ]

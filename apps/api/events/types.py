@@ -77,6 +77,28 @@ class TradePendingEvent:
 
 
 @dataclass
+class TradePendingApprovalEvent:
+    """
+    Trade created in pending_approval state — qualified alert arrived while
+    the active profile's approval window was active. No IBKR order has been
+    placed; the operator must approve via POST /trades/{id}/approve to
+    promote the trade to 'pending' and submit a LMT bracket to the broker.
+
+    Publishers:
+        - services/trading/trade_service.py (create_limit_order_for_approval_required_trade_alert)
+
+    Subscribers:
+        - WebSocket broadcast
+        - TTS announcement
+    """
+
+    trade: TradeRow  # Full trade data
+    timestamp: datetime
+    time_context: Optional["TimeContext"] = None
+    alert_source: Optional[str] = None  # Trade alert source (FVGREV, BBREV, PWR, etc.)
+
+
+@dataclass
 class TradeTriggeredEvent:
     """
     Trade triggered - pending limit order hit its price, now opening.

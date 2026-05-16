@@ -560,6 +560,10 @@ class TestProfileNameRequired:
         mock_trade_service.trade_repo.create_pending_trade = AsyncMock(return_value=trade_dict)
         # Second event publish in create_limit_order_for_manual_trade re-fetches the row.
         mock_trade_service.trade_repo.get_trade_by_id = AsyncMock(return_value=trade_dict)
+        # The broker-submission helper was extracted in the AR refactor.
+        # Stub it to return a real dict so the post-broker publish has a
+        # serializable trade payload (auto-mock would yield a MagicMock).
+        mock_trade_service._submit_limit_bracket_for_trade = AsyncMock(return_value=trade_dict)
 
         from unittest.mock import patch
 

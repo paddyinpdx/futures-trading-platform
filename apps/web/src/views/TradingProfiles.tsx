@@ -408,6 +408,91 @@ export function TradingProfiles() {
                     />
                   </div>
                   <div
+                    className='flex flex-col gap-2'
+                    title='PT window during which qualified trade alerts produce pending_approval trades that you must approve before they go to IBKR. Live-only — ignored in backtests.'
+                  >
+                    <div className='flex items-center gap-2'>
+                      <input
+                        type='checkbox'
+                        id='approval_window_enabled'
+                        checked={editedSettings.management.approval_window?.enabled ?? false}
+                        onChange={(e) =>
+                          updateManagement({
+                            approval_window: e.target.checked
+                              ? {
+                                enabled: true,
+                                start: editedSettings.management.approval_window?.start ?? '06:30',
+                                end: editedSettings.management.approval_window?.end ?? '07:30',
+                                label: editedSettings.management.approval_window?.label,
+                              }
+                              : editedSettings.management.approval_window
+                              ? {
+                                ...editedSettings.management.approval_window,
+                                enabled: false,
+                              }
+                              : null,
+                          })}
+                        className='h-4 w-4'
+                      />
+                      <Label
+                        htmlFor='approval_window_enabled'
+                        path='management.approval_window.enabled'
+                      >
+                        Approval Required Window
+                      </Label>
+                    </div>
+                    {editedSettings.management.approval_window?.enabled && (
+                      <div className='ml-6 flex items-center gap-3 flex-wrap'>
+                        <div className='flex items-center gap-1'>
+                          <Label
+                            path='management.approval_window.start'
+                            className='text-xs'
+                          >
+                            From:
+                          </Label>
+                          <input
+                            type='time'
+                            value={editedSettings.management.approval_window?.start ?? '06:30'}
+                            onChange={(e) =>
+                              updateManagement({
+                                approval_window: {
+                                  enabled: true,
+                                  start: e.target.value,
+                                  end: editedSettings.management.approval_window?.end ?? '07:30',
+                                  label: editedSettings.management.approval_window?.label,
+                                },
+                              })}
+                            className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                          />
+                        </div>
+                        <div className='flex items-center gap-1'>
+                          <Label
+                            path='management.approval_window.end'
+                            className='text-xs'
+                          >
+                            To:
+                          </Label>
+                          <input
+                            type='time'
+                            value={editedSettings.management.approval_window?.end ?? '07:30'}
+                            onChange={(e) =>
+                              updateManagement({
+                                approval_window: {
+                                  enabled: true,
+                                  start: editedSettings.management.approval_window?.start
+                                    ?? '06:30',
+                                  end: e.target.value,
+                                  label: editedSettings.management.approval_window?.label,
+                                },
+                              })}
+                            className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                          />
+                        </div>
+                        <span className='text-xs text-muted-foreground'>(PT)</span>
+                      </div>
+                    )}
+                  </div>
+                  <div
                     className='flex items-center gap-2'
                     title='When enabled, new trades can be opened outside RTH (up to 14:15 PT, after 15:00 PT). Extended hours alerts are visible in the Alerts view.'
                   >

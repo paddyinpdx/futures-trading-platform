@@ -44,6 +44,7 @@ from events import (
     TradeClosingEvent,
     TradeClosingRevertedEvent,
     TradeOpenedEvent,
+    TradePendingApprovalEvent,
     TradePendingEvent,
     TradePartialCloseEvent,
     TradePromotedToOpenEvent,
@@ -57,6 +58,7 @@ from services.tts_preferences import tts_enabled
 from services.tts_service import announce
 from utils.transformers import serialize_for_json, transform_target_fields
 from utils.tts_formatters import (
+    format_pending_approval_trade_for_tts,
     format_pending_trade_for_tts,
     format_qualification_result_for_tts,
     format_partial_close_for_tts,
@@ -353,6 +355,57 @@ class TradePendingSubscriber:
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradePendingSubscriber: {e}")
+
+
+class TradePendingApprovalSubscriber:
+    """Handles TradePendingApprovalEvent: WebSocket broadcast and TTS.
+
+    Fires when a qualified alert lands inside the active profile's approval
+    window. No broker order has been placed; the operator must approve via
+    POST /trades/{id}/approve. The spoken message deliberately differs from
+    the normal trade-open phrasing so the operator hears that action is
+    required ("Approval is required").
+    """
+
+    def __init__(
+        self,
+        get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
+    ):
+        self.get_db_pool = get_db_pool
+
+    async def handle(self, event: TradePendingApprovalEvent) -> None:
+        if event.time_context is not None:
+            return
+
+        try:
+            if not should_suppress_broadcast():
+                await send_to_frontend("TradePendingApprovalEvent", serialize_for_json(event.trade))
+
+            if await tts_enabled("tts_trade_opens", event.trade.get("ticker")):
+                announce(
+                    format_pending_approval_trade_for_tts(event.trade, event.alert_source),
+                    icons="⚠",
+                )
+
+            # Push notification — same shape as TradeOpenedEvent so the
+            # operator's phone surfaces approval-required entries.
+            try:
+                trade = event.trade
+                ticker = trade.get("ticker", "?")
+                direction = trade.get("direction", "?")
+                entry_price = float(trade.get("entry_price", 0) or 0)
+                trade_id = str(trade.get("id", ""))[:8]
+                source = event.alert_source or "?"
+                body = (
+                    f"{ticker} {direction.capitalize()} @ {entry_price:.2f} (APPROVAL REQUIRED)\n"
+                )
+                body += f"Source: {source} | ID: {trade_id}"
+                await send_push("Trade Approval Required", body)
+            except Exception:  # noqa: BLE001 - push must never block
+                log_error("Failed to send pending-approval push notification")
+
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            log_error(f"Error in TradePendingApprovalSubscriber: {e}")
 
 
 class TradeTriggeredSubscriber:
@@ -1116,6 +1169,13 @@ def register_subscribers(
         get_trading_engine=get_trading_engine,
     )
     event_bus.subscribe("TradePendingEvent", trade_pending.handle, skip_during_backtest=True)
+
+    trade_pending_approval = TradePendingApprovalSubscriber(get_db_pool=get_db_pool)
+    event_bus.subscribe(
+        "TradePendingApprovalEvent",
+        trade_pending_approval.handle,
+        skip_during_backtest=True,
+    )
 
     trade_triggered = TradeTriggeredSubscriber(
         get_db_pool=get_db_pool,

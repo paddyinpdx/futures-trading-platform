@@ -720,7 +720,10 @@ class TradeRepository(BaseRepository):
                     tok.limit_price,
                     c.qualification_details,
                     c.qualification_trace,
-                    ta.source as alert_source
+                    ta.source as alert_source,
+                    ta.tv_alert_message,
+                    ta.alert_tvid,
+                    ta.zone_tvid
                 FROM keryx_trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
@@ -736,7 +739,10 @@ class TradeRepository(BaseRepository):
                     tok.limit_price,
                     c.qualification_details,
                     c.qualification_trace,
-                    ta.source as alert_source
+                    ta.source as alert_source,
+                    ta.tv_alert_message,
+                    ta.alert_tvid,
+                    ta.zone_tvid
                 FROM keryx_trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
@@ -1081,6 +1087,83 @@ class TradeRepository(BaseRepository):
                 RETURNING *
             """
             row = await self.fetchrow(query, stop_price, trade_id)
+        return cast(TradeRow, row) if row else None
+
+    async def activate_pending_approval_to_pending(self, trade_id: UUID) -> Optional[TradeRow]:
+        """Atomic operator-approval transition: pending_approval → pending.
+
+        CAS-guarded on status='pending_approval'. Returns None if the trade is
+        not in pending_approval (already approved, cancelled, etc.).
+        """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached is None or cached.get("status") != "pending_approval":
+                return None
+            cached["status"] = "pending"
+            _bump_generation()
+            return cast(TradeRow, cached)
+
+        query = """
+            UPDATE keryx_trades
+            SET status = 'pending'
+            WHERE id = $1 AND status = 'pending_approval'
+            RETURNING *
+        """
+        row = await self.fetchrow(query, trade_id)
+        return cast(TradeRow, row) if row else None
+
+    async def revert_pending_to_pending_approval(self, trade_id: UUID) -> Optional[TradeRow]:
+        """Roll back a failed approval: pending → pending_approval.
+
+        Used when broker submission fails after the operator has approved —
+        we want to leave the trade visible in pending_approval so the
+        operator can retry, not silently cancel their intent.
+
+        CAS-guarded on status='pending'. Returns None if the trade has
+        already moved past pending (e.g. fill happened before we noticed).
+        """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached is None or cached.get("status") != "pending":
+                return None
+            cached["status"] = "pending_approval"
+            _bump_generation()
+            return cast(TradeRow, cached)
+
+        query = """
+            UPDATE keryx_trades
+            SET status = 'pending_approval'
+            WHERE id = $1 AND status = 'pending'
+            RETURNING *
+        """
+        row = await self.fetchrow(query, trade_id)
+        return cast(TradeRow, row) if row else None
+
+    async def update_pending_approval_entry_price(
+        self, trade_id: UUID, entry_price: Decimal
+    ) -> Optional[TradeRow]:
+        """Update entry_price on a pending_approval trade.
+
+        Used by the approval-edit flow where the operator adjusts the
+        proposed limit price before approving. CAS-guarded on
+        status='pending_approval' so we cannot mutate the entry price of a
+        trade that has already been submitted to the broker.
+        """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached is None or cached.get("status") != "pending_approval":
+                return None
+            cached["entry_price"] = entry_price
+            _bump_generation()
+            return cast(TradeRow, cached)
+
+        query = """
+            UPDATE keryx_trades
+            SET entry_price = $2
+            WHERE id = $1 AND status = 'pending_approval'
+            RETURNING *
+        """
+        row = await self.fetchrow(query, trade_id, entry_price)
         return cast(TradeRow, row) if row else None
 
     async def activate_pending_to_open(self, trade_id: UUID) -> Optional[TradeRow]:
@@ -1923,15 +2006,25 @@ class TradeRepository(BaseRepository):
         assert trade is not None
         return cast(TradeRow, dict(trade))
 
-    async def create_pending_trade(self, trade_data: TradeCreateInput) -> TradeRow:
+    async def create_pending_trade(
+        self,
+        trade_data: TradeCreateInput,
+        status: Literal["pending", "pending_approval"] = "pending",
+    ) -> TradeRow:
         """Create a pending (limit order) trade.
 
-        Callers (TradeService, BracketController) must insert a matching
-        keryx_orders row with order_role='entry' and
-        intended_price=limit_price in the same transaction. The pending trade
-        row only carries entry_price (the original alert price target) and
-        status='pending'.
+        Default status is 'pending'. Callers using the default (TradeService,
+        BracketController) must insert a matching keryx_orders row with
+        order_role='entry' and intended_price=limit_price in the same
+        transaction.
+
+        With status='pending_approval', no keryx_orders row is written —
+        intent is not declared to IBKR until the operator approves and the
+        trade is promoted to 'pending'. The proposed limit price lives on
+        entry_price until promotion.
         """
+        if status not in ("pending", "pending_approval"):
+            raise ValueError(f"create_pending_trade: invalid status {status!r}")
         direction = _normalize_direction(trade_data.get("direction", "long"))
         quantity = trade_data.get("quantity", 1)
 
@@ -1948,7 +2041,7 @@ class TradeRepository(BaseRepository):
                     "initial_quantity": quantity,
                     "remaining_quantity": quantity,
                     "entry_price": Decimal(str(trade_data.get("entry_price", 0))),
-                    "status": "pending",
+                    "status": status,
                     "trading_account": trade_data.get("trading_account"),
                     "exit_settings": trade_data.get("exit_settings"),
                     "opened_at": trade_data.get("opened_at") or datetime.now(timezone.utc),
@@ -1986,7 +2079,7 @@ class TradeRepository(BaseRepository):
             ) VALUES (
                 $1, $2, $3,
                 $4, $4,
-                $5, 'pending',
+                $5, $11,
                 $6, $7,
                 COALESCE($8, NOW()), $9, $10
             ) RETURNING id
@@ -2001,6 +2094,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("opened_at"),
             trade_data.get("backtest_run_id"),
             trade_data.get("contract_ticker"),
+            status,
         )
 
         trade = await self.fetchrow("SELECT * FROM keryx_trades WHERE id = $1", trade_id_val)

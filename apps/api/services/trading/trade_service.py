@@ -75,6 +75,7 @@ from utils.tvid import lookup_zone_tvid
 from events import (
     TradeClosedEvent,
     TradeOpenedEvent,
+    TradePendingApprovalEvent,
     TradePendingEvent,
     TradePartialCloseEvent,
     TradeSettingsChangedEvent,
@@ -105,6 +106,7 @@ from .trade_monitoring_service import TradeMonitoringService
 # Type checking imports
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
+    from services.trading.trade_state_service import TradeStateService
 
 
 # Module-level set to prevent repeated alerts for trades stuck in closing state
@@ -212,6 +214,8 @@ class TradeService:
 
         # Initialize trade monitoring service (exit checking)
         self._monitoring = TradeMonitoringService(db_pool, system_config)
+
+        self._state_service: Optional["TradeStateService"] = None
 
         ibkr_label = self._ibkr_mode.upper() if self._ibkr_mode else "NONE"
         mode = "LIVE" if system_config.live_trading else "PAPER"
@@ -395,6 +399,323 @@ class TradeService:
             "trade": trade,
         }
 
+    async def _submit_limit_bracket_for_trade(
+        self,
+        trade: TradeRow,
+        limit_price: float,
+        exit_settings: Optional[ExitSettingsDict],
+        cancel_on_failure: bool = True,
+    ) -> TradeRow:
+        """Submit the LMT entry bracket for an already-created pending trade.
+
+        Used by both the manual-pending path and the approval-promotion path.
+        Must be called only with trades in 'pending' status that have NOT yet
+        been submitted to the broker.
+
+        On failure, the trade row is marked 'cancelled' when
+        ``cancel_on_failure=True`` (the manual-pending behavior) and a
+        ValueError / RuntimeError is raised so the caller can surface the
+        error to the operator. The approval-promotion path passes
+        ``cancel_on_failure=False`` so it can roll the status back to
+        ``pending_approval`` instead, letting the operator retry.
+
+        Returns the refreshed trade row carrying any updates the bracket
+        controller made (status, exit_settings) plus an injected
+        `limit_price` for downstream broadcasters.
+        """
+        stop_loss_dict = (exit_settings or {}).get("stop_loss") or {}
+        stop_loss_price = stop_loss_dict.get("price")
+        if stop_loss_price is None or float(stop_loss_price) <= 0:
+            if cancel_on_failure:
+                await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
+            raise ValueError(
+                f"_submit_limit_bracket_for_trade: cannot place broker order — "
+                f"exit_settings.stop_loss.price missing or invalid (got {stop_loss_price!r})."
+            )
+
+        entry_oid = await self._place_broker_orders_for_trade(
+            trade,
+            stop_price=float(stop_loss_price),
+            entry_limit_price=float(limit_price),
+        )
+        if entry_oid is None:
+            if cancel_on_failure:
+                refetched = await self.trade_repo.get_trade_by_id(trade["id"])
+                if refetched and refetched.get("status") not in ("cancelled",):
+                    await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
+            log_error(
+                f"_submit_limit_bracket_for_trade: broker placement failed for trade {trade['id']}."
+            )
+            raise RuntimeError(f"Failed to place pending order at broker for trade {trade['id']}.")
+
+        refreshed = await self.trade_repo.get_trade_by_id(trade["id"])
+        if refreshed is None:
+            raise RuntimeError(
+                f"_submit_limit_bracket_for_trade: trade {trade['id']} disappeared after broker placement"
+            )
+        refreshed["limit_price"] = Decimal(str(limit_price))
+        return refreshed
+
+    async def create_limit_order_for_approval_required_trade_alert(
+        self,
+        alert_id: UUID,
+        alert: ParsedTradeAlertDict,
+        trade_alert_qualification_id: Optional[UUID] = None,
+        qualification_tags: Optional[list[str]] = None,
+        qualification_result: Optional[TradeAlertQualificationResult] = None,
+        account_name: Optional[str] = None,
+        position_config: Optional[PositionSettings] = None,
+        profile_name: Optional[str] = None,
+        exit_settings_config: Optional[ExitSettings | ExitSettingsDict] = None,
+        extra_exit_settings: Optional[dict[str, object]] = None,
+    ) -> TradeActionResultDict:
+        """
+        Create a pending_approval trade from a qualified alert.
+
+        Used by TradeOpeningSubscriber when the active profile's approval
+        window is active. No broker contact is made — the trade row sits in
+        'pending_approval' until the operator approves via
+        POST /trades/{id}/approve, at which point it is promoted to 'pending'
+        and a LMT bracket is submitted to IBKR.
+
+        Live-only — callers must short-circuit in backtest mode.
+
+        Args:
+            alert_id: Alert UUID (already stored)
+            alert: Alert data dict
+            trade_alert_qualification_id: UUID of confidence record
+            qualification_tags: List of qualification tag strings
+            qualification_result: Full qualification result with scores and context
+            account_name: Account to use
+            position_config: Position settings (ticker, quantity)
+            profile_name: Profile to use for exit settings (fallback when exit_settings_config not provided)
+            exit_settings_config: Exit settings config to resolve (from active profile via subscriber)
+            extra_exit_settings: Extra exit-setting overrides
+
+        Returns:
+            Result dict matching the create_market_order_for_trade_alert shape.
+        """
+        if position_config is None:
+            config_service = get_profile_config_service()
+            if config_service:
+                position_config = await config_service.get_position_settings()
+            else:
+                raise ValueError("position_config required when profile config service unavailable")
+
+        if account_name is None:
+            account_name = get_trading_account_label(
+                is_backtest=False, live_trading=self.system_config.live_trading
+            )
+
+        ticker = position_config.ticker or alert.get("ticker") or "MES"
+        trade_quantity = position_config.quantity
+        if qualification_result and qualification_result.adjusted_quantity is not None:
+            trade_quantity = min(trade_quantity, qualification_result.adjusted_quantity)
+        direction = alert.get("direction") or "bullish"
+
+        # Use the alert's reference price as the initial proposed limit. The
+        # operator can edit it via PATCH /trades/{id} before approving.
+        alert_price = alert.get("price")
+        if alert_price is None:
+            raise ValueError(
+                "create_limit_order_for_approval_required_trade_alert: alert.price required"
+            )
+        proposed_limit_price = float(alert_price)
+
+        # Resolve exit_settings the same way the MKT alert path does.
+        if exit_settings_config:
+            resolved = self._resolve_exit_settings_from_config(
+                exit_settings_config, proposed_limit_price, direction, None
+            )
+        else:
+            if not profile_name:
+                raise ValueError(
+                    "profile_name is required when exit_settings_config is not provided"
+                )
+            resolved = await self._resolve_exit_settings(
+                proposed_limit_price, direction, profile_name
+            )
+        exit_settings: ExitSettingsDict = resolved or {}
+
+        # Merge extra_exit_settings (FVGREV stale_trade_be, BBREV targets/sma, etc.).
+        if extra_exit_settings:
+            for k, v in extra_exit_settings.items():
+                exit_settings[k] = cast(JsonValue, v)  # type: ignore[literal-required]
+
+        # Resolve key-level TP targets (tentative — will re-resolve when the
+        # trade is promoted to pending and the actual limit price is known).
+        await self._resolve_tentative_targets(
+            exit_settings,
+            proposed_limit_price,
+            direction,
+            ticker,
+            trade_quantity,
+            None,
+        )
+
+        # Bracket invariant: live LMT pending trades require stop + 2 qty>0 TPs.
+        # We enforce it now (before approval) so the operator can see/edit the
+        # full bracket shape, and so promotion to pending can submit straight
+        # through without further normalization.
+        if self._ibkr:
+            if not exit_settings:
+                raise ValueError(
+                    "Bracket invariant: exit_settings required for approval-required pending orders"
+                )
+            exit_settings = cast(
+                ExitSettingsDict,
+                enforce_bracket_invariant(cast(dict[str, object], exit_settings), trade_quantity),
+            )
+
+        trade_data: TradeCreateInput = {
+            "trade_alert_qualification_id": trade_alert_qualification_id,
+            "ticker": ticker,
+            "direction": direction,
+            "entry_price": Decimal(str(proposed_limit_price)),
+            "trading_account": account_name,
+            "quantity": trade_quantity,
+            "exit_settings": cast(JsonValue, exit_settings) if exit_settings else None,
+            "opened_at": None,
+            "alert_source": alert.get("source"),
+        }
+
+        trade = await self.trade_repo.create_pending_trade(trade_data, status="pending_approval")
+        # Mirror the manual-pending convention so WS broadcasts carry limit_price
+        # without re-fetching through the LATERAL join (which returns NULL for
+        # pending_approval because no keryx_orders row exists yet).
+        trade["limit_price"] = Decimal(str(proposed_limit_price))
+
+        ctx = exec_context_label(is_backtest=False, ibkr_mode=self._ibkr_mode)
+        log_info(
+            f"TradePendingApprovalEvent: {ctx} {ticker} {direction} at ${proposed_limit_price} "
+            f"(operator approval required)",
+            "⚠️",
+        )
+
+        pending_logger = self._trade_logger
+        await pending_logger.log(
+            trade["id"],
+            f"PENDING_APPROVAL: {direction} @ ${proposed_limit_price:.2f} "
+            f"(awaiting operator approval)",
+            datetime.now(pytz.UTC),
+        )
+
+        await get_event_bus().publish(
+            "TradePendingApprovalEvent",
+            TradePendingApprovalEvent(
+                trade=trade,
+                timestamp=datetime.now(pytz.UTC),
+                alert_source=alert.get("source"),
+            ),
+        )
+
+        return {
+            "action": "opened",
+            "trade_id": str(trade["id"]),
+            "alert_id": str(alert_id),
+            "trade_alert_qualification_id": str(trade_alert_qualification_id)
+            if trade_alert_qualification_id
+            else None,
+            "trade": trade,
+        }
+
+    async def approve_pending_approval_trade(
+        self,
+        trade_id: UUID,
+        limit_price_override: Optional[float] = None,
+    ) -> TradeRow:
+        """Operator approval of a pending_approval trade.
+
+        Pipeline:
+          1. Verify the trade is in 'pending_approval' state.
+          2. If `limit_price_override` is provided, write it to entry_price
+             (CAS-guarded on 'pending_approval' so we can't mutate price after
+             a concurrent approval already kicked off broker submission).
+          3. Promote 'pending_approval' → 'pending' atomically via
+             TradeStateService.promote_pending_approval_to_pending. CAS miss
+             raises so the operator sees the race.
+          4. Submit the LMT bracket to IBKR via the shared helper.
+          5. On broker failure, roll the status back to 'pending_approval' so
+             the operator can retry. We do NOT cancel — the operator hasn't
+             withdrawn intent, the broker just rejected the call.
+
+        Returns the refreshed trade row (status='pending', limit_price set).
+        """
+        if self._state_service is None:
+            from services.trading.trade_state_service import TradeStateService
+
+            self._state_service = TradeStateService(self.trade_repo, get_event_bus())
+
+        trade = await self.trade_repo.get_trade_by_id(trade_id)
+        if trade is None:
+            raise ValueError(f"approve_pending_approval_trade: trade {trade_id} not found")
+        if trade.get("status") != "pending_approval":
+            raise ValueError(
+                f"approve_pending_approval_trade: trade {trade_id} is "
+                f"{trade.get('status')!r}, not 'pending_approval'"
+            )
+
+        if limit_price_override is not None:
+            if limit_price_override <= 0:
+                raise ValueError(
+                    f"approve_pending_approval_trade: limit_price_override must be positive "
+                    f"(got {limit_price_override})"
+                )
+            updated = await self.trade_repo.update_pending_approval_entry_price(
+                trade_id, Decimal(str(limit_price_override))
+            )
+            if updated is None:
+                raise ValueError(
+                    f"approve_pending_approval_trade: trade {trade_id} moved out of "
+                    f"pending_approval before price override could be applied"
+                )
+            trade = updated
+
+        alert_src = trade.get("alert_source")
+        promoted = await self._state_service.promote_pending_approval_to_pending(
+            trade_id, alert_source=alert_src if isinstance(alert_src, str) else None
+        )
+        if promoted is None:
+            raise ValueError(
+                f"approve_pending_approval_trade: trade {trade_id} moved out of "
+                f"pending_approval before promotion (concurrent cancel/approve?)"
+            )
+
+        limit_price = float(promoted["entry_price"])
+        exit_settings_raw = promoted.get("exit_settings")
+        if isinstance(exit_settings_raw, str):
+            exit_settings = cast(ExitSettingsDict, json.loads(exit_settings_raw))
+        elif isinstance(exit_settings_raw, dict):
+            exit_settings = cast(ExitSettingsDict, exit_settings_raw)
+        else:
+            exit_settings = cast(ExitSettingsDict, {})
+
+        try:
+            refreshed = await self._submit_limit_bracket_for_trade(
+                promoted,
+                limit_price=limit_price,
+                exit_settings=exit_settings,
+                cancel_on_failure=False,
+            )
+        except Exception:
+            # Roll back to pending_approval so the operator can retry. If the
+            # status moved past pending (e.g. fill landed inside the broker
+            # call window), the revert CAS no-ops — that's correct.
+            reverted = await self.trade_repo.revert_pending_to_pending_approval(trade_id)
+            if reverted is not None:
+                log_warning(
+                    f"approve_pending_approval_trade: broker submission failed for "
+                    f"trade {trade_id}; rolled back to pending_approval for retry."
+                )
+            raise
+
+        log_info(
+            f"Trade approved + LMT placed at IBKR: trade={str(trade_id)[:8]} "
+            f"limit=${limit_price:.2f}"
+        )
+
+        return refreshed
+
     async def create_limit_order_for_manual_trade(
         self,
         alert_id: UUID,
@@ -566,48 +887,14 @@ class TradeService:
         # Live mode places a real LMT at IBKR. Any failure cancels the row and
         # raises — never silently fall back to Keryx-only tracking, which would
         # leave the user thinking they have a working order at the broker.
-        stop_loss_dict = (exit_settings or {}).get("stop_loss") or {}
-        stop_loss_price = stop_loss_dict.get("price")
-        if stop_loss_price is None or float(stop_loss_price) <= 0:
-            await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
-            raise ValueError(
-                f"create_limit_order_for_manual_trade: cannot place broker order — "
-                f"exit_settings.stop_loss.price missing or invalid (got {stop_loss_price!r}). "
-                f"Trade {trade['id']} marked cancelled."
-            )
-
-        entry_oid = await self._place_broker_orders_for_trade(
+        refreshed = await self._submit_limit_bracket_for_trade(
             trade,
-            stop_price=float(stop_loss_price),
-            entry_limit_price=float(limit_price),
+            limit_price=float(limit_price),
+            exit_settings=exit_settings,
         )
-        if entry_oid is None:
-            # Broker unreachable OR submit_bracket itself failed. The latter
-            # already marks the row cancelled; the former leaves it 'pending',
-            # so cancel it here to ensure no zombie remains.
-            refetched = await self.trade_repo.get_trade_by_id(trade["id"])
-            if refetched and refetched.get("status") not in ("cancelled",):
-                await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
-            log_error(
-                f"create_limit_order_for_manual_trade: broker placement failed for trade {trade['id']}; "
-                "row marked cancelled."
-            )
-            raise RuntimeError(
-                f"Failed to place pending order at broker; trade {trade['id']} cancelled."
-            )
-
-        # Re-fetch so the second event carries any trade-level updates
-        # the bracket controller made (status, exit_settings).
-        refreshed = await self.trade_repo.get_trade_by_id(trade["id"])
-        if refreshed is None:
-            raise RuntimeError(
-                f"create_limit_order_for_manual_trade: trade {trade['id']} disappeared after broker placement"
-            )
-        refreshed["limit_price"] = Decimal(str(limit_price))
 
         log_info(
-            f"Manual pending placed at IBKR: trade={str(trade['id'])[:8]} "
-            f"entry_oid={entry_oid} limit=${limit_price:.2f}"
+            f"Manual pending placed at IBKR: trade={str(trade['id'])[:8]} limit=${limit_price:.2f}"
         )
 
         await get_event_bus().publish(

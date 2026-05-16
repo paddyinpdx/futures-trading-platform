@@ -77,19 +77,69 @@ database "ibkr_executions" as TBL_E
 
 == 1. Trade originates ==
 
-Source -> Entry: webhook (trade alert)\n  OR  POST /trades/manual
+Source -> Entry: webhook (trade alert)\n  OR  POST /trades/manual\n  OR  POST /trades/{id}/approve
+
+note over Entry, TS #FFF9C4
+  **Three trade-originating paths** dispatch to different
+  TradeService methods. The webhook path is dispatched
+  by ``TradeOpeningSubscriber`` after qualification, NOT
+  directly by the router — the router/subscriber distinction
+  is collapsed here for diagram clarity.
+
+  The subscriber inspects ``settings.management.approval_window``
+  via ``utils.time.is_inside_window`` and branches between the
+  immediate MKT path and the deferred AR path. AR is **live-only**:
+  ``is_backtest`` short-circuits the branch to MKT.
+end note
+
 activate Entry
 
-alt qualified trade alert (MKT entry)
+alt qualified trade alert, outside approval window (MKT entry, immediate)
   Entry -> TS: create_market_order_for_trade_alert(\n  alert_id, alert, qualification_id, ...)
-else manual pending limit (LMT entry)
+  activate TS
+  TS -> TBL_T: INSERT (status='pending')
+  TS -> BC: submit_bracket(trade, stop_price,\n  entry_limit_price?)
+  deactivate TS
+else manual pending limit (LMT entry, immediate)
   Entry -> TS: create_limit_order_for_manual_trade(\n  alert_id, alert, limit_price, ...)
+  activate TS
+  TS -> TBL_T: INSERT (status='pending')
+  TS -> TS: _submit_limit_bracket_for_trade(\n  trade, limit_price, exit_settings)
+  TS -> BC: submit_bracket(trade, stop_price,\n  entry_limit_price)
+  deactivate TS
+else qualified trade alert, inside approval window (LMT, DEFERRED)
+  Entry -> TS: create_limit_order_for_approval_required_trade_alert(\n  alert_id, alert, qualification_id, ...)
+  activate TS
+  TS -> TBL_T: INSERT (status='pending_approval',\n  entry_price=alert.price)
+  note right of TS #FFE0B2
+    **No keryx_brackets / keryx_orders rows yet.**
+    Intent is NOT declared to IBKR until the operator
+    approves. Broker call is skipped entirely.
+  end note
+  TS ->> TS: publish TradePendingApprovalEvent\n  (→ WebSocket, TTS)
+  deactivate TS
+
+  ... time passes — operator reviews card on dashboard ...
+
+  Source -> Entry: POST /trades/{trade_id}/approve\n  (optional limit_price override)
+  Entry -> TS: approve_pending_approval_trade(\n  trade_id, limit_price_override?)
+  activate TS
+  alt limit_price override provided
+    TS -> TBL_T: UPDATE entry_price\n  (CAS pending_approval)
+  end
+  TS -> TBL_T: UPDATE status='pending'\n  (CAS pending_approval → pending\n   via TradeStateService\n   .promote_pending_approval_to_pending)
+  TS ->> TS: publish TradePendingEvent
+  TS -> TS: _submit_limit_bracket_for_trade(\n  trade, limit_price, exit_settings,\n  cancel_on_failure=False)
+  TS -> BC: submit_bracket(trade, stop_price,\n  entry_limit_price)
+  note right of TS #FFCDD2
+    On broker failure: status reverts to
+    pending_approval (not cancelled), so the
+    operator can retry. Manual-pending path
+    keeps cancel-on-failure (cancel_on_failure=True).
+  end note
+  deactivate TS
 end
 
-activate TS
-TS -> TBL_T: INSERT (status='pending')
-TS -> BC: submit_bracket(trade, stop_price,\n  entry_limit_price?)
-deactivate TS
 activate BC
 
 == 2. Record intent (Keryx-side, broker not yet contacted) ==

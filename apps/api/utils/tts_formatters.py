@@ -5,6 +5,8 @@ Formats trade information for text-to-speech announcements.
 This module is a pure formatter - no database access.
 """
 
+from datetime import datetime
+
 from domain.types import TradeRow
 from utils.instruments import get_trade_pnl_dollars
 
@@ -105,9 +107,23 @@ def format_qualification_result_for_tts(
     return f"{source}{dir_str} trade alert {verb}. {spoken.capitalize()}."
 
 
+def _direction_for_speech(direction: str | None) -> str:
+    """Normalize alert/trade direction to "long" / "short" for TTS.
+
+    Trade rows store "long"/"short" (post-normalization), but alert events
+    carry "bullish"/"bearish". TTS always says long/short for the operator —
+    the indicator vocabulary stays in logs and the UI, not the spoken stream.
+    """
+    if direction in ("bullish", "long"):
+        return "long"
+    if direction in ("bearish", "short"):
+        return "short"
+    return direction or ""
+
+
 def format_pending_trade_for_tts(ticker: str, direction: str, limit_price: float) -> str:
     """Format pending (limit order) trade for TTS announcement."""
-    return f"Pending {ticker} {direction} order at {int(limit_price)}"
+    return f"Pending {ticker} {_direction_for_speech(direction)} order at {int(limit_price)}"
 
 
 def format_trade_open_for_tts(trade: TradeRow, alert_source: str | None = None) -> str:
@@ -122,13 +138,106 @@ def format_trade_open_for_tts(trade: TradeRow, alert_source: str | None = None) 
         TTS-friendly string like "Opened MNQ short for FVG reversal at 25400."
     """
     ticker = trade.get("contract_ticker") or trade.get("ticker", "futures")
-    direction = trade.get("direction", "")
+    direction = _direction_for_speech(trade.get("direction", ""))
     entry_price = trade.get("entry_price", 0)
     source_text = ""
     if alert_source:
         name = _SOURCE_NAMES.get(alert_source, alert_source)
         source_text = f" for {name}"
     return f"Opened {ticker} {direction}{source_text} at {int(entry_price)}."
+
+
+def aligned_candle_close_timeframes(now_utc: datetime) -> list[str]:
+    """Given a UTC time on a 5m boundary, return the list of timeframes whose
+    candle is also closing at that moment.
+
+    Always includes "5m" (callers only invoke this on 5m boundaries). Adds:
+      - "15m" when minute % 15 == 0
+      - "1H"  when minute == 0
+      - "4H"  when minute == 0 AND hour % 4 == 0
+
+    Aligned to UTC so the boundaries match TradingView's default higher-TF
+    alignment for futures (UTC midnight anchors).
+    """
+    tfs = ["5m"]
+    if now_utc.minute % 15 == 0:
+        tfs.append("15m")
+    if now_utc.minute == 0:
+        tfs.append("1H")
+        if now_utc.hour % 4 == 0:
+            tfs.append("4H")
+    return tfs
+
+
+def format_candle_close_narrative_for_tts(timeframes: list[str]) -> str:
+    """Format the candle-close narrative TTS message.
+
+    Bare numbers, with the unit ("minute" or "hour") said once at the end —
+    so the listener hears "5, 15 and 1 hour candles" rather than the cluttered
+    "5m, 15m, 1H candle". The unit follows the largest TF in the set: any hour
+    TF present → "hour"; otherwise → "minute". Singular/plural agrees with
+    the count of TFs.
+
+    Examples:
+      - ["5m"]                  → "5 minute candle is closing, …"
+      - ["5m","15m"]            → "5 and 15 minute candles are closing, …"
+      - ["5m","15m","1H"]       → "5, 15 and 1 hour candles are closing, …"
+      - ["5m","15m","1H","4H"]  → "5, 15, 1 and 4 hour candles are closing, …"
+    """
+    if not timeframes:
+        raise ValueError("at least one timeframe required")
+
+    has_hour = False
+    speech_numbers: list[str] = []
+    for tf in timeframes:
+        if tf.endswith("H"):
+            speech_numbers.append(tf[:-1])
+            has_hour = True
+        elif tf.endswith("m"):
+            speech_numbers.append(tf[:-1])
+        else:
+            speech_numbers.append(tf)
+
+    if len(speech_numbers) == 1:
+        nums = speech_numbers[0]
+    elif len(speech_numbers) == 2:
+        nums = f"{speech_numbers[0]} and {speech_numbers[1]}"
+    else:
+        nums = ", ".join(speech_numbers[:-1]) + f" and {speech_numbers[-1]}"
+
+    unit = "hour" if has_hour else "minute"
+    noun = "candles are" if len(speech_numbers) > 1 else "candle is"
+
+    return f"{nums} {unit} {noun} closing, update your narrative, using levels as checkpoints."
+
+
+def format_pending_approval_trade_for_tts(trade: TradeRow, alert_source: str | None = None) -> str:
+    """
+    Format approval-required pending trade for TTS.
+
+    Emitted when a qualified trade alert arrives inside the active profile's
+    approval window — the trade row is created in pending_approval and the
+    operator must approve before it goes to the broker. The TTS deliberately
+    differs from the normal "Opened ..." phrasing so the operator hears that
+    action is required.
+
+    Returns:
+        e.g. "Pending MNQ long for FVG reversal at 21450. Approval is required."
+    """
+    ticker = trade.get("contract_ticker") or trade.get("ticker", "futures")
+    direction = _direction_for_speech(trade.get("direction", ""))
+    raw_lp = trade.get("limit_price")
+    raw_ep = trade.get("entry_price")
+    src = raw_lp if raw_lp is not None else (raw_ep or 0)
+    try:
+        limit_price = int(float(src))
+    except (TypeError, ValueError):
+        limit_price = 0
+    source_text = ""
+    if alert_source:
+        name = _SOURCE_NAMES.get(alert_source, alert_source)
+        source_text = f" for {name}"
+    return f"Pending {ticker} {direction}{source_text} at {limit_price}. Approval is required."
 
 
 def format_partial_close_for_tts(

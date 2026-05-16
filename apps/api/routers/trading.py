@@ -25,6 +25,8 @@ from domain.types import (
 )
 from repositories import Repositories
 from schemas.responses import (
+    ApproveTradeRequest,
+    ApproveTradeResponse,
     CancelTradeResponse,
     CloseAllResponse,
     ClosedTradesResponse,
@@ -147,23 +149,32 @@ async def check_market_status(
 
 
 async def get_trade_or_error(
-    repos: Repositories, trade_uuid: UUID, required_status: Optional[str] = None
+    repos: Repositories,
+    trade_uuid: UUID,
+    required_status: Optional[str | tuple[str, ...]] = None,
 ) -> TradeRow:
     """
     Fetch a trade by UUID with optional status validation.
     Raises TradeNotFoundError if not found.
     Raises InvalidTradeOperationError if status doesn't match.
+
+    ``required_status`` may be a single status string or a tuple of allowed
+    statuses (e.g. ``("pending", "pending_approval")`` for routes that
+    operate on both unsubmitted and approved-but-unfilled trades).
     """
     trade = await repos.trades.get_trade_by_id(trade_uuid)
 
     if not trade:
         raise TradeNotFoundError(str(trade_uuid))
 
-    if required_status and trade["status"] != required_status:
-        raise InvalidTradeOperationError(
-            message=f"Trade is {trade['status']}, expected {required_status}",
-            operation=f"require_{required_status}",
-        )
+    if required_status is not None:
+        allowed = (required_status,) if isinstance(required_status, str) else required_status
+        if trade["status"] not in allowed:
+            expected = "/".join(allowed)
+            raise InvalidTradeOperationError(
+                message=f"Trade is {trade['status']}, expected {expected}",
+                operation=f"require_{expected}",
+            )
 
     return trade
 
@@ -824,7 +835,9 @@ async def cancel_pending_trade(
     the error surfaced — the reconciler will reattempt on the next sweep.
     """
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
+    trade = await get_trade_or_error(
+        repos, trade_uuid, required_status=("pending", "pending_approval")
+    )
 
     if engine.bracket is not None and await repos.trades.trade_has_brackets(trade_uuid):
         ok = await engine.bracket.request_close(trade)
@@ -849,6 +862,52 @@ async def cancel_pending_trade(
         f"${float(intended_price) if intended_price else 0:.2f}"
     )
     return CancelTradeResponse(status="ok", message="Pending order cancelled")
+
+
+@router.post(
+    "/{trade_id}/approve",
+    response_model=ApproveTradeResponse,
+    summary="Approve Pending-Approval Trade",
+)
+async def approve_pending_approval_trade(
+    trade_id: str,
+    body: ApproveTradeRequest = ApproveTradeRequest(),
+    repos: Repositories = Depends(get_repositories),
+    engine=Depends(get_trading_engine),
+) -> ApproveTradeResponse:
+    """Operator approval of a pending_approval trade.
+
+    The trade was created in 'pending_approval' state by the
+    approval-window gate (a qualified alert fired inside the active
+    profile's approval window). No IBKR order has been placed yet.
+
+    On approval:
+      1. (Optional) the operator can pass `limit_price` to override the
+         proposed limit before submission.
+      2. The trade status flips to 'pending'.
+      3. The LMT bracket is submitted to IBKR. On broker failure, the
+         status rolls back to 'pending_approval' so the operator can retry.
+    """
+    trade_uuid = parse_uuid(trade_id, "trade_id")
+    # Validate state up front so we surface 4xx instead of 500.
+    await get_trade_or_error(repos, trade_uuid, required_status="pending_approval")
+
+    try:
+        refreshed = await engine.approve_pending_approval_trade(
+            trade_uuid, limit_price_override=body.limit_price
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except RuntimeError as e:
+        # Broker rejected — _submit_limit_bracket_for_trade has already
+        # rolled status back to pending_approval so the operator can retry.
+        raise HTTPException(status_code=502, detail=str(e)) from e
+
+    return ApproveTradeResponse(
+        status="ok",
+        trade_id=str(refreshed["id"]),
+        limit_price=float(refreshed.get("limit_price") or refreshed.get("entry_price") or 0),
+    )
 
 
 @router.patch(
@@ -1115,7 +1174,9 @@ async def update_pending_trade(
     from domain.types import PendingTradeUpdateInput
 
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
+    trade = await get_trade_or_error(
+        repos, trade_uuid, required_status=("pending", "pending_approval")
+    )
 
     # Snapshot the trade's pre-edit state so the post-edit audit log can
     # show old → new values. exit_settings is stored as JSONB; parse if

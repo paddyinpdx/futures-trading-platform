@@ -300,6 +300,20 @@ class KeryxAPI {
     toast.success('Pending order cancelled')
   }
 
+  async approvePendingApprovalTrade(
+    tradeId: string,
+    limitPrice?: number,
+  ): Promise<{ status: string; trade_id: string; limit_price: number }> {
+    const body = limitPrice !== undefined ? { limit_price: limitPrice } : {}
+    const res = await this.request<{ status: string; trade_id: string; limit_price: number }>(
+      `/trades/${tradeId}/approve`,
+      { method: 'POST', body: JSON.stringify(body) },
+      true,
+    )
+    toast.success('Trade approved — LMT placed at IBKR')
+    return res
+  }
+
   async updatePendingOrder(tradeId: string, updates: {
     direction?: string
     limit_price?: number

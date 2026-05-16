@@ -674,6 +674,34 @@ class CancelTradeResponse(BaseModel):
         }
 
 
+class ApproveTradeRequest(BaseModel):
+    """Body for POST /trades/{id}/approve.
+
+    `limit_price` is optional — if provided, it overrides the trade's
+    proposed limit price (stored on entry_price for pending_approval rows)
+    before the LMT bracket is submitted to IBKR.
+    """
+
+    limit_price: Optional[float] = None
+
+
+class ApproveTradeResponse(BaseModel):
+    """Response from approving a pending_approval trade."""
+
+    status: str
+    trade_id: str
+    limit_price: float
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "status": "ok",
+                "trade_id": "abc...uuid",
+                "limit_price": 6050.00,
+            }
+        }
+
+
 class TradeLogItem(BaseModel):
     """A single trade log entry."""
 
@@ -1549,6 +1577,14 @@ class TradeAlertItem(BaseModel):
     source: Optional[str] = Field(default=None, description="Alert source")
     icons: Optional[str] = Field(default=None, description="Display icons from indicator")
     has_trade: Optional[bool] = Field(default=False, description="Whether alert resulted in trade")
+    pending_approval: Optional[bool] = Field(
+        default=False,
+        description=(
+            "True when the alert produced a trade that is currently in "
+            "pending_approval status (alert fired inside the active profile's "
+            "approval window and the operator has not yet approved)."
+        ),
+    )
     message: Optional[str] = Field(default=None, description="Alert message")
     alert_type: Optional[str] = Field(default=None, description="Alert type (trade/level)")
     timestamp: Optional[Any] = Field(default=None, description="Alert timestamp")

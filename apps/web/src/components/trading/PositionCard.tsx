@@ -261,12 +261,15 @@ export function PositionCard({
   const [showLogs, setShowLogs] = useState(false)
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
   const [cancelling, setCancelling] = useState(false)
+  const [showApproveConfirm, setShowApproveConfirm] = useState(false)
+  const [approving, setApproving] = useState(false)
 
   const direction = position.direction
   const isFvgrev = position.trade_alert?.source === 'FVGREV'
   const zoneTvid = isFvgrev ? position.trade_alert?.zone_tvid ?? null : null
   // Post-migration 145: status enum collapsed; 'expired' and 'invalidated' fold into 'cancelled'.
   const isCancelledPending = isPending && position.status === 'cancelled'
+  const isApprovalRequired = isPending && position.status === 'pending_approval'
   const duration = isClosed ? formatDuration(position.opened_at, position.closed_at) : null
   // Show date prefix when trade's calendar date (in PT) differs from the trading date
   const ptDateStr = (ts: string) =>
@@ -314,9 +317,25 @@ export function PositionCard({
     }
   }
 
+  const handleApprove = async () => {
+    setApproving(true)
+    try {
+      await api.approvePendingApprovalTrade(position.id)
+      onCancelPending?.() // reuse refresh callback — same parent invalidation
+    } catch (error) {
+      console.error('Failed to approve trade:', error)
+    } finally {
+      setApproving(false)
+    }
+  }
+
   const isClosing = position.status === 'closing'
   const borderColor = isPending
-    ? (isCancelledPending ? 'rgba(115, 115, 115, 0.3)' : 'rgba(234, 179, 8, 0.5)')
+    ? (isCancelledPending
+      ? 'rgba(115, 115, 115, 0.3)'
+      : isApprovalRequired
+      ? 'rgba(239, 68, 68, 0.7)' // red dashed for approval-required
+      : 'rgba(234, 179, 8, 0.5)')
     : isClosing
     ? '#f59e0b'
     : direction === 'long'
@@ -328,14 +347,27 @@ export function PositionCard({
       style={{ border: `2px ${isPending ? 'dashed' : 'solid'} ${borderColor}` }}
       className={cn(
         'relative',
-        isPending && !isCancelledPending && 'bg-yellow-500/5',
+        isPending && !isCancelledPending && !isApprovalRequired && 'bg-yellow-500/5',
+        isApprovalRequired && 'bg-red-500/5',
         isCancelledPending && 'bg-muted/50 opacity-75',
       )}
     >
       <CardHeader className='flex flex-row items-start justify-between space-y-0 pb-2'>
         <div className='flex flex-col gap-1'>
           <CardTitle className='text-sm font-medium flex items-center gap-2'>
-            {isPending && !isCancelledPending && <span className='text-yellow-500'>PENDING</span>}
+            {isPending && !isCancelledPending && (
+              isApprovalRequired
+                ? (
+                  <span
+                    className='inline-flex items-center gap-1 text-red-500 font-semibold'
+                    title='Approval required — alert fired during the profile approval window'
+                  >
+                    <AlertTriangle className='h-3.5 w-3.5' />
+                    PENDING (AR)
+                  </span>
+                )
+                : <span className='text-yellow-500'>PENDING</span>
+            )}
             {position.contract_ticker
               ? (
                 <span className='text-xs px-1.5 py-0.5 rounded bg-slate-700 text-slate-200 font-semibold'>
@@ -479,12 +511,18 @@ export function PositionCard({
           {isPending && (
             <div className='flex justify-between items-center'>
               <span className='text-sm text-muted-foreground'>
-                Limit Order{position.limit_price_from_ibkr ? ' (from IBKR)' : ''}
+                {isApprovalRequired
+                  ? 'Proposed Limit (awaiting approval)'
+                  : `Limit Order${position.limit_price_from_ibkr ? ' (from IBKR)' : ''}`}
               </span>
               <span
                 className={cn(
                   'text-lg font-bold',
-                  isCancelledPending ? 'text-muted-foreground' : 'text-yellow-500',
+                  isCancelledPending
+                    ? 'text-muted-foreground'
+                    : isApprovalRequired
+                    ? 'text-red-500'
+                    : 'text-yellow-500',
                 )}
               >
                 {formatPrice(position.limit_price)}
@@ -1003,9 +1041,19 @@ export function PositionCard({
             />
           )}
 
-          {/* Pending: Edit/Cancel buttons */}
           {isPending && !isCancelledPending && (
             <div className='pt-2 flex gap-2'>
+              {isApprovalRequired && (
+                <Button
+                  variant='default'
+                  size='sm'
+                  className='flex-1 bg-red-600 hover:bg-red-700 text-white'
+                  onClick={() => setShowApproveConfirm(true)}
+                >
+                  <AlertTriangle className='w-3 h-3 mr-1' />
+                  Approve
+                </Button>
+              )}
               <Button
                 variant='outline'
                 size='sm'
@@ -1024,6 +1072,52 @@ export function PositionCard({
                 Cancel
               </Button>
             </div>
+          )}
+
+          {/* Approve confirmation dialog */}
+          {isApprovalRequired && (
+            <Dialog open={showApproveConfirm} onOpenChange={setShowApproveConfirm}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Approve {direction} {position.ticker} Limit Order?</DialogTitle>
+                  <DialogDescription>
+                    This will submit a {direction} {position.initial_quantity}× {position.ticker}
+                    {' '}
+                    LMT order to IBKR at{' '}
+                    <span className='font-bold'>${formatPrice(position.limit_price)}</span>.
+                    {position.stop?.price && (
+                      <>
+                        {' '}Stop loss:{' '}
+                        <span className='font-bold'>
+                          ${formatPrice(position.stop.price)}
+                        </span>.
+                      </>
+                    )}
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <Button
+                    variant='outline'
+                    onClick={() =>
+                      setShowApproveConfirm(false)}
+                    disabled={approving}
+                  >
+                    Keep Pending
+                  </Button>
+                  <Button
+                    variant='default'
+                    className='bg-red-600 hover:bg-red-700 text-white'
+                    onClick={async () => {
+                      await handleApprove()
+                      setShowApproveConfirm(false)
+                    }}
+                    disabled={approving}
+                  >
+                    {approving ? 'Approving…' : 'Approve & Submit'}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
           )}
 
           {

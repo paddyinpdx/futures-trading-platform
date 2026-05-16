@@ -514,7 +514,13 @@ def transform_pending_trade(trade: TradeRowWithContext) -> dict[str, Any]:
 
     # Pending-specific fields
     position["status"] = trade.get("status", "pending")
-    position["limit_price"] = safe_float(trade.get("limit_price"))
+    # pending_approval has no keryx_orders row yet — the proposed limit price
+    # lives on entry_price until the operator approves and we write
+    # keryx_orders.intended_price.
+    limit_price = trade.get("limit_price")
+    if limit_price is None and trade.get("status") == "pending_approval":
+        limit_price = trade.get("entry_price")
+    position["limit_price"] = safe_float(limit_price)
     position["limit_price_from_ibkr"] = bool(trade.get("limit_price_from_ibkr"))
     position["exit_reason"] = trade["status"] if trade["status"] == "cancelled" else None
 

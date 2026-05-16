@@ -127,6 +127,30 @@ def to_pt(dt: datetime) -> datetime:
     return dt.astimezone(PT_TZ)
 
 
+def is_inside_window(window: object | None, at: datetime | None = None) -> bool:
+    """Is the given PT time inside the TimeWindow?
+
+    `window` is typed as object to avoid importing schemas from a utils
+    module; callers pass a TimeWindow (enabled / start "HH:MM" / end "HH:MM").
+    Both bounds are inclusive. Disabled or missing windows return False.
+    Only same-day windows are supported (matches the rest of TimeWindow usage).
+    """
+    if window is None:
+        return False
+    enabled = bool(getattr(window, "enabled", False))
+    if not enabled:
+        return False
+    start = getattr(window, "start", None)
+    end = getattr(window, "end", None)
+    if not isinstance(start, str) or not start:
+        return False
+    if not isinstance(end, str) or not end:
+        return False
+    ref = (at or now_pt()).astimezone(PT_TZ)
+    hh_mm = ref.strftime("%H:%M")
+    return start <= hh_mm <= end
+
+
 def filter_ticks_rth(
     ticks: list[tuple[datetime, float]],
     reference_time: datetime,

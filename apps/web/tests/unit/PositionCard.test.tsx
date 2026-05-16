@@ -5,6 +5,11 @@ import { render, screen, waitFor } from '../utils'
 
 const closeTradeMock = vi.fn().mockResolvedValue(undefined)
 const cancelPendingOrderMock = vi.fn().mockResolvedValue(undefined)
+const approvePendingApprovalTradeMock = vi.fn().mockResolvedValue({
+  status: 'ok',
+  trade_id: 'trade-abc',
+  limit_price: 21450,
+})
 
 vi.mock('@/api/client', async () => {
   const actual = await vi.importActual<typeof import('@/api/client')>('@/api/client')
@@ -14,6 +19,7 @@ vi.mock('@/api/client', async () => {
       ...actual.api,
       closeTrade: (...args: unknown[]) => closeTradeMock(...args),
       cancelPendingOrder: (...args: unknown[]) => cancelPendingOrderMock(...args),
+      approvePendingApprovalTrade: (...args: unknown[]) => approvePendingApprovalTradeMock(...args),
     },
   }
 })
@@ -21,6 +27,7 @@ vi.mock('@/api/client', async () => {
 beforeEach(() => {
   closeTradeMock.mockClear()
   cancelPendingOrderMock.mockClear()
+  approvePendingApprovalTradeMock.mockClear()
 })
 
 function makePosition(overrides: Partial<Position> = {}): Position {
@@ -131,6 +138,118 @@ describe('PositionCard — pending order callbacks', () => {
     })
     await waitFor(() => {
       expect(onCancelPending).toHaveBeenCalled()
+    })
+  })
+
+  describe('approval-required (pending_approval)', () => {
+    function makeApprovalRequired(overrides: Partial<Position> = {}): Position {
+      return makePosition({
+        status: 'pending_approval',
+        limit_price: 21450,
+        entry_price: 21450,
+        ticker: 'MNQ',
+        ...overrides,
+      })
+    }
+
+    it('renders the PENDING (AR) badge instead of plain PENDING', () => {
+      render(
+        <PositionCard
+          position={makeApprovalRequired()}
+          isPending
+          onEditPending={() => {}}
+          onCancelPending={() => {}}
+        />,
+      )
+      expect(screen.getByText(/PENDING \(AR\)/i)).toBeInTheDocument()
+      // Plain "PENDING" should NOT appear on its own — the AR rendering replaces it.
+      // (Use queryAllByText since "PENDING" appears inside "PENDING (AR)".)
+      expect(screen.queryByText(/^PENDING$/)).not.toBeInTheDocument()
+    })
+
+    it('renders the Approve button when status=pending_approval', () => {
+      render(
+        <PositionCard
+          position={makeApprovalRequired()}
+          isPending
+          onEditPending={() => {}}
+          onCancelPending={() => {}}
+        />,
+      )
+      expect(screen.getByRole('button', { name: /^approve$/i })).toBeInTheDocument()
+    })
+
+    it('regular pending (not AR) does NOT show the Approve button', () => {
+      render(
+        <PositionCard
+          position={makePending()}
+          isPending
+          onEditPending={() => {}}
+          onCancelPending={() => {}}
+        />,
+      )
+      expect(screen.queryByRole('button', { name: /^approve$/i })).not.toBeInTheDocument()
+    })
+
+    it('clicking Approve opens confirmation dialog showing the limit price', async () => {
+      render(
+        <PositionCard
+          position={makeApprovalRequired()}
+          isPending
+          onEditPending={() => {}}
+          onCancelPending={() => {}}
+        />,
+      )
+
+      screen.getByRole('button', { name: /^approve$/i }).click()
+      expect(
+        await screen.findByText(/Approve long MNQ Limit Order\?/i),
+      ).toBeInTheDocument()
+      // Confirmation dialog must surface the limit price the operator is about to submit.
+      expect(screen.getByText(/\$21450/)).toBeInTheDocument()
+    })
+
+    it('confirming Approve calls api.approvePendingApprovalTrade + onCancelPending', async () => {
+      // onCancelPending is reused as the refresh callback after a successful approval
+      // (same parent-invalidation hook fires; see PositionCard.handleApprove).
+      const onCancelPending = vi.fn()
+      render(
+        <PositionCard
+          position={makeApprovalRequired()}
+          isPending
+          onEditPending={() => {}}
+          onCancelPending={onCancelPending}
+        />,
+      )
+
+      screen.getByRole('button', { name: /^approve$/i }).click()
+      const confirmBtn = await screen.findByRole('button', { name: /approve & submit/i })
+      confirmBtn.click()
+
+      await waitFor(() => {
+        expect(approvePendingApprovalTradeMock).toHaveBeenCalledWith('trade-abc')
+      })
+      await waitFor(() => {
+        expect(onCancelPending).toHaveBeenCalled()
+      })
+    })
+
+    it('"Keep Pending" dismisses the dialog without calling the API', async () => {
+      render(
+        <PositionCard
+          position={makeApprovalRequired()}
+          isPending
+          onEditPending={() => {}}
+          onCancelPending={() => {}}
+        />,
+      )
+
+      screen.getByRole('button', { name: /^approve$/i }).click()
+      const keepBtn = await screen.findByRole('button', { name: /keep pending/i })
+      keepBtn.click()
+
+      // API must not have been called.
+      expect(approvePendingApprovalTradeMock).not.toHaveBeenCalled()
     })
   })
 

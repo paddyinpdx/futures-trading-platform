@@ -605,6 +605,14 @@ class ManagementSettings(BaseModel):
         description="Block new auto-trades after this time during RTH (HH:MM in PT). "
         "Does not apply during extended hours. None = disabled.",
     )
+    approval_window: Optional[TimeWindow] = Field(
+        default=None,
+        description=(
+            "PT window during which qualified trade alerts produce pending_approval "
+            "trades that the operator must approve before submission to IBKR. "
+            "Outside the window, behavior is unchanged. Live-only — ignored in backtests."
+        ),
+    )
     daily_loss_limit: Optional[float] = Field(
         default=None,
         ge=0,

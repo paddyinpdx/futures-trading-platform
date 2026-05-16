@@ -35,6 +35,7 @@ from services.trading.trade_state_service import TradeStateService
 def _make_service() -> tuple[TradeStateService, MagicMock, MagicMock]:
     repo = MagicMock()
     repo.activate_pending_to_open = AsyncMock()
+    repo.activate_pending_approval_to_pending = AsyncMock()
     repo.set_closing = AsyncMock()
     repo.revert_closing = AsyncMock()
     repo.cancel_trade = AsyncMock()
@@ -86,6 +87,50 @@ async def test_promote_pending_to_open_propagates_repo_exception():
 
     with pytest.raises(RuntimeError, match="DB down"):
         await svc.promote_pending_to_open(uuid4())
+    bus.publish.assert_not_called()
+
+
+# =============================================================================
+# promote_pending_approval_to_pending
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_promote_pending_approval_to_pending_publishes_on_success():
+    svc, repo, bus = _make_service()
+    trade_id = uuid4()
+    row = {"id": str(trade_id), "status": "pending", "ticker": "MNQ"}
+    repo.activate_pending_approval_to_pending.return_value = row
+
+    result = await svc.promote_pending_approval_to_pending(trade_id, alert_source="FVGREV")
+
+    assert result is row
+    repo.activate_pending_approval_to_pending.assert_awaited_once_with(trade_id)
+    bus.publish.assert_awaited_once()
+    name, event = bus.publish.await_args.args
+    assert name == "TradePendingEvent"
+    assert event.trade is row
+    assert event.alert_source == "FVGREV"
+
+
+@pytest.mark.asyncio
+async def test_promote_pending_approval_to_pending_does_not_publish_on_cas_miss():
+    svc, repo, bus = _make_service()
+    repo.activate_pending_approval_to_pending.return_value = None
+
+    result = await svc.promote_pending_approval_to_pending(uuid4())
+
+    assert result is None
+    bus.publish.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_promote_pending_approval_to_pending_propagates_repo_exception():
+    svc, repo, bus = _make_service()
+    repo.activate_pending_approval_to_pending.side_effect = RuntimeError("DB down")
+
+    with pytest.raises(RuntimeError, match="DB down"):
+        await svc.promote_pending_approval_to_pending(uuid4())
     bus.publish.assert_not_called()
 
 

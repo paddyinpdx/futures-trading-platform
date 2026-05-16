@@ -1285,19 +1285,41 @@ class TradeOpeningSubscriber:
                 ):
                     extra_exit_override["stale_trade_be"] = bbrev_cfg.stale_trade_be.model_dump()
 
-            result = await trading_engine.create_market_order_for_trade_alert(
-                alert_id=alert_id,
-                alert=alert_data,
-                trade_alert_qualification_id=trade_alert_qualification_id,
-                qualification_tags=event.qualification_tags,
-                qualification_result=qualification_result,
-                account_name=effective_account,
-                time_context=effective_time_context,
-                backtest_run_id=effective_backtest_run_id,
-                position_config=effective_position_config,
-                exit_settings_config=effective_exit_settings,
-                extra_exit_settings=extra_exit_override,
+            from utils.time import is_inside_window
+
+            in_approval_window = (
+                not is_backtest
+                and settings is not None
+                and settings.management.approval_window is not None
+                and is_inside_window(settings.management.approval_window)
             )
+
+            if in_approval_window:
+                result = await trading_engine.create_limit_order_for_approval_required_trade_alert(
+                    alert_id=alert_id,
+                    alert=alert_data,
+                    trade_alert_qualification_id=trade_alert_qualification_id,
+                    qualification_tags=event.qualification_tags,
+                    qualification_result=qualification_result,
+                    account_name=effective_account,
+                    position_config=effective_position_config,
+                    exit_settings_config=effective_exit_settings,
+                    extra_exit_settings=extra_exit_override,
+                )
+            else:
+                result = await trading_engine.create_market_order_for_trade_alert(
+                    alert_id=alert_id,
+                    alert=alert_data,
+                    trade_alert_qualification_id=trade_alert_qualification_id,
+                    qualification_tags=event.qualification_tags,
+                    qualification_result=qualification_result,
+                    account_name=effective_account,
+                    time_context=effective_time_context,
+                    backtest_run_id=effective_backtest_run_id,
+                    position_config=effective_position_config,
+                    exit_settings_config=effective_exit_settings,
+                    extra_exit_settings=extra_exit_override,
+                )
 
             result_action = result.get("action", "opened")
             if result_action == "opened":

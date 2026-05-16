@@ -143,7 +143,13 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
 
               <SectionHeader title='Market Conditions' />
               <ToggleRow
-                label='Momentum (ripping)'
+                label='Update Narrative'
+                settingKey='tts_candle_close_narrative'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
+              <ToggleRow
+                label='Market Ripping'
                 settingKey='tts_trade_momentum'
                 prefs={prefs}
                 onToggle={handleToggle}

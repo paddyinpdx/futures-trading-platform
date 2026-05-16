@@ -99,6 +99,7 @@ export interface TradingProfileSettings {
     close_trades_before_on_session?: boolean
     go_flat_friday?: boolean
     last_entry_time_during_rth?: string | null
+    approval_window?: TimeWindow | null
   }
 }
 

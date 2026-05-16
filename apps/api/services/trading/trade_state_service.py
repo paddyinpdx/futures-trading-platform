@@ -33,6 +33,7 @@ from events import (
     TradeCancelledEvent,
     TradeClosingEvent,
     TradeClosingRevertedEvent,
+    TradePendingEvent,
     TradePromotedToOpenEvent,
 )
 
@@ -56,6 +57,28 @@ class TradeStateService:
     def __init__(self, repo: "TradeRepository", bus: EventBus) -> None:
         self._repo = repo
         self._bus = bus
+
+    async def promote_pending_approval_to_pending(
+        self, trade_id: UUID, *, alert_source: Optional[str] = None
+    ) -> "Optional[TradeRow]":
+        """Atomic operator-approval transition: pending_approval → pending.
+
+        Wraps `TradeRepository.activate_pending_approval_to_pending`, which
+        CAS's status from 'pending_approval' to 'pending' and returns the
+        updated row, or None on CAS miss.
+
+        Publishes `TradePendingEvent` on success — from a UI perspective the
+        post-approval trade is identical to any other pending LMT, so the
+        existing pending fan-out (WebSocket card swap, TTS) covers it.
+        """
+        row = await self._repo.activate_pending_approval_to_pending(trade_id)
+        if row is None:
+            return None
+        await self._bus.publish(
+            "TradePendingEvent",
+            TradePendingEvent(trade=row, timestamp=_utcnow(), alert_source=alert_source),
+        )
+        return row
 
     async def promote_pending_to_open(
         self, trade_id: UUID, *, alert_source: Optional[str] = None
