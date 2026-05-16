@@ -175,19 +175,19 @@ class TestGetOpenTrades:
             assert trades[i]["opened_at"] <= trades[i + 1]["opened_at"]
 
 
-class TestGetOpenTradesByTickerWithIntent:
-    """T3.5 (Bug 13.2 / C2): get_open_trades_by_ticker surfaces the
-    live SL intent price from keryx_orders via a LATERAL join.
+class TestGetOpenTradesByTickerWithBrokerMirror:
+    """get_open_trades_by_ticker surfaces live SL + TP prices for the
+    Dashboard read path.
 
-    The Dashboard read path uses this to render the up-to-date SL price
-    instead of the stale exit_settings.stop_loss.price template that was
-    written at trade creation. Operator edits via Keryx UI and IBKR mobile
-    edits update the intent table; this query must lift that into the
-    response payload so the transformer (C3) can prefer it.
+    Source order (COALESCE in SQL): broker mirror (`ibkr_orders.aux_price`
+    / `.limit_price`) → keryx intent (`keryx_orders.intended_price`).
+    Operator edits via IBKR mobile reach the broker mirror via the
+    reconciler; operator edits via Keryx UI reach the intent first
+    (BracketController) and then the broker mirror.
     """
 
     @pytest.mark.asyncio
-    async def test_lateral_join_surfaces_sl_intended_price(self, db):
+    async def test_sl_falls_back_to_intent_when_broker_mirror_absent(self, db):
         from uuid import uuid4
 
         repo = TradeRepository(db)
@@ -234,11 +234,73 @@ class TestGetOpenTradesByTickerWithIntent:
         assert len(trades) == 1
         result = trades[0]
 
-        assert "sl_intended_price" in result, (
-            "get_open_trades_by_ticker must LATERAL-join keryx_orders "
-            "intent row for stop_loss role (Bug 13.2 / C2)"
+        assert "sl_broker_aux_price" in result
+        assert float(result["sl_broker_aux_price"]) == 5985.0
+
+    @pytest.mark.asyncio
+    async def test_sl_prefers_broker_mirror_over_intent(self, db):
+        """When ibkr_orders.aux_price exists (operator edited via mobile),
+        it takes precedence over keryx_orders.intended_price.
+        """
+        from uuid import uuid4
+
+        repo = TradeRepository(db)
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "status": "open",
+                "exit_settings": {"stop_loss": {"price": 5990.0}},
+            }
         )
-        assert float(result["sl_intended_price"]) == 5985.0
+
+        bracket_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO keryx_brackets (id, trade_id, tp_rank, quantity)
+            VALUES ($1, $2, 1, 1)
+            """,
+            bracket_id,
+            trade["id"],
+        )
+        await db.execute(
+            """
+            INSERT INTO keryx_orders (
+                id, trade_id, bracket_id, order_role, order_type,
+                intended_price, intended_quantity, tif,
+                ibkr_order_id, last_confirmed_at
+            ) VALUES (
+                $1, $2, $3, 'stop_loss', 'STP',
+                $4, 1, 'GTC',
+                999, NOW()
+            )
+            """,
+            uuid4(),
+            trade["id"],
+            bracket_id,
+            5985.0,
+        )
+        await db.execute(
+            """
+            INSERT INTO ibkr_orders (
+                ibkr_perm_id, ibkr_order_id, ticker, action, order_type,
+                quantity, aux_price, status, submitted_at, last_status_at
+            ) VALUES ($1, 999, 'MES', 'SELL', 'STP', 1, $2, 'Submitted', NOW(), NOW())
+            """,
+            12345,
+            Decimal("5982.50"),
+        )
+
+        trades = await repo.get_open_trades_by_ticker(ticker="MES")
+        assert len(trades) == 1
+        result = trades[0]
+
+        assert float(result["sl_broker_aux_price"]) == 5982.50, (
+            "broker aux_price (5982.50) must override keryx intent (5985.0)"
+        )
 
 
 class TestGetPendingTrades:
@@ -1679,6 +1741,68 @@ class TestGetPendingTradesByTicker:
         trades = await repo.get_pending_trades_by_ticker("UNKNOWN")
 
         assert trades == []
+
+    @pytest.mark.asyncio
+    async def test_limit_price_prefers_broker_mirror_over_intent(self, db):
+        """When ibkr_orders has a fresher limit_price (operator edited on
+        IBKR mobile), it must take precedence over keryx_orders intent.
+        """
+        from uuid import uuid4
+
+        repo = TradeRepository(db)
+
+        trade_row = await db.fetchrow(
+            """
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
+                entry_price, status, opened_at)
+            VALUES ('MES', 'Test', 'long', 5995.00, 'pending', NOW())
+            RETURNING id
+            """,
+        )
+        trade_id = trade_row["id"]
+
+        bracket_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO keryx_brackets (id, trade_id, tp_rank, quantity)
+            VALUES ($1, $2, 1, 1)
+            """,
+            bracket_id,
+            trade_id,
+        )
+        await db.execute(
+            """
+            INSERT INTO keryx_orders (
+                id, trade_id, bracket_id, order_role, order_type,
+                intended_price, intended_quantity, tif,
+                ibkr_order_id, last_confirmed_at
+            ) VALUES (
+                $1, $2, $3, 'entry', 'LMT',
+                $4, 1, 'GTC',
+                777, NOW()
+            )
+            """,
+            uuid4(),
+            trade_id,
+            bracket_id,
+            Decimal("5995.00"),
+        )
+        await db.execute(
+            """
+            INSERT INTO ibkr_orders (
+                ibkr_perm_id, ibkr_order_id, ticker, action, order_type,
+                quantity, limit_price, status, submitted_at, last_status_at
+            ) VALUES ($1, 777, 'MES', 'BUY', 'LMT', 1, $2, 'Submitted', NOW(), NOW())
+            """,
+            22222,
+            Decimal("5993.25"),
+        )
+
+        trades = await repo.get_pending_trades_by_ticker("MES")
+        assert len(trades) == 1
+        assert float(trades[0]["limit_price"]) == 5993.25, (
+            "broker limit_price (5993.25) must override keryx intent (5995.00)"
+        )
 
 
 class TestUpdatePeakPnl:

@@ -1524,29 +1524,47 @@ class TradeRepository(BaseRepository):
             results.sort(key=lambda x: x.get("opened_at", datetime.min))
             return results
 
-        # LATERAL join keryx_orders for the live SL intent price.
-        # Both brackets carry the same SL price (one trade = one stop, two
-        # parallel brackets), so we pick the first leg by creation order
-        # and surface it as ``sl_intended_price``. The transformer prefers
-        # this over the at-creation exit_settings.stop_loss.price template,
-        # which can become stale once an operator edits via Keryx UI or
-        # IBKR mobile.
+        # LATERAL the broker mirror for live SL + TP prices. Broker
+        # `aux_price` / `limit_price` reflect operator edits made via IBKR
+        # mobile; we fall back to keryx intent for pending trades (no
+        # broker order placed yet) and to NULL when neither exists.
+        # SL: both parallel brackets carry the same stop, so the first
+        # bracket's leg suffices.
         base_query = """
             SELECT
                 t.*,
                 c.qualification_details,
                 ta.source as alert_source,
-                sl_intent.sl_intended_price
+                sl_display.sl_broker_aux_price,
+                tp1.tp_broker_price AS tp1_broker_price,
+                tp2.tp_broker_price AS tp2_broker_price
             FROM keryx_trades t
             LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
             LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
             LEFT JOIN LATERAL (
-                SELECT intended_price AS sl_intended_price
-                FROM keryx_orders
-                WHERE trade_id = t.id AND order_role = 'stop_loss'
-                ORDER BY created_at ASC
+                SELECT COALESCE(io.aux_price, ko.intended_price) AS sl_broker_aux_price
+                FROM keryx_orders ko
+                LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
+                WHERE ko.trade_id = t.id AND ko.order_role = 'stop_loss'
+                ORDER BY ko.created_at ASC
                 LIMIT 1
-            ) sl_intent ON true
+            ) sl_display ON true
+            LEFT JOIN LATERAL (
+                SELECT COALESCE(io.limit_price, ko.intended_price) AS tp_broker_price
+                FROM keryx_brackets b
+                JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'take_profit'
+                LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
+                WHERE b.trade_id = t.id AND b.tp_rank = 1
+                LIMIT 1
+            ) tp1 ON true
+            LEFT JOIN LATERAL (
+                SELECT COALESCE(io.limit_price, ko.intended_price) AS tp_broker_price
+                FROM keryx_brackets b
+                JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'take_profit'
+                LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
+                WHERE b.trade_id = t.id AND b.tp_rank = 2
+                LIMIT 1
+            ) tp2 ON true
             WHERE t.status = 'open'
         """
         params: list[Union[str, datetime, UUID]] = []
@@ -1601,9 +1619,10 @@ class TradeRepository(BaseRepository):
                 tok.limit_price
             FROM keryx_trades t
             LEFT JOIN LATERAL (
-                SELECT intended_price AS limit_price
-                FROM keryx_orders
-                WHERE trade_id = t.id AND order_role = 'entry'
+                SELECT COALESCE(io.limit_price, ko.intended_price) AS limit_price
+                FROM keryx_orders ko
+                LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
+                WHERE ko.trade_id = t.id AND ko.order_role = 'entry'
                 LIMIT 1
             ) tok ON true
             WHERE t.status = 'pending' AND t.ticker = $1

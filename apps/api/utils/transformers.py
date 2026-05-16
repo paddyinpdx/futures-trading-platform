@@ -296,15 +296,12 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
             # Extract stop loss — nested object
             sl_dict = cast("StopLossSettingsDict | None", exit_settings.get("stop_loss"))
             if isinstance(sl_dict, dict):
-                # Prefer live intent from keryx_orders (joined in by
-                # the repo as ``sl_intended_price``) over the at-creation
-                # exit_settings template, which goes stale on every
-                # operator SL edit. Falls back for legacy rows without
-                # intent records.
-                # TODO: extend the same pattern to take_profit targets
-                # below; today only SL is intent-aware.
-                sl_intent = trade.get("sl_intended_price")
-                sl_price = safe_float(sl_intent) if sl_intent is not None else None
+                # Prefer the broker mirror (joined in as ``sl_broker_aux_price``,
+                # COALESCEd against keryx intent). exit_settings is the
+                # at-creation template — used only as a last-resort fallback
+                # for legacy rows that have no intent or broker leg.
+                sl_broker = trade.get("sl_broker_aux_price")
+                sl_price = safe_float(sl_broker) if sl_broker is not None else None
                 if sl_price is None:
                     sl_price = safe_float(sl_dict.get("price"))
                 stop = {
@@ -318,18 +315,40 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
             direction = trade.get("direction", "long")
             is_long = direction in ("long", "bullish")
 
+            # Broker mirror prices indexed by tp_rank (1-based). Slot 0 is
+            # tp_rank=1, slot 1 is tp_rank=2. `target.level` carries the
+            # structural name (e.g. "POC", "fallback", "remainder") — never
+            # "tp1"/"tp2" — so the only safe broker overlay key is array
+            # position. This matches BracketController's tp_rank = i+1
+            # assignment from the same JSONB list.
+            tp_broker_by_rank: list[Any] = [
+                trade.get("tp1_broker_price"),
+                trade.get("tp2_broker_price"),
+            ]
+
             # Extract targets from unified targets[] list
             targets_list = exit_settings.get("targets")
             if targets_list and isinstance(targets_list, list) and entry_price:
                 targets = []
-                for target in targets_list:
+                for i, target in enumerate(targets_list):
                     if not isinstance(target, dict):
                         continue
                     points = safe_float(target.get("points"))
                     qty_raw = target.get("quantity", 0)
                     qty = int(qty_raw) if isinstance(qty_raw, (int, float)) else 0
                     if points:
-                        price = entry_price + points if is_long else entry_price - points
+                        # The 'remainder' slot is a display-only synthetic
+                        # target with no bracket and no broker order.
+                        is_remainder = target.get("level") == "remainder"
+                        broker_price = (
+                            safe_float(tp_broker_by_rank[i])
+                            if not is_remainder and i < len(tp_broker_by_rank)
+                            else None
+                        )
+                        if broker_price is not None:
+                            price = broker_price
+                        else:
+                            price = entry_price + points if is_long else entry_price - points
                         level: dict[str, Any] = {
                             "name": target.get("level", "custom"),
                         }

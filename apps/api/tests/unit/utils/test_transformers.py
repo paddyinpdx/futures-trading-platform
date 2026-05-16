@@ -307,20 +307,14 @@ class TestTransformTargetFields:
         assert result["price_profit_target"] is None
         assert result["targets"] is None
 
-    def test_prefers_sl_intended_price_over_exit_settings(self):
-        """T3.3 (Bug 13.2 / C3): when the repo provides ``sl_intended_price``
-        (the live keryx_orders intent), the transformer must surface
-        it as the canonical SL price — even when ``exit_settings.stop_loss.price``
-        carries a stale value.
+    def test_prefers_sl_broker_aux_price_over_exit_settings(self):
+        """When the repo surfaces ``sl_broker_aux_price`` (broker mirror
+        COALESCEd against keryx intent), the transformer must use it as
+        the canonical SL price.
 
-        This is the Dashboard read path: operator edits SL via Keryx UI or
-        IBKR mobile, the intent table updates immediately (router via
-        BracketController, mobile via the reconciler), but
-        ``exit_settings.stop_loss.price`` still carries whatever value was
-        written at trade creation. Dashboard reads must prefer the live
-        intent.
-
-        Today this fails — the transformer reads exit_settings exclusively.
+        Operator edits SL via Keryx UI or IBKR mobile → reconciler refreshes
+        ``ibkr_orders.aux_price`` → repo COALESCE picks it up; the
+        at-creation ``exit_settings.stop_loss.price`` template stays stale.
         """
         trade = {
             "entry_price": Decimal("6000.00"),
@@ -328,19 +322,15 @@ class TestTransformTargetFields:
             "exit_settings": {
                 "stop_loss": {"price": 5990.0, "level": "stale-template"},
             },
-            "sl_intended_price": 5985.0,
+            "sl_broker_aux_price": 5985.0,
         }
         result = transform_target_fields(trade)
 
-        assert result["stop"]["price"] == 5985.0, (
-            "intent SL (5985.0) must override exit_settings (5990.0) — "
-            "exit_settings is the at-creation template, intent is the live value"
-        )
+        assert result["stop"]["price"] == 5985.0
 
-    def test_falls_back_to_exit_settings_when_intent_missing(self):
-        """T3.3 (pair, legacy fallback): trades created before migration 145
-        have no intent rows. The transformer must fall back to the
-        exit_settings stop_loss.price so legacy rows render correctly.
+    def test_falls_back_to_exit_settings_when_broker_missing(self):
+        """Legacy rows without any keryx_orders/ibkr_orders rows must still
+        render from the at-creation exit_settings template.
         """
         trade = {
             "entry_price": Decimal("6000.00"),
@@ -348,7 +338,7 @@ class TestTransformTargetFields:
             "exit_settings": {
                 "stop_loss": {"price": 5990.0},
             },
-            # No sl_intended_price — pre-migration row.
+            # No sl_broker_aux_price — pre-migration row.
         }
         result = transform_target_fields(trade)
 
@@ -437,6 +427,74 @@ class TestTransformTargetFields:
 
         assert result["stop"]["price"] == 5985.0
         assert result["price_profit_target"] == 6010.0
+
+    def test_prefers_tp_broker_prices_over_points_derivation(self):
+        """``tp{1,2}_broker_price`` (broker mirror COALESCEd with intent)
+        overrides the entry+points derivation when present, irrespective of
+        what level name the JSONB target carries.
+
+        Production target levels are structural ("POC", "D8EMA", "VAH",
+        "fallback") — never "tp1"/"tp2" — so the broker overlay must key
+        on JSONB array position (which matches BracketController's
+        tp_rank = i+1 assignment), not on `target.level`.
+        """
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {"points": 10.0, "quantity": 1, "level": "POC", "status": "pending"},
+                    {"points": 25.0, "quantity": 1, "level": "D8EMA", "status": "pending"},
+                ]
+            },
+            "tp1_broker_price": 6012.5,  # operator moved it +2.5
+            "tp2_broker_price": 6027.0,  # operator moved it +2.0
+        }
+        result = transform_target_fields(trade)
+
+        assert result["targets"][0]["price"] == 6012.5
+        assert result["targets"][1]["price"] == 6027.0
+
+    def test_tp_broker_overlay_works_for_fallback_level_name(self):
+        """Regression: the overlay must map by tp_rank/index, not by level
+        string. ``level: 'fallback'`` is the canonical name when no key
+        level was found at trade creation — and it's still TP slot 1.
+        """
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {"points": 10.0, "quantity": 1, "level": "fallback", "status": "pending"},
+                ]
+            },
+            "tp1_broker_price": 6012.5,
+        }
+        result = transform_target_fields(trade)
+
+        assert result["targets"][0]["price"] == 6012.5
+
+    def test_tp_remainder_falls_through_to_points(self):
+        """Remainder targets have no bracket, so no broker price exists —
+        they must continue to render via entry+points even when the
+        adjacent broker slot reports a price.
+        """
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {"points": 10.0, "quantity": 1, "level": "POC", "status": "pending"},
+                    {"points": 50.0, "quantity": 1, "level": "remainder", "status": "pending"},
+                ]
+            },
+            "tp1_broker_price": 6012.5,
+            "tp2_broker_price": 6049.0,  # phantom — remainder must ignore this
+        }
+        result = transform_target_fields(trade)
+
+        assert result["targets"][0]["price"] == 6012.5
+        assert result["targets"][1]["price"] == 6050.0
 
     def test_filled_targets_included_with_status(self):
         """Filled targets are included so closed trade cards can show them."""

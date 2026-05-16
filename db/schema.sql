@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict Qq1VDvBfFlqdKsfjiwZ07gmFocNmlS02hIJHlV9FgXHax1g8zWvfEbgwk8qwzJJ
+\restrict jl0N5DxvbjhDfSiFktrAMQRPMb09msrZmtynC4vFwUuQRi7Es99OKya5SRDt39A
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -523,9 +523,6 @@ CREATE TABLE public.keryx_brackets (
     trade_id uuid NOT NULL,
     tp_rank integer NOT NULL,
     quantity integer NOT NULL,
-    ibkr_entry_order_id bigint,
-    ibkr_stop_order_id bigint,
-    ibkr_tp_order_id bigint,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT trade_brackets_quantity_check CHECK ((quantity > 0)),
@@ -554,27 +551,6 @@ COMMENT ON COLUMN public.keryx_brackets.tp_rank IS 'Which TP slot this bracket s
 --
 
 COMMENT ON COLUMN public.keryx_brackets.quantity IS 'Contracts on this bracket. parent_qty == sl_qty == tp_qty within a bracket.';
-
-
---
--- Name: COLUMN keryx_brackets.ibkr_entry_order_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.keryx_brackets.ibkr_entry_order_id IS 'IBKR orderId for the parent (entry) order of this bracket.';
-
-
---
--- Name: COLUMN keryx_brackets.ibkr_stop_order_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.keryx_brackets.ibkr_stop_order_id IS 'IBKR orderId for this bracket''s stop loss leg.';
-
-
---
--- Name: COLUMN keryx_brackets.ibkr_tp_order_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.keryx_brackets.ibkr_tp_order_id IS 'IBKR orderId for this bracket''s take-profit leg.';
 
 
 --
@@ -2203,5 +2179,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Qq1VDvBfFlqdKsfjiwZ07gmFocNmlS02hIJHlV9FgXHax1g8zWvfEbgwk8qwzJJ
+\unrestrict jl0N5DxvbjhDfSiFktrAMQRPMb09msrZmtynC4vFwUuQRi7Es99OKya5SRDt39A
 

@@ -15,8 +15,11 @@ from uuid import UUID
 from ib_async import CommissionReport, Fill
 from ib_async import Trade as IBTrade
 
+import pytz
+
 from constants.ibkr import DRIFT_TOLERANCE, broker_price_for_role
 from domain.types import IbkrExecutionInput
+from events import TradeSettingsChangedEvent, get_event_bus
 from repositories.base import DbConnection
 from repositories.ibkr_executions import IbkrExecutionsRepository
 from repositories.ibkr_orders import IbkrOrderInput, IbkrOrdersRepository
@@ -786,6 +789,14 @@ class IBKRExecutionService:
 
         try:
             await self._orders_repo.upsert(data)
+            # Detect operator price edit (mobile app, TWS, etc.) so the
+            # dashboard can update without a manual refresh. cached is the
+            # *previous* state; if either price differs, fire a settings
+            # event. First-sight orders skip the broadcast — they're Keryx-
+            # placed and the UI already shows that intent.
+            price_changed = cached is not None and (
+                cached[3] != current_aux_price or cached[4] != current_limit_price
+            )
             self._order_event_cache[perm_id] = (
                 status_str,
                 filled_qty,
@@ -799,6 +810,8 @@ class IBKRExecutionService:
                 f"{data['action']} {data['quantity']} {data['order_type']} "
                 f"status={status_str} (trade_id={trade_id})"
             )
+            if price_changed and trade_id is not None:
+                await self._broadcast_trade_settings_changed(trade_id)
         except Exception as e:  # noqa: BLE001 - persistence failure must not crash callback
             log_error(f"Failed to upsert IBKR order (perm_id={perm_id}): {e}")
             return
@@ -817,6 +830,24 @@ class IBKRExecutionService:
                 log_error(
                     f"_store_order_event: pending-clear check failed for order_id={order_id}: {e}"
                 )
+
+    async def _broadcast_trade_settings_changed(self, trade_id: UUID) -> None:
+        """Push a TradeSettingsChangedEvent so the dashboard reflects the
+        new SL/TP/limit price without a manual refresh.
+
+        Failures here must not crash the IBKR event handler — broadcast is
+        best-effort.
+        """
+        try:
+            trade = await self._trade_repo.get_trade_by_id(trade_id)
+            if trade is None:
+                return
+            await get_event_bus().publish(
+                "TradeSettingsChangedEvent",
+                TradeSettingsChangedEvent(trade=trade, timestamp=datetime.now(pytz.UTC)),
+            )
+        except Exception as e:  # noqa: BLE001 — broadcast must not crash the callback
+            log_error(f"_broadcast_trade_settings_changed failed (trade_id={trade_id}): {e}")
 
     async def _maybe_clear_pending_on_confirmation(
         self,
