@@ -674,7 +674,7 @@ async def _seed_mirror_for_oid(
 
     The reconciler refreshes broker prices on rows it can match by
     ibkr_order_id. Tests seed the mirror directly so they don't depend on
-    the IBKRExecutionService event-handler path, which has its own
+    the IBKREventService event-handler path, which has its own
     coverage.
     """
     await db.execute(

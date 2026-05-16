@@ -71,7 +71,7 @@ class IBKRClient:
         self._ib = IB()
         self._tickers: dict[str, Ticker] = {}
         self._connected = False
-        self._orders: dict[int, IBTrade] = {}
+        self._ibkr_trades_cache: dict[int, IBTrade] = {}
         # Cache qualified contracts so order methods don't need to re-qualify
         self._qualified_contracts: dict[str, Contract] = {}
         # Resolved contract tickers (e.g., "MNQM6") from IBKR qualification
@@ -126,7 +126,21 @@ class IBKRClient:
             # Recover open orders from previous session (survives restarts)
             await self._recover_open_orders()
 
-            # Register fill/commission event handlers (remove first to prevent duplicates on reconnect)
+            # ib_async event subscriptions live HERE — every Keryx-side
+            # consumer of an IBKR event hangs off one of these. The internal
+            # handlers below dispatch to per-event callback slots; main.py
+            # binds those slots at startup:
+            #
+            #   execDetailsEvent       → _on_fill_callback         (IBKREventService)
+            #   commissionReportEvent  → _on_commission_callback   (IBKREventService)
+            #   openOrderEvent  ┐
+            #                   ├─ shared _on_order_event_callback (IBKREventService)
+            #   orderStatusEvent┘
+            #   errorEvent             → _on_error_event_callback  (IBKROrdersReconciliationService)
+            #   disconnectedEvent      → _on_disconnect            (handled inline, no slot)
+            #
+            # If a new ib_async event needs handling, add the subscription
+            # here and a callback slot; do NOT subscribe from a service.
             self._ib.execDetailsEvent -= self._on_exec_details
             self._ib.commissionReportEvent -= self._on_commission_report
             self._ib.openOrderEvent -= self._on_order_event
@@ -300,7 +314,7 @@ class IBKRClient:
                 order.orderRef = order_ref
             ib_trade = self._ib.placeOrder(contract, order)
             order_id: int = ib_trade.order.orderId  # ib_async types as Any
-            self._orders[order_id] = ib_trade
+            self._ibkr_trades_cache[order_id] = ib_trade
             ref_suffix = f" ref={order_ref}" if order_ref else ""
             log_info(
                 f"IBKR market order placed: {action} {quantity} {ticker} "
@@ -352,7 +366,7 @@ class IBKRClient:
             )
             ib_trade = self._ib.placeOrder(contract, order)
             order_id: int = ib_trade.order.orderId
-            self._orders[order_id] = ib_trade
+            self._ibkr_trades_cache[order_id] = ib_trade
             log_info(
                 f"IBKR stop order placed: {action} {quantity} {ticker} "
                 f"@ ${stop_price:.2f} (orderId={order_id})"
@@ -507,7 +521,7 @@ class IBKRClient:
             for order in (parent_order, sl_order, tp_order):
                 ib_trade = self._ib.placeOrder(contract, order)
                 placed.append(ib_trade)
-                self._orders[int(order.orderId)] = ib_trade
+                self._ibkr_trades_cache[int(order.orderId)] = ib_trade
         except Exception as e:  # noqa: BLE001 — IBKR placement failure
             log_error(f"Native bracket placement failed for {ticker}: {e}")
             for ib_trade in placed:
@@ -584,7 +598,7 @@ class IBKRClient:
             log_warning(f"Cannot modify order: not connected (orderId={order_id})")
             return False
 
-        ib_trade = self._orders.get(order_id)
+        ib_trade = self._ibkr_trades_cache.get(order_id)
         if not ib_trade:
             log_error(f"modify_order: orderId={order_id} not found in tracked orders")
             return False
@@ -637,7 +651,7 @@ class IBKRClient:
             log_warning(f"Cannot cancel order: not connected (orderId={order_id})")
             return False
 
-        ib_trade = self._orders.get(order_id)
+        ib_trade = self._ibkr_trades_cache.get(order_id)
         if not ib_trade:
             log_error(f"Order {order_id} not found in tracked orders")
             return False
@@ -664,7 +678,7 @@ class IBKRClient:
         if not self.is_connected():
             return None
 
-        ib_trade = self._orders.get(order_id)
+        ib_trade = self._ibkr_trades_cache.get(order_id)
         if not ib_trade:
             return None
 
@@ -688,7 +702,7 @@ class IBKRClient:
             return 0
 
         cancelled = 0
-        for order_id, ib_trade in list(self._orders.items()):
+        for order_id, ib_trade in list(self._ibkr_trades_cache.items()):
             status = ib_trade.orderStatus.status
             if status in ("PreSubmitted", "Submitted", "ApiPending"):
                 try:
@@ -848,7 +862,7 @@ class IBKRClient:
     async def get_all_trades(self) -> list[IBTrade]:
         """Return every IBTrade ib_async knows about for the session.
 
-        Used by IBKRExecutionService.sync_orders to reconcile the persisted
+        Used by IBKREventService.sync_orders to reconcile the persisted
         order log against the broker's view on connect. Includes open AND
         completed orders. reqCompletedOrders retains ~24h on IBKR's side, so
         live event capture still has to do the heavy lifting for multi-day
@@ -977,7 +991,7 @@ class IBKRClient:
 
         Used by the reconciliation poller to detect orphan orders that aren't
         tracked by any Keryx open trade. Queries the gateway directly rather
-        than relying on the local _orders cache, since that cache can hold
+        than relying on the local _ibkr_trades_cache cache, since that cache can hold
         stale entries for orders already filled or cancelled.
         """
         if not self.is_connected():
@@ -996,7 +1010,7 @@ class IBKRClient:
             return []
 
     async def find_broker_order(self, order_id: int) -> Optional[BrokerOpenOrderDict]:
-        """Return a projection of a single order from the local ``_orders``
+        """Return a projection of a single order from the local ``_ibkr_trades_cache``
         cache by ID, or None if no order with that id is tracked.
 
         **This reads the LOCAL CACHE, not the broker.** The name is a
@@ -1014,7 +1028,7 @@ class IBKRClient:
         """
         if not self.is_connected():
             return None
-        ib_trade = self._orders.get(int(order_id))
+        ib_trade = self._ibkr_trades_cache.get(int(order_id))
         if ib_trade is None:
             return None
         try:
@@ -1075,7 +1089,7 @@ class IBKRClient:
 
     async def _recover_open_orders(self) -> None:
         """
-        Re-populate _orders dict from IBKR's open orders.
+        Re-populate _ibkr_trades_cache dict from IBKR's open orders.
 
         Called on connect/reconnect to recover orders placed before a restart.
         Uses reqOpenOrdersAsync() to explicitly query the gateway rather than
@@ -1089,8 +1103,8 @@ class IBKRClient:
             recovered = 0
             for ib_trade in open_trades:
                 order_id: int = ib_trade.order.orderId
-                if order_id not in self._orders:
-                    self._orders[order_id] = ib_trade
+                if order_id not in self._ibkr_trades_cache:
+                    self._ibkr_trades_cache[order_id] = ib_trade
                     recovered += 1
 
             if recovered > 0:
@@ -1144,7 +1158,7 @@ class IBKRClient:
             self._ib.disconnect()
         self._connected = False
         self._tickers.clear()
-        self._orders.clear()
+        self._ibkr_trades_cache.clear()
         self._qualified_contracts.clear()
         log_info("Disconnected from IBKR Gateway")
 

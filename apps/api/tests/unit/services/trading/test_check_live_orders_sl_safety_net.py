@@ -1,6 +1,6 @@
 """Tests for check_live_orders' per-bracket SL safety-net.
 
-The execDetailsEvent → IBKRExecutionService → handle_sl_fill path is the
+The execDetailsEvent → IBKREventService → handle_sl_fill path is the
 authoritative path for bracket SL fills. check_live_orders polls IBKR
 periodically and catches missed events (reconnect, dropped event, etc.).
 

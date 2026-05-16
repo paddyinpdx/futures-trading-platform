@@ -952,7 +952,7 @@ class TradeService:
         """
         Complete a trade close after IBKR fill confirmation.
 
-        Called by IBKRExecutionService when the exit order is fully filled.
+        Called by IBKREventService when the exit order is fully filled.
         Reads the stashed ibkr_pending_exit_reason and delegates to _execute_close.
 
         Args:
@@ -1131,7 +1131,7 @@ class TradeService:
     ) -> None:
         """Handle a TP limit order fill slice from IBKR.
 
-        Called per-slice by IBKRExecutionService. Delegates to
+        Called per-slice by IBKREventService. Delegates to
         ``_handle_bracket_exit_fill(kind="tp")`` for the shared
         per-bracket bookkeeping path.
         """
@@ -2309,7 +2309,7 @@ class TradeService:
                 # produces a bogus "trade closed, $0 profit" announcement.
 
             # Per-bracket SL safety net for missed execDetailsEvent. The
-            # event-driven path (IBKRExecutionService → handle_sl_fill) is
+            # event-driven path (IBKREventService → handle_sl_fill) is
             # authoritative; this catches fills that landed at IBKR but didn't
             # reach us (reconnect, dropped event, etc.).
             #

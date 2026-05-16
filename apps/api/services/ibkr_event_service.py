@@ -1,8 +1,27 @@
 """
-IBKR Execution Service
+IBKR Event Service — order-lifecycle and execution event handlers.
 
-Captures IBKR fill/execution details and persists them to DB.
-Registers as fill/commission callback on IBKRClient.
+Owns the Keryx-side persistence for four of ib_async's five
+subscribed event streams. The fifth (`errorEvent`) is owned by
+`IBKROrdersReconciliationService` because rejections are tightly
+coupled to the pending-modify lifecycle the reconciler manages.
+
+| ib_async event           | Handler here              | Persists to        |
+|--------------------------|---------------------------|--------------------|
+| `execDetailsEvent`       | `on_fill` → `_store_fill` | `ibkr_executions`  |
+| `commissionReportEvent`  | `on_commission`           | `ibkr_executions`  |
+| `openOrderEvent`         | `on_order_event`          | `ibkr_orders`      |
+| `orderStatusEvent`       | `on_order_event` (shared) | `ibkr_orders`      |
+
+Writes here are downstream of IBKR — the broker-mirror tables
+(`ibkr_orders`, `ibkr_executions`) are written here; the Keryx-intent
+tables (`keryx_trades`, `keryx_orders`, `keryx_brackets`) are NOT.
+See `CLAUDE.md` §"keryx_orders vs ibkr_orders".
+
+All five raw subscriptions live in `IBKRClient.connect()` —
+`client.py:130-139` is the single source of truth for which ib_async
+events Keryx listens to. This service registers as callbacks on the
+client; it does not subscribe to ib_async events directly.
 """
 
 import asyncio
@@ -57,8 +76,14 @@ _IB_TO_KERYX: dict[str, str] = {"MES": "MES", "MNQ": "MNQ"}
 _IBKR_TERMINAL_ORDER_STATUSES = frozenset({"Filled", "Cancelled", "ApiCancelled", "Inactive"})
 
 
-class IBKRExecutionService:
-    """Captures and stores IBKR execution fills."""
+class IBKREventService:
+    """Persists IBKR order-lifecycle and execution events to the broker mirror.
+
+    See the module docstring for the four ib_async events this service
+    handles and the routing table. The class is wired to `IBKRClient`'s
+    callback slots in `main.py`; it is never instantiated by routers or
+    by Keryx action paths.
+    """
 
     def __init__(self, db: DbConnection) -> None:
         self._db = db

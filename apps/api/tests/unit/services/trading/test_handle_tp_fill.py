@@ -1,6 +1,6 @@
 """Tests for TradeService.handle_tp_fill (TP limit order fill from IBKR).
 
-handle_tp_fill is called per-slice by IBKRExecutionService when a TP
+handle_tp_fill is called per-slice by IBKREventService when a TP
 limit order on one of the trade's native brackets fills. Each fill:
 - triggers partial_close_trade (Keryx-side accounting)
 - on the final slice (is_final=True) marks the bracket row 'closed';

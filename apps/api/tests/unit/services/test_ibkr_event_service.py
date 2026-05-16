@@ -1,5 +1,5 @@
 """
-Unit tests for IBKRExecutionService._reconcile_exit_fill().
+Unit tests for IBKREventService._reconcile_exit_fill().
 
 Tests that stop, exit, and entry order fills are correctly handled:
 
@@ -30,7 +30,7 @@ from uuid import uuid4
 
 import pytest
 
-from services.ibkr_execution_service import IBKRExecutionService
+from services.ibkr_event_service import IBKREventService
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ def mock_db():
 
 @pytest.fixture
 def service(mock_db):
-    svc = IBKRExecutionService(mock_db)
+    svc = IBKREventService(mock_db)
     svc._trade_repo = MagicMock()
     svc._trade_repo.get_trade_by_id = AsyncMock()
     svc._trade_repo.reconcile_exit_by_order_id = AsyncMock()
@@ -1245,7 +1245,7 @@ class TestReconcileExitFillFinalizeFailureSurfacing:
         async def _capture_push(*, title, message, priority=0, **_kwargs):
             captured_pushes.append({"title": title, "message": message, "priority": priority})
 
-        monkeypatch.setattr("services.ibkr_execution_service.send_push", _capture_push)
+        monkeypatch.setattr("services.ibkr_event_service.send_push", _capture_push)
 
         # Should NOT raise — the outer except catches.
         await service._reconcile_exit_fill(trade_id, 200, 6050.00, cum_qty=2.0, avg_price=6050.0)
@@ -1280,7 +1280,7 @@ class TestReconcileExitFillFinalizeFailureSurfacing:
         async def _push_blows_up(**_kwargs):
             raise RuntimeError("pushover quota exceeded")
 
-        monkeypatch.setattr("services.ibkr_execution_service.send_push", _push_blows_up)
+        monkeypatch.setattr("services.ibkr_event_service.send_push", _push_blows_up)
 
         # Original ValueError must not propagate; push failure must not propagate.
         await service._reconcile_exit_fill(trade_id, 200, 6050.00, cum_qty=2.0, avg_price=6050.0)
@@ -1305,7 +1305,7 @@ def _make_commission_report(
 
 
 class TestStoreCommission:
-    """``IBKRExecutionService._store_commission`` is the persistence half
+    """``IBKREventService._store_commission`` is the persistence half
     of the ``commissionReportEvent`` chain. IBKR sends commission +
     realized P&L asynchronously, separately from the original
     execDetails fill — so we have to UPDATE the previously-inserted

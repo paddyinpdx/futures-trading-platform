@@ -153,7 +153,7 @@ class IbkrExecutionsRepository(BaseRepository):
         """Find close-side fills that the reconciler should claim for ``trade_id``.
 
         Returns fills that are EITHER unattributed (``keryx_trade_id IS NULL``)
-        OR already eagerly attributed to this trade by ``IBKRExecutionService.
+        OR already eagerly attributed to this trade by ``IBKREventService.
         _resolve_trade_id_from_fill``. The two-source union is what lets the
         eager-attribution path pre-link manual TWS exits without breaking the
         reconciler's auto-close-on-flat sweep.

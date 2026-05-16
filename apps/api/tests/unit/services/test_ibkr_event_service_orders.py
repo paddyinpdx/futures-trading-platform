@@ -1,4 +1,4 @@
-"""Unit tests for IBKRExecutionService._store_order_event().
+"""Unit tests for IBKREventService._store_order_event().
 
 Covers the IBTrade → ibkr_orders upsert path: the projection of
 ib_async fields onto the repository input, the ibkr_perm_id=0 skip rule, and
@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import pytest
 
-from services.ibkr_execution_service import IBKRExecutionService
+from services.ibkr_event_service import IBKREventService
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def mock_db():
 
 @pytest.fixture
 def service(mock_db):
-    svc = IBKRExecutionService(mock_db)
+    svc = IBKREventService(mock_db)
     # Replace repos with mocks so we can assert calls without hitting a DB.
     svc._orders_repo = MagicMock()
     svc._orders_repo.upsert = AsyncMock(return_value=uuid4())

@@ -21,7 +21,7 @@ import pytest
 from constants.market import PT_TZ
 from context import TimeContext
 from schemas.system_config import SystemConfig
-from services.ibkr_execution_service import IBKRExecutionService
+from services.ibkr_event_service import IBKREventService
 from services.trading.trade_logger import enable_skip_mode, disable_skip_mode
 from services.trading.trade_monitoring_service import TradeMonitoringService
 from services.trading.trade_service import TradeService
@@ -39,7 +39,7 @@ def _make_mock_logger():
     return mock_logger
 
 
-def _attach_bracket_synth(service: IBKRExecutionService, trade: dict) -> None:
+def _attach_bracket_synth(service: IBKREventService, trade: dict) -> None:
     """Wire `service._trade_repo.find_bracket_by_order_id` to return a synthesized
     bracket dict when the queried order_id matches the trade's stop.
 
@@ -297,7 +297,7 @@ class TestExitReconciliationLogs:
         order?" via `get_by_ibkr_order_id`, so the mock wires that path.
         """
         mock_db = MagicMock()
-        service = IBKRExecutionService(mock_db)
+        service = IBKREventService(mock_db)
 
         trade_id = uuid4()
         trade = {
@@ -329,7 +329,7 @@ class TestExitReconciliationLogs:
         mock_logger = _make_mock_logger()
 
         with patch(
-            "services.ibkr_execution_service.TradeLogger",
+            "services.ibkr_event_service.TradeLogger",
             return_value=mock_logger,
         ):
             await service._reconcile_exit_fill(trade_id, 200, 6058.00)
@@ -343,7 +343,7 @@ class TestExitReconciliationLogs:
     async def test_reconcile_no_slippage_no_log(self):
         """When fill price matches expected, no EXIT RECONCILED log is written."""
         mock_db = MagicMock()
-        service = IBKRExecutionService(mock_db)
+        service = IBKREventService(mock_db)
 
         trade_id = uuid4()
         fill_price = 6050.00
@@ -374,7 +374,7 @@ class TestExitReconciliationLogs:
         mock_logger = _make_mock_logger()
 
         with patch(
-            "services.ibkr_execution_service.TradeLogger",
+            "services.ibkr_event_service.TradeLogger",
             return_value=mock_logger,
         ):
             await service._reconcile_exit_fill(trade_id, 200, fill_price)
@@ -386,7 +386,7 @@ class TestExitReconciliationLogs:
     async def test_reconcile_entry_fill_no_log(self):
         """Entry order fills should not produce any EXIT RECONCILED log."""
         mock_db = MagicMock()
-        service = IBKRExecutionService(mock_db)
+        service = IBKREventService(mock_db)
 
         trade_id = uuid4()
         trade = {
@@ -407,7 +407,7 @@ class TestExitReconciliationLogs:
         mock_logger = _make_mock_logger()
 
         with patch(
-            "services.ibkr_execution_service.TradeLogger",
+            "services.ibkr_event_service.TradeLogger",
             return_value=mock_logger,
         ):
             await service._reconcile_exit_fill(trade_id, 100, 6050.00)

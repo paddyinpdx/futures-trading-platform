@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional, cast
 
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
-    from services.ibkr_execution_service import IBKRExecutionService
+    from services.ibkr_event_service import IBKREventService
     from services.ibkr_orders_reconciliation_service import IBKROrdersReconciliationService
     from services.ibkr_positions_reconciliation_service import IBKRPositionsReconciliationService
 
@@ -54,7 +54,7 @@ db_pool: Optional[asyncpg.Pool] = None
 trading_engine: Optional[TradeService] = None
 ibkr_client: Optional["IBKRClient"] = None
 price_provider: Optional[DbPriceProvider] = None
-ibkr_execution_service: Optional["IBKRExecutionService"] = None
+ibkr_event_service: Optional["IBKREventService"] = None
 ibkr_positions_reconciliation_service: Optional["IBKRPositionsReconciliationService"] = None
 ibkr_orders_reconciliation_service: Optional["IBKROrdersReconciliationService"] = None
 
@@ -213,22 +213,20 @@ async def get_db_pool():
                     )
 
                     # Initialize IBKR execution service for fill capture
-                    from services.ibkr_execution_service import (
-                        IBKRExecutionService as _IBKRExecutionService,
+                    from services.ibkr_event_service import (
+                        IBKREventService as _IBKREventService,
                     )
 
-                    global ibkr_execution_service
-                    ibkr_execution_service = _IBKRExecutionService(db_pool)
-                    ibkr_client.set_fill_callback(ibkr_execution_service.on_fill)
-                    ibkr_client.set_commission_callback(ibkr_execution_service.on_commission)
-                    ibkr_client.set_order_event_callback(ibkr_execution_service.on_order_event)
-                    ibkr_execution_service.set_finalize_callback(trading_engine.finalize_close)
-                    ibkr_execution_service.set_tp_fill_callback(trading_engine.handle_tp_fill)
-                    ibkr_execution_service.set_sl_fill_callback(trading_engine.handle_sl_fill)
-                    ibkr_execution_service.set_entry_fill_callback(
-                        trading_engine.bracket.on_entry_fill
-                    )
-                    ibkr_execution_service.set_manual_close_fill_callback(
+                    global ibkr_event_service
+                    ibkr_event_service = _IBKREventService(db_pool)
+                    ibkr_client.set_fill_callback(ibkr_event_service.on_fill)
+                    ibkr_client.set_commission_callback(ibkr_event_service.on_commission)
+                    ibkr_client.set_order_event_callback(ibkr_event_service.on_order_event)
+                    ibkr_event_service.set_finalize_callback(trading_engine.finalize_close)
+                    ibkr_event_service.set_tp_fill_callback(trading_engine.handle_tp_fill)
+                    ibkr_event_service.set_sl_fill_callback(trading_engine.handle_sl_fill)
+                    ibkr_event_service.set_entry_fill_callback(trading_engine.bracket.on_entry_fill)
+                    ibkr_event_service.set_manual_close_fill_callback(
                         trading_engine.handle_manual_close_fill
                     )
 
@@ -236,7 +234,7 @@ async def get_db_pool():
                     # roundtrip doesn't delay the API accepting webhooks.
                     async def _initial_order_sync() -> None:
                         try:
-                            synced = await ibkr_execution_service.sync_orders()
+                            synced = await ibkr_event_service.sync_orders()
                             log_info(f"IBKR order capture: initial sync persisted {synced} orders")
                         except Exception as e:  # noqa: BLE001 - non-fatal background task
                             log_error(f"IBKR order capture: initial sync failed: {e}")

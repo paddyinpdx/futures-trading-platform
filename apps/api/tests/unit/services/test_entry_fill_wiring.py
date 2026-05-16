@@ -1,10 +1,10 @@
-"""End-to-end wiring test: IBKRExecutionService → BracketController.on_entry_fill.
+"""End-to-end wiring test: IBKREventService → BracketController.on_entry_fill.
 
 main.py registers BracketController.on_entry_fill as the entry-fill callback
-on IBKRExecutionService. Each side has its own unit tests, but their
+on IBKREventService. Each side has its own unit tests, but their
 *signatures* could drift independently and the unit tests would still pass.
 This test pins the contract: hand the real BracketController.on_entry_fill
-to IBKRExecutionService.set_entry_fill_callback, simulate a per-bracket
+to IBKREventService.set_entry_fill_callback, simulate a per-bracket
 fill, and verify the bracket controller transitions the bracket to 'open'.
 
 Why this matters: if the callback signature drifts (e.g., one side adds an
@@ -30,7 +30,7 @@ import pytest
 
 from repositories import Repositories
 from repositories.trades import TradeRepository
-from services.ibkr_execution_service import IBKRExecutionService
+from services.ibkr_event_service import IBKREventService
 from services.trading.bracket_controller import BracketController
 from services.trading.trade_logger import (
     TradeLogger,
@@ -121,10 +121,10 @@ async def _insert_pending_trade(db, *, quantity: int = 2):
 
 
 class TestEntryFillCallbackWiring:
-    """Locks the signature contract between IBKRExecutionService and BracketController.
+    """Locks the signature contract between IBKREventService and BracketController.
 
     main.py does:
-        ibkr_execution_service.set_entry_fill_callback(
+        ibkr_event_service.set_entry_fill_callback(
             trading_engine.bracket.on_entry_fill
         )
 
@@ -157,7 +157,7 @@ class TestEntryFillCallbackWiring:
         assert len(brackets) == 2
         first_parent_oid = int(brackets[0]["ibkr_entry_order_id"])
 
-        exec_service = IBKRExecutionService(db)
+        exec_service = IBKREventService(db)
         exec_service._trade_repo = repo
         exec_service._exec_repo = MagicMock()
         exec_service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
@@ -204,7 +204,7 @@ class TestEntryFillCallbackWiring:
         )
         first_parent_oid = int(brackets[0]["ibkr_entry_order_id"])
 
-        exec_service = IBKRExecutionService(db)
+        exec_service = IBKREventService(db)
         exec_service._trade_repo = repo
         exec_service._exec_repo = MagicMock()
         exec_service._exec_repo.get_order_vwap = AsyncMock(return_value=None)

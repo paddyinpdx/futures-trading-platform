@@ -241,17 +241,17 @@ async def sync_broker_executions(
 
     Useful for backfilling fills that may have been missed.
 
-    Uses the GLOBAL `ibkr_execution_service` (initialized in main.py with
+    Uses the GLOBAL `ibkr_event_service` (initialized in main.py with
     bracket-fill callbacks wired). A fresh instance — as the legacy code did
     — would have all callback slots at None and silently drop bracket SL/TP
     fills when `_reconcile_exit_fill` reaches the per-bracket dispatch.
     """
-    from main import ibkr_execution_service
+    from main import ibkr_event_service
 
-    if ibkr_execution_service is None:
+    if ibkr_event_service is None:
         return BrokerSyncResponse(synced=0, error="IBKR execution service not initialized")
 
-    count = await ibkr_execution_service.sync_executions(ticker)
+    count = await ibkr_event_service.sync_executions(ticker)
     return BrokerSyncResponse(synced=count)
 
 
@@ -349,13 +349,13 @@ async def sync_broker_orders() -> BrokerSyncResponse:
     events while disconnected. IBKR's reqCompletedOrders retains ~24h, so
     multi-day history relies on the live event stream.
 
-    Uses the GLOBAL `ibkr_execution_service` (see `sync_broker_executions`
+    Uses the GLOBAL `ibkr_event_service` (see `sync_broker_executions`
     above for rationale).
     """
-    from main import ibkr_execution_service
+    from main import ibkr_event_service
 
-    if ibkr_execution_service is None:
+    if ibkr_event_service is None:
         return BrokerSyncResponse(synced=0, error="IBKR execution service not initialized")
 
-    count = await ibkr_execution_service.sync_orders()
+    count = await ibkr_event_service.sync_orders()
     return BrokerSyncResponse(synced=count)

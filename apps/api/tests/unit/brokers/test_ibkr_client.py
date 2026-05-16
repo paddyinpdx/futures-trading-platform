@@ -186,7 +186,7 @@ class TestIBKRClientRecoverOpenOrders:
 
     @pytest.mark.asyncio
     async def test_connect_recovers_open_orders(self, client, mock_ib):
-        """connect() calls reqOpenOrdersAsync and populates _orders."""
+        """connect() calls reqOpenOrdersAsync and populates _ibkr_trades_cache."""
         recovered_trade = make_ib_trade(order_id=100, status="Submitted")
         mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
         mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
@@ -194,25 +194,25 @@ class TestIBKRClientRecoverOpenOrders:
 
         await client.connect()
 
-        assert 100 in client._orders
-        assert client._orders[100] is recovered_trade
+        assert 100 in client._ibkr_trades_cache
+        assert client._ibkr_trades_cache[100] is recovered_trade
 
     @pytest.mark.asyncio
     async def test_no_open_orders(self, client, mock_ib):
-        """No open orders at gateway → _orders stays empty."""
+        """No open orders at gateway → _ibkr_trades_cache stays empty."""
         mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
         mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
         mock_ib.reqOpenOrdersAsync.return_value = []
 
         await client.connect()
 
-        assert client._orders == {}
+        assert client._ibkr_trades_cache == {}
 
     @pytest.mark.asyncio
     async def test_skips_already_tracked_orders(self, client, mock_ib):
-        """Orders already in _orders are not replaced."""
+        """Orders already in _ibkr_trades_cache are not replaced."""
         existing_trade = make_ib_trade(order_id=100, status="Submitted")
-        client._orders[100] = existing_trade
+        client._ibkr_trades_cache[100] = existing_trade
 
         recovered_trade = make_ib_trade(order_id=100, status="Filled")
         mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
@@ -222,7 +222,7 @@ class TestIBKRClientRecoverOpenOrders:
         await client.connect()
 
         # Should keep the existing reference, not replace with recovered
-        assert client._orders[100] is existing_trade
+        assert client._ibkr_trades_cache[100] is existing_trade
 
     @pytest.mark.asyncio
     async def test_recovers_multiple_orders(self, client, mock_ib):
@@ -235,8 +235,8 @@ class TestIBKRClientRecoverOpenOrders:
 
         await client.connect()
 
-        assert 101 in client._orders
-        assert 102 in client._orders
+        assert 101 in client._ibkr_trades_cache
+        assert 102 in client._ibkr_trades_cache
 
     @pytest.mark.asyncio
     async def test_recovery_failure_is_non_fatal(self, client, mock_ib):
@@ -248,7 +248,7 @@ class TestIBKRClientRecoverOpenOrders:
         await client.connect()
 
         assert client._connected is True
-        assert client._orders == {}
+        assert client._ibkr_trades_cache == {}
 
 
 # =============================================================================
@@ -679,7 +679,7 @@ class TestIBKRClientPlaceMarketOrder:
 
         assert result == 42
         mock_ib.placeOrder.assert_called_once()
-        assert 42 in connected_client._orders
+        assert 42 in connected_client._ibkr_trades_cache
 
     @pytest.mark.asyncio
     async def test_failure_returns_none(self, connected_client, mock_ib):
@@ -767,7 +767,7 @@ class TestIBKRClientPlaceStopOrder:
         result = await connected_client.place_stop_order("MES", "SELL", 1, 6000.0)
 
         assert result == 43
-        assert 43 in connected_client._orders
+        assert 43 in connected_client._ibkr_trades_cache
 
     @pytest.mark.asyncio
     async def test_failure_returns_none(self, connected_client, mock_ib):
@@ -865,7 +865,7 @@ class TestIBKRClientCancelOrder:
     async def test_success(self, connected_client, mock_ib):
         """Cancel existing order → returns True."""
         ib_trade = make_ib_trade(order_id=60)
-        connected_client._orders[60] = ib_trade
+        connected_client._ibkr_trades_cache[60] = ib_trade
 
         result = await connected_client.cancel_order(60)
 
@@ -883,7 +883,7 @@ class TestIBKRClientCancelOrder:
     async def test_failure(self, connected_client, mock_ib):
         """cancelOrder raises → returns False."""
         ib_trade = make_ib_trade(order_id=61)
-        connected_client._orders[61] = ib_trade
+        connected_client._ibkr_trades_cache[61] = ib_trade
         mock_ib.cancelOrder.side_effect = Exception("Cancel failed")
 
         result = await connected_client.cancel_order(61)
@@ -915,7 +915,7 @@ class TestIBKRClientGetOrderStatus:
         ib_trade.orderStatus.filled = 1
         ib_trade.orderStatus.remaining = 0
         ib_trade.orderStatus.avgFillPrice = 6050.25
-        connected_client._orders[70] = ib_trade
+        connected_client._ibkr_trades_cache[70] = ib_trade
 
         result = await connected_client.get_order_status(70)
 
@@ -956,7 +956,7 @@ class TestIBKRClientCancelAllOpenOrders:
         submitted = make_ib_trade(order_id=80, status="Submitted")
         presubmitted = make_ib_trade(order_id=81, status="PreSubmitted")
         filled = make_ib_trade(order_id=82, status="Filled")
-        connected_client._orders = {80: submitted, 81: presubmitted, 82: filled}
+        connected_client._ibkr_trades_cache = {80: submitted, 81: presubmitted, 82: filled}
 
         result = await connected_client.cancel_all_open_orders()
 
@@ -967,7 +967,7 @@ class TestIBKRClientCancelAllOpenOrders:
     async def test_no_open_orders(self, connected_client, mock_ib):
         """No open orders → returns 0."""
         filled = make_ib_trade(order_id=83, status="Filled")
-        connected_client._orders = {83: filled}
+        connected_client._ibkr_trades_cache = {83: filled}
 
         result = await connected_client.cancel_all_open_orders()
 
@@ -1529,7 +1529,7 @@ class TestIBKRClientModifyOrderBoundary:
 
     @pytest.mark.asyncio
     async def test_unknown_order_returns_false(self, connected_client):
-        # _orders dict is empty.
+        # _ibkr_trades_cache dict is empty.
         result = await connected_client.modify_order(order_id=999, new_aux_price=6000.0)
 
         assert result is False
@@ -1553,7 +1553,7 @@ class TestIBKRClientModifyOrderFieldShape:
         ib_trade.order.auxPrice = 6000.0
         ib_trade.order.lmtPrice = 6100.0
         ib_trade.order.totalQuantity = 1
-        client._orders[order_id] = ib_trade
+        client._ibkr_trades_cache[order_id] = ib_trade
         return ib_trade
 
     @pytest.mark.asyncio
