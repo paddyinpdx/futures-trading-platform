@@ -1528,6 +1528,10 @@ class TradeRepository(BaseRepository):
         # `aux_price` / `limit_price` reflect operator edits made via IBKR
         # mobile; we fall back to keryx intent for pending trades (no
         # broker order placed yet) and to NULL when neither exists.
+        # The `*_from_ibkr` flag fires only when the broker has a real
+        # price AND it diverges from Keryx intent — the signature of an
+        # external (mobile / TWS) edit, since Keryx-side edits push
+        # intent and broker in lockstep.
         # SL: both parallel brackets carry the same stop, so the first
         # bracket's leg suffices.
         base_query = """
@@ -1536,13 +1540,19 @@ class TradeRepository(BaseRepository):
                 c.qualification_details,
                 ta.source as alert_source,
                 sl_display.sl_broker_aux_price,
+                sl_display.sl_from_ibkr,
                 tp1.tp_broker_price AS tp1_broker_price,
-                tp2.tp_broker_price AS tp2_broker_price
+                tp1.tp_from_ibkr   AS tp1_from_ibkr,
+                tp2.tp_broker_price AS tp2_broker_price,
+                tp2.tp_from_ibkr   AS tp2_from_ibkr
             FROM keryx_trades t
             LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
             LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
             LEFT JOIN LATERAL (
-                SELECT COALESCE(io.aux_price, ko.intended_price) AS sl_broker_aux_price
+                SELECT
+                    COALESCE(io.aux_price, ko.intended_price) AS sl_broker_aux_price,
+                    (io.aux_price IS NOT NULL
+                     AND io.aux_price IS DISTINCT FROM ko.intended_price) AS sl_from_ibkr
                 FROM keryx_orders ko
                 LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
                 WHERE ko.trade_id = t.id AND ko.order_role = 'stop_loss'
@@ -1550,7 +1560,10 @@ class TradeRepository(BaseRepository):
                 LIMIT 1
             ) sl_display ON true
             LEFT JOIN LATERAL (
-                SELECT COALESCE(io.limit_price, ko.intended_price) AS tp_broker_price
+                SELECT
+                    COALESCE(io.limit_price, ko.intended_price) AS tp_broker_price,
+                    (io.limit_price IS NOT NULL
+                     AND io.limit_price IS DISTINCT FROM ko.intended_price) AS tp_from_ibkr
                 FROM keryx_brackets b
                 JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'take_profit'
                 LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
@@ -1558,7 +1571,10 @@ class TradeRepository(BaseRepository):
                 LIMIT 1
             ) tp1 ON true
             LEFT JOIN LATERAL (
-                SELECT COALESCE(io.limit_price, ko.intended_price) AS tp_broker_price
+                SELECT
+                    COALESCE(io.limit_price, ko.intended_price) AS tp_broker_price,
+                    (io.limit_price IS NOT NULL
+                     AND io.limit_price IS DISTINCT FROM ko.intended_price) AS tp_from_ibkr
                 FROM keryx_brackets b
                 JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'take_profit'
                 LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
@@ -1616,10 +1632,14 @@ class TradeRepository(BaseRepository):
         query = """
             SELECT
                 t.*,
-                tok.limit_price
+                tok.limit_price,
+                tok.limit_price_from_ibkr
             FROM keryx_trades t
             LEFT JOIN LATERAL (
-                SELECT COALESCE(io.limit_price, ko.intended_price) AS limit_price
+                SELECT
+                    COALESCE(io.limit_price, ko.intended_price) AS limit_price,
+                    (io.limit_price IS NOT NULL
+                     AND io.limit_price IS DISTINCT FROM ko.intended_price) AS limit_price_from_ibkr
                 FROM keryx_orders ko
                 LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
                 WHERE ko.trade_id = t.id AND ko.order_role = 'entry'

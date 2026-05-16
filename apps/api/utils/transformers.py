@@ -309,6 +309,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                     "level": sl_dict.get("level"),
                     "tvid": sl_dict.get("tvid"),
                     "updated_at": sl_dict.get("level_updated_at"),
+                    "from_ibkr": bool(trade.get("sl_from_ibkr")),
                 }
 
             entry_price = safe_float(trade.get("entry_price"))
@@ -325,6 +326,10 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 trade.get("tp1_broker_price"),
                 trade.get("tp2_broker_price"),
             ]
+            tp_from_ibkr_by_rank: list[bool] = [
+                bool(trade.get("tp1_from_ibkr")),
+                bool(trade.get("tp2_from_ibkr")),
+            ]
 
             # Extract targets from unified targets[] list
             targets_list = exit_settings.get("targets")
@@ -340,11 +345,9 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                         # The 'remainder' slot is a display-only synthetic
                         # target with no bracket and no broker order.
                         is_remainder = target.get("level") == "remainder"
-                        broker_price = (
-                            safe_float(tp_broker_by_rank[i])
-                            if not is_remainder and i < len(tp_broker_by_rank)
-                            else None
-                        )
+                        has_broker_slot = not is_remainder and i < len(tp_broker_by_rank)
+                        broker_price = safe_float(tp_broker_by_rank[i]) if has_broker_slot else None
+                        from_ibkr = tp_from_ibkr_by_rank[i] if has_broker_slot else False
                         if broker_price is not None:
                             price = broker_price
                         else:
@@ -363,6 +366,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                             "level": level,
                             "origin": target.get("origin", "auto"),
                             "status": target.get("status", "pending"),
+                            "from_ibkr": from_ibkr,
                         }
                         targets.append(t)
 
@@ -511,6 +515,7 @@ def transform_pending_trade(trade: TradeRowWithContext) -> dict[str, Any]:
     # Pending-specific fields
     position["status"] = trade.get("status", "pending")
     position["limit_price"] = safe_float(trade.get("limit_price"))
+    position["limit_price_from_ibkr"] = bool(trade.get("limit_price_from_ibkr"))
     position["exit_reason"] = trade["status"] if trade["status"] == "cancelled" else None
 
     # Zero out P&L fields (no price action yet)

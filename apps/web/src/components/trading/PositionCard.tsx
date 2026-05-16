@@ -478,7 +478,9 @@ export function PositionCard({
           {/* Pending: show limit price row */}
           {isPending && (
             <div className='flex justify-between items-center'>
-              <span className='text-sm text-muted-foreground'>Limit Order</span>
+              <span className='text-sm text-muted-foreground'>
+                Limit Order{position.limit_price_from_ibkr ? ' (from IBKR)' : ''}
+              </span>
               <span
                 className={cn(
                   'text-lg font-bold',
@@ -665,7 +667,9 @@ export function PositionCard({
                   {position.stop?.price != null && position.stop.level && (
                     <div className='text-xs text-right'>
                       <span className='text-red-500'>
-                        {formatLevelDisplayName(position.stop.level)}
+                        {position.stop.from_ibkr
+                          ? 'Custom (from IBKR)'
+                          : formatLevelDisplayName(position.stop.level)}
                       </span>
                     </div>
                   )}
@@ -717,7 +721,9 @@ export function PositionCard({
                                 </span>
                               </div>
                               <div className='text-xs'>
-                                {target.origin === 'placeholder'
+                                {target.from_ibkr
+                                  ? <span className='text-green-600'>Custom (from IBKR)</span>
+                                  : target.origin === 'placeholder'
                                   ? <PlaceholderTpLabel />
                                   : target.origin === 'tentative'
                                   ? (
@@ -806,7 +812,9 @@ export function PositionCard({
                       </div>
                       {position.stop?.price != null && (
                         <div className='text-xs text-right'>
-                          {position.stop.level === 'Profile'
+                          {position.stop.from_ibkr
+                            ? <span className='text-red-500'>Custom (from IBKR)</span>
+                            : position.stop.level === 'Profile'
                             ? <span className='text-muted-foreground'>Profile</span>
                             : position.stop.level
                             ? (
@@ -860,7 +868,9 @@ export function PositionCard({
                       </div>
                       {position.targets?.[0] && (
                         <div className='text-sm'>
-                          {position.targets[0].origin === 'placeholder'
+                          {position.targets[0].from_ibkr
+                            ? <span className='text-green-600'>Custom (from IBKR)</span>
+                            : position.targets[0].origin === 'placeholder'
                             ? <PlaceholderTpLabel />
                             : position.targets[0].origin === 'tentative'
                             ? (
@@ -947,7 +957,9 @@ export function PositionCard({
                       </div>
                       {position.stop?.price != null && (
                         <div className='text-sm text-right'>
-                          {position.stop.level === 'Profile'
+                          {position.stop.from_ibkr
+                            ? <span className='text-red-500'>Custom (from IBKR)</span>
+                            : position.stop.level === 'Profile'
                             ? <span className='text-muted-foreground'>Profile</span>
                             : position.stop.level
                             ? (

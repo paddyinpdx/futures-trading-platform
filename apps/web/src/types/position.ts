@@ -25,6 +25,9 @@ export interface StopInfo {
   level: string | null
   tvid?: string | null
   updated_at?: string | null
+  /** True when the broker mirror's aux_price diverges from keryx intent —
+   * signature of an external (IBKR mobile / TWS) edit. */
+  from_ibkr?: boolean
 }
 
 /** Structural level metadata for a take profit target */
@@ -42,6 +45,9 @@ export interface Target {
   level: TargetLevel
   origin: string // "auto" | "manual" | "placeholder" | "tentative"
   status: string // "pending" or "filled"
+  /** True when the broker mirror's limit_price diverges from keryx intent —
+   * signature of an external (IBKR mobile / TWS) edit. */
+  from_ibkr?: boolean
 }
 
 /** One IBKR native bracket (parent + SL + TP) backing a slot of a Keryx trade.
@@ -113,6 +119,9 @@ export interface Position {
   status?: 'pending_approval' | 'pending' | 'open' | 'closing' | 'closed' | 'cancelled'
   // Pending order fields (sourced from keryx_orders entry leg server-side)
   limit_price?: number | null
+  /** True when the broker mirror's limit_price diverges from keryx intent —
+   * signature of an external (IBKR mobile / TWS) edit on a pending trade. */
+  limit_price_from_ibkr?: boolean
   backtest_run_id?: string | null
   trade_mode?: 'live' | 'paper' | 'sim'
   // Server-computed carry-over flag (trade opened on a prior trading day)

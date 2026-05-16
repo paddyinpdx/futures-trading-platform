@@ -328,6 +328,61 @@ class TestTransformTargetFields:
 
         assert result["stop"]["price"] == 5985.0
 
+    def test_sl_from_ibkr_flag_propagates(self):
+        """Stop.from_ibkr is set when the repo signals broker/intent divergence —
+        the trigger for the 'Custom (from IBKR)' label on the trade card.
+        """
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {"price": 5990.0, "level": "POC"},
+            },
+            "sl_broker_aux_price": 5982.5,
+            "sl_from_ibkr": True,
+        }
+        result = transform_target_fields(trade)
+
+        assert result["stop"]["price"] == 5982.5
+        assert result["stop"]["from_ibkr"] is True
+
+    def test_sl_from_ibkr_defaults_false(self):
+        """Stop.from_ibkr is False when intent and broker agree (Keryx-side edit
+        or no divergence at all)."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {"price": 5990.0, "level": "POC"},
+            },
+            "sl_broker_aux_price": 5985.0,
+            "sl_from_ibkr": False,
+        }
+        result = transform_target_fields(trade)
+        assert result["stop"]["from_ibkr"] is False
+
+    def test_tp_from_ibkr_flag_propagates_per_rank(self):
+        """tp{1,2}_from_ibkr lifts into the per-target from_ibkr flag, indexed
+        by JSONB array position (== tp_rank - 1).
+        """
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {"points": 10.0, "quantity": 1, "level": "POC", "status": "pending"},
+                    {"points": 25.0, "quantity": 1, "level": "D8EMA", "status": "pending"},
+                ]
+            },
+            "tp1_broker_price": 6012.5,
+            "tp1_from_ibkr": True,
+            "tp2_broker_price": 6025.0,
+            "tp2_from_ibkr": False,
+        }
+        result = transform_target_fields(trade)
+        assert result["targets"][0]["from_ibkr"] is True
+        assert result["targets"][1]["from_ibkr"] is False
+
     def test_falls_back_to_exit_settings_when_broker_missing(self):
         """Legacy rows without any keryx_orders/ibkr_orders rows must still
         render from the at-creation exit_settings template.

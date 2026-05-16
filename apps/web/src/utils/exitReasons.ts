@@ -16,6 +16,7 @@ export function formatExitReason(reason: string): string {
     friday_flat: 'Friday Flat',
     close_eod_due_to_margin_reqts: 'EOD Margin Trim',
     manual: 'Manual',
+    manual_ibkr_app: 'Manual (from IBKR)',
     direction_change: 'Direction Change',
     rev_direction_change: 'Direction Change',
     fvgrev_direction_change: 'Direction Change',
@@ -46,6 +47,7 @@ const EXIT_REASON_TEXT: Record<string, string> = {
   bbrev_direction_change: 'text-sky-500',
   stale_trade_be: 'text-amber-600',
   manual: 'text-gray-500',
+  manual_ibkr_app: 'text-gray-500',
   partial_close: 'text-green-600',
 }
 
@@ -63,6 +65,7 @@ const EXIT_REASON_BADGE: Record<string, string> = {
   bbrev_direction_change: 'border-sky-500 text-sky-500',
   stale_trade_be: 'border-amber-600 text-amber-600',
   manual: 'border-gray-500 text-gray-500',
+  manual_ibkr_app: 'border-gray-500 text-gray-500',
   partial_close: 'border-green-600 text-green-600',
 }
 

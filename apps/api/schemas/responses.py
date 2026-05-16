@@ -420,6 +420,11 @@ class StopInfo(BaseModel):
     updated_at: Optional[str] = Field(
         default=None, description="When stop level price was last updated by dynamic VWAP"
     )
+    from_ibkr: bool = Field(
+        default=False,
+        description="True when the broker mirror's aux_price diverges from keryx intent — "
+        "the signature of an external (IBKR mobile / TWS) edit.",
+    )
 
 
 class TargetLevel(BaseModel):
@@ -441,6 +446,11 @@ class TargetItem(BaseModel):
     level: TargetLevel = Field(default_factory=TargetLevel, description="Structural level metadata")
     origin: str = Field(default="auto", description="'auto' or 'manual'")
     status: str = Field(default="pending", description="'pending' or 'filled'")
+    from_ibkr: bool = Field(
+        default=False,
+        description="True when the broker mirror's limit_price diverges from keryx intent — "
+        "the signature of an external (IBKR mobile / TWS) edit.",
+    )
 
     class Config:
         json_schema_extra = {
@@ -598,7 +608,12 @@ class PendingTradeItem(BaseModel):
     # Pending-specific fields
     limit_price: Optional[float] = Field(
         default=None,
-        description="Limit entry price (sourced from keryx_orders entry leg)",
+        description="Limit entry price (COALESCE(broker mirror, keryx intent)).",
+    )
+    limit_price_from_ibkr: bool = Field(
+        default=False,
+        description="True when the broker mirror's limit_price diverges from keryx intent — "
+        "the signature of an external (IBKR mobile / TWS) edit.",
     )
     exit_reason: Optional[str] = Field(
         default=None,
