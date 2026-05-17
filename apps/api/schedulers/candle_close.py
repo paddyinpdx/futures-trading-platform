@@ -9,7 +9,10 @@ Higher-TF boundaries are computed in UTC to match TradingView's default
 futures alignment (UTC midnight anchors). All four timeframes share the
 same UTC anchor: minute=0 → 1H close; minute=0 + hour%4==0 → 4H close.
 
-Gated entirely by the `tts_candle_close_narrative` preference toggle.
+Gated by the `tts_candle_close_narrative` preference toggle AND a
+fixed PT active window (06:15–12:45 PT, inclusive) on NYSE trading days
+only — weekends and holidays are silently skipped.
+
 Defaults to OFF — the operator opts in via the TTS Announcements modal.
 """
 
@@ -20,11 +23,16 @@ from datetime import datetime, timedelta, timezone
 
 from services.tts_preferences import tts_enabled
 from services.tts_service import announce
+from utils.instruments import is_trading_day
 from utils.logger import log_debug, log_error
+from utils.time import to_pt
 from utils.tts_formatters import (
     aligned_candle_close_timeframes,
     format_candle_close_narrative_for_tts,
 )
+
+_ACTIVE_START = "06:15"
+_ACTIVE_END = "12:45"
 
 
 def _seconds_to_next_5m_boundary(now: datetime) -> float:
@@ -49,7 +57,12 @@ async def candle_close_scheduler() -> None:
             await asyncio.sleep(_seconds_to_next_5m_boundary(datetime.now(timezone.utc)))
             now = datetime.now(timezone.utc)
 
-            if await tts_enabled("tts_candle_close_narrative"):
+            now_pt = to_pt(now)
+            hh_mm_pt = now_pt.strftime("%H:%M")
+            in_window = _ACTIVE_START <= hh_mm_pt <= _ACTIVE_END
+            is_tday, _ = is_trading_day(now_pt.date(), "SPX")
+
+            if in_window and is_tday and await tts_enabled("tts_candle_close_narrative"):
                 timeframes = aligned_candle_close_timeframes(now)
                 message = format_candle_close_narrative_for_tts(timeframes)
                 log_debug(
