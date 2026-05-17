@@ -54,7 +54,6 @@ _EXIT_COLORS: dict[str, str] = {
     "tp:other": "81C784",
     "rev_direction_change": "1565C0",
     "mac_direction_change": "42A5F5",
-    "ema_exit": "7B1FA2",
     "pre_on_flat": "455A64",
     "friday_flat": "37474F",
     "max_contracts_reached": "78909C",

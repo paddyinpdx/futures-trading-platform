@@ -407,12 +407,8 @@ class TestTradingProfilesDuplication:
         # Gates should have default structure (all disabled)
         gates = data["settings"]["qualification"].get("gates", {})
         assert gates, "Duplicated profile should include default gate settings"
-        for gate_name in (
-            "level_congestion",
-            "bb_pctb_trend",
-        ):
-            assert gate_name in gates
-            assert gates[gate_name]["enabled"] is False
+        assert "bb_pctb_trend" in gates
+        assert gates["bb_pctb_trend"]["enabled"] is False
 
         # Clean up
         await client.delete(f"/trading-profiles/{source_profile}")

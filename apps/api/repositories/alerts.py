@@ -667,8 +667,6 @@ class AlertRepository(BaseRepository):
             "nearest_support": qualification_result.nearest_support,
             "nearest_resistance": qualification_result.nearest_resistance,
         }
-        if qualification_result.congestion_levels is not None:
-            details["congestion_levels"] = qualification_result.congestion_levels
 
         details_json = json.dumps(details)
         qualification_trace = qualification_result.qualification_trace

@@ -11,7 +11,6 @@ from schemas.trading_profiles import (
     ProfileSettings,
     RemainderSettings,
     TimeWindow,
-    TradeGatesSettings,
 )
 
 
@@ -272,24 +271,6 @@ class TestProfileSettingsIntegration:
         )
 
         assert settings.qualification.alert_types.fvgrev.enabled is True
-
-
-class TestGateSettingsBackwardCompat:
-    """Backward compatibility for gate key renames."""
-
-    def test_old_gate_keys_silently_dropped(self):
-        """Old profiles with removed gate keys should load without error.
-
-        TradeGatesSettings has extra='ignore', so unknown keys are dropped.
-        """
-        gates = TradeGatesSettings.model_validate(
-            {
-                "opposing_conviction": {"enabled": True},
-                "level_congestion": {"enabled": False},
-            }
-        )
-        assert gates.level_congestion.enabled is False
-        assert not hasattr(gates, "opposing_conviction")
 
 
 class TestRemainderSettings:

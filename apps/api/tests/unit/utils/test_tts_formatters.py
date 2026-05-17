@@ -126,14 +126,6 @@ class TestFormatQualificationResultForTts:
         msg = format_qualification_result_for_tts("FVGREV", None, "max_trades", qualified=False)
         assert msg == "FVGREV trade alert ignored. Maximum open trades reached."
 
-    def test_level_congestion_blocked(self):
-        """Gate rejection (level_congestion) → 'blocked'."""
-        msg = format_qualification_result_for_tts(
-            "FVGREV", "bearish", "level_congestion:settlement is 7.2 pts above", qualified=False
-        )
-        assert msg.startswith("FVGREV bearish trade alert blocked.")
-        assert "Level congestion ahead" in msg
-
     def test_disqualified_unknown_reason_says_ignored(self):
         """Unknown reasons default to 'ignored' (not a known gate)."""
         msg = format_qualification_result_for_tts(

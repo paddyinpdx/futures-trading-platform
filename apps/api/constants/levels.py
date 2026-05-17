@@ -49,7 +49,7 @@ SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW", "2DVW"})
 # Mixed cadence makes a single staleness threshold inappropriate for RVW.
 DYNAMIC_SOURCES: frozenset[str] = frozenset()
 
-# Level tiers for KL TP resolution and Level Congestion gate
+# Level tiers for KL TP resolution
 TIER_1_LEVELS: frozenset[str] = frozenset({"D8EMA", "D21EMA", "D50SMA", "D200SMA"})
 TIER_2_LEVELS: frozenset[str] = frozenset(
     {"prior_rth_high", "prior_rth_low", "settlement", "poc", "vah", "val"}

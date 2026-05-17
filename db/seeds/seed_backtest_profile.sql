@@ -36,13 +36,6 @@ VALUES (
             "key_level": {"enabled": true, "quantity": 1},
             "remainder": {"enabled": true, "points": 40.0},
             "tighter_stop": {"enabled": true, "stop_points": 5.0, "trigger_points": 15.0}
-          },
-          "ema_exit": {
-            "enabled": true,
-            "timeframe": "5m",
-            "period": 8,
-            "reclaim_minutes": 10,
-            "loss_buffer_points": 3.0
           }
         }
       }

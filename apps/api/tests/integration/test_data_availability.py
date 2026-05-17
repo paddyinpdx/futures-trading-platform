@@ -66,26 +66,6 @@ class TestCheckBacktestRequirements:
         assert price_result.available == 0
 
     @pytest.mark.asyncio
-    async def test_checks_level_availability(self, db_with_sample_data):
-        """Should check level data availability for EMA exit."""
-        profile_settings = {
-            "position": {"ticker": "SPX"},
-            "management": {"exit_on_loss_of_ema": {"ema": 8, "reclaim_minutes": 10}},
-        }
-
-        report = await check_backtest_requirements(
-            db_pool=db_with_sample_data,
-            profile_name="test-profile",
-            profile_settings=profile_settings,
-            date_range=(date(2025, 1, 15), date(2025, 1, 15)),
-        )
-
-        # Should have a level requirement for 5m8EMA
-        level_results = [r for r in report.results if r.requirement.data_type == DataType.LEVELS]
-        assert len(level_results) == 1
-        assert level_results[0].requirement.name == "5m8EMA"
-
-    @pytest.mark.asyncio
     async def test_checks_zone_availability(self, db_with_sample_data):
         """Should check zone availability for zone-based exits."""
         profile_settings = {
@@ -143,9 +123,7 @@ class TestCheckBacktestRequirements:
         """Summary should be human-readable."""
         profile_settings = {
             "position": {"ticker": "MES"},
-            "management": {
-                "exit_on_loss_of_ema": {"ema": 8},
-            },
+            "management": {},
         }
 
         report = await check_backtest_requirements(

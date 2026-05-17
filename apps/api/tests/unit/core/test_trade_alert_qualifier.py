@@ -2,7 +2,7 @@
 Unit tests for TradeAlertQualifier.
 
 Tests the trade alert qualification pipeline that processes all trade alerts
-through toggleable binary gates for level congestion and conviction fading checks.
+through toggleable binary gates (BB %B trend, FVGREV power-candle negation).
 """
 
 from datetime import datetime
@@ -15,9 +15,6 @@ pydantic = pytest.importorskip(
 )
 
 from constants.market import PT_TZ
-from services.trading._level_tiers import (
-    resample_to_5m_closes,
-)
 from services.trading._zone_health_tracker import ZoneHealthTracker, ZoneState
 
 
@@ -149,66 +146,6 @@ class TestQualificationGates:
 
         result = qualifier.process(
             alert, {}, 6000.0, level_ticker="MES", alert_time=self._make_alert_time()
-        )
-
-        assert result.action == "trade"
-
-    # --- Level Congestion Gate (tier-aware, toggleable) ---
-
-    def test_level_congestion_blocks_tier1_within_10pts(self):
-        """Tier 1 level (daily MA) within 10 pts should block when enabled."""
-        config = {"gates": {"level_congestion": {"enabled": True}}}
-        qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish"}
-        levels = {
-            "D8EMA": {"price": 6008.0, "display_name": "D8EMA"},
-        }
-
-        result = qualifier.process(
-            alert,
-            levels,
-            6000.0,
-            level_ticker="MES",
-            alert_time=self._make_alert_time(),
-        )
-
-        assert result.action == "skip"
-        assert "level_congestion" in result.skip_reason
-
-    def test_level_congestion_passes_tier3_no_cluster(self):
-        """Single Tier 3 level within 10 pts should NOT block (needs cluster)."""
-        config = {"gates": {"level_congestion": {"enabled": True}}}
-        qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish"}
-        levels = {
-            "on_high": {"price": 6005.0, "display_name": "ON High"},
-        }
-
-        result = qualifier.process(
-            alert,
-            levels,
-            6000.0,
-            level_ticker="MES",
-            alert_time=self._make_alert_time(),
-        )
-
-        assert result.action == "trade"
-
-    def test_level_congestion_disabled_passes(self):
-        """Level congestion gate disabled should pass even with Tier 1 nearby."""
-        config: dict = {}
-        qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish"}
-        levels = {
-            "D8EMA": {"price": 6005.0, "display_name": "D8EMA"},
-        }
-
-        result = qualifier.process(
-            alert,
-            levels,
-            6000.0,
-            level_ticker="MES",
-            alert_time=self._make_alert_time(),
         )
 
         assert result.action == "trade"
@@ -498,58 +435,6 @@ class TestFindNearestLevel:
 # ======================================================================
 # Zone Health Tests
 # ======================================================================
-
-
-class TestResampleTo5mCloses:
-    """Tests for resample_to_5m_closes."""
-
-    def setup_method(self):
-        self.tz = PT_TZ
-
-    def test_empty_prices_returns_empty(self):
-        up_to = self.tz.localize(datetime(2026, 1, 5, 10, 0, 0))
-        assert resample_to_5m_closes([], up_to) == []
-
-    def test_prices_spanning_3_bars(self):
-        """Prices across 3 five-minute bars should produce 3 closes."""
-        base = self.tz.localize(datetime(2026, 1, 5, 10, 0, 0))
-        prices = [
-            # Bar 1: 10:00-10:04
-            (base.replace(minute=0, second=0), 6000.0),
-            (base.replace(minute=1, second=0), 6001.0),
-            (base.replace(minute=4, second=55), 6002.0),  # last in bar 1
-            # Bar 2: 10:05-10:09
-            (base.replace(minute=5, second=0), 6003.0),
-            (base.replace(minute=9, second=55), 6005.0),  # last in bar 2
-            # Bar 3: 10:10-10:14
-            (base.replace(minute=10, second=0), 6006.0),
-            (base.replace(minute=14, second=55), 6008.0),  # last in bar 3
-        ]
-        up_to = base.replace(minute=20, second=0)
-
-        result = resample_to_5m_closes(prices, up_to)
-
-        assert len(result) == 3
-        # Check closes are the last price in each bar
-        assert result[0][1] == 6002.0  # Bar 1 close
-        assert result[1][1] == 6005.0  # Bar 2 close
-        assert result[2][1] == 6008.0  # Bar 3 close
-
-    def test_prices_after_up_to_excluded(self):
-        """Prices at or after up_to should be excluded."""
-        base = self.tz.localize(datetime(2026, 1, 5, 10, 0, 0))
-        prices = [
-            (base.replace(minute=0, second=0), 6000.0),
-            (base.replace(minute=4, second=0), 6001.0),
-            (base.replace(minute=5, second=0), 6002.0),  # At up_to - excluded
-            (base.replace(minute=10, second=0), 6003.0),  # After up_to - excluded
-        ]
-        up_to = base.replace(minute=5, second=0)
-
-        result = resample_to_5m_closes(prices, up_to)
-
-        assert len(result) == 1
-        assert result[0][1] == 6001.0
 
 
 class TestCalculateZoneHealth:

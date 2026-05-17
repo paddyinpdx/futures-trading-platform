@@ -1122,7 +1122,6 @@ class BacktestParamsDict(TypedDict, total=False):
 
     # Management config
     max_open_contracts_rth: int
-    exit_on_loss_of_ema: JsonValue
     # Management settings
     allow_opening_trades_during_extended_hours: bool
     extended_hours_start: str  # Literal["post_1300", "post_1500"]
@@ -1142,22 +1141,6 @@ class BacktestParamsDict(TypedDict, total=False):
 # but the structure itself documents what fields are expected.
 
 
-class CrossTickerLevelConfigDict(TypedDict, total=False):
-    """Cross-ticker level configuration within level congestion gate."""
-
-    enabled: bool
-    ticker: str
-    weight: float
-
-
-class LevelCongestionGateConfigDict(TypedDict, total=False):
-    """Level congestion gate configuration (tier-aware)."""
-
-    enabled: bool  # Default: False
-    absorption_crosses: int  # Default: 3 (0 = disabled)
-    cross_ticker: CrossTickerLevelConfigDict
-
-
 class BBPctbTrendGateConfigDict(TypedDict, total=False):
     """BB %B trend gate configuration."""
 
@@ -1169,7 +1152,6 @@ class BBPctbTrendGateConfigDict(TypedDict, total=False):
 class TradeGatesConfigDict(TypedDict, total=False):
     """Collection of all trade gate configurations."""
 
-    level_congestion: LevelCongestionGateConfigDict
     bb_pctb_trend: BBPctbTrendGateConfigDict
 
 
@@ -1819,7 +1801,4 @@ class QualificationData:
     price_series: Optional[list[tuple[datetime, float]]]
     alert_time: Optional[datetime]
     market_conditions: Optional[MarketConditionsDict]
-    sibling_levels: Optional[Mapping[str, LevelValue]]
-    sibling_price: Optional[float]
-    sibling_ticker: Optional[str]
     bb_pctb_series: Optional[list[tuple[datetime, float]]]

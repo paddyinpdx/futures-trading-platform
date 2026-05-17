@@ -62,7 +62,6 @@ from repositories.zones import ZoneRepository
 from services.price_provider import PriceProvider
 from schemas.trading_profiles import (
     ExitSettings,
-    LevelCongestionGateSettings,
     PositionSettings,
     ProfileSettings,
 )
@@ -660,8 +659,6 @@ class AlertQualifierSubscriber:
                 event=event,
                 db_pool=db_pool,
                 context_ticker=context_ticker,
-                lc_cfg=settings.qualification.gates.level_congestion,
-                position_ticker=settings.position.ticker,
             )
 
             # Create fresh qualifier with current settings (no caching)
@@ -691,9 +688,6 @@ class AlertQualifierSubscriber:
                 gating_context=gating_context,
                 alert_time=qdata.alert_time,
                 price_series=qdata.price_series,
-                sibling_levels=qdata.sibling_levels,
-                sibling_price=qdata.sibling_price,
-                sibling_ticker=qdata.sibling_ticker,
                 bb_pctb_series=qdata.bb_pctb_series,
             )
 
@@ -859,8 +853,6 @@ class AlertQualifierSubscriber:
         event: TradeAlertStoredEvent,
         db_pool: asyncpg.Pool,
         context_ticker: str,
-        lc_cfg: LevelCongestionGateSettings,
-        position_ticker: str,
     ) -> QualificationData:
         """Gather levels, zones, and prices for qualification.
 
@@ -870,15 +862,6 @@ class AlertQualifierSubscriber:
         """
         price_series: Optional[list[tuple[datetime, float]]] = None
         alert_time_val: Optional[datetime] = None
-        sibling_levels: Optional[dict[str, LevelLookupDict]] = None
-        sibling_price: Optional[float] = None
-
-        # Resolve sibling ticker for cross-ticker LC gate
-        sibling_ticker: Optional[str] = None
-        if lc_cfg.enabled and lc_cfg.cross_ticker.enabled and lc_cfg.cross_ticker.ticker:
-            sibling_ticker = lc_cfg.cross_ticker.ticker
-            if sibling_ticker == position_ticker:
-                sibling_ticker = None
 
         if event.time_context:
             levels = event.time_context.get_levels(context_ticker)
@@ -895,21 +878,6 @@ class AlertQualifierSubscriber:
             bb_pctb_series: Optional[list[tuple[datetime, float]]] = (
                 event.time_context.bb_pctb or None
             )
-
-            # Fetch sibling levels for cross-ticker LC gate (backtest path)
-            if sibling_ticker and alert_time_val:
-                from context.time import load_time_context
-
-                pt_tz_bt = pytz.timezone(TIMEZONE_PT)
-                backtest_date = alert_time_val.astimezone(pt_tz_bt).date()
-                sibling_tc = await load_time_context(
-                    db_pool, backtest_date, sibling_ticker, pt_tz_bt
-                )
-                sibling_levels = sibling_tc.get_levels_at(alert_time_val, sibling_ticker)
-                sibling_price = sibling_tc.get_price_at(alert_time_val, sibling_ticker)
-                if not sibling_levels or not sibling_price:
-                    sibling_levels = None
-                    sibling_price = None
         else:
             level_repo = LevelRepository(db_pool)
             zone_repo = ZoneRepository(db_pool)
@@ -951,13 +919,6 @@ class AlertQualifierSubscriber:
             ]
             price_repo = PriceRepository(db_pool)
 
-            # Fetch sibling levels for cross-ticker LC gate (live path)
-            if sibling_ticker:
-                sib_levels = await level_repo.get_levels_as_dict(sibling_ticker)
-                sib_price = await price_repo.get_current_price(sibling_ticker)
-                if sib_levels and sib_price:
-                    sibling_levels = sib_levels
-                    sibling_price = sib_price
             yesterday = today - timedelta(days=1)
             yesterday_rows = await price_repo.get_prices_for_date(context_ticker, yesterday)
             today_rows = await price_repo.get_prices_for_date(context_ticker, today)
@@ -989,9 +950,6 @@ class AlertQualifierSubscriber:
             price_series=price_series,
             alert_time=alert_time_val,
             market_conditions=None,
-            sibling_levels=sibling_levels,
-            sibling_price=sibling_price,
-            sibling_ticker=sibling_ticker,
             bb_pctb_series=bb_pctb_series,
         )
 

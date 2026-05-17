@@ -108,7 +108,7 @@ TradeRepo -> DB: SELECT open trades
 DB --> TradeRepo: open_trades[]
 
 loop For each open trade
-    Events -> Events: check_exit_conditions()\n- stop_loss / profit_target\n- breakeven\n- trailing stop\n- EMA exit
+    Events -> Events: check_exit_conditions()\n- stop_loss / profit_target\n- tighter stop
 end
 
 == 6. Trade Closure ==

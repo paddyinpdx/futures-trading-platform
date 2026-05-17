@@ -19,7 +19,7 @@ ARCHITECTURAL PRINCIPLES
    The backtester should not know:
    - How alerts are qualified
    - How exits are checked
-   - What triggers stop/take-profit/EMA exits
+   - What triggers stop/take-profit exits
 
    It only knows how to replay historical events in chronological order.
 
@@ -66,9 +66,9 @@ The backtest_run_id on events tells subscribers to:
 WHY THIS MATTERS
 ===============================================================================
 
-On 2026-01-05, a bug was discovered where EMA exits worked for PUT trades but
-not CALL trades in backtesting. The root cause: the backtester had ~500 lines
-of duplicated trade management logic that diverged from the live services.
+On 2026-01-05, a backtest exit bug was discovered that only reproduced for one
+trade direction. Root cause: the backtester had ~500 lines of duplicated trade
+management logic that diverged from the live services.
 
 On 2026-01-23, a bug was discovered where the backtester was overwriting
 alert tickers with position tickers before calling the trading engine.
@@ -1074,9 +1074,9 @@ async def _run_single_day_impl(
     # CREATE INTERLEAVED TIMELINE
     # Merges trade alerts and prices into chronological order so exits are checked
     # BEFORE new trade alerts are processed. This is critical because:
-    # - Price updates may trigger EMA exits
+    # - Price updates may trigger price-based exits (stop loss, take profit, tighter stop)
     # - If we process all trade alerts first, trades hit max_open and alerts are skipped
-    # - But if prices are interleaved, EMA exits free up slots for new trades
+    # - Interleaving lets exits free up slots before later alerts are evaluated
     # =======================================================================
     timer.start("create_event_stream")
     event_stream = _create_event_stream(price_timeline, trade_alerts, tz)

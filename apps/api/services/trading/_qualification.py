@@ -28,16 +28,7 @@ from domain.types import (
 from utils.trace_builder import QualificationTrace
 
 from ._level_tag import get_on_session_start, is_on_session
-from ._level_tiers import (
-    CLUSTER_DISTANCE,
-    CONGESTION_DISTANCE,
-    DEFAULT_ESTABLISHED_DISTANCE,
-    CongestionBlockingLevel,
-    check_congestion,
-    convert_sibling_levels,
-    distance_multiplier_for_ticker,
-    resample_to_5m_closes,
-)
+from ._level_tiers import distance_multiplier_for_ticker
 from utils.indicators import build_candles_ohlc_from_ticks
 
 
@@ -169,13 +160,10 @@ class TradeAlertQualificationResult:
     # Qualification trace for visualization (table format)
     qualification_trace: Optional[QualificationTraceDict] = None
 
-    # Blocking level details when level congestion gate blocks
-    congestion_levels: Optional[list[CongestionBlockingLevel]] = None
-
     # When set, open with fewer contracts than profile quantity (contract limit constraint)
     adjusted_quantity: Optional[int] = None
 
-    # Qualification gate logs (LC gate filter messages, etc.)
+    # Qualification gate filter/diagnostic messages
     qualification_logs: Optional[list[str]] = None
 
     def to_dict(self) -> dict[str, object]:
@@ -187,8 +175,6 @@ class TradeAlertQualificationResult:
             "nearest_resistance": self.nearest_resistance,
             "qualification_trace": self.qualification_trace,
         }
-        if self.congestion_levels is not None:
-            result["congestion_levels"] = self.congestion_levels
         if self.adjusted_quantity is not None:
             result["adjusted_quantity"] = self.adjusted_quantity
         if self.qualification_logs:
@@ -256,9 +242,6 @@ class TradeAlertQualifier:
         alert_time: Optional[datetime] = None,
         gating_context: Optional[TradeGatingContext] = None,
         price_series: Optional[list[tuple[datetime, float]]] = None,
-        sibling_levels: Optional[LevelsDict] = None,
-        sibling_price: Optional[float] = None,
-        sibling_ticker: Optional[str] = None,
         bb_pctb_series: Optional[list[tuple[datetime, float]]] = None,
     ) -> TradeAlertQualificationResult:
         """
@@ -307,10 +290,6 @@ class TradeAlertQualifier:
             direction=direction,
             tags=tags,
             gates_config=gates_config,
-            market_conditions=market_conditions,
-            fvg_zones=fvg_zones,
-            levels=levels,
-            level_price=level_price,
             level_ticker=level_ticker,
             trace=trace,
             nearest_support=nearest_support,
@@ -319,9 +298,6 @@ class TradeAlertQualifier:
             alert_time=alert_time,
             price_series=price_series,
             qual_logs=qual_logs,
-            sibling_levels=sibling_levels,
-            sibling_price=sibling_price,
-            sibling_ticker=sibling_ticker,
             bb_pctb_series=bb_pctb_series,
         )
         if gate_result is not None:
@@ -404,10 +380,6 @@ class TradeAlertQualifier:
         direction: str,
         tags: list[str],
         gates_config: TradeGatesConfigDict,
-        market_conditions: Optional[MarketConditionsDict],
-        fvg_zones: Optional[list[FVGZoneDict]],
-        levels: LevelsDict,
-        level_price: float,
         level_ticker: str,
         trace: QualificationTrace,
         nearest_support: Optional[NearestLevelDict],
@@ -416,9 +388,6 @@ class TradeAlertQualifier:
         alert_time: Optional[datetime],
         price_series: Optional[list[tuple[datetime, float]]] = None,
         qual_logs: list[str] | None = None,
-        sibling_levels: Optional[LevelsDict] = None,
-        sibling_price: Optional[float] = None,
-        sibling_ticker: Optional[str] = None,
         bb_pctb_series: Optional[list[tuple[datetime, float]]] = None,
     ) -> Optional[TradeAlertQualificationResult]:
         """
@@ -439,86 +408,6 @@ class TradeAlertQualifier:
                 nearest_resistance=nearest_resistance,
                 qualification_trace=trace.build("disqualified"),
             )
-
-        # --- Level Congestion (tier-aware) ---
-        congestion_cfg = gates_config.get("level_congestion") or {}
-        if congestion_cfg.get("enabled", False):
-            congestion_date = alert_time.date() if alert_time else datetime.now(self.tz).date()
-
-            # Prepare absorption data: resample tick prices to 5m bar closes
-            absorption_crosses = congestion_cfg.get("absorption_crosses", 3)
-            bar_closes: list[tuple[datetime, float]] | None = None
-            if absorption_crosses > 0 and price_series and alert_time:
-                bar_closes = resample_to_5m_closes(price_series, up_to=alert_time)
-
-            # Resolve distance parameters with ticker-based defaults
-            mnq_mult = distance_multiplier_for_ticker(level_ticker)
-            cong_dist_raw = cast(Optional[float], congestion_cfg.get("congestion_distance"))
-            clust_dist_raw = cast(Optional[float], congestion_cfg.get("cluster_distance"))
-            cong_dist = (
-                cong_dist_raw if cong_dist_raw is not None else CONGESTION_DISTANCE * mnq_mult
-            )
-            clust_dist = (
-                clust_dist_raw if clust_dist_raw is not None else CLUSTER_DISTANCE * mnq_mult
-            )
-
-            # Price establishment filter
-            est_lookback = cast(int, congestion_cfg.get("established_lookback_bars", 6))
-            est_dist_raw = cast(Optional[float], congestion_cfg.get("established_distance"))
-            est_dist = (
-                est_dist_raw
-                if est_dist_raw is not None
-                else DEFAULT_ESTABLISHED_DISTANCE * mnq_mult
-            )
-
-            # Merge cross-ticker levels if configured
-            merged_levels = dict(levels)
-            cross_cfg = congestion_cfg.get("cross_ticker") or {}
-            xt_weight = 1.0
-            if cross_cfg.get("enabled") and sibling_levels and sibling_price and level_price > 0:
-                xt_weight = float(cross_cfg.get("weight", 0.5))
-                ratio = level_price / sibling_price
-                merged_levels.update(
-                    convert_sibling_levels(sibling_levels, ratio, sibling_ticker or "")
-                )
-                if qual_logs is not None:
-                    qual_logs.append(
-                        f"LC gate: merged {len(sibling_levels)} cross-ticker levels "
-                        f"from {sibling_ticker} (weight={xt_weight}, ratio={ratio:.4f})"
-                    )
-
-            congestion_result = check_congestion(
-                levels=merged_levels,
-                direction=direction,
-                reference_price=level_price,
-                current_date=congestion_date,
-                ticker=level_ticker,
-                bar_closes=bar_closes,
-                absorption_crosses=absorption_crosses,
-                congestion_distance=cong_dist,
-                cluster_distance=clust_dist,
-                established_lookback_bars=est_lookback,
-                established_distance=est_dist,
-                qualification_logs=qual_logs,
-                cross_ticker_weight=xt_weight,
-            )
-            if congestion_result:
-                congestion_reason = congestion_result["reason"]
-                tags.append("gate:level_congestion:blocked")
-                trace.add_blocker(
-                    "Level Congestion Gate",
-                    congestion_reason,
-                    against=f"{level_ticker}:levels",
-                )
-                blocked = _make_blocked(f"level_congestion:{congestion_reason}")
-                blocked.congestion_levels = congestion_result["blocking_levels"]
-                return blocked
-            else:
-                trace.add_step(
-                    "Level Congestion Gate",
-                    "Pass (no significant opposing structure within range)",
-                    against=f"{level_ticker}:levels",
-                )
 
         # --- FVGREV Power Candle Negation (hardcoded, always on) ---
         if alert_source == "FVGREV" and price_series and alert_time:
@@ -548,7 +437,7 @@ class TradeAlertQualifier:
                 against=f"{level_ticker}:1h_candles",
             )
 
-        # --- Stage 4: BB %B Trend Gate (FVGREV only) ---
+        # --- BB %B Trend Gate (FVGREV only) ---
         bb_trend_cfg = gates_config.get("bb_pctb_trend") or {}
         if bb_trend_cfg.get("enabled", False):
             if alert_source == "FVGREV":

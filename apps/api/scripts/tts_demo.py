@@ -97,8 +97,8 @@ def main() -> None:
         pause,
     )
     for reason in [
-        "level_congestion",
         "outside_allowed_window:09:15",
+        "max_contracts_reached",
     ]:
         msg = format_qualification_result_for_tts("FVGREV", "bearish", reason, qualified=False)
         demo_message(msg, pause)

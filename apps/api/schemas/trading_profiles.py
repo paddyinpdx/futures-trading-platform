@@ -239,63 +239,6 @@ class AlertTypesSettings(BaseModel):
         return self
 
 
-class CrossTickerLevelSettings(BaseModel):
-    """Cross-ticker level settings for the level congestion gate."""
-
-    enabled: bool = Field(False, description="Include sibling ticker levels in congestion check")
-    ticker: str = Field("", description="Sibling ticker (e.g., MNQ for MES profile)")
-    weight: float = Field(
-        0.5,
-        gt=0,
-        le=1.0,
-        description="Weight for cross-ticker levels. 1.0 = same as native, "
-        "0.5 = need to be twice as close to block.",
-    )
-
-    @model_validator(mode="after")
-    def validate_cross_ticker(self) -> "CrossTickerLevelSettings":
-        """Ensure ticker is set when enabled."""
-        if self.enabled and not self.ticker:
-            raise ValueError("cross_ticker.ticker is required when cross_ticker is enabled")
-        return self
-
-
-class LevelCongestionGateSettings(BaseModel):
-    """Level congestion gate - blocks trades with clustered structural levels ahead."""
-
-    enabled: bool = Field(False, description="Enable level congestion gate (tier-aware)")
-    absorption_crosses: int = Field(
-        3,
-        ge=0,
-        description="Number of price crossings to consider a level absorbed (0 = disabled). "
-        "When price oscillates around a level repeatedly, it loses significance.",
-    )
-    congestion_distance: Optional[float] = Field(
-        None,
-        gt=0,
-        description="Max distance (pts) for Tier 1/2 levels to block. Default: 10 (MES), 25 (MNQ).",
-    )
-    cluster_distance: Optional[float] = Field(
-        None,
-        gt=0,
-        description="Max distance (pts) between Tier 3/4 levels to form a cluster. Default: 5 (MES), 12.5 (MNQ).",
-    )
-    established_lookback_bars: int = Field(
-        6,
-        ge=0,
-        description="Number of recent 5-min bars to check for price establishment beyond a level "
-        "(0 = disabled). If price was never meaningfully on the far side of a level, "
-        "it's just resistance/support — not congestion. Default: 6 (30 min).",
-    )
-    established_distance: Optional[float] = Field(
-        None,
-        gt=0,
-        description="Min pts beyond level for price to count as 'established'. "
-        "Default: 10 (MES), 25 (MNQ).",
-    )
-    cross_ticker: CrossTickerLevelSettings = Field(default_factory=CrossTickerLevelSettings)
-
-
 class BBPctbTrendGateSettings(BaseModel):
     """BB %B trend gate - blocks FVGREV when %B average is extreme (trending regime)."""
 
@@ -320,9 +263,6 @@ class TradeGatesSettings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    level_congestion: LevelCongestionGateSettings = Field(
-        default_factory=lambda: LevelCongestionGateSettings(enabled=False)
-    )
     bb_pctb_trend: BBPctbTrendGateSettings = Field(
         default_factory=lambda: BBPctbTrendGateSettings(enabled=False)
     )
@@ -560,7 +500,6 @@ class ExitSettings(BaseModel):
             data.pop("breakeven", None)
             data.pop("trailing", None)
             data.pop("scale_out", None)
-            data.pop("ema_exit", None)
             data.pop("use_alert_stop", None)
             data.pop("fvgrev_limit_order", None)
         return data

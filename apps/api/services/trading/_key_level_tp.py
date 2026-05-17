@@ -60,7 +60,7 @@ def resolve_key_level_targets(
     # Enrich levels with FVG zone boundaries (Tier 2)
     enriched = inject_fvg_boundaries(levels, zones)
 
-    # Build candidates sorted by distance (shared with congestion gate)
+    # Build candidates sorted by distance
     candidates = build_opposing_candidates(
         enriched, direction, entry_price, current_date, ticker=ticker
     )

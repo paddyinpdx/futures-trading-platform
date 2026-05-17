@@ -53,8 +53,7 @@ loop for each event in stream
         note right
           Trading engine handles:
           - Exit checks (stop/target)
-          - Breakeven, trailing
-          - EMA exit
+          - Tighter stop
           - Settlement (auto at market close)
         end note
     else event_type == "alert"

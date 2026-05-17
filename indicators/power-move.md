@@ -221,7 +221,7 @@ The Pine file uses `paddyinpdx/PBUtilsLib/34` for shared utilities (RTH session 
 
 ## Next steps (open items)
 
-1. **Ship PWR to Keryx as a trade alert source.** Add to `TRADE_ALERT_SOURCES`, wire through `TradeAlertQualifier`. Expected: structural gates (opposing conviction, level congestion, zone proximity) push PF above 2.01 by filtering setups PWR can't see.
+1. **Ship PWR to Keryx as a trade alert source.** Add to `TRADE_ALERT_SOURCES`, wire through `TradeAlertQualifier`. Expected: structural gates (opposing conviction, zone proximity) push PF above 2.01 by filtering setups PWR can't see.
 
 2. **Trendline-break detector.** Separate indicator (`PB Trendlines` or similar) emitting its own source (`TLBRK`). PWR + TLBRK combined would catch the 03/23-style diagonal breakdowns PWR misses.
 

@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict jl0N5DxvbjhDfSiFktrAMQRPMb09msrZmtynC4vFwUuQRi7Es99OKya5SRDt39A
+\restrict Z5RZcCgw8Mn0hnb4JdY0CBtb91twh8MMZpreRNNwoG09rEKyhiIph1gO5YX8JhG
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -404,21 +404,21 @@ ALTER TABLE public.ibkr_errors OWNER TO keryx;
 -- Name: COLUMN ibkr_errors.event_class; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.ibkr_errors.event_class IS 'Discriminator from services/ibkr_events.IbkrEventClass — order_rejection, order_lifecycle, order_warning, connectivity, etc. Null on rows written before migration 146.';
+COMMENT ON COLUMN public.ibkr_errors.event_class IS 'Discriminator from services/ibkr_events.IbkrEventClass. Null on rows written before migration 146.';
 
 
 --
 -- Name: COLUMN ibkr_errors.pushed_at; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.ibkr_errors.pushed_at IS 'When a Pushover notification was sent for this event. Null = no push (policy said suppress, or pre-146 row).';
+COMMENT ON COLUMN public.ibkr_errors.pushed_at IS 'When a Pushover notification was sent. Null = no push (policy said suppress, or pre-146 row).';
 
 
 --
 -- Name: COLUMN ibkr_errors.dedupe_key; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.ibkr_errors.dedupe_key IS 'Per-class natural key for restart-safe dedupe. Example: ''stuck_leg:{leg_id}'', ''position_mismatch:{signature}''. Null on rows that do not participate in dedupe.';
+COMMENT ON COLUMN public.ibkr_errors.dedupe_key IS 'Per-class natural key for restart-safe dedupe. Null on rows that do not participate in dedupe.';
 
 
 --
@@ -714,7 +714,7 @@ COMMENT ON COLUMN public.keryx_trades.backtest_run_id IS 'Reference to backtest 
 -- Name: COLUMN keryx_trades.exit_settings; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.keryx_trades.exit_settings IS 'Resolved exit configuration stored at trade entry. Contains stop_loss, take_profit, breakeven, trailing, and ema_exit settings.';
+COMMENT ON COLUMN public.keryx_trades.exit_settings IS 'Resolved exit configuration stored at trade entry. Contains stop_loss and take_profit settings.';
 
 
 --
@@ -2179,5 +2179,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict jl0N5DxvbjhDfSiFktrAMQRPMb09msrZmtynC4vFwUuQRi7Es99OKya5SRDt39A
+\unrestrict Z5RZcCgw8Mn0hnb4JdY0CBtb91twh8MMZpreRNNwoG09rEKyhiIph1gO5YX8JhG
 

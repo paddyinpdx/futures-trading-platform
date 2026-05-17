@@ -113,12 +113,6 @@ function getLogStyle(message: string): string {
     return 'text-blue-400/70'
   }
 
-  // Monitoring — EMA tracking
-  if (
-    message.startsWith('EMA TRACKING:') || message.startsWith('EMA RECLAIM')
-    || message.startsWith('EMA LOST') || message.startsWith('EMA INITIAL')
-  ) return 'text-muted-foreground'
-
   // Execution — broker events (white/gray default)
   return 'text-foreground'
 }
@@ -176,7 +170,7 @@ function getLogPriority(message: string): number {
   if (message.startsWith('STOP EDITED:') || message.startsWith('TARGET EDITED:')) return 40
 
   // Monitoring
-  if (message.startsWith('EMA') || message.startsWith('TIGHTER STOP')) return 50
+  if (message.startsWith('TIGHTER STOP')) return 50
 
   // Reconciliation
   if (message.startsWith('EXIT RECONCILED:')) return 60

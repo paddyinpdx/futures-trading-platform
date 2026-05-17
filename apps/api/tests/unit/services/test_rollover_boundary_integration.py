@@ -563,6 +563,6 @@ class TestTradeLifecycleAcrossRoll:
         assert distance == pytest.approx(14.50)
 
         # Without offset: 24000 - 24200 = -200 pts (below level!)
-        # This 214.50 pt error would cause completely wrong TP/congestion decisions.
+        # This 214.50 pt error would cause completely wrong TP decisions.
         raw_distance = 24000.00 - tv_level_price
         assert raw_distance == pytest.approx(-200.00), "Sanity check: raw price IS below level"

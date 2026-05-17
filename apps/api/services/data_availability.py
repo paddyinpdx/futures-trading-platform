@@ -727,7 +727,7 @@ class Priority:
 
     TRADE_ALERTS = 0  # Must have trade alerts to backtest
     POSITION = 1  # Core price data for the traded instrument
-    EXIT_CONDITIONS = 2  # Exit logic (levels, zones, EMA exit)
+    EXIT_CONDITIONS = 2  # Exit logic (levels, zones)
 
     @staticmethod
     def label(priority: int) -> str:
@@ -744,7 +744,7 @@ class DataRequirement:
 
     data_type: DataType
     ticker: str
-    name: str | None = None  # For levels: "5m8EMA", etc.
+    name: str | None = None  # For levels: source acronym like "KDL", "POC", "MA"
     source: str = ""  # Where this requirement came from (for debugging)
     priority: int = Priority.EXIT_CONDITIONS  # Default to lowest priority
 

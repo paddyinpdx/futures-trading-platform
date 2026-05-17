@@ -413,7 +413,7 @@ class TestApprovePendingApproval:
           trading_account, manual, initial_quantity, remaining_quantity,
           exit_settings
         ) VALUES (
-          $1, NOW(), 'MNQ', 'long', 21450.00, 'pending_approval',
+          $1, $2, 'MNQ', 'long', 21450.00, 'pending_approval',
           'TestAR', FALSE, 2, 2,
           '{"stop_loss": {"price": 21400.00, "initial": 50.0},
             "targets": [
@@ -462,7 +462,7 @@ class TestApprovePendingApproval:
     @pytest.mark.asyncio
     async def test_approve_invalid_negative_limit_price_rejected(self, client, db_pool):
         trade_id = uuid4()
-        await db_pool.execute(self.INSERT_PA, trade_id)
+        await db_pool.execute(self.INSERT_PA, trade_id, in_session_now())
         try:
             response = await client.post(
                 f"trades/{trade_id}/approve",
@@ -481,7 +481,7 @@ class TestApprovePendingApproval:
         return 5xx AND leave the trade in 'pending_approval' so the operator
         can retry — NOT cancel it (manual-pending behavior)."""
         trade_id = uuid4()
-        await db_pool.execute(self.INSERT_PA, trade_id)
+        await db_pool.execute(self.INSERT_PA, trade_id, in_session_now())
         try:
             response = await client.post(f"trades/{trade_id}/approve")
 
@@ -503,7 +503,7 @@ class TestApprovePendingApproval:
         (no broker brackets exist, so the broker-cancel branch is skipped).
         """
         trade_id = uuid4()
-        await db_pool.execute(self.INSERT_PA, trade_id)
+        await db_pool.execute(self.INSERT_PA, trade_id, in_session_now())
         try:
             response = await client.post(f"trades/{trade_id}/cancel")
             assert response.status_code == 200, (
@@ -550,11 +550,12 @@ class TestApprovePendingApproval:
               id, opened_at, ticker, direction, entry_price, status,
               trading_account, initial_quantity, remaining_quantity,
               trade_alert_qualification_id
-            ) VALUES ($1, NOW(), 'MNQ', 'long', 21450.00, 'pending_approval',
+            ) VALUES ($1, $3, 'MNQ', 'long', 21450.00, 'pending_approval',
                       'TestAR', 1, 1, $2)
             """,
             trade_id,
             qual_id,
+            in_session_now(),
         )
         try:
             response = await client.get("trades/pending")
@@ -589,7 +590,7 @@ class TestApprovePendingApproval:
         """GET /trades/pending must include pending_approval rows so the
         dashboard can render the approval card."""
         trade_id = uuid4()
-        await db_pool.execute(self.INSERT_PA, trade_id)
+        await db_pool.execute(self.INSERT_PA, trade_id, in_session_now())
         try:
             response = await client.get("trades/pending")
             assert response.status_code == 200

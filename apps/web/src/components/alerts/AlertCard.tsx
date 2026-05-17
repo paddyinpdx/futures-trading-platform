@@ -1,7 +1,7 @@
 import type { Alert } from '@/api/types'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn, formatLevelDisplayName, toTitleCase } from '@/lib/utils'
+import { cn, toTitleCase } from '@/lib/utils'
 import { getAlertTypeBadgeClasses, isBBREVSource } from '@/utils/alertTypes'
 import { FileText } from 'lucide-react'
 import { useState } from 'react'
@@ -13,64 +13,6 @@ interface AlertCardProps {
 
 const TRADE_ALERT_SOURCES = new Set(['FVGREV', 'PWR', 'PIN', 'VREV', 'RCLM'])
 
-interface CongestionLevel {
-  name: string
-  price: number
-  tier: number
-  distance: number
-  created_at: string | null
-}
-
-function CongestionTooltip(
-  { levels, onClick, hasQualTrace }: {
-    levels: CongestionLevel[]
-    onClick: () => void
-    hasQualTrace: boolean
-  },
-) {
-  return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            onClick={onClick}
-            className={cn(
-              'px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-xs font-bold whitespace-nowrap',
-              hasQualTrace
-                ? 'cursor-pointer hover:bg-blue-500/30 transition-colors'
-                : 'cursor-default',
-            )}
-          >
-            Skipped
-          </button>
-        </TooltipTrigger>
-        <TooltipContent
-          side='bottom'
-          align='start'
-          className='p-3 bg-blue-600 text-white border-blue-700'
-        >
-          <ul className='text-xs space-y-0.5'>
-            {levels.map((level, i) => (
-              <li key={i}>
-                {formatLevelDisplayName(level.name)} @ ${level.price.toFixed(2)}{' '}
-                ({level.distance.toFixed(1)} pts away)
-                {level.created_at
-                  && ` — ${
-                    new Date(level.created_at).toLocaleTimeString('en-US', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      hour12: false,
-                    })
-                  }`}
-              </li>
-            ))}
-          </ul>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  )
-}
-
 function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason === 'outside_market_hours') {
     return { text: 'Outside Market Hours', color: 'text-amber-400' }
@@ -80,9 +22,6 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   }
   if (reason === 'past_last_entry_time_during_rth') {
     return { text: 'Past Last Entry Time', color: 'text-amber-400' }
-  }
-  if (reason.includes('congestion')) {
-    return { text: 'Level Congestion', color: 'text-yellow-400' }
   }
   if (reason.includes('ticker') && reason.includes('not_allowed')) {
     return { text: 'Ticker Not Allowed', color: 'text-slate-400' }
@@ -542,76 +481,27 @@ export function AlertCard({ alert }: AlertCardProps) {
           return (
             <div className='flex items-center gap-2 shrink-0'>
               {qualificationDetails?.action === 'skip'
-                ? qualificationDetails?.congestion_levels
-                  ? (
-                    <CongestionTooltip
-                      levels={qualificationDetails.congestion_levels as CongestionLevel[]}
-                      onClick={() => hasQualTrace && setShowQualification(true)}
-                      hasQualTrace={hasQualTrace}
-                    />
-                  )
-                  : (
-                    <button
-                      onClick={() => hasQualTrace && setShowQualification(true)}
-                      className={cn(
-                        'px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-xs font-bold whitespace-nowrap',
-                        hasQualTrace
-                          ? 'cursor-pointer hover:bg-blue-500/30 transition-colors'
-                          : 'cursor-default',
-                      )}
-                    >
-                      Skipped
-                    </button>
-                  )
+                ? (
+                  <button
+                    onClick={() => hasQualTrace && setShowQualification(true)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-xs font-bold whitespace-nowrap',
+                      hasQualTrace
+                        ? 'cursor-pointer hover:bg-blue-500/30 transition-colors'
+                        : 'cursor-default',
+                    )}
+                  >
+                    Skipped
+                  </button>
+                )
                 : (
                   <span className='px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-xs font-bold whitespace-nowrap'>
                     Skipped
                   </span>
                 )}
-              {qualificationDetails?.congestion_levels
-                ? (
-                  <span className='text-xs whitespace-nowrap'>
-                    <span className='text-blue-400'>{reasonDisplay.text}:</span>{' '}
-                    <span className={reasonDisplay.color}>
-                      {(qualificationDetails.congestion_levels as CongestionLevel[])
-                        .map((l: CongestionLevel) => formatLevelDisplayName(l.name))
-                        .join(', ')}
-                    </span>
-                  </span>
-                )
-                : alert.trade_skip_reason?.includes('congestion')
-                ? (() => {
-                  // Fallback: parse level info from skip_reason string
-                  // e.g. "level_congestion:prior_rth_low is 7.2 pts above"
-                  const detail = alert.trade_skip_reason.replace('level_congestion:', '')
-                  const nameMatch = detail.match(/^(\S+)\s+is\s+/)
-                  const levelName = nameMatch ? formatLevelDisplayName(nameMatch[1]) : null
-                  return (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='text-xs whitespace-nowrap cursor-help'>
-                            <span className='text-blue-400'>{reasonDisplay.text}:</span>{' '}
-                            <span className={reasonDisplay.color}>
-                              {levelName || detail}
-                            </span>
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent
-                          side='bottom'
-                          className='bg-zinc-700 text-white border-zinc-600'
-                        >
-                          <p className='text-xs'>{detail}</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )
-                })()
-                : (
-                  <span className={cn('text-xs whitespace-nowrap', reasonDisplay.color)}>
-                    {reasonDisplay.text}
-                  </span>
-                )}
+              <span className={cn('text-xs whitespace-nowrap', reasonDisplay.color)}>
+                {reasonDisplay.text}
+              </span>
             </div>
           )
         })()

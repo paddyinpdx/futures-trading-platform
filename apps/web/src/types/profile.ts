@@ -76,18 +76,6 @@ export interface TradingProfileSettings {
       fvgrev?: FVGREVAlertTypeConfig | boolean // FVG zone reversal alerts
       bbrev?: BBREVAlertTypeConfig | boolean // BB %B crossover alerts
     }
-    gates?: {
-      level_congestion?: {
-        enabled: boolean
-        congestion_distance?: number
-        cluster_distance?: number
-        cross_ticker?: {
-          enabled: boolean
-          ticker: string
-          weight: number
-        }
-      }
-    }
   }
   management: {
     exit_settings?: ExitSettings
