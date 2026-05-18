@@ -142,7 +142,7 @@ async def test_request_close_short_circuits_when_remaining_zero(unit_db_pool):
             "remaining_quantity": 0,
         }
 
-        result = await ctrl.request_close(cast(TradeRow, snapshot))
+        result = await ctrl.request_close(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is True
         ibkr.place_market_order.assert_not_called()
@@ -181,7 +181,7 @@ async def test_request_close_short_circuits_when_remaining_none():
         "remaining_quantity": None,
     }
 
-    result = await ctrl.request_close(cast(TradeRow, snapshot))
+    result = await ctrl.request_close(cast(TradeRow, snapshot), exit_reason="test_close")
 
     assert result is True
     ibkr.place_market_order.assert_not_called()

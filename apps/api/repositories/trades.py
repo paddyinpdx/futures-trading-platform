@@ -614,11 +614,11 @@ class TradeRepository(BaseRepository):
     async def set_closing(self, trade_id: UUID) -> None:
         """Transition a trade to 'closing' status.
 
-        The "when did closing start?" timestamp and close-trigger reason live
-        on the keryx_orders exit-leg row (`pending_since` +
-        `pending_modification.reason`). Callers insert the exit leg via
-        `KeryxOrdersRepository.insert_leg` + `mark_pending` in the same
-        transaction as this status flip.
+        The "when did closing start?" timestamp lives on the keryx_orders
+        exit-leg row (`pending_since`); the close-trigger reason lives on
+        the persistent `exit_reason` column. Callers insert the exit leg
+        via `KeryxOrdersRepository.insert_leg` + `mark_pending` in the
+        same transaction as this status flip.
         """
         await self.execute(
             """

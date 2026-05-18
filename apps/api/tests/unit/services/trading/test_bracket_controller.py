@@ -1085,7 +1085,7 @@ class TestRequestClose:
         tp_oids = {int(b["ibkr_tp_order_id"]) for b in brackets}
         sl_oids = {int(b["ibkr_stop_order_id"]) for b in brackets}
 
-        ok = await controller.request_close(trade)
+        ok = await controller.request_close(trade, exit_reason="test_close")
 
         assert ok is True
         # Single MKT exit for the full remaining qty.
@@ -1112,7 +1112,7 @@ class TestRequestClose:
         brackets = await _brackets_for_trade(db, trade_id)
         parent_oids = {int(b["ibkr_entry_order_id"]) for b in brackets}
 
-        ok = await controller.request_close(trade)
+        ok = await controller.request_close(trade, exit_reason="test_close")
 
         assert ok is True
         mock_ibkr.place_market_order.assert_not_awaited()
@@ -1127,7 +1127,7 @@ class TestRequestClose:
         trade_id = await _insert_trade(db, status="closed", quantity=2)
         trade = await _trade_state(db, trade_id)
 
-        ok = await controller.request_close(trade)
+        ok = await controller.request_close(trade, exit_reason="test_close")
 
         assert ok is True
         mock_ibkr.place_market_order.assert_not_awaited()

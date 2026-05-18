@@ -110,10 +110,10 @@ class TradeStateService:
         """Transition open → closing.
 
         Wraps `TradeRepository.set_closing`. The "when did closing start"
-        timestamp and the close-trigger reason now live on the
-        keryx_orders exit-leg row (`pending_since` +
-        `pending_modification.reason`) — callers insert that row via the
-        KeryxOrdersRepository in the same transaction.
+        timestamp lives on the keryx_orders exit-leg row (`pending_since`);
+        the close-trigger reason lives on the persistent `exit_reason`
+        column. Callers insert that row via the KeryxOrdersRepository in
+        the same transaction.
 
         Publishes `TradeClosingEvent` when the row is observed in
         'closing' state.

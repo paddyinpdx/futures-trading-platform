@@ -65,6 +65,7 @@ class KeryxOrderRow(TypedDict, total=False):
     pending_since: Optional[datetime]
     pending_modification: Optional[JsonValue]
     last_confirmed_at: Optional[datetime]
+    exit_reason: Optional[str]
     created_at: datetime
     updated_at: datetime
 
@@ -80,6 +81,7 @@ class KeryxOrderInput(TypedDict, total=False):
     intended_quantity: int
     tif: str
     ibkr_order_id: Optional[int]
+    exit_reason: Optional[str]
 
 
 # Valid order_role values mirror the keryx_orders CHECK constraint.
@@ -104,10 +106,12 @@ class KeryxOrdersRepository(BaseRepository):
             """
             INSERT INTO keryx_orders (
                 trade_id, bracket_id, order_role, order_type,
-                intended_price, intended_quantity, tif, ibkr_order_id
+                intended_price, intended_quantity, tif, ibkr_order_id,
+                exit_reason
             ) VALUES (
                 $1, $2, $3, $4,
-                $5, $6, COALESCE($7, 'GTC'), $8
+                $5, $6, COALESCE($7, 'GTC'), $8,
+                $9
             )
             ON CONFLICT (bracket_id, order_role) DO NOTHING
             RETURNING id
@@ -120,6 +124,7 @@ class KeryxOrdersRepository(BaseRepository):
             data["intended_quantity"],
             data.get("tif"),
             data.get("ibkr_order_id"),
+            data.get("exit_reason"),
         )
         if row is None:
             return None
@@ -206,6 +211,7 @@ class KeryxOrdersRepository(BaseRepository):
         *,
         intended_price: Optional[float] = None,
         intended_quantity: Optional[int] = None,
+        exit_reason: Optional[str] = None,
     ) -> Optional[KeryxOrderRow]:
         """Update the intent fields for an existing leg.
 
@@ -213,15 +219,24 @@ class KeryxOrdersRepository(BaseRepository):
         Does NOT touch pending_since/pending_modification — callers that
         need to mark the intent as in-flight should call `mark_pending`
         in the same transaction.
+
+        `exit_reason` UPDATEs only when non-None — used by stop-management
+        modifies (tighter_stop / stop_on_tp / stale_trade_be) to retag the
+        SL leg's reason atomically with the price change. The column
+        survives the pending_modification clear-on-broker-ack, so the fill
+        handler reads the post-modify reason.
         """
-        if intended_price is None and intended_quantity is None:
-            raise ValueError("update_intent: must provide intended_price or intended_quantity")
+        if intended_price is None and intended_quantity is None and exit_reason is None:
+            raise ValueError(
+                "update_intent: must provide intended_price, intended_quantity, or exit_reason"
+            )
 
         row = await self.fetchrow(
             """
             UPDATE keryx_orders
             SET intended_price = COALESCE($2, intended_price),
                 intended_quantity = COALESCE($3, intended_quantity),
+                exit_reason = COALESCE($4, exit_reason),
                 updated_at = NOW()
             WHERE id = $1
             RETURNING *
@@ -229,6 +244,7 @@ class KeryxOrdersRepository(BaseRepository):
             leg_id,
             intended_price,
             intended_quantity,
+            exit_reason,
         )
         if row is None:
             return None

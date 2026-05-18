@@ -18,7 +18,11 @@ from repositories.trades import (
     PENDING_STATUSES,
     TradeRepository,
 )
-from tests.unit.conftest import insert_backtest_run, insert_test_trade
+from tests.unit.conftest import (
+    insert_backtest_run,
+    insert_open_trade_with_empty_bracket,
+    insert_test_trade,
+)
 
 
 @pytest.fixture
@@ -2534,24 +2538,10 @@ class TestClosureReady:
                 mirror_status,
             )
 
-    async def _setup_trade_with_bracket(self, db):
-        trade_id_str = await insert_test_trade(db, status="open", ticker="MES")
-        trade_id = UUID(trade_id_str)
-        bracket_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO keryx_brackets (id, trade_id, tp_rank, quantity)
-            VALUES ($1, $2, 1, 1)
-            """,
-            bracket_id,
-            trade_id,
-        )
-        return trade_id, bracket_id
-
     @pytest.mark.asyncio
     async def test_all_terminal_returns_true(self, db):
         repo = TradeRepository(db)
-        trade_id, bracket_id = await self._setup_trade_with_bracket(db)
+        trade_id, bracket_id = await insert_open_trade_with_empty_bracket(db)
 
         await self._insert_bracket_leg(
             db,
@@ -2583,7 +2573,7 @@ class TestClosureReady:
     @pytest.mark.asyncio
     async def test_one_leg_submitted_returns_false(self, db):
         repo = TradeRepository(db)
-        trade_id, bracket_id = await self._setup_trade_with_bracket(db)
+        trade_id, bracket_id = await insert_open_trade_with_empty_bracket(db)
 
         await self._insert_bracket_leg(
             db,
@@ -2619,7 +2609,7 @@ class TestClosureReady:
         Prevents premature finalize during the placement window.
         """
         repo = TradeRepository(db)
-        trade_id, bracket_id = await self._setup_trade_with_bracket(db)
+        trade_id, bracket_id = await insert_open_trade_with_empty_bracket(db)
 
         await self._insert_bracket_leg(
             db,
@@ -2652,7 +2642,7 @@ class TestClosureReady:
     async def test_all_terminal_statuses_accepted(self, db):
         # Sanity: every member of IBKR_TERMINAL_ORDER_STATUSES is honored.
         repo = TradeRepository(db)
-        trade_id, bracket_id = await self._setup_trade_with_bracket(db)
+        trade_id, bracket_id = await insert_open_trade_with_empty_bracket(db)
 
         await self._insert_bracket_leg(
             db,
@@ -2755,7 +2745,7 @@ class TestClosureReady:
         # Path-3 close adds an order_role='exit' row alongside the bracket
         # children — confirm the check factors it in, not just the bracket roles.
         repo = TradeRepository(db)
-        trade_id, bracket_id = await self._setup_trade_with_bracket(db)
+        trade_id, bracket_id = await insert_open_trade_with_empty_bracket(db)
 
         # Bracket children: entry Filled, SL Cancelled, TP Cancelled
         # (Path-3 cancelled them before sending MKT exit).

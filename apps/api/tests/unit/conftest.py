@@ -12,7 +12,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
@@ -423,6 +423,28 @@ async def insert_test_trade(
             ibkr_stop_order_id,
         )
     return str(trade_id)
+
+
+async def insert_open_trade_with_empty_bracket(db) -> tuple[UUID, UUID]:
+    """Insert an open trade plus one bare keryx_brackets row.
+
+    Use when a test needs to attach its own keryx_orders legs (e.g. exercising
+    `closure_ready` or `insert_leg` with custom role/status combinations).
+    `insert_test_trade` plumbs entry/stop legs through ibkr_*_order_id kwargs,
+    which is wrong for these scenarios — the test wants control of every leg.
+    """
+    trade_id_str = await insert_test_trade(db, status="open", ticker="MES")
+    trade_id = UUID(trade_id_str)
+    bracket_id = uuid4()
+    await db.execute(
+        """
+        INSERT INTO keryx_brackets (id, trade_id, tp_rank, quantity)
+        VALUES ($1, $2, 1, 1)
+        """,
+        bracket_id,
+        trade_id,
+    )
+    return trade_id, bracket_id
 
 
 async def insert_backtest_run(db, run_id=None, **overrides) -> str:

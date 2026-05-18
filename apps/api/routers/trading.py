@@ -852,7 +852,7 @@ async def cancel_pending_trade(
     )
 
     if engine.bracket is not None and await repos.trades.trade_has_brackets(trade_uuid):
-        ok = await engine.bracket.request_close(trade)
+        ok = await engine.bracket.request_close(trade, exit_reason="operator_cancel_pending")
         if not ok:
             raise HTTPException(
                 status_code=502,
@@ -1263,7 +1263,7 @@ async def update_pending_trade(
         raise ValidationError("No updates provided", code="NO_UPDATES")
 
     if needs_broker_recreate:
-        cancel_ok = await engine.bracket.request_close(trade)
+        cancel_ok = await engine.bracket.request_close(trade, exit_reason="operator_edit_recreate")
         if not cancel_ok:
             raise HTTPException(
                 status_code=502,

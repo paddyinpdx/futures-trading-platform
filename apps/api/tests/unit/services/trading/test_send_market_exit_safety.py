@@ -249,7 +249,7 @@ async def test_refetches_trade_row_before_reading_quantity(unit_db_pool):
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, stale))
+        result = await ctrl._send_market_exit(cast(TradeRow, stale), exit_reason="test_close")
 
         assert result is True
         ibkr.place_market_order.assert_not_called()
@@ -272,7 +272,7 @@ async def test_aborts_when_trade_row_missing(unit_db_pool):
         "remaining_quantity": 2,
     }
 
-    result = await ctrl._send_market_exit(cast(TradeRow, stale))
+    result = await ctrl._send_market_exit(cast(TradeRow, stale), exit_reason="test_close")
 
     assert result is False
     ibkr.place_market_order.assert_not_called()
@@ -304,7 +304,7 @@ async def test_aborts_on_unreflected_fills(unit_db_pool):
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is False
         ibkr.place_market_order.assert_not_called()
@@ -333,7 +333,7 @@ async def test_unreflected_fills_query_failure_aborts_fail_closed(unit_db_pool):
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is False
         ibkr.place_market_order.assert_not_called()
@@ -363,7 +363,7 @@ async def test_aborts_when_ibkr_position_flat(unit_db_pool):
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is False
         ibkr.place_market_order.assert_not_called()
@@ -387,7 +387,7 @@ async def test_aborts_when_ibkr_position_short_for_long_close(unit_db_pool):
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is False
         ibkr.place_market_order.assert_not_called()
@@ -412,7 +412,7 @@ async def test_aborts_when_ibkr_position_partial_for_short_close(unit_db_pool):
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is False
         ibkr.place_market_order.assert_not_called()
@@ -436,7 +436,7 @@ async def test_proceeds_when_ibkr_position_matches(unit_db_pool):
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is True
         ibkr.place_market_order.assert_called_once()
@@ -464,7 +464,7 @@ async def test_position_query_failure_aborts_fail_closed(unit_db_pool):
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is False
         ibkr.place_market_order.assert_not_called()
@@ -494,7 +494,7 @@ async def test_zero_remaining_does_not_fall_back_to_original_quantity(unit_db_po
             "remaining_quantity": 0,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is True
         ibkr.place_market_order.assert_not_called()
@@ -527,7 +527,7 @@ async def test_first_attempt_passes_order_ref_to_place_market_order(unit_db_pool
             "remaining_quantity": 2,
         }
 
-        await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         ibkr.place_market_order.assert_awaited_once()
         call_kwargs = ibkr.place_market_order.await_args.kwargs
@@ -569,7 +569,7 @@ async def test_lost_response_skips_retry_when_order_ref_found_at_ibkr(unit_db_po
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is True
         assert ibkr.place_market_order.await_count == 1, (
@@ -608,7 +608,7 @@ async def test_lost_response_retries_when_order_ref_not_at_ibkr(unit_db_pool):
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is True
         assert ibkr.place_market_order.await_count == 2
@@ -637,7 +637,7 @@ async def test_status_check_query_failure_aborts_retry_fail_closed(unit_db_pool)
             "remaining_quantity": 2,
         }
 
-        result = await ctrl._send_market_exit(cast(TradeRow, snapshot))
+        result = await ctrl._send_market_exit(cast(TradeRow, snapshot), exit_reason="test_close")
 
         assert result is False
         assert ibkr.place_market_order.await_count == 1, (

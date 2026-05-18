@@ -127,9 +127,15 @@ class _ModifyRequest:
         self,
         new_stop_price: Optional[float],
         new_tp_prices: Optional[list[float]],
+        stop_modify_reason: Optional[str] = None,
     ) -> None:
         self.new_stop_price = new_stop_price
         self.new_tp_prices = new_tp_prices
+        # Retags keryx_orders.exit_reason on the SL leg when set
+        # (tighter_stop / stop_on_tp / stale_trade_be). None leaves the
+        # column unchanged (e.g. router "move stop to X" is just a price
+        # change, not a reason change).
+        self.stop_modify_reason = stop_modify_reason
         self.done: asyncio.Event = asyncio.Event()
         self.success: bool = False
         self.error: Optional[str] = None
@@ -344,6 +350,7 @@ class BracketController:
                     "intended_quantity": int(slot["quantity"]),
                     "tif": "GTC",
                     "ibkr_order_id": None,
+                    "exit_reason": "stop_loss",
                 }
             )
             tp_leg_id = await self._keryx_orders_repo.insert_leg(
@@ -356,6 +363,7 @@ class BracketController:
                     "intended_quantity": int(slot["quantity"]),
                     "tif": "GTC",
                     "ibkr_order_id": None,
+                    "exit_reason": f"tp:{slot['level']}",
                 }
             )
             intent_ids.append((entry_leg_id, stop_leg_id, tp_leg_id))
@@ -637,16 +645,23 @@ class BracketController:
         trade_id: UUID,
         new_stop_price: Optional[float] = None,
         new_tp_prices: Optional[list[float]] = None,
+        stop_modify_reason: Optional[str] = None,
     ) -> bool:
         """Modify SL price (all brackets) and/or TP prices (per bracket).
 
         Modifications serialize per-trade via a queue + worker. Concurrent
         callers see their requests run one after another.
+
+        `stop_modify_reason` retags `keryx_orders.exit_reason` on every SL
+        leg of the trade to that string (e.g. `'tighter_stop'`,
+        `'stop_on_tp'`, `'stale_trade_be'`). None means "price-only modify"
+        and leaves exit_reason unchanged — used by router-driven manual
+        stop edits where the reason stays `'stop_loss'`.
         """
         if new_stop_price is None and new_tp_prices is None:
             raise ValueError("request_modify: must provide new_stop_price or new_tp_prices")
 
-        request = _ModifyRequest(new_stop_price, new_tp_prices)
+        request = _ModifyRequest(new_stop_price, new_tp_prices, stop_modify_reason)
         queue = self._modify_queues.setdefault(trade_id, asyncio.Queue())
         await queue.put(request)
         self._ensure_modify_worker(trade_id)
@@ -683,7 +698,10 @@ class BracketController:
                     return
                 try:
                     success, err = await self._perform_modify(
-                        trade_id, request.new_stop_price, request.new_tp_prices
+                        trade_id,
+                        request.new_stop_price,
+                        request.new_tp_prices,
+                        stop_modify_reason=request.stop_modify_reason,
                     )
                     request.success = success
                     request.error = err
@@ -702,6 +720,8 @@ class BracketController:
         trade_id: UUID,
         new_stop_price: Optional[float],
         new_tp_prices: Optional[list[float]],
+        *,
+        stop_modify_reason: Optional[str] = None,
     ) -> tuple[bool, Optional[str]]:
         """Modify each bracket's SL (and/or TP) atomically via IBKR's modify path.
 
@@ -747,13 +767,14 @@ class BracketController:
                 sl_id = sl_intent.get("id")
                 if sl_id is not None:
                     await self._keryx_orders_repo.update_intent(
-                        sl_id, intended_price=float(new_stop_price)
+                        sl_id,
+                        intended_price=float(new_stop_price),
+                        exit_reason=stop_modify_reason,
                     )
                     await self._keryx_orders_repo.mark_pending(
                         sl_id,
                         pending_modification={
                             "submitted_price": float(new_stop_price),
-                            "reason": "modify_stop",
                         },
                     )
                     pending_legs.append(
@@ -788,7 +809,6 @@ class BracketController:
                         tp_id,
                         pending_modification={
                             "submitted_price": float(tp_price),
-                            "reason": "modify_tp",
                         },
                     )
                     pending_legs.append(
@@ -886,8 +906,14 @@ class BracketController:
     # Close: shape (a) — combined market exit + explicit child cancels
     # ------------------------------------------------------------------
 
-    async def request_close(self, trade: TradeRow) -> bool:
+    async def request_close(self, trade: TradeRow, *, exit_reason: str) -> bool:
         """Close all live brackets via shape (a): cancel TPs, market-exit position, cancel SLs.
+
+        `exit_reason` labels the Path-3 close on the new `order_role='exit'`
+        keryx_orders row — read at fill time by the IBKR event handler so
+        `trade_exits.exit_reason` reflects the close trigger
+        (`eod_close`, `daily_loss_cb`, `operator_close`, etc.) rather than
+        the dropped legacy `ibkr_pending_exit_reason` column.
 
         Empirically the orphan window between MKT exit fill and explicit cancel
         round-trip is ~111ms on paper (test_separate_market_exit_does_not_cancel),
@@ -944,7 +970,7 @@ class BracketController:
                     log_warning(f"request_close: TP cancel {tp_oid} failed: {e}")
 
         # Step 2: send a single combined market exit for the remaining position.
-        if not await self._send_market_exit(trade):
+        if not await self._send_market_exit(trade, exit_reason=exit_reason):
             return False
 
         # Step 3: cancel SLs across live brackets (after MKT exit submitted).
@@ -1030,13 +1056,17 @@ class BracketController:
                     any_failed = True
         return not any_failed
 
-    async def _send_market_exit(self, trade: TradeRow) -> bool:
+    async def _send_market_exit(self, trade: TradeRow, *, exit_reason: str) -> bool:
         """Send a closing market order at IBKR for the trade's remaining quantity.
 
         The single chokepoint for close-side market orders, pinned at the AST
         level by test_inv3 in test_bracket_invariants.py. All preconditions
         fail-closed (return False) on uncertainty; the legitimate-flat case
         (re-fetched remaining_quantity == 0) CAS'es to closed and returns True.
+
+        `exit_reason` is written to the new keryx_orders.exit_reason column
+        on the inserted exit leg so the IBKR fill handler can label
+        trade_exits with the actual Path-3 trigger.
         """
         trade_id = trade["id"]
 
@@ -1213,10 +1243,13 @@ class BracketController:
                     "intended_quantity": int(quantity),
                     "tif": "GTC",
                     "ibkr_order_id": int(exit_oid),
+                    "exit_reason": exit_reason,
                 }
             )
-            # mark_pending captures the close-trigger reason so the
-            # reconciler can read it back (replaces ibkr_pending_exit_reason).
+            # mark_pending records the in-flight submission diff. The reason
+            # is owned by keryx_orders.exit_reason (written above); the JSONB
+            # blob carries only the ephemeral submitted_qty so it can clear
+            # on broker ack without losing the reason.
             keryx_legs = await self._keryx_orders_repo.get_for_bracket(
                 anchor_bracket_id, order_role="exit"
             )
@@ -1225,10 +1258,7 @@ class BracketController:
                 if leg_id is not None and leg.get("ibkr_order_id") == int(exit_oid):
                     await self._keryx_orders_repo.mark_pending(
                         leg_id,
-                        pending_modification={
-                            "reason": "operator_close",
-                            "submitted_qty": int(quantity),
-                        },
+                        pending_modification={"submitted_qty": int(quantity)},
                     )
                     break
 

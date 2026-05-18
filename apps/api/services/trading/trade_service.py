@@ -1061,7 +1061,7 @@ class TradeService:
             # keryx_orders exit-leg row inserted by the close path.
             await self.trade_repo.set_closing(trade_id)
 
-            exit_success = await self._cancel_broker_orders_for_trade(trade)
+            exit_success = await self._cancel_broker_orders_for_trade(trade, reason=reason)
             if not exit_success:
                 await self.trade_repo.revert_closing(trade_id)
                 log_warning(
@@ -1970,7 +1970,12 @@ class TradeService:
                 and self._ibkr.is_connected()
                 and not trade.get("backtest_run_id")
             ):
-                await self._cancel_broker_orders_for_trade(fresh)
+                # remaining=0 path: _cancel_broker_orders_for_trade short-
+                # circuits at its early-zero guard (IBKR's bracket primitive
+                # has already cancelled siblings on the fill). The reason
+                # is for parity with the close_trade path; never reaches
+                # request_close.
+                await self._cancel_broker_orders_for_trade(fresh, reason=exit_reason)
 
             if fresh:
                 result = await self._execute_close(fresh, exit_price, exit_reason, time_context)
@@ -2084,8 +2089,16 @@ class TradeService:
             # Modify broker stop order via BracketController (in-place modify
             # of each native bracket's SL with the new stop price; same
             # orderId, transmit=True on resubmit).
+            # `level` carries the management trigger ('tighter_stop',
+            # 'stop_on_tp', 'stale_trade_be', 'pre_on_be') — retags
+            # keryx_orders.exit_reason on the SL leg so a subsequent fill
+            # books trade_exits with the correct reason.
             if self.bracket is not None:
-                ok = await self.bracket.request_modify(trade_id, new_stop_price=stop_price)
+                ok = await self.bracket.request_modify(
+                    trade_id,
+                    new_stop_price=stop_price,
+                    stop_modify_reason=level,
+                )
                 if ok:
                     await self._trade_logger.log(
                         trade_id, f"BROKER STOP ADJUSTED (tighter): → ${stop_price:.2f}"
@@ -3596,12 +3609,21 @@ class TradeService:
         )
         return False
 
-    async def _cancel_broker_orders_for_trade(self, trade: TradeRow) -> bool:
+    async def _cancel_broker_orders_for_trade(
+        self,
+        trade: TradeRow,
+        *,
+        reason: str,
+    ) -> bool:
         """Close all live brackets via BracketController.request_close.
 
         Per-bracket cancels of TPs and SLs, then a single combined market exit
         for the remaining position. Returns True on success, False on failure
         (the trade stays in 'closing'; reconciler retries).
+
+        `reason` labels the Path-3 close (`'eod_close'`, `'operator_close'`,
+        `'daily_loss_cb'`, etc.); written to `keryx_orders.exit_reason` on
+        the exit leg and read by the fill handler.
         """
         if not self._ibkr or not self._ibkr.is_connected() or self.bracket is None:
             return True  # Not connected — nothing to cancel, proceed with DB close
@@ -3639,7 +3661,7 @@ class TradeService:
         ):
             return False
 
-        return await self.bracket.request_close(trade)
+        return await self.bracket.request_close(trade, exit_reason=reason)
 
     async def _guard_close_against_ibkr_position(
         self,

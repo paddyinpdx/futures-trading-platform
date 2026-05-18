@@ -181,7 +181,7 @@ class TestTraderServiceWiring:
         trade = await repo.get_trade_by_id(trade_id)
         assert trade is not None
 
-        ok = await controller.request_close(trade)
+        ok = await controller.request_close(trade, exit_reason="test_close")
 
         assert ok is True
         mock_ibkr.place_market_order.assert_awaited_once()
