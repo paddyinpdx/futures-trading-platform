@@ -2493,6 +2493,305 @@ class TestSetClosing:
         assert row["remaining_quantity"] == 1  # unchanged
 
 
+class TestClosureReady:
+    """Tests for closure_ready() — Phase 3 B2 finalize gate."""
+
+    async def _insert_bracket_leg(
+        self,
+        db,
+        *,
+        trade_id,
+        bracket_id,
+        order_role: str,
+        ibkr_order_id,
+        mirror_status,
+    ) -> None:
+        # Omitting both ibkr_order_id and mirror_status simulates the
+        # pre-broker-ack window: intent exists, no mirror row yet.
+        await db.execute(
+            """
+            INSERT INTO keryx_orders (
+                id, trade_id, bracket_id, order_role, order_type,
+                intended_price, intended_quantity, tif, ibkr_order_id
+            ) VALUES ($1, $2, $3, $4, 'STP', 6000, 1, 'GTC', $5)
+            """,
+            uuid4(),
+            trade_id,
+            bracket_id,
+            order_role,
+            ibkr_order_id,
+        )
+        if ibkr_order_id is not None and mirror_status is not None:
+            await db.execute(
+                """
+                INSERT INTO ibkr_orders (
+                    ibkr_perm_id, ibkr_order_id, ticker, action, order_type,
+                    quantity, status, submitted_at, last_status_at
+                ) VALUES ($1, $2, 'MES', 'BUY', 'STP', 1, $3, NOW(), NOW())
+                """,
+                ibkr_order_id + 900000,  # perm_id distinct per order
+                ibkr_order_id,
+                mirror_status,
+            )
+
+    async def _setup_trade_with_bracket(self, db):
+        trade_id_str = await insert_test_trade(db, status="open", ticker="MES")
+        trade_id = UUID(trade_id_str)
+        bracket_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO keryx_brackets (id, trade_id, tp_rank, quantity)
+            VALUES ($1, $2, 1, 1)
+            """,
+            bracket_id,
+            trade_id,
+        )
+        return trade_id, bracket_id
+
+    @pytest.mark.asyncio
+    async def test_all_terminal_returns_true(self, db):
+        repo = TradeRepository(db)
+        trade_id, bracket_id = await self._setup_trade_with_bracket(db)
+
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="entry",
+            ibkr_order_id=1001,
+            mirror_status="Filled",
+        )
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="stop_loss",
+            ibkr_order_id=1002,
+            mirror_status="Cancelled",
+        )
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="take_profit",
+            ibkr_order_id=1003,
+            mirror_status="Filled",
+        )
+
+        assert await repo.closure_ready(trade_id) is True
+
+    @pytest.mark.asyncio
+    async def test_one_leg_submitted_returns_false(self, db):
+        repo = TradeRepository(db)
+        trade_id, bracket_id = await self._setup_trade_with_bracket(db)
+
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="entry",
+            ibkr_order_id=1001,
+            mirror_status="Filled",
+        )
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="stop_loss",
+            ibkr_order_id=1002,
+            mirror_status="Submitted",
+        )
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="take_profit",
+            ibkr_order_id=1003,
+            mirror_status="Filled",
+        )
+
+        assert await repo.closure_ready(trade_id) is False
+
+    @pytest.mark.asyncio
+    async def test_null_ibkr_order_id_blocks_closure(self, db):
+        """Pre-broker-ack leg (ibkr_order_id=NULL) joins to no mirror → False.
+
+        Prevents premature finalize during the placement window.
+        """
+        repo = TradeRepository(db)
+        trade_id, bracket_id = await self._setup_trade_with_bracket(db)
+
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="entry",
+            ibkr_order_id=1001,
+            mirror_status="Filled",
+        )
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="stop_loss",
+            ibkr_order_id=None,
+            mirror_status=None,
+        )
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="take_profit",
+            ibkr_order_id=1003,
+            mirror_status="Filled",
+        )
+
+        assert await repo.closure_ready(trade_id) is False
+
+    @pytest.mark.asyncio
+    async def test_all_terminal_statuses_accepted(self, db):
+        # Sanity: every member of IBKR_TERMINAL_ORDER_STATUSES is honored.
+        repo = TradeRepository(db)
+        trade_id, bracket_id = await self._setup_trade_with_bracket(db)
+
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="entry",
+            ibkr_order_id=1001,
+            mirror_status="Filled",
+        )
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="stop_loss",
+            ibkr_order_id=1002,
+            mirror_status="ApiCancelled",
+        )
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="take_profit",
+            ibkr_order_id=1003,
+            mirror_status="Inactive",
+        )
+
+        assert await repo.closure_ready(trade_id) is True
+
+    @pytest.mark.asyncio
+    async def test_multi_bracket_all_terminal(self, db):
+        repo = TradeRepository(db)
+        trade_id_str = await insert_test_trade(db, status="open", ticker="MES")
+        trade_id = UUID(trade_id_str)
+
+        bracket1_id = uuid4()
+        bracket2_id = uuid4()
+        await db.execute(
+            "INSERT INTO keryx_brackets (id, trade_id, tp_rank, quantity) VALUES "
+            "($1, $2, 1, 1), ($3, $2, 2, 1)",
+            bracket1_id,
+            trade_id,
+            bracket2_id,
+        )
+
+        # Bracket 1: all terminal
+        for role, oid, status in [
+            ("entry", 2001, "Filled"),
+            ("stop_loss", 2002, "Cancelled"),
+            ("take_profit", 2003, "Filled"),
+        ]:
+            await self._insert_bracket_leg(
+                db,
+                trade_id=trade_id,
+                bracket_id=bracket1_id,
+                order_role=role,
+                ibkr_order_id=oid,
+                mirror_status=status,
+            )
+
+        # Bracket 2: SL still Submitted
+        for role, oid, status in [
+            ("entry", 2011, "Filled"),
+            ("stop_loss", 2012, "Submitted"),
+            ("take_profit", 2013, "Cancelled"),
+        ]:
+            await self._insert_bracket_leg(
+                db,
+                trade_id=trade_id,
+                bracket_id=bracket2_id,
+                order_role=role,
+                ibkr_order_id=oid,
+                mirror_status=status,
+            )
+
+        # Bracket 2 SL holds closure open.
+        assert await repo.closure_ready(trade_id) is False
+
+        # Flip bracket 2 SL to Cancelled. Now all 6 legs terminal.
+        await db.execute(
+            "UPDATE ibkr_orders SET status = 'Cancelled' WHERE ibkr_order_id = $1",
+            2012,
+        )
+        assert await repo.closure_ready(trade_id) is True
+
+    @pytest.mark.asyncio
+    async def test_no_bracket_legs_returns_false(self, db):
+        """Trade with no bracket-role keryx_orders → bool_and over empty set
+        returns NULL → helper returns False. Caller should not invoke
+        closure_ready on such trades (they're cancelled-before-placement
+        cases handled by a different path).
+        """
+        repo = TradeRepository(db)
+        trade_id_str = await insert_test_trade(db, status="pending")
+        trade_id = UUID(trade_id_str)
+
+        assert await repo.closure_ready(trade_id) is False
+
+    @pytest.mark.asyncio
+    async def test_path_3_exit_leg_included(self, db):
+        # Path-3 close adds an order_role='exit' row alongside the bracket
+        # children — confirm the check factors it in, not just the bracket roles.
+        repo = TradeRepository(db)
+        trade_id, bracket_id = await self._setup_trade_with_bracket(db)
+
+        # Bracket children: entry Filled, SL Cancelled, TP Cancelled
+        # (Path-3 cancelled them before sending MKT exit).
+        for role, oid, status in [
+            ("entry", 3001, "Filled"),
+            ("stop_loss", 3002, "Cancelled"),
+            ("take_profit", 3003, "Cancelled"),
+        ]:
+            await self._insert_bracket_leg(
+                db,
+                trade_id=trade_id,
+                bracket_id=bracket_id,
+                order_role=role,
+                ibkr_order_id=oid,
+                mirror_status=status,
+            )
+
+        # Path-3 exit leg, MKT still working.
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="exit",
+            ibkr_order_id=3004,
+            mirror_status="Submitted",
+        )
+        assert await repo.closure_ready(trade_id) is False
+
+        # MKT fills.
+        await db.execute(
+            "UPDATE ibkr_orders SET status = 'Filled' WHERE ibkr_order_id = $1",
+            3004,
+        )
+        assert await repo.closure_ready(trade_id) is True
+
+
 class TestGetClosingTrades:
     """Tests for get_closing_trades() — find trades awaiting IBKR fill."""
 

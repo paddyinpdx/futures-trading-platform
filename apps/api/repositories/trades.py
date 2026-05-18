@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
+from constants.ibkr import IBKR_TERMINAL_ORDER_STATUSES_SQL
 from domain.types import (
     BracketRow,
     ExitSettingsDict,
@@ -627,6 +628,34 @@ class TradeRepository(BaseRepository):
             """,
             trade_id,
         )
+
+    async def closure_ready(self, trade_id: UUID) -> bool:
+        """Return True iff every bracket leg of the trade is terminal at IBKR.
+
+        A `keryx_orders` row with `ibkr_order_id IS NULL` (intent recorded
+        pre-broker-ack) joins to no mirror row — `COALESCE` substitutes a
+        sentinel that's not in the terminal set, so the check correctly
+        fails during the placement window.
+
+        Returns False when the trade has no bracket-role `keryx_orders` rows
+        (`bool_and` over an empty set is NULL). Callers should not invoke
+        this on cancelled-before-placement trades; those flow through a
+        different path.
+        """
+        result = await self.fetchval(
+            f"""
+            SELECT bool_and(
+                COALESCE(io.status, 'NoBrokerOrder') = ANY({IBKR_TERMINAL_ORDER_STATUSES_SQL})
+            )
+            FROM keryx_orders ko
+            LEFT JOIN ibkr_orders io
+                ON io.ibkr_order_id = ko.ibkr_order_id
+            WHERE ko.trade_id = $1
+              AND ko.order_role IN ('entry', 'stop_loss', 'take_profit', 'exit')
+            """,
+            trade_id,
+        )
+        return bool(result) if result is not None else False
 
     async def revert_closing(self, trade_id: UUID) -> None:
         """Revert a trade from 'closing' back to 'open' (exit order failed).

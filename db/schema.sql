@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict Z5RZcCgw8Mn0hnb4JdY0CBtb91twh8MMZpreRNNwoG09rEKyhiIph1gO5YX8JhG
+\restrict IoAXhQTC2WpCQkHQQb4JhC08Q6zuO1lQWHnPxDeGbhceeEf45T8H0H3vKh6TAKs
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -572,12 +572,20 @@ CREATE TABLE public.keryx_orders (
     pending_since timestamp with time zone,
     pending_modification jsonb,
     last_confirmed_at timestamp with time zone,
+    exit_reason text,
     CONSTRAINT trade_orders_keryx_order_role_check CHECK ((order_role = ANY (ARRAY['entry'::text, 'stop_loss'::text, 'take_profit'::text, 'exit'::text]))),
     CONSTRAINT trade_orders_keryx_order_type_check CHECK ((order_type = ANY (ARRAY['MKT'::text, 'LMT'::text, 'STP'::text, 'STP_LMT'::text])))
 );
 
 
 ALTER TABLE public.keryx_orders OWNER TO keryx;
+
+--
+-- Name: COLUMN keryx_orders.exit_reason; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.keryx_orders.exit_reason IS 'Why this order was placed, as Keryx intent. Populated at INSERT by the placement site and UPDATEd by stop-management modifies. NULL for order_role=entry. Read by the fill handler when writing trade_exits instead of recomputing reason from exit_settings.targets. See Phase 3 design spec in plans/ibkr-truth-read-model.md.';
+
 
 --
 -- Name: keryx_trades; Type: TABLE; Schema: public; Owner: keryx
@@ -2179,5 +2187,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Z5RZcCgw8Mn0hnb4JdY0CBtb91twh8MMZpreRNNwoG09rEKyhiIph1gO5YX8JhG
+\unrestrict IoAXhQTC2WpCQkHQQb4JhC08Q6zuO1lQWHnPxDeGbhceeEf45T8H0H3vKh6TAKs
 

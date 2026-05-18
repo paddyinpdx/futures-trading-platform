@@ -36,7 +36,11 @@ from ib_async import Trade as IBTrade
 
 import pytz
 
-from constants.ibkr import DRIFT_TOLERANCE, broker_price_for_role
+from constants.ibkr import (
+    DRIFT_TOLERANCE,
+    IBKR_TERMINAL_ORDER_STATUSES,
+    broker_price_for_role,
+)
 from domain.types import IbkrExecutionInput
 from events import TradeSettingsChangedEvent, get_event_bus
 from repositories.base import DbConnection
@@ -71,9 +75,6 @@ ManualCloseFillCallback = Callable[[UUID, float, int], Awaitable[object]]
 
 # Reverse map: IB symbol → Keryx ticker
 _IB_TO_KERYX: dict[str, str] = {"MES": "MES", "MNQ": "MNQ"}
-
-# IBKR order statuses where the order has no remaining qty and won't fill again.
-_IBKR_TERMINAL_ORDER_STATUSES = frozenset({"Filled", "Cancelled", "ApiCancelled", "Inactive"})
 
 
 class IBKREventService:
@@ -640,7 +641,7 @@ class IBKREventService:
             return None
         if not status:
             return None
-        if status.get("status", "") in _IBKR_TERMINAL_ORDER_STATUSES:
+        if status.get("status", "") in IBKR_TERMINAL_ORDER_STATUSES:
             return True
         remaining_on_order = status.get("remaining")
         return remaining_on_order is not None and float(remaining_on_order) <= 0

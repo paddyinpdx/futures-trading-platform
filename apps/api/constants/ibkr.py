@@ -12,6 +12,22 @@ from typing import Optional
 # not real drift.
 DRIFT_TOLERANCE = 0.005
 
+# IBKR order statuses where the order has no remaining qty and won't fill
+# again. Source of truth for "terminal at the broker" across Python and SQL
+# callers — duplicate string-literal sets had drifted to 5+ locations.
+# When this set changes (e.g. a transient status graduates to terminal),
+# update here once.
+IBKR_TERMINAL_ORDER_STATUSES: frozenset[str] = frozenset(
+    {"Filled", "Cancelled", "ApiCancelled", "Inactive"}
+)
+
+# SQL ARRAY literal form, sorted for stable plan caching. Use directly in
+# query strings — never bound as a parameter, since the set is closed and
+# the values are not user input.
+IBKR_TERMINAL_ORDER_STATUSES_SQL = (
+    "ARRAY[" + ",".join(f"'{s}'" for s in sorted(IBKR_TERMINAL_ORDER_STATUSES)) + "]"
+)
+
 # Settle window after a modify_order acknowledgment before reading the
 # broker-side projection. ib_async updates its local trade cache from
 # IB API messages that arrive a beat after the synchronous modify ack;
