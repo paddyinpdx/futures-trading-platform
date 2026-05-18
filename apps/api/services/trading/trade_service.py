@@ -774,16 +774,29 @@ class TradeService:
         # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
 
-        # Build exit_settings: use override if provided, then explicit params, then profile
+        # Resolve from profile first, then overlay operator-supplied
+        # price_stop_loss / targets — replacing the whole stop_loss block
+        # with the operator's price drops the profile's tighter, stop_on_tp,
+        # time_based, atr_scale config, so manual trades end up with no
+        # tighter-stop management.
         exit_settings: ExitSettingsDict = {}
         if exit_settings_override is not None:
             exit_settings = exit_settings_override
-        elif targets is not None or price_stop_loss is not None:
-            # Explicit params provided
+        else:
+            if not profile_name:
+                active_profile = await self.repos.trading_profiles.get_active()
+                if not active_profile:
+                    raise ValueError("No active trading profile configured")
+                profile_name = active_profile["name"]
+            resolved = await self._resolve_exit_settings(limit_price, direction, profile_name)
+            if resolved:
+                exit_settings = resolved
+
             if price_stop_loss is not None:
-                exit_settings["stop_loss"] = StopLossSettingsDict(price=price_stop_loss)
+                sl = exit_settings.get("stop_loss") or StopLossSettingsDict()
+                sl["price"] = price_stop_loss
+                exit_settings["stop_loss"] = sl
             if targets is not None:
-                # Convert manual targets to unified format
                 unified: list[TargetDict] = [
                     TargetDict(
                         points=t["points"],
@@ -796,16 +809,6 @@ class TradeService:
                 ]
                 unified.sort(key=lambda x: x["points"])
                 exit_settings["targets"] = unified
-        else:
-            # No explicit exit params - resolve from profile
-            if not profile_name:
-                active_profile = await self.repos.trading_profiles.get_active()
-                if not active_profile:
-                    raise ValueError("No active trading profile configured")
-                profile_name = active_profile["name"]
-            resolved = await self._resolve_exit_settings(limit_price, direction, profile_name)
-            if resolved:
-                exit_settings = resolved
 
         # Resolve key-level TP targets (tentative — will re-resolve at fill time)
         await self._resolve_tentative_targets(

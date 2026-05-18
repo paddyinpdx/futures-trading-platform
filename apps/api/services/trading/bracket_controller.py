@@ -46,6 +46,7 @@ from uuid import UUID
 import pytz
 
 from domain.types import BracketRow, BracketTPSlot, NativeBracketResult, TargetDict, TradeRow
+from events import TradeOpenedEvent, get_event_bus
 from services.pushover_service import send_push
 from services.trading.bracket_state_derivation import (
     BracketIntent,
@@ -504,10 +505,22 @@ class BracketController:
             f"qty={fill_qty} @ ${fill_price:.2f} (orderId={entry_order_id})",
         )
 
-        await self._maybe_cancel_lmt_siblings(trade_id, this_bracket_id=bracket["id"])
-        await self._maybe_promote_trade_to_open(trade_id)
+        entry_legs = await self._keryx_orders_repo.get_for_trade(trade_id)
+        is_lmt = any(
+            intent.get("order_role") == "entry" and intent.get("order_type") == "LMT"
+            for intent in entry_legs
+        )
 
-    async def _maybe_cancel_lmt_siblings(self, trade_id: UUID, *, this_bracket_id: UUID) -> None:
+        await self._maybe_cancel_lmt_siblings(
+            trade_id, this_bracket_id=bracket["id"], is_lmt=is_lmt
+        )
+        await self._maybe_promote_trade_to_open(
+            trade_id, fill_price=fill_price, is_lmt_entry=is_lmt
+        )
+
+    async def _maybe_cancel_lmt_siblings(
+        self, trade_id: UUID, *, this_bracket_id: UUID, is_lmt: bool
+    ) -> None:
         """Option A first-fill-wins for LMT entries: cancel sibling parents
         that haven't filled yet.
 
@@ -517,13 +530,6 @@ class BracketController:
         state to 'open' before we decide; only siblings still at
         'awaiting_entry' get cancelled.
         """
-        # Detect LMT vs MKT entry by inspecting the keryx_orders
-        # entry leg's intended_price (limit_price isn't on trades).
-        entry_legs = await self._keryx_orders_repo.get_for_trade(trade_id)
-        is_lmt = any(
-            intent.get("order_role") == "entry" and intent.get("intended_price") is not None
-            for intent in entry_legs
-        )
         if not is_lmt:
             return  # MKT entry — Option A doesn't apply.
 
@@ -574,13 +580,31 @@ class BracketController:
         if cancelled_qty > 0:
             await self._trade_repo.adjust_quantity_after_cancel(trade_id, cancelled_qty)
 
-    async def _maybe_promote_trade_to_open(self, trade_id: UUID) -> None:
+    async def _maybe_promote_trade_to_open(
+        self,
+        trade_id: UUID,
+        *,
+        fill_price: Optional[float] = None,
+        is_lmt_entry: bool = False,
+    ) -> None:
         """Move trade.status from 'pending' to 'open' once entry has filled.
 
         Looks at the derived state of every bracket: at least one must be
         alive (open / closing / closed) and the rest must be alive-or-cancelled.
         The CAS inside `activate_pending_to_open` is authoritative for the
         trade-level flip itself.
+
+        When the CAS flips the row for an LMT-entry trade, publish
+        TradeOpenedEvent so the frontend updates the trade card and TTS
+        announces — without this, manual pending trades never trigger
+        the open-event chain until the operator refreshes. MKT-entry
+        trades already publish eagerly at trade creation and are skipped
+        here to avoid a duplicate broadcast.
+
+        `fill_price` is the IBKR-reported price for the bracket entry that
+        triggered this call. The event payload carries it as the entry_price
+        so downstream consumers (FE, TTS, push) reflect the broker fill, not
+        the operator-typed limit on the trade row.
         """
         brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
         if not brackets:
@@ -590,7 +614,19 @@ class BracketController:
         all_settled = all(s in AT_OR_PAST_OPEN_STATES or s == "cancelled" for s in states)
         if not (any_live and all_settled):
             return
-        await self._trade_repo.activate_pending_to_open(trade_id)
+        promoted = await self._trade_repo.activate_pending_to_open(trade_id)
+        if promoted is None or not is_lmt_entry:
+            return
+        trade_payload = cast(dict[str, object], dict(promoted))
+        if fill_price is not None:
+            trade_payload["entry_price"] = fill_price
+        await get_event_bus().publish(
+            "TradeOpenedEvent",
+            TradeOpenedEvent(
+                trade=cast(TradeRow, trade_payload),
+                timestamp=datetime.now(pytz.UTC),
+            ),
+        )
 
     # ------------------------------------------------------------------
     # Modify: parallel atomic SL / TP modifies

@@ -103,6 +103,18 @@ _CANCEL_PROPAGATION_TIMEOUT_S = 10.0
 _CANCEL_PROPAGATION_POLL_INTERVAL_S = 0.25
 
 
+def is_marketable_limit(direction: str, limit_price: float, current_price: Optional[float]) -> bool:
+    """A limit that crosses the market fills immediately — not actually waiting
+    for a better price. Returns False when current_price is unknown (fail open)."""
+    if current_price is None:
+        return False
+    if direction == "long":
+        return limit_price >= current_price
+    if direction == "short":
+        return limit_price <= current_price
+    return False
+
+
 def _parse_date(date_str: str) -> date:
     """Parse YYYY-MM-DD string or raise ValidationError."""
     try:
@@ -1587,6 +1599,25 @@ async def open_manual_trade(
         log_info(
             f"Creating pending {body.direction} order for {body.ticker} at ${body.price} (current: {price_display})"
         )
+
+        # A BUY LMT at/above market or SELL LMT at/below market is marketable —
+        # it fills immediately, defeats the "wait for X" intent, and lets the
+        # stop / TP placements (sized as ± points from the typed limit) spawn
+        # on the wrong side of the real fill. Reject; if the operator actually
+        # wants immediate fill, they can use order_type='market'.
+        if is_marketable_limit(body.direction, body.price, current_price):
+            relation = "at or above" if body.direction == "long" else "at or below"
+            raise ValidationError(
+                f"Limit price ${body.price:.2f} is {relation} current "
+                f"${current_price:.2f} — this would fill immediately. "
+                f"Use a market order or a limit price on the other side.",
+                code="LIMIT_PRICE_WRONG_SIDE",
+                details={
+                    "limit_price": body.price,
+                    "current_price": current_price,
+                    "direction": body.direction,
+                },
+            )
 
         try:
             # TradePendingEvent is published internally by trade_service.create_limit_order_for_manual_trade()

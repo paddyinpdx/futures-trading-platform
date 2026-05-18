@@ -15,6 +15,7 @@ mock IBKRClient — the only true external boundary.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
@@ -24,6 +25,7 @@ from schemas.system_config import SystemConfig
 from schemas.trading_profiles import PositionSettings
 from services.trading.trade_logger import disable_skip_mode, enable_skip_mode
 from services.trading.trade_service import TradeService
+from utils.transformers import safe_jsonb
 
 _CONFIG = SystemConfig()
 
@@ -33,6 +35,40 @@ def _skip_trade_logs():
     enable_skip_mode()
     yield
     disable_skip_mode()
+
+
+_DEFAULT_PROFILE_SETTINGS = json.dumps(
+    {
+        "position": {"ticker": "MES", "quantity": 1},
+        "management": {
+            "max_open_contracts_rth": 5,
+            "exit_settings": {
+                "stop_loss": {
+                    "initial": 10.0,
+                    "tighter": {"enabled": True, "stop_points": 5.0, "trigger_points": 15.0},
+                },
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "key_level": {"enabled": False, "max_targets": 1, "distribution": [100]},
+                    "remainder": {"enabled": True, "points": 40.0},
+                },
+            },
+        },
+        "qualification": {"alert_types": {}},
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+async def _active_profile(db):
+    # create_limit_order_for_manual_trade resolves from the active profile to
+    # preserve risk-management config, so tests need a profile present.
+    await db.execute(
+        "INSERT INTO trading_profiles (name, settings, is_active, is_system) "
+        "VALUES ('DEFAULT', $1::jsonb, TRUE, TRUE) "
+        "ON CONFLICT (name) DO NOTHING",
+        _DEFAULT_PROFILE_SETTINGS,
+    )
 
 
 @pytest.fixture
@@ -278,3 +314,55 @@ async def test_live_success_places_parent_and_publishes_second_event(db, mock_ib
     )
     assert len(brackets) == 1, "qty=1 trade → 1 bracket"
     assert brackets[0]["ibkr_entry_order_id"] == 12345
+
+
+@pytest.mark.asyncio
+async def test_manual_trade_preserves_profile_risk_mgmt_config(db, mock_ibkr):
+    """When the operator supplies price_stop_loss / targets, the profile's
+    tighter / stop_on_tp / time_based / atr_scale must survive into the
+    trade's exit_settings — the override is on `price`, not the whole stop
+    block. The seeded DEFAULT profile carries tighter.enabled=true."""
+    service = TradeService(db, _CONFIG, ibkr_client=mock_ibkr)
+
+    config_svc = MagicMock()
+    config_svc.get_position_settings = AsyncMock(
+        return_value=PositionSettings(ticker="MES", quantity=1)
+    )
+
+    with (
+        patch(
+            "services.trading.trade_service.get_profile_config_service",
+            return_value=config_svc,
+        ),
+        patch(
+            "services.trading.trade_service.get_trading_account_label",
+            return_value="Paper",
+        ),
+        patch("services.trading.trade_service.get_event_bus") as mock_bus,
+    ):
+        mock_bus.return_value = AsyncMock()
+        trade = await service.create_limit_order_for_manual_trade(
+            alert_id=uuid4(),
+            alert=_alert_dict(),
+            limit_price=5995.0,
+            ticker="MES",
+            price_stop_loss=5990.0,
+            quantity_override=1,
+        )
+
+    row = await db.fetchrow(
+        "SELECT exit_settings FROM keryx_trades WHERE id = $1",
+        UUID(str(trade["id"])),
+    )
+    exit_settings = safe_jsonb(row["exit_settings"]) or {}
+
+    stop_loss = exit_settings.get("stop_loss") or {}
+    assert stop_loss.get("price") == 5990.0, "operator price_stop_loss must win"
+    tighter = stop_loss.get("tighter")
+    assert tighter is not None, (
+        "profile.stop_loss.tighter must merge into exit_settings.stop_loss "
+        "when operator supplies price_stop_loss"
+    )
+    assert tighter.get("enabled") is True
+    assert tighter.get("trigger_points") == 15.0
+    assert tighter.get("stop_points") == 5.0

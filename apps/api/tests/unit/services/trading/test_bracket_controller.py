@@ -54,7 +54,7 @@ from __future__ import annotations
 import json
 from decimal import Decimal
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -551,6 +551,131 @@ class TestOnEntryFill:
         assert after["status"] == "open", (
             f"status={after['status']!r}, expected 'open' after all parents filled "
             "— activate_pending_to_open did not flip status atomically"
+        )
+
+    async def test_pending_to_open_publishes_trade_opened_event_with_truth_price(
+        self, controller, mock_ibkr, db
+    ):
+        """When a pending limit trade transitions to open via the final
+        bracket entry fill, TradeOpenedEvent fires exactly once with
+        entry_price sourced from the IBKR fill (not the trade-row's
+        operator-typed limit). Without this the FE doesn't auto-update and
+        TTS doesn't announce until the operator refreshes."""
+        # Operator-typed limit at 5995 (what's on keryx_trades.entry_price);
+        # actual fill at the broker comes in at 5993.50 — that's the value
+        # the event payload must carry, not the typed 5995.
+        trade_id = await _insert_trade(
+            db, status="pending", quantity=2, entry_price=5995.0, limit_price=5995.0
+        )
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5985.0, entry_limit_price=5995.0)
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        entry_oids = {int(b["ibkr_entry_order_id"]) for b in brackets}
+        stop_oids = {int(b["ibkr_stop_order_id"]) for b in brackets}
+        tp_oids = {int(b["ibkr_tp_order_id"]) for b in brackets}
+
+        async def _status(oid):
+            if int(oid) in entry_oids:
+                return {"status": "Filled", "filled": 1.0, "remaining": 0.0}
+            if int(oid) in stop_oids or int(oid) in tp_oids:
+                return {"status": "Submitted", "filled": 0.0, "remaining": 1.0}
+            return None
+
+        mock_ibkr.get_order_status = AsyncMock(side_effect=_status)
+
+        bus = AsyncMock()
+        with patch("services.trading.bracket_controller.get_event_bus", return_value=bus):
+            for b in brackets:
+                await controller.on_entry_fill(
+                    trade_id, b["ibkr_entry_order_id"], fill_qty=1, fill_price=5993.50
+                )
+
+        # Exactly one publish: the CAS only flips pending → open the first time
+        # the closure conditions are met, regardless of how many fill events
+        # arrive after.
+        opened_publishes = [
+            c for c in bus.publish.await_args_list if c.args[0] == "TradeOpenedEvent"
+        ]
+        assert len(opened_publishes) == 1, (
+            f"Expected exactly 1 TradeOpenedEvent publish, got {len(opened_publishes)}"
+        )
+
+        event = opened_publishes[0].args[1]
+        assert float(event.trade["entry_price"]) == 5993.50, (
+            "event payload entry_price must be the IBKR fill (5993.50), "
+            f"not the operator-typed limit. Got {event.trade['entry_price']!r}"
+        )
+        # The DB row still has the typed value — entry-price reconciliation
+        # is a separate followup; the event payload is the truth surface today.
+        db_row = await _trade_state(db, trade_id)
+        assert float(db_row["entry_price"]) == 5995.0
+
+    async def test_partial_fill_does_not_publish_trade_opened_event(
+        self, controller, mock_ibkr, db
+    ):
+        """Only one of N parents has filled → trade stays pending → no event.
+        Guard against a regression where the event fires before the full
+        position is real."""
+        trade_id = await _insert_trade(db, status="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        bus = AsyncMock()
+        with patch("services.trading.bracket_controller.get_event_bus", return_value=bus):
+            await controller.on_entry_fill(
+                trade_id, brackets[0]["ibkr_entry_order_id"], fill_qty=1, fill_price=6000.0
+            )
+
+        opened_publishes = [
+            c for c in bus.publish.await_args_list if c.args[0] == "TradeOpenedEvent"
+        ]
+        assert opened_publishes == [], (
+            "TradeOpenedEvent must not fire while siblings are still awaiting entry"
+        )
+
+    async def test_mkt_entry_trade_does_not_double_publish_trade_opened_event(
+        self, controller, mock_ibkr, db
+    ):
+        """Alert-driven MKT trades publish TradeOpenedEvent eagerly from
+        `_create_trade` (the fill is sub-second). When the IBKR fill later
+        promotes the trade pending → open, this code path must NOT publish
+        again — that would re-fire TTS, double the push notification, and
+        re-trigger FE store updates."""
+        trade_id = await _insert_trade(db, status="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
+
+        brackets = await _brackets_for_trade(db, trade_id)
+        entry_oids = {int(b["ibkr_entry_order_id"]) for b in brackets}
+        stop_oids = {int(b["ibkr_stop_order_id"]) for b in brackets}
+        tp_oids = {int(b["ibkr_tp_order_id"]) for b in brackets}
+
+        async def _status(oid):
+            if int(oid) in entry_oids:
+                return {"status": "Filled", "filled": 1.0, "remaining": 0.0}
+            if int(oid) in stop_oids or int(oid) in tp_oids:
+                return {"status": "Submitted", "filled": 0.0, "remaining": 1.0}
+            return None
+
+        mock_ibkr.get_order_status = AsyncMock(side_effect=_status)
+
+        bus = AsyncMock()
+        with patch("services.trading.bracket_controller.get_event_bus", return_value=bus):
+            for b in brackets:
+                await controller.on_entry_fill(
+                    trade_id, b["ibkr_entry_order_id"], fill_qty=1, fill_price=6000.0
+                )
+
+        after = await _trade_state(db, trade_id)
+        assert after["status"] == "open"
+        opened_publishes = [
+            c for c in bus.publish.await_args_list if c.args[0] == "TradeOpenedEvent"
+        ]
+        assert opened_publishes == [], (
+            "MKT-entry trades already publish TradeOpenedEvent eagerly from "
+            "_create_trade; the promotion site must not double-fire."
         )
 
     async def test_unknown_order_id_logs_and_returns(self, controller, db):
