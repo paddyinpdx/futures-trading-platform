@@ -127,6 +127,37 @@ def _strip_fvg_price_suffix(level_name: str) -> str:
     return level_name
 
 
+def _legacy_compute_exit_reason(
+    kind: Literal["tp", "sl"],
+    bracket: BracketRow,
+    trade: TradeRow,
+) -> str:
+    """Fallback exit_reason computation for pre-Chunk-2 trades.
+
+    Returns whatever the pre-refactor `_handle_bracket_exit_fill` would
+    have produced — `tp:<level>` resolved from `exit_settings.targets` for
+    TP fills, or the static `"stop_loss"` for SL fills. Only invoked when
+    `keryx_orders.exit_reason` is NULL on the leg (trades placed before
+    the column-population work landed). New trades read the column
+    directly and never reach this code.
+    """
+    if kind == "sl":
+        return "stop_loss"
+    tp_rank = int(bracket.get("tp_rank", 0))
+    level = "unknown"
+    es_raw = trade.get("exit_settings")
+    if isinstance(es_raw, str):
+        es_raw = json.loads(es_raw)
+    if isinstance(es_raw, dict):
+        targets_list = es_raw.get("targets")
+        array_idx = tp_rank - 1
+        if isinstance(targets_list, list) and 0 <= array_idx < len(targets_list):
+            t = targets_list[array_idx]
+            if isinstance(t, dict):
+                level = str(t.get("level") or "unknown")
+    return f"tp:{level}"
+
+
 # =============================================================================
 # Result Types
 # =============================================================================
@@ -1238,12 +1269,33 @@ class TradeService:
 
         return result
 
+    async def _resolve_path_3_exit_reason(self, trade_id: UUID) -> str:
+        """Return the close-trigger reason from the trade's exit-leg keryx_orders row.
+
+        Path-3 closes (`_send_market_exit`) insert a single
+        `order_role='exit'` keryx_orders row whose `exit_reason` carries
+        the trigger (`eod_close`, `operator_close`, etc.). Returns
+        `"unknown"` only when no exit leg exists or its column is NULL —
+        both indicate a finalize that bypassed the labelled close path
+        and should be investigated.
+        """
+        legs = await self._keryx_orders_repo.get_for_trade(trade_id)
+        for leg in legs:
+            if leg.get("order_role") != "exit":
+                continue
+            reason = leg.get("exit_reason")
+            if reason:
+                return str(reason)
+        return "unknown"
+
     async def finalize_close(self, trade_id: UUID, fill_price: float) -> Optional[TradeRow]:
         """
         Complete a trade close after IBKR fill confirmation.
 
         Called by IBKREventService when the exit order is fully filled.
-        Reads the stashed ibkr_pending_exit_reason and delegates to _execute_close.
+        Resolves the close reason from the keryx_orders exit-leg's
+        `exit_reason` column (populated by _send_market_exit at placement)
+        and delegates to _execute_close.
 
         Args:
             trade_id: ID of the closing trade
@@ -1260,7 +1312,7 @@ class TradeService:
             )
             return None
 
-        reason = str(trade.get("ibkr_pending_exit_reason") or "unknown")
+        reason = await self._resolve_path_3_exit_reason(trade_id)
         result = await self._execute_close(trade, fill_price, reason)
 
         if result:
@@ -1338,23 +1390,15 @@ class TradeService:
             )
             return
 
-        if kind == "tp":
-            # tp_rank is 1-based (1 or 2); the JSONB targets list is 0-indexed.
-            tp_rank = int(bracket.get("tp_rank", 0))
-            level = "unknown"
-            es_raw = trade.get("exit_settings")
-            if isinstance(es_raw, str):
-                es_raw = json.loads(es_raw)
-            if isinstance(es_raw, dict):
-                targets_list = es_raw.get("targets")
-                array_idx = tp_rank - 1
-                if isinstance(targets_list, list) and 0 <= array_idx < len(targets_list):
-                    t = targets_list[array_idx]
-                    if isinstance(t, dict):
-                        level = str(t.get("level") or "unknown")
-            exit_reason = f"tp:{level}"
-        else:
-            exit_reason = "stop_loss"
+        # Read the per-leg exit_reason from the keryx_orders column populated
+        # at placement / stop-management modify (Phase 3 Chunk 2). Pre-Chunk-2
+        # trades have NULL — fall back to computing from exit_settings (TP) or
+        # the static label (SL). Once those trades close out, the fallback is
+        # vestigial and can be removed.
+        keryx_leg = await self._keryx_orders_repo.get_by_ibkr_order_id(order_id_int)
+        exit_reason = (keryx_leg.get("exit_reason") if keryx_leg else None) or (
+            _legacy_compute_exit_reason(kind, bracket, trade)
+        )
 
         # Cap at remaining to handle bracket over-fills gracefully (e.g. a
         # native parent-id bracket that resized a child to parent qty).

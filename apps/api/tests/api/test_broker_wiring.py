@@ -242,12 +242,11 @@ class TestCloseTradeDBState:
         )
         assert exit_row is not None
         assert float(exit_row["exit_price"]) == 6060.0
-        # finalize_close pulls exit_reason from trade.get('ibkr_pending_exit_reason')
-        # which is None post-migration-145 (column dropped); the close reason
-        # now lives on keryx_orders.pending_modification.reason but the
-        # finalize path hasn't been updated to read it back yet. Until prod
-        # plumbs that, exit_reason on the row is the fallback 'unknown'.
-        assert exit_row["exit_reason"] == "unknown"
+        # Phase 3 Chunk 3: finalize_close resolves the close reason from the
+        # keryx_orders exit-leg's exit_reason column (populated by
+        # _send_market_exit at placement). The "take_profit" passed to
+        # close_trade flows through to trade_exits.exit_reason.
+        assert exit_row["exit_reason"] == "take_profit"
         assert float(exit_row["pnl_points"]) == 10.0
         assert exit_row["quantity"] == 1
 
@@ -279,10 +278,10 @@ class TestCloseTradeDBState:
         exit_row = await db_pool.fetchrow(
             "SELECT * FROM trade_exits WHERE trade_id = $1", trade_uuid
         )
-        # Post-migration 145: finalize_close reads trade.ibkr_pending_exit_reason
-        # which no longer exists; falls back to 'unknown'. See companion test
-        # test_close_trade_creates_exit_record for the full note.
-        assert exit_row["exit_reason"] == "unknown"
+        # Phase 3 Chunk 3: resolved from keryx_orders.exit_reason on the
+        # exit-leg row written by _send_market_exit. See companion test
+        # test_close_trade_creates_exit_record.
+        assert exit_row["exit_reason"] == "stop_loss"
         assert float(exit_row["pnl_points"]) == 10.0
 
     @pytest.mark.asyncio
