@@ -492,18 +492,6 @@ class ExitSettings(BaseModel):
         None, description="Time-based early exit rules (close/tighten based on post-entry behavior)"
     )
 
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_legacy_exit_settings(cls, data: Any) -> Any:
-        """Silently drop old keys from stored JSONB to avoid validation errors."""
-        if isinstance(data, dict):
-            data.pop("breakeven", None)
-            data.pop("trailing", None)
-            data.pop("scale_out", None)
-            data.pop("use_alert_stop", None)
-            data.pop("fvgrev_limit_order", None)
-        return data
-
 
 class ManagementSettings(BaseModel):
     """Trade management configuration."""

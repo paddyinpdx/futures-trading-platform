@@ -1,213 +1,282 @@
 @startuml event-pubsub-sequence
-title Event Pub/Sub Architecture with Redis
+!theme plain
+skinparam backgroundColor white
+skinparam sequenceArrowThickness 1.5
+skinparam responseMessageBelowArrow true
+skinparam maxMessageSize 220
 
-skinparam backgroundColor #FEFEFE
-skinparam sequenceArrowThickness 2
+title Event Bus Architecture — In-process EventBus + Redis Streams/Pub-Sub
+
+note across #FFF3E0
+  **Two distinct event surfaces.** Don't conflate them:
+
+   • **EventBus** (`events/bus.py`) — in-process pub/sub inside the API
+     container. `publish()` → fire-and-forget persist to `events` table
+     (unless event type in `_SKIP_PERSISTENCE`) → `asyncio.gather` over
+     subscriber handlers. This is where 99% of the system's event traffic
+     lives.
+   • **RedisEventBus** (`events/redis_bus.py`) — cross-process surface.
+     **Streams** (`alerts:trade`, `alerts:level`) for the webhook → api
+     handoff with at-least-once delivery via consumer groups. **Pub/Sub**
+     for ephemeral cross-process broadcasts (cache invalidation when a
+     trading profile changes from a non-api container, etc.).
+
+  **Backtest behaviour.** Subscribers are flagged at registration with
+  `skip_during_backtest=True` or `False`. The bus drops the skipped
+  handlers from the `gather` list when the event carries a non-None
+  `time_context` / `backtest_run_id`. The same persistence rules apply —
+  backtest events ARE persisted (with the historical timestamp from
+  `_extract_event_timestamp`) so the events table is the audit trail.
+end note
 
 participant "Publishers" as Publishers
 participant "EventBus\n(events/bus.py)" as EventBus
 participant "RedisEventBus\n(events/redis_bus.py)" as RedisBus
 participant "Redis" as Redis
 participant "EventRepository\n(repositories/events.py)" as EventRepo
-participant "Database\n(events table)" as DB
+database "events table" as DB
 participant "Subscribers\n(subscribers/)" as Subscribers
-participant "PositionsService" as Positions
-participant "WebSocket\n(broadcaster)" as WebSocket
-participant "Frontend" as Frontend
-participant "AWS Polly TTS" as TTS
+participant "broadcaster.send_to_frontend\n(services/broadcaster.py)" as Broadcaster
+participant "WebSocket clients" as Frontend
+participant "TTS / Polly" as TTS
+participant "Pushover" as Push
 
-== ARCHITECTURE OVERVIEW ==
+== A. EventBus publish lifecycle (in-process — the common case) ==
 
-note over Publishers
-    **Publishers (emit events at operation source):**
-    - TradeRepository.create_trade() -> TradeOpenedEvent
-    - TradeRepository.create_pending_trade() -> TradePendingEvent
-    - TradeRepository.close_trade() -> TradeClosedEvent
-    - AlertHandler -> MarketConditionsChangedEvent
-    - PriceProcessor -> PriceUpdatedEvent
-    - TradingRouter -> TradeSettingsChangedEvent
-end note
-
-note over Subscribers
-    **Subscribers (react to events):**
-    - WebSocket broadcast
-    - TTS announcements
-    - Trade monitoring
-    - Positions snapshot
-end note
-
-== REDIS EVENT TYPES ==
-
-note over RedisBus, Redis
-    **Redis Streams (Durable, At-Least-Once):**
-    - alerts:trade - Trade alerts from webhook
-    - alerts:level - Level/zone updates from webhook
-
-    **Redis Pub/Sub (Ephemeral):**
-    - ui:events - UI notifications (future)
-    - price:updates - Price broadcasts (future)
-end note
-
-== PUBLISH FLOW: TradeOpenedEvent (example) ==
-
-Publishers -> EventBus: publish("TradeOpenedEvent", event)
+Publishers -> EventBus: publish("EventName", event_dataclass)
 activate EventBus
 
 EventBus -> EventBus: extract_event_timestamp(event)
-note right: Uses historical_context.current_time\nfor backtest events
+note right of EventBus #FFF9C4
+  For backtest events, uses event.time_context.current_time
+  so the historical timestamp lands in the events table, not
+  the wall-clock. Live events fall through to datetime.now().
+end note
 
 alt event_type NOT in _SKIP_PERSISTENCE
-    EventBus -> EventBus: log_info("Event: TradeOpenedEvent | {payload}")
-
-    EventBus ->> EventRepo: asyncio.create_task(insert(...))
-    note right: Fire and forget\n(don't block delivery)
-    activate EventRepo
-    EventRepo -> DB: INSERT INTO events\n(event_type, payload, created_at)
-    DB --> EventRepo: success
-    deactivate EventRepo
+  EventBus -> EventBus: log_info("Event: <Name> | <payload>")
+  EventBus ->> EventRepo: asyncio.create_task(insert(...))
+  note right of EventRepo #E1F5FE
+    Fire-and-forget — does NOT block subscriber delivery.
+  end note
+  activate EventRepo
+  EventRepo -> DB: INSERT INTO events\n  (event_type, payload JSONB, created_at)
+  DB --> EventRepo: ok
+  deactivate EventRepo
+else event_type in _SKIP_PERSISTENCE = {"PriceUpdatedEvent"}
+  note right of EventBus #FFEBEE
+    PriceUpdatedEvent fires ~15k times/day during RTH.
+    Persisting would dwarf every other event in the table.
+  end note
 end
 
-EventBus -> EventBus: Get subscribers for "TradeOpenedEvent"
+EventBus -> EventBus: handlers = _subscribers[event_type]\n  (filter `skip_during_backtest=True` when time_context set)
 
-loop for each subscriber handler (concurrent)
-    EventBus ->> Subscribers: asyncio.create_task(handler(event))
+loop for handler in handlers
+  EventBus ->> Subscribers: asyncio.create_task(handler(event))
 end
 
-EventBus -> EventBus: await asyncio.gather(*tasks)
-note right: Wait for all handlers\nwith error handling
-
+EventBus -> EventBus: await asyncio.gather(*tasks, return_exceptions=True)
+note right of EventBus #FFF9C4
+  Errors in one handler don't block others.
+  Exceptions logged to ErrorRaisedEvent (which itself
+  publishes back through the bus, but never persists
+  via this path — recursion-safe via _SKIP_PERSISTENCE).
+end note
 deactivate EventBus
 
-== SUBSCRIBER: TradeOpenedSubscriber ==
+== B. Subscriber outputs (the four sink types) ==
 
-Subscribers -> Subscribers: TradeOpenedSubscriber.handle(event)
+note over Subscribers, Push #E8F5E9
+  Subscribers fan out to four sinks:
+   1. **WebSocket** via broadcaster.send_to_frontend (live trade
+      card / position / price / alert UI updates)
+   2. **TTS** via tts_service.announce (AWS Polly, gated by
+      `tts_<feature>` user prefs)
+   3. **Push** via pushover_service.send_push (stuck recovery,
+      circuit breaker, key alerts)
+   4. **DB writes / state updates** (e.g. AlertQualifierSubscriber
+      writes trade_alert_qualifications, TradeOpeningSubscriber
+      calls TradeService.create_market_order_for_trade_alert)
+  Every subscriber checks `event.time_context` early-return for
+  backtest unless its work is meaningful in BT.
+end note
+
+Subscribers -> Broadcaster: send_to_frontend(event_type, payload)
+Broadcaster -> Frontend: WS message
+Subscribers -> TTS: announce / process_and_broadcast_alert
+TTS -> Frontend: WS audio_url broadcast
+Subscribers -> Push: send_push(title, message, priority)
+
+== C. Worked example: TradeOpenedEvent → 3 sinks ==
+
+Publishers -> EventBus: publish("TradeOpenedEvent", TradeOpenedEvent(trade, ...))
+EventBus ->> EventRepo: persist (TradeOpenedEvent IS persisted)
+EventBus ->> Subscribers: TradeOpenedSubscriber.handle(event)
 activate Subscribers
-
-alt historical_context is NOT None
-    Subscribers -> Subscribers: return (skip backtest)
-else live mode
-
-    alt should_suppress_broadcast() is False
-        Subscribers -> WebSocket: send_to_frontend("TradeOpenedEvent", trade)
-        WebSocket -> Frontend: JSON {type: "TradeOpenedEvent", data: {...}}
-
-        Subscribers -> Positions: get_positions_snapshot()
-        Positions --> Subscribers: snapshot with live P&L
-        Subscribers -> WebSocket: send_to_frontend("PositionsSnapshotEvent", snapshot)
-        WebSocket -> Frontend: JSON {type: "PositionsSnapshotEvent", data: {...}}
-    end
-
-    alt TTS available
-        Subscribers -> TTS: process_and_broadcast_alert(msg, voice, icons)
-        note right: "Opening MES1 long at 6050"
-    end
+alt event.time_context is None (live)
+  Subscribers -> Broadcaster: send_to_frontend("TradeOpenedEvent", trade)
+  Broadcaster -> Frontend: WS
+  Subscribers -> Broadcaster: send_to_frontend("PositionsSnapshotEvent", snapshot)
+  Broadcaster -> Frontend: WS (refreshes the position card list)
+  Subscribers -> TTS: announce "Opening MNQ short at 29010"
+  TTS -> Frontend: WS audio
+else event.time_context set (backtest)
+  note right of Subscribers #FFEBEE
+    Subscriber early-returns. (Or: registered with
+    skip_during_backtest=True, in which case it
+    wasn't dispatched in the first place.)
+  end note
 end
-
 deactivate Subscribers
 
-== EVENT TYPES & PERSISTENCE ==
+== D. Worked example: TradePartialClose + TradeClosed coalescing (Phase-3 Chunk 6) ==
 
-note over EventBus, EventRepo
-    **Persisted Events (stored in database):**
-    - TradeOpenedEvent
-    - TradePendingEvent
-    - TradeTriggeredEvent
-    - TradeClosedEvent
-    - TradeSettingsChangedEvent
-    - TradeAlertQualifiedEvent
-    - TradeAlertDisqualifiedEvent
-    - MarketConditionsChangedEvent
-    - GapDetectedEvent
-    - ProfileConfigChangedEvent
-    - ErrorRaisedEvent
-
-    **Skipped (too frequent):**
-    - PriceUpdatedEvent (_SKIP_PERSISTENCE set)
+note across #E1F5FE
+  Paired-bracket exit dedup: a 2-bracket trade hitting its stop fires
+  two `TradePartialCloseEvent`s and (once closure_ready true) one
+  `TradeClosedEvent`. Without the coalescer, TTS speaks all three.
 end note
 
-== PRICE EVENT: Multiple Subscribers ==
-
-Publishers -> EventBus: publish("PriceUpdatedEvent", event)
-activate EventBus
-
-note over EventBus: NOT persisted (in _SKIP_PERSISTENCE)
-
-EventBus -> EventBus: Get 3 subscribers for "PriceUpdatedEvent"
-
-par PriceUpdatedSubscriber
-    EventBus ->> Subscribers: PriceUpdatedSubscriber.handle(event)
-    Subscribers -> WebSocket: send_to_frontend("PriceUpdatedEvent", {...})
-    WebSocket -> Frontend: Price update for header display
-end
-par TradeMonitoringSubscriber
-    EventBus ->> Subscribers: TradeMonitoringSubscriber.handle(event)
-    Subscribers -> Subscribers: check_pending_trades(ticker, price)
-    Subscribers -> Subscribers: check_open_trades(ticker, price)
-    note right: Exit condition checking
-end
-par PositionsSnapshotSubscriber
-    EventBus ->> Subscribers: PositionsSnapshotSubscriber.handle(event)
-    alt open_trades exist
-        Subscribers -> Positions: get_positions_snapshot()
-        Positions --> Subscribers: snapshot with live P&L
-        Subscribers -> WebSocket: send_to_frontend("PositionsSnapshotEvent", {...})
-        WebSocket -> Frontend: Live P&L updates
-    end
-end
-
-deactivate EventBus
-
-== BACKTEST MODE ==
-
-note over Publishers, Frontend
-    **Backtest Behavior:**
-    - Events carry historical_context with simulated time
-    - Events ARE persisted with historical timestamps
-    - WebSocket broadcasts are SKIPPED
-    - TTS announcements are SKIPPED
-    - Trade monitoring still runs (for exit simulation)
+Publishers -> EventBus: publish("TradePartialCloseEvent", evt1)
+EventBus ->> Subscribers: TtsExitCoalescer.add_partial(evt1)
+note right of Subscribers #FFF9C4
+  Starts a 5s asyncio.sleep task keyed by trade_id.
 end note
 
-== SUBSCRIBER REGISTRATION (main.py startup) ==
+Publishers -> EventBus: publish("TradePartialCloseEvent", evt2)
+EventBus ->> Subscribers: TtsExitCoalescer.add_partial(evt2)
+note right of Subscribers #FFF9C4
+  Extends the bundle for same trade_id.
+end note
 
-note over EventBus, Subscribers
-    **register_subscribers() creates:**
+Publishers -> EventBus: publish("TradeClosedEvent", close_evt)
+EventBus ->> Subscribers: TradeClosedSubscriber.handle(close_evt)
+Subscribers -> Subscribers: bundle = TtsExitCoalescer.consume_for_close(trade_id)
+Subscribers -> Subscribers: cancel partial-flush task
+Subscribers -> TTS: announce ONE "Trade closed at <aggregated reason>"
+note right of Subscribers #E8F5E9
+  Reason aggregation: if all partials share `exit_reason`
+  ("stop_loss" / "tighten_on_tp" / "tp:D8EMA"), use it.
+  Otherwise fall back to TradeClosedEvent.exit_reason.
+end note
 
-    PriceUpdatedEvent:
-      1. PriceUpdatedSubscriber (WebSocket)
-      2. TradeMonitoringSubscriber (exits)
-      3. PositionsSnapshotSubscriber (P&L)
+alt 5s timeout elapsed with no TradeClosedEvent
+  note right of Subscribers #FFEBEE
+    Asymmetric case (one bracket TP fills, the other still
+    working). Speak the buffered partials — that IS news.
+  end note
+  Subscribers -> TTS: announce each buffered partial
+end
 
-    TradePendingEvent:
-      1. TradePendingSubscriber (WS + TTS)
+== E. Cross-process Redis Streams — webhook → api alert handoff ==
 
-    TradeTriggeredEvent:
-      1. TradeTriggeredSubscriber (WS + TTS)
+note across #FFF3E0
+  Webhook is a separate container. It doesn't import the EventBus.
+  Its job is to receive → XADD → return 200. The api container's
+  AlertConsumer reads back via XREADGROUP with a consumer group.
+end note
 
-    TradeOpenedEvent:
-      1. TradeOpenedSubscriber (WS + TTS + snapshot)
+participant "Webhook container\n(apps/webhook/main.py)" as Webhook
+participant "AlertConsumer\n(consumers/alert_consumer.py)" as Consumer
 
-    TradeClosedEvent:
-      1. TradeClosedSubscriber (WS + TTS + snapshot)
+Webhook -> Redis: XADD alerts:trade {data: json}
+note right of Redis #E1F5FE
+  Stream-keyed: alerts:trade for trade alerts,
+  alerts:level for context + proximity alerts.
+end note
 
-    TradeSettingsChangedEvent:
-      1. TradeSettingsChangedSubscriber (WS only)
+Consumer -> RedisBus: consume_stream(\n  stream="alerts:trade",\n  group=CONSUMER_GROUP_API,\n  handler=_handle_trade_alert_message,\n  consumer_name=f"api-{pid}-trade")
+RedisBus -> Redis: XREADGROUP (blocking)
+Redis --> RedisBus: (msg_id, data)
+RedisBus ->> Consumer: handler(msg_id, data)
+Consumer -> Consumer: handle_trade_alert(message, payload, ...)
+note right of Consumer #FFF9C4
+  Calls into handlers/alerts.py → TradeAlertService
+  (which publishes TradeAlertStoredEvent via EventBus).
+  AlertQualifierSubscriber + TradeOpeningSubscriber take over.
+end note
+Consumer -> RedisBus: XACK (after handler returns)
 
-    TradeAlertQualifiedEvent / TradeAlertDisqualifiedEvent:
-      1. Alert subscribers (WS)
+== F. Cross-process Redis Pub/Sub — cache invalidation ==
 
-    ProfileConfigChangedEvent:
-      1. ProfileConfigChangedSubscriber (config + TTS)
+note across #FFF3E0
+  Pub/Sub is fire-and-forget — no delivery guarantee. Used today only
+  for ephemeral cross-process broadcasts (profile-config changes when
+  a different process needs to invalidate its cached ProfileConfigService
+  state). No business events here — those go through EventBus.
+end note
 
-    MarketConditionsChangedEvent:
-      1. MarketConditionsChangedSubscriber (WS)
+Publishers -> RedisBus: publish_pubsub("profile:config_changed", ...)
+RedisBus -> Redis: PUBLISH profile:config_changed payload
+Redis ->> RedisBus: deliver to subscribed psubscribe handlers
+RedisBus ->> Subscribers: ProfileConfigChangedSubscriber.handle(event)
 
-    GapDetectedEvent:
-      1. GapDetectedSubscriber (WS)
+== G. Event catalog (current — 25+ classes in events/types.py) ==
 
-    ErrorRaisedEvent:
-      1. ErrorRaisedSubscriber (WS)
+note across #E8F5E9
+  **Trade lifecycle:**
+   • TradePendingEvent / TradePendingApprovalEvent
+   • TradeTriggeredEvent
+   • TradeOpenedEvent
+   • TradePromotedToOpenEvent  (LMT-entry pending → open, B9 fix)
+   • TradeClosingEvent / TradeClosingRevertedEvent
+   • TradePartialCloseEvent  (B1+B2+B3 truth-sourced)
+   • TradeClosedEvent  (closure_ready gated, B10 truth-sourced pnl_dollars)
+   • TradeCancelledEvent
+   • TradeSettingsChangedEvent
 
+  **Alert lifecycle:**
+   • TradeAlertStoredEvent  (TradeAlertService publishes after INSERT)
+   • TradeAlertQualifiedEvent / TradeAlertDisqualifiedEvent
+
+  **Market data:**
+   • PriceUpdatedEvent  (_SKIP_PERSISTENCE — high volume)
+   • LevelUpdatedEvent  (rolling VWAP updates → DynamicLevelSubscriber)
+   • ZoneFilledEvent / GapFilledEvent / GapDetectedEvent
+
+  **Config / errors:**
+   • ProfileConfigChangedEvent  (TTS + RedisEventBus broadcast)
+   • ErrorRaisedEvent  (publishes through bus but persisted separately)
+end note
+
+== H. Subscriber registry (current — registered in subscribers/__init__.py) ==
+
+note across #E8F5E9
+  Wired in `register_subscribers` (`subscribers/price_subscriber.py`)
+  and `register_alert_subscribers` (`subscribers/alert_subscriber.py`).
+  Flagged with `skip_during_backtest=True` unless explicitly meaningful
+  in BT.
+
+  **PriceUpdatedEvent → 7 subscribers:**
+   1. PriceUpdatedSubscriber (WS broadcast — skip BT)
+   2. ZoneHealthSubscriber (both live and BT)
+   3. TradeMonitoringSubscriber (both live and BT — exit checks)
+   4. PositionsSnapshotSubscriber (1Hz P&L broadcast — skip BT)
+   5. PositionReconciliationSubscriber (5min IBKR vs Keryx — skip BT)
+   6. LevelCrossSubscriber (1m candle closes through levels — skip BT)
+   7. SPXBBDetector (0DTE BB %B signals — skip BT)
+   8. TradeRippingSubscriber.handle_price_update (EMA tracker — skip BT)
+
+  **Trade lifecycle → WS broadcast + TTS subscribers** (all skip BT):
+   TradePending, TradePendingApproval, TradeTriggered, TradeOpened,
+   TradeClosed, TradePartialClose, TradeClosing, TradeClosingReverted,
+   TradeCancelled, TradePromotedToOpen, TradeSettingsChanged subscribers.
+
+  **TtsExitCoalescer** (Phase-3 Chunk 6) — subscribes to BOTH
+  TradePartialCloseEvent and TradeClosedEvent, holds shared state
+  between them.
+
+  **TradeAlert subscribers:**
+   • TradeAlertTTSSubscriber.handle (TradeAlertStoredEvent)
+   • TradeAlertDisqualifiedSubscriber.handle (TradeAlertDisqualifiedEvent)
+   • AlertQualifierSubscriber.handle (TradeAlertStoredEvent)
+   • TradeOpeningSubscriber.handle (TradeAlertQualifiedEvent)
+
+  **Config + market subscribers:**
+   • ProfileConfigChangedSubscriber (ProfileConfigChangedEvent)
+   • DynamicLevelSubscriber (LevelUpdatedEvent)
+   • GapDetectedSubscriber (GapDetectedEvent)
 end note
 
 @enduml

@@ -5,14 +5,30 @@ LAYOUT_WITH_LEGEND()
 
 title System Context Diagram for Keryx Trading System
 
-Person(trader, "Trader", "User who monitors alerts, manages trades, configures trading profiles, and runs backtests via web dashboard")
+Person(trader, "Trader", "Price-action trader. Monitors trade alerts, manages positions, configures trading profiles, and runs backtests via the web dashboard.")
 
-System(keryx, "Keryx Trading System", "0DTE SPX/SPY options trading platform with trade alert qualification, multi-account support, configurable trading profiles, historical backtesting, and voice announcements")
+System(keryx, "Keryx Trading System", "Personal MES/MNQ futures trading platform. Receives TradingView indicator alerts, qualifies them through configurable gates, places native bracket orders at IBKR, and runs historical backtests against the same code path.")
 
-System_Ext(tradingview, "TradingView", "Sends webhooks with trade alerts, level alerts, market conditions, and price data from Pine Script indicators")
-System_Ext(schwab, "Schwab API", "Provides live option quotes, underlying prices, account data, and order execution")
-Rel(trader, keryx, "Monitors positions, opens manual trades, adjusts targets, configures profiles, runs backtests", "HTTPS/WebSocket")
-Rel(tradingview, keryx, "Sends alerts, levels, zones, gaps, market conditions", "Webhook/HTTPS")
-Rel(keryx, schwab, "Fetches quotes, places orders", "REST API")
+System_Ext(tradingview, "TradingView", "Custom Pine Script indicators (FVGREV, BBREV_CROSS, PWR, KDL, VPL, MA, ...) post webhooks with trade alerts, key levels, FVG zones, gaps, and market conditions.")
+
+System_Ext(ibkr, "Interactive Brokers", "Broker. Native bracket orders (entry + SL + TP). Reachable via the ib-gateway container which speaks the IBKR API. Authoritative source of order state, fills, and realized P&L once Keryx submits.")
+
+System_Ext(awspolly, "AWS Polly", "Text-to-speech. Trade-lifecycle and key-level announcements during market hours.")
+
+System_Ext(pushover, "Pushover", "Push notifications. Stuck-closing auto-recovery, daily-loss circuit breaker, manual-pending fill, fatal errors.")
+
+Rel(trader, keryx, "Monitors positions, opens manual trades, adjusts targets/stops, configures profiles, runs backtests", "HTTPS / WebSocket")
+Rel(tradingview, keryx, "Posts trade alerts, level/zone/gap context, conditions", "Webhook (HTTPS, JSON)")
+Rel(keryx, ibkr, "Places bracket orders, modifies/cancels, polls executions", "ib_async (TCP)")
+Rel(ibkr, keryx, "openOrder / orderStatus / execDetails / commissionReport events", "ib_async (TCP)")
+Rel(keryx, awspolly, "synthesize_speech (text → MP3)", "boto3 (HTTPS)")
+Rel(keryx, pushover, "send_push (priority 1 or 2)", "HTTPS")
+
+note bottom of keryx
+  **What's inside Keryx** (see c4-container.puml):
+  Caddy (reverse proxy) · API + WebSocket (FastAPI) · Webhook (separate FastAPI)
+  · Postgres · Redis (Streams + Pub/Sub) · ib-gateway (gnzsnz/ib-gateway image)
+  · Health monitor.
+end note
 
 @enduml

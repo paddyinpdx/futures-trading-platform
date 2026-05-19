@@ -5,40 +5,83 @@ LAYOUT_WITH_LEGEND()
 
 title Container Diagram for Keryx Trading System
 
-Person(trader, "Trader", "User who monitors alerts and manages trades")
+Person(trader, "Trader", "Monitors and manages trades from a desktop browser.")
 
 System_Ext(tradingview, "TradingView", "Pine Script indicators")
-System_Ext(schwab, "Schwab API", "Quotes and order execution")
-System_Boundary(keryx, "Keryx Trading System") {
-    Container(web_ui, "Web UI", "React/TypeScript/Vite", "Trading dashboard with positions, alerts, zones, gaps, manual trade entry, trading profiles, backtest history, and real-time updates")
+System_Ext(ibkr_ext, "IBKR (external)", "Broker API endpoint")
+System_Ext(awspolly, "AWS Polly", "Text-to-speech")
+System_Ext(pushover, "Pushover", "Push notifications")
 
-    Container(webhook, "Webhook Service", "Python/FastAPI", "Minimal alert receiver: parses TradingView webhooks, publishes to Redis Streams. No business logic, no DB access.")
+System_Boundary(keryx, "Keryx Trading System (Linode VPS via Tailscale, Caddy + Cloudflare DNS in front)") {
 
-    Container(api_service, "API Service", "Python/FastAPI", "Core trading engine: alert processing, trade monitoring, option pricing, backtesting, reporting. Consumes alerts from Redis.")
+    Container(caddy, "Caddy", "caddy:2-alpine", "Reverse proxy on :80/:443. Terminates TLS, serves the React SPA from /srv/frontend (static files), proxies /api and /webhook upstream. No business logic.")
 
-    Container(ws_server, "WebSocket Server", "Python/websockets", "Real-time push notifications for alerts, price updates, and position changes")
+    Container(api, "API + WebSocket", "Python 3.13 / FastAPI / websockets / ib_async", "The core service. Hosts the REST API (port 8000), an in-process WebSocket server (port 8001), the alert consumer, trade engine (bracket controller + monitoring + reconcilers), price ingest (1s polling, 5s batch flush), ib_async event handlers, backtest workers (ProcessPoolExecutor), and the TTS / push notifier subscribers. Single process — WebSocket is an asyncio task, NOT a separate container.")
 
-    ContainerDb(redis, "Redis", "Redis 7", "Event bus backbone: Streams for durable alerts (trade/level), Pub/Sub for ephemeral UI events")
+    Container(webhook, "Webhook", "Python 3.13 / FastAPI", "Minimal alert receiver. Parses TradingView POSTs, classifies trade vs context vs proximity alerts, XADDs to Redis Streams, returns 200. No DB access, no business logic, no events published — strict separation so a slow/crashed API never causes TradingView to retry.")
 
-    ContainerDb(postgres, "Database", "PostgreSQL", "Stores alerts, trades, qualifications, levels, zones, gaps, conditions, option quotes, profiles, backtest runs, prices")
+    ContainerDb(postgres, "PostgreSQL", "postgres:16-alpine", "All persistent state: trade alerts, qualifications, trades, keryx_orders (intent) / keryx_brackets, ibkr_orders / ibkr_executions (broker truth), trade_exits, levels, zones, gaps, conditions, prices + daily_closes, trading_profiles, backtest_runs, events. Tailscale-exposed read-only role `keryx_readonly` for Claude.")
 
-    Container(tts_model, "TTS Engine", "AWS Polly", "Text-to-speech engine for voice announcements")
+    ContainerDb(redis, "Redis", "redis:7-alpine", "Event backbone. **Streams** (`alerts:trade`, `alerts:level`) for at-least-once webhook → API alert delivery via consumer groups. **Pub/Sub** for cross-process events (cache invalidation). EventBus persists most events to Postgres; PriceUpdatedEvent is the only one in `_SKIP_PERSISTENCE`.")
+
+    Container(ib_gateway, "ib-gateway", "ghcr.io/gnzsnz/ib-gateway:stable", "IBKR Gateway client (headless TWS). API listens on 4003 (live) / 4004 (paper), auto-restarts at 14:45 PT. Authenticates with broker; ib_async (inside the API container) connects to this gateway.")
+
+    Container(health, "health monitor", "Python", "Independent watchdog. Polls `/health` on api and webhook every 15s; after 2 consecutive failures, sends a priority-2 Pushover. Lives outside api so an api crash still alerts.")
 }
 
-Rel(trader, web_ui, "Views positions, opens trades, adjusts targets, configures profiles", "HTTPS")
-Rel(trader, ws_server, "Receives real-time updates", "WebSocket")
+Rel(trader, caddy, "HTTPS browser session", "443")
+Rel(caddy, api, "Reverse-proxies /api/*, /ws/*", "HTTP / WebSocket")
+Rel(caddy, webhook, "Reverse-proxies /webhook/*", "HTTP")
 
-Rel(web_ui, api_service, "Makes API calls", "JSON/HTTPS")
-Rel(web_ui, ws_server, "Subscribes to updates", "WebSocket")
+Rel(tradingview, caddy, "POST /webhook/alert", "HTTPS")
+Rel(caddy, webhook, "Forwards to webhook:8001", "HTTP")
 
-Rel(tradingview, webhook, "Sends webhooks", "JSON/HTTPS")
+Rel(webhook, redis, "XADD alerts:{trade,level}", "RESP")
+Rel(api, redis, "XREADGROUP via consumer group, pub/sub", "RESP")
 
-Rel(webhook, redis, "Publishes alerts", "Redis Streams")
+Rel(api, postgres, "Repository SQL (asyncpg)", "TCP/5432")
 
-Rel(api_service, redis, "Consumes alerts, publishes UI events", "Streams/Pub-Sub")
-Rel(api_service, postgres, "Reads/writes data", "asyncpg")
-Rel(api_service, schwab, "Fetches quotes, places orders", "schwab-py/REST")
-Rel(api_service, ws_server, "Broadcasts updates", "Python/asyncio")
-Rel(api_service, tts_model, "Generates speech", "ONNX Runtime")
+Rel(api, ib_gateway, "ib_async TCP socket", "TCP/4003 or 4004")
+Rel(ib_gateway, ibkr_ext, "IBKR API protocol", "TCP (proprietary)")
+
+Rel(api, awspolly, "synthesize_speech", "HTTPS / boto3")
+Rel(api, pushover, "send_push", "HTTPS")
+
+Rel(health, api, "GET /health every 15s", "HTTP")
+Rel(health, webhook, "GET /health every 15s", "HTTP")
+Rel(health, pushover, "alerts on threshold breach", "HTTPS")
+
+note right of api
+  **Why one container, not three**
+   • WebSocket server is an asyncio task in the same process
+     (avoids cross-process state sharing for live prices and trades).
+   • Backtest workers are ProcessPoolExecutor children of this
+     container (spawn start method), not separate services.
+   • TTS / push are subscriber callouts, not separate containers
+     (AWS Polly and Pushover are the external services).
+end note
+
+note right of webhook
+  **Why separate from api**
+   • TradingView retries on non-200, so the webhook MUST return fast
+     and MUST NOT block on DB/redis/API health.
+   • Webhook crash isolation: a slow API never causes alert loss.
+   • Webhook is a stateless ~250-LOC file; api is ~30k LOC.
+end note
+
+note right of redis
+  **Two patterns, one Redis**
+   • Streams: durable, replayable, consumer-group-based — used for
+     the webhook → api alert handoff (alerts:trade, alerts:level).
+   • Pub/Sub: ephemeral, fire-and-forget — used for cross-process
+     event broadcasts (profile-config invalidation, etc.).
+end note
+
+note bottom of postgres
+  **Production read-only access for Claude**
+  Tailscale-only on :5441, role `keryx_readonly` (SELECT-only).
+  Local dev DB at :5440 has full credentials (`keryx_dev`); seeded
+  periodically via `/db-backup` skill.
+end note
 
 @enduml

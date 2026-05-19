@@ -102,7 +102,6 @@ export interface Position {
   max_drawdown_pts: number
   max_drawdown_dollars: number
   exit_reason?: string
-  tighter_stop_triggered: boolean
   manual: boolean
   qualification_details: Record<string, unknown> | null
   trade_alert: TradeAlertInfo | null

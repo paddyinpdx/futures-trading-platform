@@ -251,7 +251,6 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
         "trading_account": trade["trading_account"],
         "direction": get_direction(trade),
         "entry_price": float(trade["entry_price"]) if trade.get("entry_price") else 0,
-        "tighter_stop_triggered": trade.get("tighter_stop_triggered", False),
         "trade_mode": trade_mode,
         "manual": trade.get("manual", False),
         "qualification_details": _merge_qualification_trace(

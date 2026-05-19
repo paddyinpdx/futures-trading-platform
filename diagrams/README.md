@@ -30,16 +30,14 @@ needs the puml to follow.
 
 ## All diagrams
 
-13 files, organized by topic.
+13 files, organized by topic. All refreshed against current code 2026-05-19 (Phase 5 audit pass — see `plans/ibkr-truth-read-model.md` §"Phase 5 audit findings").
 
 ### C4 — architecture overview
 | File | Description |
 |------|-------------|
-| `c4-context.puml` | System context: Keryx, TradingView (webhook source), IBKR (broker), operator. |
-| `c4-container.puml` | Container view: FastAPI service, PostgreSQL, web app, Redis pub/sub, ib_async in-process. |
-| `c4-component.puml` | Component view: internal modules within the API container (services, repositories, subscribers). |
-
-> ⚠️ **`c4-context` / `c4-container` / `c4-component` are STALE (Jan 2026).** They still reference "Schwab API" as the broker — Keryx switched to IBKR / ib_async months ago. Same staleness applies to `price-flow-sequence.puml`. Slated for refresh in plan §"Phase 5 — Separate, not blocking" (`plans/ibkr-truth-read-model.md`). Do not trust these for current architecture; read the matching CLAUDE.md sections instead.
+| `c4-context.puml` | System context: Keryx, TradingView (webhook source), IBKR (broker via ib-gateway), AWS Polly, Pushover, operator. |
+| `c4-container.puml` | Container view of the production stack: Caddy + API/WebSocket (single container, WS as asyncio task) + Webhook (separate) + Postgres + Redis + ib-gateway + health monitor. |
+| `c4-component.puml` | Architectural component view inside the API container: alert handling / qualification / trading engine / IBKR integration / price layer / events / subscribers / backtesting / data layer / real-time / schedulers. |
 
 ### Trade lifecycle — sequences
 | File | Description |
@@ -55,9 +53,9 @@ needs the puml to follow.
 ### Cross-cutting flows
 | File | Description |
 |------|-------------|
-| `event-pubsub-sequence.puml` | Event bus architecture (Redis pub/sub). How events flow between webhook process, API process, and subscribers in live mode. |
-| `price-flow-sequence.puml` | Price retrieval: live polling (IBKR PriceService) vs backtest historical (TimeContext + prices repo). |
-| `module-architecture.puml` | Component-level module relationships within `apps/api/`. |
+| `event-pubsub-sequence.puml` | Dual event architecture: in-process EventBus + persistence (`events/bus.py`, `events/types.py` — 25+ event types) plus cross-process RedisEventBus (Streams for webhook→api alert handoff, Pub/Sub for ephemeral broadcasts). Subscriber catalog + paired-exit TTS coalescer (Phase-3 Chunk 6). |
+| `price-flow-sequence.puml` | Price write side (`IBKRPriceIngestPubService` — 1s poll, 60s flush, 5s downsample buckets) vs read side (`PriceFetchService` — continuous/contract frame separation, rollover offsets) vs backtest replay path (`TimeContext` + event publish). |
+| `module-architecture.puml` | Code-level module + class names map across `apps/api/` (routers, services, subscribers, repositories) and `apps/web/` (views, stores, components). Companion to `c4-component.puml` — same shape, more file-level detail. |
 
 ## CLAUDE.md ↔ diagrams cross-references
 

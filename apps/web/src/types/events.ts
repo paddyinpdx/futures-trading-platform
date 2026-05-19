@@ -85,7 +85,6 @@ export interface OpenPosition {
   peak_pnl_dollars: number
   max_drawdown_pts: number
   max_drawdown_dollars: number
-  tighter_stop_triggered: boolean
   tags: string
   manual: boolean
   qualification_details: Record<string, unknown> | null

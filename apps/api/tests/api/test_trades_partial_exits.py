@@ -93,12 +93,10 @@ class TestOpenTradesPartialExits:
             # Verify partial exit fields are present
             assert "initial_quantity" in test_trade, "Missing initial_quantity field"
             assert "remaining_quantity" in test_trade, "Missing remaining_quantity field"
-            assert "tighter_stop_triggered" in test_trade, "Missing tighter_stop_triggered field"
 
             # Verify values
             assert test_trade["initial_quantity"] == 10
             assert test_trade["remaining_quantity"] == 5
-            assert test_trade["tighter_stop_triggered"] is True
 
         finally:
             # Cleanup
@@ -850,7 +848,6 @@ class TestShortPositionPartialExits:
             assert test_trade["direction"] == "short", "Direction should be short"
             assert test_trade["initial_quantity"] == 10
             assert test_trade["remaining_quantity"] == 5
-            assert test_trade["tighter_stop_triggered"] is True
 
         finally:
             await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)

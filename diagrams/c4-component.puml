@@ -4,188 +4,283 @@
 LAYOUT_TOP_DOWN()
 LAYOUT_WITH_LEGEND()
 
-title Component Diagram for Keryx API Service
+title Component Diagram for Keryx API + WebSocket container
 
-' External actors and systems
+' ============================================================================
+' External actors and other containers (see c4-container.puml)
+' ============================================================================
 Person(trader, "Trader")
-System_Ext(tradingview, "TradingView")
-System_Ext(schwab, "Schwab API")
-ContainerDb(postgres, "Database")
+System_Ext(awspolly, "AWS Polly")
+System_Ext(pushover, "Pushover")
+ContainerDb(postgres, "PostgreSQL")
 ContainerDb(redis, "Redis")
-Container(ws_server, "WebSocket Server")
-Container(webhook, "Webhook Service")
+Container(webhook, "Webhook")
+Container(ib_gateway, "ib-gateway")
 
-Container_Boundary(api_service, "API Service") {
-
-    ' =========================================================================
-    ' API ENTRY POINT
-    ' =========================================================================
-    Component(api, "REST API", "FastAPI", "Routers: health, alerts, trading, positions, levels, zones, gaps, conditions, options, reports, backtest, simulation, settings, accounts, trading-profiles")
+Container_Boundary(api, "API + WebSocket container") {
 
     ' =========================================================================
-    ' ALERT HANDLING - Redis consumption and signal qualification
+    ' HTTP / WS ENTRY POINTS
     ' =========================================================================
-    Boundary(alert_handling, "Alert Handling") {
-        Component(alert_consumer, "Alert Consumer", "Python", "Consumes alerts from Redis Streams, routes to appropriate handlers")
-
-        Component(alert_handler, "Alert Handler", "Python", "Routes alerts to trade or level handlers, validates RTH, triggers TTS and trade monitoring")
-
-        Component(trade_alert_processing, "Alert Processing Service", "Python", "Orchestrates alert flow - stores alert, calls qualifier, persists qualification, returns action.")
-
-        Component(trade_alert_qualifier, "Trade Alert Qualifier", "Python", "Stateless rules engine - calculates confidence adjustments based on levels, conditions, time.")
+    Boundary(entry, "Entry Points") {
+        Component(routers, "REST Routers", "FastAPI", "Routers under apps/api/routers/: trading, positions, trade_alerts, levels, zones, gaps, conditions, trading_profiles, backtest, ibkr (status / orders / executions), keryx (intent), reports, settings, prices, health.")
+        Component(ws_server, "WebSocket Server", "websockets asyncio task on :8001", "audio_websocket_handler in main.py. Auth via Cognito JWT. Receives trade-card / position / TTS broadcasts from broadcaster.py.")
+        Component(alert_consumer, "AlertConsumer", "Redis Streams consumer", "Reads alerts:trade + alerts:level via consumer group. Routes to handle_trade_alert / handle_context_alert. Consumer name keyed by PID so multi-replica deploys share workload.")
     }
 
     ' =========================================================================
-    ' TRADING ENGINE - Trade lifecycle and position management
+    ' ALERT INGESTION (TradingView → events)
     ' =========================================================================
-    Boundary(trading_engine, "Trading Engine") {
-        Component(trade_service, "Trade Service", "Python", "Trade lifecycle: create, close, update. Delegates to monitoring service for exit checks.")
-
-        Component(trade_monitoring, "Trade Monitoring Service", "Python", "Monitors open trades, checks exit conditions (stops, targets, settlement, EOD risk).")
-
-        Component(positions_service, "Positions Service", "Python", "Single source of truth for position data. Calculates live P&L, handles backtest filtering.")
+    Boundary(alert_layer, "Alert Ingestion (live webhook path)") {
+        Component(alert_handlers, "handlers/alerts.py", "Python", "Parses raw TV message strings. Routes by source: TRADE sources (FVGREV, BBREV_CROSS, PWR, ...) → TradeAlertService; CONTEXT sources (KDL, MA, RVW, FVGNEW, ...) → ContextAlertService; unknown source → LevelProximityAlertService.")
+        Component(trade_alert_svc, "TradeAlertService", "services/alerts/", "INSERTs trade_alerts row, publishes TradeAlertStoredEvent. NO qualification logic here — that's downstream subscribers.")
+        Component(context_alert_svc, "ContextAlertService", "services/alerts/", "INSERTs levels / zones / gaps / conditions for downstream qualification context.")
+        Component(proximity_alert_svc, "LevelProximityAlertService", "services/alerts/", "INSERTs level_alerts for informational proximity alerts.")
     }
 
     ' =========================================================================
-    ' PRICING & MARKET DATA - Price feeds and option calculations
+    ' QUALIFICATION + OPENING (event-driven, used by both live and backtest)
     ' =========================================================================
-    Boundary(pricing_layer, "Pricing & Market Data") {
-        Component(price_service, "Price Service", "Python", "Polls Schwab for live prices, publishes PriceUpdatedEvent. Historical price loading.")
-        Component(price_processor, "Price Processor", "Python", "Processes price updates, stores to DB, publishes events.")
-        Component(schwab_client, "Schwab Client", "schwab-py", "Wrapper for Schwab API: quotes, chains, orders, account data")
+    Boundary(qual_layer, "Qualification + Opening (event-driven)") {
+        Component(alert_qual_sub, "AlertQualifierSubscriber", "subscribers/alert_subscriber.py", "Reads TradeAlertStoredEvent. Loads levels, zones, conditions for the ticker. Runs the qualification pipeline. Publishes TradeAlertQualifiedEvent or TradeAlertDisqualifiedEvent.")
+        Component(trade_opening_sub, "TradeOpeningSubscriber", "subscribers/alert_subscriber.py", "Reads TradeAlertQualifiedEvent. Checks market hours, max_open_contracts, min_confidence. Calls TradeService.create_market_order_for_trade_alert when checks pass.")
+        Component(qualifier, "TradeAlertQualifier", "services/trading/_qualification.py", "Stateless rules engine: level proximity, FVG zone interaction, BB %B trend gate, FVGREV power-candle negation, conditions, time-of-day. Returns confidence + tags + action (accept/skip).")
+        Component(alert_processing, "TradeAlertProcessingService", "services/alert_processing.py", "Backtest-path alert orchestrator (TradeService.open_trade calls this). Same qualifier under the hood as the subscriber path; lives separately because backtest replays through TradeService.open_trade rather than through TradeAlertService → events.")
     }
 
     ' =========================================================================
-    ' EVENT SYSTEM - Redis-backed pub/sub
+    ' TRADING ENGINE (lifecycle + monitoring + IBKR placement)
     ' =========================================================================
-    Boundary(event_system, "Event System") {
-        Component(event_bus, "Event Bus", "Python", "In-memory event bus for internal pub/sub, with Redis backend for cross-process")
-        Component(redis_bus, "Redis Event Bus", "Python", "Redis Streams for durable alerts, Pub/Sub for ephemeral UI events")
-        Component(subscribers, "Event Subscribers", "Python", "React to events: WebSocket broadcast, TTS, trade monitoring, positions snapshot")
+    Boundary(trading_layer, "Trading Engine") {
+        Component(trade_service, "TradeService", "services/trading/trade_service.py", "Trade lifecycle: open_trade, create_market_order_for_trade_alert, create_limit_order_for_manual_trade, close_trade, finalize_close (Path-3/5 terminal step), partial_close_trade, _finalize_if_ready (B2 closure-ready gate).")
+        Component(bracket_ctl, "BracketController", "services/trading/bracket_controller.py", "Native-bracket placement at IBKR (entry + SL + TP). Path-3 MKT exits via _send_market_exit. Lossless modify via pending_modification protocol. Path-4 handle_manual_close_fill. Phase-4d reconcile_entry_fill (fill-time entry-price reconciliation + dependent-field rebuild).")
+        Component(trade_monitor, "TradeMonitoringService", "services/trading/trade_monitoring_service.py", "On every PriceUpdatedEvent: check_exits decides Path-3 firing (daily_loss_cb / eod_close / direction_change / forced_flat_pre_on). Priorities 2-5 are bracket-resident — IBKR fills them natively.")
+        Component(kl_tp, "_key_level_tp + _level_tiers", "services/trading/", "Resolves Key-Level Take Profit at trade creation (4-tier level system, FVG zone-health adjustment, clustering). At bracket creation, populates keryx_orders.exit_reason = 'tp:<level>'. At fill time, Phase 4b's _tp_attribution re-resolves the label against the actual fill price.")
     }
 
     ' =========================================================================
-    ' BACKTESTING - Historical replay and analysis
+    ' IBKR INTEGRATION (broker comms + truth mirror + reconciliation)
     ' =========================================================================
-    Boundary(backtest_layer, "Backtesting") {
-        Component(backtester, "Backtest Service", "Python", "Loads historical data, replays through trade services. Uses same exit logic as live.")
-        Component(historical_context, "Historical Time Context", "Python", "Provides time-aware historical data lookups for backtesting")
+    Boundary(ibkr_layer, "IBKR Integration") {
+        Component(ibkr_client, "IBKRClient", "brokers/ibkr/client.py", "Wraps ib_async. placeOrder / modifyOrder / cancelOrder for the entry/SL/TP/Path-3-MKT shapes. Subscribes market data tickers. Holds the connection to ib-gateway and the cached Ticker objects PriceService reads from.")
+        Component(ibkr_event_svc, "IBKREventService", "services/ibkr_event_service.py", "Subscriber for ib_async openOrderEvent / orderStatusEvent / execDetailsEvent / commissionReportEvent. UPSERTs ibkr_orders + ibkr_executions (broker mirror). Routes fills via _reconcile_exit_fill into the 5 exit paths. Reactive hook for closure_ready check (B2). Clears keryx_orders.pending_since via confirm_pending_if_matches (ack-state only — per writer invariant).")
+        Component(pos_recon, "IBKRPositionsReconciliationService", "services/ibkr_positions_reconciliation_service.py", "Two loops: (a) 60s main loop running the 7 reconciliation checks (position mismatch, ghost trades, orphan orders, stale refs, unprotected, ghost bracket fills, RTH-only-during-ON); (b) 5s _stuck_closing_loop (Path 5 — closure_ready gate, finalize_close recovery).")
+        Component(ord_recon, "IBKROrdersReconciliationService", "services/ibkr_orders_reconciliation_service.py", "Refreshes the ibkr_orders mirror from IBKR's reqAllOpenOrders. Surfaces operator IBKR-mobile / TWS edits via openOrderEvent; trade card flag from_ibkr is set when broker price differs from intent.")
     }
 
     ' =========================================================================
-    ' DATA LAYER - Persistence and data access
+    ' PRICE LAYER (ingest, fetch, rollover)
     ' =========================================================================
-    Boundary(data_layer, "Data Layer") {
-        Component(repositories, "Repositories", "Python/asyncpg", "Data access: trades, alerts, levels, zones, gaps, conditions, profiles, backtest_runs, prices")
+    Boundary(price_layer, "Price Layer") {
+        Component(price_ingest, "IBKRPriceIngestPubService", "services/price_service.py", "1s polling loop over [MES, MNQ, SPX]. Buffers (ticker, price, source, ts, cum_vol) in memory. 60s flush loop downsamples to 5s buckets and batch-INSERTs into prices. Computes cum→delta volume. Publishes PriceUpdatedEvent every tick. Upserts daily_closes after 16:00 ET.")
+        Component(price_processor, "process_price_update", "services/price_processor.py", "Thin pub fn — builds PriceUpdatedEvent dataclass + publishes via EventBus. No DB writes here (the ingest service handles batching).")
+        Component(price_fetch, "PriceFetchService", "services/price_fetch_service.py", "Read-side. get_continuous_prices (TV back-adjusted frame, for SMA/levels/display), get_contract_prices (raw unadjusted, for IBKR placement), get_price_offset, get_continuous_daily_closes. Pre-commit-enforced whitelist for direct prices table reads.")
+        Component(rollover_svc, "rollover_service", "services/rollover_service.py", "Tracks active contract rollover offsets per ticker. Adjusts alert prices (back-adjusted → contract-specific) at intake. Memory-cached per ticker.")
+        Component(price_provider, "DbPriceProvider", "services/price_provider.py", "Memory-first lookup (latest_prices dict shared with IBKRPriceIngestPubService); falls back to PriceRepository for cached prices when memory misses. Used by AlertQualifierSubscriber.")
     }
 
     ' =========================================================================
-    ' REAL-TIME & NOTIFICATIONS - Live updates and voice
+    ' EVENT SYSTEM
     ' =========================================================================
-    Boundary(realtime_layer, "Real-time & Notifications") {
-        Component(ws_broadcaster, "WebSocket Broadcaster", "Python/asyncio", "Sends real-time updates to connected clients")
-        Component(tts_engine, "TTS Engine", "AWS Polly", "Text-to-speech processing for voice announcements")
+    Boundary(event_layer, "Event System") {
+        Component(event_bus, "EventBus", "events/bus.py", "In-process pub/sub. publish() → fire-and-forget persist to events table (unless event type in _SKIP_PERSISTENCE={PriceUpdatedEvent}) → asyncio.gather over subscribers. skip_during_backtest flag drops non-backtest subscribers from the gather list.")
+        Component(redis_bus, "RedisEventBus", "events/redis_bus.py", "Redis adapter. publish_stream / consume_stream (XADD/XREADGROUP with consumer groups, used by the webhook→api alert handoff). publish_pubsub / subscribe_pubsub (ephemeral cross-process broadcasts).")
+        Component(event_types, "events/types.py", "Python dataclasses", "25+ event classes: PriceUpdatedEvent, TradeAlertStored/Qualified/DisqualifiedEvent, TradePending/PendingApproval/Triggered/Opened/Closed/PartialClose/PromotedToOpen/Closing/ClosingReverted/Cancelled Event, ProfileConfigChangedEvent, LevelUpdatedEvent, ZoneFilled/GapFilled Event, GapDetected, TradeSettingsChanged, ErrorRaised.")
     }
 
     ' =========================================================================
-    ' BACKGROUND SERVICES - Scheduled tasks and monitors
+    ' SUBSCRIBERS (event handlers)
     ' =========================================================================
-    Boundary(background_services, "Background Services") {
-        Component(price_scheduler, "Price Scheduler", "asyncio", "Polls prices every 5s during market hours")
-        Component(announcement_scheduler, "Announcement Scheduler", "asyncio", "Scheduled voice announcements during market hours")
-        Component(schwab_auth_monitor, "Schwab Auth Monitor", "asyncio", "Monitors token expiration, alerts if auth missing/expired")
+    Boundary(sub_layer, "Subscribers (event handlers)") {
+        Component(price_subs, "Price subscribers", "subscribers/price_subscriber.py", "PriceUpdatedSubscriber (WS broadcast), TradeMonitoringSubscriber (exit checks — runs in backtest too), PositionsSnapshotSubscriber (P&L broadcast, 1Hz throttled, skip in backtest), PositionReconciliationSubscriber (5min IBKR/Keryx position check), ZoneHealthSubscriber, LevelCrossSubscriber, SPXBBDetector.")
+        Component(trade_lifecycle_subs, "Trade lifecycle subscribers", "subscribers/price_subscriber.py", "TradeOpened / TradePending / TradePendingApproval / TradeTriggered / TradeClosed / TradePartialClose / TradeClosing / TradeClosingReverted / TradeCancelled / TradePromotedToOpen / TradeSettingsChanged subscribers — all WS broadcast + TTS (skip_during_backtest=True).")
+        Component(tts_coalescer, "TtsExitCoalescer", "subscribers/price_subscriber.py (Phase-3 Chunk 6)", "Paired-exit TTS dedup. Buffers TradePartialCloseEvents per trade for 5s; if TradeClosedEvent arrives, speaks ONE 'Trade closed at <agg-reason>'; otherwise speaks the partials after timeout. Eliminates double-speak on paired SL/TP fills.")
+        Component(trade_ripping, "TradeRippingSubscriber", "subscribers/price_subscriber.py", "EMA-tracker on price ticks. Detects trades trending hard after TP1 hit. TTS + push when conditions trip.")
+        Component(alert_subs, "Alert subscribers", "subscribers/alert_subscriber.py", "AlertQualifierSubscriber + TradeOpeningSubscriber (above). Plus TradeAlertTTSSubscriber + TradeAlertDisqualifiedSubscriber for FE/TTS.")
+        Component(dyn_level_sub, "DynamicLevelSubscriber", "subscribers/dynamic_level_subscriber.py", "On LevelUpdatedEvent (rolling VWAP updates): re-resolves KL TPs for open trades against the new level.")
+    }
+
+    ' =========================================================================
+    ' BACKTESTING
+    ' =========================================================================
+    Boundary(bt_layer, "Backtesting") {
+        Component(bt_service, "BacktestService", "services/backtesting/backtest_service.py", "Event-driven. Loads trade_alerts + prices for the date range, creates a sorted (alerts + prices) timeline, publishes events with backtest_run_id. Subscribers (TradeMonitoringSubscriber, AlertQualifierSubscriber, TradeOpeningSubscriber) handle the rest. Result collection via TradeClosedEvent subscription.")
+        Component(bt_worker, "backtest_worker", "services/backtesting/worker.py", "ProcessPoolExecutor worker entry point (spawn start method). Bootstraps DB pool, SystemConfig, ProfileConfigService, EventBus, and the subscribers in the fresh process. Reads config_snapshot from backtest_runs table.")
+        Component(time_context, "TimeContext", "context/time.py", "Pre-loads alerts / prices / levels / zones / conditions for the backtest window. Carries current_time during replay; downstream subscribers see (event, time_context) tuples instead of live wall-clock.")
+    }
+
+    ' =========================================================================
+    ' DATA LAYER (repositories — strict SQL access pattern)
+    ' =========================================================================
+    Boundary(data_layer, "Data Layer (repositories)") {
+        Component(repos_alerts, "AlertRepository, AlertQualificationRepository", "repositories/", "trade_alerts + trade_alert_qualifications.")
+        Component(repos_trades, "TradeRepository", "repositories/trades.py", "keryx_trades + trade_exits + the ibkr_truth LATERAL aggregation. _TRADE_SELECT macro is the canonical read shape for closed trades (carries ibkr_realized_pnl_dollars, ibkr_fill_count, broker tp/sl prices). closure_ready SQL helper.")
+        Component(repos_keryx, "KeryxOrdersRepository, KeryxBracketsRepository", "repositories/keryx_orders.py, keryx_brackets.py", "**Intent-only**. Writer invariant: intent fields (intended_price/quantity, exit_reason) from Keryx action paths only; ack-state fields (pending_since, last_confirmed_at, ibkr_order_id binding) MAY be UPDATEd from event handlers.")
+        Component(repos_ibkr, "IBKROrdersRepository, IBKRExecutionsRepository", "repositories/ibkr_orders.py, ibkr_executions.py", "**Broker mirror**. Written exclusively from IBKREventService + reconciler _refresh_broker_mirror. NEVER from a Keryx action path.")
+        Component(repos_levels, "Level/Zone/Gap/Conditions repos", "repositories/", "Market context. Levels indexed by (ticker, trading_date); used by qualifier + TP attribution + dashboard.")
+        Component(repos_prices, "PriceRepository", "repositories/prices.py", "**Whitelisted direct SQL access** (alongside PriceFetchService + context/time + candles + contract_rollovers). Pre-commit hook blocks FROM prices outside these files.")
+        Component(repos_misc, "TradingProfileRepository, BacktestRunRepository, EventRepository, ...", "repositories/", "Profiles, backtest runs (with config_snapshot JSONB), events table (persistence for non-skipped event types).")
+    }
+
+    ' =========================================================================
+    ' REAL-TIME / NOTIFICATIONS
+    ' =========================================================================
+    Boundary(rt_layer, "Real-time + Notifications") {
+        Component(broadcaster, "broadcaster", "services/broadcaster.py", "send_to_frontend(event_type, data) — fans messages out to every active WebSocket. add_websocket / remove_websocket lifecycle. should_suppress_broadcast for backtest gating.")
+        Component(tts_service, "tts_service", "services/tts_service.py", "AWS Polly via boto3. Voice selection, icon detection, TTS preferences (tts_enabled('tts_X') flags). announce() + process_and_broadcast_alert().")
+        Component(push_service, "pushover_service", "services/pushover_service.py", "send_push(title, message, priority=0|1|2). Used by stuck-closing auto-recovery, daily-loss CB, fatal errors, key-level alerts.")
+    }
+
+    ' =========================================================================
+    ' BACKGROUND SCHEDULERS
+    ' =========================================================================
+    Boundary(bg_layer, "Background Schedulers (asyncio tasks)") {
+        Component(price_loop, "Price polling + flush", "services/price_service.py", "Two asyncio tasks: 1s poll loop + 60s flush loop. Started from main.startup_event.")
+        Component(announce_sched, "announcement_scheduler", "schedulers/announcements.py", "Reads voice.yml. Fires scheduled TTS announcements during market hours.")
+        Component(candle_sched, "candle_close_scheduler", "schedulers/", "5m / 15m candle-close narrative TTS, gated by tts_candle_close_narrative pref.")
     }
 }
 
-' =============================================================================
-' RELATIONSHIPS
-' =============================================================================
+' ============================================================================
+' RELATIONSHIPS (high-signal only — full chain detail lives in sequence diagrams)
+' ============================================================================
 
-' --- External actors to API ---
-Rel(tradingview, webhook, "Sends alert webhooks", "JSON/HTTPS")
-Rel(webhook, redis, "Publishes to streams", "Redis Streams")
-Rel(trader, api, "Manual trades, queries, backtests", "JSON/HTTPS")
+' Trader → routers
+Rel(trader, routers, "REST", "HTTPS")
+Rel(trader, ws_server, "Subscribe", "WebSocket")
 
-' --- Redis to Alert Consumer ---
-Rel(alert_consumer, redis, "Consumes alerts", "Redis Streams")
-Rel(alert_consumer, alert_handler, "Routes alerts")
+' Webhook → API via Redis Streams
+Rel(webhook, redis, "XADD alerts:*")
+Rel(alert_consumer, redis, "XREADGROUP consumer group")
+Rel(alert_consumer, alert_handlers, "Routes parsed alert dicts")
 
-' --- API routes to subsystems ---
-Rel(api, alert_handler, "Direct webhooks (legacy)", "/webhook/alert")
-Rel(api, trade_service, "Trade operations", "manual trades, targets")
-Rel(api, positions_service, "Position queries", "open, closed, summary")
-Rel(api, repositories, "Data queries", "levels, zones, alerts")
+' Alert ingestion
+Rel(alert_handlers, trade_alert_svc, "TRADE source alerts")
+Rel(alert_handlers, context_alert_svc, "CONTEXT source alerts")
+Rel(alert_handlers, proximity_alert_svc, "Unknown source")
+Rel(trade_alert_svc, event_bus, "publish TradeAlertStoredEvent")
 
-' --- Alert handling flow ---
-Rel(alert_handler, trade_alert_processing, "TRADE alerts")
-Rel(alert_handler, trade_service, "check_open_trades() on PRICE")
-Rel(alert_handler, tts_engine, "Voice announcement")
-Rel(trade_alert_processing, trade_alert_qualifier, "Runs qualification pipeline")
-Rel(trade_alert_processing, trade_service, "Opens qualified trades")
-Rel(trade_alert_processing, repositories, "Reads levels, stores qualifications")
+' Qualification + opening (event-driven)
+Rel(event_bus, alert_qual_sub, "TradeAlertStoredEvent")
+Rel(alert_qual_sub, qualifier, "process(alert, levels, zones, conditions)")
+Rel(alert_qual_sub, event_bus, "publish TradeAlert{Qualified,Disqualified}Event")
+Rel(event_bus, trade_opening_sub, "TradeAlertQualifiedEvent")
+Rel(trade_opening_sub, trade_service, "create_market_order_for_trade_alert")
 
-' --- Trading engine ---
-Rel(trade_service, trade_monitoring, "Delegates exit checks")
-Rel(trade_service, schwab_client, "Places orders")
-Rel(trade_service, repositories, "Persists trades")
-Rel(positions_service, repositories, "Fetches trade data")
-Rel(positions_service, price_service, "Gets current prices")
+' Trading engine
+Rel(routers, trade_service, "Manual trades, close, target update")
+Rel(trade_service, alert_processing, "Backtest path: open_trade → process_trade_alert")
+Rel(trade_service, bracket_ctl, "submit_bracket / request_close / _send_market_exit")
+Rel(trade_service, trade_monitor, "delegate check_exits")
+Rel(bracket_ctl, kl_tp, "resolve KL TP at creation")
+Rel(bracket_ctl, ibkr_client, "placeOrder / modifyOrder / cancelOrder")
+Rel(trade_service, event_bus, "publish TradeOpened/Closed/PartialClose/Pending... Event")
 
-' --- Trade monitoring ---
-Rel(trade_monitoring, repositories, "Updates trade status")
+' IBKR integration
+Rel(ibkr_client, ib_gateway, "ib_async TCP")
+Rel(ib_gateway, ibkr_event_svc, "openOrder / orderStatus / execDetails / commissionReport events")
+Rel(ibkr_event_svc, repos_ibkr, "UPSERT ibkr_orders / ibkr_executions")
+Rel(ibkr_event_svc, repos_keryx, "Clear pending_since (ack-state)")
+Rel(ibkr_event_svc, trade_service, "_reconcile_exit_fill → 5 exit paths")
+Rel(ibkr_event_svc, event_bus, "publish TradePromotedToOpen / TradeClosed")
+Rel(pos_recon, ibkr_client, "reqPositions, reqAllOpenOrders")
+Rel(pos_recon, trade_service, "Path-4 _maybe_auto_close, Path-5 finalize_close")
+Rel(ord_recon, repos_ibkr, "Refresh broker mirror")
 
-' --- Backtester flow ---
-Rel(backtester, trade_service, "process_trade_alert()\ncheck_open_trades()", "public API")
-Rel(backtester, historical_context, "Creates and loads data")
-Rel(historical_context, repositories, "Queries historical data")
+' Price layer
+Rel(price_ingest, ibkr_client, "get_price / get_volume (non-blocking Ticker read)")
+Rel(price_ingest, repos_prices, "batch INSERT prices, upsert daily_closes")
+Rel(price_ingest, price_processor, "on_price_update (every tick)")
+Rel(price_processor, event_bus, "publish PriceUpdatedEvent")
+Rel(price_fetch, repos_prices, "Read continuous/contract prices")
+Rel(price_fetch, rollover_svc, "Apply rollover offsets")
 
-' --- Pricing layer ---
-Rel(price_service, schwab_client, "Fetches live prices")
-Rel(price_service, price_processor, "Processes updates")
-Rel(price_processor, event_bus, "Publishes PriceUpdatedEvent")
+' Event system
+Rel(event_bus, repos_misc, "Persist events (except _SKIP_PERSISTENCE)")
+Rel(event_bus, price_subs, "deliver PriceUpdatedEvent")
+Rel(event_bus, trade_lifecycle_subs, "deliver trade-lifecycle events")
+Rel(event_bus, tts_coalescer, "buffer TradePartialClose / flush on TradeClosed")
+Rel(event_bus, trade_ripping, "deliver Price + TradePartialClose + TradeClosed")
+Rel(event_bus, dyn_level_sub, "deliver LevelUpdatedEvent")
+Rel(redis_bus, redis, "Streams + Pub/Sub")
+Rel(event_bus, redis_bus, "Cross-process pub/sub (cache invalidation, etc.)")
 
-' --- Event system ---
-Rel(event_bus, redis_bus, "Cross-process events")
-Rel(event_bus, subscribers, "Delivers to handlers")
-Rel(subscribers, ws_broadcaster, "UI updates")
-Rel(subscribers, tts_engine, "Voice announcements")
-Rel(subscribers, positions_service, "Snapshot updates")
+' Subscriber outputs
+Rel(price_subs, broadcaster, "send_to_frontend (Price + Positions snapshot)")
+Rel(trade_lifecycle_subs, broadcaster, "send_to_frontend (trade-card payloads)")
+Rel(trade_lifecycle_subs, tts_service, "speak trade-lifecycle announcements")
+Rel(tts_coalescer, tts_service, "speak one consolidated close")
+Rel(trade_ripping, tts_service, "speak ripping detection")
+Rel(trade_ripping, push_service, "push (priority 1)")
+Rel(pos_recon, push_service, "stuck-closing recovery + position mismatch")
 
-' --- Background services ---
-Rel(price_scheduler, price_service, "Triggers price fetch")
-Rel(announcement_scheduler, ws_broadcaster, "Sends scheduled announcements")
-Rel(schwab_auth_monitor, schwab_client, "Checks token status")
+' Backtesting
+Rel(routers, bt_service, "POST /backtest")
+Rel(bt_service, bt_worker, "ProcessPoolExecutor.submit per run")
+Rel(bt_worker, time_context, "load")
+Rel(bt_worker, event_bus, "publish PriceUpdatedEvent / TradeAlertStoredEvent (backtest_run_id set)")
 
-' --- Data layer ---
-Rel(repositories, postgres, "SQL queries via asyncpg")
+' Repositories
+Rel(trade_service, repos_trades, "create/close trade, partial_close_trade, _finalize_if_ready")
+Rel(trade_service, repos_keryx, "INSERT keryx_orders (with exit_reason at placement)")
+Rel(repos_alerts, postgres, "SQL")
+Rel(repos_trades, postgres, "SQL (incl. ibkr_truth LATERAL)")
+Rel(repos_keryx, postgres, "SQL")
+Rel(repos_ibkr, postgres, "SQL")
+Rel(repos_levels, postgres, "SQL")
+Rel(repos_prices, postgres, "SQL (whitelisted callers only)")
+Rel(repos_misc, postgres, "SQL")
 
-' --- External APIs ---
-Rel(schwab_client, schwab, "REST API calls")
+' Real-time / notifications
+Rel(broadcaster, ws_server, "Push to connected clients")
+Rel(tts_service, awspolly, "boto3.synthesize_speech")
+Rel(push_service, pushover, "HTTPS")
 
-' --- Real-time ---
-Rel(ws_broadcaster, ws_server, "Pushes to clients")
+' Background tasks
+Rel(price_loop, price_ingest, "calls start_polling")
+Rel(announce_sched, tts_service, "announce")
+Rel(candle_sched, tts_service, "narrative announce")
 
 ' =============================================================================
 ' NOTES
 ' =============================================================================
 
 note right of alert_consumer
-  **Redis Stream Consumer**
-  Consumes from:
-  - alerts:trade (trade alerts)
-  - alerts:level (level updates)
-
-  Enables webhook separation
-  for security isolation.
+  **Why Redis Streams, not direct HTTP**
+  Webhook returns 200 to TradingView immediately (TV retries on
+  non-200, causing duplicate alerts). Streams give at-least-once
+  delivery + replayability + consumer-group sharding for multi-replica
+  deploys. The single keryx-api today reads both streams with a
+  consumer-name keyed by PID.
 end note
 
-note right of positions_service
-  **Single Source of Truth**
-  Both REST API and WebSocket
-  use this service for position
-  data and P&L calculations.
+note right of ibkr_event_svc
+  **Source-of-truth boundary** (CLAUDE.md §"`keryx_orders` vs
+  `ibkr_orders`"): this is the ONLY component that writes to the
+  ibkr_orders / ibkr_executions mirror. From it, broker-truth fans
+  out into TradeService for the 5-path exit chain (see
+  `diagrams/ibkr/exits-sequence.puml`) and into TradeRepository's
+  ibkr_truth LATERAL for read-side aggregation.
+end note
 
-  Handles backtest run filtering.
+note bottom of bt_worker
+  **Process isolation**
+  Each backtest runs in a separate OS process (spawn start). Module
+  globals like _bt_cache, _backtest_config_cache do NOT propagate to
+  workers — they bootstrap fresh in `_run_backtest_impl`. The parent
+  process tracks _active_backtest_count for TTS suppression but
+  doesn't share trading state.
+end note
+
+note bottom of tts_coalescer
+  **Phase-3 Chunk 6 — paired-exit dedup**
+  A 2-bracket trade hitting its stop used to fire two
+  `TradePartialCloseEvent`s → two near-identical TTS lines. The
+  coalescer buffers per-trade events for 5s; if `TradeClosedEvent`
+  arrives (closure_ready gate after both legs terminal), speaks ONE
+  consolidated close. Asymmetric partials (one bracket TP fills, the
+  other still working) get the timeout flush — partial IS legitimate
+  news there.
 end note
 
 @enduml

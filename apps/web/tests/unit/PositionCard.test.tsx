@@ -48,7 +48,6 @@ function makePosition(overrides: Partial<Position> = {}): Position {
     peak_pnl_dollars: 120,
     max_drawdown_pts: 0,
     max_drawdown_dollars: 0,
-    tighter_stop_triggered: false,
     manual: true,
     qualification_details: null,
     trade_alert: null,
@@ -134,18 +133,6 @@ describe('PositionCard — stop tightening label', () => {
     )
     expect(screen.queryByText(/^TS$/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Tighten on/)).not.toBeInTheDocument()
-  })
-
-  it('never renders the legacy "TS" badge', () => {
-    render(
-      <PositionCard
-        position={makePosition({
-          tighter_stop_triggered: true,
-          stop: { price: 5995, level: 'd8ema', tightening_reason: null },
-        })}
-      />,
-    )
-    expect(screen.queryByText(/^TS$/)).not.toBeInTheDocument()
   })
 })
 
