@@ -269,7 +269,15 @@ def _normalize_direction(direction: str) -> str:
 class TradeRepository(BaseRepository):
     """Repository for trade data access."""
 
-    # Unified SELECT for all trade queries (open, closed, pending)
+    # Unified SELECT for all trade queries (open, closed, pending).
+    #
+    # The `ibkr_truth` LATERAL aggregates broker fills for IBKR-bound trades.
+    # When a trade has linked `ibkr_executions` rows with non-NULL
+    # `realized_pnl`, the transformer prefers these over `keryx_trades.pnl_*`
+    # — broker P&L is the authoritative number once the operator has seen
+    # the trade settle. `realized_pnl` is populated async via
+    # CommissionReport (seconds after the fill), so a freshly-closed trade
+    # may briefly fall back to intent values until commission lands.
     _TRADE_SELECT = """
         SELECT
             t.*,
@@ -279,10 +287,21 @@ class TradeRepository(BaseRepository):
             ta.source as alert_source,
             ta.tv_alert_message,
             ta.alert_tvid,
-            ta.zone_tvid
+            ta.zone_tvid,
+            ibkr_truth.ibkr_realized_pnl_dollars,
+            ibkr_truth.ibkr_commission_dollars,
+            ibkr_truth.ibkr_fill_count
         FROM keryx_trades t
         LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
         LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
+        LEFT JOIN LATERAL (
+            SELECT
+                SUM(ie.realized_pnl) AS ibkr_realized_pnl_dollars,
+                SUM(ie.commission) AS ibkr_commission_dollars,
+                COUNT(*) AS ibkr_fill_count
+            FROM ibkr_executions ie
+            WHERE ie.keryx_trade_id = t.id
+        ) ibkr_truth ON true
     """
 
     # --- Parameterized fetch methods (replace combinatorial explosion) ---

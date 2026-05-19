@@ -435,7 +435,11 @@ def transform_pnl_from_trade(
 ) -> dict[str, Any]:
     """Transform P&L fields from stored trade values (for closed trades).
 
-    pnl_points is stored in DB. pnl_dollars and pnl_pct are derived at read time.
+    `get_trade_pnl_dollars` prefers broker truth
+    (`ibkr_executions.realized_pnl` summed via the `ibkr_truth` LATERAL
+    in `_TRADE_SELECT`) when present; falls back to
+    `pnl_points × multiplier × qty` for backtest / manual / pre-
+    CommissionReport trades.
     """
     from utils.instruments import derive_pnl_pct, get_trade_pnl_dollars
 

@@ -584,6 +584,44 @@ class TestGetTradePnlDollars:
         result = get_trade_pnl_dollars(trade)
         assert result == 10.0  # 10 * 1 * 1
 
+    def test_prefers_ibkr_truth_when_present(self):
+        """When ibkr_truth columns are populated (live IBKR-bound trade),
+        broker truth wins over the intent-derived calc."""
+        trade = {
+            "pnl_points": Decimal("10.0"),  # intent says +$250 for MES x5
+            "ticker": "MES",
+            "initial_quantity": 5,
+            "ibkr_fill_count": 4,
+            "ibkr_realized_pnl_dollars": Decimal("231.50"),  # broker says less
+        }
+        result = get_trade_pnl_dollars(trade)
+        assert result == 231.50
+
+    def test_falls_back_to_intent_when_no_fills(self):
+        """Backtest / manual SIM trades have ibkr_fill_count=0; use intent."""
+        trade = {
+            "pnl_points": Decimal("10.0"),
+            "ticker": "MES",
+            "initial_quantity": 5,
+            "ibkr_fill_count": 0,
+            "ibkr_realized_pnl_dollars": None,
+        }
+        result = get_trade_pnl_dollars(trade)
+        assert result == 250.0
+
+    def test_falls_back_to_intent_when_commission_pending(self):
+        """Freshly-closed trades have fills but realized_pnl is NULL until
+        CommissionReport arrives. Use intent until then."""
+        trade = {
+            "pnl_points": Decimal("10.0"),
+            "ticker": "MES",
+            "initial_quantity": 5,
+            "ibkr_fill_count": 4,
+            "ibkr_realized_pnl_dollars": None,
+        }
+        result = get_trade_pnl_dollars(trade)
+        assert result == 250.0
+
 
 class TestGetMarketStatus:
     """Tests for get_market_status()."""

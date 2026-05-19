@@ -596,7 +596,17 @@ def derive_pnl_pct(pnl_points: float, entry_price: float) -> float:
 
 
 def get_trade_pnl_dollars(trade: Mapping[str, object]) -> float:
-    """Extract pnl_points from a trade row and derive dollars."""
+    """Get realized P&L in dollars for a closed trade.
+
+    Prefers broker truth (`ibkr_executions.realized_pnl` summed via the
+    `ibkr_truth` LATERAL in `_TRADE_SELECT`) when present. Falls back to
+    `pnl_points × multiplier × qty` for backtest / manual / pre-
+    CommissionReport trades.
+    """
+    fill_count = trade.get("ibkr_fill_count")
+    realized = trade.get("ibkr_realized_pnl_dollars")
+    if fill_count and realized is not None:
+        return float(realized)  # type: ignore[arg-type]
     pnl_points = float(trade.get("pnl_points") or 0)  # type: ignore[arg-type]
     ticker = str(trade.get("ticker") or "")
     init_qty = trade.get("initial_quantity")
