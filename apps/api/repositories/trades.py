@@ -886,15 +886,32 @@ class TradeRepository(BaseRepository):
                 total += get_trade_pnl_dollars(t)
             return total
 
-        # Live mode: Fetch rows and sum in Python (avoids hardcoding multiplier in SQL)
-        opened_filter = "AND opened_at >= $3" if opened_after else ""
+        # Live mode: fetch with the ibkr_truth LATERAL so get_trade_pnl_dollars
+        # prefers broker truth over intent when available. The circuit breaker
+        # reads this number, so a phantom keryx_trades.pnl_points (B1) doesn't
+        # flow into the trip decision.
+        truth_join = """
+            LEFT JOIN LATERAL (
+                SELECT SUM(ie.realized_pnl) AS ibkr_realized_pnl_dollars,
+                       COUNT(*) AS ibkr_fill_count
+                FROM ibkr_executions ie
+                WHERE ie.keryx_trade_id = t.id
+            ) ibkr_truth ON true
+        """
+        select_cols = """
+            t.pnl_points, t.ticker, t.initial_quantity,
+            ibkr_truth.ibkr_realized_pnl_dollars,
+            ibkr_truth.ibkr_fill_count
+        """
+        opened_filter = "AND t.opened_at >= $3" if opened_after else ""
         if backtest_run_id:
             query = f"""
-                SELECT pnl_points, ticker, initial_quantity
-                FROM keryx_trades
-                WHERE status = 'closed'
-                AND closed_at >= $1
-                AND backtest_run_id = $2
+                SELECT {select_cols}
+                FROM keryx_trades t
+                {truth_join}
+                WHERE t.status = 'closed'
+                AND t.closed_at >= $1
+                AND t.backtest_run_id = $2
                 {opened_filter}
             """
             params: list[object] = [today_start, backtest_run_id]
@@ -902,13 +919,14 @@ class TradeRepository(BaseRepository):
                 params.append(opened_after)
             rows = await self.fetch(query, *params)
         else:
-            opened_filter_live = "AND opened_at >= $2" if opened_after else ""
+            opened_filter_live = "AND t.opened_at >= $2" if opened_after else ""
             query = f"""
-                SELECT pnl_points, ticker, initial_quantity
-                FROM keryx_trades
-                WHERE status = 'closed'
-                AND closed_at >= $1
-                AND backtest_run_id IS NULL
+                SELECT {select_cols}
+                FROM keryx_trades t
+                {truth_join}
+                WHERE t.status = 'closed'
+                AND t.closed_at >= $1
+                AND t.backtest_run_id IS NULL
                 {opened_filter_live}
             """
             params = [today_start]

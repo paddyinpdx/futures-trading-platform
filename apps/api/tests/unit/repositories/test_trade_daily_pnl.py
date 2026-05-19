@@ -243,3 +243,85 @@ class TestGetDailyRealizedPnlCache:
         # With opened_after: excludes carryover (only -300)
         result_today_only = await repo.get_daily_realized_pnl(today_start, opened_after=today_start)
         assert result_today_only == pytest.approx(-300.0)
+
+
+class TestGetDailyRealizedPnlIbkrTruth:
+    """4e: the daily-loss circuit breaker must read from ibkr_executions
+    (broker truth) for IBKR-bound trades, not from keryx_trades.pnl_points
+    (intent). A phantom or stale pnl_points would otherwise drive the
+    breaker on or off the trip threshold incorrectly."""
+
+    @pytest.mark.asyncio
+    async def test_prefers_ibkr_realized_pnl_over_intent(self, db):
+        repo = TradeRepository(db)
+        now = datetime.now(PT)
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+        # Trade with intent pnl_dollars = -300 (pnl_points = -60 × MES $5).
+        await _create_and_close_trade(repo, pnl_dollars=-300.0)
+        # Snag the trade id (most recently closed).
+        row = await db.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status='closed' ORDER BY closed_at DESC LIMIT 1"
+        )
+        trade_id = row["id"]
+
+        # Attribute a closing fill with realized_pnl = -185 (broker truth differs).
+        await db.execute(
+            """
+            INSERT INTO ibkr_executions (
+                ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number, ticker, side,
+                quantity, price, avg_price, cum_qty, exchange, executed_at, keryx_trade_id,
+                realized_pnl
+            ) VALUES ('ex-truth-1', 1001, 2001, 'DU', 'MES', 'SLD', 1.0, 5990.0, 5990.0,
+                      1.0, 'CME', NOW(), $1, -185.0)
+            """,
+            trade_id,
+        )
+
+        result = await repo.get_daily_realized_pnl(today_start)
+        # Broker truth wins: -185, not the intent -300.
+        assert result == pytest.approx(-185.0)
+
+    @pytest.mark.asyncio
+    async def test_falls_back_to_intent_when_no_fills(self, db):
+        """Backtest / manual SIM trades have no ibkr_executions rows;
+        the breaker must continue to read pnl_points."""
+        repo = TradeRepository(db)
+        now = datetime.now(PT)
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+        await _create_and_close_trade(repo, pnl_dollars=-300.0)
+
+        result = await repo.get_daily_realized_pnl(today_start)
+        assert result == pytest.approx(-300.0)
+
+    @pytest.mark.asyncio
+    async def test_falls_back_when_realized_pnl_pending(self, db):
+        """Freshly-closed trade: fills are linked but realized_pnl is
+        still NULL (CommissionReport hasn't landed). SUM(NULL) = NULL —
+        helper falls back to intent so the breaker isn't blinded by the
+        async gap."""
+        repo = TradeRepository(db)
+        now = datetime.now(PT)
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+        await _create_and_close_trade(repo, pnl_dollars=-300.0)
+        row = await db.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status='closed' ORDER BY closed_at DESC LIMIT 1"
+        )
+        trade_id = row["id"]
+        await db.execute(
+            """
+            INSERT INTO ibkr_executions (
+                ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number, ticker, side,
+                quantity, price, avg_price, cum_qty, exchange, executed_at, keryx_trade_id,
+                realized_pnl
+            ) VALUES ('ex-pending-1', 1101, 2101, 'DU', 'MES', 'SLD', 1.0, 5990.0, 5990.0,
+                      1.0, 'CME', NOW(), $1, NULL)
+            """,
+            trade_id,
+        )
+
+        result = await repo.get_daily_realized_pnl(today_start)
+        # Fill exists but realized_pnl is NULL → SUM is NULL → fall back to intent.
+        assert result == pytest.approx(-300.0)
