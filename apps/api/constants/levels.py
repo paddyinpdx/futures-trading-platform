@@ -145,26 +145,15 @@ PRIOR_DAY_LEVELS: frozenset[str] = frozenset(
         "rvw_m",
         "rvw_q",
         "rvw_y",
-        # SpotGamma levels share KDL's same-day-or-prior-day freshness window:
-        # paste-driven, arrive ~06:40 PT for the current trading day. 30-hour
-        # staleness in data_availability matches "treat like KDL" intent.
-        "sg_vt",
-        "sg_pivot",
-        "sg_implied_move_high",
-        "sg_implied_move_low",
-        "sg_call_wall",
-        "sg_put_wall",
-        "sg_zero_gamma",
-        "sg_combo_1",
-        "sg_combo_2",
-        "sg_combo_3",
-        "sg_combo_4",
-        "sg_large_gamma_1",
-        "sg_large_gamma_2",
-        "sg_large_gamma_3",
-        "sg_large_gamma_4",
     }
 )
+# Note on SpotGamma membership: sg_* names are deliberately NOT in
+# PRIOR_DAY_LEVELS. The LevelRepository query uses PRIOR_DAY_LEVELS as a
+# fallback clause that includes prior-session levels in the next trading day's
+# results — appropriate for KDL prior_rth_high (generated EoD N for use on day
+# N+1) but wrong for SG (paste-driven for day N only). Freshness is enforced
+# instead by the sg_* branch in services/trading/_level_tiers.is_level_fresh_for_date
+# and the SG-specific RTH staleness check in services/data_availability.py.
 
 # Import-time validation: every tiered level must be in a registered source OR computed set
 _all_registered = (

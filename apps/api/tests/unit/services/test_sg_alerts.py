@@ -243,12 +243,18 @@ class TestSGRegistration:
         actual = {n for n in expected if n in TIER_3_LEVELS}
         assert actual == expected
 
-    def test_sg_levels_in_prior_day_levels(self):
-        # SG levels share the prior-day query window (so LevelRepository fetches
-        # them from the prev session when needed for overnight access).
+    def test_sg_levels_not_in_prior_day_levels(self):
+        # SG levels must NOT be in PRIOR_DAY_LEVELS. KDL prior-day levels are
+        # generated EoD N for use on day N+1 — the LevelRepository fallback
+        # clause that pulls PRIOR_DAY_LEVELS forward into N+1 is correct for
+        # KDL but wrong for SG, which is paste-driven for day N only. If SG
+        # were in this set, the Levels page would over-return SG rows for
+        # the day AFTER they were sent.
         sg_names = LEVEL_SOURCES["SG"]
-        missing = [n for n in sg_names if n not in PRIOR_DAY_LEVELS]
-        assert not missing, f"SG levels missing from PRIOR_DAY_LEVELS: {missing}"
+        leaked = [n for n in sg_names if n in PRIOR_DAY_LEVELS]
+        assert not leaked, (
+            f"SG levels in PRIOR_DAY_LEVELS would cause day-N+1 over-return: {leaked}"
+        )
 
 
 # ---------------------------------------------------------------------------
