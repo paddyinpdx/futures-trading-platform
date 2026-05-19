@@ -4,7 +4,7 @@ Unit tests for stop level features on TradeRepository.
 Tests:
 - update_trade_stop_price() with stop_level parameter
 - update_trade_stop_price() clears level when no stop_level provided
-- activate_tighter_stop() sets level to "auto_tightened"
+- activate_tighter_stop() sets level to "tighten_on_in_profit"
 """
 
 import json
@@ -177,7 +177,7 @@ class TestActivateTighterStopLevel:
         if isinstance(es, str):
             es = json.loads(es)
         assert es["stop_loss"]["price"] == 5995.0
-        assert es["stop_loss"]["level"] == "auto_tightened"
+        assert es["stop_loss"]["level"] == "tighten_on_in_profit"
 
     @pytest.mark.asyncio
     async def test_overwrites_existing_level(self, db):
@@ -195,7 +195,7 @@ class TestActivateTighterStopLevel:
         es = row["exit_settings"]
         if isinstance(es, str):
             es = json.loads(es)
-        assert es["stop_loss"]["level"] == "auto_tightened"
+        assert es["stop_loss"]["level"] == "tighten_on_in_profit"
 
     @pytest.mark.asyncio
     async def test_creates_stop_loss_if_missing(self, db):
@@ -214,7 +214,7 @@ class TestActivateTighterStopLevel:
         if isinstance(es, str):
             es = json.loads(es)
         assert es["stop_loss"]["price"] == 5995.0
-        assert es["stop_loss"]["level"] == "auto_tightened"
+        assert es["stop_loss"]["level"] == "tighten_on_in_profit"
 
     @pytest.mark.asyncio
     async def test_custom_level_stop_on_tp(self, db):
@@ -226,7 +226,7 @@ class TestActivateTighterStopLevel:
         )
         trade_id = UUID(trade_id_str)
 
-        await repo.activate_tighter_stop(trade_id, 6000.0, level="stop_on_tp")
+        await repo.activate_tighter_stop(trade_id, 6000.0, level="tighten_on_tp")
 
         row = await db.fetchrow(
             "SELECT exit_settings, tighter_stop_triggered FROM keryx_trades WHERE id = $1",
@@ -237,4 +237,4 @@ class TestActivateTighterStopLevel:
         if isinstance(es, str):
             es = json.loads(es)
         assert es["stop_loss"]["price"] == 6000.0
-        assert es["stop_loss"]["level"] == "stop_on_tp"
+        assert es["stop_loss"]["level"] == "tighten_on_tp"

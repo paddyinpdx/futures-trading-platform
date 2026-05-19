@@ -285,7 +285,8 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
     reason_map = {
         "target": "target hit",
         "stop_loss": "stop loss",
-        "tighter_stop": "tighter stop",
+        "tighten_on_in_profit": "tighten on in-profit",
+        "tighten_on_tp": "tighten on TP",
         "tp:remainder": "remainder take profit",
         "tp:custom": "custom take profit",
         "pre_on_flat": "pre-ON flat",

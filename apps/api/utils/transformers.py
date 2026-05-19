@@ -22,6 +22,13 @@ from domain.types import (
 )
 from utils.instruments import get_contract_multiplier
 
+# Stop-management trigger labels surfaced on the trade card's
+# `position.stop.tightening_reason`. Must mirror the TypeScript union in
+# `apps/web/src/types/position.ts`.
+_TIGHTENING_REASONS: frozenset[str] = frozenset(
+    {"tighten_on_tp", "tighten_on_in_profit", "stale_trade_be"}
+)
+
 
 def serialize_for_json(obj: Any) -> Any:
     """
@@ -304,12 +311,17 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 sl_price = safe_float(sl_broker) if sl_broker is not None else None
                 if sl_price is None:
                     sl_price = safe_float(sl_dict.get("price"))
+                sl_exit_reason = trade.get("sl_exit_reason")
+                tightening_reason = (
+                    sl_exit_reason if sl_exit_reason in _TIGHTENING_REASONS else None
+                )
                 stop = {
                     "price": sl_price,
                     "level": sl_dict.get("level"),
                     "tvid": sl_dict.get("tvid"),
                     "updated_at": sl_dict.get("level_updated_at"),
                     "from_ibkr": bool(trade.get("sl_from_ibkr")),
+                    "tightening_reason": tightening_reason,
                 }
 
             entry_price = safe_float(trade.get("entry_price"))

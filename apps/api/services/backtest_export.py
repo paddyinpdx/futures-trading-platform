@@ -48,7 +48,8 @@ _RED_FONT = Font(color="C62828", size=_SZ)
 _EXIT_COLORS: dict[str, str] = {
     "stop_loss": "C62828",
     "daily_loss_circuit_breaker": "B71C1C",
-    "tighter_stop": "E65100",
+    "tighten_on_in_profit": "E65100",
+    "tighten_on_tp": "E65100",
     "tp:fallback": "2E7D32",
     "tp:mac_1m200sma_exit": "43A047",
     "tp:other": "81C784",

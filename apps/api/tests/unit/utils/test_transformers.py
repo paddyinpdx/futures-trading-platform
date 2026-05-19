@@ -1205,3 +1205,47 @@ class TestPartialExitLevelTvid:
         }
         result = transform_partial_exit(exit_row)
         assert "level_tvid" not in result
+
+
+class TestTransformTargetFieldsTighteningReason:
+    """Tests for stop.tightening_reason surfacing in transform_target_fields.
+    The SL leg's keryx_orders.exit_reason joins in via the trades repo
+    LATERAL as sl_exit_reason; only the three tightening triggers map to a
+    UI label."""
+
+    def _base_trade(self, sl_exit_reason: str | None) -> dict:
+        return {
+            "exit_settings": {"stop_loss": {"price": 5995.0}},
+            "entry_price": 6000.0,
+            "direction": "long",
+            "sl_broker_aux_price": 5995.0,
+            "sl_from_ibkr": False,
+            "sl_exit_reason": sl_exit_reason,
+        }
+
+    def test_tighten_on_tp_passes_through(self):
+        result = transform_target_fields(self._base_trade("tighten_on_tp"))
+        assert result["stop"]["tightening_reason"] == "tighten_on_tp"
+
+    def test_tighten_on_in_profit_passes_through(self):
+        result = transform_target_fields(self._base_trade("tighten_on_in_profit"))
+        assert result["stop"]["tightening_reason"] == "tighten_on_in_profit"
+
+    def test_stale_trade_be_passes_through(self):
+        result = transform_target_fields(self._base_trade("stale_trade_be"))
+        assert result["stop"]["tightening_reason"] == "stale_trade_be"
+
+    def test_stop_loss_maps_to_none(self):
+        result = transform_target_fields(self._base_trade("stop_loss"))
+        assert result["stop"]["tightening_reason"] is None
+
+    def test_null_sl_exit_reason_maps_to_none(self):
+        result = transform_target_fields(self._base_trade(None))
+        assert result["stop"]["tightening_reason"] is None
+
+    def test_unknown_value_maps_to_none(self):
+        # pre_on_be is a different stop-management trigger that is not
+        # surfaced on the trade card. Any value outside the whitelist maps
+        # to None.
+        result = transform_target_fields(self._base_trade("pre_on_be"))
+        assert result["stop"]["tightening_reason"] is None

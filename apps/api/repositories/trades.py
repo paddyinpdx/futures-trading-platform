@@ -1653,6 +1653,7 @@ class TradeRepository(BaseRepository):
                 ta.source as alert_source,
                 sl_display.sl_broker_aux_price,
                 sl_display.sl_from_ibkr,
+                sl_display.sl_exit_reason,
                 tp1.tp_broker_price AS tp1_broker_price,
                 tp1.tp_from_ibkr   AS tp1_from_ibkr,
                 tp2.tp_broker_price AS tp2_broker_price,
@@ -1664,7 +1665,8 @@ class TradeRepository(BaseRepository):
                 SELECT
                     COALESCE(io.aux_price, ko.intended_price) AS sl_broker_aux_price,
                     (io.aux_price IS NOT NULL
-                     AND io.aux_price IS DISTINCT FROM ko.intended_price) AS sl_from_ibkr
+                     AND io.aux_price IS DISTINCT FROM ko.intended_price) AS sl_from_ibkr,
+                    ko.exit_reason AS sl_exit_reason
                 FROM keryx_orders ko
                 LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
                 WHERE ko.trade_id = t.id AND ko.order_role = 'stop_loss'
@@ -1825,7 +1827,7 @@ class TradeRepository(BaseRepository):
         )
 
     async def activate_tighter_stop(
-        self, trade_id: UUID, stop_price: float, level: str = "auto_tightened"
+        self, trade_id: UUID, stop_price: float, level: str = "tighten_on_in_profit"
     ) -> None:
         """
         Activate tighter stop — sets tighter_stop_triggered = TRUE and updates
@@ -1836,7 +1838,8 @@ class TradeRepository(BaseRepository):
         Args:
             trade_id: The trade UUID
             stop_price: Absolute stop price
-            level: Stop level label (e.g., "auto_tightened", "stop_on_tp")
+            level: Stop level label (e.g., "tighten_on_in_profit",
+                "tighten_on_tp", "stale_trade_be", "pre_on_be")
         """
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))

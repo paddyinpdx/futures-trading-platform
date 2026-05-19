@@ -317,12 +317,12 @@ class TestFormatPartialCloseForTts:
             direction="short",
             quantity=1,
             remaining_quantity=2,
-            exit_reason="tighter_stop",
+            exit_reason="tighten_on_in_profit",
             pnl_points=-3.5,
             pnl_dollars=-17.50,
         )
         # Underscores left as-is; normalize_for_speech() handles them globally
-        assert "tighter_stop" in msg
+        assert "tighten_on_in_profit" in msg
         assert "short" in msg
         assert "3.5 points" in msg
         assert "18 dollar loss" in msg  # abs(-17.50) rounded to 18

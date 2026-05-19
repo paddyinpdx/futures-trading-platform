@@ -59,6 +59,96 @@ function makePosition(overrides: Partial<Position> = {}): Position {
   }
 }
 
+describe('PositionCard — stop tightening label', () => {
+  it('renders "Tighten on TP" when tightening_reason is tighten_on_tp', () => {
+    render(
+      <PositionCard
+        position={makePosition({
+          stop: {
+            price: 5995,
+            level: 'profile_default',
+            tightening_reason: 'tighten_on_tp',
+          },
+        })}
+      />,
+    )
+    expect(screen.getByText(/Tighten on TP/)).toBeInTheDocument()
+    expect(screen.queryByText(/^TS$/)).not.toBeInTheDocument()
+  })
+
+  it('renders "Tighten on In-Profit" when tightening_reason is tighten_on_in_profit', () => {
+    render(
+      <PositionCard
+        position={makePosition({
+          stop: {
+            price: 5998,
+            level: 'profile_default',
+            tightening_reason: 'tighten_on_in_profit',
+          },
+        })}
+      />,
+    )
+    expect(screen.getByText(/Tighten on In-Profit/)).toBeInTheDocument()
+    expect(screen.queryByText(/^TS$/)).not.toBeInTheDocument()
+  })
+
+  it('renders "Stale Trade Breakeven" when tightening_reason is stale_trade_be', () => {
+    render(
+      <PositionCard
+        position={makePosition({
+          stop: {
+            price: 6000,
+            level: 'profile_default',
+            tightening_reason: 'stale_trade_be',
+          },
+        })}
+      />,
+    )
+    expect(screen.getByText(/Stale Trade Breakeven/)).toBeInTheDocument()
+  })
+
+  it('renders "Custom (from IBKR)" when from_ibkr=true, even if tightening_reason is set', () => {
+    render(
+      <PositionCard
+        position={makePosition({
+          stop: {
+            price: 5995,
+            level: 'profile_default',
+            from_ibkr: true,
+            tightening_reason: 'tighten_on_tp',
+          },
+        })}
+      />,
+    )
+    expect(screen.getByText(/Custom \(from IBKR\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/Tighten on TP/)).not.toBeInTheDocument()
+  })
+
+  it('falls back to level name when tightening_reason is null', () => {
+    render(
+      <PositionCard
+        position={makePosition({
+          stop: { price: 5995, level: 'd8ema', tightening_reason: null },
+        })}
+      />,
+    )
+    expect(screen.queryByText(/^TS$/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Tighten on/)).not.toBeInTheDocument()
+  })
+
+  it('never renders the legacy "TS" badge', () => {
+    render(
+      <PositionCard
+        position={makePosition({
+          tighter_stop_triggered: true,
+          stop: { price: 5995, level: 'd8ema', tightening_reason: null },
+        })}
+      />,
+    )
+    expect(screen.queryByText(/^TS$/)).not.toBeInTheDocument()
+  })
+})
+
 describe('PositionCard — open trade close callback', () => {
   it('clicking Close Position then "Close All" calls api.closeTrade and onClose', async () => {
     const onClose = vi.fn()

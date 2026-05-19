@@ -2201,8 +2201,8 @@ class TradeService:
             # Modify broker stop order via BracketController (in-place modify
             # of each native bracket's SL with the new stop price; same
             # orderId, transmit=True on resubmit).
-            # `level` carries the management trigger ('tighter_stop',
-            # 'stop_on_tp', 'stale_trade_be', 'pre_on_be') — retags
+            # `level` carries the management trigger ('tighten_on_in_profit',
+            # 'tighten_on_tp', 'stale_trade_be', 'pre_on_be') — retags
             # keryx_orders.exit_reason on the SL leg so a subsequent fill
             # books trade_exits with the correct reason.
             if self.bracket is not None:

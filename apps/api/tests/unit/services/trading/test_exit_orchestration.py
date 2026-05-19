@@ -574,7 +574,7 @@ class TestStopLoss:
         trade = _trade(exit_settings=STOP_LONG, tighter_stop_triggered=True)
         ev = evaluate_trade(trade, 5940.0, NOW, False, None)
         assert ev.exit is not None
-        assert ev.exit.reason == "tighter_stop"
+        assert ev.exit.reason == "tighten_on_in_profit"
 
     def test_no_stop_when_no_price_configured(self):
         trade = _trade(exit_settings={"stop_loss": {}})
@@ -675,7 +675,7 @@ class TestTighterStop:
         assert ev.tighter_stop is not None
         trade_id, new_stop, level = ev.tighter_stop
         assert new_stop == 5995.0  # entry - stop_points = 6000 - 5
-        assert level == "auto_tightened"
+        assert level == "tighten_on_in_profit"
 
     def test_tighter_stop_short(self):
         trade = _trade(
@@ -696,7 +696,7 @@ class TestTighterStop:
         assert ev.tighter_stop is not None
         _, new_stop, level = ev.tighter_stop
         assert new_stop == 6005.0  # entry + stop_points = 6000 + 5
-        assert level == "auto_tightened"
+        assert level == "tighten_on_in_profit"
 
     def test_tighter_stop_not_triggered_below_threshold(self):
         trade = _trade(
@@ -975,7 +975,7 @@ class TestMissingKeyDefaults:
         del trade["tighter_stop_triggered"]
         ev = evaluate_trade(trade, 5940.0, NOW, False, None)
         assert ev.exit is not None
-        assert ev.exit.reason == "stop_loss"  # NOT "tighter_stop"
+        assert ev.exit.reason == "stop_loss"  # NOT "tighten_on_in_profit"
 
     def test_remaining_quantity_zero_blocks_tp(self):
         """remaining_quantity=0 prevents TP target evaluation."""
@@ -1270,7 +1270,7 @@ class TestStopOnTp:
         assert ev.tighter_stop is not None
         _, new_stop, level = ev.tighter_stop
         assert new_stop == 6000.0  # entry = breakeven
-        assert level == "stop_on_tp"
+        assert level == "tighten_on_tp"
 
     def test_short_breakeven(self):
         """Short trade: TP fires → stop moves to entry price."""
@@ -1283,7 +1283,7 @@ class TestStopOnTp:
         assert ev.tighter_stop is not None
         _, new_stop, level = ev.tighter_stop
         assert new_stop == 6000.0
-        assert level == "stop_on_tp"
+        assert level == "tighten_on_tp"
 
     def test_long_points_against_entry(self):
         """stop_on_tp_points=5 → stop moves to 5pts below entry for long."""
@@ -1294,7 +1294,7 @@ class TestStopOnTp:
         assert ev.tighter_stop is not None
         _, new_stop, level = ev.tighter_stop
         assert new_stop == 5995.0  # 6000 - 5
-        assert level == "stop_on_tp"
+        assert level == "tighten_on_tp"
 
     def test_short_points_against_entry(self):
         """stop_on_tp_points=5 → stop moves to 5pts above entry for short."""
@@ -1344,7 +1344,7 @@ class TestStopOnTp:
             exit_settings={
                 "stop_loss": {
                     "price": 6000.0,  # at breakeven (stop_on_tp already moved it)
-                    "level": "stop_on_tp",
+                    "level": "tighten_on_tp",
                     "stop_on_tp_points": 0,
                 },
             },
@@ -1352,7 +1352,7 @@ class TestStopOnTp:
         ev = evaluate_trade(trade, 5999.0, NOW, False, None)  # price below stop
 
         assert ev.exit is not None
-        assert ev.exit.reason == "stop_on_tp"
+        assert ev.exit.reason == "tighten_on_tp"
 
     def test_exit_reason_tighter_stop_not_stop_on_tp(self):
         """When stop fires after regular tighter stop, reason is 'tighter_stop' not 'stop_on_tp'."""
@@ -1362,7 +1362,7 @@ class TestStopOnTp:
             exit_settings={
                 "stop_loss": {
                     "price": 5995.0,
-                    "level": "auto_tightened",
+                    "level": "tighten_on_in_profit",
                     "tighter": {
                         "enabled": True,
                         "trigger_points": 20.0,
@@ -1374,4 +1374,4 @@ class TestStopOnTp:
         ev = evaluate_trade(trade, 5994.0, NOW, False, None)
 
         assert ev.exit is not None
-        assert ev.exit.reason == "tighter_stop"
+        assert ev.exit.reason == "tighten_on_in_profit"

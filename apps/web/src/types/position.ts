@@ -28,6 +28,9 @@ export interface StopInfo {
   /** True when the broker mirror's aux_price diverges from keryx intent —
    * signature of an external (IBKR mobile / TWS) edit. */
   from_ibkr?: boolean
+  /** Stop-management trigger that caused the most recent modify. Drives
+   * the level-row label on the trade card. */
+  tightening_reason?: 'tighten_on_tp' | 'tighten_on_in_profit' | 'stale_trade_be' | null
 }
 
 /** Structural level metadata for a take profit target */

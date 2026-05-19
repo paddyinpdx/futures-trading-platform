@@ -423,7 +423,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=1,
             exit_price=6990.0,
-            exit_reason="tighter_stop",
+            exit_reason="tighten_on_in_profit",
             time_context=None,
         )
 
@@ -964,13 +964,13 @@ class TestCheckAndApplyExits:
         service.trade_repo = mock_repos.trades
 
         trade_id = uuid4()
-        sample_exit_result.tighter_stop_triggers = [(trade_id, 5.0, "auto_tightened")]
+        sample_exit_result.tighter_stop_triggers = [(trade_id, 5.0, "tighten_on_in_profit")]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
         await service.check_and_apply_exits(ticker="MES", current_price=6950.0)
 
         mock_repos.trades.activate_tighter_stop.assert_called_once_with(
-            trade_id, 5.0, "auto_tightened"
+            trade_id, 5.0, "tighten_on_in_profit"
         )
 
     @pytest.mark.asyncio

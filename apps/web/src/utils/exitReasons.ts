@@ -11,7 +11,8 @@ export function formatExitReason(reason: string): string {
   const labels: Record<string, string> = {
     target: 'Take Profit',
     stop_loss: 'Stop Loss',
-    tighter_stop: 'Tighter Stop',
+    tighten_on_in_profit: 'Tighten on In-Profit',
+    tighten_on_tp: 'Tighten on TP',
     pre_on_flat: 'Pre-ON Flat',
     friday_flat: 'Friday Flat',
     close_eod_due_to_margin_reqts: 'EOD Margin Trim',
@@ -36,7 +37,8 @@ export function formatExitReason(reason: string): string {
 const EXIT_REASON_TEXT: Record<string, string> = {
   target: 'text-green-600',
   stop_loss: 'text-red-600',
-  tighter_stop: 'text-amber-600',
+  tighten_on_in_profit: 'text-amber-600',
+  tighten_on_tp: 'text-amber-600',
   pre_on_flat: 'text-gray-500',
   friday_flat: 'text-gray-500',
   close_eod_due_to_margin_reqts: 'text-amber-600',
@@ -54,7 +56,8 @@ const EXIT_REASON_TEXT: Record<string, string> = {
 const EXIT_REASON_BADGE: Record<string, string> = {
   target: 'border-green-600 text-green-600',
   stop_loss: 'border-red-600 text-red-600',
-  tighter_stop: 'border-amber-600 text-amber-600',
+  tighten_on_in_profit: 'border-amber-600 text-amber-600',
+  tighten_on_tp: 'border-amber-600 text-amber-600',
   pre_on_flat: 'border-gray-500 text-gray-500',
   friday_flat: 'border-gray-500 text-gray-500',
   close_eod_due_to_margin_reqts: 'border-amber-600 text-amber-600',

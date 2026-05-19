@@ -369,7 +369,7 @@ class TradeMonitoringService:
         trade_logger = self._trade_logger
         reason = evaluation.exit.reason
 
-        if reason in ("stop_loss", "tighter_stop", "stop_on_tp"):
+        if reason in ("stop_loss", "tighten_on_in_profit", "tighten_on_tp"):
             await trade_logger.log_exit_triggered(
                 trade_id=trade["id"],
                 reason=reason,

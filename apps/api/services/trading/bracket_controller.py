@@ -132,9 +132,9 @@ class _ModifyRequest:
         self.new_stop_price = new_stop_price
         self.new_tp_prices = new_tp_prices
         # Retags keryx_orders.exit_reason on the SL leg when set
-        # (tighter_stop / stop_on_tp / stale_trade_be). None leaves the
-        # column unchanged (e.g. router "move stop to X" is just a price
-        # change, not a reason change).
+        # (tighten_on_in_profit / tighten_on_tp / stale_trade_be). None
+        # leaves the column unchanged (e.g. router "move stop to X" is just
+        # a price change, not a reason change).
         self.stop_modify_reason = stop_modify_reason
         self.done: asyncio.Event = asyncio.Event()
         self.success: bool = False
@@ -653,8 +653,8 @@ class BracketController:
         callers see their requests run one after another.
 
         `stop_modify_reason` retags `keryx_orders.exit_reason` on every SL
-        leg of the trade to that string (e.g. `'tighter_stop'`,
-        `'stop_on_tp'`, `'stale_trade_be'`). None means "price-only modify"
+        leg of the trade to that string (e.g. `'tighten_on_in_profit'`,
+        `'tighten_on_tp'`, `'stale_trade_be'`). None means "price-only modify"
         and leaves exit_reason unchanged — used by router-driven manual
         stop edits where the reason stays `'stop_loss'`.
         """

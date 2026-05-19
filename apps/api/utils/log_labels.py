@@ -21,7 +21,8 @@ ALERT_SOURCE_ICONS: dict[str, str] = {
 EXIT_REASON_LABELS: dict[str, str] = {
     "target": "Take Profit",
     "stop_loss": "Stop Loss",
-    "tighter_stop": "Tighter Stop",
+    "tighten_on_in_profit": "Tighten on In-Profit",
+    "tighten_on_tp": "Tighten on TP",
     "pre_on_flat": "Pre-ON Flat",
     "friday_flat": "Friday Flat",
     "manual": "Manual",

@@ -229,7 +229,7 @@ class TestBracketExitFillReadsColumn:
         # Stop-management retag: SL leg's exit_reason is 'tighter_stop' from
         # a prior tighter-stop modify. Fill must surface that, not 'stop_loss'.
         trade_id, oids = await _insert_trade_with_sl_bracket(
-            unit_db_pool, sl_exit_reason="tighter_stop"
+            unit_db_pool, sl_exit_reason="tighten_on_in_profit"
         )
         try:
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=_make_ibkr())
@@ -247,7 +247,7 @@ class TestBracketExitFillReadsColumn:
                     "SELECT exit_reason FROM trade_exits WHERE trade_id = $1", trade_id
                 )
             assert exit_row is not None
-            assert exit_row["exit_reason"] == "tighter_stop"
+            assert exit_row["exit_reason"] == "tighten_on_in_profit"
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)
 

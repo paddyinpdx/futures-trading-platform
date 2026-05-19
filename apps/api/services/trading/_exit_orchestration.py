@@ -349,7 +349,7 @@ def evaluate_trade(
                     or (not is_long and stop_price_current <= new_stop)
                 )
                 if not already_tighter:
-                    result.tighter_stop = (trade["id"], new_stop, "stop_on_tp")
+                    result.tighter_stop = (trade["id"], new_stop, "tighten_on_tp")
 
         # Check time-based exit (early adverse excursion)
         # Priority: BEFORE stop loss — exits at market price to avoid the full
@@ -431,12 +431,12 @@ def evaluate_trade(
                 stop_exit_price = stop_result.exit_price or current_price
                 if tighter_stop_triggered:
                     sl_level = exit_settings.stop_loss.level if exit_settings.stop_loss else None
-                    if sl_level == "stop_on_tp":
-                        exit_reason = "stop_on_tp"
+                    if sl_level == "tighten_on_tp":
+                        exit_reason = "tighten_on_tp"
                     elif sl_level == "stale_trade_be":
                         exit_reason = "stale_trade_be"
                     else:
-                        exit_reason = "tighter_stop"
+                        exit_reason = "tighten_on_in_profit"
                 else:
                     exit_reason = "stop_loss"
                 result.exit = TradeExitDecision(
@@ -473,6 +473,6 @@ def evaluate_trade(
                     if already_tighter:
                         result.tighter_stop_skip = (trade["id"],)
                     else:
-                        result.tighter_stop = (trade["id"], new_stop_price, "auto_tightened")
+                        result.tighter_stop = (trade["id"], new_stop_price, "tighten_on_in_profit")
 
     return result

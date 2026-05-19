@@ -128,13 +128,13 @@ class TestUpdateIntentExitReason:
         )
         assert leg_id is not None
 
-        await repo.update_intent(leg_id, intended_price=5995.0, exit_reason="tighter_stop")
+        await repo.update_intent(leg_id, intended_price=5995.0, exit_reason="tighten_on_in_profit")
 
         row = await db.fetchrow(
             "SELECT intended_price, exit_reason FROM keryx_orders WHERE id = $1", leg_id
         )
         assert float(row["intended_price"]) == 5995.0
-        assert row["exit_reason"] == "tighter_stop"
+        assert row["exit_reason"] == "tighten_on_in_profit"
 
     @pytest.mark.asyncio
     async def test_update_intent_leaves_exit_reason_when_none(self, db):
@@ -185,10 +185,10 @@ class TestUpdateIntentExitReason:
         )
         assert leg_id is not None
 
-        await repo.update_intent(leg_id, exit_reason="stop_on_tp")
+        await repo.update_intent(leg_id, exit_reason="tighten_on_tp")
 
         row = await db.fetchrow("SELECT exit_reason FROM keryx_orders WHERE id = $1", leg_id)
-        assert row["exit_reason"] == "stop_on_tp"
+        assert row["exit_reason"] == "tighten_on_tp"
 
     @pytest.mark.asyncio
     async def test_update_intent_rejects_all_none(self, db):
@@ -219,9 +219,10 @@ class TestUpdateIntentExitReason:
         )
         assert leg_id is not None
 
-        await repo.update_intent(leg_id, intended_price=5995.0, exit_reason="tighter_stop")
+        await repo.update_intent(leg_id, intended_price=5995.0, exit_reason="tighten_on_in_profit")
         await repo.mark_pending(
-            leg_id, pending_modification={"submitted_price": 5995.0, "reason": "tighter_stop"}
+            leg_id,
+            pending_modification={"submitted_price": 5995.0, "reason": "tighten_on_in_profit"},
         )
 
         await repo.clear_pending(leg_id)
@@ -229,5 +230,5 @@ class TestUpdateIntentExitReason:
         row = await db.fetchrow(
             "SELECT exit_reason, pending_modification FROM keryx_orders WHERE id = $1", leg_id
         )
-        assert row["exit_reason"] == "tighter_stop"
+        assert row["exit_reason"] == "tighten_on_in_profit"
         assert row["pending_modification"] is None

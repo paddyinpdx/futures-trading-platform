@@ -686,32 +686,40 @@ export function PositionCard({
                     ))}
                   </div>
                 </div>
-                <div className='text-right'>
-                  <div className='text-muted-foreground mb-1'>Stop:</div>
-                  <div className='flex items-center justify-end gap-1 text-xs'>
-                    <span
-                      className={`font-medium ${
-                        position.tighter_stop_triggered ? 'text-amber-500' : ''
-                      }`}
-                    >
-                      {position.stop?.price ? `$${position.stop.price.toFixed(2)}` : 'None'}
-                    </span>
-                    {position.tighter_stop_triggered && (
-                      <span className='px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20'>
-                        TS
-                      </span>
-                    )}
-                  </div>
-                  {position.stop?.price != null && position.stop.level && (
-                    <div className='text-xs text-right'>
-                      <span className='text-red-500'>
-                        {position.stop.from_ibkr
-                          ? 'Custom (from IBKR)'
-                          : formatLevelDisplayName(position.stop.level)}
-                      </span>
+                {(() => {
+                  const tightening = position.stop?.tightening_reason
+                  return (
+                    <div className='text-right'>
+                      <div className='text-muted-foreground mb-1'>Stop:</div>
+                      <div className='flex items-center justify-end gap-1 text-xs'>
+                        <span
+                          className={`font-medium ${tightening ? 'text-amber-500' : ''}`}
+                        >
+                          {position.stop?.price ? `$${position.stop.price.toFixed(2)}` : 'None'}
+                        </span>
+                      </div>
+                      {position.stop?.price != null
+                        && (position.stop.from_ibkr || tightening || position.stop.level)
+                        && (
+                          <div className='text-xs text-right'>
+                            {position.stop.from_ibkr
+                              ? <span className='text-red-500'>Custom (from IBKR)</span>
+                              : tightening
+                              ? (
+                                <span className='text-amber-500'>
+                                  {formatExitReason(tightening)}
+                                </span>
+                              )
+                              : (
+                                <span className='text-red-500'>
+                                  {formatLevelDisplayName(position.stop.level!)}
+                                </span>
+                              )}
+                          </div>
+                        )}
                     </div>
-                  )}
-                </div>
+                  )
+                })()}
               </div>
             )}
 
@@ -820,63 +828,72 @@ export function PositionCard({
                           </button>
                         )}
                       </div>
-                      <div className='flex items-center justify-end gap-1 text-xs'>
-                        <span
-                          className={`font-medium ${
-                            position.tighter_stop_triggered ? 'text-amber-500' : ''
-                          }`}
-                        >
-                          {position.stop?.price
-                            ? `$${position.stop.price.toFixed(2)}`
-                            : 'None'}
-                        </span>
-                        {position.stop?.price != null && position.entry_price != null && (() => {
-                          const sd = stopDistance(
-                            direction,
-                            position.entry_price!,
-                            position.stop!.price!,
-                          )
-                          return (
-                            <span className={sd.protecting ? 'text-green-500' : 'text-red-500'}>
-                              {sd.label}
-                            </span>
-                          )
-                        })()}
-                        {position.tighter_stop_triggered && (
-                          <span className='px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20'>
-                            TS
-                          </span>
-                        )}
-                      </div>
-                      {position.stop?.price != null && (
-                        <div className='text-xs text-right'>
-                          {position.stop.from_ibkr
-                            ? <span className='text-red-500'>Custom (from IBKR)</span>
-                            : position.stop.level === 'Profile'
-                            ? <span className='text-muted-foreground'>Profile</span>
-                            : position.stop.level
-                            ? (
-                              <span className='text-red-500'>
-                                {formatLevelDisplayName(position.stop.level)}
-                                {isZoneLevel(position.stop.level) && position.stop.tvid
-                                  && position.stop.tvid !== '000000' && (
-                                  <>
-                                    <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                      {position.stop.tvid}
-                                    </span>
-                                  </>
-                                )}
-                                {SHORT_PERIOD_VWAP_LEVELS.has(position.stop.level)
-                                  && position.stop.updated_at && (
-                                  <span className='text-muted-foreground ml-1'>
-                                    {formatLevelUpdateTime(position.stop.updated_at)}
-                                  </span>
-                                )}
+                      {(() => {
+                        const tightening = position.stop?.tightening_reason
+                        return (
+                          <>
+                            <div className='flex items-center justify-end gap-1 text-xs'>
+                              <span
+                                className={`font-medium ${tightening ? 'text-amber-500' : ''}`}
+                              >
+                                {position.stop?.price
+                                  ? `$${position.stop.price.toFixed(2)}`
+                                  : 'None'}
                               </span>
-                            )
-                            : <span className='text-red-500'>Custom</span>}
-                        </div>
-                      )}
+                              {position.stop?.price != null && position.entry_price != null
+                                && (() => {
+                                  const sd = stopDistance(
+                                    direction,
+                                    position.entry_price!,
+                                    position.stop!.price!,
+                                  )
+                                  return (
+                                    <span
+                                      className={sd.protecting ? 'text-green-500' : 'text-red-500'}
+                                    >
+                                      {sd.label}
+                                    </span>
+                                  )
+                                })()}
+                            </div>
+                            {position.stop?.price != null && (
+                              <div className='text-xs text-right'>
+                                {position.stop.from_ibkr
+                                  ? <span className='text-red-500'>Custom (from IBKR)</span>
+                                  : tightening
+                                  ? (
+                                    <span className='text-amber-500'>
+                                      {formatExitReason(tightening)}
+                                    </span>
+                                  )
+                                  : position.stop.level === 'Profile'
+                                  ? <span className='text-muted-foreground'>Profile</span>
+                                  : position.stop.level
+                                  ? (
+                                    <span className='text-red-500'>
+                                      {formatLevelDisplayName(position.stop.level)}
+                                      {isZoneLevel(position.stop.level) && position.stop.tvid
+                                        && position.stop.tvid !== '000000' && (
+                                        <>
+                                          <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+                                            {position.stop.tvid}
+                                          </span>
+                                        </>
+                                      )}
+                                      {SHORT_PERIOD_VWAP_LEVELS.has(position.stop.level)
+                                        && position.stop.updated_at && (
+                                        <span className='text-muted-foreground ml-1'>
+                                          {formatLevelUpdateTime(position.stop.updated_at)}
+                                        </span>
+                                      )}
+                                    </span>
+                                  )
+                                  : <span className='text-red-500'>Custom</span>}
+                              </div>
+                            )}
+                          </>
+                        )
+                      })()}
                     </div>
                   </>
                 )
@@ -947,82 +964,87 @@ export function PositionCard({
                         </div>
                       )}
                     </div>
-                    <div className='text-right'>
-                      <div className='text-muted-foreground'>Stop</div>
-                      <div className='flex items-center justify-end gap-1'>
-                        <span
-                          className={`font-medium ${
-                            position.tighter_stop_triggered ? 'text-amber-500' : ''
-                          }`}
-                        >
-                          {position.stop?.price
-                            ? `$${formatPrice(position.stop.price)}`
-                            : 'None'}
-                        </span>
-                        {position.stop?.price != null && position.entry_price != null && (() => {
-                          const sd = stopDistance(
-                            direction,
-                            position.entry_price!,
-                            position.stop!.price!,
-                          )
-                          return (
+                    {(() => {
+                      const tightening = position.stop?.tightening_reason
+                      return (
+                        <div className='text-right'>
+                          <div className='text-muted-foreground'>Stop</div>
+                          <div className='flex items-center justify-end gap-1'>
                             <span
-                              className={`text-xs ${
-                                sd.protecting ? 'text-green-500' : 'text-red-500'
-                              }`}
+                              className={`font-medium ${tightening ? 'text-amber-500' : ''}`}
                             >
-                              {sd.label}
+                              {position.stop?.price
+                                ? `$${formatPrice(position.stop.price)}`
+                                : 'None'}
                             </span>
-                          )
-                        })()}
-                        {position.tighter_stop_triggered && (
-                          <span className='text-xs px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20'>
-                            TS
-                          </span>
-                        )}
-                        {!isPending && (
-                          <button
-                            onClick={() => {
-                              setPriceEditorMode('stop')
-                              setShowPriceEditor(true)
-                            }}
-                            className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                            title='Set stop loss'
-                          >
-                            Edit
-                          </button>
-                        )}
-                      </div>
-                      {position.stop?.price != null && (
-                        <div className='text-sm text-right'>
-                          {position.stop.from_ibkr
-                            ? <span className='text-red-500'>Custom (from IBKR)</span>
-                            : position.stop.level === 'Profile'
-                            ? <span className='text-muted-foreground'>Profile</span>
-                            : position.stop.level
-                            ? (
-                              <span className='text-red-500'>
-                                {formatLevelDisplayName(position.stop.level)}
-                                {isZoneLevel(position.stop.level) && position.stop.tvid
-                                  && position.stop.tvid !== '000000' && (
-                                  <>
-                                    <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                      {position.stop.tvid}
-                                    </span>
-                                  </>
-                                )}
-                                {SHORT_PERIOD_VWAP_LEVELS.has(position.stop.level)
-                                  && position.stop.updated_at && (
-                                  <span className='text-muted-foreground ml-1'>
-                                    {formatLevelUpdateTime(position.stop.updated_at)}
+                            {position.stop?.price != null && position.entry_price != null
+                              && (() => {
+                                const sd = stopDistance(
+                                  direction,
+                                  position.entry_price!,
+                                  position.stop!.price!,
+                                )
+                                return (
+                                  <span
+                                    className={`text-xs ${
+                                      sd.protecting ? 'text-green-500' : 'text-red-500'
+                                    }`}
+                                  >
+                                    {sd.label}
                                   </span>
-                                )}
-                              </span>
-                            )
-                            : <span className='text-red-500'>Custom</span>}
+                                )
+                              })()}
+                            {!isPending && (
+                              <button
+                                onClick={() => {
+                                  setPriceEditorMode('stop')
+                                  setShowPriceEditor(true)
+                                }}
+                                className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
+                                title='Set stop loss'
+                              >
+                                Edit
+                              </button>
+                            )}
+                          </div>
+                          {position.stop?.price != null && (
+                            <div className='text-sm text-right'>
+                              {position.stop.from_ibkr
+                                ? <span className='text-red-500'>Custom (from IBKR)</span>
+                                : tightening
+                                ? (
+                                  <span className='text-amber-500'>
+                                    {formatExitReason(tightening)}
+                                  </span>
+                                )
+                                : position.stop.level === 'Profile'
+                                ? <span className='text-muted-foreground'>Profile</span>
+                                : position.stop.level
+                                ? (
+                                  <span className='text-red-500'>
+                                    {formatLevelDisplayName(position.stop.level)}
+                                    {isZoneLevel(position.stop.level) && position.stop.tvid
+                                      && position.stop.tvid !== '000000' && (
+                                      <>
+                                        <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+                                          {position.stop.tvid}
+                                        </span>
+                                      </>
+                                    )}
+                                    {SHORT_PERIOD_VWAP_LEVELS.has(position.stop.level)
+                                      && position.stop.updated_at && (
+                                      <span className='text-muted-foreground ml-1'>
+                                        {formatLevelUpdateTime(position.stop.updated_at)}
+                                      </span>
+                                    )}
+                                  </span>
+                                )
+                                : <span className='text-red-500'>Custom</span>}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      )
+                    })()}
                   </>
                 )}
             </div>
