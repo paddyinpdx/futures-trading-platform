@@ -327,6 +327,34 @@ async def check_latest(
                         if created_at_pt.time() < RTH_LEVEL_MIN_TIME:
                             stale.append(name)
 
+        # SpotGamma freshness — paste-driven, fires ~06:40 PT for today's session.
+        # Rule: once today's RTH is open, the level must have been created today
+        # (PT date). Before today's RTH open (or on a non-trading day), the most
+        # recent prior trading day's SG is still acceptable. Matches the
+        # indicator's stale-banner semantics on the chart.
+        if source == "SG":
+            rth_open_pt = time(6, 30)
+            now_pt_time = now.time()
+            today_is_trading = today.weekday() < 5  # Mon-Fri
+            rth_window_open_today = today_is_trading and now_pt_time >= rth_open_pt
+
+            for name in present:
+                if name in stale:
+                    continue
+                level_data = all_levels[name]
+                created_at = level_data.get("created_at") if isinstance(level_data, dict) else None
+                if not isinstance(created_at, datetime):
+                    continue
+                level_date = created_at.astimezone(PT_TZ).date()
+
+                if rth_window_open_today:
+                    # RTH is open — SG must be from today
+                    if level_date != today:
+                        stale.append(name)
+                # Pre-RTH or weekend — prior trading day's SG is acceptable,
+                # so don't flag stale here (the prior-day 30h check above
+                # catches truly old data via STALE_THRESHOLD_PRIOR_DAY_LEVELS).
+
         status = _determine_level_status(len(present), len(expected_levels), len(stale))
 
         levels_results[source] = LevelCheckResult(

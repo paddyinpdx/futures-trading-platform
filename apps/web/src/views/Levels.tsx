@@ -10,7 +10,7 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { Loader2, Upload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-const STATIC_SOURCES = ['KDL', 'VPL']
+const STATIC_SOURCES = ['KDL', 'VPL', 'SG']
 const DYNAMIC_SOURCES = ['MA', 'RVW', '2DVW']
 
 // Fallback display names for VPL levels (when display_name is missing from DB)
@@ -28,7 +28,7 @@ function isToday(dateStr: string): boolean {
   return dateStr === todayStr
 }
 
-const STATIC_TICKERS = ['MES', 'MNQ']
+const STATIC_TICKERS = ['SPX', 'MES', 'MNQ']
 
 export function Levels() {
   const {
@@ -215,6 +215,18 @@ export function Levels() {
       }
     }
 
+    if (level.source === 'SG') {
+      return {
+        badge: {
+          icon: '🌀',
+          label: 'SpotGamma',
+          color: 'bg-fuchsia-500/20 text-fuchsia-700 dark:text-fuchsia-400 border-fuchsia-500/30',
+        },
+        borderColor: 'border-l-fuchsia-500',
+        bgColor: 'bg-fuchsia-500/5',
+      }
+    }
+
     return {
       badge: {
         icon: '📍',
@@ -297,6 +309,9 @@ export function Levels() {
     return true
   })
 
+  const spxStaticLevels = filteredLevels
+    .filter(l => STATIC_SOURCES.includes(l.source) && l.ticker === 'SPX')
+    .sort((a, b) => b.price - a.price)
   const mes1StaticLevels = filteredLevels
     .filter(l => STATIC_SOURCES.includes(l.source) && l.ticker === 'MES')
     .sort((a, b) => b.price - a.price)
@@ -502,7 +517,8 @@ export function Levels() {
       {!loading && levels.length === 0
         ? null
         : (activeTab === 'static'
-            ? (mes1StaticLevels.length === 0 && mnq1StaticLevels.length === 0)
+            ? (spxStaticLevels.length === 0 && mes1StaticLevels.length === 0
+              && mnq1StaticLevels.length === 0)
             : (mes1DynamicLevels.length === 0 && mnq1DynamicLevels.length === 0
               && otherLevels.length === 0))
         ? (
@@ -518,6 +534,31 @@ export function Levels() {
           <div className='space-y-6'>
             {activeTab === 'static' && (
               <div className='space-y-6'>
+                {spxStaticLevels.length > 0 && (
+                  <div className='space-y-2'>
+                    <h3 className='text-lg font-semibold text-muted-foreground flex items-center gap-2'>
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded-md border text-xs font-bold',
+                          getTickerStyle('SPX'),
+                        )}
+                      >
+                        SPX
+                      </span>
+                      <span>Static Levels</span>
+                    </h3>
+                    <div className='space-y-2'>
+                      {spxStaticLevels.map((level, index) =>
+                        renderLevelRow(
+                          level,
+                          false,
+                          index > 0 ? spxStaticLevels[index - 1].price : undefined,
+                        )
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {mes1StaticLevels.length > 0 && (() => {
                   const stats = getRangeStats(mes1StaticLevels)
                   return (

@@ -24,6 +24,25 @@ LEVEL_SOURCES: dict[str, list[str]] = {
     "RVW": ["rvw_d", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
     "MA": ["D8EMA", "D21EMA", "D50SMA", "D200SMA"],
     "2DVW": ["2dvw"],
+    "SG": [
+        # SpotGamma gamma-derived levels (paste-driven from SG TV export string).
+        # Pivot is the user's manual SPX value, projected per-ticker.
+        "sg_vt",
+        "sg_pivot",
+        "sg_implied_move_high",
+        "sg_implied_move_low",
+        "sg_call_wall",
+        "sg_put_wall",
+        "sg_zero_gamma",
+        "sg_combo_1",
+        "sg_combo_2",
+        "sg_combo_3",
+        "sg_combo_4",
+        "sg_large_gamma_1",
+        "sg_large_gamma_2",
+        "sg_large_gamma_3",
+        "sg_large_gamma_4",
+    ],
 }
 
 # Computed levels — auto-calculated from price data, never stored in DB.
@@ -50,9 +69,36 @@ SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW", "2DVW"})
 DYNAMIC_SOURCES: frozenset[str] = frozenset()
 
 # Level tiers for KL TP resolution
-TIER_1_LEVELS: frozenset[str] = frozenset({"D8EMA", "D21EMA", "D50SMA", "D200SMA"})
+TIER_1_LEVELS: frozenset[str] = frozenset(
+    {
+        "D8EMA",
+        "D21EMA",
+        "D50SMA",
+        "D200SMA",
+        # SpotGamma Tier-1 — gamma-derived primary regime levels
+        "sg_vt",
+        "sg_pivot",
+        "sg_implied_move_high",
+        "sg_implied_move_low",
+        "sg_call_wall",
+        "sg_put_wall",
+        "sg_zero_gamma",
+    }
+)
 TIER_2_LEVELS: frozenset[str] = frozenset(
-    {"prior_rth_high", "prior_rth_low", "settlement", "poc", "vah", "val"}
+    {
+        "prior_rth_high",
+        "prior_rth_low",
+        "settlement",
+        "poc",
+        "vah",
+        "val",
+        # SpotGamma Tier-2 — strong combined-gamma S/R + primary proximity gammas
+        "sg_combo_1",
+        "sg_combo_2",
+        "sg_large_gamma_1",
+        "sg_large_gamma_2",
+    }
 )
 TIER_3_LEVELS: frozenset[str] = frozenset(
     {
@@ -64,6 +110,11 @@ TIER_3_LEVELS: frozenset[str] = frozenset(
         "rvw_q",
         "rvw_y",
         "2dvw",
+        # SpotGamma Tier-3 — weaker combined-gamma S/R + secondary proximity gammas
+        "sg_combo_3",
+        "sg_combo_4",
+        "sg_large_gamma_3",
+        "sg_large_gamma_4",
     }
 )
 TIER_4_LEVELS: frozenset[str] = frozenset({"rvw_d"})
@@ -94,6 +145,24 @@ PRIOR_DAY_LEVELS: frozenset[str] = frozenset(
         "rvw_m",
         "rvw_q",
         "rvw_y",
+        # SpotGamma levels share KDL's same-day-or-prior-day freshness window:
+        # paste-driven, arrive ~06:40 PT for the current trading day. 30-hour
+        # staleness in data_availability matches "treat like KDL" intent.
+        "sg_vt",
+        "sg_pivot",
+        "sg_implied_move_high",
+        "sg_implied_move_low",
+        "sg_call_wall",
+        "sg_put_wall",
+        "sg_zero_gamma",
+        "sg_combo_1",
+        "sg_combo_2",
+        "sg_combo_3",
+        "sg_combo_4",
+        "sg_large_gamma_1",
+        "sg_large_gamma_2",
+        "sg_large_gamma_3",
+        "sg_large_gamma_4",
     }
 )
 

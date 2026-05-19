@@ -37,6 +37,7 @@ TRADE_ALERT_SOURCES = {
 CONTEXT_ALERT_SOURCES = {
     "KDL",  # Key Daily Levels
     "VPL",  # Volume Profile Levels (POC, VAH, VAL)
+    "SG",  # SpotGamma gamma-derived levels (VT, Pivot, IM H/L, Combos, Walls, Zero Gamma, Large Gamma)
     "FVGNEW",  # FVG new zone confirmed (fires mid-bar)
     "FVGFILL",  # FVG fill notification
     "SUP",  # S/R consolidation zone (support - breakout up)
