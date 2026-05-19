@@ -1673,10 +1673,12 @@ class TradeRepository(BaseRepository):
                 sl_display.sl_broker_aux_price,
                 sl_display.sl_from_ibkr,
                 sl_display.sl_exit_reason,
-                tp1.tp_broker_price AS tp1_broker_price,
-                tp1.tp_from_ibkr   AS tp1_from_ibkr,
-                tp2.tp_broker_price AS tp2_broker_price,
-                tp2.tp_from_ibkr   AS tp2_from_ibkr
+                tp1.tp_broker_price  AS tp1_broker_price,
+                tp1.tp_from_ibkr     AS tp1_from_ibkr,
+                tp1.tp_broker_status AS tp1_broker_status,
+                tp2.tp_broker_price  AS tp2_broker_price,
+                tp2.tp_from_ibkr     AS tp2_from_ibkr,
+                tp2.tp_broker_status AS tp2_broker_status
             FROM keryx_trades t
             LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
             LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
@@ -1696,7 +1698,8 @@ class TradeRepository(BaseRepository):
                 SELECT
                     COALESCE(io.limit_price, ko.intended_price) AS tp_broker_price,
                     (io.limit_price IS NOT NULL
-                     AND io.limit_price IS DISTINCT FROM ko.intended_price) AS tp_from_ibkr
+                     AND io.limit_price IS DISTINCT FROM ko.intended_price) AS tp_from_ibkr,
+                    io.status AS tp_broker_status
                 FROM keryx_brackets b
                 JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'take_profit'
                 LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
@@ -1707,7 +1710,8 @@ class TradeRepository(BaseRepository):
                 SELECT
                     COALESCE(io.limit_price, ko.intended_price) AS tp_broker_price,
                     (io.limit_price IS NOT NULL
-                     AND io.limit_price IS DISTINCT FROM ko.intended_price) AS tp_from_ibkr
+                     AND io.limit_price IS DISTINCT FROM ko.intended_price) AS tp_from_ibkr,
+                    io.status AS tp_broker_status
                 FROM keryx_brackets b
                 JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'take_profit'
                 LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id

@@ -29,6 +29,26 @@ _TIGHTENING_REASONS: frozenset[str] = frozenset(
     {"tighten_on_tp", "tighten_on_in_profit", "stale_trade_be"}
 )
 
+# IBKR order statuses considered "terminal" for target/stop display.
+_IBKR_FILLED: frozenset[str] = frozenset({"Filled"})
+_IBKR_CANCELLED: frozenset[str] = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
+
+
+def _resolve_target_status(broker_status: object, target: dict[str, Any]) -> str:
+    """Map IBKR broker status → trade-card target status.
+
+    Broker truth wins when present: a Cancelled bracket child can't fill,
+    so the card shouldn't list it as "pending." Falls back to the JSONB
+    intent for trades without IBKR linkage (backtest / pre-broker-ack).
+    """
+    if isinstance(broker_status, str):
+        if broker_status in _IBKR_FILLED:
+            return "filled"
+        if broker_status in _IBKR_CANCELLED:
+            return "cancelled"
+        return "pending"
+    return str(target.get("status", "pending"))
+
 
 def serialize_for_json(obj: Any) -> Any:
     """
@@ -342,6 +362,10 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 bool(trade.get("tp1_from_ibkr")),
                 bool(trade.get("tp2_from_ibkr")),
             ]
+            tp_broker_status_by_rank: list[Any] = [
+                trade.get("tp1_broker_status"),
+                trade.get("tp2_broker_status"),
+            ]
 
             # Extract targets from unified targets[] list
             targets_list = exit_settings.get("targets")
@@ -360,6 +384,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                         has_broker_slot = not is_remainder and i < len(tp_broker_by_rank)
                         broker_price = safe_float(tp_broker_by_rank[i]) if has_broker_slot else None
                         from_ibkr = tp_from_ibkr_by_rank[i] if has_broker_slot else False
+                        broker_status = tp_broker_status_by_rank[i] if has_broker_slot else None
                         if broker_price is not None:
                             price = broker_price
                         else:
@@ -377,7 +402,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                             "price": round(price, 2),
                             "level": level,
                             "origin": target.get("origin", "auto"),
-                            "status": target.get("status", "pending"),
+                            "status": _resolve_target_status(broker_status, target),
                             "from_ibkr": from_ibkr,
                         }
                         targets.append(t)

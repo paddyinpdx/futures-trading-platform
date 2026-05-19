@@ -727,8 +727,9 @@ export function PositionCard({
           {!isClosed && (
             <div className='grid grid-cols-2 gap-2 pb-[5px] text-sm'>
               {(position.targets
-                  && position.targets.filter(t => t.quantity > 0 && t.status !== 'filled').length
-                    > 0)
+                  && position.targets.filter(t =>
+                      t.quantity > 0 && t.status !== 'filled' && t.status !== 'cancelled'
+                    ).length > 0)
                 ? (
                   // Scale-out: tiered targets in col 1, stop in col 2
                   <>
@@ -750,7 +751,9 @@ export function PositionCard({
                       </div>
                       <div className='space-y-0.5'>
                         {(position.targets ?? []).filter(t =>
-                          t.quantity > 0 && t.status !== 'filled'
+                          t.quantity > 0
+                          && t.status !== 'filled'
+                          && t.status !== 'cancelled'
                         )
                           .map((
                             target: Target,

@@ -428,6 +428,59 @@ class TestTransformTargetFields:
         assert result["targets"][0]["from_ibkr"] is True
         assert result["targets"][1]["from_ibkr"] is False
 
+
+class TestTransformTargetStatusFromBroker:
+    """B5: target.status reflects ibkr_orders.status (broker truth) when
+    present, not the JSONB intent. A Cancelled bracket child can't fill,
+    so it shouldn't be listed as 'pending' on the trade card."""
+
+    def _trade(self, tp1_status, tp2_status, jsonb_status="pending"):
+        return {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {"points": 10.0, "quantity": 1, "level": "POC", "status": jsonb_status},
+                    {"points": 25.0, "quantity": 1, "level": "D8EMA", "status": jsonb_status},
+                ]
+            },
+            "tp1_broker_status": tp1_status,
+            "tp2_broker_status": tp2_status,
+        }
+
+    def test_broker_filled_maps_to_filled(self):
+        result = transform_target_fields(self._trade("Filled", "Submitted"))
+        assert result["targets"][0]["status"] == "filled"
+        assert result["targets"][1]["status"] == "pending"
+
+    def test_broker_cancelled_maps_to_cancelled(self):
+        result = transform_target_fields(self._trade("Filled", "Cancelled"))
+        assert result["targets"][0]["status"] == "filled"
+        assert result["targets"][1]["status"] == "cancelled"
+
+    def test_broker_api_cancelled_maps_to_cancelled(self):
+        result = transform_target_fields(self._trade("Submitted", "ApiCancelled"))
+        assert result["targets"][1]["status"] == "cancelled"
+
+    def test_broker_inactive_maps_to_cancelled(self):
+        result = transform_target_fields(self._trade("Submitted", "Inactive"))
+        assert result["targets"][1]["status"] == "cancelled"
+
+    def test_broker_presubmitted_maps_to_pending(self):
+        result = transform_target_fields(self._trade("PreSubmitted", "Submitted"))
+        assert result["targets"][0]["status"] == "pending"
+        assert result["targets"][1]["status"] == "pending"
+
+    def test_broker_null_falls_back_to_jsonb_intent(self):
+        result = transform_target_fields(self._trade(None, None, jsonb_status="filled"))
+        assert result["targets"][0]["status"] == "filled"
+        assert result["targets"][1]["status"] == "filled"
+
+    def test_broker_null_default_jsonb_is_pending(self):
+        result = transform_target_fields(self._trade(None, None))
+        assert result["targets"][0]["status"] == "pending"
+        assert result["targets"][1]["status"] == "pending"
+
     def test_falls_back_to_exit_settings_when_broker_missing(self):
         """Legacy rows without any keryx_orders/ibkr_orders rows must still
         render from the at-creation exit_settings template.

@@ -47,7 +47,7 @@ export interface Target {
   price: number // Computed absolute price for display
   level: TargetLevel
   origin: string // "auto" | "manual" | "placeholder" | "tentative"
-  status: string // "pending" or "filled"
+  status: string // "pending" | "filled" | "cancelled" (cancelled per B5 — broker-sourced)
   /** True when the broker mirror's limit_price diverges from keryx intent —
    * signature of an external (IBKR mobile / TWS) edit. */
   from_ibkr?: boolean
