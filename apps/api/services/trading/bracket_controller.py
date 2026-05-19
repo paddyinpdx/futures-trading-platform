@@ -36,6 +36,7 @@ Public API:
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from collections import deque
 from collections.abc import Awaitable
@@ -45,16 +46,30 @@ from uuid import UUID
 
 import pytz
 
-from domain.types import BracketRow, BracketTPSlot, NativeBracketResult, TargetDict, TradeRow
+from domain.types import (
+    BracketRow,
+    BracketTPSlot,
+    ExitSettingsDict,
+    NativeBracketResult,
+    StopLossSettingsDict,
+    TargetDict,
+    TradeRow,
+)
 from events import TradeOpenedEvent, get_event_bus
 from services.pushover_service import send_push
+from services.trading._key_level_tp import distribute_contracts
 from services.trading.bracket_state_derivation import (
     BracketIntent,
     BracketStateValue,
     BrokerOrderState,
     derive_bracket_state,
 )
-from constants.ibkr import DRIFT_TOLERANCE, MODIFY_SETTLE_DELAY_S, broker_price_for_role
+from constants.ibkr import (
+    DRIFT_TOLERANCE,
+    MODIFY_SETTLE_DELAY_S,
+    broker_price_for_role,
+    entry_slippage_threshold_for_ticker,
+)
 from utils.logger import log_error, log_info, log_warning
 from utils.transformers import safe_jsonb
 
@@ -623,18 +638,186 @@ class BracketController:
         if not (any_live and all_settled):
             return
         promoted = await self._trade_repo.activate_pending_to_open(trade_id)
-        if promoted is None or not is_lmt_entry:
+        if promoted is None:
             return
-        trade_payload = cast(dict[str, object], dict(promoted))
+        # Reconcile DB entry_price + dependent fields to broker fill before
+        # publishing the open event, so the trade card / TTS see truth
+        # immediately (B8b — no stale window between fill and the
+        # check_live_orders poll backstop).
         if fill_price is not None:
-            trade_payload["entry_price"] = fill_price
+            await self.reconcile_entry_fill(trade_id, fill_price)
+        if not is_lmt_entry:
+            return
+        # Refetch so the event payload reflects the reconciled entry_price
+        # (and any cascaded stop / target updates).
+        refreshed = await self._trade_repo.get_trade_by_id(trade_id) or promoted
         await get_event_bus().publish(
             "TradeOpenedEvent",
             TradeOpenedEvent(
-                trade=cast(TradeRow, trade_payload),
+                trade=cast(TradeRow, dict(refreshed)),
                 timestamp=datetime.now(pytz.UTC),
             ),
         )
+
+    async def reconcile_entry_fill(self, trade_id: UUID, fill_price: float) -> None:
+        """Reconcile DB entry_price to the actual broker fill, rebuilding
+        dependent fields.
+
+        Called from on_entry_fill post-promote (immediate, at fill time)
+        and from check_live_orders' poll as a safety-net backstop. Idempotent
+        when the new fill price already matches the stored entry_price.
+
+        Updates:
+          - keryx_trades.entry_price
+          - exit_settings.stop_loss.price (shifted by the same delta — preserves
+            tighter / time_based / atr_scale blocks B7 populated)
+          - exit_settings.targets[*].points (recalculated from absolute level_price)
+          - SL order at IBKR (request_modify)
+          - Drops targets whose distance fell below min_level_distance_points;
+            redistributes contract count across remaining KL TP targets
+
+        Fires Pushover when |delta| exceeds the per-instrument slippage
+        threshold (still auto-corrects — the fill already happened).
+        """
+        trade = await self._trade_repo.get_trade_by_id(trade_id)
+        if not trade or trade.get("status") != "open":
+            return
+
+        old_price = float(trade["entry_price"])
+        new_price = round(fill_price, 2)
+        if new_price == old_price:
+            return
+
+        delta = new_price - old_price
+        ticker = str(trade.get("ticker") or "")
+        threshold = entry_slippage_threshold_for_ticker(ticker)
+
+        if abs(delta) > threshold:
+            try:
+                await send_push(
+                    title="Excessive entry slippage",
+                    message=(
+                        f"Trade {str(trade_id)[:8]}: typed entry ${old_price:.2f} → "
+                        f"filled @ ${new_price:.2f} ({delta:+.2f} pts; threshold "
+                        f"{threshold:.0f}). Stop and targets auto-shifted; review."
+                    ),
+                    priority=1,
+                )
+            except Exception as e:  # noqa: BLE001 — push failure must not block correction
+                log_error(f"reconcile_entry_fill: pushover failed for {trade_id}: {e}")
+            await self._trade_logger.log(
+                trade_id,
+                f"ENTRY SLIPPAGE EXCESSIVE: {delta:+.2f} pts "
+                f"(threshold {threshold:.0f} pts) — auto-corrected, see push alert",
+            )
+
+        log_info(
+            f"reconcile_entry_fill: trade {str(trade_id)[:8]} fill ${new_price:.2f} "
+            f"differs from entry ${old_price:.2f} — correcting DB"
+        )
+        updated_trade = await self._trade_repo.update_entry_price(trade_id, new_price)
+        await self._trade_logger.log(
+            trade_id,
+            f"ENTRY CORRECTED: filled @ ${new_price:.2f} (expected ${old_price:.2f})",
+        )
+        if not updated_trade:
+            return
+
+        # Stop: shift by the same delta, preserving exit_settings.stop_loss
+        # tighter / time_based / atr_scale blocks.
+        exit_raw = updated_trade.get("exit_settings")
+        if isinstance(exit_raw, str):
+            exit_raw = json.loads(exit_raw)
+        exit_settings: ExitSettingsDict | None = (
+            cast(ExitSettingsDict, exit_raw) if isinstance(exit_raw, dict) else None
+        )
+        sl_dict: StopLossSettingsDict | None = (
+            exit_settings.get("stop_loss") if exit_settings else None
+        )
+        current_stop = sl_dict.get("price") if sl_dict else None
+        if current_stop is not None:
+            new_stop = float(current_stop) + delta
+            existing_level = sl_dict.get("level") if sl_dict else None
+            await self._trade_repo.update_trade_stop_price(
+                trade_id, new_stop, stop_level=existing_level
+            )
+            ok = await self.request_modify(trade_id, new_stop_price=new_stop)
+            if ok:
+                await self._trade_logger.log(
+                    trade_id,
+                    f"BROKER STOP ADJUSTED (fill correction): → ${new_stop:.2f}",
+                )
+            else:
+                await self._trade_logger.log_broker_error(
+                    trade_id,
+                    "modify stop (fill correction)",
+                    f"target=${new_stop:.2f}",
+                )
+
+        # Targets: recalc points from absolute level_price.
+        if not exit_settings:
+            return
+        targets_list = exit_settings.get("targets")
+        if not (isinstance(targets_list, list) and targets_list):
+            return
+        direction = trade["direction"]
+        is_long = direction in ("long", "bullish")
+        tp_cfg = exit_settings.get("take_profit")
+        tp_dict = tp_cfg if isinstance(tp_cfg, dict) else {}
+        min_dist = float(tp_dict.get("min_level_distance_points", 0))
+        kl_cfg = tp_dict.get("key_level")
+        kl_distribution: list[int] = (
+            kl_cfg.get("distribution", [100]) if isinstance(kl_cfg, dict) else [100]
+        )
+        changed = False
+        dropped: list[TargetDict] = []
+        for t in targets_list:
+            if not isinstance(t, dict):
+                continue
+            level_price = t.get("level_price")
+            if level_price is not None:
+                new_pts = (
+                    (float(level_price) - new_price)
+                    if is_long
+                    else (new_price - float(level_price))
+                )
+                if new_pts > 0 and new_pts >= min_dist:
+                    t["points"] = round(new_pts, 2)
+                    changed = True
+                elif t.get("level") != "remainder":
+                    dropped.append(t)
+                    changed = True
+        for d in dropped:
+            targets_list.remove(d)
+        if not changed:
+            return
+        kl_targets = [
+            t
+            for t in targets_list
+            if isinstance(t, dict) and t.get("origin") == "auto" and t.get("level") != "remainder"
+        ]
+        if dropped and kl_targets:
+            total_qty = int(trade.get("initial_quantity", 0) or 0)
+            new_qtys = distribute_contracts(total_qty, kl_distribution, len(kl_targets))
+            for kt, nq in zip(kl_targets, new_qtys, strict=False):
+                kt["quantity"] = nq
+        targets_list.sort(key=lambda x: float(x.get("points", 0)))
+        await self._trade_repo.update_trade_targets(trade_id, targets_list)
+        for d in dropped:
+            await self._trade_logger.log(
+                trade_id,
+                f"TARGET DROPPED: {d.get('level')} @ {d.get('level_price')} "
+                f"now only {abs(float(d.get('level_price', 0)) - new_price):.1f} pts "
+                f"(min {min_dist:.0f} pts)",
+            )
+        for i, lt in enumerate(kl_targets, 1):
+            lp = lt.get("level_price")
+            price_str = f" (${lp:.2f})" if lp else ""
+            await self._trade_logger.log(
+                trade_id,
+                f"TARGET {i} CORRECTED: {lt['level']} @ {lt['points']:.1f} pts"
+                f"{price_str}, qty={lt.get('quantity', '?')}",
+            )
 
     # ------------------------------------------------------------------
     # Modify: parallel atomic SL / TP modifies

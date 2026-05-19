@@ -2583,7 +2583,6 @@ class TradeService:
         if not self._ibkr:
             return []
 
-        logger = self._trade_logger
         open_trades = await self.trade_repo.get_open_trades_by_ticker(ticker)
         updated: List[TradeRow] = []
         for trade in open_trades:
@@ -2611,143 +2610,24 @@ class TradeService:
             # on liquid futures so fill prices match within a tick — the first
             # filled bracket's price is taken as authoritative for correction.
             entry_fill_price: Optional[float] = None
-            sample_oid: Optional[str] = None
             for oid in entry_oids:
                 status = await self._ibkr.get_order_status(int(oid))
                 if status and status.get("status") == "Filled":
                     fp = status.get("avgFillPrice")
                     if fp:
                         entry_fill_price = float(fp)
-                        sample_oid = str(oid)
                         break
             if (
                 entry_correction_allowed
                 and entry_fill_price is not None
                 and round(entry_fill_price, 2) != float(trade["entry_price"])
+                and self.bracket is not None
             ):
-                old_price = float(trade["entry_price"])
-                new_price = round(entry_fill_price, 2)
-                log_info(
-                    f"Order {sample_oid} fill price ${new_price:.2f} differs from "
-                    f"entry ${old_price:.2f} — correcting DB"
-                )
-                updated_trade = await self.trade_repo.update_entry_price(trade["id"], new_price)
-                await logger.log(
-                    trade["id"],
-                    f"ENTRY CORRECTED: filled @ ${new_price:.2f} (expected ${old_price:.2f})",
-                )
-
-                if updated_trade:
-                    exit_raw = updated_trade.get("exit_settings")
-                    if isinstance(exit_raw, str):
-                        exit_raw = json.loads(exit_raw)
-                    exit_settings = (
-                        cast(ExitSettingsDict, exit_raw) if isinstance(exit_raw, dict) else None
-                    )
-                    sl_dict: StopLossSettingsDict | None = (
-                        exit_settings.get("stop_loss") if exit_settings else None
-                    )
-                    current_stop = sl_dict.get("price") if sl_dict else None
-                    if current_stop is not None:
-                        price_delta = new_price - old_price
-                        new_stop = float(current_stop) + price_delta
-                        existing_level = sl_dict.get("level") if sl_dict else None
-                        await self.trade_repo.update_trade_stop_price(
-                            trade["id"], new_stop, stop_level=existing_level
-                        )
-                        if self.bracket is not None:
-                            ok = await self.bracket.request_modify(
-                                trade["id"], new_stop_price=new_stop
-                            )
-                            if ok:
-                                await logger.log(
-                                    trade["id"],
-                                    f"BROKER STOP ADJUSTED (fill correction): → ${new_stop:.2f}",
-                                )
-                            else:
-                                await logger.log_broker_error(
-                                    trade["id"],
-                                    "modify stop (fill correction)",
-                                    f"target=${new_stop:.2f}",
-                                )
-
-                # Recalculate KL TP target_points based on corrected entry
-                if updated_trade:
-                    exit_raw = updated_trade.get("exit_settings")
-                    if isinstance(exit_raw, str):
-                        exit_raw = json.loads(exit_raw)
-                    exit_settings = (
-                        cast(ExitSettingsDict, exit_raw) if isinstance(exit_raw, dict) else None
-                    )
-                    if exit_settings:
-                        targets_list = exit_settings.get("targets")
-                        if isinstance(targets_list, list) and targets_list:
-                            direction = trade["direction"]
-                            is_long = direction in ("long", "bullish")
-                            tp_cfg = exit_settings.get("take_profit")
-                            tp_dict = tp_cfg if isinstance(tp_cfg, dict) else {}
-                            min_dist = float(tp_dict.get("min_level_distance_points", 0))
-                            kl_cfg = tp_dict.get("key_level")
-                            kl_distribution: list[int] = (
-                                kl_cfg.get("distribution", [100])
-                                if isinstance(kl_cfg, dict)
-                                else [100]
-                            )
-                            changed = False
-                            dropped: list[TargetDict] = []
-                            for t in targets_list:
-                                if not isinstance(t, dict):
-                                    continue
-                                level_price = t.get("level_price")
-                                if level_price is not None:
-                                    new_pts = (
-                                        (float(level_price) - new_price)
-                                        if is_long
-                                        else (new_price - float(level_price))
-                                    )
-                                    if new_pts > 0 and new_pts >= min_dist:
-                                        t["points"] = round(new_pts, 2)
-                                        changed = True
-                                    elif t.get("level") != "remainder":
-                                        dropped.append(t)
-                                        changed = True
-                            for d in dropped:
-                                targets_list.remove(d)
-                            if changed:
-                                kl_targets = [
-                                    t
-                                    for t in targets_list
-                                    if isinstance(t, dict)
-                                    and t.get("origin") == "auto"
-                                    and t.get("level") != "remainder"
-                                ]
-                                if dropped and kl_targets:
-                                    total_qty = int(trade.get("initial_quantity", 0) or 0)
-                                    new_qtys = distribute_contracts(
-                                        total_qty, kl_distribution, len(kl_targets)
-                                    )
-                                    for kt, nq in zip(kl_targets, new_qtys, strict=False):
-                                        kt["quantity"] = nq
-
-                                targets_list.sort(key=lambda x: float(x.get("points", 0)))
-                                await self.trade_repo.update_trade_targets(
-                                    trade["id"], targets_list
-                                )
-                                for d in dropped:
-                                    await logger.log(
-                                        trade["id"],
-                                        f"TARGET DROPPED: {d.get('level')} @ {d.get('level_price')} "
-                                        f"now only {abs(float(d.get('level_price', 0)) - new_price):.1f} pts "
-                                        f"(min {min_dist:.0f} pts)",
-                                    )
-                                for i, lt in enumerate(kl_targets, 1):
-                                    lp = lt.get("level_price")
-                                    price_str = f" (${lp:.2f})" if lp else ""
-                                    await logger.log(
-                                        trade["id"],
-                                        f"TARGET {i} CORRECTED: {lt['level']} @ {lt['points']:.1f} pts{price_str}, qty={lt.get('quantity', '?')}",
-                                    )
-
+                # Poll backstop. The fill-time path on_entry_fill →
+                # _maybe_promote_trade_to_open → reconcile_entry_fill runs
+                # first; this loop catches missed events (reconnect, dropped
+                # callback). reconcile_entry_fill is idempotent.
+                await self.bracket.reconcile_entry_fill(trade["id"], entry_fill_price)
                 # NOTE: Do NOT append to `updated` here. This trade is still open —
                 # only its entry price was corrected. Callers treat `updated` as
                 # closed trades (TTS, WebSocket), so adding open trades here

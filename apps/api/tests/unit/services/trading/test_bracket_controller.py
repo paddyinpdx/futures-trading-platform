@@ -606,10 +606,11 @@ class TestOnEntryFill:
             "event payload entry_price must be the IBKR fill (5993.50), "
             f"not the operator-typed limit. Got {event.trade['entry_price']!r}"
         )
-        # The DB row still has the typed value — entry-price reconciliation
-        # is a separate followup; the event payload is the truth surface today.
+        # Post-B8b: DB entry_price is reconciled to the fill at fill time
+        # (not just on the check_live_orders poll). The trade card / TTS
+        # see truth immediately.
         db_row = await _trade_state(db, trade_id)
-        assert float(db_row["entry_price"]) == 5995.0
+        assert float(db_row["entry_price"]) == 5993.50
 
     async def test_partial_fill_does_not_publish_trade_opened_event(
         self, controller, mock_ibkr, db
@@ -1198,3 +1199,89 @@ class TestRecoverOnStartup:
 
         after_trade = await _trade_state(db, trade_id)
         assert after_trade["status"] == "open"
+
+
+class TestReconcileEntryFill:
+    """B8b: reconcile_entry_fill rebuilds DB entry/stop/targets from the
+    actual IBKR fill price. Idempotent when fill == stored entry, and
+    fires Pushover when slippage exceeds the per-instrument threshold.
+
+    The real flow is pending → submit_bracket → activate_pending_to_open
+    → reconcile_entry_fill. Tests mirror this: create as pending, submit,
+    flip status to open, then reconcile. SL modify goes through
+    request_modify with mocked IBKR — those calls are covered separately
+    in TestRequestModify.
+    """
+
+    async def _open_trade_with_brackets(
+        self, controller, db, *, entry_price=6000.0, stop_price=5995.0
+    ):
+        trade_id = await _insert_trade(
+            db,
+            status="pending",
+            direction="long",
+            entry_price=entry_price,
+            stop_price=stop_price,
+        )
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=stop_price)
+        await db.execute("UPDATE keryx_trades SET status = 'open' WHERE id = $1", trade_id)
+        return trade_id
+
+    @pytest.mark.asyncio
+    async def test_corrects_entry_price_and_stop(self, controller, db):
+        trade_id = await self._open_trade_with_brackets(controller, db)
+
+        await controller.reconcile_entry_fill(trade_id, fill_price=6002.0)
+
+        after = await _trade_state(db, trade_id)
+        assert float(after["entry_price"]) == 6002.0
+        es = (
+            json.loads(after["exit_settings"])
+            if isinstance(after["exit_settings"], str)
+            else after["exit_settings"]
+        )
+        # Stop delta-shifted: 5995.0 + (6002.0 - 6000.0) = 5997.0
+        assert es["stop_loss"]["price"] == 5997.0
+
+    @pytest.mark.asyncio
+    async def test_idempotent_when_no_drift(self, controller, db):
+        trade_id = await self._open_trade_with_brackets(controller, db)
+
+        await controller.reconcile_entry_fill(trade_id, fill_price=6000.0)
+
+        after = await _trade_state(db, trade_id)
+        assert float(after["entry_price"]) == 6000.0
+
+    @pytest.mark.asyncio
+    async def test_skips_non_open_trade(self, controller, db):
+        trade_id = await _insert_trade(db, status="cancelled", direction="long", entry_price=6000.0)
+        await controller.reconcile_entry_fill(trade_id, fill_price=6010.0)
+        after = await _trade_state(db, trade_id)
+        assert float(after["entry_price"]) == 6000.0
+
+    @pytest.mark.asyncio
+    async def test_excessive_slippage_fires_pushover(self, controller, db):
+        trade_id = await self._open_trade_with_brackets(controller, db)
+
+        # MES threshold is 5.0pt. 50pt slippage triggers the alert.
+        with patch("services.trading.bracket_controller.send_push") as mock_push:
+            mock_push.return_value = None
+            await controller.reconcile_entry_fill(trade_id, fill_price=6050.0)
+
+        assert mock_push.await_count == 1, "Pushover must fire on excessive slippage"
+        assert "Excessive entry slippage" in mock_push.await_args.kwargs["title"]
+        # DB still got corrected — pushover is informational, doesn't block.
+        after = await _trade_state(db, trade_id)
+        assert float(after["entry_price"]) == 6050.0
+
+    @pytest.mark.asyncio
+    async def test_within_threshold_no_pushover(self, controller, db):
+        trade_id = await self._open_trade_with_brackets(controller, db)
+
+        # MES threshold is 5.0pt; 2pt is well within.
+        with patch("services.trading.bracket_controller.send_push") as mock_push:
+            mock_push.return_value = None
+            await controller.reconcile_entry_fill(trade_id, fill_price=6002.0)
+
+        assert mock_push.await_count == 0

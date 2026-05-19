@@ -36,6 +36,21 @@ IBKR_TERMINAL_ORDER_STATUSES_SQL = (
 # operator-perceptible.
 MODIFY_SETTLE_DELAY_S = 0.2
 
+# Per-instrument slippage threshold for the entry-fill reconciler.
+# Slippage at or below the threshold auto-corrects silently; above the
+# threshold still auto-corrects (the fill happened, can't be undone) but
+# fires a Pushover alert so the operator can decide whether to flatten.
+# Calibrated for normal slippage tolerances on liquid futures.
+ENTRY_SLIPPAGE_THRESHOLD_BY_TICKER: dict[str, float] = {
+    "MES": 5.0,
+    "MNQ": 15.0,
+}
+
+
+def entry_slippage_threshold_for_ticker(ticker: str) -> float:
+    """Lookup threshold; falls back to MES if ticker not registered."""
+    return ENTRY_SLIPPAGE_THRESHOLD_BY_TICKER.get(ticker, ENTRY_SLIPPAGE_THRESHOLD_BY_TICKER["MES"])
+
 
 def broker_price_for_role(
     role: Optional[str],
