@@ -101,6 +101,7 @@ from ._key_level_tp import (
 from ._zone_health_tracker import get_zone_health_tracker
 from ._qualification import TradeAlertQualificationResult, TradeAlertQualifier
 from ._exit_orchestration import TradeMonitoringResult
+from ._tp_attribution import resolve_tp_fill_label
 from .trade_monitoring_service import TradeMonitoringService
 
 # Type checking imports
@@ -1476,6 +1477,21 @@ class TradeService:
         exit_reason = (keryx_leg.get("exit_reason") if keryx_leg else None) or (
             _legacy_compute_exit_reason(kind, bracket, trade)
         )
+
+        # TP-only: see `_tp_attribution.resolve_tp_fill_label`.
+        if kind == "tp":
+            ticker_for_levels = str(trade.get("ticker") or "")
+            if ticker_for_levels:
+                opened_at = trade.get("opened_at")
+                trading_date = (
+                    trading_date_for(opened_at) if isinstance(opened_at, datetime) else today_pt()
+                )
+                exit_reason = await resolve_tp_fill_label(
+                    self.repos.levels,
+                    ticker_for_levels,
+                    trading_date,
+                    fill_price,
+                )
 
         # Cap at remaining to handle bracket over-fills gracefully (e.g. a
         # native parent-id bracket that resized a child to parent qty).

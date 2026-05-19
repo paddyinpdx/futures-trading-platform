@@ -275,7 +275,11 @@ class TestBracketExitFillReadsColumn:
             await _cleanup_trade(unit_db_pool, trade_id)
 
     @pytest.mark.asyncio
-    async def test_tp_fill_uses_column_value(self, unit_db_pool):
+    async def test_tp_fill_override_supersedes_column_value(self, unit_db_pool):
+        # TP fills always re-resolve from the levels table at fill time,
+        # so the intent-time keryx_orders.exit_reason is ignored. Test DB
+        # has no levels rows for the trade's trading date, so the override
+        # resolves to bare "tp:custom".
         trade_id, oids = await _insert_trade_with_sl_bracket(
             unit_db_pool, sl_exit_reason=None, tp_exit_reason="tp:D8EMA"
         )
@@ -295,19 +299,30 @@ class TestBracketExitFillReadsColumn:
                     "SELECT exit_reason FROM trade_exits WHERE trade_id = $1", trade_id
                 )
             assert exit_row is not None
-            assert exit_row["exit_reason"] == "tp:D8EMA"
+            assert exit_row["exit_reason"] == "tp:custom"
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)
 
     @pytest.mark.asyncio
-    async def test_tp_fill_falls_back_to_legacy_when_column_null(self, unit_db_pool):
-        # Exit settings define level='tp1' for bracket 1 (matches helper default).
+    async def test_tp_fill_override_matches_nearest_level(self, unit_db_pool):
+        # Insert a level at exactly the fill price; the override should
+        # produce "tp:<level> (+0.00)".
         trade_id, oids = await _insert_trade_with_sl_bracket(
-            unit_db_pool, sl_exit_reason=None, tp_exit_reason=None
+            unit_db_pool, sl_exit_reason=None, tp_exit_reason="tp:D8EMA"
         )
         try:
-            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=_make_ibkr())
+            # Insert a level visible to get_levels_for_date for today's
+            # trading session. session_range_utc uses prev-day 15:00 PT →
+            # today 15:00 PT, so a level created at NOW() lands in range.
+            async with unit_db_pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO levels (ticker, name, price, display_name, created_at)
+                    VALUES ('MES', 'D8EMA', 6060.0, 'D8EMA', NOW())
+                    """
+                )
 
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=_make_ibkr())
             await svc.handle_tp_fill(
                 trade_id=trade_id,
                 fill_price=6060.0,
@@ -320,8 +335,11 @@ class TestBracketExitFillReadsColumn:
                 exit_row = await conn.fetchrow(
                     "SELECT exit_reason FROM trade_exits WHERE trade_id = $1", trade_id
                 )
+                # Clean up the inserted level so other tests in this module
+                # aren't affected.
+                await conn.execute("DELETE FROM levels WHERE ticker = 'MES' AND name = 'D8EMA'")
+
             assert exit_row is not None
-            # _legacy_compute_exit_reason("tp", bracket(tp_rank=1), trade) → "tp:tp1"
-            assert exit_row["exit_reason"] == "tp:tp1"
+            assert exit_row["exit_reason"] == "tp:D8EMA (+0.00)"
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)

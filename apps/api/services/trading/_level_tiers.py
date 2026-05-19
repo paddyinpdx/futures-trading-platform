@@ -48,6 +48,17 @@ TIER_OVERRIDE_DISTANCE: float = 5.0
 # Cluster detection: 2+ Tier 3/4 levels within this distance form a cluster
 CLUSTER_DISTANCE: float = 5.0
 
+# Fill-time level re-attribution buffer. A TP fill within this many points
+# of a structural level gets labelled `tp:<level> (<offset>)`; outside the
+# buffer it gets `tp:custom (<offset>)`. Per-instrument because MNQ ticks in
+# $2/pt and runs 3-4× wider than MES, so the same correctness threshold in
+# dollars is a larger point distance. Falls back to MES baseline scaled by
+# `distance_multiplier_for_ticker` for any ticker not in the dict.
+_LEVEL_MATCH_BUFFER_BY_TICKER: dict[str, float] = {
+    "MES": 3.0,
+    "MNQ": 10.0,
+}
+
 # =============================================================================
 # Instrument-aware distance scaling
 # =============================================================================
@@ -68,6 +79,21 @@ def distance_multiplier_for_ticker(ticker: str) -> float:
     if mult <= 0 or mult == _MES_MULTIPLIER:
         return 1.0
     return _MES_MULTIPLIER / mult
+
+
+def level_match_buffer_for_ticker(ticker: str) -> float:
+    """Per-instrument buffer for fill-time TP level re-attribution.
+
+    Returns the override value from ``_LEVEL_MATCH_BUFFER_BY_TICKER`` when
+    present; otherwise scales the MES baseline by the ticker's
+    distance multiplier.
+    """
+    if not ticker:
+        return _LEVEL_MATCH_BUFFER_BY_TICKER["MES"]
+    override = _LEVEL_MATCH_BUFFER_BY_TICKER.get(ticker)
+    if override is not None:
+        return override
+    return _LEVEL_MATCH_BUFFER_BY_TICKER["MES"] * distance_multiplier_for_ticker(ticker)
 
 
 # =============================================================================

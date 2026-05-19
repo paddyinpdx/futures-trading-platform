@@ -273,7 +273,9 @@ class TestHandleTpFill:
             assert exit_row is not None
             assert exit_row["quantity"] == 1
             assert float(exit_row["exit_price"]) == 6060.0
-            assert exit_row["exit_reason"] == "tp:tp1"
+            # TP fills re-resolve the exit_reason from the levels table at
+            # fill time; test DB has no levels rows, so this is bare "tp:custom".
+            assert exit_row["exit_reason"] == "tp:custom"
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)
 

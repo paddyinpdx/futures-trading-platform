@@ -28,7 +28,15 @@ export function formatExitReason(reason: string): string {
   }
   if (labels[reason]) return labels[reason]
   if (reason.startsWith('tp:') || reason.startsWith('sl:')) {
-    return formatLevelDisplayName(reason.slice(3))
+    // TP fills carry a parenthesised offset suffix:
+    //   "tp:D8EMA (+0.00)" → "Daily 8 EMA (+0.00)"
+    //   "tp:custom (-12.50)" → "Custom TP (-12.50)"
+    // Strip the suffix so formatLevelDisplayName only operates on the
+    // level name (and its LEVEL_DISPLAY_NAMES lookup), then re-append.
+    const body = reason.slice(3)
+    const match = body.match(/^(.*?)(\s\([+-][0-9.]+\))$/)
+    if (match) return `${formatLevelDisplayName(match[1])}${match[2]}`
+    return formatLevelDisplayName(body)
   }
   return toTitleCase(reason)
 }
