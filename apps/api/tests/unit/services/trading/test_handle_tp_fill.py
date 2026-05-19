@@ -10,6 +10,7 @@ limit order on one of the trade's native brackets fills. Each fill:
 from __future__ import annotations
 
 import json
+import secrets
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -66,11 +67,17 @@ async def _create_open_trade(
     quantity: int = 2,
     stop_price: float = 6040.0,
     bracket_specs: list[dict] | None = None,
+    mirror_terminal: bool = True,
 ) -> UUID:
     """Insert an open trade with N native brackets. Returns trade_id; caller cleans up.
 
     bracket_specs: list of {"tp_rank", "quantity", "level", "ibkr_tp_order_id",
     "ibkr_stop_order_id"} dicts. Defaults to two qty=1 brackets at TP order ids 201/202.
+
+    mirror_terminal (True by default): seed matching ibkr_orders rows in
+    terminal state so closure_ready returns True when remaining drains to 0.
+    Pass False to seed Submitted-state mirror rows and exercise the
+    closure-pending behaviour explicitly.
     """
     if bracket_specs is None:
         bracket_specs = [
@@ -153,6 +160,25 @@ async def _create_open_trade(
                     spec["quantity"],
                     oid,
                 )
+                if mirror_terminal:
+                    mirror_status = "Cancelled" if role == "stop_loss" else "Filled"
+                else:
+                    mirror_status = "Filled" if role == "entry" else "Submitted"
+                await conn.execute(
+                    """
+                    INSERT INTO ibkr_orders (
+                        ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker,
+                        action, order_type, quantity, status,
+                        filled_qty, remaining_qty, submitted_at, last_status_at
+                    ) VALUES ($1, $2, $3, 'MES', 'BUY', $4, $5, $6, 0, 0, NOW(), NOW())
+                    """,
+                    secrets.randbits(62),
+                    oid,
+                    trade_id,
+                    otype,
+                    spec["quantity"],
+                    mirror_status,
+                )
     return trade_id
 
 
@@ -161,6 +187,7 @@ async def _cleanup_trade(pool, trade_id: UUID) -> None:
     async with pool.acquire() as conn:
         await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM ibkr_orders WHERE keryx_trade_id = $1", trade_id)
         await conn.execute("DELETE FROM keryx_brackets WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
 

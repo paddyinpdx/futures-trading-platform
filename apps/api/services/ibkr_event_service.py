@@ -72,6 +72,10 @@ StopFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
 EntryFillCallback = Callable[[UUID, int, int, float], Awaitable[object]]
 # Manual close fill from IBKR app: (trade_id, fill_price, slice_qty) -> None
 ManualCloseFillCallback = Callable[[UUID, float, int], Awaitable[object]]
+# Closure-check on terminal orderStatus event: (trade_id, fallback_price)
+# -> Optional[TradeRow]. Without this hook, Path-3's cancel-side terminal
+# events would only be picked up by the 5s stuck-closing poll.
+TerminalStatusCallback = Callable[[UUID, float], Awaitable[object]]
 
 # Reverse map: IB symbol → Keryx ticker
 _IB_TO_KERYX: dict[str, str] = {"MES": "MES", "MNQ": "MNQ"}
@@ -111,6 +115,7 @@ class IBKREventService:
         self._sl_fill_callback: Optional[StopFillCallback] = None
         self._entry_fill_callback: Optional[EntryFillCallback] = None
         self._manual_close_fill_callback: Optional[ManualCloseFillCallback] = None
+        self._terminal_status_callback: Optional[TerminalStatusCallback] = None
 
     def set_finalize_callback(self, callback: FinalizeCallback) -> None:
         """Set callback for finalizing trades after IBKR fill confirmation."""
@@ -136,6 +141,12 @@ class IBKREventService:
         from awaiting_entry to open as soon as the parent fills.
         """
         self._entry_fill_callback = callback
+
+    def set_terminal_status_callback(self, callback: TerminalStatusCallback) -> None:
+        """Set the callback that re-checks closure_ready after a bracket leg
+        flips to a terminal status. See TerminalStatusCallback for rationale.
+        """
+        self._terminal_status_callback = callback
 
     def set_manual_close_fill_callback(self, callback: ManualCloseFillCallback) -> None:
         """Set callback for handling manual close fills from the IBKR app.
@@ -859,6 +870,29 @@ class IBKREventService:
             except Exception as e:  # noqa: BLE001 — pending-clear must not break the upsert path
                 log_error(
                     f"_store_order_event: pending-clear check failed for order_id={order_id}: {e}"
+                )
+
+        # See TerminalStatusCallback. The `cached` short-circuit upstream
+        # only catches identical re-emits — a fresh terminal event whose
+        # *prior* cached status was already terminal would still slip through
+        # and trigger a redundant finalize cycle (Path 3: partial_close_trade
+        # has already called _finalize_if_ready inline for the same fill).
+        # Gate on "this is the transition INTO terminal," not "this is a
+        # terminal-state event."
+        prior_status = cached[0] if cached else None
+        if (
+            status_str in IBKR_TERMINAL_ORDER_STATUSES
+            and prior_status not in IBKR_TERMINAL_ORDER_STATUSES
+            and trade_id is not None
+            and self._terminal_status_callback is not None
+        ):
+            try:
+                fallback_price = avg_fill_price if avg_fill_price is not None else 0.0
+                await self._terminal_status_callback(trade_id, float(fallback_price))
+            except Exception as e:  # noqa: BLE001 — finalize hook must not break the upsert path
+                log_error(
+                    f"_store_order_event: terminal-status callback failed "
+                    f"for order_id={order_id} trade_id={trade_id}: {e}"
                 )
 
     async def _broadcast_trade_settings_changed(self, trade_id: UUID) -> None:

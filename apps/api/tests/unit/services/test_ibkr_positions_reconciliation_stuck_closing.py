@@ -39,6 +39,7 @@ def _make_repos(
     finalize_result=_DEFAULT_FINALIZE,
     finalize_raises=None,
     exit_legs=_UNSET,
+    closure_ready=True,
 ):
     """Wire the three collaborators the reconciler needs.
 
@@ -47,9 +48,13 @@ def _make_repos(
     closing reconciler reads them via `trade_service.repos.keryx_orders
     .get_for_trade(trade_id)`. Tests that previously stubbed `exit_order_ids`
     on the trade dict now provide `exit_legs` here.
+
+    The reconciler gates finalize on `trade_repo.closure_ready` — override
+    via the `closure_ready` kwarg.
     """
     trade_repo = MagicMock()
     trade_repo.get_stuck_closing_trades = AsyncMock(return_value=[trade] if trade else [])
+    trade_repo.closure_ready = AsyncMock(return_value=closure_ready)
 
     executions_repo = MagicMock()
     executions_repo.get_exit_fills_for_trade = AsyncMock(return_value=fills)
@@ -188,8 +193,11 @@ async def test_no_fills_means_no_recovery():
 async def test_partial_fills_wait_dont_finalize():
     trade = _stuck_trade(remaining_quantity=2)
     # Only 1 of 2 contracts filled at IBKR — wait, don't write.
+    # Post-Chunk-4: closure_ready returns False because the sibling bracket
+    # leg's mirror is still non-terminal. The SUM heuristic is gone; the
+    # gate is closure_ready end-to-end.
     fills = [_fill(15, 1, 29328.50)]
-    trade_repo, exec_repo, trade_service = _make_repos(trade, fills)
+    trade_repo, exec_repo, trade_service = _make_repos(trade, fills, closure_ready=False)
 
     recovered = await _svc(trade_repo, exec_repo, trade_service)._check_and_recover_stuck_closing(5)
     assert recovered == 0

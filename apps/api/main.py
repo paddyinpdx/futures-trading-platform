@@ -229,6 +229,9 @@ async def get_db_pool():
                     ibkr_event_service.set_manual_close_fill_callback(
                         trading_engine.handle_manual_close_fill
                     )
+                    ibkr_event_service.set_terminal_status_callback(
+                        trading_engine._finalize_if_ready
+                    )
 
                     # Run initial order sync in the background so a slow IBKR
                     # roundtrip doesn't delay the API accepting webhooks.

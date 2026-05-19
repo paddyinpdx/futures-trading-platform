@@ -273,12 +273,12 @@ class IBKRPositionsReconciliationService:
     async def _check_and_recover_stuck_closing(self, age_seconds: int) -> int:
         """Find trades stuck in 'closing' older than age_seconds and recover.
 
-        Recovery mirrors the manual SQL operators have been running by hand
-        (a6004633 + 18dc93c6 on 2026-05-12): derive total filled qty from
-        ibkr_executions matching the keryx_orders exit legs;
-        when it covers remaining_quantity, write per-bracket trade_exits
-        rows and flip trades to 'closed'. Idempotent — re-running on an
-        already-closed trade is a no-op (it won't be in the stuck set).
+        Backstop for the reactive _finalize_if_ready hook in
+        IBKREventService._store_order_event: if a terminal event was missed
+        (process restart, callback wiring failure), this loop picks the
+        trade up after `age_seconds` and re-runs the closure_ready gate.
+        Idempotent — re-running on an already-closed trade is a no-op
+        (it won't be in the stuck set).
         """
         if self._executions_repo is None or self._trade_service is None:
             return 0
@@ -297,37 +297,45 @@ class IBKRPositionsReconciliationService:
     async def _recover_stuck_closing_trade(self, trade: TradeRow) -> bool:
         """Recover one stuck-closing trade by retrying the canonical finalize path.
 
-        Computes VWAP from `ibkr_executions` fills matching the trade's
-        keryx_orders exit legs (order_role='exit'), then delegates to
-        `TradeService.finalize_close` — the same code path the live event
-        handler invokes.
+        Gate is `TradeRepository.closure_ready` — the same SQL the live
+        reactive hook in IBKREventService uses. VWAP is sourced from
+        `ibkr_executions` rows scoped to the trade's exit-side fills
+        (entry excluded), then delegated to `TradeService.finalize_close`.
 
         Returns True iff finalize succeeded.
         """
         assert self._executions_repo is not None  # caller checks
         assert self._trade_service is not None  # caller checks
         trade_id = trade["id"]
+
+        if not await self._trade_repo.closure_ready(trade_id):
+            return False
+
+        # VWAP across all closing-side fills the trade has accumulated.
+        # Path 3 closes have an order_role='exit' leg; Path 1/2 bracket
+        # closes don't (the fills come from take_profit / stop_loss legs).
+        # Build the order-id set from every keryx_orders leg that isn't
+        # the entry — exit, take_profit, stop_loss all contribute.
         keryx_legs = await self._trade_service.repos.keryx_orders.get_for_trade(trade_id)
-        exit_order_ids_int: list[int] = []
+        closing_order_ids: list[int] = []
         for leg in keryx_legs:
-            if leg.get("order_role") != "exit":
+            if leg.get("order_role") == "entry":
                 continue
             oid = leg.get("ibkr_order_id")
             if isinstance(oid, int):
-                exit_order_ids_int.append(oid)
-        if not exit_order_ids_int:
+                closing_order_ids.append(oid)
+        if not closing_order_ids:
             return False
 
-        fills = await self._executions_repo.get_exit_fills_for_trade(trade_id, exit_order_ids_int)
+        fills = await self._executions_repo.get_exit_fills_for_trade(trade_id, closing_order_ids)
         if not fills:
-            return False
-        total_qty = sum(int(f["quantity"]) for f in fills)
-        remaining = int(trade.get("remaining_quantity") or 0)
-        if total_qty < remaining:
             return False
 
         sum_pq = sum(float(f["price"]) * float(f["quantity"]) for f in fills)
+        total_qty = sum(int(f["quantity"]) for f in fills)
         total_q = sum(float(f["quantity"]) for f in fills)
+        if total_q <= 0:
+            return False
         vwap = round(sum_pq / total_q, 2)
 
         result = await self._trade_service.finalize_close(trade_id, vwap)

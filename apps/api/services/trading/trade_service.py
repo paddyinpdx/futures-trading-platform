@@ -1288,6 +1288,43 @@ class TradeService:
                 return str(reason)
         return "unknown"
 
+    async def _finalize_if_ready(
+        self,
+        trade_id: UUID,
+        fallback_exit_price: float,
+    ) -> Optional[TradeRow]:
+        """Gate finalize on closure_ready; delegate to finalize_close when true.
+
+        Idempotent — safe to call from any event-handler / poll context.
+        Backtest and trades that never reached IBKR bypass the gate (there
+        is no broker side to wait for). VWAP comes from trade_exits so the
+        trade-level exit_price reflects all bracket fills, not just the
+        last one; fallback_exit_price covers the no-exits-yet edge case.
+        """
+        trade = await self.trade_repo.get_trade_by_id(trade_id)
+        if trade is None or trade.get("status") in ("closed", "cancelled"):
+            return None
+
+        is_live_ibkr = (
+            not trade.get("backtest_run_id")
+            and self._ibkr is not None
+            and self._ibkr.is_connected()
+        )
+        if is_live_ibkr and not await self.trade_repo.closure_ready(trade_id):
+            return None
+
+        exits = await self.trade_repo.get_exits_for_trade(trade_id)
+        total_qty = float(sum(float(e.get("quantity") or 0) for e in exits))
+        if total_qty > 0:
+            notional = sum(
+                float(e.get("quantity") or 0) * float(e.get("exit_price") or 0) for e in exits
+            )
+            exit_price = notional / total_qty
+        else:
+            exit_price = fallback_exit_price
+
+        return await self.finalize_close(trade_id, exit_price)
+
     async def finalize_close(self, trade_id: UUID, fill_price: float) -> Optional[TradeRow]:
         """
         Complete a trade close after IBKR fill confirmation.
@@ -1436,10 +1473,10 @@ class TradeService:
 
         # No per-bracket column write — state derivation reads the order rows.
 
-        # Publish partial-close event. When remaining=0 the trade was
-        # already finalized inside partial_close_trade (TradeClosedEvent
-        # published there); this event is redundant but harmless — the
-        # frontend treats both as "refetch open trades".
+        # Publish partial-close event. When remaining=0 partial_close_trade
+        # may have triggered finalize via _finalize_if_ready; TradeClosedEvent
+        # only fires once closure_ready is true (all bracket legs terminal
+        # at IBKR). The partial-close event always fires.
         event = TradePartialCloseEvent(
             trade_id=str(trade_id),
             ticker=str(trade.get("contract_ticker") or trade.get("ticker", "")),
@@ -1992,21 +2029,14 @@ class TradeService:
             context_time=context_time,
         )
 
-        # If no remaining quantity, close the trade entirely
+        # B2 fix: when remaining hits 0, status='closed' is gated by
+        # closure_ready inside _finalize_if_ready. Sibling-bracket cancels
+        # that mirror back later trigger finalize via the terminal-status
+        # hook in IBKREventService._store_order_event.
         trade_closed = False
         if new_remaining == 0:
-            # All contracts exited via partial closes (e.g., TP limit fills).
-            # Cancel any remaining broker orders (stop), then finalize directly.
-            # Do NOT use close_trade() — it would try to place a market exit
-            # order for 0 contracts and get stuck in 'closing' state.
-            #
-            # Pass FRESH trade row, not the pre-decrement snapshot. The snapshot's
-            # remaining_quantity is the OLD value (e.g. 1 just before this call
-            # zeroed it), and `_cancel_broker_orders_for_trade` reads
-            # `remaining_quantity` to decide whether to send a market exit. With
-            # the early-zero guard now in place there, fresh state means quantity
-            # is correctly seen as 0 and the broker-dance is skipped — IBKR has
-            # already cleaned up the brackets via native cleanup.
+            # Defensive broker cleanup against Keryx/IBKR divergence.
+            # _cancel_broker_orders_for_trade short-circuits when remaining=0.
             fresh = await self.trade_repo.get_trade_by_id(trade_id)
             if (
                 fresh
@@ -2014,17 +2044,11 @@ class TradeService:
                 and self._ibkr.is_connected()
                 and not trade.get("backtest_run_id")
             ):
-                # remaining=0 path: _cancel_broker_orders_for_trade short-
-                # circuits at its early-zero guard (IBKR's bracket primitive
-                # has already cancelled siblings on the fill). The reason
-                # is for parity with the close_trade path; never reaches
-                # request_close.
                 await self._cancel_broker_orders_for_trade(fresh, reason=exit_reason)
 
-            if fresh:
-                result = await self._execute_close(fresh, exit_price, exit_reason, time_context)
-                if result:
-                    trade_closed = True
+            result = await self._finalize_if_ready(trade_id, exit_price)
+            if result:
+                trade_closed = True
 
         return {
             "exit_record": exit_record,

@@ -209,6 +209,8 @@ def test_inv1_check_live_orders_does_not_call_close_trade_for_sl():
 
 
 async def _create_open_trade(pool, *, quantity: int = 2) -> UUID:
+    import secrets as _secrets
+
     targets = [
         {"level": "tp1", "points": 10.0, "level_price": 6060.0, "quantity": 1, "status": "pending"},
         {"level": "tp2", "points": 25.0, "level_price": 6075.0, "quantity": 1, "status": "pending"},
@@ -265,6 +267,24 @@ async def _create_open_trade(pool, *, quantity: int = 2) -> UUID:
                     otype,
                     oid,
                 )
+                # closure_ready joins keryx_orders to ibkr_orders; seed mirror
+                # rows in terminal state so the finalize path can flip
+                # status='closed' when the last bracket drains remaining.
+                mirror_status = "Cancelled" if role == "stop_loss" else "Filled"
+                await conn.execute(
+                    """
+                    INSERT INTO ibkr_orders (
+                        ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker,
+                        action, order_type, quantity, status,
+                        filled_qty, remaining_qty, submitted_at, last_status_at
+                    ) VALUES ($1, $2, $3, 'MES', 'BUY', $4, 1, $5, 0, 0, NOW(), NOW())
+                    """,
+                    _secrets.randbits(62),
+                    oid,
+                    trade_id,
+                    otype,
+                    mirror_status,
+                )
     return trade_id
 
 
@@ -272,6 +292,7 @@ async def _cleanup(pool, trade_id: UUID) -> None:
     async with pool.acquire() as conn:
         await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM ibkr_orders WHERE keryx_trade_id = $1", trade_id)
         await conn.execute("DELETE FROM keryx_brackets WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
 

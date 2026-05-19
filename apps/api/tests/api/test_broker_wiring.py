@@ -157,11 +157,18 @@ async def _setup_open_bracket(
         # broker_orders dict lookup to find a matching status; production
         # paths inject this via IBKRClient.get_open_orders during the same
         # tick, so the helper rows are sufficient for unit-test plumbing).
+        # Mirror keryx_orders into ibkr_orders in terminal state so
+        # closure_ready returns True when partial_close_trade drains
+        # remaining. Override via SET status='Submitted' for tests that
+        # explicitly exercise the closure-pending behaviour.
+        import secrets as _secrets
+
         for role, oid in (
             ("entry", entry_oid),
             ("stop_loss", stop_oid),
             ("take_profit", int(tp_oid)),
         ):
+            order_type = "MKT" if role == "entry" else ("STP" if role == "stop_loss" else "LMT")
             await db_pool.execute(
                 """
                 INSERT INTO keryx_orders (
@@ -173,8 +180,24 @@ async def _setup_open_bracket(
                 trade_uuid,
                 bracket_id,
                 role,
-                "MKT" if role == "entry" else ("STP" if role == "stop_loss" else "LMT"),
+                order_type,
                 oid,
+            )
+            mirror_status = "Cancelled" if role == "stop_loss" else "Filled"
+            await db_pool.execute(
+                """
+                INSERT INTO ibkr_orders (
+                    ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker,
+                    action, order_type, quantity, status,
+                    filled_qty, remaining_qty, submitted_at, last_status_at
+                ) VALUES ($1, $2, $3, 'MES', 'BUY', $4, 1, $5, 0, 0, NOW(), NOW())
+                ON CONFLICT (ibkr_perm_id) DO NOTHING
+                """,
+                _secrets.randbits(62),
+                oid,
+                trade_uuid,
+                order_type,
+                mirror_status,
             )
 
 
