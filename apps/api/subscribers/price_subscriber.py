@@ -23,7 +23,10 @@ Usage:
 
 from __future__ import annotations
 
+import asyncio
 import time
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Callable, Optional, cast
@@ -484,6 +487,123 @@ class TradeOpenedSubscriber:
             log_error(f"Error in TradeOpenedSubscriber: {e}")
 
 
+# 5-second window for buffering TradePartialCloseEvents per trade_id before
+# TTS announce. A bracket-pair close fires N partials followed by one
+# TradeClosedEvent (closure_ready fires AFTER the final partial); without
+# this buffer the user hears each partial-exit stutter before the
+# trade-close summary. On TradeClosedEvent the buffer flushes WITHOUT
+# speaking the partials; on timeout the partials were genuinely solo
+# (e.g. one bracket hit TP, the other still working) and get spoken.
+_EXIT_COALESCE_TIMEOUT_SECONDS = 5.0
+
+
+@dataclass
+class _PendingExitBundle:
+    trade_id: str
+    ticker: str
+    partials: list[TradePartialCloseEvent] = field(default_factory=list)
+    task: Optional[asyncio.Task[None]] = None
+    # Bumped on every add_partial. A flush task captures the version it was
+    # scheduled with and bails on resume if the bundle has been touched
+    # since — closes the race where a new partial arrives while the prior
+    # 5s timer is mid-fire (post-sleep, pre-pop). Without this guard the
+    # stale flush would pop the bundle and speak all partials including
+    # the just-added one, defeating the coalesce.
+    version: int = 0
+
+
+class TtsExitCoalescer:
+    """Buffers paired partial-close events per trade for TTS dedup.
+
+    Wired between TradePartialCloseSubscriber.handle (adds partials) and
+    TradeClosedSubscriber.handle (drains the buffer and speaks ONE
+    aggregated close announcement). Independent of WebSocket / push
+    surfaces — those still fire immediately on each event.
+    """
+
+    def __init__(self, timeout_seconds: float = _EXIT_COALESCE_TIMEOUT_SECONDS) -> None:
+        self._timeout = timeout_seconds
+        self._bundles: dict[str, _PendingExitBundle] = {}
+
+    def add_partial(self, event: TradePartialCloseEvent) -> None:
+        bundle = self._bundles.get(event.trade_id)
+        if bundle is None:
+            bundle = _PendingExitBundle(trade_id=event.trade_id, ticker=event.ticker)
+            self._bundles[event.trade_id] = bundle
+        bundle.partials.append(event)
+        bundle.version += 1
+        if bundle.task is not None and not bundle.task.done():
+            bundle.task.cancel()
+        bundle.task = asyncio.create_task(self._flush_on_timeout(event.trade_id, bundle.version))
+
+    async def _flush_on_timeout(self, trade_id: str, scheduled_version: int) -> None:
+        try:
+            await asyncio.sleep(self._timeout)
+        except asyncio.CancelledError:
+            return
+        bundle = self._bundles.get(trade_id)
+        if bundle is None or bundle.version != scheduled_version:
+            return
+        self._bundles.pop(trade_id, None)
+        for partial in bundle.partials:
+            if not await tts_enabled("tts_trade_closes", partial.ticker):
+                continue
+            announce(
+                format_partial_close_for_tts(
+                    ticker=partial.ticker,
+                    direction=partial.direction,
+                    quantity=partial.quantity,
+                    remaining_quantity=partial.remaining_quantity,
+                    exit_reason=partial.exit_reason,
+                    pnl_points=partial.pnl_points,
+                    pnl_dollars=partial.pnl_dollars,
+                ),
+                icons="📤",
+            )
+
+    def consume_for_close(self, trade_id: str) -> Optional[_PendingExitBundle]:
+        bundle = self._bundles.pop(trade_id, None)
+        if bundle is None:
+            return None
+        if bundle.task is not None and not bundle.task.done():
+            bundle.task.cancel()
+        return bundle
+
+
+_tts_exit_coalescer: Optional[TtsExitCoalescer] = None
+
+
+def get_tts_exit_coalescer() -> TtsExitCoalescer:
+    global _tts_exit_coalescer
+    if _tts_exit_coalescer is None:
+        _tts_exit_coalescer = TtsExitCoalescer()
+    return _tts_exit_coalescer
+
+
+def reset_tts_exit_coalescer() -> None:
+    """Test hook — drop the module-level coalescer between tests so per-test
+    timers don't leak across the suite."""
+    global _tts_exit_coalescer
+    _tts_exit_coalescer = None
+
+
+def _aggregate_close_exit_reason(bundle: Optional[_PendingExitBundle], fallback: str) -> str:
+    """Pick a meaningful trade-level close reason for the TTS announcement.
+
+    If every buffered partial shares one exit_reason, use it (e.g. both
+    brackets hit stop → "stop_loss"). Otherwise fall back to the close
+    event's own reason. Until B3.5 lands, finalize_close passes "unknown"
+    for Path 1/2 closes — so the buffered partials are the only signal.
+    """
+    if bundle is None or not bundle.partials:
+        return fallback
+    counter = Counter(p.exit_reason for p in bundle.partials)
+    most_common, hits = counter.most_common(1)[0]
+    if hits == len(bundle.partials):
+        return most_common
+    return fallback
+
+
 class TradeClosedSubscriber:
     """Handles TradeClosedEvent: WebSocket broadcast and TTS."""
 
@@ -504,8 +624,16 @@ class TradeClosedSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeClosedEvent", serialize_for_json(event.trade))
 
+            # TTS dedup: consume any buffered TradePartialCloseEvents for this
+            # trade and speak ONE close announcement. If buffered partials all
+            # share an exit_reason (e.g. both brackets stopped out), use it as
+            # the trade-level reason — masks Chunk-4's "unknown" Path-1/2 label.
+            trade_id_str = str(event.trade.get("id", ""))
+            bundle = get_tts_exit_coalescer().consume_for_close(trade_id_str)
             if await tts_enabled("tts_trade_closes", event.trade.get("ticker")):
-                announce(format_trade_close_for_tts(event.trade))
+                aggregated_reason = _aggregate_close_exit_reason(bundle, event.exit_reason)
+                trade_for_tts = cast(TradeRow, {**event.trade, "exit_reason": aggregated_reason})
+                announce(format_trade_close_for_tts(trade_for_tts))
 
             # Push notification
             try:
@@ -563,19 +691,13 @@ class TradePartialCloseSubscriber:
                     },
                 )
 
+            # Buffer the partial for TTS dedup. TradeClosedSubscriber drains
+            # the buffer and speaks ONE close announcement when remaining
+            # hits 0; if no close arrives within the coalesce window, the
+            # buffered partials get spoken as solo events (the asymmetric
+            # case: one bracket TP filled, the other still working).
             if await tts_enabled("tts_trade_closes", event.ticker):
-                announce(
-                    format_partial_close_for_tts(
-                        ticker=event.ticker,
-                        direction=event.direction,
-                        quantity=event.quantity,
-                        remaining_quantity=event.remaining_quantity,
-                        exit_reason=event.exit_reason,
-                        pnl_points=event.pnl_points,
-                        pnl_dollars=event.pnl_dollars,
-                    ),
-                    icons="📤",
-                )
+                get_tts_exit_coalescer().add_partial(event)
 
             # Push notification — only when contracts remain. On final close
             # trade_service publishes both TradePartialCloseEvent AND
