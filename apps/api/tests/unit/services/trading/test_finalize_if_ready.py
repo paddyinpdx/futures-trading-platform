@@ -458,10 +458,42 @@ class TestStuckClosingRecoveryUsesClosureReady:
                     "WHERE id = $1",
                     trade_id,
                 )
-                # Seed an ibkr_executions row that the reconciler will read
-                # to compute the close VWAP. Order role used is take_profit
-                # (Path 1 close); the refactored reconciler now includes
-                # take_profit legs in the fill query, not just exit-role.
+                # Path-3 stuck-recovery shape: an order_role='exit' leg
+                # was placed by _send_market_exit, the MKT exit filled at
+                # IBKR (ibkr_executions row below), but _execute_close got
+                # stuck before flipping status='closed'. The recovery path
+                # gates on closure_ready, computes VWAP from executions,
+                # calls finalize_close (which now also checks the exit-leg
+                # invariant). Use a fresh oid for the exit leg.
+                exit_oid = secrets.randbits(20) | 0x200000
+                bracket_id = await conn.fetchval(
+                    "SELECT id FROM keryx_brackets WHERE trade_id = $1 LIMIT 1",
+                    trade_id,
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO keryx_orders (
+                        trade_id, bracket_id, order_role, order_type,
+                        intended_quantity, tif, ibkr_order_id, exit_reason
+                    ) VALUES ($1, $2, 'exit', 'MKT', 2, 'GTC', $3, 'eod_close')
+                    """,
+                    trade_id,
+                    bracket_id,
+                    exit_oid,
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO ibkr_orders (
+                        ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker,
+                        action, order_type, quantity, status,
+                        filled_qty, remaining_qty, submitted_at, last_status_at
+                    ) VALUES ($1, $2, $3, 'MES', 'SELL', 'MKT', 2, 'Filled', 2, 0,
+                              NOW(), NOW())
+                    """,
+                    secrets.randbits(62),
+                    exit_oid,
+                    trade_id,
+                )
                 await conn.execute(
                     """
                     INSERT INTO ibkr_executions (
@@ -473,7 +505,7 @@ class TestStuckClosingRecoveryUsesClosureReady:
                     """,
                     trade_id,
                     f"test-exec-{trade_id}",
-                    oids["take_profit_1"],
+                    exit_oid,
                     secrets.randbits(62),
                 )
 

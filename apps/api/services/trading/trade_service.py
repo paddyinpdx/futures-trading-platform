@@ -1349,6 +1349,46 @@ class TradeService:
             )
             return None
 
+        # B1 fail-loud: when an IBKR-bound trade reaches Path-3 finalize
+        # (remaining>0 → _execute_close writes a final trade_exits row),
+        # an order_role='exit' keryx_orders leg MUST exist (placed by
+        # _send_market_exit). Without it, _execute_close would write NULL
+        # ibkr_exit_order_id and mask the upstream bug. Path 1/2
+        # bracket-drain finalize reaches here with remaining=0 (final write
+        # skipped) — no check needed. Non-IBKR trades skip too: no broker
+        # linkage = no expected exit leg.
+        remaining_at_finalize = int(trade.get("remaining_quantity") or 0)
+        if remaining_at_finalize > 0 and not trade.get("backtest_run_id"):
+            legs = await self._keryx_orders_repo.get_for_trade(trade_id)
+            is_ibkr_bound = any(isinstance(leg.get("ibkr_order_id"), int) for leg in legs)
+            has_exit_leg = any(
+                leg.get("order_role") == "exit" and isinstance(leg.get("ibkr_order_id"), int)
+                for leg in legs
+            )
+            if is_ibkr_bound and not has_exit_leg:
+                log_error(
+                    f"finalize_close: IBKR-bound trade {trade_id} reached Path-3 "
+                    f"finalize (remaining={remaining_at_finalize}) without an "
+                    f"order_role='exit' keryx_orders leg. _send_market_exit did "
+                    f"not record its intent row. Refusing to write trade_exits "
+                    f"with NULL ibkr_exit_order_id; stuck-closing reconciler "
+                    f"will retry once the leg lands."
+                )
+                try:
+                    from services.pushover_service import send_push
+
+                    await send_push(
+                        title="Trade close blocked: missing IBKR exit leg",
+                        message=(
+                            f"Trade {str(trade_id)[:8]}: Path-3 finalize without "
+                            f"keryx_orders exit leg. Check _send_market_exit logs."
+                        ),
+                        priority=1,
+                    )
+                except Exception as e:  # noqa: BLE001 — push failure must not propagate
+                    log_error(f"finalize_close: push notification failed: {e}")
+                return None
+
         reason = await self._resolve_path_3_exit_reason(trade_id)
         result = await self._execute_close(trade, fill_price, reason)
 
@@ -1548,6 +1588,7 @@ class TradeService:
         trade_id: UUID,
         fill_price: float,
         slice_qty: int,
+        ibkr_order_id: int,
     ) -> None:
         """Handle a manual close fill from the IBKR mobile/desktop app.
 
@@ -1648,11 +1689,14 @@ class TradeService:
             consumed_qty += bqty
 
         try:
+            # B1 (pre-Chunk-5): this path stored NULL ibkr_exit_order_id,
+            # masking phantom-exit rows; the orderId thread-through is the fix.
             partial_result = await self.partial_close_trade(
                 trade_id=trade_id,
                 quantity=effective_qty,
                 exit_price=fill_price,
                 exit_reason="manual_ibkr_app",
+                ibkr_exit_order_id=ibkr_order_id,
             )
         except PartialCloseRaceLostError:
             log_warning(

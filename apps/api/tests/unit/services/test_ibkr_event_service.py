@@ -1066,7 +1066,7 @@ class TestManualCloseFillDispatch:
             trade_id, 999, 6050.00, slice_qty=1.0, eager_attributed=True
         )
 
-        cb.assert_awaited_once_with(trade_id, 6050.0, 1)
+        cb.assert_awaited_once_with(trade_id, 6050.0, 1, 999)
 
     @pytest.mark.asyncio
     async def test_does_not_dispatch_when_primary_attributed(self, service):

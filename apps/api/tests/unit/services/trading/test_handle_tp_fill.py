@@ -474,7 +474,9 @@ class TestHandleManualCloseFill:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=1)
+            await svc.handle_manual_close_fill(
+                trade_id=trade_id, fill_price=6055.0, slice_qty=1, ibkr_order_id=987654
+            )
 
             after = await _trade(unit_db_pool, trade_id)
             assert after["remaining_quantity"] == 1
@@ -499,7 +501,9 @@ class TestHandleManualCloseFill:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=1)
+            await svc.handle_manual_close_fill(
+                trade_id=trade_id, fill_price=6055.0, slice_qty=1, ibkr_order_id=987654
+            )
 
             async with unit_db_pool.acquire() as conn:
                 exit_row = await conn.fetchrow(
@@ -522,7 +526,9 @@ class TestHandleManualCloseFill:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=2)
+            await svc.handle_manual_close_fill(
+                trade_id=trade_id, fill_price=6055.0, slice_qty=2, ibkr_order_id=987654
+            )
 
             after = await _trade(unit_db_pool, trade_id)
             assert after["remaining_quantity"] == 0
@@ -541,7 +547,9 @@ class TestHandleManualCloseFill:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=99)
+            await svc.handle_manual_close_fill(
+                trade_id=trade_id, fill_price=6055.0, slice_qty=99, ibkr_order_id=987654
+            )
 
             after = await _trade(unit_db_pool, trade_id)
             assert after["remaining_quantity"] == 0
@@ -561,7 +569,9 @@ class TestHandleManualCloseFill:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=1)
+            await svc.handle_manual_close_fill(
+                trade_id=trade_id, fill_price=6055.0, slice_qty=1, ibkr_order_id=987654
+            )
 
             after = await _trade(unit_db_pool, trade_id)
             assert after["remaining_quantity"] == 2  # untouched
@@ -583,7 +593,9 @@ class TestHandleManualCloseFill:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=0)
+            await svc.handle_manual_close_fill(
+                trade_id=trade_id, fill_price=6055.0, slice_qty=0, ibkr_order_id=987654
+            )
 
             after = await _trade(unit_db_pool, trade_id)
             assert after["remaining_quantity"] == 2
@@ -613,7 +625,9 @@ class TestHandleManualCloseFill:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=1)
+            await svc.handle_manual_close_fill(
+                trade_id=trade_id, fill_price=6055.0, slice_qty=1, ibkr_order_id=987654
+            )
 
             after = await _trade(unit_db_pool, trade_id)
             assert after["remaining_quantity"] == 2
@@ -632,7 +646,9 @@ class TestHandleManualCloseFill:
         svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
         # Must not raise.
-        await svc.handle_manual_close_fill(trade_id=uuid4(), fill_price=6055.0, slice_qty=1)
+        await svc.handle_manual_close_fill(
+            trade_id=uuid4(), fill_price=6055.0, slice_qty=1, ibkr_order_id=987654
+        )
 
     @pytest.mark.asyncio
     async def test_misaligned_slice_does_not_overcancel_brackets(self, unit_db_pool):
@@ -660,7 +676,9 @@ class TestHandleManualCloseFill:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-            await svc.handle_manual_close_fill(trade_id=trade_id, fill_price=6055.0, slice_qty=1)
+            await svc.handle_manual_close_fill(
+                trade_id=trade_id, fill_price=6055.0, slice_qty=1, ibkr_order_id=987654
+            )
 
             after = await _trade(unit_db_pool, trade_id)
             # Keryx state still reflects the manual fill.

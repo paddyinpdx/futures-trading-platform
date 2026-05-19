@@ -70,8 +70,8 @@ TpFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
 StopFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
 # Entry parent fill: (trade_id, entry_order_id, fill_qty, fill_price) -> None
 EntryFillCallback = Callable[[UUID, int, int, float], Awaitable[object]]
-# Manual close fill from IBKR app: (trade_id, fill_price, slice_qty) -> None
-ManualCloseFillCallback = Callable[[UUID, float, int], Awaitable[object]]
+# Manual close fill from IBKR app: (trade_id, fill_price, slice_qty, ibkr_order_id) -> None
+ManualCloseFillCallback = Callable[[UUID, float, int, int], Awaitable[object]]
 # Closure-check on terminal orderStatus event: (trade_id, fallback_price)
 # -> Optional[TradeRow]. Without this hook, Path-3's cancel-side terminal
 # events would only be picked up by the 5s stuck-closing poll.
@@ -519,6 +519,7 @@ class IBKREventService:
                 and keryx_trade.get("status") == "open"
                 and not keryx_trade.get("backtest_run_id")
                 and self._manual_close_fill_callback is not None
+                and _oid_int is not None
             ):
                 effective_qty = int(round(slice_qty)) if slice_qty > 0 else 0
                 if effective_qty > 0:
@@ -527,7 +528,7 @@ class IBKREventService:
                         f"orderId={order_id} qty={effective_qty} @ ${fill_price:.2f}"
                     )
                     await self._manual_close_fill_callback(
-                        trade_id, float(fill_price), effective_qty
+                        trade_id, float(fill_price), effective_qty, _oid_int
                     )
                 return
 
