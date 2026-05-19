@@ -2274,3 +2274,107 @@ class TestGetAttributableCloseFills:
             since=datetime(2026, 2, 10, 0, 0, 0, tzinfo=timezone.utc),
         )
         assert fills == [], f"Keryx-issued fills (client_id=1) must be filtered out; got {fills}"
+
+
+class TestGetRealizedPnlForTrade:
+    """get_realized_pnl_for_trade returns (realized_pnl_dollars, fill_count).
+
+    realized_pnl is async-populated via IBKR CommissionReport. The tuple
+    semantics: callers use a non-None realized to mean "broker truth is
+    ready" and fall back to derived P&L otherwise.
+    """
+
+    @pytest.mark.asyncio
+    async def test_no_fills_returns_none_zero(self, db):
+        repo = IbkrExecutionsRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+        realized, count = await repo.get_realized_pnl_for_trade(trade_id)
+        assert realized is None
+        assert count == 0
+
+    @pytest.mark.asyncio
+    async def test_fills_with_realized_pnl_returns_sum(self, db):
+        repo = IbkrExecutionsRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+        await repo.upsert(
+            _make_execution_data(
+                keryx_trade_id=trade_id,
+                ibkr_exec_id="rpnl-fill-1",
+                side="BUY",
+                realized_pnl=None,  # entry fills carry NULL realized_pnl
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                keryx_trade_id=trade_id,
+                ibkr_exec_id="rpnl-fill-2",
+                side="SLD",
+                realized_pnl=125.50,
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                keryx_trade_id=trade_id,
+                ibkr_exec_id="rpnl-fill-3",
+                side="SLD",
+                realized_pnl=32.00,
+            )
+        )
+
+        realized, count = await repo.get_realized_pnl_for_trade(trade_id)
+        # SUM ignores NULL — entry fill doesn't pull the sum to NULL.
+        assert realized == 157.50
+        assert count == 3
+
+    @pytest.mark.asyncio
+    async def test_all_null_realized_pnl_returns_none(self, db):
+        # Freshly-closed trade: fills are stored but CommissionReport
+        # hasn't landed yet. SUM(NULL) = NULL → caller falls back to
+        # derived P&L.
+        repo = IbkrExecutionsRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+        await repo.upsert(
+            _make_execution_data(
+                keryx_trade_id=trade_id,
+                ibkr_exec_id="pending-cr-1",
+                side="BUY",
+                realized_pnl=None,
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                keryx_trade_id=trade_id,
+                ibkr_exec_id="pending-cr-2",
+                side="SLD",
+                realized_pnl=None,
+            )
+        )
+
+        realized, count = await repo.get_realized_pnl_for_trade(trade_id)
+        assert realized is None
+        assert count == 2
+
+    @pytest.mark.asyncio
+    async def test_other_trades_fills_excluded(self, db):
+        repo = IbkrExecutionsRepository(db)
+        target_trade = UUID(await insert_test_trade(db))
+        other_trade = UUID(await insert_test_trade(db))
+
+        await repo.upsert(
+            _make_execution_data(
+                keryx_trade_id=target_trade,
+                ibkr_exec_id="target-1",
+                realized_pnl=50.0,
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                keryx_trade_id=other_trade,
+                ibkr_exec_id="other-1",
+                realized_pnl=200.0,
+            )
+        )
+
+        realized, count = await repo.get_realized_pnl_for_trade(target_trade)
+        assert realized == 50.0
+        assert count == 1

@@ -394,6 +394,33 @@ class IbkrExecutionsRepository(BaseRepository):
             return {"vwap": float(row["vwap"]), "total_qty": float(row["total_qty"])}
         return None
 
+    async def get_realized_pnl_for_trade(self, trade_id: UUID) -> tuple[float | None, int]:
+        """Return (realized_pnl_dollars, fill_count) for a trade.
+
+        ``realized_pnl`` is async-populated via IBKR's CommissionReport (seconds
+        after the fill). Returns ``(None, 0)`` when no fills are attributed
+        yet; ``(None, N)`` when fills exist but commission reports haven't
+        landed; ``(float, N)`` when broker truth is fully resolved.
+        Callers use ``None`` as the signal to fall back to derived P&L.
+        """
+        row = await self.fetchrow(
+            """
+            SELECT
+                SUM(realized_pnl) AS realized_pnl_dollars,
+                COUNT(*) AS fill_count
+            FROM ibkr_executions
+            WHERE keryx_trade_id = $1
+            """,
+            trade_id,
+        )
+        if row is None:
+            return (None, 0)
+        realized = row["realized_pnl_dollars"]
+        return (
+            float(realized) if realized is not None else None,
+            int(row["fill_count"] or 0),
+        )
+
     async def get_daily_pnl(self, target_date: date) -> BrokerDailyPnlResult:
         """Sum realized_pnl and commission for `target_date`'s trading session."""
         from utils.instruments import get_contract_multiplier

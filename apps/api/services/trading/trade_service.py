@@ -1937,7 +1937,21 @@ class TradeService:
         # pnl_dollars and pnl_pct are derived from pnl_points — not stored in DB.
         result_dict = cast(dict[str, object], updated)
         result_dict["exit_reason"] = reason
-        result_dict["pnl_dollars"] = pnl_dollars
+
+        # Prefer broker truth when ibkr_executions.realized_pnl is fully resolved
+        # for this trade — keeps TTS / push consistent with the dashboard's
+        # ibkr_executions-sourced number. CommissionReport lags fills by a few
+        # seconds; if any closing fill's realized_pnl is still NULL, the SUM is
+        # NULL and we fall back to the derived value.
+        truth_pnl, fill_count = await self.repos.ibkr_executions.get_realized_pnl_for_trade(
+            trade_id
+        )
+        if truth_pnl is not None and fill_count > 0:
+            result_dict["pnl_dollars"] = Decimal(str(round(truth_pnl, 2)))
+            result_dict["ibkr_fill_count"] = fill_count
+            result_dict["ibkr_realized_pnl_dollars"] = Decimal(str(round(truth_pnl, 2)))
+        else:
+            result_dict["pnl_dollars"] = pnl_dollars
         result_dict["pnl_pct"] = Decimal(str(round(pnl_pct, 2)))
         return updated
 
