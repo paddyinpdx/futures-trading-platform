@@ -65,11 +65,13 @@ class TestPadTwoReal:
         with pytest.raises(ValueError, match="partition mismatch"):
             pad_targets_with_placeholders([_real(30.0, 1), _real(60.0, 2)], 2)
 
-    def test_two_real_with_remainder_preserved(self):
+    def test_two_real_with_remainder_dropped(self):
+        # The qty=0 'remainder' sentinel is vestigial in the native-bracket model
+        # (no IBKR order, no consumer) — pad drops it so it never reaches
+        # exit_settings or the trade card. Regression for 83839a2a.
         out = pad_targets_with_placeholders([_real(30.0, 1), _real(60.0, 1), _remainder()], 2)
-        assert len(out) == 3
-        assert out[2]["level"] == "remainder"
-        assert out[2]["quantity"] == 0
+        assert len(out) == 2
+        assert all(t["level"] != "remainder" for t in out)
 
 
 class TestPadOneReal:

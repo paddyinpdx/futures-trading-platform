@@ -1,5 +1,5 @@
 import { api } from '@/api/client'
-import type { Bracket, PartialExit, Position, Target } from '@/api/types'
+import type { Bracket, PartialExit, Position, StopInfo, Target } from '@/api/types'
 import { PriceAge } from '@/components/common/PriceAge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -57,8 +57,39 @@ function isZoneLevel(level: string): boolean {
  * order state and the dashboard agree visually. */
 const PlaceholderTpLabel = () => <span className='text-green-600'>Placeholder for No TP</span>
 
+/** Small green pill marking a slot that has actually filled at the broker.
+ * Driven by broker truth — a fill row always carries one; a pending target
+ * never does. */
+const FilledBadge = () => (
+  <span className='px-1 py-0.5 rounded bg-green-500/10 text-green-500 border border-green-500/20 text-[10px]'>
+    filled
+  </span>
+)
+
+/** Zone TVID chip shown beside a zone-boundary level name (TP target or stop). */
+const TvidBadge = ({ tvid }: { tvid: string }) => (
+  <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+    {tvid}
+  </span>
+)
+
+/** Inline blue "Edit" pill used by the TP and stop rows on open trades. */
+const EditButton = ({ onClick, title }: { onClick: () => void; title: string }) => (
+  <button
+    onClick={onClick}
+    className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
+    title={title}
+  >
+    Edit
+  </button>
+)
+
 function ExitRow(
-  { exit, isClosed }: { exit: PartialExit; isClosed?: boolean },
+  { exit, isClosed, showFilledBadge }: {
+    exit: PartialExit
+    isClosed?: boolean
+    showFilledBadge?: boolean
+  },
 ) {
   return (
     <div className='flex items-center justify-between text-xs'>
@@ -78,10 +109,125 @@ function ExitRow(
           <ClosedByRefBadge closedByRef={exit.closed_by_ref} />
         )}
       </div>
-      <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
-        {exit.points >= 0 ? '+' : ''}
-        {exit.points.toFixed(2)} pts
+      <div className='flex items-center gap-2'>
+        <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
+          {formatPoints(exit.points)}
+        </span>
+        {showFilledBadge && <FilledBadge />}
+      </div>
+    </div>
+  )
+}
+
+/** Label JSX for a take-profit slot — shared by pending target rows so a TP
+ * reads the same before and after it fills. Mirrors the structural-level /
+ * tentative / placeholder / custom styling from the old Targets block. */
+function TargetLabel({ target }: { target: Target }) {
+  const showTvid = isZoneLevel(target.level.name) && target.level.tvid
+    && target.level.tvid !== '000000'
+
+  if (target.from_ibkr) return <span className='text-green-600'>Custom (from IBKR)</span>
+  if (target.origin === 'placeholder') return <PlaceholderTpLabel />
+  if (target.origin === 'tentative') {
+    return (
+      <span className='text-yellow-500 whitespace-nowrap'>
+        Tentative: {formatExitReason(`tp:${target.level.name}`)}
+        {showTvid && <TvidBadge tvid={target.level.tvid!} />}
       </span>
+    )
+  }
+  if (
+    target.level.name && target.level.name !== 'custom' && target.level.name !== 'remainder'
+  ) {
+    return (
+      <span className='text-green-600'>
+        {formatExitReason(`tp:${target.level.name}`)}
+        {showTvid && <TvidBadge tvid={target.level.tvid!} />}
+        {SHORT_PERIOD_VWAP_LEVELS.has(target.level.name) && target.level.updated_at && (
+          <span className='text-muted-foreground ml-1'>
+            {formatLevelUpdateTime(target.level.updated_at)}
+          </span>
+        )}
+      </span>
+    )
+  }
+  if (target.origin === 'manual') return <span className='text-green-600'>Custom</span>
+  return <span className='text-muted-foreground'>Profile</span>
+}
+
+/** A take-profit slot that hasn't filled. Same left column as ExitRow (qty ×
+ * price + label) but the right column shows the *targeted* points in gray —
+ * there's no broker fill yet — plus an inline edit affordance on open trades. */
+function PendingTargetRow(
+  { target, onEdit }: { target: Target; onEdit?: () => void },
+) {
+  return (
+    <div className='flex items-center justify-between text-xs'>
+      <div className='flex items-center gap-2'>
+        <span className='text-muted-foreground'>{target.quantity}×</span>
+        <span>${formatPrice(target.price)}</span>
+        <TargetLabel target={target} />
+      </div>
+      <div className='flex items-center gap-2'>
+        <span className='text-muted-foreground'>{formatPoints(target.points)}</span>
+        {onEdit && <EditButton onClick={onEdit} title='Edit targets' />}
+      </div>
+    </div>
+  )
+}
+
+/** Right-hand label for the compact stop line (level name / tightening reason /
+ * operator IBKR edit / custom). Extracted from the old Targets|Stop grid. */
+function StopLabel({ stop }: { stop: StopInfo }) {
+  const tightening = stop.tightening_reason
+  if (stop.from_ibkr) return <span className='text-red-500'>Custom (from IBKR)</span>
+  if (tightening) return <span className='text-amber-500'>{formatExitReason(tightening)}</span>
+  if (stop.level === 'Profile') return <span className='text-muted-foreground'>Profile</span>
+  if (stop.level) {
+    return (
+      <span className='text-red-500'>
+        {formatLevelDisplayName(stop.level)}
+        {isZoneLevel(stop.level) && stop.tvid && stop.tvid !== '000000' && (
+          <TvidBadge tvid={stop.tvid} />
+        )}
+        {SHORT_PERIOD_VWAP_LEVELS.has(stop.level) && stop.updated_at && (
+          <span className='text-muted-foreground ml-1'>
+            {formatLevelUpdateTime(stop.updated_at)}
+          </span>
+        )}
+      </span>
+    )
+  }
+  return <span className='text-red-500'>Custom</span>
+}
+
+/** One-line stop summary replacing the former two-column Targets|Stop grid —
+ * the take-profit slots now live full-width above. Shows price, distance from
+ * entry, and label; edit button only on open trades. */
+function CompactStop(
+  { position, direction, onEdit }: {
+    position: Position
+    direction: 'long' | 'short'
+    onEdit?: () => void
+  },
+) {
+  const stop = position.stop
+  return (
+    <div className='flex items-center justify-between text-xs border-t pt-2'>
+      <div className='flex items-center gap-2 flex-wrap'>
+        <span className='text-white'>Stop:</span>
+        <span className={`font-medium ${stop?.tightening_reason ? 'text-amber-500' : ''}`}>
+          {stop?.price ? `$${formatPrice(stop.price)}` : 'None'}
+        </span>
+        {stop?.price != null && position.entry_price != null && (() => {
+          const sd = stopDistance(direction, position.entry_price, stop.price)
+          return (
+            <span className={sd.protecting ? 'text-green-500' : 'text-red-500'}>{sd.label}</span>
+          )
+        })()}
+        {stop?.price != null && <StopLabel stop={stop} />}
+      </div>
+      {onEdit && <EditButton onClick={onEdit} title='Set stop loss' />}
     </div>
   )
 }
@@ -291,6 +437,38 @@ export function PositionCard({
 
   const remainingQty = position.remaining_quantity ?? position.initial_quantity
   const [closeQuantity, setCloseQuantity] = useState(remainingQty)
+
+  const canEditExits = !isClosed && !isPending
+  const openEditTargets = () => {
+    setPriceEditorMode('target')
+    setShowPriceEditor(true)
+  }
+  const openEditStop = () => {
+    setPriceEditorMode('stop')
+    setShowPriceEditor(true)
+  }
+  // Unified TP list = broker fills (truth) + still-working targets. A filled
+  // slot appears as a fill row (with broker price); a slot that hasn't filled
+  // appears as a pending target. `status` is already broker-truth-resolved
+  // server-side (_resolve_target_status), so a stale JSONB "pending" can't
+  // double-show a slot that actually filled. Remainder is display-only — drop it.
+  const exitFills = isClosed ? (position.exits ?? []) : (position.partial_exits ?? [])
+  const pendingTargets = isClosed
+    ? []
+    : (position.targets ?? []).filter(
+      (t) =>
+        t.quantity > 0
+        && t.level.name !== 'remainder'
+        && t.status !== 'filled'
+        && t.status !== 'cancelled',
+    )
+  const exitSectionHeader = exitFills.length > 0
+    ? `${position.initial_quantity} contract${
+      position.initial_quantity === 1 ? '' : 's'
+    }, ${exitFills.length} ${exitFills.length === 1 ? 'exit' : 'exits'} (fill price)`
+    : 'Take profit'
+  const showExitSection = exitFills.length > 0 || pendingTargets.length > 0 || canEditExits
+  const showStopLine = position.stop?.price != null || canEditExits
 
   const handleClose = async () => {
     setClosing(true)
@@ -572,28 +750,40 @@ export function PositionCard({
             </div>
           )}
 
-          {/* Partial Exits for open trades — hidden for pending */}
-          {!isClosed && !isPending && (
-            <div className='border-t pt-2'>
-              <div className='text-xs text-muted-foreground mb-1'>Partial Exits</div>
-              {position.partial_exits && position.partial_exits.length > 0
-                ? (
-                  <div className='space-y-1'>
-                    {position.partial_exits.map((exit: PartialExit) => (
-                      <ExitRow key={exit.sequence} exit={exit} />
-                    ))}
-                  </div>
-                )
-                : (
-                  <div className='text-xs text-muted-foreground/60 ml-2'>
-                    {(position.targets && position.targets.length > 0)
-                        || position.price_profit_target
-                      ? 'Pending'
-                      : 'N/A: No target set'}
-                  </div>
-                )}
-              {/* Split P&L: Realized + Unrealized */}
-              {position.realized_pnl_dollars != null && (
+          {
+            /* Unified take-profit list: broker fills (truth) + still-working
+              targets. Replaces the former duplicative Partial-Exits / exits +
+              Targets blocks. A filled slot shows as a fill row (broker price +
+              "filled"); a slot that hasn't filled shows as a pending target
+              (gray targeted points + inline Edit). `status` is broker-truth-
+              resolved server-side, so a stale JSONB "pending" can't double-show
+              a slot that actually filled. */
+          }
+          {showExitSection && (
+            <div className='border-t pt-2 space-y-1'>
+              <div className='text-xs text-muted-foreground mb-1'>{exitSectionHeader}</div>
+              {exitFills.map((exit: PartialExit) => (
+                <ExitRow
+                  key={`fill-${exit.sequence}`}
+                  exit={exit}
+                  isClosed={isClosed}
+                  showFilledBadge
+                />
+              ))}
+              {pendingTargets.map((target: Target, idx: number) => (
+                <PendingTargetRow
+                  key={`tp-${idx}`}
+                  target={target}
+                  onEdit={canEditExits ? openEditTargets : undefined}
+                />
+              ))}
+              {exitFills.length === 0 && pendingTargets.length === 0 && canEditExits && (
+                <div className='flex items-center justify-between text-xs'>
+                  <span className='text-muted-foreground/60'>No target set</span>
+                  <EditButton onClick={openEditTargets} title='Edit targets' />
+                </div>
+              )}
+              {!isClosed && position.realized_pnl_dollars != null && (
                 <div className='mt-2 pt-2 border-t border-dashed text-xs space-y-1'>
                   <div className='flex justify-between'>
                     <span className='text-muted-foreground'>Realized:</span>
@@ -623,434 +813,12 @@ export function PositionCard({
             </div>
           )}
 
-          {/* Exits breakdown for closed trades */}
-          {isClosed && position.exits && position.exits.length >= 1 && (
-            <div className='border-t pt-2'>
-              <div className='text-xs text-muted-foreground mb-1'>
-                {position.initial_quantity} contracts, {position.exits.length}{' '}
-                {position.exits.length === 1 ? 'exit (fill price)' : 'exits (fill price)'}
-              </div>
-              <div className='space-y-1'>
-                {position.exits.map((exit: PartialExit) => (
-                  <ExitRow key={exit.sequence} exit={exit} isClosed />
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Targets + Stop for closed trades (read-only) */}
-          {isClosed && position.targets && position.targets.filter(t => t.quantity > 0).length > 0
-            && (
-              <div className='grid grid-cols-2 gap-2 text-sm border-t pt-2'>
-                <div>
-                  <div className='text-muted-foreground mb-1'>Targets:</div>
-                  <div className='space-y-0.5'>
-                    {position.targets.filter(t => t.quantity > 0).map((
-                      target: Target,
-                      idx: number,
-                    ) => (
-                      <div key={idx}>
-                        <div className='flex items-center gap-1 text-xs'>
-                          <span className='text-muted-foreground'>{target.quantity}×</span>
-                          <span className='font-medium'>${target.price.toFixed(2)}</span>
-                          <span className='text-muted-foreground'>
-                            ({target.points.toFixed(2)} pts)
-                          </span>
-                          {target.status === 'filled' && (
-                            <span className='px-1 py-0.5 rounded bg-green-500/10 text-green-500 border border-green-500/20 text-[10px]'>
-                              filled
-                            </span>
-                          )}
-                        </div>
-                        <div className='text-xs'>
-                          {target.origin === 'placeholder'
-                            ? <PlaceholderTpLabel />
-                            : target.level.name && target.level.name !== 'custom'
-                                && target.level.name !== 'remainder'
-                            ? (
-                              <span className='text-green-600'>
-                                {formatExitReason(`tp:${target.level.name}`)}
-                                {isZoneLevel(target.level.name) && target.level.tvid
-                                  && target.level.tvid !== '000000' && (
-                                  <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                    {target.level.tvid}
-                                  </span>
-                                )}
-                              </span>
-                            )
-                            : target.origin === 'manual'
-                            ? <span className='text-green-600'>Custom</span>
-                            : <span className='text-muted-foreground'>Profile</span>}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                {(() => {
-                  const tightening = position.stop?.tightening_reason
-                  return (
-                    <div className='text-right'>
-                      <div className='text-muted-foreground mb-1'>Stop:</div>
-                      <div className='flex items-center justify-end gap-1 text-xs'>
-                        <span
-                          className={`font-medium ${tightening ? 'text-amber-500' : ''}`}
-                        >
-                          {position.stop?.price ? `$${position.stop.price.toFixed(2)}` : 'None'}
-                        </span>
-                      </div>
-                      {position.stop?.price != null
-                        && (position.stop.from_ibkr || tightening || position.stop.level)
-                        && (
-                          <div className='text-xs text-right'>
-                            {position.stop.from_ibkr
-                              ? <span className='text-red-500'>Custom (from IBKR)</span>
-                              : tightening
-                              ? (
-                                <span className='text-amber-500'>
-                                  {formatExitReason(tightening)}
-                                </span>
-                              )
-                              : (
-                                <span className='text-red-500'>
-                                  {formatLevelDisplayName(position.stop.level!)}
-                                </span>
-                              )}
-                          </div>
-                        )}
-                    </div>
-                  )
-                })()}
-              </div>
-            )}
-
-          {/* Target/Stop section — only for open trades */}
-          {!isClosed && (
-            <div className='grid grid-cols-2 gap-2 pb-[5px] text-sm'>
-              {(position.targets
-                  && position.targets.filter(t =>
-                      t.quantity > 0 && t.status !== 'filled' && t.status !== 'cancelled'
-                    ).length > 0)
-                ? (
-                  // Scale-out: tiered targets in col 1, stop in col 2
-                  <>
-                    <div>
-                      <div className='flex items-center gap-2 mb-1'>
-                        <span className='text-white'>Targets:</span>
-                        {!isPending && (
-                          <button
-                            onClick={() => {
-                              setPriceEditorMode('target')
-                              setShowPriceEditor(true)
-                            }}
-                            className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                            title='Edit targets'
-                          >
-                            Edit
-                          </button>
-                        )}
-                      </div>
-                      <div className='space-y-0.5'>
-                        {(position.targets ?? []).filter(t =>
-                          t.quantity > 0
-                          && t.status !== 'filled'
-                          && t.status !== 'cancelled'
-                        )
-                          .map((
-                            target: Target,
-                            idx: number,
-                          ) => (
-                            <div key={idx}>
-                              <div className='flex items-center gap-1 text-xs'>
-                                <span className='text-muted-foreground'>{target.quantity}×</span>
-                                <span className='font-medium'>
-                                  ${target.price.toFixed(2)}
-                                </span>
-                                <span className='text-muted-foreground'>
-                                  ({target.points.toFixed(2)} pts)
-                                </span>
-                              </div>
-                              <div className='text-xs'>
-                                {target.from_ibkr
-                                  ? <span className='text-green-600'>Custom (from IBKR)</span>
-                                  : target.origin === 'placeholder'
-                                  ? <PlaceholderTpLabel />
-                                  : target.origin === 'tentative'
-                                  ? (
-                                    <span className='text-yellow-500 whitespace-nowrap'>
-                                      Tentative: {formatExitReason(`tp:${target.level.name}`)}
-                                      {isZoneLevel(target.level.name) && target.level.tvid
-                                        && target.level.tvid !== '000000' && (
-                                        <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                          {target.level.tvid}
-                                        </span>
-                                      )}
-                                    </span>
-                                  )
-                                  : target.level.name && target.level.name !== 'custom'
-                                      && target.level.name !== 'remainder'
-                                  ? (
-                                    <span className='text-green-600'>
-                                      {formatExitReason(`tp:${target.level.name}`)}
-                                      {isZoneLevel(target.level.name) && target.level.tvid
-                                        && target.level.tvid !== '000000' && (
-                                        <>
-                                          <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                            {target.level.tvid}
-                                          </span>
-                                        </>
-                                      )}
-                                      {SHORT_PERIOD_VWAP_LEVELS.has(target.level.name)
-                                        && target.level.updated_at && (
-                                        <span className='text-muted-foreground ml-1'>
-                                          {formatLevelUpdateTime(target.level.updated_at)}
-                                        </span>
-                                      )}
-                                    </span>
-                                  )
-                                  : target.origin === 'manual'
-                                  ? <span className='text-green-600'>Custom</span>
-                                  : <span className='text-muted-foreground'>Profile</span>}
-                              </div>
-                            </div>
-                          ))}
-                      </div>
-                    </div>
-                    <div className='text-right'>
-                      <div className='flex items-center justify-end gap-2 mb-1'>
-                        <span className='text-white'>Stop:</span>
-                        {!isPending && (
-                          <button
-                            onClick={() => {
-                              setPriceEditorMode('stop')
-                              setShowPriceEditor(true)
-                            }}
-                            className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                            title='Set stop loss'
-                          >
-                            Edit
-                          </button>
-                        )}
-                      </div>
-                      {(() => {
-                        const tightening = position.stop?.tightening_reason
-                        return (
-                          <>
-                            <div className='flex items-center justify-end gap-1 text-xs'>
-                              <span
-                                className={`font-medium ${tightening ? 'text-amber-500' : ''}`}
-                              >
-                                {position.stop?.price
-                                  ? `$${position.stop.price.toFixed(2)}`
-                                  : 'None'}
-                              </span>
-                              {position.stop?.price != null && position.entry_price != null
-                                && (() => {
-                                  const sd = stopDistance(
-                                    direction,
-                                    position.entry_price!,
-                                    position.stop!.price!,
-                                  )
-                                  return (
-                                    <span
-                                      className={sd.protecting ? 'text-green-500' : 'text-red-500'}
-                                    >
-                                      {sd.label}
-                                    </span>
-                                  )
-                                })()}
-                            </div>
-                            {position.stop?.price != null && (
-                              <div className='text-xs text-right'>
-                                {position.stop.from_ibkr
-                                  ? <span className='text-red-500'>Custom (from IBKR)</span>
-                                  : tightening
-                                  ? (
-                                    <span className='text-amber-500'>
-                                      {formatExitReason(tightening)}
-                                    </span>
-                                  )
-                                  : position.stop.level === 'Profile'
-                                  ? <span className='text-muted-foreground'>Profile</span>
-                                  : position.stop.level
-                                  ? (
-                                    <span className='text-red-500'>
-                                      {formatLevelDisplayName(position.stop.level)}
-                                      {isZoneLevel(position.stop.level) && position.stop.tvid
-                                        && position.stop.tvid !== '000000' && (
-                                        <>
-                                          <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                            {position.stop.tvid}
-                                          </span>
-                                        </>
-                                      )}
-                                      {SHORT_PERIOD_VWAP_LEVELS.has(position.stop.level)
-                                        && position.stop.updated_at && (
-                                        <span className='text-muted-foreground ml-1'>
-                                          {formatLevelUpdateTime(position.stop.updated_at)}
-                                        </span>
-                                      )}
-                                    </span>
-                                  )
-                                  : <span className='text-red-500'>Custom</span>}
-                              </div>
-                            )}
-                          </>
-                        )
-                      })()}
-                    </div>
-                  </>
-                )
-                : (
-                  // Single target + stop: same layout as Entry (label above, value below)
-                  <>
-                    <div>
-                      <div className='text-muted-foreground'>Target</div>
-                      <div className='flex items-center gap-1'>
-                        <span className='font-medium'>
-                          {position.price_profit_target
-                            ? `$${formatPrice(position.price_profit_target)}`
-                            : 'None'}
-                        </span>
-                        {!isPending && (
-                          <button
-                            onClick={() => {
-                              setPriceEditorMode('target')
-                              setShowPriceEditor(true)
-                            }}
-                            className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                            title='Set profit target'
-                          >
-                            Edit
-                          </button>
-                        )}
-                      </div>
-                      {position.targets?.[0] && (
-                        <div className='text-sm'>
-                          {position.targets[0].from_ibkr
-                            ? <span className='text-green-600'>Custom (from IBKR)</span>
-                            : position.targets[0].origin === 'placeholder'
-                            ? <PlaceholderTpLabel />
-                            : position.targets[0].origin === 'tentative'
-                            ? (
-                              <span className='text-yellow-500 whitespace-nowrap'>
-                                Tentative:{' '}
-                                {formatExitReason(`tp:${position.targets[0].level.name}`)}
-                                {isZoneLevel(position.targets[0].level.name)
-                                  && position.targets[0].level.tvid
-                                  && position.targets[0].level.tvid !== '000000' && (
-                                  <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                    {position.targets[0].level.tvid}
-                                  </span>
-                                )}
-                              </span>
-                            )
-                            : position.targets[0].level.name
-                                && position.targets[0].level.name !== 'custom'
-                                && position.targets[0].level.name !== 'remainder'
-                            ? (
-                              <span className='text-green-600'>
-                                {formatExitReason(`tp:${position.targets[0].level.name}`)}
-                                {isZoneLevel(position.targets[0].level.name)
-                                  && position.targets[0].level.tvid
-                                  && position.targets[0].level.tvid !== '000000' && (
-                                  <>
-                                    <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                      {position.targets[0].level.tvid}
-                                    </span>
-                                  </>
-                                )}
-                              </span>
-                            )
-                            : position.targets[0].origin === 'manual'
-                            ? <span className='text-green-600'>Custom</span>
-                            : <span className='text-muted-foreground'>Profile</span>}
-                        </div>
-                      )}
-                    </div>
-                    {(() => {
-                      const tightening = position.stop?.tightening_reason
-                      return (
-                        <div className='text-right'>
-                          <div className='text-muted-foreground'>Stop</div>
-                          <div className='flex items-center justify-end gap-1'>
-                            <span
-                              className={`font-medium ${tightening ? 'text-amber-500' : ''}`}
-                            >
-                              {position.stop?.price
-                                ? `$${formatPrice(position.stop.price)}`
-                                : 'None'}
-                            </span>
-                            {position.stop?.price != null && position.entry_price != null
-                              && (() => {
-                                const sd = stopDistance(
-                                  direction,
-                                  position.entry_price!,
-                                  position.stop!.price!,
-                                )
-                                return (
-                                  <span
-                                    className={`text-xs ${
-                                      sd.protecting ? 'text-green-500' : 'text-red-500'
-                                    }`}
-                                  >
-                                    {sd.label}
-                                  </span>
-                                )
-                              })()}
-                            {!isPending && (
-                              <button
-                                onClick={() => {
-                                  setPriceEditorMode('stop')
-                                  setShowPriceEditor(true)
-                                }}
-                                className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                                title='Set stop loss'
-                              >
-                                Edit
-                              </button>
-                            )}
-                          </div>
-                          {position.stop?.price != null && (
-                            <div className='text-sm text-right'>
-                              {position.stop.from_ibkr
-                                ? <span className='text-red-500'>Custom (from IBKR)</span>
-                                : tightening
-                                ? (
-                                  <span className='text-amber-500'>
-                                    {formatExitReason(tightening)}
-                                  </span>
-                                )
-                                : position.stop.level === 'Profile'
-                                ? <span className='text-muted-foreground'>Profile</span>
-                                : position.stop.level
-                                ? (
-                                  <span className='text-red-500'>
-                                    {formatLevelDisplayName(position.stop.level)}
-                                    {isZoneLevel(position.stop.level) && position.stop.tvid
-                                      && position.stop.tvid !== '000000' && (
-                                      <>
-                                        <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                          {position.stop.tvid}
-                                        </span>
-                                      </>
-                                    )}
-                                    {SHORT_PERIOD_VWAP_LEVELS.has(position.stop.level)
-                                      && position.stop.updated_at && (
-                                      <span className='text-muted-foreground ml-1'>
-                                        {formatLevelUpdateTime(position.stop.updated_at)}
-                                      </span>
-                                    )}
-                                  </span>
-                                )
-                                : <span className='text-red-500'>Custom</span>}
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })()}
-                  </>
-                )}
-            </div>
+          {showStopLine && (
+            <CompactStop
+              position={position}
+              direction={direction}
+              onEdit={canEditExits ? openEditStop : undefined}
+            />
           )}
 
           {

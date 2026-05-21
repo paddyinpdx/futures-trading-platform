@@ -14,6 +14,7 @@ Usage:
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
@@ -235,17 +236,29 @@ class TradeMonitoringService:
         # (15:00 PT). Within it:
         #   [13:00, 14:15)  → best-effort BE move when setting is enabled
         #   [14:15, 15:00)  → force flat when setting is enabled
-        in_pre_on_window = PRE_ON_BE_WINDOW_START <= check_time_of_day < GLOBEX_MAINTENANCE_END
+        # Fake-broker manual sim drives trades at arbitrary wall-clock times, so the
+        # real-time-of-day forced exits (pre-ON flat, Friday flat) must not fire under
+        # it. Gated to LIVE fake mode only (backtest_run_id is None) — a backtest
+        # spawned from a fake-mode API inherits the env var via spawn but keeps its
+        # real forced-flat behavior. Inert in prod (env var unset).
+        suppress_time_exits = backtest_run_id is None and os.environ.get("KERYX_FAKE_BROKER") == "1"
+
+        in_pre_on_window = (not suppress_time_exits) and (
+            PRE_ON_BE_WINDOW_START <= check_time_of_day < GLOBEX_MAINTENANCE_END
+        )
         is_pre_on_be_window = (
-            close_trades_before_on_session
+            not suppress_time_exits
+            and close_trades_before_on_session
             and PRE_ON_BE_WINDOW_START <= check_time_of_day < PRE_ON_FLAT_TIME
         )
         in_pre_on_flat_window = (
-            close_trades_before_on_session
+            not suppress_time_exits
+            and close_trades_before_on_session
             and PRE_ON_FLAT_TIME <= check_time_of_day < GLOBEX_MAINTENANCE_END
         )
         is_friday_close = (
-            go_flat_friday
+            not suppress_time_exits
+            and go_flat_friday
             and check_time_pt.weekday() == 4
             and check_time_of_day >= FRIDAY_FLAT_TIME
         )

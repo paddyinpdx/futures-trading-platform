@@ -741,7 +741,7 @@ class BracketController:
             await self._trade_repo.update_trade_stop_price(
                 trade_id, new_stop, stop_level=existing_level
             )
-            ok = await self.request_modify(trade_id, new_stop_price=new_stop)
+            ok, _err = await self.request_modify(trade_id, new_stop_price=new_stop)
             if ok:
                 await self._trade_logger.log(
                     trade_id,
@@ -829,11 +829,19 @@ class BracketController:
         new_stop_price: Optional[float] = None,
         new_tp_prices: Optional[list[float]] = None,
         stop_modify_reason: Optional[str] = None,
-    ) -> bool:
+    ) -> tuple[bool, Optional[str]]:
         """Modify SL price (all brackets) and/or TP prices (per bracket).
 
         Modifications serialize per-trade via a queue + worker. Concurrent
         callers see their requests run one after another.
+
+        Returns `(success, error)`. `error` is the reason on failure (e.g.
+        ``"no live brackets to modify"``, ``"cannot modify in trade
+        status='closing'"``, ``"3 of 4 modifies failed"``,
+        ``"timeout waiting for IBKR modify (5000ms)"``). Callers map this
+        to user-facing copy / HTTP status — never swallow it without
+        logging or surfacing, or the cause of a silent rejection
+        becomes invisible (see 2026-05-19 incident).
 
         `stop_modify_reason` retags `keryx_orders.exit_reason` on every SL
         leg of the trade to that string (e.g. `'tighten_on_in_profit'`,
@@ -852,16 +860,15 @@ class BracketController:
         try:
             await asyncio.wait_for(request.done.wait(), timeout=MODIFY_TOTAL_TIMEOUT_MS / 1000.0)
         except TimeoutError:
-            log_error(
-                f"BracketController.request_modify: timeout waiting for modify on trade {trade_id}"
-            )
-            return False
+            err = f"timeout waiting for IBKR modify ({MODIFY_TOTAL_TIMEOUT_MS}ms)"
+            log_error(f"BracketController.request_modify: trade {trade_id}: {err}")
+            return False, err
 
         if not request.success and request.error:
             log_warning(
                 f"BracketController.request_modify: trade {trade_id} failed: {request.error}"
             )
-        return request.success
+        return request.success, request.error
 
     def _ensure_modify_worker(self, trade_id: UUID) -> None:
         existing = self._modify_workers.get(trade_id)

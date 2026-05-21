@@ -98,10 +98,24 @@ def test_tp_partial_close_skipped_when_price_exit_blocked(derived_bracket_state:
     "derived_bracket_state",
     ["pending", "closed", "cancelled", ""],
 )
-def test_tp_partial_close_runs_when_price_exit_not_blocked(derived_bracket_state: str):
-    """When derived_bracket_state is NOT in KERYX_PRICE_EXIT_BLOCKED_STATES,
-    the TP loop continues to fire — backtest, recovery, and post-close
-    paths rely on this fallback.
+def test_tp_partial_close_does_not_fire_for_live_trade_in_any_state(
+    derived_bracket_state: str,
+):
+    """REGRESSION GUARD (2026-05-19 trade a075354f phantom-exit fix).
+
+    Previously this test asserted the opposite — that for derived states
+    outside KERYX_PRICE_EXIT_BLOCKED_STATES, the Keryx-side TP loop
+    continued to fire as a "fallback" for recovery / post-close paths.
+    That fallback was the phantom-exit bug: when IBKR's open-orders
+    cache aged out the entry order, `derive_bracket_state` returned
+    'pending', the gate let the TP loop run, and Keryx forged a
+    partial close at current_price ahead of the real broker fill.
+
+    The fix split the TP gate from the SL gate. TP for live trades is
+    100% IBKR's responsibility — no derived state should ever let
+    Keryx race the broker. Backtest mode (covered by
+    test_backtest_trade_with_no_derived_state_runs_tp_check below) is
+    the only context where Keryx-side TP fires.
     """
     trade = _make_trade_with_tp(derived_bracket_state=derived_bracket_state, tp_points=10.0)
 
@@ -113,13 +127,11 @@ def test_tp_partial_close_runs_when_price_exit_not_blocked(derived_bracket_state
         prev_price=6058.0,
     )
 
-    assert len(eval_.partial_closes) == 1, (
-        f"derived_bracket_state={derived_bracket_state!r} must NOT suppress the "
-        f"price-tick TP loop; got {eval_.partial_closes!r}"
+    assert eval_.partial_closes == [], (
+        f"Live trade with derived_bracket_state={derived_bracket_state!r} "
+        f"must not produce Keryx-side TP partial close — IBKR's bracket TP "
+        f"child owns the fill. Got {eval_.partial_closes!r}."
     )
-    pc = eval_.partial_closes[0]
-    assert pc.exit_reason == "tp:tp1"
-    assert pc.quantity == 1
 
 
 def test_backtest_trade_with_no_derived_state_runs_tp_check():

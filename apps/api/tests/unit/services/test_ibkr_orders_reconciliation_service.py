@@ -405,8 +405,8 @@ class TestProcessErrorEventBranches:
         rejected the modify."""
         ibkr = _make_ibkr_for_modify()
         trade_id, controller = await _open_trade_with_brackets(db, ibkr)
-        ok = await controller.request_modify(trade_id, new_stop_price=5985.0)
-        assert ok is True
+        ok, err = await controller.request_modify(trade_id, new_stop_price=5985.0)
+        assert ok is True, f"unexpected modify error: {err!r}"
 
         sl_rows = await db.fetch(
             """
@@ -533,8 +533,8 @@ class TestSurfaceStuckPending:
         leg id added to ``_stuck_pending_pushed``."""
         ibkr = _make_ibkr_for_modify()
         trade_id, controller = await _open_trade_with_brackets(db, ibkr)
-        ok = await controller.request_modify(trade_id, new_stop_price=5985.0)
-        assert ok is True
+        ok, err = await controller.request_modify(trade_id, new_stop_price=5985.0)
+        assert ok is True, f"unexpected modify error: {err!r}"
         await _backdate_pending_since(db, trade_id)
 
         sl_rows = await db.fetch(

@@ -46,15 +46,16 @@ def pad_targets_with_placeholders(
 
     Args:
         targets: Input target list. May contain 0-2 real targets plus an
-                 optional qty=0 'remainder' target (Keryx-Python-only, no
-                 IBKR order — passed through unchanged).
+                 optional vestigial qty=0 'remainder' sentinel, which is
+                 dropped (no IBKR order, no consumer in the native-bracket
+                 model — see 83839a2a).
         position_qty: Trade's position quantity.
 
     Returns:
         New target list with exactly 2 qty>0 entries, sorted by points
-        ascending, followed by any qty=0 remainder entries preserved from
-        input. Real targets are preserved with their original origin/level;
-        padded slots have origin="placeholder" / level="placeholder".
+        ascending. Any qty=0 'remainder' sentinel in the input is dropped.
+        Real targets keep their original origin/level; padded slots have
+        origin="placeholder" / level="placeholder".
 
     Raises:
         ValueError: if > 2 real targets provided, or if partition invariants
@@ -82,7 +83,6 @@ def pad_targets_with_placeholders(
         raise ValueError(f"position_qty must be >= 1, got {position_qty}")
 
     real = [deepcopy(t) for t in targets if _is_real_target(t)]
-    remainder = [deepcopy(t) for t in targets if t.get("level") == "remainder"]
 
     if len(real) > 2:
         raise ValueError(
@@ -98,7 +98,7 @@ def pad_targets_with_placeholders(
                 f"position_qty={position_qty}. Real targets must partition the position."
             )
         real.sort(key=lambda t: float(t.get("points", 0.0)))
-        return real + remainder
+        return real
 
     if len(real) == 1:
         rt = real[0]
@@ -118,7 +118,7 @@ def pad_targets_with_placeholders(
         placeholder = _placeholder_slot(PLACEHOLDER_TP_POINTS[1], placeholder_qty)
         slots = [rt, placeholder]
         slots.sort(key=lambda t: float(t.get("points", 0.0)))
-        return slots + remainder
+        return slots
 
     if position_qty >= 2:
         q1 = (position_qty + 1) // 2
@@ -128,7 +128,7 @@ def pad_targets_with_placeholders(
     return [
         _placeholder_slot(PLACEHOLDER_TP_POINTS[0], q1),
         _placeholder_slot(PLACEHOLDER_TP_POINTS[1], q2),
-    ] + remainder
+    ]
 
 
 def is_placeholder_target(t: TargetDict) -> bool:

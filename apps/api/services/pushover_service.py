@@ -8,6 +8,8 @@ Module-level singleton pattern (same as tts_service.py).
 Graceful no-op if not configured.
 """
 
+import os
+
 import httpx
 
 from utils.logger import log_debug, log_error, log_info, log_warning
@@ -32,6 +34,25 @@ def configure(app_token: str, user_key: str) -> None:
         log_warning("Pushover not configured (PUSHOVER_APP_TOKEN / PUSHOVER_USER_KEY missing)")
 
 
+def _push_disabled() -> bool:
+    """True when push delivery is explicitly turned off.
+
+    Push on/off is an orthogonal concern from the environment name or
+    broker mode — controlled by one explicit flag so manual and automated
+    runs can share the same environment and differ only by flags:
+
+    - Manual local fake-broker sim → flag UNSET → push ON (prod-like; the
+      operator confirms the trade lifecycle on their phone).
+    - Automated test runs → ``KERYX_DISABLE_PUSH=1`` → push OFF.
+
+    ``PYTEST_CURRENT_TEST`` is kept as a belt-and-suspenders backstop so a
+    test that forgets the flag still can't page the operator.
+    """
+    return os.environ.get("KERYX_DISABLE_PUSH") == "1" or bool(
+        os.environ.get("PYTEST_CURRENT_TEST")
+    )
+
+
 async def send_push(
     title: str,
     message: str,
@@ -49,6 +70,8 @@ async def send_push(
     that must wake the user at night.
     """
     global _warned
+    if _push_disabled():
+        return
     if not _configured:
         if not _warned:
             log_warning("Pushover not configured, skipping push notification")

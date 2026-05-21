@@ -14,6 +14,7 @@ export type {
   PartialExit,
   Position,
   PositionsPnL,
+  StopInfo,
   Target,
 } from '../types/position'
 export type {

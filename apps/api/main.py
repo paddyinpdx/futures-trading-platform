@@ -169,9 +169,17 @@ async def get_db_pool():
                 ibkr_mode=ibkr_mode,
             )
 
-            # Initialize IBKRClient from broker config (optional — app works without IBKR)
+            # Initialize IBKRClient from broker config (optional — app works without IBKR).
+            # KERYX_FAKE_BROKER=1 also enables the block: FakeIB is substituted at
+            # the ib_async.IB seam so the rest of the IBKR wiring runs unchanged
+            # and the operator can drive a fake broker locally for manual testing.
             broker_config = config.get("broker", {})
-            ibkr_enabled = os.environ.get("IBKR_GATEWAY_HOST") or broker_config.get("gateway_host")
+            fake_broker = os.environ.get("KERYX_FAKE_BROKER") == "1"
+            ibkr_enabled = (
+                fake_broker
+                or os.environ.get("IBKR_GATEWAY_HOST")
+                or broker_config.get("gateway_host")
+            )
             if ibkr_enabled:
                 try:
                     from brokers.ibkr.client import IBKRClient
@@ -193,6 +201,17 @@ async def get_db_pool():
                         )
                     )
                     ibkr_client = IBKRClient(host=ibkr_host, port=ibkr_port)
+                    if fake_broker:
+                        # Swap the third-party ib_async.IB for our FakeIB. Real
+                        # IBKRClient methods (place_native_bracket, modify_order,
+                        # event callbacks, reconnect loop) all run unchanged
+                        # against the substitute.
+                        from sim.fake_ib import FakeIB
+
+                        ibkr_client._ib = FakeIB()
+                        # Re-bind disconnectedEvent handler to the substitute.
+                        ibkr_client._ib.disconnectedEvent += ibkr_client._on_disconnect
+                        log_info("KERYX_FAKE_BROKER=1 — IBKRClient bound to FakeIB substitute")
                     log_info(f"IBKRClient configured: {ibkr_host}:{ibkr_port} ({ibkr_mode})")
 
                     trading_engine._ibkr = ibkr_client
@@ -520,6 +539,14 @@ app.include_router(backtest_router)
 app.include_router(alerts_backfill_router)
 app.include_router(trading_profiles_router)
 
+# FakeIB admin endpoints — only mounted in fake-broker mode. Endpoints
+# self-gate too, so a mistakenly-mounted router still 404s in prod mode.
+if os.environ.get("KERYX_FAKE_BROKER") == "1":
+    from routers.admin_fake import router as admin_fake_router
+
+    app.include_router(admin_fake_router)
+    log_info("Mounted /admin/fake/* — FakeIB scenario knobs available for local testing")
+
 
 def _get_trading_engine():
     return trading_engine
@@ -614,17 +641,26 @@ async def startup_event():
                 except Exception as e:  # noqa: BLE001 - reconciliation is advisory
                     log_warning(f"Startup reconciliation failed: {e}")
 
-            if ibkr_positions_reconciliation_service is not None:
-                try:
-                    ibkr_positions_reconciliation_service.start()
-                except Exception as e:  # noqa: BLE001 - poller start is best-effort
-                    log_warning(f"Failed to start positions reconciliation poller: {e}")
+            # Reconcilers compare Keryx state to broker truth. In fake-broker
+            # mode FakeIB doesn't yet track portfolio across fills, so the
+            # positions reconciler would fire constant "drift" alerts. The
+            # orders reconciler is similarly noisy without a complete broker
+            # mirror. Skip both in fake mode — re-enable once FakeIB is
+            # extended to model portfolio state from its fill stream.
+            if os.environ.get("KERYX_FAKE_BROKER") != "1":
+                if ibkr_positions_reconciliation_service is not None:
+                    try:
+                        ibkr_positions_reconciliation_service.start()
+                    except Exception as e:  # noqa: BLE001 - poller start is best-effort
+                        log_warning(f"Failed to start positions reconciliation poller: {e}")
 
-            if ibkr_orders_reconciliation_service is not None:
-                try:
-                    ibkr_orders_reconciliation_service.start()
-                except Exception as e:  # noqa: BLE001 - poller start is best-effort
-                    log_warning(f"Failed to start orders reconciliation poller: {e}")
+                if ibkr_orders_reconciliation_service is not None:
+                    try:
+                        ibkr_orders_reconciliation_service.start()
+                    except Exception as e:  # noqa: BLE001 - poller start is best-effort
+                        log_warning(f"Failed to start orders reconciliation poller: {e}")
+            else:
+                log_info("Reconcilers skipped (fake-broker mode)")
 
             if (
                 trading_engine is not None

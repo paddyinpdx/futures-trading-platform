@@ -5,6 +5,7 @@
 # Usage:
 #   ./run-tests.sh              # Run all tests (default)
 #   ./run-tests.sh --unit       # Run only unit tests (no docker needed)
+#   ./run-tests.sh --integration  # Run only integration tests (no docker stack; testcontainers handles DB)
 #   ./run-tests.sh --api        # Run only API tests (starts test stack)
 #   ./run-tests.sh --webhook    # Run only webhook tests (starts test stack)
 #   ./run-tests.sh --web        # Run only frontend tests (starts test stack)
@@ -40,6 +41,7 @@ NC='\033[0m' # No Color
 # Parse arguments
 VERBOSE=false
 RUN_UNIT=false
+RUN_INTEGRATION=false
 RUN_API=false
 RUN_WEBHOOK=false
 RUN_WEB=false
@@ -54,6 +56,11 @@ while [[ $# -gt 0 ]]; do
             ;;
         --unit)
             RUN_UNIT=true
+            RUN_ALL=false
+            shift
+            ;;
+        --integration)
+            RUN_INTEGRATION=true
             RUN_ALL=false
             shift
             ;;
@@ -91,6 +98,7 @@ done
 # If --all or no specific test type, run everything
 if [ "$RUN_ALL" = true ]; then
     RUN_UNIT=true
+    RUN_INTEGRATION=true
     RUN_API=true
     RUN_WEBHOOK=true
     RUN_WEB=true
@@ -107,6 +115,9 @@ fi
 UNIT_PASSED=0
 UNIT_SKIPPED=0
 UNIT_FAILED=0
+INTEGRATION_PASSED=0
+INTEGRATION_SKIPPED=0
+INTEGRATION_FAILED=0
 API_PASSED=0
 API_SKIPPED=0
 API_FAILED=0
@@ -211,6 +222,54 @@ if [ "$RUN_UNIT" = true ]; then
         exit 1
     fi
     printf "${GREEN}Unit tests passed.${NC}\n"
+fi
+
+# ============================================================================
+# INTEGRATION TESTS
+# Run FakeIB-driven broker integration tests and DB-backed integration tests.
+# These use Python testcontainers for Postgres (no docker-compose stack needed)
+# and a process-local FakeIB substitute for ib_async.IB. Catches the bug
+# category that pure unit tests miss: anything that requires the real
+# IBKRClient → ib_async interface contract, exercised end-to-end.
+# ============================================================================
+if [ "$RUN_INTEGRATION" = true ]; then
+    echo ""
+    printf "Running integration tests...\n"
+    cd "$PROJECT_ROOT/apps/api"
+
+    # Run only the FakeIB-driven and phantom-exit repro suites — these use
+    # Python testcontainers for their DB needs and do NOT require the
+    # docker-compose test stack (which is what --api covers). The
+    # pre-existing files in tests/integration/ (test_cb_direction_change,
+    # test_exit_settings_propagation, etc.) hit the test stack via the
+    # global db_pool fixture and run under --api.
+    set +e
+    INTEGRATION_OUTPUT=$(python3 -m pytest \
+        tests/integration/test_fake_ib_smoke.py \
+        tests/integration/test_fake_ib_ibkr_client.py \
+        tests/integration/test_phantom_exit_repro.py \
+        tests/integration/test_trade_mgmt_suite.py \
+        $PYTEST_OUTPUT "${PYTEST_ARGS[@]}" 2>&1)
+    INTEGRATION_EXIT_CODE=$?
+    set -e
+    echo "$INTEGRATION_OUTPUT"
+
+    if echo "$INTEGRATION_OUTPUT" | grep -q "passed"; then
+        INTEGRATION_PASSED=$(echo "$INTEGRATION_OUTPUT" | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+' | head -1 || echo 0)
+    fi
+    if echo "$INTEGRATION_OUTPUT" | grep -q "skipped"; then
+        INTEGRATION_SKIPPED=$(echo "$INTEGRATION_OUTPUT" | grep -oE '[0-9]+ skipped' | grep -oE '[0-9]+' | head -1 || echo 0)
+    fi
+    if echo "$INTEGRATION_OUTPUT" | grep -q "failed"; then
+        INTEGRATION_FAILED=$(echo "$INTEGRATION_OUTPUT" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' | head -1 || echo 0)
+    fi
+
+    if [ "$INTEGRATION_EXIT_CODE" -ne 0 ]; then
+        echo ""
+        printf "${RED}ERROR: Integration tests failed.${NC}\n"
+        exit 1
+    fi
+    printf "${GREEN}Integration tests passed.${NC}\n"
 fi
 
 # ============================================================================
@@ -432,6 +491,9 @@ echo "|-----------------|---------|---------|--------|"
 if [ "$RUN_UNIT" = true ]; then
     printf "| %-15s | ${GREEN}%-7s${NC} | ${YELLOW}%-7s${NC} | ${RED}%-6s${NC} |\n" "Unit Tests" "${UNIT_PASSED:-0}" "${UNIT_SKIPPED:-0}" "${UNIT_FAILED:-0}"
 fi
+if [ "$RUN_INTEGRATION" = true ]; then
+    printf "| %-15s | ${GREEN}%-7s${NC} | ${YELLOW}%-7s${NC} | ${RED}%-6s${NC} |\n" "Integration" "${INTEGRATION_PASSED:-0}" "${INTEGRATION_SKIPPED:-0}" "${INTEGRATION_FAILED:-0}"
+fi
 if [ "$RUN_API" = true ]; then
     printf "| %-15s | ${GREEN}%-7s${NC} | ${YELLOW}%-7s${NC} | ${RED}%-6s${NC} |\n" "API Tests" "${API_PASSED:-0}" "${API_SKIPPED:-0}" "${API_FAILED:-0}"
 fi
@@ -486,6 +548,7 @@ if [ "$HAS_K_FILTER" = false ]; then
         {
             for s in $EXISTING_SUITES; do echo "$s"; done
             [ "$RUN_UNIT" = true ] && echo "unit"
+            [ "$RUN_INTEGRATION" = true ] && echo "integration"
             [ "$RUN_API" = true ] && echo "api"
             [ "$RUN_WEBHOOK" = true ] && echo "webhook"
             [ "$RUN_WEB" = true ] && echo "web"

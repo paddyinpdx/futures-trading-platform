@@ -330,6 +330,31 @@ describe('PositionCard — pending order callbacks', () => {
     })
   })
 
+  it('does not render a per-row target Edit button for pending trades', () => {
+    render(
+      <PositionCard
+        position={makePending({
+          targets: [
+            {
+              points: 50,
+              quantity: 1,
+              price: 6050,
+              level: { name: 'poc' },
+              origin: 'auto',
+              status: 'pending',
+            },
+          ],
+        })}
+        isPending
+        onEditPending={() => {}}
+        onCancelPending={() => {}}
+      />,
+    )
+    // The planned TP shows read-only; editing a pending trade goes through the
+    // trade-level Edit (ManualTradeDialog), not the inline target editor.
+    expect(screen.queryByTitle('Edit targets')).not.toBeInTheDocument()
+  })
+
   it('cancelled pending hides Edit/Cancel buttons', () => {
     render(
       <PositionCard
@@ -384,5 +409,144 @@ describe('PositionCard — pending order callbacks', () => {
     await waitFor(() => {
       expect(onCancelPending).toHaveBeenCalled()
     })
+  })
+})
+
+describe('PositionCard — unified exits/targets section', () => {
+  it('closed trade renders each fill with its broker price and a "filled" badge, and drops the separate Targets section', () => {
+    const pos = makePosition({
+      status: 'closed',
+      closed_at: new Date().toISOString(),
+      remaining_quantity: 0,
+      exits: [
+        {
+          sequence: 1,
+          quantity: 1,
+          exit_price: 29170.75,
+          exit_reason: 'tp:prior_rth_high',
+          points: 44.5,
+          pnl_dollars: 89,
+          closed_at: new Date().toISOString(),
+        },
+        {
+          sequence: 2,
+          quantity: 1,
+          exit_price: 29126.25,
+          exit_reason: 'tp:on_high',
+          points: 88.5,
+          pnl_dollars: 177,
+          closed_at: new Date().toISOString(),
+        },
+      ],
+      // Stale JSONB status would say pending, but the backend resolves these to
+      // filled from broker truth; the card must trust the resolved status.
+      targets: [
+        {
+          points: 44.5,
+          quantity: 1,
+          price: 29170.75,
+          level: { name: 'prior_rth_high' },
+          origin: 'auto',
+          status: 'filled',
+        },
+        {
+          points: 88.5,
+          quantity: 1,
+          price: 29126.25,
+          level: { name: 'on_high' },
+          origin: 'auto',
+          status: 'filled',
+        },
+      ],
+    })
+    render(<PositionCard position={pos} isClosed />)
+
+    expect(screen.getByText('$29170.75')).toBeInTheDocument()
+    expect(screen.getByText('$29126.25')).toBeInTheDocument()
+    expect(screen.getAllByText('filled')).toHaveLength(2)
+    // The duplicative lower "Targets:" block is gone.
+    expect(screen.queryByText('Targets:')).not.toBeInTheDocument()
+  })
+
+  it('open trade shows a filled partial (badge) above a pending target with gray targeted points + inline Edit', () => {
+    const pos = makePosition({
+      status: 'open',
+      remaining_quantity: 1,
+      initial_quantity: 2,
+      partial_exits: [
+        {
+          sequence: 1,
+          quantity: 1,
+          exit_price: 6050,
+          exit_reason: 'tp:poc',
+          points: 50,
+          pnl_dollars: 250,
+          closed_at: new Date().toISOString(),
+        },
+      ],
+      targets: [
+        {
+          points: 50,
+          quantity: 1,
+          price: 6050,
+          level: { name: 'poc' },
+          origin: 'auto',
+          status: 'filled',
+        },
+        {
+          points: 80,
+          quantity: 1,
+          price: 6080,
+          level: { name: 'vah' },
+          origin: 'auto',
+          status: 'pending',
+        },
+      ],
+    })
+    render(<PositionCard position={pos} onClose={() => {}} />)
+
+    // Exactly one filled fill row (the consumed POC partial).
+    expect(screen.getAllByText('filled')).toHaveLength(1)
+    // The still-working VAH target shows its price + targeted points + an editor.
+    expect(screen.getByText('$6080.00')).toBeInTheDocument()
+    expect(screen.getByText(/\+80\.00 pts/)).toBeInTheDocument()
+    expect(screen.getAllByTitle('Edit targets').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('hides the remainder target row', () => {
+    const pos = makePosition({
+      status: 'open',
+      targets: [
+        {
+          points: 50,
+          quantity: 1,
+          price: 6050,
+          level: { name: 'poc' },
+          origin: 'auto',
+          status: 'pending',
+        },
+        {
+          points: 100,
+          quantity: 1,
+          price: 6100,
+          level: { name: 'remainder' },
+          origin: 'auto',
+          status: 'pending',
+        },
+      ],
+    })
+    render(<PositionCard position={pos} onClose={() => {}} />)
+
+    expect(screen.getByText('$6050.00')).toBeInTheDocument()
+    expect(screen.queryByText('$6100.00')).not.toBeInTheDocument()
+  })
+
+  it('renders a compact "Stop:" line with price + edit button on open trades', () => {
+    const pos = makePosition({ status: 'open', stop: { price: 5990, level: 'poc' } })
+    render(<PositionCard position={pos} onClose={() => {}} />)
+
+    expect(screen.getByText('Stop:')).toBeInTheDocument()
+    expect(screen.getByText('$5990.00')).toBeInTheDocument()
+    expect(screen.getByTitle('Set stop loss')).toBeInTheDocument()
   })
 })

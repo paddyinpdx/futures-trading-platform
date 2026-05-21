@@ -9,6 +9,7 @@ This module provides helpers to determine instrument type and trading parameters
 including market holiday detection using the pandas_market_calendars library.
 """
 
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -32,6 +33,7 @@ from constants.market import (
     RTH_OPEN_TIME,
 )
 from utils.ticker import normalize_ticker
+from utils.time import now_pt
 
 
 class FuturesConfig(TypedDict):
@@ -335,18 +337,25 @@ def is_market_open(
     Returns:
         True if market is open for this ticker
     """
-    now = check_time if check_time else datetime.now(PT_TZ)
+    # Local fake-broker sim (KERYX_FAKE_BROKER=1) must be drivable at any wall-clock
+    # time, so a live "now" query reports the market open. Only the no-check_time path
+    # is short-circuited: explicit-time callers (backtester, unit tests) keep real
+    # behavior. Inert in prod, which never sets this env var.
+    if check_time is None and os.environ.get("KERYX_FAKE_BROKER") == "1":
+        return True
+
+    now = check_time if check_time else now_pt()
 
     # Ensure timezone-aware
     if now.tzinfo is None:
         now = PT_TZ.localize(now)
 
     # Convert to PT for all comparisons
-    now_pt = now.astimezone(PT_TZ)
+    pt_now = now.astimezone(PT_TZ)
 
     instrument_type = get_instrument_type(ticker)
-    weekday = now_pt.weekday()  # Monday=0, Sunday=6
-    current_time = now_pt.time()
+    weekday = pt_now.weekday()  # Monday=0, Sunday=6
+    current_time = pt_now.time()
 
     if instrument_type == "future" and allow_extended_hours:
         # CME Globex: reopens Sun 1500 PT, runs through overnight to Fri 1700 PT.
@@ -368,7 +377,7 @@ def is_market_open(
     # NYSE holiday check — applies to stocks and futures in RTH-only mode.
     # Futures with extended hours are handled above (Globex schedule).
     # is_trading_day is lru_cached, so no need for manual caching.
-    is_tday, _ = is_trading_day(now_pt.date(), ticker, include_extended=False)
+    is_tday, _ = is_trading_day(pt_now.date(), ticker, include_extended=False)
     if not is_tday:
         return False
 

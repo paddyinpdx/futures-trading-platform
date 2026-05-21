@@ -196,7 +196,11 @@ class TestModifyQueueSerialization:
             controller.request_modify(trade_id, new_stop_price=6047.0),
         )
 
-        assert all(results), f"Both modifies should succeed: {results}"
+        # request_modify returns (success, error). Both should succeed.
+        assert all(r[0] for r in results), f"Both modifies should succeed: {results}"
+        assert all(r[1] is None for r in results), (
+            f"Successful modifies should have error=None: {results}"
+        )
         # Two brackets × two modify rounds = 4 modify_order calls with new aux.
         assert len(observed_aux) == 4
         # Serialization: all calls for the first round complete before the
@@ -226,9 +230,12 @@ class TestModifyQueueSerialization:
             trade_id,
         )
 
-        ok = await controller.request_modify(trade_id, new_stop_price=6045.0)
+        ok, err = await controller.request_modify(trade_id, new_stop_price=6045.0)
 
         assert ok is False
+        assert err and "trade status" in err.lower(), (
+            f"terminal-state rejection must surface a state error, got: {err!r}"
+        )
         mock_ibkr.modify_order.assert_not_awaited()
 
 

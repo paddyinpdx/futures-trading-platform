@@ -5,6 +5,7 @@ Handles trade CRUD operations, pending orders, and trade parameter updates.
 """
 
 import asyncio
+import os
 from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from decimal import Decimal
@@ -87,6 +88,7 @@ from services.trading._placeholder_tp import (
     to_manual_target,
 )
 from services.trading.trade_logger import TradeLogger
+from utils.time import now_pt
 from utils.transformers import transform_pending_trade
 from utils.validation import parse_uuid
 
@@ -125,6 +127,61 @@ def _parse_date(date_str: str) -> date:
             code="INVALID_DATE_FORMAT",
             details={"field": "date", "value": date_str},
         )
+
+
+def _bracket_modify_http_error(
+    error: Optional[str], trade_uuid: UUID, action: str
+) -> HTTPException:
+    """Map a BracketController.request_modify failure to an HTTPException.
+
+    Distinguishes state-rejection (nothing was sent to IBKR) from actual
+    broker rejection so the operator can tell why the change didn't take.
+    A blanket 502 with "Broker rejected" used to fire on every failure
+    mode here; an operator's first guess from "Broker rejected" was that
+    IBKR said no, when in reality the call hadn't even reached IBKR
+    (2026-05-19).
+    """
+    err = (error or "unknown failure").strip()
+    el = err.lower()
+
+    if (
+        "no live brackets" in el
+        or "cannot modify in trade status" in el
+        or "no order ids to modify" in el
+        or "trade not found" in el
+    ):
+        return HTTPException(
+            status_code=409,
+            detail=(
+                f"Cannot {action} for trade {trade_uuid}: {err}. "
+                "The bracket isn't in a modifiable state at IBKR — "
+                "check open orders / trade status."
+            ),
+        )
+
+    if "timeout" in el:
+        return HTTPException(
+            status_code=504,
+            detail=(
+                f"IBKR did not respond in time while attempting to {action} "
+                f"for trade {trade_uuid}: {err}"
+            ),
+        )
+
+    if "modifies failed" in el:
+        return HTTPException(
+            status_code=502,
+            detail=(
+                f"Broker rejected {action} for trade {trade_uuid}: {err}. "
+                "Trade is in DEGRADED state — emergency stop only. "
+                "Check trade logs and broker positions before retrying."
+            ),
+        )
+
+    return HTTPException(
+        status_code=502,
+        detail=f"{action} failed for trade {trade_uuid}: {err}",
+    )
 
 
 @router.get(
@@ -1025,20 +1082,12 @@ async def update_trade_price_profit_target(
 
     if engine and engine.bracket is not None and await repos.trades.trade_has_brackets(trade_uuid):
         new_prices = [target_abs_price(t, entry_price, is_long) for t in padded_real]
-        ok = await engine.bracket.request_modify(trade_uuid, new_tp_prices=new_prices)
+        ok, err = await engine.bracket.request_modify(trade_uuid, new_tp_prices=new_prices)
         if not ok:
-            log_warning(f"Trade {trade_uuid}: bracket modify failed for new TP prices {new_prices}")
-            # Surface the failure: UI must NOT see a green success toast when
-            # the broker side did not accept the change. The trade is now in
-            # 'degraded' (emergency stop only) — operator review required.
-            raise HTTPException(
-                status_code=502,
-                detail=(
-                    f"Broker rejected TP modification for trade {trade_uuid}. "
-                    "Trade may be in DEGRADED state (emergency stop only). "
-                    "Check trade logs and broker positions before retrying."
-                ),
+            log_warning(
+                f"Trade {trade_uuid}: bracket modify failed for new TP prices {new_prices}: {err}"
             )
+            raise _bracket_modify_http_error(err, trade_uuid, "update profit target")
 
     logger = TradeLogger(repos)
     await logger.log_target_edited(
@@ -1127,7 +1176,7 @@ async def update_trade_price_stop_loss(
         and updated
         and await repos.trades.trade_has_brackets(trade_uuid)
     ):
-        ok = await engine.bracket.request_modify(trade_uuid, new_stop_price=new_price)
+        ok, err = await engine.bracket.request_modify(trade_uuid, new_stop_price=new_price)
         if ok:
             await logger.log(
                 trade_uuid,
@@ -1138,14 +1187,7 @@ async def update_trade_price_stop_loss(
             await logger.log_broker_error(
                 trade_uuid, "modify stop (manual edit)", f"target=${new_price:.2f}"
             )
-            raise HTTPException(
-                status_code=502,
-                detail=(
-                    f"Broker rejected stop modification for trade {trade_uuid}. "
-                    "Trade may be in DEGRADED state (emergency stop only). "
-                    "Check trade logs and broker positions before retrying."
-                ),
-            )
+            raise _bracket_modify_http_error(err, trade_uuid, "update stop loss")
 
     # Publish trade update event (triggers WebSocket broadcast)
     if updated:
@@ -1505,11 +1547,14 @@ async def open_manual_trade(
         )
     # Mirror qualifier Stage 8a: when ext-hours opening is on with post_1500,
     # block manual entries during the 13:00-15:00 PT pre-ON window.
-    if allow_extended and extended_hours_start == "post_1500":
-        from constants.market import GLOBEX_MAINTENANCE_END, PT_TZ, RTH_CLOSE_TIME
+    # Fake-broker sim is driven at arbitrary wall-clock times; skip the pre-ON
+    # window block there. Inert in prod (env var unset).
+    fake_broker = os.environ.get("KERYX_FAKE_BROKER") == "1"
+    if allow_extended and extended_hours_start == "post_1500" and not fake_broker:
+        from constants.market import GLOBEX_MAINTENANCE_END, RTH_CLOSE_TIME
 
-        now_pt = datetime.now(PT_TZ).time()
-        if RTH_CLOSE_TIME <= now_pt < GLOBEX_MAINTENANCE_END:
+        now = now_pt().time()
+        if RTH_CLOSE_TIME <= now < GLOBEX_MAINTENANCE_END:
             raise ValidationError(
                 "Profile set to post_1500: manual opens blocked 13:00-15:00 PT (pre-ON window)",
                 code="EXTENDED_HOURS_PRE_ON_SKIPPED",

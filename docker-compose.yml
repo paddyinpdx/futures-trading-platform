@@ -42,7 +42,12 @@ services:
       - IBKR_GATEWAY_HOST=ib-gateway
       - IBKR_GATEWAY_PORT=${IBKR_GATEWAY_PORT:-4002}
       - IBKR_TRADING_MODE=${IBKR_TRADING_MODE:-paper}
-      - PUSHOVER_APP_TOKEN=${PUSHOVER_APP_TOKEN}
+      # Local dev defaults to the FakeIB sim: there's no ib-gateway in this compose,
+      # so real mode just retries a missing host forever. FakeIB is substituted at the
+      # ib_async seam and reconcilers self-skip. Override with KERYX_FAKE_BROKER=0 to
+      # point at a real/native IB gateway (host.docker.internal). Prod is unaffected —
+      # it deploys from infrastructure/prod/docker-compose.prod.yml, not this file.
+      - KERYX_FAKE_BROKER=${KERYX_FAKE_BROKER:-1}
       - PUSHOVER_USER_KEY=${PUSHOVER_USER_KEY}
     volumes:
       - ./apps/api:/app
@@ -53,7 +58,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    # --reload is safe here: local dev runs the FakeIB sim (above), so there's no
+    # live trade monitoring / price polling to interrupt on code-change restarts.
+    # Prod (docker-compose.prod.yml) deliberately runs without it.
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
     logging: *default-logging
 
 

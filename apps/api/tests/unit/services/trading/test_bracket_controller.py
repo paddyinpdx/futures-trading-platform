@@ -978,9 +978,10 @@ class TestRequestModify:
         brackets = await _brackets_for_trade(db, trade_id)
         sl_oids = sorted(int(b["ibkr_stop_order_id"]) for b in brackets)
 
-        ok = await controller.request_modify(trade_id, new_stop_price=5985.0)
+        ok, err = await controller.request_modify(trade_id, new_stop_price=5985.0)
 
         assert ok is True
+        assert err is None
         # Each bracket's SL was modified with the new aux price.
         modified_sl_oids = sorted(
             c.args[0]
@@ -1009,9 +1010,12 @@ class TestRequestModify:
 
         mock_ibkr.modify_order.side_effect = _flaky_modify
 
-        ok = await controller.request_modify(trade_id, new_stop_price=5985.0)
+        ok, err = await controller.request_modify(trade_id, new_stop_price=5985.0)
 
         assert ok is False
+        assert err and "modifies failed" in err, (
+            f"partial-failure must surface 'X of Y modifies failed', got: {err!r}"
+        )
         # The first modify did succeed at IBKR; the modify_order mock was
         # awaited for every live SL across brackets.
         assert mock_ibkr.modify_order.await_count >= 2
@@ -1022,9 +1026,10 @@ class TestRequestModify:
         brackets = await _brackets_for_trade(db, trade_id)
         tp_oids = [int(b["ibkr_tp_order_id"]) for b in brackets]
 
-        ok = await controller.request_modify(trade_id, new_tp_prices=[6020.0, 6030.0])
+        ok, err = await controller.request_modify(trade_id, new_tp_prices=[6020.0, 6030.0])
 
         assert ok is True
+        assert err is None
         # Each bracket's TP got the corresponding new limit. Order matters: we
         # match tp_rank → list index.
         per_oid_lmt: dict[int, float] = {}
@@ -1046,8 +1051,9 @@ class TestRequestModify:
         """
         trade_id = await _open_trade_with_brackets(controller, mock_ibkr, db)
 
-        ok = await controller.request_modify(trade_id, new_stop_price=5985.0)
+        ok, err = await controller.request_modify(trade_id, new_stop_price=5985.0)
         assert ok is True
+        assert err is None
 
         sl_intents = await db.fetch(
             """

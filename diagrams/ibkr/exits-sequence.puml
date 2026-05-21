@@ -350,6 +350,18 @@ note across #E8F5E9
   Pre-broker-ack legs (ibkr_order_id IS NULL) join to no mirror row →
   status falls to 'NoBrokerOrder' → not terminal → check fails.
   Correctly prevents premature finalize during the placement window.
+
+  **Bracket-close race (2026-05-20 c672d411).** Site 2 (cancel side) can
+  fire `finalize_close` on a Path-1/2 bracket close BEFORE the fill-side
+  booking drains `remaining`: `closure_ready` reads the IBKR mirror, which
+  goes all-terminal on the orderStatus events ahead of the execDetails
+  bookings. So `finalize_close` is reached with `remaining>0` and
+  (correctly) no `order_role='exit'` leg. The **B1 fail-loud is therefore
+  gated on `status='closing'`** (Path-3 only — `set_closing` is the sole
+  setter, atomic with the exit-leg INSERT). A bracket close (`status='open'`)
+  defers silently; the fill-side finalize / 5s poll completes it. Only a
+  genuine Path-3 miss pages. Both cases still return None — never a
+  NULL-`ibkr_exit_order_id` write.
 end note
 
 == N1 artifact — divergent prices / qty=0 on Cancelled bracket children ==

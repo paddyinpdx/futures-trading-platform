@@ -258,14 +258,32 @@ def evaluate_trade(
     exit_settings_dict = parse_exit_settings_json(trade)
     remaining_qty = trade.get("remaining_quantity", trade.get("initial_quantity", 1))
 
-    # Price-tick exit gate (TP + SL): when IBKR's native bracket is the
-    # authoritative trigger or a Keryx-initiated close is in flight, the
-    # price-based loops below must not generate decisions. Post-migration
-    # 145: bracket_state is gone — the caller now passes the derived state
-    # via the `derived_bracket_state` key on the trade dict (computed by
-    # BracketStateDerivation against the trade's order rows). Absence means
-    # "no bracket info available" → don't block.
-    keryx_price_exit_blocked = (
+    # Two distinct price-tick exit gates — TP and SL have different
+    # safety profiles.
+    #
+    # TP gate: IBKR's bracket TP child is THE authoritative trigger for
+    # take-profit on any live trade. Keryx-side TP must NEVER fire for
+    # broker-bracketed trades — doing so writes a synthetic trade_exits
+    # row at current_price with no ibkr_exit_order_id, which then races
+    # the real IBKR fill. Backtest replay has no broker, so Keryx-side
+    # TP is the only mechanism there.
+    # Repro: 2026-05-19 trade a075354f. Entry orders 161/164 filled at
+    # 22:11 UTC, aged out of IBKR's open-orders cache by 23:10 UTC.
+    # `derive_bracket_state` returned 'pending' (cache miss), the prior
+    # narrow gate (`derived_bracket_state in KERYX_PRICE_EXIT_BLOCKED_STATES`)
+    # let the Keryx-side TP check run, and Keryx booked a phantom partial
+    # close at $28938.25 with ibkr_exit_order_id=NULL — moments before
+    # the real bracket TP fill at $28940.
+    keryx_tp_check_blocked = not trade.get("backtest_run_id")
+
+    # SL gate: stays on the narrow denylist. The Keryx-side SL is the
+    # operator's safety net — if IBKR's bracket child has gone away
+    # for any reason (cancel-replace race, broker glitch, derived
+    # 'pending' from cache miss), the price-tick SL check might be the
+    # only thing that closes a runaway loss. Blocking it would re-open
+    # the naked-position failure mode that motivated keeping it on by
+    # default (see test_exit_orchestration_brackets_gate.py).
+    keryx_sl_check_blocked = (
         str(trade.get("derived_bracket_state") or "") in KERYX_PRICE_EXIT_BLOCKED_STATES
     )
 
@@ -299,7 +317,7 @@ def evaluate_trade(
     # =================================================================
     # TAKE PROFIT TARGETS
     # =================================================================
-    if exit_settings_dict and remaining_qty > 0 and not keryx_price_exit_blocked:
+    if exit_settings_dict and remaining_qty > 0 and not keryx_tp_check_blocked:
         tp_targets = collect_targets(cast(ExitSettingsDict, exit_settings_dict), remaining_qty)
         for tp_target in tp_targets:
             if remaining_qty <= 0:
@@ -420,7 +438,7 @@ def evaluate_trade(
         stop_price: float | None = None
         if exit_settings.stop_loss and exit_settings.stop_loss.price is not None:
             stop_price = exit_settings.stop_loss.price
-        if stop_price is not None and not keryx_price_exit_blocked:
+        if stop_price is not None and not keryx_sl_check_blocked:
             stop_result = check_stop_loss(
                 stop_price=stop_price,
                 current_price=current_price,

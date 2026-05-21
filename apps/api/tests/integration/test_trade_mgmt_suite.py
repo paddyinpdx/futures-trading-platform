@@ -1,0 +1,1069 @@
+"""Comprehensive trade open/management integration suite.
+
+Drives the REAL FastAPI app (router → service → BracketController →
+IBKRClient → FakeIB → testcontainer DB) over in-process ASGI. The only
+substitution is ib_async.IB → FakeIB at the broker boundary; everything
+above it is production code running unchanged.
+
+Two assertions matter per case:
+  1. Happy paths: the request succeeds AND the broker received the right
+     calls (brackets placed, modify applied, cancel issued).
+  2. Sad paths: the request is REJECTED with the right HTTP status AND
+     — for validation/state errors — the broker received ZERO calls.
+     This pins the "an invalid request must never reach IBKR" invariant.
+
+The suite shares one app boot + one event loop for the whole module
+(``loop_scope="module"``). Between tests, ``app`` wipes the trade tables
+and resets FakeIB so each test starts clean.
+
+Env (set by the harness before importing main):
+    KERYX_FAKE_BROKER=1    — swap ib_async.IB for FakeIB
+    KERYX_ENVIRONMENT=test — same mode the docker test stack runs in:
+                             disables Cognito auth AND keeps the startup
+                             safety check active (DB must be named
+                             'keryx_test', so a misconfigured DATABASE_URL
+                             can never silently hit a non-test DB)
+    DISABLE_TTS=1          — skips the boto3/Polly startup import
+    DATABASE_URL=<keryx_test testcontainer>
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from pathlib import Path
+from typing import Any, Callable
+from uuid import UUID, uuid4
+
+import httpx
+import psycopg2
+import pytest
+import pytest_asyncio
+from testcontainers.postgres import PostgresContainer
+
+from tests.unit.conftest import init_database_sync
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+# A snapshot of the prod active DEFAULT profile (MNQ qty 2, nested
+# stop_loss/take_profit). The app refuses to start without a valid active
+# profile, and the canonical db/seeds/seed_default_profile.sql has drifted
+# out of schema-compatibility — so the suite seeds this known-good snapshot
+# instead. Refresh from prod when the profile schema changes:
+#   psql ... -c "SELECT settings FROM trading_profiles WHERE is_active" \
+#     > tests/fixtures/default_profile.json
+_DEFAULT_PROFILE_FIXTURE = Path(__file__).parent.parent / "fixtures" / "default_profile.json"
+
+
+# ---------------------------------------------------------------------
+# Harness
+# ---------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def keryx_test_container():
+    """A dedicated Postgres container named ``keryx_test``.
+
+    The app boots as KERYX_ENVIRONMENT=test (matching the docker test
+    stack), whose startup safety check refuses any DB not named
+    'keryx_test'. The shared ``postgres_container`` fixture uses the
+    default name 'test', so this suite spins its own correctly-named one
+    rather than weakening the env to bypass the guardrail.
+    """
+    with PostgresContainer("postgres:16", dbname="keryx_test") as pg:
+        host = pg.get_container_host_ip()
+        port = pg.get_exposed_port(5432)
+        init_database_sync(host, port, pg.username, pg.password, pg.dbname)
+        _seed_default_profile(host, port, pg.username, pg.password, pg.dbname)
+        yield pg
+
+
+def _seed_default_profile(host, port, user, password, database) -> None:
+    """Insert the active DEFAULT trading profile so the app's startup
+    profile-validation passes."""
+    settings = _DEFAULT_PROFILE_FIXTURE.read_text()
+    conn = psycopg2.connect(host=host, port=port, user=user, password=password, database=database)
+    conn.autocommit = True
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO trading_profiles
+                    (name, settings, is_active, is_system, description)
+                VALUES ('DEFAULT', %s, true, true, 'Test snapshot of prod default')
+                ON CONFLICT (name) DO UPDATE
+                    SET settings = EXCLUDED.settings, is_active = true
+                """,
+                (settings,),
+            )
+    finally:
+        conn.close()
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def _booted_app(keryx_test_container):
+    """Boot the real app once for the module against the keryx_test
+    container, with FakeIB at the broker seam. Yields (client, fake, main)."""
+    pg = keryx_test_container
+    host = pg.get_container_host_ip()
+    port = pg.get_exposed_port(5432)
+    db_url = f"postgresql://{pg.username}:{pg.password}@{host}:{port}/{pg.dbname}"
+    # Snapshot env so the suite is hermetic — these mutations must not bleed
+    # into other test files sharing the pytest session.
+    _saved_env = {
+        k: os.environ.get(k)
+        for k in ("KERYX_FAKE_BROKER", "KERYX_ENVIRONMENT", "DISABLE_TTS", "DATABASE_URL")
+    }
+    os.environ["KERYX_FAKE_BROKER"] = "1"
+    os.environ["KERYX_ENVIRONMENT"] = "test"
+    os.environ["DISABLE_TTS"] = "1"
+    os.environ["DATABASE_URL"] = db_url
+
+    import main
+
+    await main.startup_event()
+    fake = main._get_ibkr_client()._ib
+    transport = httpx.ASGITransport(app=main.app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            yield client, fake, main
+    finally:
+        await main.shutdown_event()
+        for k, v in _saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+@pytest_asyncio.fixture(loop_scope="module")
+async def app(_booted_app):
+    """Per-test wrapper: clean trade tables + reset all price state before each test.
+
+    Price isolation is load-bearing for the no-price sad path. A price seeded
+    by one test must not bleed into the next via any of three caches:
+      1. FakeIB's ticker `last` / `_last_prices` — cleared by reset_for_test()
+         (sets the shared Ticker objects IBKRClient reads to nan).
+      2. IBKRPriceIngestPubService.latest_prices — the in-memory dict
+         DbPriceProvider checks FIRST (30s freshness). The background poll
+         loop only WRITES it on a non-None read, so it never self-clears a
+         stale entry — we clear it here.
+      3. The `prices` table — DbPriceProvider's DB fallback (also 30s). The
+         60s flush loop could otherwise carry a buffered tick into it.
+
+    Order matters: reset FakeIB (→ nan) BEFORE clearing latest_prices, so a
+    poll tick landing in the gap reads None and can't repopulate the dict.
+    """
+    client, fake, main = _booted_app
+    fake.reset_for_test()
+
+    from services.price_service import get_ibkr_ingest_service
+
+    ingest = get_ibkr_ingest_service()
+    if ingest is not None:
+        ingest.latest_prices.clear()
+        ingest._price_buffer.clear()
+
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        # CASCADE from keryx_trades clears brackets/orders/exits/executions/
+        # ibkr_orders/trade_logs via their FKs.
+        await conn.execute("TRUNCATE keryx_trades CASCADE")
+        await conn.execute("TRUNCATE prices")
+    yield client, fake, main
+
+
+# No clock-pinning fixture is needed: KERYX_FAKE_BROKER=1 (set in _booted_app)
+# makes the live trading-hours gates time-independent — is_market_open() reports
+# open, the manual pre-ON block is skipped, and the monitor's pre-ON/Friday
+# forced-flats are suppressed (for live, non-backtest checks). So this LIVE-path
+# suite is deterministic at any wall-clock time/weekday. See the KERYX_FAKE_BROKER
+# guards in utils/instruments.py, routers/trading.py, trade_monitoring_service.py.
+
+
+# ---------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------
+
+
+async def _seed_price(client: httpx.AsyncClient, ticker: str, price: float) -> None:
+    """Seed FakeIB's price AND wait for the poll loop to populate the
+    price_cache the manual-open path reads from."""
+    r = await client.post("/admin/fake/push_price", json={"ticker": ticker, "price": price})
+    assert r.status_code == 200, r.text
+    # The price-polling loop runs every 1s and copies FakeIB.get_price into
+    # the price_cache. Poll the price endpoint until it reflects the seed.
+    import asyncio
+
+    for _ in range(60):
+        pr = await client.get(f"/trades/price/{ticker}")
+        if pr.status_code == 200 and pr.json().get("price") == price:
+            return
+        await asyncio.sleep(0.25)
+    raise AssertionError(f"price_cache never reflected {ticker}={price}")
+
+
+async def _open_market_trade(
+    client: httpx.AsyncClient,
+    *,
+    ticker: str = "MNQ",
+    direction: str = "long",
+    price: float = 28937.00,
+    quantity: int = 2,
+    stop: float = 28900.00,
+    targets: list[dict[str, Any]] | None = None,
+) -> httpx.Response:
+    if targets is None:
+        targets = [
+            {"points": 10, "quantity": 1},
+            {"points": 25, "quantity": 1},
+        ]
+    return await client.post(
+        "/trades/manual",
+        json={
+            "ticker": ticker,
+            "direction": direction,
+            "price": price,
+            "quantity": quantity,
+            "order_type": "market",
+            "price_stop_loss": stop,
+            "targets": targets,
+        },
+    )
+
+
+async def _open_limit_trade(
+    client: httpx.AsyncClient,
+    *,
+    ticker: str = "MNQ",
+    direction: str = "long",
+    limit: float = 28900.00,
+    current: float = 28937.00,
+    stop: float = 28850.00,
+    quantity: int = 2,
+    targets: list[dict[str, Any]] | None = None,
+) -> httpx.Response:
+    """Open a non-marketable LMT (BUY below market) → a pending trade whose
+    LMT bracket rests at FakeIB without filling. ``current`` is seeded first
+    so the marketability guard sees the limit on the passive side."""
+    await _seed_price(client, ticker, current)
+    if targets is None:
+        targets = [
+            {"points": 10, "quantity": 1},
+            {"points": 25, "quantity": 1},
+        ]
+    return await client.post(
+        "/trades/manual",
+        json={
+            "ticker": ticker,
+            "direction": direction,
+            "price": limit,
+            "quantity": quantity,
+            "order_type": "limit",
+            "price_stop_loss": stop,
+            "targets": targets,
+        },
+    )
+
+
+# ---------------------------------------------------------------------
+# DB / FakeIB inspection + polling
+# ---------------------------------------------------------------------
+
+
+async def _order_ids(main: Any, trade_id: str, role: str) -> list[int]:
+    """IBKR orderIds bound to a trade's keryx_orders legs for ``role``
+    (entry / stop_loss / take_profit / exit)."""
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT ibkr_order_id FROM keryx_orders "
+            "WHERE trade_id = $1 AND order_role = $2 AND ibkr_order_id IS NOT NULL "
+            "ORDER BY ibkr_order_id",
+            UUID(trade_id),
+            role,
+        )
+    return [int(r["ibkr_order_id"]) for r in rows]
+
+
+async def _trade_status(main: Any, trade_id: str) -> str | None:
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", UUID(trade_id))
+    return row["status"] if row else None
+
+
+async def _trade_exits(main: Any, trade_id: str) -> list[dict[str, Any]]:
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT exit_price, quantity, exit_reason, ibkr_exit_order_id "
+            "FROM trade_exits WHERE trade_id = $1 ORDER BY id",
+            UUID(trade_id),
+        )
+    return [dict(r) for r in rows]
+
+
+async def _seed_db_price(main: Any, ticker: str, price: float) -> None:
+    """Insert a row into the `prices` table.
+
+    The manual-close path (``get_ticker_price``) reads the latest `prices`
+    row directly, not the in-memory latest_prices DbPriceProvider serves — and
+    the 60s flush loop won't have written one inside a fast test. This mirrors
+    the continuously-populated prod table without waiting for a flush.
+    """
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO prices (ticker, price, source, created_at) VALUES ($1, $2, 'IBKR', now())",
+            ticker,
+            price,
+        )
+
+
+async def _poll(
+    fn: Callable[[], Any], predicate: Callable[[Any], bool], *, timeout: float = 10.0
+) -> Any:
+    """Poll ``fn`` (async) until ``predicate`` holds or ``timeout`` elapses.
+    Returns the last observed value either way — callers assert on it."""
+    deadline = time.monotonic() + timeout
+    last = await fn()
+    while not predicate(last) and time.monotonic() < deadline:
+        await asyncio.sleep(0.1)
+        last = await fn()
+    return last
+
+
+def _fake_prices(fake: Any, oids: list[int], attr: str) -> list[float]:
+    """The price ``attr`` (lmtPrice / auxPrice) FakeIB currently holds for
+    each order — i.e. what the broker actually has after a modify."""
+    return sorted(round(float(getattr(fake._trades[o].order, attr)), 2) for o in oids)
+
+
+def _spy_pushes(monkeypatch: Any) -> list[dict[str, Any]]:
+    """Capture send_push calls. finalize_close imports send_push locally, so
+    patching the module attribute intercepts it at call time."""
+    calls: list[dict[str, Any]] = []
+
+    async def _capture(*args: Any, **kwargs: Any) -> None:
+        calls.append({"args": args, "kwargs": kwargs})
+
+    import services.pushover_service as ps
+
+    monkeypatch.setattr(ps, "send_push", _capture)
+    return calls
+
+
+def _close_blocked_pushes(pushes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Subset of captured pushes that are the B1 'missing IBKR exit leg' alert."""
+    return [p for p in pushes if "missing IBKR exit leg" in str(p["kwargs"].get("title", ""))]
+
+
+async def _trade_exit_count(main: Any, trade_id: str) -> int:
+    return len(await _trade_exits(main, trade_id))
+
+
+async def _legs_by_oid(main: Any, trade_id: str) -> dict[int, str | None]:
+    """{ibkr_order_id: keryx_orders.exit_reason} for the trade's broker-bound legs."""
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT ibkr_order_id, exit_reason FROM keryx_orders "
+            "WHERE trade_id = $1 AND ibkr_order_id IS NOT NULL",
+            UUID(trade_id),
+        )
+    return {int(r["ibkr_order_id"]): r["exit_reason"] for r in rows}
+
+
+async def _open_and_fill(
+    client: httpx.AsyncClient,
+    fake: Any,
+    main: Any,
+    *,
+    price: float = 28937.00,
+    quantity: int = 2,
+    stop: float = 28900.00,
+    targets: list[dict[str, Any]] | None = None,
+) -> str:
+    """Open a MKT trade and fill its entry parents so the trade promotes to
+    'open' with live brackets. Returns the trade_id.
+
+    A FakeIB MKT parent rests at PreSubmitted until filled (it does not
+    auto-fill on placement), so the trade is created 'pending' and only
+    becomes 'open' once we drive the entry fills here.
+    """
+    await _seed_price(client, "MNQ", price)
+    r = await _open_market_trade(client, price=price, quantity=quantity, stop=stop, targets=targets)
+    assert r.status_code in (200, 201), r.text
+    trade_id: str = r.json()["trade_id"]
+    entry_oids = await _order_ids(main, trade_id, "entry")
+    assert entry_oids, "no entry orderIds bound after open"
+    for oid in entry_oids:
+        fake.fill_order(oid, price=price)
+    status = await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "open")
+    assert status == "open", f"trade did not reach 'open' after entry fills (status={status})"
+    return trade_id
+
+
+# =====================================================================
+# OPEN TRADE — POST /trades/manual
+# =====================================================================
+
+
+class TestOpenTrade:
+    async def test_market_open_places_two_brackets(self, app):
+        """Happy path: a 2-contract MKT open places 2 native brackets at the
+        broker (parent+SL+TP each = 6 orders)."""
+        client, fake, _ = app
+        await _seed_price(client, "MNQ", 28937.00)
+        fake.reset_call_counts()
+
+        r = await _open_market_trade(client, quantity=2)
+        assert r.status_code in (200, 201), r.text
+        body = r.json()
+        assert body.get("status") in ("opened", "pending")
+        # 2 brackets × 3 legs = 6 placeOrder calls.
+        assert fake.calls["place"] == 6, fake.calls
+
+    async def test_open_with_no_price_never_reaches_broker(self, app):
+        """Sad: no market price → rejected, ZERO broker calls.
+
+        The per-test reset clears FakeIB's price state, so MNQ has no price
+        until a test seeds one. This test deliberately skips _seed_price.
+        """
+        client, fake, _ = app
+        fake.reset_call_counts()
+
+        r = await _open_market_trade(client, ticker="MNQ")
+        assert r.status_code >= 400, r.text
+        assert "price" in r.text.lower()
+        assert fake.total_broker_calls == 0, (
+            f"no-price open must not reach IBKR; calls={fake.calls}"
+        )
+
+    async def test_open_too_many_targets_never_reaches_broker(self, app):
+        """Sad: 3 TP targets → 400 INVALID_TARGETS, ZERO broker calls."""
+        client, fake, _ = app
+        await _seed_price(client, "MNQ", 28937.00)
+        fake.reset_call_counts()
+
+        r = await _open_market_trade(
+            client,
+            targets=[
+                {"points": 5, "quantity": 1},
+                {"points": 10, "quantity": 1},
+                {"points": 15, "quantity": 1},
+            ],
+        )
+        assert r.status_code == 400, r.text
+        assert "target" in r.text.lower()
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_open_zero_quantity_never_reaches_broker(self, app):
+        """Sad: quantity 0 → rejected at validation, ZERO broker calls."""
+        client, fake, _ = app
+        await _seed_price(client, "MNQ", 28937.00)
+        fake.reset_call_counts()
+
+        r = await _open_market_trade(client, quantity=0)
+        assert r.status_code >= 400, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_open_wrong_ticker_never_reaches_broker(self, app):
+        """Sad: ticker that doesn't match the active profile (MNQ) → 400
+        INVALID_TICKER, ZERO broker calls. MES is a valid instrument but the
+        profile is MNQ, so the open is rejected before placement."""
+        client, fake, _ = app
+        await _seed_price(client, "MNQ", 28937.00)
+        await _seed_price(client, "MES", 5900.00)
+        fake.reset_call_counts()
+
+        r = await _open_market_trade(client, ticker="MES", price=5900.00, stop=5870.00)
+        assert r.status_code == 400, r.text
+        assert "ticker" in r.text.lower()
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_open_stop_wrong_side_never_reaches_broker(self, app):
+        """Sad: long with a stop ABOVE entry → 422 at schema validation,
+        ZERO broker calls (the request never reaches the handler)."""
+        client, fake, _ = app
+        await _seed_price(client, "MNQ", 28937.00)
+        fake.reset_call_counts()
+
+        r = await _open_market_trade(client, direction="long", price=28937.00, stop=28950.00)
+        assert r.status_code == 422, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_limit_open_places_pending_bracket(self, app):
+        """Happy: a non-marketable LMT open creates a pending trade and rests
+        2 native brackets (6 orders) at the broker without filling."""
+        client, fake, main = app
+        r = await _open_limit_trade(client, limit=28900.00, current=28937.00, stop=28850.00)
+        assert r.status_code in (200, 201), r.text
+        body = r.json()
+        assert body["status"] == "pending"
+        assert fake.calls["place"] == 6, fake.calls
+        # The LMT parents must NOT have filled — trade stays pending.
+        status = await _trade_status(main, body["trade_id"])
+        assert status == "pending", status
+
+
+# =====================================================================
+# MODIFY TAKE PROFIT — PATCH /trades/{id}/price-profit-target
+#
+# The router→bracket error mapping (no-live-brackets→409, partial-fail→502,
+# timeout→504) is exhaustively unit-tested with a mocked engine in
+# tests/unit/routers/test_trading_router_tp_edit.py. This suite covers what
+# only the full stack can: a real modify reaching FakeIB (happy), and the
+# validation/state guards proving the request never reaches the broker (sad).
+# =====================================================================
+
+
+class TestModifyProfitTarget:
+    async def test_modify_tp_reaches_broker(self, app):
+        """Happy: editing TPs on an open bracketed trade issues an in-place
+        modify per bracket; FakeIB's TP children reflect the new prices."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+        assert len(tp_oids) == 2
+        fake.reset_call_counts()
+
+        r = await client.patch(
+            f"/trades/{trade_id}/price-profit-target",
+            json={
+                "targets": [
+                    {"points": 8, "quantity": 1, "level": "custom"},
+                    {"points": 20, "quantity": 1, "level": "custom"},
+                ]
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert fake.calls["modify"] >= 2, fake.calls
+        # entry 28937 + {8, 20} → {28945, 28957} now live at the broker.
+        assert _fake_prices(fake, tp_oids, "lmtPrice") == [28945.00, 28957.00]
+
+    async def test_modify_tp_not_found_never_reaches_broker(self, app):
+        client, fake, _ = app
+        fake.reset_call_counts()
+        r = await client.patch(
+            f"/trades/{uuid4()}/price-profit-target",
+            json={"price_profit_target": 29000.00},
+        )
+        assert r.status_code == 404, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_modify_tp_not_open_never_reaches_broker(self, app):
+        """Sad: modifying TP on a pending (not yet filled) trade → 400,
+        ZERO broker calls."""
+        client, fake, main = app
+        r = await _open_limit_trade(client)
+        trade_id = r.json()["trade_id"]
+        fake.reset_call_counts()
+
+        r = await client.patch(
+            f"/trades/{trade_id}/price-profit-target",
+            json={"price_profit_target": 29000.00},
+        )
+        assert r.status_code == 400, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_modify_tp_too_many_targets_never_reaches_broker(self, app):
+        """Sad: >2 targets → 422 (caught after the open-trade check, before
+        any broker modify), ZERO broker calls for this request."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main)
+        fake.reset_call_counts()
+
+        r = await client.patch(
+            f"/trades/{trade_id}/price-profit-target",
+            json={
+                "targets": [
+                    {"points": 5, "quantity": 1, "level": "custom"},
+                    {"points": 10, "quantity": 1, "level": "custom"},
+                    {"points": 15, "quantity": 1, "level": "custom"},
+                ]
+            },
+        )
+        assert r.status_code == 422, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+
+# =====================================================================
+# MODIFY STOP LOSS — PATCH /trades/{id}/price-stop-loss
+# =====================================================================
+
+
+class TestModifyStopLoss:
+    async def test_modify_stop_reaches_broker(self, app):
+        """Happy: editing the stop on an open bracketed trade modifies every
+        bracket's SL child at FakeIB."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, stop=28900.00)
+        sl_oids = await _order_ids(main, trade_id, "stop_loss")
+        assert len(sl_oids) == 2
+        fake.reset_call_counts()
+
+        r = await client.patch(
+            f"/trades/{trade_id}/price-stop-loss",
+            json={"price_stop_loss": 28910.00},
+        )
+        assert r.status_code == 200, r.text
+        assert fake.calls["modify"] >= 2, fake.calls
+        assert _fake_prices(fake, sl_oids, "auxPrice") == [28910.00, 28910.00]
+
+    async def test_modify_stop_not_found_never_reaches_broker(self, app):
+        client, fake, _ = app
+        fake.reset_call_counts()
+        r = await client.patch(
+            f"/trades/{uuid4()}/price-stop-loss",
+            json={"price_stop_loss": 28800.00},
+        )
+        assert r.status_code == 404, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_modify_stop_not_open_never_reaches_broker(self, app):
+        client, fake, main = app
+        r = await _open_limit_trade(client)
+        trade_id = r.json()["trade_id"]
+        fake.reset_call_counts()
+
+        r = await client.patch(
+            f"/trades/{trade_id}/price-stop-loss",
+            json={"price_stop_loss": 28800.00},
+        )
+        assert r.status_code == 400, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+
+# =====================================================================
+# UPDATE PENDING — PATCH /trades/{id}/pending
+# =====================================================================
+
+
+class TestUpdatePending:
+    async def test_pending_stop_edit_is_config_only(self, app):
+        """Happy: a stop-only edit on a pending trade updates exit_settings
+        JSONB without touching the broker (the LMT has no live SL yet — it's
+        built when the entry fills)."""
+        client, fake, main = app
+        r = await _open_limit_trade(client, stop=28850.00)
+        trade_id = r.json()["trade_id"]
+        fake.reset_call_counts()
+
+        r = await client.patch(
+            f"/trades/{trade_id}/pending",
+            json={"price_stop_loss": 28840.00},
+        )
+        assert r.status_code == 200, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+        assert await _trade_status(main, trade_id) == "pending"
+
+    async def test_pending_edit_not_pending_never_reaches_broker(self, app):
+        """Sad: editing an open (filled) trade via the pending endpoint → 400,
+        ZERO broker calls."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main)
+        fake.reset_call_counts()
+
+        r = await client.patch(
+            f"/trades/{trade_id}/pending",
+            json={"price_stop_loss": 28840.00},
+        )
+        assert r.status_code == 400, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_pending_edit_not_found_never_reaches_broker(self, app):
+        client, fake, _ = app
+        fake.reset_call_counts()
+        r = await client.patch(
+            f"/trades/{uuid4()}/pending",
+            json={"price_stop_loss": 28840.00},
+        )
+        assert r.status_code == 404, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+
+# =====================================================================
+# APPROVE — POST /trades/{id}/approve
+#
+# The happy approve (pending_approval → LMT bracket placed) routes through
+# the same _submit_limit_bracket_for_trade exercised by the limit-open happy
+# path (TestOpenTrade.test_limit_open_places_pending_bracket). Manufacturing
+# a real pending_approval trade requires the qualifier's approval-window gate,
+# so the integration tier covers the approve endpoint's state guards here;
+# the placement mechanics are proven by the limit-open test.
+# =====================================================================
+
+
+class TestApproveTrade:
+    async def test_approve_not_found_never_reaches_broker(self, app):
+        client, fake, _ = app
+        fake.reset_call_counts()
+        r = await client.post(f"/trades/{uuid4()}/approve", json={})
+        assert r.status_code == 404, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_approve_not_pending_approval_never_reaches_broker(self, app):
+        """Sad: approving a plain pending trade (never in pending_approval) →
+        400, ZERO broker calls."""
+        client, fake, main = app
+        r = await _open_limit_trade(client)
+        trade_id = r.json()["trade_id"]
+        fake.reset_call_counts()
+
+        r = await client.post(f"/trades/{trade_id}/approve", json={})
+        assert r.status_code == 400, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+
+# =====================================================================
+# CANCEL PENDING — POST /trades/{id}/cancel
+# =====================================================================
+
+
+class TestCancelPending:
+    async def test_cancel_pending_cancels_parents_at_broker(self, app):
+        """Happy: cancelling a pending LMT trade cancels its resting parent
+        order(s) at FakeIB and flips the row to cancelled."""
+        client, fake, main = app
+        r = await _open_limit_trade(client, quantity=2)
+        trade_id = r.json()["trade_id"]
+        fake.reset_call_counts()
+
+        r = await client.post(f"/trades/{trade_id}/cancel")
+        assert r.status_code == 200, r.text
+        assert fake.calls["cancel"] >= 2, fake.calls
+        assert fake.calls["place"] == 0
+        status = await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "cancelled")
+        assert status == "cancelled", status
+
+    async def test_cancel_not_pending_never_reaches_broker(self, app):
+        """Sad: cancelling an open (filled) trade via the pending-cancel
+        endpoint → 400, ZERO broker calls."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main)
+        fake.reset_call_counts()
+
+        r = await client.post(f"/trades/{trade_id}/cancel")
+        assert r.status_code == 400, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_cancel_not_found_never_reaches_broker(self, app):
+        client, fake, _ = app
+        fake.reset_call_counts()
+        r = await client.post(f"/trades/{uuid4()}/cancel")
+        assert r.status_code == 404, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+
+# =====================================================================
+# CLOSE — POST /trades/{id}/close
+# =====================================================================
+
+
+class TestCloseTrade:
+    async def test_full_close_sends_market_exit_and_finalizes(self, app):
+        """Happy: full close on an open bracketed trade cancels the bracket
+        children, sends ONE MKT exit, and (once that exit fills) finalizes to
+        'closed' with a broker-linked trade_exits row."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+        await _seed_db_price(main, "MNQ", 28940.00)
+        fake.reset_call_counts()
+
+        r = await client.post(f"/trades/{trade_id}/close")
+        assert r.status_code == 202, r.text
+        assert r.json()["status"] == "closing"
+        assert fake.calls["place"] == 1, ("exactly one MKT exit", fake.calls)
+        assert fake.calls["cancel"] >= 1, fake.calls
+
+        exit_oids = await _order_ids(main, trade_id, "exit")
+        assert exit_oids, "no exit orderId recorded"
+        for oid in exit_oids:
+            fake.fill_order(oid, price=28940.00)
+
+        status = await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "closed")
+        assert status == "closed", status
+        exits = await _trade_exits(main, trade_id)
+        assert exits, "no trade_exits rows after close"
+        for ex in exits:
+            assert ex["ibkr_exit_order_id"] is not None, ex
+
+    async def test_partial_close_on_bracketed_rejected_no_broker(self, app):
+        """Sad: partial close on a bracketed trade is unsupported → 400,
+        ZERO broker calls (operator must flatten at IBKR instead)."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, quantity=2)
+        fake.reset_call_counts()
+
+        r = await client.post(f"/trades/{trade_id}/close", params={"quantity": 1})
+        assert r.status_code == 400, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_close_already_terminal_never_reaches_broker(self, app):
+        """Sad: closing a cancelled trade (status not open/closing) → 400,
+        ZERO broker calls."""
+        client, fake, main = app
+        r = await _open_limit_trade(client)
+        trade_id = r.json()["trade_id"]
+        await client.post(f"/trades/{trade_id}/cancel")
+        await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "cancelled")
+        fake.reset_call_counts()
+
+        r = await client.post(f"/trades/{trade_id}/close")
+        assert r.status_code == 400, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_close_not_found_never_reaches_broker(self, app):
+        client, fake, _ = app
+        fake.reset_call_counts()
+        r = await client.post(f"/trades/{uuid4()}/close")
+        assert r.status_code == 404, r.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+
+# =====================================================================
+# CLOSE ALL — POST /trades/close-all
+# =====================================================================
+
+
+class TestCloseAll:
+    async def test_close_all_closes_open_trade(self, app):
+        """Happy: close-all flattens every open trade (one here)."""
+        client, fake, main = app
+        await _open_and_fill(client, fake, main, quantity=2)
+        await _seed_db_price(main, "MNQ", 28940.00)
+
+        r = await client.post("/trades/close-all")
+        assert r.status_code == 200, r.text
+        assert r.json()["count"] == 1, r.text
+
+    async def test_close_all_empty_set_no_broker(self, app):
+        """Happy/edge: no open trades → count 0, ZERO broker calls."""
+        client, fake, _ = app
+        fake.reset_call_counts()
+        r = await client.post("/trades/close-all")
+        assert r.status_code == 200, r.text
+        assert r.json()["count"] == 0
+        assert fake.total_broker_calls == 0, fake.calls
+
+
+# =====================================================================
+# FULL LIFECYCLE — the phantom-exit incident, proven correct end-to-end
+# =====================================================================
+
+
+class TestFullLifecycle:
+    async def test_open_fill_modify_tp_then_price_through_closes_correctly(self, app):
+        """open → fill entries → modify TPs → tick price through both TPs.
+
+        The opposite of the 2026-05-19 a075354f phantom-exit incident: every
+        trade_exits row is driven by a real FakeIB TP fill, so each carries a
+        non-NULL ibkr_exit_order_id and the broker's fill price — never a
+        forged Keryx-side price-tick close.
+        """
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+
+        # Pull both TPs in to reachable distances: entry 28937 + {5, 8}.
+        r = await client.patch(
+            f"/trades/{trade_id}/price-profit-target",
+            json={
+                "targets": [
+                    {"points": 5, "quantity": 1, "level": "custom"},
+                    {"points": 8, "quantity": 1, "level": "custom"},
+                ]
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert _fake_prices(fake, tp_oids, "lmtPrice") == [28942.00, 28945.00]
+
+        # One tick crosses both LMT TPs → both fill at their limit price.
+        fake.push_price("MNQ", 28945.50)
+
+        status = await _poll(
+            lambda: _trade_status(main, trade_id), lambda s: s == "closed", timeout=15.0
+        )
+        assert status == "closed", status
+
+        exits = await _trade_exits(main, trade_id)
+        assert len(exits) == 2, exits
+        for ex in exits:
+            assert ex["ibkr_exit_order_id"] is not None, ex
+        assert sorted(round(float(e["exit_price"]), 2) for e in exits) == [28942.00, 28945.00]
+
+
+# =====================================================================
+# B1 GUARD — bracket-close finalize must not page (regression for the
+# 2026-05-20 c672d411 "Trade close blocked: missing IBKR exit leg" false
+# positive). Per exits-sequence.puml, the B1 fail-loud is a Path-3 concern
+# (status='closing' — set atomically with the exit-leg INSERT). A bracket
+# close (Path 1/2) reaches finalize_close via the cancel-side
+# _finalize_if_ready hook (closure-check site 2), which can fire with
+# remaining>0 before the fill-side booking drains it — status still 'open',
+# no exit leg expected. That must NOT page.
+# =====================================================================
+
+
+class TestFinalizeBracketRaceGuard:
+    async def test_finalize_on_open_bracket_does_not_page(self, app, monkeypatch):
+        """RED before the fix: finalize_close on an OPEN bracket trade
+        (remaining>0, no order_role='exit' leg) is the bracket-close race —
+        it must defer silently, not page. The deferral is non-destructive."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+
+        pushes = _spy_pushes(monkeypatch)
+        engine = main._get_trading_engine()
+        result = await engine.finalize_close(UUID(trade_id), 28937.00)
+
+        assert result is None, "must defer (return None), never write a NULL-oid exit"
+        assert not _close_blocked_pushes(pushes), _close_blocked_pushes(pushes)
+        assert await _trade_status(main, trade_id) == "open", "deferral must not mutate the trade"
+
+    async def test_finalize_on_closing_without_exit_leg_still_pages(self, app, monkeypatch):
+        """Guards the fix against over-suppression: a genuine Path-3 miss
+        (status='closing' with no exit leg — the 884fc701 class) MUST still
+        fail loud."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+        pool = main._get_db_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE keryx_trades SET status='closing' WHERE id=$1", UUID(trade_id)
+            )
+
+        pushes = _spy_pushes(monkeypatch)
+        engine = main._get_trading_engine()
+        result = await engine.finalize_close(UUID(trade_id), 28937.00)
+
+        assert result is None
+        assert _close_blocked_pushes(pushes), "Path-3 missing exit leg must still page"
+
+    async def test_double_stop_out_closes_clean(self, app, monkeypatch):
+        """End-to-end double-stop: one tick crosses both bracket STPs. Trade
+        closes with two stop_loss exits carrying ibkr_exit_order_id, and no
+        spurious 'close blocked' page anywhere in the flow."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(
+            client, fake, main, price=28937.00, quantity=2, stop=28900.00
+        )
+
+        pushes = _spy_pushes(monkeypatch)
+        fake.push_price("MNQ", 28899.00)
+
+        status = await _poll(
+            lambda: _trade_status(main, trade_id), lambda s: s == "closed", timeout=15.0
+        )
+        assert status == "closed", status
+        exits = await _trade_exits(main, trade_id)
+        assert len(exits) == 2, exits
+        for ex in exits:
+            assert ex["exit_reason"] == "stop_loss", ex
+            assert ex["ibkr_exit_order_id"] is not None, ex
+        assert not _close_blocked_pushes(pushes), _close_blocked_pushes(pushes)
+
+
+# =====================================================================
+# STAGGERED DOUBLE-TP — regression for prod trade 83839a2a (2026-05-20).
+# That FVGREV short booked a phantom 2nd exit (29167.00 / tp:on_high /
+# NULL oid) at current_price instead of the real bracket TP fill, because
+# the two TPs filled 90s apart and the (old, undeployed-fix) Keryx monitor
+# forged a close in the gap. Asserts the working-tree fix books both exits
+# from broker truth with no phantom.
+# =====================================================================
+
+
+class TestStaggeredDoubleTP:
+    async def test_staggered_double_tp_books_real_fills_no_phantom(self, app, monkeypatch):
+        """TP1 fills, monitor ticks in the gap, TP2 fills later. Must book
+        exactly two broker-linked exits — real fill prices, non-NULL
+        ibkr_exit_order_id, exit_reason copied from the closing leg (B3) — and
+        no Keryx-forged phantom (no NULL-oid row, no off-fill price)."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(
+            client,
+            fake,
+            main,
+            price=28937.00,
+            quantity=2,
+            targets=[{"points": 5, "quantity": 1}, {"points": 10, "quantity": 1}],
+        )
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+        assert len(tp_oids) == 2, tp_oids
+
+        pushes = _spy_pushes(monkeypatch)
+
+        # TP1 (entry+5 = 28942) fills; TP2 (entry+10 = 28947) stays working.
+        fake.push_price("MNQ", 28942.50)
+        await _poll(lambda: _trade_exit_count(main, trade_id), lambda n: n >= 1)
+        # A tick between the two TPs — the spot where old code forged a phantom.
+        fake.push_price("MNQ", 28945.00)
+        # TP2 fills later (staggered).
+        fake.push_price("MNQ", 28947.50)
+
+        status = await _poll(
+            lambda: _trade_status(main, trade_id), lambda s: s == "closed", timeout=15.0
+        )
+        assert status == "closed", status
+
+        exits = await _trade_exits(main, trade_id)
+        assert len(exits) == 2, ("phantom/extra exit", exits)
+        legs = await _legs_by_oid(main, trade_id)
+        for ex in exits:
+            assert ex["ibkr_exit_order_id"] is not None, ("phantom NULL-oid exit", ex)
+            assert ex["exit_reason"] == legs.get(ex["ibkr_exit_order_id"]), (
+                "exit_reason must come from the closing leg (B3)",
+                ex,
+                legs,
+            )
+        assert sorted(round(float(e["exit_price"]), 2) for e in exits) == [28942.00, 28947.00]
+        assert not _close_blocked_pushes(pushes), _close_blocked_pushes(pushes)
+
+
+# =====================================================================
+# NO VESTIGIAL REMAINDER — when the real TP targets already cover every
+# contract, the qty-0 "remainder" sentinel must not be emitted into
+# exit_settings.targets (it maps to no IBKR order and confuses the card —
+# seen on 83839a2a where 2 KL TPs covered both contracts).
+# =====================================================================
+
+
+async def _exit_settings_targets(main: Any, trade_id: str) -> list[dict[str, Any]]:
+    import json
+
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT exit_settings FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
+    es = row["exit_settings"]
+    es = json.loads(es) if isinstance(es, str) else es
+    return list((es or {}).get("targets", []))
+
+
+class TestNoVestigialRemainder:
+    async def test_fully_covered_targets_emit_no_remainder(self, app):
+        """RED before fix: a 2-contract trade whose resolved targets cover both
+        contracts must not carry a qty-0 'remainder' target. Opens with NO
+        explicit targets so KL/fallback resolution runs (the path 83839a2a's
+        FVGREV alert took)."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(
+            client,
+            fake,
+            main,
+            price=28937.00,
+            quantity=2,
+            targets=[],
+        )
+        targets = await _exit_settings_targets(main, trade_id)
+        assert targets, "trade has no targets"
+        assert [t for t in targets if t.get("level") == "remainder"] == [], (
+            "vestigial remainder target emitted despite full coverage",
+            targets,
+        )
+        assert all(int(t.get("quantity", 0) or 0) > 0 for t in targets), targets

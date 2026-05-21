@@ -163,9 +163,9 @@ class TestTraderServiceWiring:
         live bracket (not cancel-and-replace)."""
         trade_id = await _open_trade_with_brackets(controller, mock_ibkr, db)
 
-        ok = await controller.request_modify(trade_id, new_stop_price=6045.0)
+        ok, err = await controller.request_modify(trade_id, new_stop_price=6045.0)
 
-        assert ok is True
+        assert ok is True, f"unexpected modify error: {err!r}"
         # 2 brackets → 2 modify_order calls with the new aux.
         aux_calls = [
             c

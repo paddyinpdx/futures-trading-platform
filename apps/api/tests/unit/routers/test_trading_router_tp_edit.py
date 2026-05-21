@@ -76,10 +76,21 @@ def _make_repos(trade_id, trade_dict, *, has_brackets: bool = True):
     return repos
 
 
-def _make_engine(*, modify_returns: bool = True):
+def _make_engine(*, modify_returns: bool = True, modify_error: str | None = None):
+    """BracketController.request_modify returns (success, error_str_or_none).
+
+    `modify_error` is the failure reason — categorized by
+    `_bracket_modify_http_error` in routers/trading.py to pick the HTTP
+    status code (409 state / 504 timeout / 502 broker).
+    """
     engine = MagicMock()
     engine.bracket = MagicMock()
-    engine.bracket.request_modify = AsyncMock(return_value=modify_returns)
+    if modify_returns:
+        engine.bracket.request_modify = AsyncMock(return_value=(True, None))
+    else:
+        engine.bracket.request_modify = AsyncMock(
+            return_value=(False, modify_error or "unknown failure")
+        )
     return engine
 
 
@@ -147,18 +158,55 @@ class TestReduceTwoTpsToOne:
     @pytest.mark.asyncio
     @patch("routers.trading.get_event_bus")
     @patch("routers.trading.TradeLogger")
-    async def test_broker_rejection_returns_502_not_green_toast(
-        self, mock_logger_cls, mock_event_bus
-    ):
-        """bracket.request_modify returns False → router raises HTTPException(502).
+    async def test_no_live_brackets_returns_409_with_reason(self, mock_logger_cls, mock_event_bus):
+        """State rejection → 409 with the actual reason in detail.
 
-        This is the user-facing fix for the green-toast bug. UI must see a
-        failure response, NOT status="ok".
+        Pre-2026-05-19 this fired a generic 502 "Broker rejected ...
+        DEGRADED" toast even though the request never reached IBKR (the
+        Keryx state gate rejected it). That message lied to the operator
+        about what failed.
         """
         trade_id = uuid4()
         trade = _open_long_trade_2tp(trade_id, quantity=2)
         repos = _make_repos(trade_id, trade)
-        engine = _make_engine(modify_returns=False)  # broker rejected
+        engine = _make_engine(modify_returns=False, modify_error="no live brackets to modify")
+
+        mock_logger_cls.return_value = MagicMock(log_target_edited=AsyncMock())
+        mock_event_bus.return_value = MagicMock(publish=AsyncMock())
+
+        body = PriceProfitTargetUpdate(
+            targets=[TargetInput(points=8.0, quantity=2, level="custom")]
+        )
+
+        with pytest.raises(HTTPException) as exc_info:
+            await update_trade_price_profit_target(
+                trade_id=str(trade_id),
+                body=body,
+                repos=repos,
+                engine=engine,
+            )
+
+        assert exc_info.value.status_code == 409
+        assert "no live brackets" in exc_info.value.detail
+        assert "DEGRADED" not in exc_info.value.detail
+        assert "Broker rejected" not in exc_info.value.detail
+
+    @pytest.mark.asyncio
+    @patch("routers.trading.get_event_bus")
+    @patch("routers.trading.TradeLogger")
+    async def test_partial_broker_rejection_returns_502_and_degraded(
+        self, mock_logger_cls, mock_event_bus
+    ):
+        """Genuine IBKR partial-failure → 502 with DEGRADED warning.
+
+        This is the only case where "Broker rejected" is correct: some
+        modifies succeeded at IBKR and others didn't, so bracket-leg state
+        is inconsistent at the broker.
+        """
+        trade_id = uuid4()
+        trade = _open_long_trade_2tp(trade_id, quantity=2)
+        repos = _make_repos(trade_id, trade)
+        engine = _make_engine(modify_returns=False, modify_error="2 of 4 modifies failed")
 
         mock_logger_cls.return_value = MagicMock(log_target_edited=AsyncMock())
         mock_event_bus.return_value = MagicMock(publish=AsyncMock())
@@ -178,6 +226,38 @@ class TestReduceTwoTpsToOne:
         assert exc_info.value.status_code == 502
         assert "Broker rejected" in exc_info.value.detail
         assert "DEGRADED" in exc_info.value.detail
+        assert "2 of 4 modifies failed" in exc_info.value.detail
+
+    @pytest.mark.asyncio
+    @patch("routers.trading.get_event_bus")
+    @patch("routers.trading.TradeLogger")
+    async def test_modify_timeout_returns_504(self, mock_logger_cls, mock_event_bus):
+        """Controller timeout → 504, NOT a misleading 'Broker rejected' 502."""
+        trade_id = uuid4()
+        trade = _open_long_trade_2tp(trade_id, quantity=2)
+        repos = _make_repos(trade_id, trade)
+        engine = _make_engine(
+            modify_returns=False,
+            modify_error="timeout waiting for IBKR modify (5000ms)",
+        )
+
+        mock_logger_cls.return_value = MagicMock(log_target_edited=AsyncMock())
+        mock_event_bus.return_value = MagicMock(publish=AsyncMock())
+
+        body = PriceProfitTargetUpdate(
+            targets=[TargetInput(points=8.0, quantity=2, level="custom")]
+        )
+
+        with pytest.raises(HTTPException) as exc_info:
+            await update_trade_price_profit_target(
+                trade_id=str(trade_id),
+                body=body,
+                repos=repos,
+                engine=engine,
+            )
+
+        assert exc_info.value.status_code == 504
+        assert "timeout" in exc_info.value.detail.lower()
 
     @pytest.mark.asyncio
     @patch("routers.trading.get_event_bus")

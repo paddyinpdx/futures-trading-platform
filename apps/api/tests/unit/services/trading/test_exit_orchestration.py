@@ -8,7 +8,7 @@ Covers the full exit priority chain and P&L tracking.
 import json
 from datetime import datetime
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 from services.trading._exit_orchestration import (
@@ -32,8 +32,16 @@ def _trade(
     remaining_quantity: int = 1,
     initial_quantity: int = 1,
     quantity: int = 1,
+    backtest_run_id: UUID | None = None,
 ) -> dict:
-    """Build a trade dict for testing."""
+    """Build a trade dict for testing.
+
+    Defaults to ``backtest_run_id`` set — these unit tests exercise the
+    pure ``evaluate_trade`` logic, which for the TP-check path is
+    Keryx-side bookkeeping that only fires in backtest replay (live
+    trades let IBKR's bracket TP child handle it). Tests that want to
+    represent a live trade can pass ``backtest_run_id=None`` explicitly.
+    """
     es = exit_settings
     if isinstance(es, dict):
         es = json.dumps(es)
@@ -49,6 +57,7 @@ def _trade(
         "remaining_quantity": remaining_quantity,
         "initial_quantity": initial_quantity,
         "quantity": quantity,
+        "backtest_run_id": backtest_run_id if backtest_run_id is not None else uuid4(),
     }
 
 
