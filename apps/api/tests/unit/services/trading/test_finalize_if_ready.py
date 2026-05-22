@@ -5,6 +5,7 @@ Test matrix in plans/ibkr-truth-read-model.md §"Test matrix" (Phase 3).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 from decimal import Decimal
@@ -155,7 +156,9 @@ async def _cleanup(pool, trade_id: UUID) -> None:
     async with pool.acquire() as conn:
         await conn.execute("DELETE FROM trade_logs WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM trade_exits WHERE trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM ibkr_executions WHERE keryx_trade_id = $1", trade_id)
         await conn.execute("DELETE FROM ibkr_orders WHERE keryx_trade_id = $1", trade_id)
+        await conn.execute("DELETE FROM keryx_orders WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM keryx_brackets WHERE trade_id = $1", trade_id)
         await conn.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
 
@@ -559,5 +562,181 @@ class TestStuckClosingRecoveryUsesClosureReady:
 
             row = await _trade(unit_db_pool, trade_id)
             assert row["status"] == "closing"
+        finally:
+            await _cleanup(unit_db_pool, trade_id)
+
+
+# =============================================================================
+# Path-3 finalize fan-out: per-trade serialization + cancelled-leg 0.0 defer
+# Regression for trade d4c5bc3e (2026-05-22).
+# =============================================================================
+
+
+async def _seed_closing_with_exit_leg(
+    pool, *, exit_price_fill: float, qty: int = 2
+) -> tuple[UUID, int]:
+    """Seed the d4c5bc3e shape: a 'closing' trade whose bracket children are
+    all terminal at IBKR and whose Path-3 MKT exit leg has filled. closure_ready
+    is true and a real exit execution exists at exit_price_fill.
+
+    Returns (trade_id, exit_order_id).
+    """
+    trade_id, _ = await _seed_trade(pool, quantity=qty, mirror_terminal=True)
+    exit_oid = secrets.randbits(20) | 0x400000
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE keryx_trades SET status = 'closing', remaining_quantity = $2 WHERE id = $1",
+            trade_id,
+            qty,
+        )
+        bracket_id = await conn.fetchval(
+            "SELECT id FROM keryx_brackets WHERE trade_id = $1 LIMIT 1", trade_id
+        )
+        await conn.execute(
+            """
+            INSERT INTO keryx_orders (
+                trade_id, bracket_id, order_role, order_type,
+                intended_quantity, tif, ibkr_order_id, exit_reason
+            ) VALUES ($1, $2, 'exit', 'MKT', $3, 'GTC', $4, 'stale_trade_be')
+            """,
+            trade_id,
+            bracket_id,
+            qty,
+            exit_oid,
+        )
+        await conn.execute(
+            """
+            INSERT INTO ibkr_orders (
+                ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker,
+                action, order_type, quantity, status, filled_qty, remaining_qty,
+                avg_fill_price, submitted_at, last_status_at
+            ) VALUES ($1, $2, $3, 'MES', 'SELL', 'MKT', $4, 'Filled', $4, 0, $5, NOW(), NOW())
+            """,
+            secrets.randbits(62),
+            exit_oid,
+            trade_id,
+            qty,
+            Decimal(str(exit_price_fill)),
+        )
+        await conn.execute(
+            """
+            INSERT INTO ibkr_executions (
+                keryx_trade_id, ibkr_exec_id, ibkr_order_id, ibkr_perm_id,
+                acct_number, ticker, side, quantity, price, avg_price, cum_qty,
+                exchange, executed_at
+            ) VALUES ($1, $2, $3, $4, 'TEST', 'MES', 'SLD', $5, $6, $6, $5, 'GLOBEX', NOW())
+            """,
+            trade_id,
+            f"test-exec-{trade_id}",
+            exit_oid,
+            secrets.randbits(62),
+            qty,
+            Decimal(str(exit_price_fill)),
+        )
+    return trade_id, exit_oid
+
+
+class TestFinalizeFanOutSerialized:
+    @pytest.mark.asyncio
+    async def test_concurrent_finalize_triggers_write_one_priced_exit(self, unit_db_pool):
+        """Regression for trade d4c5bc3e (2026-05-22).
+
+        A single Path-3 MKT exit fill triggered finalize from several
+        concurrent asyncio tasks: the fill-side callback, the exit order's
+        own terminal hook, and the four cancelled-bracket terminal hooks
+        (each passing fallback price 0.0 because cancelled legs report
+        avg_fill_price=NULL). Without per-trade serialization plus the
+        0.0-fallback defer, this fanned a 2-contract exit into 10 trade_exits
+        rows — four of them at $0.00 (-29581 pts). Fire all six triggers
+        concurrently and assert exactly one correctly-priced row.
+        """
+        trade_id, exit_oid = await _seed_closing_with_exit_leg(unit_db_pool, exit_price_fill=6045.5)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await asyncio.gather(
+                svc.finalize_close(trade_id, 6045.5),
+                svc._finalize_if_ready(trade_id, 6045.5),
+                svc._finalize_if_ready(trade_id, 0.0),
+                svc._finalize_if_ready(trade_id, 0.0),
+                svc._finalize_if_ready(trade_id, 0.0),
+                svc._finalize_if_ready(trade_id, 0.0),
+            )
+
+            async with unit_db_pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT quantity, exit_price, ibkr_exit_order_id, pnl_points "
+                    "FROM trade_exits WHERE trade_id = $1",
+                    trade_id,
+                )
+            assert len(rows) == 1, f"expected exactly 1 exit row, got {len(rows)}"
+            assert float(rows[0]["exit_price"]) == 6045.5
+            assert int(rows[0]["quantity"]) == 2
+            assert rows[0]["ibkr_exit_order_id"] == exit_oid
+            assert float(rows[0]["pnl_points"]) == pytest.approx(-4.5)
+
+            row = await _trade(unit_db_pool, trade_id)
+            assert row["status"] == "closed"
+            assert row["remaining_quantity"] == 0
+            assert float(row["exit_price"]) == 6045.5
+            # Trade-level P&L must not double. The fan-out's last _execute_close
+            # summed the already-written duplicate rows into the total — trade
+            # 828bcd70 (2026-05-22) closed showing pnl_points=-47.50 instead of
+            # -23.75. Serialized finalize runs _execute_close once with zero
+            # prior exits, so the per-contract pnl is computed clean.
+            assert float(row["pnl_points"]) == pytest.approx(-4.5)
+        finally:
+            await _cleanup(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_finalize_if_ready_zero_fallback_defers_no_exit_row(self, unit_db_pool):
+        """A lone cancelled-bracket closure hook (fallback 0.0, no priced exit
+        rows yet) must defer: no trade_exits row, trade stays 'closing'. The
+        fill-side finalize prices it later."""
+        trade_id, _ = await _seed_closing_with_exit_leg(unit_db_pool, exit_price_fill=6045.5)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            result = await svc._finalize_if_ready(trade_id, 0.0)
+            assert result is None
+
+            async with unit_db_pool.acquire() as conn:
+                count = await conn.fetchval(
+                    "SELECT count(*) FROM trade_exits WHERE trade_id = $1", trade_id
+                )
+            assert count == 0, "cancelled-leg 0.0 fallback must not write an exit row"
+
+            row = await _trade(unit_db_pool, trade_id)
+            assert row["status"] == "closing"
+        finally:
+            await _cleanup(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_finalize_if_ready_positive_fallback_finalizes(self, unit_db_pool):
+        """The exit order's own terminal hook carries a real avg_fill_price.
+        With no priced exit rows yet, that positive fallback IS used to
+        finalize — confirming the defer guard only suppresses non-positive
+        fallbacks, never a genuine fill price."""
+        trade_id, exit_oid = await _seed_closing_with_exit_leg(unit_db_pool, exit_price_fill=6045.5)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            result = await svc._finalize_if_ready(trade_id, 6045.5)
+            assert result is not None
+
+            async with unit_db_pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT exit_price, ibkr_exit_order_id FROM trade_exits WHERE trade_id = $1",
+                    trade_id,
+                )
+            assert len(rows) == 1
+            assert float(rows[0]["exit_price"]) == 6045.5
+            assert rows[0]["ibkr_exit_order_id"] == exit_oid
+
+            row = await _trade(unit_db_pool, trade_id)
+            assert row["status"] == "closed"
         finally:
             await _cleanup(unit_db_pool, trade_id)

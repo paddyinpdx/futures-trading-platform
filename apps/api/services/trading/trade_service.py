@@ -19,6 +19,7 @@ Usage:
     trade = await trade_service.close_trade(trade_id, reason, exit_price)
 """
 
+import asyncio
 import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -112,6 +113,35 @@ if TYPE_CHECKING:
 
 # Module-level set to prevent repeated alerts for trades stuck in closing state
 _closing_alerted: set[UUID] = set()
+
+
+# Per-trade finalize serialization. A single Path-3 exit fill triggers
+# finalize from several concurrent asyncio tasks: the execDetails fill
+# callback, plus the reactive closure hook fired once per leg transitioning
+# into a terminal IBKR status (the exit MKT order AND every cancelled bracket
+# child). Each task ran loop.create_task'd, interleaving at every await, so
+# they all read status='closing' before any close_trade committed and each
+# wrote its own trade_exits row — trade d4c5bc3e (2026-05-22) fanned a single
+# 2-contract exit into 10 rows. This lock makes the read-status → write-exit →
+# flip-to-closed sequence atomic per trade so only the first finalize wins;
+# the rest re-read status='closed' and bail. An in-process lock suffices: only
+# the single API process holding the IBKR connection runs these event-driven
+# finalizes (the stuck-closing reconciler runs in that same process too).
+_finalize_locks: dict[UUID, asyncio.Lock] = {}
+
+
+def _get_finalize_lock(trade_id: UUID) -> asyncio.Lock:
+    """Get-or-create the per-trade finalize lock.
+
+    Safe without its own guard: the get-or-create has no await between the
+    lookup and the insert, so it is atomic under asyncio's single-threaded
+    scheduling.
+    """
+    lock = _finalize_locks.get(trade_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _finalize_locks[trade_id] = lock
+    return lock
 
 
 def _strip_fvg_price_suffix(level_name: str) -> str:
@@ -1321,8 +1351,22 @@ class TradeService:
                 float(e.get("quantity") or 0) * float(e.get("exit_price") or 0) for e in exits
             )
             exit_price = notional / total_qty
-        else:
+        elif fallback_exit_price and fallback_exit_price > 0:
             exit_price = fallback_exit_price
+        else:
+            # This closure hook fired from a cancelled bracket leg, which never
+            # filled — its avg_fill_price is NULL, so the terminal-status
+            # callback passes fallback 0.0. Pricing the close from that wrote
+            # $0.00 exit rows (trade d4c5bc3e, 2026-05-22: four phantom rows at
+            # -29581 pts). Defer: the fill-side finalize_close prices the close
+            # from the real exit execution; if that path is missed entirely, the
+            # stuck-closing reconciler computes the VWAP and finalizes directly.
+            log_debug(
+                f"_finalize_if_ready: deferring finalize for trade {trade_id} — no "
+                f"priced exit rows and fallback price non-positive "
+                f"({fallback_exit_price}); awaiting fill-side finalize."
+            )
+            return None
 
         return await self.finalize_close(trade_id, exit_price)
 
@@ -1335,6 +1379,12 @@ class TradeService:
         `exit_reason` column (populated by _send_market_exit at placement)
         and delegates to _execute_close.
 
+        Serialized per trade via _get_finalize_lock so the several concurrent
+        finalize triggers for one exit fill (fill callback + per-leg terminal
+        closure hooks) cannot each write a trade_exits row. The first holder
+        closes the trade; the rest re-read status='closed' inside
+        _finalize_close_impl and bail.
+
         Args:
             trade_id: ID of the closing trade
             fill_price: IBKR volume-weighted average fill price
@@ -1342,11 +1392,24 @@ class TradeService:
         Returns:
             Closed trade dict, or None if trade not in closing state
         """
+        async with _get_finalize_lock(trade_id):
+            return await self._finalize_close_impl(trade_id, fill_price)
+
+    async def _finalize_close_impl(self, trade_id: UUID, fill_price: float) -> Optional[TradeRow]:
         trade = await self.trade_repo.get_trade_by_id(trade_id)
-        if not trade or trade.get("status") not in ("closing", "open"):
+        if not trade:
+            log_warning(f"finalize_close: trade {trade_id} not found")
+            return None
+        status = trade.get("status")
+        if status in ("closed", "cancelled"):
+            log_debug(
+                f"finalize_close: trade {trade_id} already {status} "
+                f"(idempotent finalize loser under lock); skipping"
+            )
+            return None
+        if status not in ("closing", "open"):
             log_warning(
-                f"finalize_close: trade {trade_id} not in closing/open state "
-                f"(status={trade.get('status') if trade else 'not found'})"
+                f"finalize_close: trade {trade_id} not in closing/open state (status={status})"
             )
             return None
 

@@ -62,6 +62,9 @@ IssueKind = Literal[
 
 # IBKR statuses that mean "the order is currently working/protective at the broker."
 _ALIVE_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
+# The terminal status that means a child actually executed (vs. Cancelled). A
+# Filled bracket child closed its contract; a Cancelled one may have left it naked.
+_FILLED_STATUS = "Filled"
 
 
 @dataclass
@@ -824,25 +827,42 @@ class IBKRPositionsReconciliationService:
                 )
                 continue
 
-            # Check each open bracket's SL+TP in parallel.
-            alive_results = await asyncio.gather(
+            # Fetch each open bracket's SL+TP broker status in parallel.
+            oid_pairs = [
+                (b.get("ibkr_stop_order_id"), b.get("ibkr_tp_order_id")) for b in open_brackets
+            ]
+            status_results = await asyncio.gather(
                 *(
                     asyncio.gather(
-                        self._order_is_alive(b.get("ibkr_stop_order_id")),
-                        self._order_is_alive(b.get("ibkr_tp_order_id")),
+                        self._ibkr.get_order_status(int(stop_oid)) if stop_oid else _none_status(),
+                        self._ibkr.get_order_status(int(tp_oid)) if tp_oid else _none_status(),
                     )
-                    for b in open_brackets
+                    for stop_oid, tp_oid in oid_pairs
                 )
             )
-            unprotected: list[dict[str, object]] = [
-                {
-                    "tp_rank": b.get("tp_rank"),
-                    "ibkr_stop_order_id": b.get("ibkr_stop_order_id"),
-                    "ibkr_tp_order_id": b.get("ibkr_tp_order_id"),
-                }
-                for b, (stop_alive, tp_alive) in zip(open_brackets, alive_results, strict=True)
-                if not stop_alive and not tp_alive
-            ]
+            unprotected: list[dict[str, object]] = []
+            for b, (stop_status, tp_status) in zip(open_brackets, status_results, strict=True):
+                s_status = stop_status.get("status") if stop_status else None
+                t_status = tp_status.get("status") if tp_status else None
+                # A Filled SL/TP means this bracket's contract was already
+                # exited at IBKR via its native bracket child — the bracket
+                # holds no position, so "neither child alive" is expected, not
+                # naked. Trade 9e70be0f (2026-05-22) repeatedly paged because a
+                # bracket whose TP had filled (sibling SL auto-cancelled) was
+                # flagged unprotected while the live position lived entirely on
+                # the other bracket, whose SL was alive the whole time.
+                # (Each bracket carries one contract, so a Filled child closes
+                # the whole bracket — no partial-fill residue to protect.)
+                if s_status == _FILLED_STATUS or t_status == _FILLED_STATUS:
+                    continue
+                if s_status not in _ALIVE_STATUSES and t_status not in _ALIVE_STATUSES:
+                    unprotected.append(
+                        {
+                            "tp_rank": b.get("tp_rank"),
+                            "ibkr_stop_order_id": b.get("ibkr_stop_order_id"),
+                            "ibkr_tp_order_id": b.get("ibkr_tp_order_id"),
+                        }
+                    )
             if not unprotected:
                 continue
 
@@ -1050,13 +1070,6 @@ class IBKRPositionsReconciliationService:
             f"reconciler self-healed after user manually flattened at IBKR"
         )
         return None
-
-    async def _order_is_alive(self, order_id: str | int | None) -> bool:
-        """True iff IBKR reports order_id as currently working/protective."""
-        if not order_id:
-            return False
-        status = await self._ibkr.get_order_status(int(order_id))
-        return bool(status and status.get("status") in _ALIVE_STATUSES)
 
     async def _collect_known_order_ids(
         self,

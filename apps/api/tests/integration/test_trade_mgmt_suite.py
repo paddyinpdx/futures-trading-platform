@@ -294,6 +294,24 @@ async def _trade_status(main: Any, trade_id: str) -> str | None:
     return row["status"] if row else None
 
 
+async def _trade_remaining(main: Any, trade_id: str) -> int | None:
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT remaining_quantity FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
+    return int(row["remaining_quantity"]) if row else None
+
+
+async def _trade_pnl_points(main: Any, trade_id: str) -> float | None:
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT pnl_points FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
+    return float(row["pnl_points"]) if row and row["pnl_points"] is not None else None
+
+
 async def _trade_exits(main: Any, trade_id: str) -> list[dict[str, Any]]:
     pool = main._get_db_pool()
     async with pool.acquire() as conn:
@@ -787,9 +805,15 @@ class TestCloseTrade:
         status = await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "closed")
         assert status == "closed", status
         exits = await _trade_exits(main, trade_id)
-        assert exits, "no trade_exits rows after close"
-        for ex in exits:
-            assert ex["ibkr_exit_order_id"] is not None, ex
+        # No fan-out: a single 2-contract exit fill books exactly ONE row,
+        # never one-per-cancelled-bracket-child (trades d4c5bc3e / 828bcd70,
+        # 2026-05-22, where concurrent finalize triggers each wrote a row).
+        assert len(exits) == 1, f"full close must book exactly one exit row, got {exits}"
+        assert exits[0]["ibkr_exit_order_id"] is not None, exits[0]
+        assert int(exits[0]["quantity"]) == 2, exits[0]
+        # Trade-level P&L is computed once (not summed across duplicate rows):
+        # entry 28937 → exit 28940 long = +3.0 pts, not doubled.
+        assert await _trade_pnl_points(main, trade_id) == pytest.approx(3.0)
 
     async def test_partial_close_on_bracketed_rejected_no_broker(self, app):
         """Sad: partial close on a bracketed trade is unsupported → 400,
@@ -1067,3 +1091,80 @@ class TestNoVestigialRemainder:
             targets,
         )
         assert all(int(t.get("quantity", 0) or 0) > 0 for t in targets), targets
+
+
+# =====================================================================
+# UNPROTECTED-POSITION RECONCILER — regression for prod trade 9e70be0f
+# (2026-05-22). One bracket closed via its native TP fill (sibling SL
+# auto-cancelled); the live position lived entirely on the OTHER bracket,
+# whose SL was alive the whole time. The reconciler nonetheless paged
+# "unprotected position" every poll because the closed bracket had neither
+# SL nor TP alive — it failed to recognize that a Filled child means the
+# bracket's contract was exited, not left naked.
+# =====================================================================
+
+
+async def _unprotected_issues(main: Any, trade_id: str) -> list[Any]:
+    """Run the reconciler's unprotected-position check against real FakeIB order
+    statuses, mirroring how run_once() builds its inputs. Returns the
+    unprotected_position issues for the trade."""
+    from services.ibkr_positions_reconciliation_service import (
+        IBKRPositionsReconciliationService,
+    )
+
+    engine = main._get_trading_engine()
+    recon = IBKRPositionsReconciliationService(
+        main._get_ibkr_client(),
+        engine.trade_repo,
+        contracts={"MNQ"},
+        executions_repo=engine.repos.ibkr_executions,
+        trade_service=engine,
+    )
+    open_trades = [
+        t
+        for t in await engine.trade_repo.get_active_trades()
+        if t.get("status") == "open" and not t.get("backtest_run_id")
+    ]
+    bracket_map = await engine.trade_repo.get_brackets_for_trades([UUID(trade_id)])
+    issues = await recon._check_unprotected_positions(open_trades, bracket_map)
+    return [i for i in issues if i.kind == "unprotected_position"]
+
+
+class TestUnprotectedPositionReconciler:
+    async def test_closed_bracket_not_flagged_unprotected(self, app):
+        """RED before fix: a bracket whose TP filled (SL auto-cancelled) is
+        flagged as a naked position. GREEN after: a Filled child marks the
+        bracket closed, so only genuinely-cancelled-both-children brackets
+        page."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+
+        # Close ONE bracket via its native TP child; FakeIB auto-cancels the
+        # sibling SL. remaining 2 -> 1, trade stays open; the other bracket's
+        # SL+TP remain alive at the broker.
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+        fake.fill_order(tp_oids[0], price=28947.00)
+        remaining = await _poll(lambda: _trade_remaining(main, trade_id), lambda r: r == 1)
+        assert remaining == 1, remaining
+        assert await _trade_status(main, trade_id) == "open"
+
+        naked = await _unprotected_issues(main, trade_id)
+        assert naked == [], f"closed bracket (TP filled) wrongly flagged unprotected: {naked}"
+
+    async def test_genuinely_naked_bracket_still_flagged(self, app):
+        """Guards against over-suppression: if BOTH a bracket's children are
+        Cancelled (not Filled) while the position is still open, that is a real
+        naked position and MUST still page."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+
+        # Cancel one bracket's SL and TP at the broker WITHOUT filling either —
+        # the contract stays open but unprotected (the bdb706db pattern).
+        # cancel_bracket_children sets the FakeIB statuses synchronously.
+        entry_oids = await _order_ids(main, trade_id, "entry")
+        fake.cancel_bracket_children(entry_oids[0])
+        assert await _trade_status(main, trade_id) == "open"
+        assert await _trade_remaining(main, trade_id) == 2
+
+        naked = await _unprotected_issues(main, trade_id)
+        assert len(naked) == 1, f"genuinely naked bracket must page exactly once: {naked}"
