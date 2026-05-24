@@ -1909,3 +1909,46 @@ if barstate.islast and not na(monitorTable)
         table.cell(monitorTable, 1, formingTopRow + 5, str.tostring(fZoneLower, "#.##"), text_size=size.small)
         table.cell(monitorTable, 0, formingTopRow + 6, htfLabel + " Zone Height", text_size=size.small)
         table.cell(monitorTable, 1, formingTopRow + 6, str.tostring(fZoneHeight, "#.##"), text_size=size.small)
+
+// ============================================================================
+// FIRST AM FVG — the first 3-bar FVG that forms in the 06:31-07:30 PT window
+// each day. One box per day, drawn on the chart TF and extended through the
+// session. Visual only. Window fixed to PST 06:31-07:30, which is exactly
+// equivalent to the source's 09:31-10:30 ET (skips the 09:30 ET opening bar).
+// On a 1m chart this is a 1m FVG; on 5m, a 5m FVG.
+// ============================================================================
+grpAmFvg = "First AM FVG (06:31-07:30 PT)"
+showAmFvg      = input.bool(true, "Show First AM FVG", group=grpAmFvg)
+amFvgLookback  = input.int(5, "History (Days)", minval=1, maxval=10, group=grpAmFvg)
+amFvgBoxCol    = input.color(color.new(color.yellow, 85), "Box", group=grpAmFvg)
+amFvgBorderCol = input.color(color.new(color.yellow, 60), "Border", group=grpAmFvg)
+amFvgTxtCol    = input.color(color.new(color.gray, 50), "Text", group=grpAmFvg)
+
+var array<box> amFvgBoxes = array.new_box()
+var bool amFvgFoundToday = false
+var int  amFvgDay = na
+
+amFvgPtDay = dayofmonth(time, "America/Los_Angeles")
+if ta.change(amFvgPtDay) != 0
+    amFvgFoundToday := false
+    amFvgDay := amFvgPtDay
+
+// Window checked on the middle bar of the 3-bar pattern ([2]).
+amFvgInWin = not na(time(timeframe.period, "0631-0730", "America/Los_Angeles")[2])
+amFvgBull  = low[1] > high[3] and close[2] > open[2]
+amFvgBear  = high[1] < low[3] and close[2] < open[2]
+
+if showAmFvg and amFvgInWin and not amFvgFoundToday and (amFvgBull or amFvgBear) and timeframe.isintraday
+    amFvgFoundToday := true
+    amFvgDay := amFvgPtDay
+    float amTop = amFvgBull ? low[1]  : low[3]
+    float amBot = amFvgBull ? high[3] : high[1]
+    array.unshift(amFvgBoxes, box.new(left=time[2], top=amTop, right=time, bottom=amBot, xloc=xloc.bar_time, bgcolor=amFvgBoxCol, border_color=amFvgBorderCol, text="1st AM FVG", text_color=amFvgTxtCol, text_size=size.normal, text_halign=text.align_center, text_valign=text.align_center))
+    while array.size(amFvgBoxes) > amFvgLookback
+        box.delete(array.pop(amFvgBoxes))
+
+// Extend the current day's box rightward until ~1h past RTH close (14:00 PT).
+if array.size(amFvgBoxes) > 0 and timeframe.isintraday and amFvgPtDay == amFvgDay
+    amFvgPtHm = hour(time, "America/Los_Angeles") * 100 + minute(time, "America/Los_Angeles")
+    if amFvgPtHm <= 1400
+        box.set_right(array.get(amFvgBoxes, 0), time)
