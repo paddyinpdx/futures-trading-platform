@@ -1,0 +1,770 @@
+// PB Market Context — one table for market context + timing.
+//
+// Merge of two former indicators into a single table so there is one place to
+// look:
+//   - Countdown + Volatility Regime (was: PB VolReg w/ Countdown)
+//   - Session Character / Range vs Trend (was: PB Session Character)
+//
+// The two readings are orthogonal and shown side by side, never blended:
+//   Volatility = how BIG the moves are (ATR vs absolute + time-of-day baseline)
+//   Character  = what SHAPE the moves have (range rotation vs directional trend)
+//
+// Both run in RTH and the overnight (ON) session, each with its own baseline /
+// session segment, so the table is consistent whenever a session is active.
+// Character is anchored to a fixed TF (default 5m) via request.security, so the
+// verdict is identical on any chart TF. In RTH only, an AM→PM session-character
+// change is detected from price — a value-area breakout AND a confirming BOS,
+// held for changeConfirmBars — never from a clock time; the 09:45–10:15 PT window
+// is a visual ⏳ flag, and the day's arc shows in the Character cell tooltip.
+//
+// Structure detection is shared with smc-gamma-etf-combo via
+// PBUtilsLib.market_structure(). Chart drawing (optional vol bg tint, SL hint
+// bands, 1m focus warning) is inherited from the vol-regime indicator; the
+// Character half contributes table rows + its tooltip only.
+//
+// Run on a 5m MES1!/MNQ1! chart. Design ref: plans/session-character-detection.md
+
+//@version=6
+indicator(title='PB Market Context', shorttitle='PB MktCtx', overlay=true)
+
+import paddyinpdx/PBUtilsLib/47 as utils
+
+PT = 'America/Los_Angeles'
+
+// =================================================================
+// Inputs — Volatility Regime
+// =================================================================
+grpAtr = 'Vol: ATR / Baseline'
+atrPeriod = input.int(15, 'ATR Period', minval=1, group=grpAtr,
+     tooltip='Bars in the ATR window. Default 15 (SPX 0DTE). For MNQ FVGREV use 14.')
+atrTimeframe = input.string('1', 'ATR Timeframe', options=['1', '5'], group=grpAtr,
+     tooltip='ATR computation timeframe. Default 1m (SPX 0DTE). For MNQ FVGREV use 5m.')
+resetAtRthOpen = input.bool(true, 'Reset ATR at RTH Open', group=grpAtr,
+     tooltip='When true, ATR starts fresh at 06:30 PT each day. Default true (SPX 0DTE). For MNQ FVGREV set false.')
+baselineSessions = input.int(20, 'Baseline Sessions', minval=3, maxval=60, group=grpAtr,
+     tooltip='Past RTH sessions averaged at the same time-of-day for the baseline.')
+
+grpRegime = 'Vol: Regime Thresholds'
+absElevatedPtsMes = input.float(40.0, 'ELEVATED ATR (MES pts, 5m)', minval=1.0, step=1.0, group=grpRegime,
+     tooltip='Absolute ATR (in MES-5m points; auto-scaled 2.5× for MNQ, 0.5× on 1m ATR) at/above which regime ≥ ELEVATED.')
+absExtremePtsMes = input.float(60.0, 'EXTREME ATR (MES pts, 5m)', minval=1.0, step=1.0, group=grpRegime,
+     tooltip='Absolute ATR (in MES-5m points; auto-scaled 2.5× for MNQ, 0.5× on 1m ATR) at/above which regime = EXTREME.')
+ratioElevated = input.float(1.3, 'ELEVATED Ratio (vs baseline)', minval=1.0, step=0.05, group=grpRegime)
+ratioExtreme = input.float(1.8, 'EXTREME Ratio (vs baseline)', minval=1.0, step=0.05, group=grpRegime)
+absElevatedPtsMesOn = input.float(20.0, 'ON ELEVATED ATR (MES pts, 5m)', minval=1.0, step=1.0, group=grpRegime,
+     tooltip='Absolute ATR threshold for the overnight session (ON volatility runs lower than RTH). Same auto-scaling as RTH; ratio thresholds are shared. Needs its own tuning.')
+absExtremePtsMesOn = input.float(35.0, 'ON EXTREME ATR (MES pts, 5m)', minval=1.0, step=1.0, group=grpRegime,
+     tooltip='Absolute ATR threshold for the overnight session.')
+
+// =================================================================
+// Inputs — Session Character
+// =================================================================
+grpSession = 'Session: Character'
+anchorTF = input.string('5', 'Anchor Timeframe', options=['1', '3', '5', '15'], group=grpSession,
+     tooltip='Session character is computed on this TF via request.security, so the verdict is identical regardless of chart TF. Default 5m.')
+earlySess = input.session('0630-0650', 'Early-bias window (PT)', group=grpSession,
+     tooltip='At the end of this window the open-vs-prior-value-area lean is snapshotted once (≈06:50 PT, close of the 06:45 candle — the first ~15-20 min) and then held for the session.')
+changeWinSess = input.session('0945-1015', 'Change-watch window (PT)', group=grpSession,
+     tooltip='Visual ⏳ flag only — the high-probability window for a session-character change (09:45–10:15 PT). Detection is purely price-based and not gated by this window.')
+
+grpClassify = 'Session: Classifier'
+sessAtrLen = input.int(14, 'Session ATR Length', minval=1, group=grpClassify,
+     tooltip='ATR used only as the scale unit for the ATR-relative range/trend metrics.')
+minClassifyBars = input.int(6, 'Min Bars Before Verdict', minval=1, group=grpClassify,
+     tooltip='Show FORMING until this many bars into a segment.')
+tauHi = input.float(0.58, 'TREND Threshold', minval=0.5, maxval=1.0, step=0.01, group=grpClassify)
+tauLo = input.float(0.42, 'RANGE Threshold', minval=0.0, maxval=0.5, step=0.01, group=grpClassify,
+     tooltip='Between the two thresholds the verdict holds (hysteresis).')
+changeConfirmBars = input.int(3, 'Session Change Confirm Bars', minval=1, group=grpClassify,
+     tooltip='A value-area breakout must hold this many bars beyond the boundary (without re-entering value) before a session-character change commits. Filters transient false breakouts.')
+
+grpMetrics = 'Session: Metric Calibration (ATR-relative)'
+erRangeMax = input.float(0.30, 'Efficiency: range ceiling', minval=0.0, maxval=1.0, step=0.05, group=grpMetrics)
+erTrendMin = input.float(0.55, 'Efficiency: trend floor', minval=0.0, maxval=1.0, step=0.05, group=grpMetrics)
+pocDriftTrend = input.float(0.75, 'POC drift = trend (×ATR)', minval=0.1, step=0.05, group=grpMetrics)
+vwapSlopeTrend = input.float(0.20, 'VWAP slope = trend (×ATR/bar)', minval=0.01, step=0.01, group=grpMetrics)
+slopeLen = input.int(6, 'VWAP Slope Lookback (bars)', minval=1, group=grpMetrics)
+breakAtrMult = input.float(0.5, 'VA Break Confirm (×ATR)', minval=0.0, step=0.1, group=grpMetrics)
+swingLen = input.int(50, 'Swing Structure Length', minval=10, group=grpMetrics)
+internalLen = input.int(5, 'Internal Structure Length', minval=1, group=grpMetrics)
+pocStartBars = input.int(3, 'Bars Before POC-Drift Anchor', minval=1, group=grpMetrics)
+
+grpWeights = 'Session: Component Weights'
+wEr     = input.float(0.30, 'Efficiency', minval=0.0, step=0.05, group=grpWeights)
+wAccept = input.float(0.20, 'VA Acceptance', minval=0.0, step=0.05, group=grpWeights)
+wPoc    = input.float(0.15, 'POC Drift', minval=0.0, step=0.05, group=grpWeights)
+wVwap   = input.float(0.15, 'VWAP', minval=0.0, step=0.05, group=grpWeights)
+wStruct = input.float(0.05, 'Swing Structure', minval=0.0, step=0.05, group=grpWeights)
+wBreak  = input.float(0.10, 'VA Break', minval=0.0, step=0.05, group=grpWeights)
+wOpen   = input.float(0.05, 'Open Lean', minval=0.0, step=0.05, group=grpWeights)
+
+// =================================================================
+// Inputs — Display + Countdown + Focus
+// =================================================================
+grpDisplay = 'Display'
+showTable = input.bool(true, 'Show Table', group=grpDisplay)
+positionStr = input.string('Bottom Right', 'Table Position', options=['Top Right','Top Left','Middle Right','Bottom Right','Bottom Left'], group=grpDisplay)
+showBgTint = input.bool(false, 'Vol Background Tint when ≥ ELEVATED', group=grpDisplay)
+showSlBands = input.bool(true, 'Show Stop Hint Bands on Chart', group=grpDisplay,
+     tooltip='Plot ±(multiplier × ATR) lines that trail price — red above (short stop), green below (long stop). Shown whenever a session (RTH or ON) is active.')
+slMultiplier = input.float(1.5, 'Stop Hint Multiplier (× ATR)', minval=0.5, step=0.1, group=grpDisplay,
+     tooltip='Suggested stop distance = multiplier × current ATR.')
+showFlipAlert = input.bool(false, 'Alert on Session Verdict Flip', group=grpDisplay)
+
+grpCountdown = 'Countdown'
+showCountdown = input.bool(true, 'Show Countdown', group=grpCountdown)
+countdownSize = input.string('Large', 'Countdown Size', options=['Tiny','Small','Normal','Large','Huge'], group=grpCountdown)
+countdownColor = input.color(color.black, 'Countdown Text Color', group=grpCountdown)
+enableCloseAlert = input.bool(true, 'Alert on Candle Close', group=grpCountdown,
+     tooltip='Fires once per 5m+ candle close.')
+
+// =================================================================
+// Compute — Vol Regime
+// =================================================================
+ptsScale = utils.get_vol_regime_point_scale()
+tfScale = atrTimeframe == '1' ? 0.5 : 1.0
+absElevatedPts = absElevatedPtsMes * ptsScale * tfScale
+absExtremePts  = absExtremePtsMes  * ptsScale * tfScale
+absElevatedPtsOn = absElevatedPtsMesOn * ptsScale * tfScale
+absExtremePtsOn  = absExtremePtsMesOn  * ptsScale * tfScale
+
+// Resets at the open of whichever session is active (RTH or ON) and accumulates
+// within it, so the regime ATR is session-scoped for both.
+f_atr_reset(simple int period) =>
+    var float prev_close = na
+    var array<float> tr_buf = array.new<float>()
+    bool in_rth = utils.is_rth_session()
+    bool in_on  = utils.is_on_session()
+    bool in_sess = in_rth or in_on
+    int  sess_code = in_rth ? 1 : in_on ? 2 : 0
+    bool new_session = ta.change(sess_code) != 0 and in_sess
+    if new_session
+        array.clear(tr_buf)
+        prev_close := na
+    float out_val = na
+    if in_sess
+        if not na(prev_close)
+            float tr = math.max(high - low, math.abs(high - prev_close), math.abs(low - prev_close))
+            array.push(tr_buf, tr)
+            if array.size(tr_buf) > period
+                array.shift(tr_buf)
+            if array.size(tr_buf) >= 3
+                out_val := array.avg(tr_buf)
+        prev_close := close
+    [out_val, array.size(tr_buf)]
+
+atrContinuous = request.security(syminfo.tickerid, atrTimeframe, ta.atr(atrPeriod), barmerge.gaps_off, barmerge.lookahead_on)
+[atrResetVal, warmupBars] = request.security(syminfo.tickerid, atrTimeframe, f_atr_reset(atrPeriod), barmerge.gaps_off, barmerge.lookahead_on)
+
+atr5m = resetAtRthOpen ? atrResetVal : atrContinuous
+bool isWarmingUp = resetAtRthOpen and warmupBars < atrPeriod
+
+bool inRthNow = utils.is_rth_session()
+bool inOnNow  = utils.is_on_session()
+[atrR, baseR, ratioR, regR, filledR] = utils.vol_regime_data(atr5m, baselineSessions, absElevatedPts, absExtremePts, ratioElevated, ratioExtreme, 'RTH')
+[atrO, baseO, ratioO, regO, filledO] = utils.vol_regime_data(atr5m, baselineSessions, absElevatedPtsOn, absExtremePtsOn, ratioElevated, ratioExtreme, 'ON')
+float atrVal      = inRthNow ? atrR : inOnNow ? atrO : na
+float baselineVal = inRthNow ? baseR : inOnNow ? baseO : na
+float ratio       = inRthNow ? ratioR : inOnNow ? ratioO : na
+string regime     = inRthNow ? regR : inOnNow ? regO : 'NONE'
+
+// =================================================================
+// Compute — Countdown
+// =================================================================
+getCountdownSize(string s) =>
+    switch s
+        'Tiny'   => size.tiny
+        'Small'  => size.small
+        'Normal' => size.normal
+        'Large'  => size.large
+        'Huge'   => size.huge
+        =>          size.large
+
+f_seconds_to_time(float seconds) =>
+    int tf_sec = timeframe.in_seconds()
+    if tf_sec >= 86400
+        float days  = math.floor(seconds / 86400)
+        float hours = math.floor((seconds % 86400) / 3600)
+        float mins  = math.floor((seconds % 3600) / 60)
+        float secs  = math.floor(seconds % 60)
+        str.tostring(days) + 'd ' + (hours < 10 ? '0' : '') + str.tostring(hours) + ':' + (mins < 10 ? '0' : '') + str.tostring(mins) + ':' + (secs < 10 ? '0' : '') + str.tostring(secs)
+    else if tf_sec >= 3600
+        float hours = math.floor(seconds / 3600)
+        float mins  = math.floor((seconds % 3600) / 60)
+        float secs  = math.floor(seconds % 60)
+        if timeframe.period == '60'
+            str.tostring(mins) + ':' + (secs < 10 ? '0' : '') + str.tostring(secs)
+        else
+            str.tostring(hours) + ':' + (mins < 10 ? '0' : '') + str.tostring(mins) + ':' + (secs < 10 ? '0' : '') + str.tostring(secs)
+    else
+        float mins = math.floor(seconds / 60)
+        float secs = math.floor(seconds % 60)
+        str.tostring(mins) + ':' + (secs < 10 ? '0' : '') + str.tostring(secs)
+
+getTimeframeString() =>
+    int sec = timeframe.in_seconds()
+    sec < 60      ? str.tostring(sec) + 's' :
+     sec < 3600   ? str.tostring(sec / 60) + 'm' :
+     sec < 86400  ? str.tostring(sec / 3600) + 'h' :
+     sec < 604800 ? str.tostring(sec / 86400) + 'D' :
+     str.tostring(sec / 604800) + 'W'
+
+getCountdownBg(float secondsRemaining) =>
+    float pctRemaining = secondsRemaining / timeframe.in_seconds()
+    pctRemaining > 0.66 ? color.new(color.green, 30) :
+     pctRemaining > 0.33 ? color.new(color.yellow, 30) :
+     color.new(color.red, 30)
+
+float secondsRemaining = math.max(0, (time_close - timenow) / 1000)
+
+// =================================================================
+// Compute — Session Character (anchored to anchorTF via request.security)
+// =================================================================
+add_bar_to_profile(map<float, float> m, float bar_low, float bar_high, float bar_vol) =>
+    float lo = math.round(bar_low / syminfo.mintick) * syminfo.mintick
+    float hi = math.round(bar_high / syminfo.mintick) * syminfo.mintick
+    int num_levels = math.max(1, math.round((hi - lo) / syminfo.mintick) + 1)
+    float vol_per_level = bar_vol / num_levels
+    for i = 0 to num_levels - 1
+        float p = lo + i * syminfo.mintick
+        float existing = m.contains(p) ? m.get(p) : 0.0
+        m.put(p, existing + vol_per_level)
+
+compute_va(map<float, float> m, float total) =>
+    array<float> prices = m.keys()
+    int n = prices.size()
+    float poc = na
+    float vah = na
+    float val = na
+    if n > 0 and total > 0
+        float max_vol = 0.0
+        float poc_price = na
+        for i = 0 to n - 1
+            float p = prices.get(i)
+            float v = m.get(p)
+            if v > max_vol
+                max_vol := v
+                poc_price := p
+        prices.sort()
+        int poc_idx = 0
+        for i = 0 to n - 1
+            if prices.get(i) == poc_price
+                poc_idx := i
+                break
+        float va_vol = max_vol
+        float va_target = total * 0.70
+        int lo_idx = poc_idx
+        int hi_idx = poc_idx
+        while va_vol < va_target and (lo_idx > 0 or hi_idx < n - 1)
+            float vol_below = lo_idx > 0 ? m.get(prices.get(lo_idx - 1)) : 0.0
+            float vol_above = hi_idx < n - 1 ? m.get(prices.get(hi_idx + 1)) : 0.0
+            if vol_above >= vol_below
+                if hi_idx < n - 1
+                    hi_idx += 1
+                    va_vol += m.get(prices.get(hi_idx))
+                else if lo_idx > 0
+                    lo_idx -= 1
+                    va_vol += m.get(prices.get(lo_idx))
+            else
+                if lo_idx > 0
+                    lo_idx -= 1
+                    va_vol += m.get(prices.get(lo_idx))
+                else if hi_idx < n - 1
+                    hi_idx += 1
+                    va_vol += m.get(prices.get(hi_idx))
+        poc := poc_price
+        vah := prices.get(hi_idx)
+        val := prices.get(lo_idx)
+    [poc, vah, val]
+
+f_clamp01(float x) => math.max(0.0, math.min(1.0, x))
+
+f_reset_segment(map<float, float> m) =>
+    m.clear()
+
+f_session_char() =>
+    var map<float, float> rthMap = map.new<float, float>()
+    var float rthTotal = 0.0
+    var float priorVah = na
+    var float priorVal = na
+    var map<float, float> segMap = map.new<float, float>()
+    var float segTotal = 0.0
+    var float segOpen = na
+    var float pathSum = 0.0
+    var int   barCount = 0
+    var int   inVaCount = 0
+    var int   aboveVwapCount = 0
+    var int   belowVwapCount = 0
+    var float pocAtStart = na
+    var bool  breakLatch = false
+    var float devVah = na
+    var float devPoc = na
+    var float devVal = na
+    var float vwapPv = 0.0
+    var float vwapVol = 0.0
+    var int   ibosCount = 0
+    var int   ichochCount = 0
+    var int   verdictCur = 0
+    var int   segIdx = 0
+    var int   amCode = -1
+    var int   pmCode = -1
+    var float changeMs = na
+    var bool  armed = false
+    var int   armedDir = 0
+    var float armedMs = na
+    var int   armedBars = 0
+    var float armedVah = na
+    var float armedVal = na
+    var float biasInsideVa = na
+
+    bool inRth_   = utils.is_rth_session()
+    bool inOn_    = utils.is_on_session()
+    bool inSess_  = inRth_ or inOn_
+    bool inEarly_ = not na(time(timeframe.period, earlySess, PT))
+    bool inWin_   = not na(time(timeframe.period, changeWinSess, PT))
+    int  sessType = inRth_ ? 1 : inOn_ ? 2 : 0
+    bool sessStart = ta.change(sessType) != 0 and inSess_
+    bool rthEnd_   = not inRth_ and inRth_[1]
+    bool earlyEnd_ = not inEarly_ and inEarly_[1]
+
+    float sessAtr = ta.atr(sessAtrLen)
+    [_t, itrend, _top, _btm, _tx, _ty, _bx, _by, _itx, _ity, _ibx, _iby, _tu, _tux, _td, _tdx, _ttx, _tbx, bull_bos, _bch, bear_bos, _rch, bull_ibos, bull_ichoch, bear_ibos, bear_ichoch] = utils.market_structure(swingLen, internalLen, false)
+
+    if sessStart
+        segIdx := 1
+        amCode := -1
+        pmCode := -1
+        changeMs := na
+        armed := false
+        armedBars := 0
+        biasInsideVa := na
+        f_reset_segment(segMap)
+        segTotal := 0.0
+        segOpen := na
+        pathSum := 0.0
+        barCount := 0
+        inVaCount := 0
+        aboveVwapCount := 0
+        belowVwapCount := 0
+        pocAtStart := na
+        breakLatch := false
+        devVah := na
+        devPoc := na
+        devVal := na
+        vwapPv := 0.0
+        vwapVol := 0.0
+        ibosCount := 0
+        ichochCount := 0
+        verdictCur := 0
+
+    if inRth_
+        add_bar_to_profile(rthMap, low, high, volume)
+        rthTotal += volume
+    if rthEnd_ and rthTotal > 0
+        [_pp, hr, lr] = compute_va(rthMap, rthTotal)
+        priorVah := hr
+        priorVal := lr
+        f_reset_segment(rthMap)
+        rthTotal := 0.0
+
+    if inSess_ and segIdx >= 1
+        add_bar_to_profile(segMap, low, high, volume)
+        segTotal += volume
+        if segTotal > 0
+            [p, h, l] = compute_va(segMap, segTotal)
+            devPoc := p
+            devVah := h
+            devVal := l
+        if na(segOpen)
+            segOpen := open
+        if not na(close[1])
+            pathSum += math.abs(close - close[1])
+        barCount += 1
+        if not na(devVah) and not na(devVal) and close <= devVah and close >= devVal
+            inVaCount += 1
+        vwapPv += hlc3 * volume
+        vwapVol += volume
+        float vw = vwapVol > 0 ? vwapPv / vwapVol : na
+        if not na(vw)
+            if close > vw
+                aboveVwapCount += 1
+            else if close < vw
+                belowVwapCount += 1
+        if na(pocAtStart) and not na(devPoc) and barCount >= pocStartBars
+            pocAtStart := devPoc
+        if not na(devVah) and close > devVah + breakAtrMult * sessAtr
+            breakLatch := true
+        if not na(devVal) and close < devVal - breakAtrMult * sessAtr
+            breakLatch := true
+        if bull_ibos or bear_ibos
+            ibosCount += 1
+        if bull_ichoch or bear_ichoch
+            ichochCount += 1
+
+    if earlyEnd_ and not na(priorVah) and not na(priorVal) and priorVah > priorVal
+        float midVa = (priorVah + priorVal) / 2.0
+        biasInsideVa := f_clamp01(1.0 - math.abs(open - midVa) / (priorVah - priorVal))
+
+    float vwapVal = vwapVol > 0 ? vwapPv / vwapVol : na
+    float vwapSlopeAtr = (not na(vwapVal) and not na(vwapVal[slopeLen]) and sessAtr > 0) ? (vwapVal - vwapVal[slopeLen]) / sessAtr : na
+    float er = pathSum > 0 ? math.abs(close - segOpen) / pathSum : na
+    float acceptance = barCount > 0 ? float(inVaCount) / barCount : na
+    float pocDriftAtr = (not na(devPoc) and not na(pocAtStart) and sessAtr > 0) ? math.abs(devPoc - pocAtStart) / sessAtr : na
+    int   sideTotal = aboveVwapCount + belowVwapCount
+    float sidePersistence = sideTotal > 0 ? float(math.max(aboveVwapCount, belowVwapCount)) / sideTotal : na
+    float structVote = (ibosCount + ichochCount) > 0 ? float(ibosCount) / (ibosCount + ichochCount) : na
+
+    float erScore     = na(er)              ? na : f_clamp01((er - erRangeMax) / math.max(0.001, erTrendMin - erRangeMax))
+    float acceptScore = na(acceptance)      ? na : f_clamp01(1.0 - acceptance)
+    float pocScore    = na(pocDriftAtr)     ? na : f_clamp01(pocDriftAtr / pocDriftTrend)
+    float slopeNorm   = na(vwapSlopeAtr)    ? na : f_clamp01(math.abs(vwapSlopeAtr) / vwapSlopeTrend)
+    float sideNorm    = na(sidePersistence) ? na : f_clamp01((sidePersistence - 0.5) / 0.5)
+    float vwapScore   = (na(slopeNorm) and na(sideNorm)) ? na : (nz(slopeNorm) * 0.5 + nz(sideNorm) * 0.5)
+    float breakScore  = breakLatch ? 1.0 : 0.0
+    float openScore   = na(biasInsideVa) ? na : (1.0 - biasInsideVa)
+
+    float num = 0.0
+    float den = 0.0
+    if not na(erScore)
+        num += erScore * wEr
+        den += wEr
+    if not na(acceptScore)
+        num += acceptScore * wAccept
+        den += wAccept
+    if not na(pocScore)
+        num += pocScore * wPoc
+        den += wPoc
+    if not na(vwapScore)
+        num += vwapScore * wVwap
+        den += wVwap
+    if not na(structVote)
+        num += structVote * wStruct
+        den += wStruct
+    num += breakScore * wBreak
+    den += wBreak
+    if not na(openScore)
+        num += openScore * wOpen
+        den += wOpen
+    float trendiness = den > 0 ? num / den : na
+
+    if segIdx >= 1 and not na(trendiness) and barCount >= minClassifyBars
+        if trendiness >= tauHi
+            verdictCur := 2
+        else if trendiness <= tauLo
+            verdictCur := 1
+
+    if segIdx == 1 and not armed
+        amCode := verdictCur
+    else if segIdx == 2
+        pmCode := verdictCur
+
+    bool brkUp = not na(devVah) and close > devVah + breakAtrMult * sessAtr and (bull_bos or bull_ibos)
+    bool brkDn = not na(devVal) and close < devVal - breakAtrMult * sessAtr and (bear_bos or bear_ibos)
+    bool commitChange = false
+    if segIdx == 1 and inRth_
+        if not armed and amCode == 1 and (brkUp or brkDn)
+            armed := true
+            armedDir := brkUp ? 1 : -1
+            armedMs := float(time)
+            armedBars := 0
+            armedVah := devVah
+            armedVal := devVal
+        else if armed
+            armedBars += 1
+            bool reverted = (armedDir == 1 and close < armedVah) or (armedDir == -1 and close > armedVal)
+            if reverted
+                armed := false
+            else if armedBars >= changeConfirmBars
+                commitChange := true
+    if commitChange
+        changeMs := armedMs
+        segIdx := 2
+        pmCode := 0
+        armed := false
+        f_reset_segment(segMap)
+        segTotal := 0.0
+        segOpen := na
+        pathSum := 0.0
+        barCount := 0
+        inVaCount := 0
+        aboveVwapCount := 0
+        belowVwapCount := 0
+        pocAtStart := na
+        breakLatch := false
+        devVah := na
+        devPoc := na
+        devVal := na
+        vwapPv := 0.0
+        vwapVol := 0.0
+        ibosCount := 0
+        ichochCount := 0
+        verdictCur := 0
+
+    int phaseCode = inRth_ ? 1 : inOn_ ? 2 : 0
+    int vCode = segIdx == 2 ? pmCode : amCode
+    int structDir = itrend
+    int inWinFlag = inWin_ ? 1 : 0
+    int breakF = breakLatch ? 1 : 0
+
+    [phaseCode, segIdx, amCode, pmCode, vCode, trendiness, biasInsideVa, acceptance, structDir, changeMs, inWinFlag, er, pocDriftAtr, vwapSlopeAtr, sidePersistence, structVote, breakF]
+
+[sPhase, sSeg, sAm, sPm, sVerdict, sTrend, sBias, sAccept, sDir, sChangeMs, sInWin, sEr, sPocDrift, sVwapSlope, sSide, sStructVote, sBreakF] = request.security(syminfo.tickerid, anchorTF, f_session_char(), barmerge.gaps_off, barmerge.lookahead_off)
+
+// =================================================================
+// Render — combined table
+// =================================================================
+getTablePos(string s) =>
+    switch s
+        'Top Left'     => position.top_left
+        'Middle Right' => position.middle_right
+        'Bottom Right' => position.bottom_right
+        'Bottom Left'  => position.bottom_left
+        => position.top_right
+
+regimeBg(string r) =>
+    switch r
+        'EXTREME'  => color.new(#d32f2f, 10)
+        'ELEVATED' => color.new(#f57c00, 25)
+        'NORMAL'   => color.new(#2e7d32, 35)
+        'CALM'     => color.new(#1976d2, 60)
+        => color.new(color.gray, 70)
+
+// Contrast rule: white text on the dark/saturated states, black on the light
+// (CALM and the gray FORMING/unknown fallback).
+regimeFg(string r) => r == 'EXTREME' or r == 'ELEVATED' or r == 'NORMAL' ? color.white : color.black
+
+// Hue = character/direction (blue range, green up-trend, red down-trend, gray
+// undecided); opacity = conviction (|score−0.5|×2), capped 10 (vivid) → 70
+// (faint) so a low-conviction read stays legible over a dark chart.
+verdictBg(int c, int dir, float score) =>
+    float conv = na(score) ? 0.0 : f_clamp01(math.abs(score - 0.5) * 2.0)
+    int tp = int(math.round(70.0 - conv * 60.0))
+    color hue = c == 2 ? (dir > 0 ? #2e7d32 : dir < 0 ? #d32f2f : color.gray) : c == 1 ? #1976d2 : color.gray
+    color.new(hue, tp)
+
+codeVerdict(int c) => c == 2 ? 'TREND' : c == 1 ? 'RANGE' : c == 0 ? 'FORMING' : '—'
+
+// Range/trend cell tint for a metric on a white row: blue = range-leaning,
+// green/red = trend-leaning (by direction); opacity ∝ that metric's conviction
+// (|vote−0.5|×2), so it fades toward white near neutral. Stays light enough for
+// black text. trend_vote is 0..1 (high = trend); na → white.
+leanCellBg(float trend_vote, int dir) =>
+    color out = color.white
+    if not na(trend_vote)
+        float conv = f_clamp01(math.abs(trend_vote - 0.5) * 2.0)
+        int tp = int(math.round(88.0 - conv * 43.0))
+        color hue = trend_vote >= 0.5 ? (dir > 0 ? #2e7d32 : dir < 0 ? #c62828 : #757575) : #1565c0
+        out := color.new(hue, tp)
+    out
+
+// Prev VA tint — directionless and frozen: blue when the open was in prior value
+// (range lean), amber when outside (trend lean); opacity ∝ how far from the edge.
+// Direction (above/below) is deliberately NOT encoded — open location vs value
+// signals range-vs-trend, not up-vs-down. in_value is 0..1 (1 = deep in); na → white.
+prevVaCellBg(float in_value) =>
+    color out = color.white
+    if not na(in_value)
+        float conv = f_clamp01(math.abs(in_value - 0.5) * 2.0)
+        int tp = int(math.round(88.0 - conv * 43.0))
+        color hue = in_value >= 0.5 ? #1565c0 : #ef6c00
+        out := color.new(hue, tp)
+    out
+
+bool volRegimeApplicable = timeframe.isintraday and (timeframe.in_seconds() / 60) <= 15
+bool inSession = inRthNow or inOnNow
+
+var table tbl = table.new(getTablePos(positionStr), 4, 10, border_width=1, border_color=color.new(color.gray, 60))
+var bool tblMerged = false
+
+if barstate.islast and showTable
+    color headerBg   = color.new(color.black, 50)
+    color rowBg      = color.new(#1e1e1e, 30)
+    color tfBg       = color.new(color.black, 70)
+    int curRow = 0
+    int tfRowIdx = -1
+    int cdRowIdx = -1
+    int hdrLabelRowIdx = -1
+    int hdrValueRowIdx = -1
+
+    if showCountdown
+        table.cell(tbl, 0, curRow, getTimeframeString(), bgcolor=tfBg, text_color=color.white, text_formatting=text.format_bold, text_size=size.small)
+        table.cell(tbl, 1, curRow, '', bgcolor=tfBg)
+        table.cell(tbl, 2, curRow, '', bgcolor=tfBg)
+        table.cell(tbl, 3, curRow, '', bgcolor=tfBg)
+        tfRowIdx := curRow
+        curRow += 1
+
+        table.cell(tbl, 0, curRow, f_seconds_to_time(secondsRemaining), bgcolor=getCountdownBg(secondsRemaining), text_color=countdownColor, text_size=getCountdownSize(countdownSize))
+        table.cell(tbl, 1, curRow, '', bgcolor=getCountdownBg(secondsRemaining))
+        table.cell(tbl, 2, curRow, '', bgcolor=getCountdownBg(secondsRemaining))
+        table.cell(tbl, 3, curRow, '', bgcolor=getCountdownBg(secondsRemaining))
+        cdRowIdx := curRow
+        curRow += 1
+
+    if volRegimeApplicable
+        // Headlines: small label header over a big colored value, each spanning its half
+        color rBg = regimeBg(regime)
+        color vBg = sPhase >= 1 ? verdictBg(sVerdict, sDir, sTrend) : color.new(color.gray, 70)
+        string volTip = 'ATR ' + (na(atrVal) ? '—' : str.tostring(atrVal, '#.#') + 'pt') + '  ·  baseline ' + (na(baselineVal) ? '—' : str.tostring(baselineVal, '#.#') + 'pt') + '\nRatio ' + (na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×') + '   (ELEV ≥ ' + str.tostring(ratioElevated, '0.00') + '×, EXT ≥ ' + str.tostring(ratioExtreme, '0.00') + '×)\nAbs ATR (' + (inOnNow ? 'ON' : 'RTH') + '): ELEV ≥ ' + str.tostring(inOnNow ? absElevatedPtsOn : absElevatedPts, '#') + ', EXT ≥ ' + str.tostring(inOnNow ? absExtremePtsOn : absExtremePts, '#') + '  (worst-of decides)'
+        string charTip = 'Trend bias ' + (na(sTrend) ? '—' : str.tostring(sTrend, '0.00')) + '   (TREND ≥ ' + str.tostring(tauHi, '0.00') + ', RANGE ≤ ' + str.tostring(tauLo, '0.00') + ')\nEfficiency ' + (na(sEr) ? '—' : str.tostring(sEr, '0.00')) + '  ·  VA accept ' + (na(sAccept) ? '—' : str.tostring(sAccept * 100, '#') + '%') + '\nPOC drift ' + (na(sPocDrift) ? '—' : str.tostring(sPocDrift, '0.0') + '×') + '  ·  VWAP ' + (na(sVwapSlope) ? '—' : str.tostring(sVwapSlope, '0.00')) + ' slope / ' + (na(sSide) ? '—' : str.tostring(sSide * 100, '#') + '% side') + '\nBOS-ratio ' + (na(sStructVote) ? '—' : str.tostring(sStructVote * 100, '#') + '%') + '  ·  VA break ' + (sBreakF == 1 ? 'yes' : 'no') + '  ·  prev-VA ' + (na(sBias) ? '—' : str.tostring(sBias * 100, '#') + '% in value')
+        if sPhase == 1
+            charTip := charTip + '\n— Session arc —\nAM ' + codeVerdict(sAm) + (sSeg == 2 ? ' → PM ' + codeVerdict(sPm) + (na(sChangeMs) ? '' : ' @' + str.format_time(int(sChangeMs), 'HH:mm', PT)) : (sInWin == 1 ? '   ⏳ change-watch' : ''))
+        string charVal = (sPhase >= 1 ? codeVerdict(sVerdict) : '—') + (sInWin == 1 and sPhase == 1 ? ' ⏳' : '')
+        table.cell(tbl, 0, curRow, 'Volatility', text_color=color.white, text_size=size.small, bgcolor=headerBg, text_halign=text.align_center)
+        table.cell(tbl, 1, curRow, '', bgcolor=headerBg)
+        table.cell(tbl, 2, curRow, 'Character', text_color=color.white, text_size=size.small, bgcolor=headerBg, text_halign=text.align_center)
+        table.cell(tbl, 3, curRow, '', bgcolor=headerBg)
+        hdrLabelRowIdx := curRow
+        curRow += 1
+
+        table.cell(tbl, 0, curRow, (not inSession or na(atrVal)) ? '—' : regime, text_color=regimeFg(regime), text_size=size.large, bgcolor=rBg, text_formatting=text.format_bold, text_halign=text.align_center, tooltip=volTip)
+        table.cell(tbl, 1, curRow, '', bgcolor=rBg)
+        table.cell(tbl, 2, curRow, charVal, text_color=color.white, text_size=size.large, bgcolor=vBg, text_formatting=text.format_bold, text_halign=text.align_center, tooltip=charTip)
+        table.cell(tbl, 3, curRow, '', bgcolor=vBg)
+        hdrValueRowIdx := curRow
+        curRow += 1
+
+        // Last four rows: white bg, black text — except the Character-side values
+        // (col 3), tinted by range/trend lean. Character column runs in day order:
+        // Prev VA (06:45) → Trend bias → VA Acceptance → Structure. The Volatility
+        // column (col 0/1) keeps its own order.
+        // Baseline | Prev VA @0650
+        table.cell(tbl, 0, curRow, 'Baseline', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 1, curRow, na(baselineVal) ? '—' : str.tostring(baselineVal, '#.#') + 'pt', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 2, curRow, 'Prev VA @0650', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 3, curRow, na(sBias) ? '—' : str.tostring(sBias * 100, '#') + '%', text_color=color.black, text_size=size.small, bgcolor=prevVaCellBg(sBias))
+        curRow += 1
+
+        // ATR | Trend bias
+        string atrValueText = not inSession ? 'None' : isWarmingUp ? 'warming (' + str.tostring(warmupBars) + '/' + str.tostring(atrPeriod) + ')' : na(atrVal) ? 'closed' : str.tostring(atrVal, '#.#') + 'pt'
+        table.cell(tbl, 0, curRow, 'ATR', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 1, curRow, atrValueText, text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 2, curRow, 'Trend bias', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 3, curRow, na(sTrend) ? '—' : str.tostring(sTrend, '0.00'), text_color=color.black, text_size=size.small, bgcolor=leanCellBg(sTrend, sDir))
+        curRow += 1
+
+        // Ratio | VA Acceptance — ratio text green when < 1 (calmer than baseline), red when > 1 (hotter)
+        color ratioColor = na(ratio) ? color.black : ratio < 1.0 ? #2e7d32 : ratio > 1.0 ? #c62828 : color.black
+        table.cell(tbl, 0, curRow, 'Ratio', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 1, curRow, na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×', text_color=ratioColor, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 2, curRow, 'VA Acceptance', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 3, curRow, na(sAccept) ? '—' : str.tostring(sAccept * 100, '#') + '%', text_color=color.black, text_size=size.small, bgcolor=leanCellBg(na(sAccept) ? na : 1.0 - sAccept, sDir))
+        curRow += 1
+
+        // SL hint | Structure
+        float slPts = na(atrVal) ? float(na) : atrVal * slMultiplier
+        string dirTxt = sDir > 0 ? '▲ up' : sDir < 0 ? '▼ dn' : '—'
+        color dirBg = sDir > 0 ? color.new(#2e7d32, 45) : sDir < 0 ? color.new(#c62828, 45) : color.white
+        table.cell(tbl, 0, curRow, 'SL hint', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 1, curRow, na(slPts) ? '—' : '~' + str.tostring(slPts, '#') + 'pt', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 2, curRow, 'Structure', text_color=color.black, text_size=size.small, bgcolor=color.white)
+        table.cell(tbl, 3, curRow, dirTxt, text_color=color.black, text_size=size.small, bgcolor=dirBg)
+        curRow += 1
+
+    if not tblMerged
+        if tfRowIdx >= 0
+            table.merge_cells(tbl, 0, tfRowIdx, 3, tfRowIdx)
+        if cdRowIdx >= 0
+            table.merge_cells(tbl, 0, cdRowIdx, 3, cdRowIdx)
+        if hdrLabelRowIdx >= 0
+            table.merge_cells(tbl, 0, hdrLabelRowIdx, 1, hdrLabelRowIdx)
+            table.merge_cells(tbl, 2, hdrLabelRowIdx, 3, hdrLabelRowIdx)
+        if hdrValueRowIdx >= 0
+            table.merge_cells(tbl, 0, hdrValueRowIdx, 1, hdrValueRowIdx)
+            table.merge_cells(tbl, 2, hdrValueRowIdx, 3, hdrValueRowIdx)
+        tblMerged := true
+
+// =================================================================
+// Background tint (vol regime, unchanged)
+// =================================================================
+bgcolor(volRegimeApplicable and showBgTint and not na(atrVal) and (regime == 'ELEVATED' or regime == 'EXTREME') ?
+     (regime == 'EXTREME' ? color.new(#d32f2f, 92) : color.new(#f57c00, 94)) : na,
+     title='Vol Regime Tint')
+
+// =================================================================
+// SL hint bands (vol regime, unchanged)
+// =================================================================
+var line slLineUp     = na
+var line slLineDown   = na
+var label slLabelUp   = na
+var label slLabelDown = na
+
+if barstate.islast
+    if volRegimeApplicable and showSlBands and not na(atrVal)
+        float slDistance = atrVal * slMultiplier
+        float upPrice    = close + slDistance
+        float downPrice  = close - slDistance
+        string slText    = '~' + str.tostring(slDistance, '#') + 'pt SL'
+        color upColor    = color.new(#d32f2f, 30)
+        color downColor  = color.new(#2e7d32, 30)
+
+        if na(slLineUp)
+            slLineUp    := line.new(bar_index, upPrice, bar_index + 1, upPrice, extend=extend.right, color=upColor, width=1)
+            slLineDown  := line.new(bar_index, downPrice, bar_index + 1, downPrice, extend=extend.right, color=downColor, width=1)
+            slLabelUp   := label.new(bar_index + 1, upPrice, slText, style=label.style_label_left, color=upColor, textcolor=color.white, size=size.small)
+            slLabelDown := label.new(bar_index + 1, downPrice, slText, style=label.style_label_left, color=downColor, textcolor=color.white, size=size.small)
+        else
+            line.set_xy1(slLineUp, bar_index, upPrice)
+            line.set_xy2(slLineUp, bar_index + 1, upPrice)
+            line.set_xy1(slLineDown, bar_index, downPrice)
+            line.set_xy2(slLineDown, bar_index + 1, downPrice)
+            label.set_xy(slLabelUp, bar_index + 1, upPrice)
+            label.set_text(slLabelUp, slText)
+            label.set_xy(slLabelDown, bar_index + 1, downPrice)
+            label.set_text(slLabelDown, slText)
+    else
+        if not na(slLineUp)
+            line.delete(slLineUp)
+            line.delete(slLineDown)
+            label.delete(slLabelUp)
+            label.delete(slLabelDown)
+            slLineUp    := na
+            slLineDown  := na
+            slLabelUp   := na
+            slLabelDown := na
+
+// =================================================================
+// Candle close alert (5m+ only)
+// =================================================================
+if enableCloseAlert and barstate.isconfirmed and timeframe.in_seconds() >= 300
+    alert(getTimeframeString() + ' candle closed', alert.freq_once_per_bar_close)
+
+// =================================================================
+// Session verdict flip alert (off by default)
+// =================================================================
+if showFlipAlert and barstate.isconfirmed and (sVerdict == 1 or sVerdict == 2) and sVerdict != sVerdict[1]
+    alert('Session character → ' + codeVerdict(sVerdict), alert.freq_once_per_bar)
+
+// =================================================================
+// 1m focus warning (verbatim from countdown-timer.pine)
+// =================================================================
+showFocusWarn = input.bool(true, "Show 1m Focus Warning", group="1m Focus Warning", tooltip="Center-screen reminder on a 1m chart during RTH to focus on the 5m and higher. Shows for 10s at each new 5m boundary.")
+WARN_DURATION_MS = 10 * 1000
+
+is_1m_chart = timeframe.isminutes and timeframe.multiplier == 1
+in_rth_et   = not na(time(timeframe.period, '0930-1600', 'America/New_York'))
+
+var int last_5m_boundary_bar = na
+var int warn_started_at      = na
+if timeframe.change('5') and is_1m_chart and in_rth_et and barstate.isrealtime
+    if na(last_5m_boundary_bar) or bar_index != last_5m_boundary_bar
+        last_5m_boundary_bar := bar_index
+        warn_started_at      := timenow
+
+show_warn = showFocusWarn and not na(warn_started_at) and (timenow - warn_started_at) <= WARN_DURATION_MS
+
+var table warn_table = na
+if barstate.islast and is_1m_chart
+    if show_warn
+        if na(warn_table)
+            warn_table := table.new(position.middle_center, 1, 1,
+                 bgcolor      = color.new(color.red, 20),
+                 border_width = 2,
+                 border_color = color.red)
+        table.cell(warn_table, 0, 0,
+             text       = '⚠ DO NOT FOCUS on the 1m chart, but on the 5m and higher.',
+             text_color = color.white,
+             text_size  = size.huge)
+    else if not na(warn_table)
+        table.delete(warn_table)
+        warn_table := na
