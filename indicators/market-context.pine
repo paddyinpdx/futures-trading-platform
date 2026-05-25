@@ -14,8 +14,10 @@
 // Character is anchored to a fixed TF (default 5m) via request.security, so the
 // verdict is identical on any chart TF. In RTH only, an AM→PM session-character
 // change is detected from price — a value-area breakout AND a confirming BOS,
-// held for changeConfirmBars — never from a clock time; the 09:45–10:15 PT window
-// is a visual ⏳ flag, and the day's arc shows in the Character cell tooltip.
+// held for changeConfirmBars — never from a clock time. The clock-based
+// change-watch window (configurable, default 09:30–10:00 PT) surfaces as a
+// "Session Character Change Likely" banner row in RTH; the day's arc shows in
+// the Character cell tooltip.
 //
 // Structure detection is shared with smc-gamma-etf-combo via
 // PBUtilsLib.market_structure(). Chart drawing (optional vol bg tint, SL hint
@@ -64,8 +66,8 @@ anchorTF = input.string('5', 'Anchor Timeframe', options=['1', '3', '5', '15'], 
      tooltip='Session character is computed on this TF via request.security, so the verdict is identical regardless of chart TF. Default 5m.')
 earlySess = input.session('0630-0650', 'Early-bias window (PT)', group=grpSession,
      tooltip='At the end of this window the open-vs-prior-value-area lean is snapshotted once (≈06:50 PT, close of the 06:45 candle — the first ~15-20 min) and then held for the session.')
-changeWinSess = input.session('0945-1015', 'Change-watch window (PT)', group=grpSession,
-     tooltip='Visual ⏳ flag only — the high-probability window for a session-character change (09:45–10:15 PT). Detection is purely price-based and not gated by this window.')
+changeWinSess = input.session('0930-1000', 'Change-watch window (PT)', group=grpSession,
+     tooltip='The "Session Character Change Likely" banner row shows in RTH during this PT window (default 09:30–10:00, i.e. ±15 min around the ~09:45 PT estimated change time). Visual heads-up only — detection is purely price-based and not gated by this window.')
 
 grpClassify = 'Session: Classifier'
 sessAtrLen = input.int(14, 'Session ATR Length', minval=1, group=grpClassify,
@@ -321,7 +323,6 @@ f_session_char() =>
     bool inOn_    = utils.is_on_session()
     bool inSess_  = inRth_ or inOn_
     bool inEarly_ = not na(time(timeframe.period, earlySess, PT))
-    bool inWin_   = not na(time(timeframe.period, changeWinSess, PT))
     int  sessType = inRth_ ? 1 : inOn_ ? 2 : 0
     bool sessStart = ta.change(sessType) != 0 and inSess_
     bool rthEnd_   = not inRth_ and inRth_[1]
@@ -503,12 +504,11 @@ f_session_char() =>
     int phaseCode = inRth_ ? 1 : inOn_ ? 2 : 0
     int vCode = segIdx == 2 ? pmCode : amCode
     int structDir = itrend
-    int inWinFlag = inWin_ ? 1 : 0
     int breakF = breakLatch ? 1 : 0
 
-    [phaseCode, segIdx, amCode, pmCode, vCode, trendiness, biasInsideVa, acceptance, structDir, changeMs, inWinFlag, er, pocDriftAtr, vwapSlopeAtr, sidePersistence, structVote, breakF]
+    [phaseCode, segIdx, amCode, pmCode, vCode, trendiness, biasInsideVa, acceptance, structDir, changeMs, er, pocDriftAtr, vwapSlopeAtr, sidePersistence, structVote, breakF]
 
-[sPhase, sSeg, sAm, sPm, sVerdict, sTrend, sBias, sAccept, sDir, sChangeMs, sInWin, sEr, sPocDrift, sVwapSlope, sSide, sStructVote, sBreakF] = request.security(syminfo.tickerid, anchorTF, f_session_char(), barmerge.gaps_off, barmerge.lookahead_off)
+[sPhase, sSeg, sAm, sPm, sVerdict, sTrend, sBias, sAccept, sDir, sChangeMs, sEr, sPocDrift, sVwapSlope, sSide, sStructVote, sBreakF] = request.security(syminfo.tickerid, anchorTF, f_session_char(), barmerge.gaps_off, barmerge.lookahead_off)
 
 // =================================================================
 // Render — combined table
@@ -572,9 +572,13 @@ prevVaCellBg(float in_value) =>
 
 bool volRegimeApplicable = timeframe.isintraday and (timeframe.in_seconds() / 60) <= 15
 bool inSession = inRthNow or inOnNow
+bool inScWin = inRthNow and not na(time(timeframe.period, changeWinSess, PT))
 
-var table tbl = table.new(getTablePos(positionStr), 4, 10, border_width=1, border_color=color.new(color.gray, 60))
+f_new_table() => table.new(getTablePos(positionStr), 4, 10, border_width=1, border_color=color.new(color.gray, 60))
+
+var table tbl = f_new_table()
 var bool tblMerged = false
+var int scRowShownLast = -1
 
 if barstate.islast and showTable
     color headerBg   = color.new(color.black, 50)
@@ -585,6 +589,17 @@ if barstate.islast and showTable
     int cdRowIdx = -1
     int hdrLabelRowIdx = -1
     int hdrValueRowIdx = -1
+
+    // The banner is a mid-table conditional row: when it appears/disappears the
+    // rows below it shift, which would corrupt the once-latched cell merges.
+    // Rebuild the table (and re-merge) only on the in-window flip.
+    int scRowIdx = -1
+    int scWinFlag = inScWin ? 1 : 0
+    if scRowShownLast != -1 and scWinFlag != scRowShownLast
+        table.delete(tbl)
+        tbl := f_new_table()
+        tblMerged := false
+    scRowShownLast := scWinFlag
 
     if showCountdown
         table.cell(tbl, 0, curRow, getTimeframeString(), bgcolor=tfBg, text_color=color.white, text_formatting=text.format_bold, text_size=size.small)
@@ -601,6 +616,14 @@ if barstate.islast and showTable
         cdRowIdx := curRow
         curRow += 1
 
+    if inScWin
+        table.cell(tbl, 0, curRow, 'Session Character Change Likely', bgcolor=color.yellow, text_color=color.black, text_size=size.small, text_formatting=text.format_bold, text_halign=text.align_center)
+        table.cell(tbl, 1, curRow, '', bgcolor=color.yellow)
+        table.cell(tbl, 2, curRow, '', bgcolor=color.yellow)
+        table.cell(tbl, 3, curRow, '', bgcolor=color.yellow)
+        scRowIdx := curRow
+        curRow += 1
+
     if volRegimeApplicable
         // Headlines: small label header over a big colored value, each spanning its half
         color rBg = regimeBg(regime)
@@ -608,8 +631,8 @@ if barstate.islast and showTable
         string volTip = 'ATR ' + (na(atrVal) ? '—' : str.tostring(atrVal, '#.#') + 'pt') + '  ·  baseline ' + (na(baselineVal) ? '—' : str.tostring(baselineVal, '#.#') + 'pt') + '\nRatio ' + (na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×') + '   (ELEV ≥ ' + str.tostring(ratioElevated, '0.00') + '×, EXT ≥ ' + str.tostring(ratioExtreme, '0.00') + '×)\nAbs ATR (' + (inOnNow ? 'ON' : 'RTH') + '): ELEV ≥ ' + str.tostring(inOnNow ? absElevatedPtsOn : absElevatedPts, '#') + ', EXT ≥ ' + str.tostring(inOnNow ? absExtremePtsOn : absExtremePts, '#') + '  (worst-of decides)'
         string charTip = 'Trend bias ' + (na(sTrend) ? '—' : str.tostring(sTrend, '0.00')) + '   (TREND ≥ ' + str.tostring(tauHi, '0.00') + ', RANGE ≤ ' + str.tostring(tauLo, '0.00') + ')\nEfficiency ' + (na(sEr) ? '—' : str.tostring(sEr, '0.00')) + '  ·  VA accept ' + (na(sAccept) ? '—' : str.tostring(sAccept * 100, '#') + '%') + '\nPOC drift ' + (na(sPocDrift) ? '—' : str.tostring(sPocDrift, '0.0') + '×') + '  ·  VWAP ' + (na(sVwapSlope) ? '—' : str.tostring(sVwapSlope, '0.00')) + ' slope / ' + (na(sSide) ? '—' : str.tostring(sSide * 100, '#') + '% side') + '\nBOS-ratio ' + (na(sStructVote) ? '—' : str.tostring(sStructVote * 100, '#') + '%') + '  ·  VA break ' + (sBreakF == 1 ? 'yes' : 'no') + '  ·  prev-VA ' + (na(sBias) ? '—' : str.tostring(sBias * 100, '#') + '% in value')
         if sPhase == 1
-            charTip := charTip + '\n— Session arc —\nAM ' + codeVerdict(sAm) + (sSeg == 2 ? ' → PM ' + codeVerdict(sPm) + (na(sChangeMs) ? '' : ' @' + str.format_time(int(sChangeMs), 'HH:mm', PT)) : (sInWin == 1 ? '   ⏳ change-watch' : ''))
-        string charVal = (sPhase >= 1 ? codeVerdict(sVerdict) : '—') + (sInWin == 1 and sPhase == 1 ? ' ⏳' : '')
+            charTip := charTip + '\n— Session arc —\nAM ' + codeVerdict(sAm) + (sSeg == 2 ? ' → PM ' + codeVerdict(sPm) + (na(sChangeMs) ? '' : ' @' + str.format_time(int(sChangeMs), 'HH:mm', PT)) : '')
+        string charVal = sPhase >= 1 ? codeVerdict(sVerdict) : '—'
         table.cell(tbl, 0, curRow, 'Volatility', text_color=color.white, text_size=size.small, bgcolor=headerBg, text_halign=text.align_center)
         table.cell(tbl, 1, curRow, '', bgcolor=headerBg)
         table.cell(tbl, 2, curRow, 'Character', text_color=color.white, text_size=size.small, bgcolor=headerBg, text_halign=text.align_center)
@@ -666,6 +689,8 @@ if barstate.islast and showTable
             table.merge_cells(tbl, 0, tfRowIdx, 3, tfRowIdx)
         if cdRowIdx >= 0
             table.merge_cells(tbl, 0, cdRowIdx, 3, cdRowIdx)
+        if scRowIdx >= 0
+            table.merge_cells(tbl, 0, scRowIdx, 3, scRowIdx)
         if hdrLabelRowIdx >= 0
             table.merge_cells(tbl, 0, hdrLabelRowIdx, 1, hdrLabelRowIdx)
             table.merge_cells(tbl, 2, hdrLabelRowIdx, 3, hdrLabelRowIdx)
