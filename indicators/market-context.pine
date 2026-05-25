@@ -629,7 +629,14 @@ if barstate.islast and showTable
         color rBg = regimeBg(regime)
         color vBg = sPhase >= 1 ? verdictBg(sVerdict, sDir, sTrend) : color.new(color.gray, 70)
         string volTip = 'ATR ' + (na(atrVal) ? '—' : str.tostring(atrVal, '#.#') + 'pt') + '  ·  baseline ' + (na(baselineVal) ? '—' : str.tostring(baselineVal, '#.#') + 'pt') + '\nRatio ' + (na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×') + '   (ELEV ≥ ' + str.tostring(ratioElevated, '0.00') + '×, EXT ≥ ' + str.tostring(ratioExtreme, '0.00') + '×)\nAbs ATR (' + (inOnNow ? 'ON' : 'RTH') + '): ELEV ≥ ' + str.tostring(inOnNow ? absElevatedPtsOn : absElevatedPts, '#') + ', EXT ≥ ' + str.tostring(inOnNow ? absExtremePtsOn : absExtremePts, '#') + '  (worst-of decides)'
-        string charTip = 'Trend bias ' + (na(sTrend) ? '—' : str.tostring(sTrend, '0.00')) + '   (TREND ≥ ' + str.tostring(tauHi, '0.00') + ', RANGE ≤ ' + str.tostring(tauLo, '0.00') + ')\nEfficiency ' + (na(sEr) ? '—' : str.tostring(sEr, '0.00')) + '  ·  VA accept ' + (na(sAccept) ? '—' : str.tostring(sAccept * 100, '#') + '%') + '\nPOC drift ' + (na(sPocDrift) ? '—' : str.tostring(sPocDrift, '0.0') + '×') + '  ·  VWAP ' + (na(sVwapSlope) ? '—' : str.tostring(sVwapSlope, '0.00')) + ' slope / ' + (na(sSide) ? '—' : str.tostring(sSide * 100, '#') + '% side') + '\nBOS-ratio ' + (na(sStructVote) ? '—' : str.tostring(sStructVote * 100, '#') + '%') + '  ·  VA break ' + (sBreakF == 1 ? 'yes' : 'no') + '  ·  prev-VA ' + (na(sBias) ? '—' : str.tostring(sBias * 100, '#') + '% in value')
+        string tradeHint = sVerdict == 1 ? ' → Trade Value Area mean reversions' : sVerdict == 2 ? ' → Trade via SMC concepts' : ''
+        string charTip = 'Trend bias: TREND ≥ ' + str.tostring(tauHi, '0.00') + ' · RANGE ≤ ' + str.tostring(tauLo, '0.00') + ' (else holds)' + tradeHint
+        charTip := charTip + '\nEfficiency ' + (na(sEr) ? '—' : str.tostring(sEr, '0.00')) + ' — net move ÷ path; ~1 trend, ~0 chop'
+        charTip := charTip + '\nPOC drift ' + (na(sPocDrift) ? '—' : str.tostring(sPocDrift, '0.0') + '×') + ' — volume POC drift (ATRs); larger = trend'
+        charTip := charTip + '\nVWAP slope ' + (na(sVwapSlope) ? '—' : str.tostring(sVwapSlope, '0.00')) + ' — VWAP slope (ATRs); steeper = trend'
+        charTip := charTip + '\nVWAP side ' + (na(sSide) ? '—' : str.tostring(sSide * 100, '#') + '%') + ' — percent of bars on dominant VWAP side; one-sided = trend'
+        charTip := charTip + '\nBOS-ratio ' + (na(sStructVote) ? '—' : str.tostring(sStructVote * 100, '#') + '%') + ' — internal BOS vs CHoCH; high = continuation'
+        charTip := charTip + '\nVA break ' + (sBreakF == 1 ? 'yes' : 'no') + ' — close pushed beyond developing value (±0.5 ATR)'
         if sPhase == 1
             charTip := charTip + '\n— Session arc —\nAM ' + codeVerdict(sAm) + (sSeg == 2 ? ' → PM ' + codeVerdict(sPm) + (na(sChangeMs) ? '' : ' @' + str.format_time(int(sChangeMs), 'HH:mm', PT)) : '')
         string charVal = sPhase >= 1 ? codeVerdict(sVerdict) : '—'
