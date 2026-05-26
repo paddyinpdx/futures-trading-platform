@@ -630,7 +630,7 @@ if barstate.islast and showTable
         color vBg = sPhase >= 1 ? verdictBg(sVerdict, sDir, sTrend) : color.new(color.gray, 70)
         string volTip = 'ATR ' + (na(atrVal) ? '—' : str.tostring(atrVal, '#.#') + 'pt') + '  ·  baseline ' + (na(baselineVal) ? '—' : str.tostring(baselineVal, '#.#') + 'pt') + '\nRatio ' + (na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×') + '   (ELEV ≥ ' + str.tostring(ratioElevated, '0.00') + '×, EXT ≥ ' + str.tostring(ratioExtreme, '0.00') + '×)\nAbs ATR (' + (inOnNow ? 'ON' : 'RTH') + '): ELEV ≥ ' + str.tostring(inOnNow ? absElevatedPtsOn : absElevatedPts, '#') + ', EXT ≥ ' + str.tostring(inOnNow ? absExtremePtsOn : absExtremePts, '#') + '  (worst-of decides)'
         string tradeHint = sVerdict == 1 ? ' → Trade Value Area mean reversions' : sVerdict == 2 ? ' → Trade via SMC concepts' : ''
-        string charTip = 'Trend bias: TREND ≥ ' + str.tostring(tauHi, '0.00') + ' · RANGE ≤ ' + str.tostring(tauLo, '0.00') + ' (else holds)' + tradeHint
+        string charTip = 'Trend bias: TREND ≥ ' + str.tostring(tauHi, '0.00') + ' · RANGE ≤ ' + str.tostring(tauLo, '0.00') + ' (else holds — italic verdict = held in deadband)' + tradeHint
         charTip := charTip + '\nEfficiency ' + (na(sEr) ? '—' : str.tostring(sEr, '0.00')) + ' — net move ÷ path; ~1 trend, ~0 chop'
         charTip := charTip + '\nPOC drift ' + (na(sPocDrift) ? '—' : str.tostring(sPocDrift, '0.0') + '×') + ' — volume POC drift (ATRs); larger = trend'
         charTip := charTip + '\nVWAP slope ' + (na(sVwapSlope) ? '—' : str.tostring(sVwapSlope, '0.00')) + ' — VWAP slope (ATRs); steeper = trend'
@@ -640,6 +640,7 @@ if barstate.islast and showTable
         if sPhase == 1
             charTip := charTip + '\n— Session arc —\nAM ' + codeVerdict(sAm) + (sSeg == 2 ? ' → PM ' + codeVerdict(sPm) + (na(sChangeMs) ? '' : ' @' + str.format_time(int(sChangeMs), 'HH:mm', PT)) : '')
         string charVal = sPhase >= 1 ? codeVerdict(sVerdict) : '—'
+        bool charHeld = sVerdict >= 1 and not na(sTrend) and sTrend > tauLo and sTrend < tauHi
         table.cell(tbl, 0, curRow, 'Volatility', text_color=color.white, text_size=size.small, bgcolor=headerBg, text_halign=text.align_center)
         table.cell(tbl, 1, curRow, '', bgcolor=headerBg)
         table.cell(tbl, 2, curRow, 'Character', text_color=color.white, text_size=size.small, bgcolor=headerBg, text_halign=text.align_center)
@@ -649,7 +650,7 @@ if barstate.islast and showTable
 
         table.cell(tbl, 0, curRow, (not inSession or na(atrVal)) ? '—' : regime, text_color=regimeFg(regime), text_size=size.large, bgcolor=rBg, text_formatting=text.format_bold, text_halign=text.align_center, tooltip=volTip)
         table.cell(tbl, 1, curRow, '', bgcolor=rBg)
-        table.cell(tbl, 2, curRow, charVal, text_color=color.white, text_size=size.large, bgcolor=vBg, text_formatting=text.format_bold, text_halign=text.align_center, tooltip=charTip)
+        table.cell(tbl, 2, curRow, charVal, text_color=color.white, text_size=size.large, bgcolor=vBg, text_formatting=(charHeld ? text.format_italic : text.format_bold), text_halign=text.align_center, tooltip=charTip)
         table.cell(tbl, 3, curRow, '', bgcolor=vBg)
         hdrValueRowIdx := curRow
         curRow += 1
