@@ -391,8 +391,18 @@ class TestPendingOrderEdgeCases:
         assert call_kwargs["quantity_override"] == 3
 
     @pytest.mark.asyncio
-    async def test_no_limit_price_passes_none(self, db):
-        """Pending order without limit_price passes entry_limit_price=None."""
+    async def test_no_limit_price_skips_trigger(self, db):
+        """Pending row without a broker LMT (limit_price NULL) is skipped.
+
+        Previously the loop fell back to ``entry_price`` and ran the trigger
+        anyway — a tautology for MKT-entry trades whose entry_price was the
+        very price that satisfied the alert condition. The 2026-05-26
+        orphan-trade incident hung on that fallback: a freshly-placed
+        MKT-entry trade landed in 'pending' for the bind window, and the
+        next price tick deleted it. The fix: a NULL limit_price means
+        ``trigger_pending_orders`` has nothing to evaluate — let
+        ``on_entry_fill`` promote MKT entries instead.
+        """
         service = TradeService(db, _CONFIG)
 
         await insert_test_trade(
@@ -411,18 +421,20 @@ class TestPendingOrderEdgeCases:
                 ticker="MES", current_price=6945.0, time_context=None
             )
 
-        service._create_trade.assert_called_once()
-        call_kwargs = service._create_trade.call_args[1]
-        # No limit_price column → falls back to entry_price for trigger,
-        # but entry_limit_price should be None (no limit order for broker)
-        assert call_kwargs["entry_limit_price"] is None
+        service._create_trade.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_fallback_to_entry_price_when_no_limit(self, db):
-        """Should fallback to entry_price when limit_price is NULL."""
+    async def test_no_fallback_to_entry_price_when_limit_missing(self, db):
+        """No silent ``entry_price`` fallback for the trigger comparison.
+
+        Same root cause as ``test_no_limit_price_skips_trigger`` — pinned
+        as its own test because the fallback behavior was previously
+        explicit in a separate test (now flipped). Keeps the "no
+        entry_price fallback" invariant documented even if someone
+        merges the cases later.
+        """
         service = TradeService(db, _CONFIG)
 
-        # No limit_price → falls back to entry_price (6945)
         await insert_test_trade(
             db,
             direction="long",
@@ -439,7 +451,7 @@ class TestPendingOrderEdgeCases:
                 ticker="MES", current_price=6945.0, time_context=None
             )
 
-        service._create_trade.assert_called_once()
+        service._create_trade.assert_not_called()
 
 
 # =============================================================================

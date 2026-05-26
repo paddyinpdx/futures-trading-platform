@@ -1,29 +1,37 @@
-"""TDD red tests — reproductions of unfixed prod bugs.
+"""Regression tests — phantom-exit guard in _exit_orchestration.evaluate_trade.
 
-These tests are EXPECTED TO FAIL on the current ``main`` HEAD. Each one
-encodes a specific bug from the 2026-05-19 trade ``a075354f`` incident:
+Sibling of:
+  * ``test_exit_orchestration_brackets_gate.py`` — SL leg, blocked-state path
+  * ``test_evaluate_trade_tp_gate.py`` — TP leg, blocked-state path
 
-- ``test_phantom_exit_aged_out_entry`` — root cause: ``derive_bracket_state``
-  returns ``'pending'`` once IBKR's open-orders cache ages out the filled
-  entry order. That defeats ``KERYX_PRICE_EXIT_BLOCKED_STATES`` in
-  ``_exit_orchestration.evaluate_trade``, which then forges a partial
-  close at ``current_price`` with ``ibkr_exit_order_id=NULL``.
+These tests cover the *complementary* path: ``derived_bracket_state`` lands
+OUTSIDE ``KERYX_PRICE_EXIT_BLOCKED_STATES`` (e.g. ``''`` / ``'pending'`` /
+``'closed'`` / ``'cancelled'``) yet the trade still has live IBKR brackets
+behind it. The price-tick TP loop must NOT speculatively fire a partial
+close in that situation — IBKR's bracket TP-limit owns the fill.
 
-- ``test_exit_reason_matches_ibkr_child_that_filled`` — root cause:
-  Keryx labels exits from ``tp_target.exit_reason`` (the original
-  intent's label) instead of inferring from which IBKR child actually
-  filled. In prod a real SL fill at $28937.25 got labeled
-  ``"tp:custom"`` because the writer never consulted broker truth.
+History — the bug class these guard against
+--------------------------------------------
+Trade ``a075354f`` (2026-05-19): ``derive_bracket_state`` returned
+``'pending'`` because IBKR's open-orders cache had aged out the filled
+entry order. The Keryx-side price-tick TP gate fell open and forged a
+partial close at ``current_price`` (no ``ibkr_exit_order_id``), so the
+trade booked a phantom $28938.25 exit while the broker's real bracket
+child was still working at a different price.
 
-- ``test_exit_price_matches_ibkr_fill_not_current_price`` — root cause:
-  the Keryx-side partial close uses ``current_price`` (the price-tick
-  sample) rather than the IBKR execution price. When the bracket child
-  fills at IBKR with broker-side slippage / a price different from the
-  tick that triggered it, Keryx books the wrong value.
+Fixed in commit ``400ea066`` (2026-05-20) — see the gate split in
+``_exit_orchestration.evaluate_trade``: Keryx-side TP fires only when
+``time_context`` is present (backtest replay). Live trades hand the
+trigger off to IBKR's bracket TP child; SL stays as a Keryx safety net.
 
-CONVENTION: a test in this file passing means the underlying bug is
-fixed. Move it out of this file and into the appropriate stable suite
-once the fix lands.
+These tests pin that fix. A regression here means a live trade can again
+book a partial close with no broker fill behind it.
+
+(File was added 2026-05-20 as ``tests/integration/test_phantom_exit_repro.py``
+during the same commit that landed the fix; relocated to its proper unit-
+test home 2026-05-26 once the "TDD red, move when green" convention block
+in the original file was noticed to be unfulfilled — the tests had been
+green from day one.)
 """
 
 from __future__ import annotations
@@ -99,20 +107,17 @@ def _open_long_trade_dict(
 
 
 def test_phantom_exit_aged_out_entry_returns_no_partial_closes():
-    """RED — bracket derives to 'pending' because entry aged out of IBKR
+    """Bracket derives to 'pending' because entry aged out of IBKR
     open-orders cache. Keryx-side price-tick TP check MUST NOT produce
     a partial_close on an IBKR-bracketed trade.
 
     Reproduces trade ``a075354f`` 2026-05-19 16:10:51 PT phantom write
     (trade_exits row with exit_price=$28938.25, ibkr_exit_order_id=NULL).
 
-    Expected behavior after fix: ``result.partial_closes == []`` because
+    Expected behavior (fixed): ``result.partial_closes == []`` because
     the gate recognizes that this trade has live IBKR brackets, even
     though the entry order's broker-state lookup turned up empty
     (an ib_async aged-out cache, not a "never placed" trade).
-
-    Current behavior: the gate fails open, evaluate_trade fires a
-    PartialCloseDecision at the tick price.
     """
     trade = _open_long_trade_dict(derived_state="pending", remaining_qty=2)
 
@@ -130,7 +135,7 @@ def test_phantom_exit_aged_out_entry_returns_no_partial_closes():
     )
 
     assert result.partial_closes == [], (
-        f"Phantom exit bug repro: evaluate_trade fabricated "
+        f"Phantom exit regression: evaluate_trade fabricated "
         f"{len(result.partial_closes)} partial_close decision(s) "
         f"for an IBKR-bracketed trade whose entry aged out. "
         f"Decisions: {result.partial_closes!r}"
@@ -138,8 +143,8 @@ def test_phantom_exit_aged_out_entry_returns_no_partial_closes():
 
 
 def test_open_state_correctly_blocks_keryx_price_tick_tp_check():
-    """GREEN baseline — the gate works when state IS 'open'. If this
-    test ever fails the gate has regressed in a way that would let the
+    """Baseline — the gate works when state IS 'open'. If this test
+    ever fails the gate has regressed in a way that would let the
     phantom write happen even in the no-bug case."""
     trade = _open_long_trade_dict(derived_state="open", remaining_qty=2)
 
@@ -162,15 +167,15 @@ def test_open_state_correctly_blocks_keryx_price_tick_tp_check():
 def test_all_non_keryx_blocked_states_must_still_block_phantom_writes(
     aged_state: str,
 ):
-    """RED (variant) — any derived state OUTSIDE
-    ``KERYX_PRICE_EXIT_BLOCKED_STATES`` (today: open/awaiting_entry/
-    modifying/closing) currently lets the phantom write through. The
-    fix should add a stronger predicate: if the trade has any IBKR
-    bracket linkage at all, block — regardless of derived state.
+    """Any derived state OUTSIDE ``KERYX_PRICE_EXIT_BLOCKED_STATES``
+    (today: open/awaiting_entry/modifying/closing) must NOT let the
+    phantom write through when the trade is broker-linked. The post-
+    fix gate predicate consults broker linkage, not derived state
+    alone — that's the load-bearing invariant this test pins.
 
-    Currently fails for 'pending', 'closed', '', 'cancelled' because
-    none of them are in the block-set. After the fix, all four must
-    return empty partial_closes when the trade is broker-linked.
+    Before the fix this would fail for 'pending', 'closed', '',
+    'cancelled' (none in the block-set). After the fix all four return
+    empty partial_closes when the trade has live IBKR brackets.
     """
     trade = _open_long_trade_dict(derived_state=aged_state, remaining_qty=2)
 

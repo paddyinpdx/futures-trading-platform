@@ -1,5 +1,5 @@
 # Minimal dependencies for webhook container
-fastapi>=0.100.0
+fastapi>=0.100.0,<0.136.3  # 0.136.3 ships undisclosed "fastar" typosquat dependency in [standard] profile (MAL-2026-4750); revisit when upstream patches
 uvicorn[standard]>=0.23.0
 redis>=5.0.0
 pydantic>=2.0.0

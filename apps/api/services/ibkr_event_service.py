@@ -753,13 +753,21 @@ class IBKREventService:
 
         cached = self._order_event_cache.get(perm_id)
         cached_trade_id = cached[5] if cached else None
-        if cached and cached[:5] == (
-            status_str,
-            filled_qty,
-            remaining_qty,
-            current_aux_price,
-            current_limit_price,
-        ):
+        state_unchanged = bool(
+            cached
+            and cached[:5]
+            == (
+                status_str,
+                filled_qty,
+                remaining_qty,
+                current_aux_price,
+                current_limit_price,
+            )
+        )
+        # Fast-path debounce: same state AND we already resolved the
+        # trade link last time. ib_async fires open+status events for
+        # the same transition; the second one short-circuits here.
+        if state_unchanged and cached_trade_id is not None:
             return
 
         symbol = contract.symbol if contract else ""
@@ -800,6 +808,18 @@ class IBKREventService:
             trade_id = await self._resolve_trade_id(order_id)
         else:
             trade_id = None
+
+        # Race-window backfill: when ``cached_trade_id`` was None we let
+        # the function fall through here so a fresh resolution attempt
+        # could pick up the bind that landed in the meantime (the
+        # 2026-05-26 orphan-trade incident — ``ibkr_orders.keryx_trade_id``
+        # was stuck at NULL because `submit_bracket`'s bind ran AFTER the
+        # racy first-sight openOrder event). If resolution STILL returns
+        # None and nothing else changed, there's no progress to write —
+        # short-circuit to keep the per-event debounce contract that
+        # ib_async's duplicate-emit pattern depends on.
+        if state_unchanged and trade_id is None:
+            return
 
         log_entries = ib_trade.log or []
         now = datetime.now(timezone.utc)
@@ -900,11 +920,16 @@ class IBKREventService:
         """Push a TradeSettingsChangedEvent so the dashboard reflects the
         new SL/TP/limit price without a manual refresh.
 
+        Uses _TRADE_SELECT (via get_trade_by_id_with_context) so the published
+        trade carries the SL/TP broker-overlay LATERALs — otherwise the live
+        push delivers at-creation intent and clobbers the broker mirror's
+        values, defeating the whole point of pushing the event.
+
         Failures here must not crash the IBKR event handler — broadcast is
         best-effort.
         """
         try:
-            trade = await self._trade_repo.get_trade_by_id(trade_id)
+            trade = await self._trade_repo.get_trade_by_id_with_context(trade_id)
             if trade is None:
                 return
             await get_event_bus().publish(

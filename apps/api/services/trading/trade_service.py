@@ -2520,11 +2520,26 @@ class TradeService:
 
         for pending in pending_trades:
             # limit_price comes from the keryx_orders entry leg via the
-            # repository's LATERAL join; falls back to the trade's entry_price
-            # if the entry-leg row is missing.
+            # repository's LATERAL join. A NULL limit_price means there's
+            # no broker LMT to evaluate — either the entry leg is missing
+            # OR the entry order is MKT (intended_price NULL). MKT-entry
+            # trades pass through 'pending' status only during the brief
+            # window between row insert and entry fill; on_entry_fill
+            # promotes them. Trigger_pending_orders is for LMT entries
+            # waiting on a price hit — not MKT entries.
+            #
+            # The prior fallback to entry_price (the resolved alert price)
+            # caused the 2026-05-26 orphan-trade incident: every MKT entry
+            # tautologically satisfied `current_price >= entry_price` /
+            # `<= entry_price` against its own creation tick, and a race
+            # with `submit_bracket`'s bind step let the bracket-existence
+            # guard (`trade_has_brackets`) return False — so this loop
+            # deleted the freshly-placed pending trade while its IBKR
+            # brackets were still in flight to the broker.
             raw_lp = pending.get("limit_price")
-            raw_ep = pending.get("entry_price")
-            limit_price = float(raw_lp if raw_lp is not None else (raw_ep or 0))
+            if raw_lp is None:
+                continue
+            limit_price = float(raw_lp)
             direction = pending.get("direction", "bullish")
 
             should_trigger = False

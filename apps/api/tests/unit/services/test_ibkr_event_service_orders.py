@@ -462,7 +462,20 @@ class TestStoreOrderEvent:
     async def test_debounces_repeated_event_same_state(self, service):
         """ib_async fires open+status events for the same transition; the second
         identical (status, filled, remaining) tuple must short-circuit before
-        find_by_order_id and the UPSERT."""
+        find_by_order_id and the UPSERT — for orders already linked to a
+        Keryx trade.
+
+        The fixture's default ``find_by_order_id`` returns None, which
+        triggers the 2026-05-26 race-window backfill path (re-resolve on
+        duplicate events to backfill ``ibkr_orders.keryx_trade_id`` once
+        ``submit_bracket`` binds the orderId). To pin the fast-path
+        debounce we override the resolver to return a trade, matching
+        the happy-path post-bind state.
+        """
+        from uuid import uuid4
+
+        service._trade_repo.find_by_order_id = AsyncMock(return_value={"id": uuid4()})
+
         log_times = [datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)]
         ib_trade = _make_ib_trade(ibkr_perm_id=6001, order_id=700, log_times=log_times)
 
@@ -472,6 +485,34 @@ class TestStoreOrderEvent:
         assert service._orders_repo.upsert.await_count == 1
         # find_by_order_id only called on the first event.
         assert service._trade_repo.find_by_order_id.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_unlinked_order_retries_resolution_on_duplicate_event(self, service):
+        """Race-window backfill: when ``find_by_order_id`` returns None on
+        first sight (the order's ``keryx_orders.ibkr_order_id`` hasn't
+        been bound yet by ``submit_bracket``), a subsequent identical
+        event MUST re-attempt resolution rather than short-circuiting
+        with the stale None — otherwise ``ibkr_orders.keryx_trade_id``
+        stays NULL forever for orders that don't change state again,
+        and the keryx_trades → ibkr_orders ON DELETE CASCADE breaks.
+
+        Pinned for the 2026-05-26 orphan-trade incident.
+
+        Upsert still only fires once (no progress to write — both
+        events resolved to None and state is identical); only the
+        resolver re-runs.
+        """
+        log_times = [datetime(2026, 5, 5, 10, 0, tzinfo=timezone.utc)]
+        ib_trade = _make_ib_trade(ibkr_perm_id=6003, order_id=702, log_times=log_times)
+
+        await service._store_order_event(ib_trade)
+        await service._store_order_event(ib_trade)
+
+        # Resolver re-runs so the bind, if it just landed, can backfill.
+        assert service._trade_repo.find_by_order_id.await_count == 2
+        # But the upsert still debounces — same state + still-None
+        # trade_id means there's nothing new to write.
+        assert service._orders_repo.upsert.await_count == 1
 
     @pytest.mark.asyncio
     async def test_status_change_breaks_debounce(self, service):

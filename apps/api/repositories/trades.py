@@ -278,6 +278,12 @@ class TradeRepository(BaseRepository):
     # the trade settle. `realized_pnl` is populated async via
     # CommissionReport (seconds after the fill), so a freshly-closed trade
     # may briefly fall back to intent values until commission lands.
+    # The sl_display/tp1/tp2 LATERALs COALESCE the broker mirror (ibkr_orders)
+    # over Keryx intent (keryx_orders) so operator IBKR-mobile edits — which
+    # land in ibkr_orders only — reach the trade card. The transformer overlays
+    # these onto exit_settings.targets[] by tp_rank (i+1). The identical overlay
+    # also lives in get_open_trades_by_ticker (the monitoring hot path); keep
+    # the two in sync.
     _TRADE_SELECT = """
         SELECT
             t.*,
@@ -290,7 +296,16 @@ class TradeRepository(BaseRepository):
             ta.zone_tvid,
             ibkr_truth.ibkr_realized_pnl_dollars,
             ibkr_truth.ibkr_commission_dollars,
-            ibkr_truth.ibkr_fill_count
+            ibkr_truth.ibkr_fill_count,
+            sl_display.sl_broker_aux_price,
+            sl_display.sl_from_ibkr,
+            sl_display.sl_exit_reason,
+            tp1.tp_broker_price  AS tp1_broker_price,
+            tp1.tp_from_ibkr     AS tp1_from_ibkr,
+            tp1.tp_broker_status AS tp1_broker_status,
+            tp2.tp_broker_price  AS tp2_broker_price,
+            tp2.tp_from_ibkr     AS tp2_from_ibkr,
+            tp2.tp_broker_status AS tp2_broker_status
         FROM keryx_trades t
         LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
         LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
@@ -302,6 +317,42 @@ class TradeRepository(BaseRepository):
             FROM ibkr_executions ie
             WHERE ie.keryx_trade_id = t.id
         ) ibkr_truth ON true
+        LEFT JOIN LATERAL (
+            SELECT
+                COALESCE(io.aux_price, ko.intended_price) AS sl_broker_aux_price,
+                (io.aux_price IS NOT NULL
+                 AND io.aux_price IS DISTINCT FROM ko.intended_price) AS sl_from_ibkr,
+                ko.exit_reason AS sl_exit_reason
+            FROM keryx_orders ko
+            LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
+            WHERE ko.trade_id = t.id AND ko.order_role = 'stop_loss'
+            ORDER BY ko.created_at ASC
+            LIMIT 1
+        ) sl_display ON true
+        LEFT JOIN LATERAL (
+            SELECT
+                COALESCE(io.limit_price, ko.intended_price) AS tp_broker_price,
+                (io.limit_price IS NOT NULL
+                 AND io.limit_price IS DISTINCT FROM ko.intended_price) AS tp_from_ibkr,
+                io.status AS tp_broker_status
+            FROM keryx_brackets b
+            JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'take_profit'
+            LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
+            WHERE b.trade_id = t.id AND b.tp_rank = 1
+            LIMIT 1
+        ) tp1 ON true
+        LEFT JOIN LATERAL (
+            SELECT
+                COALESCE(io.limit_price, ko.intended_price) AS tp_broker_price,
+                (io.limit_price IS NOT NULL
+                 AND io.limit_price IS DISTINCT FROM ko.intended_price) AS tp_from_ibkr,
+                io.status AS tp_broker_status
+            FROM keryx_brackets b
+            JOIN keryx_orders ko ON ko.bracket_id = b.id AND ko.order_role = 'take_profit'
+            LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
+            WHERE b.trade_id = t.id AND b.tp_rank = 2
+            LIMIT 1
+        ) tp2 ON true
     """
 
     # --- Parameterized fetch methods (replace combinatorial explosion) ---
@@ -463,6 +514,17 @@ class TradeRepository(BaseRepository):
         query = "SELECT * FROM keryx_trades WHERE id = $1"
         row = await self.fetchrow(query, trade_id)
         return cast(TradeRow, row) if row else None
+
+    async def get_trade_by_id_with_context(self, trade_id: UUID) -> Optional[TradeRowWithContext]:
+        """Like get_trade_by_id, but returns the full _TRADE_SELECT shape —
+        qualification/alert joins plus the SL/TP broker-overlay LATERALs.
+        Used by _broadcast_trade_settings_changed so the live push to the
+        dashboard carries broker mirror prices (operator IBKR-mobile edits)
+        rather than at-creation intent.
+        """
+        query = f"{self._TRADE_SELECT} WHERE t.id = $1"
+        row = await self.fetchrow(query, trade_id)
+        return cast(TradeRowWithContext, row) if row else None
 
     async def find_by_order_id(self, ibkr_order_id: int) -> Optional[TradeRow]:
         """Find a trade by IBKR order ID via per-bracket order IDs in

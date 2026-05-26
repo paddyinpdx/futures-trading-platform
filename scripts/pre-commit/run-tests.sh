@@ -237,17 +237,24 @@ if [ "$RUN_INTEGRATION" = true ]; then
     printf "Running integration tests...\n"
     cd "$PROJECT_ROOT/apps/api"
 
-    # Run only the FakeIB-driven and phantom-exit repro suites — these use
-    # Python testcontainers for their DB needs and do NOT require the
+    # Run only the FakeIB-driven integration suites — these use Python
+    # testcontainers for their DB needs and do NOT require the
     # docker-compose test stack (which is what --api covers). The
     # pre-existing files in tests/integration/ (test_cb_direction_change,
     # test_exit_settings_propagation, etc.) hit the test stack via the
     # global db_pool fixture and run under --api.
+    #
+    # Note: ``test_pending_trade_deletion_race.py`` ALSO drives FakeIB
+    # but is deliberately omitted here — running two module-scoped
+    # FakeIB harnesses in the same pytest session triggers an asyncpg
+    # cross-loop binding error in ``main.py``'s pool globals. Run it
+    # standalone (`run-tests.sh --api tests/integration/test_pending_trade_deletion_race.py`)
+    # until the integration harness is extracted into a session-scoped
+    # conftest fixture.
     set +e
     INTEGRATION_OUTPUT=$(python3 -m pytest \
         tests/integration/test_fake_ib_smoke.py \
         tests/integration/test_fake_ib_ibkr_client.py \
-        tests/integration/test_phantom_exit_repro.py \
         tests/integration/test_trade_mgmt_suite.py \
         $PYTEST_OUTPUT "${PYTEST_ARGS[@]}" 2>&1)
     INTEGRATION_EXIT_CODE=$?
