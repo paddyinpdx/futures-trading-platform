@@ -27,7 +27,11 @@ def mock_ib():
     ib.connectAsync = AsyncMock()
     ib.qualifyContractsAsync = AsyncMock()
     ib.reqMktData = MagicMock()
+    # _recover_open_orders triggers reqAllOpenOrdersAsync to refresh ib_async's
+    # state and then reads ib.trades() to populate the cache — mock both.
     ib.reqOpenOrdersAsync = AsyncMock(return_value=[])
+    ib.reqAllOpenOrdersAsync = AsyncMock(return_value=[])
+    ib.trades = MagicMock(return_value=[])
     ib.disconnect = MagicMock()
     ib.disconnectedEvent = MagicMock()
     ib.placeOrder = MagicMock()
@@ -186,14 +190,16 @@ class TestIBKRClientRecoverOpenOrders:
 
     @pytest.mark.asyncio
     async def test_connect_recovers_open_orders(self, client, mock_ib):
-        """connect() calls reqOpenOrdersAsync and populates _ibkr_trades_cache."""
+        """connect() triggers reqAllOpenOrdersAsync and populates the cache
+        from ib.trades()."""
         recovered_trade = make_ib_trade(order_id=100, status="Submitted")
         mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
         mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
-        mock_ib.reqOpenOrdersAsync.return_value = [recovered_trade]
+        mock_ib.trades.return_value = [recovered_trade]
 
         await client.connect()
 
+        mock_ib.reqAllOpenOrdersAsync.assert_awaited()
         assert 100 in client._ibkr_trades_cache
         assert client._ibkr_trades_cache[100] is recovered_trade
 
@@ -202,7 +208,7 @@ class TestIBKRClientRecoverOpenOrders:
         """No open orders at gateway → _ibkr_trades_cache stays empty."""
         mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
         mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
-        mock_ib.reqOpenOrdersAsync.return_value = []
+        mock_ib.trades.return_value = []
 
         await client.connect()
 
@@ -217,7 +223,7 @@ class TestIBKRClientRecoverOpenOrders:
         recovered_trade = make_ib_trade(order_id=100, status="Filled")
         mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
         mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
-        mock_ib.reqOpenOrdersAsync.return_value = [recovered_trade]
+        mock_ib.trades.return_value = [recovered_trade]
 
         await client.connect()
 
@@ -231,7 +237,7 @@ class TestIBKRClientRecoverOpenOrders:
         trade2 = make_ib_trade(order_id=102, status="PreSubmitted")
         mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
         mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
-        mock_ib.reqOpenOrdersAsync.return_value = [trade1, trade2]
+        mock_ib.trades.return_value = [trade1, trade2]
 
         await client.connect()
 
@@ -240,10 +246,10 @@ class TestIBKRClientRecoverOpenOrders:
 
     @pytest.mark.asyncio
     async def test_recovery_failure_is_non_fatal(self, client, mock_ib):
-        """reqOpenOrdersAsync raises → connect() still succeeds."""
+        """reqAllOpenOrdersAsync raises → connect() still succeeds."""
         mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
         mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
-        mock_ib.reqOpenOrdersAsync.side_effect = Exception("Timeout")
+        mock_ib.reqAllOpenOrdersAsync.side_effect = Exception("Timeout")
 
         await client.connect()
 

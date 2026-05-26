@@ -609,6 +609,82 @@ class TestModifyProfitTarget:
 
 
 # =====================================================================
+# ORDER-CACHE RECOVERY AFTER RECONNECT — pins the 2026-05-25 outage fix
+#
+# Trade d6c0cad1: after the API reconnected/restarted, the IBKR open-orders
+# cache (_ibkr_trades_cache) was empty and _recover_open_orders() (which only
+# called reqOpenOrders) did not bring the still-live bracket orders back. Every
+# TP/SL modify then 409'd with "no live brackets to modify" while the orders
+# were working fine at IBKR (prices kept flowing; only order state was blind).
+#
+# Fix: _recover_open_orders() now uses reqAllOpenOrdersAsync + ib.trades(),
+# so the cache is populated from the broker's broader open-orders snapshot
+# rather than just what the current-client reqOpenOrders returns. age_out_order
+# simulates the post-reconnect failure mode where reqOpenOrders alone returns
+# empty for these orderIds.
+# =====================================================================
+
+
+class TestOrderCacheRecoveryAfterReconnect:
+    async def test_modify_succeeds_after_cache_wipe_and_recovery(self, app):
+        """Cache wipe + recovery → a TP modify reaches the broker and both
+        bracket TP children are repriced."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+        assert len(tp_oids) == 2
+        all_oids = (
+            tp_oids
+            + await _order_ids(main, trade_id, "stop_loss")
+            + await _order_ids(main, trade_id, "entry")
+        )
+
+        # Reproduce the post-reconnect state: cache wiped (process restart),
+        # and reqOpenOrders no longer returns these orders (the prod symptom).
+        # Recovery must still bring them back via the broader fetch.
+        for oid in all_oids:
+            fake.age_out_order(oid)
+        ibkr = main._get_ibkr_client()
+        ibkr._ibkr_trades_cache.clear()
+        await ibkr._recover_open_orders()
+        fake.reset_call_counts()
+
+        r = await client.patch(
+            f"/trades/{trade_id}/price-profit-target",
+            json={
+                "targets": [
+                    {"points": 8, "quantity": 1, "level": "custom"},
+                    {"points": 20, "quantity": 1, "level": "custom"},
+                ]
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert fake.calls["modify"] >= 2, fake.calls
+        # entry 28937 + {8, 20} → {28945, 28957} now live at the broker.
+        assert _fake_prices(fake, tp_oids, "lmtPrice") == [28945.00, 28957.00]
+
+    async def test_recover_open_orders_populates_cache_after_wipe(self, app):
+        """_recover_open_orders() repopulates _ibkr_trades_cache so
+        get_order_status returns a live status for each leg, even when
+        reqOpenOrders alone would return empty (the prod failure mode)."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+        assert len(tp_oids) == 2
+
+        for oid in tp_oids:
+            fake.age_out_order(oid)
+        ibkr = main._get_ibkr_client()
+        ibkr._ibkr_trades_cache.clear()
+        await ibkr._recover_open_orders()
+
+        for oid in tp_oids:
+            status = await ibkr.get_order_status(oid)
+            assert status is not None, f"order {oid} not recovered into cache"
+            assert status["status"] in ("Submitted", "PreSubmitted"), status
+
+
+# =====================================================================
 # MODIFY STOP LOSS — PATCH /trades/{id}/price-stop-loss
 # =====================================================================
 

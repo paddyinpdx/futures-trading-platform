@@ -1091,27 +1091,36 @@ class IBKRClient:
 
     async def _recover_open_orders(self) -> None:
         """
-        Re-populate _ibkr_trades_cache dict from IBKR's open orders.
+        Re-populate _ibkr_trades_cache from ib_async's view of open orders.
 
         Called on connect/reconnect to recover orders placed before a restart.
-        Uses reqOpenOrdersAsync() to explicitly query the gateway rather than
-        relying on ib_async's internal cache which may not be synced yet.
+        Triggers reqAllOpenOrdersAsync to refresh ib_async's view from the
+        gateway's full open-orders snapshot, then reads ib.trades() to populate
+        the cache. ib_async's own connectAsync() already calls reqOpenOrders
+        as part of its startup sync (ib.py:2059); the previous code here added
+        a second reqOpenOrders, which in the 2026-05-25 outage (trade
+        d6c0cad1) came back empty after an API reconnect — leaving the cache
+        empty and every subsequent modify 409ing with "no live brackets to
+        modify" against orders that were still live and bound to clientId=1
+        at the gateway. reqAllOpenOrders is the broader call (verified
+        against the live gateway via the probe in scripts/probe_open_orders.py)
+        and ib.trades() exposes the aggregated set, so what we missed via the
+        narrower current-client request still lands in the cache.
         """
         try:
-            open_trades = await self._ib.reqOpenOrdersAsync()
-            if not open_trades:
-                return
-
-            recovered = 0
-            for ib_trade in open_trades:
-                order_id: int = ib_trade.order.orderId
+            # Broad fetch so ib_async aggregates the gateway's full open-orders
+            # snapshot, not just what the current-client reqOpenOrders returns.
+            await self._ib.reqAllOpenOrdersAsync()
+            recovered_ids: list[int] = []
+            for ib_trade in self._ib.trades():
+                order_id = int(ib_trade.order.orderId)
                 if order_id not in self._ibkr_trades_cache:
                     self._ibkr_trades_cache[order_id] = ib_trade
-                    recovered += 1
-
-            if recovered > 0:
-                order_ids = [t.order.orderId for t in open_trades]
-                log_info(f"IBKR: recovered {recovered} open orders: {order_ids}")
+                    recovered_ids.append(order_id)
+            if recovered_ids:
+                log_info(
+                    f"IBKR: recovered {len(recovered_ids)} open orders: {sorted(recovered_ids)}"
+                )
         except Exception as e:  # noqa: BLE001 - order recovery is non-fatal
             log_warning(f"Failed to recover open orders from IBKR: {e}")
 
