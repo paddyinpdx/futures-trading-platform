@@ -404,6 +404,7 @@ export function PositionCard({
   const [closing, setClosing] = useState(false)
   const [showPriceEditor, setShowPriceEditor] = useState(false)
   const [priceEditorMode, setPriceEditorMode] = useState<'target' | 'stop'>('target')
+  const [repriceSlotIndex, setRepriceSlotIndex] = useState<number | null>(null)
   const [showLogs, setShowLogs] = useState(false)
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -441,10 +442,18 @@ export function PositionCard({
   const canEditExits = !isClosed && !isPending
   const openEditTargets = () => {
     setPriceEditorMode('target')
+    setRepriceSlotIndex(null)
+    setShowPriceEditor(true)
+  }
+  // Per-bracket TP repricing: edit one slot's price, qty locked by the bracket.
+  const openRepriceTarget = (slotIdx: number) => {
+    setPriceEditorMode('target')
+    setRepriceSlotIndex(slotIdx)
     setShowPriceEditor(true)
   }
   const openEditStop = () => {
     setPriceEditorMode('stop')
+    setRepriceSlotIndex(null)
     setShowPriceEditor(true)
   }
   // Unified TP list = broker fills (truth) + still-working targets. A filled
@@ -774,7 +783,7 @@ export function PositionCard({
                 <PendingTargetRow
                   key={`tp-${idx}`}
                   target={target}
-                  onEdit={canEditExits ? openEditTargets : undefined}
+                  onEdit={canEditExits ? () => openRepriceTarget(idx) : undefined}
                 />
               ))}
               {exitFills.length === 0 && pendingTargets.length === 0 && canEditExits && (
@@ -1074,7 +1083,10 @@ export function PositionCard({
           {!isClosed && !isPending && (
             <PriceTargetEditor
               isOpen={showPriceEditor}
-              onClose={() => setShowPriceEditor(false)}
+              onClose={() => {
+                setShowPriceEditor(false)
+                setRepriceSlotIndex(null)
+              }}
               tradeId={position.id}
               ticker={position.ticker}
               currentPrice={position.current_price || position.entry_price}
@@ -1086,8 +1098,13 @@ export function PositionCard({
               remainingQuantity={position.remaining_quantity ?? position.initial_quantity}
               initialQuantity={position.initial_quantity}
               onUpdate={() => onClose?.()}
-              initialTargets={position.targets
-                ?.map(t => ({ points: t.points, quantity: t.quantity, level: t.level.name }))}
+              repriceSlotIndex={repriceSlotIndex ?? undefined}
+              initialTargets={pendingTargets.map(t => ({
+                points: t.points,
+                quantity: t.quantity,
+                level: t.level.name,
+                price: t.price,
+              }))}
             />
           )}
         </div>

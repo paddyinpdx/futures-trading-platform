@@ -288,6 +288,69 @@ describe('PriceTargetEditor onSelect callback', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
+  it('funds both targets when the profile distribution covers only one', async () => {
+    // Reproduces the prod bug on trade d6c0cad1: the DEFAULT profile is
+    // distribution [100] / max_targets 1. Selecting two targets used to give
+    // target 1 the whole position and target 2 qty 0, so the backend dropped
+    // target 2 and re-padded it with a placeholder. An even-split fallback now
+    // funds every selected target.
+    installHandlers()
+    server.use(
+      http.get('*/trading-profiles/active', () =>
+        HttpResponse.json({
+          name: 'test',
+          settings: {
+            management: {
+              exit_settings: {
+                take_profit: {
+                  key_level: { enabled: true, max_targets: 1, distribution: [100] },
+                  remainder: { enabled: false, points: 40 },
+                },
+              },
+            },
+          },
+          is_active: true,
+          is_system: false,
+          description: null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })),
+      http.get('*/trading-profiles/*/tp-preview*', () =>
+        HttpResponse.json({
+          targets: [],
+          entry_price: OPEN_PRICE,
+          direction: 'long',
+          ticker: 'MES',
+          distribution: [100],
+          initial_quantity: 2,
+        })),
+    )
+
+    const onSelect = vi.fn()
+    renderEditor({ direction: 'long', initialMode: 'target', remainingQuantity: 2, onSelect })
+
+    await waitFor(() => {
+      expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
+    })
+
+    screen.getByText('Prior RTH High').closest('button')!.click()
+    screen.getByText('D 8 EMA').closest('button')!.click()
+
+    await waitFor(() => {
+      const setBtn = screen.getByRole('button', { name: /set target/i })
+      expect(setBtn).not.toBeDisabled()
+    })
+    screen.getByRole('button', { name: /set target/i }).click()
+
+    await waitFor(() => {
+      expect(onSelect).toHaveBeenCalledTimes(1)
+    })
+    const { targets } = onSelect.mock.calls[0][0]
+    expect(targets).toHaveLength(2)
+    expect(targets.every((t: { quantity: number }) => t.quantity === 1)).toBe(true)
+    expect(targets.reduce((sum: number, t: { quantity: number }) => sum + t.quantity, 0)).toBe(2)
+  })
+
   it('Set Target button is disabled when nothing selected and no remainder', async () => {
     installHandlers()
     server.use(
@@ -320,5 +383,66 @@ describe('PriceTargetEditor onSelect callback', () => {
 
     const setTargetBtn = screen.getByRole('button', { name: /set target/i })
     expect(setTargetBtn).toBeDisabled()
+  })
+})
+
+describe('PriceTargetEditor reprice (open trade)', () => {
+  it('locks quantity and preserves the other slot when repricing TP2', async () => {
+    // The bug on trade d6c0cad1: repricing one TP reverted the other. In reprice
+    // mode the slot quantity is fixed by the bracket (no qty UI) and the other
+    // slots are carried through, so setting TP2 can't drop TP1.
+    installHandlers()
+    let captured: { targets: Array<{ points: number; quantity: number; level: string }> } | null =
+      null
+    server.use(
+      http.patch('*/trades/*/price-profit-target', async ({ request }) => {
+        captured = (await request.json()) as typeof captured
+        return HttpResponse.json({ status: 'ok', trade_id: 'test-trade-id' })
+      }),
+    )
+
+    renderEditor({
+      direction: 'short',
+      initialMode: 'target',
+      currentPrice: 6000,
+      entryPrice: 6100,
+      remainingQuantity: 2,
+      repriceSlotIndex: 1,
+      initialTargets: [
+        { points: 130, quantity: 1, level: 'prior_rth_low', price: 5970 },
+        { points: 1500, quantity: 1, level: 'placeholder', price: 4600 },
+      ],
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText(/Edit TP 2 Price/i)).toBeInTheDocument()
+    })
+
+    // Quantity configuration must NOT be offered — qty is fixed by the bracket.
+    expect(screen.queryByText('Take Profit Configuration')).not.toBeInTheDocument()
+
+    const input = screen.getByRole('spinbutton')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '5950')
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+
+    await waitFor(() => {
+      const setBtn = screen.getByRole('button', { name: /set tp price/i })
+      expect(setBtn).not.toBeDisabled()
+    })
+    screen.getByRole('button', { name: /set tp price/i }).click()
+
+    await waitFor(() => {
+      expect(captured).not.toBeNull()
+    })
+    const targets = captured!.targets
+    expect(targets).toHaveLength(2)
+    expect(targets.every(t => t.quantity === 1)).toBe(true)
+    // TP1 carried through untouched
+    expect(targets.some(t => t.level === 'prior_rth_low')).toBe(true)
+    // TP2 is now a real target at the entered price (short: 6100 − 5950 = 150 pts)
+    const tp2 = targets.find(t => t.level === 'custom')
+    expect(tp2).toBeDefined()
+    expect(tp2!.points).toBeCloseTo(150)
   })
 })

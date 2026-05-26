@@ -120,7 +120,14 @@ function distributeContracts(
   numTargets: number,
 ): number[] {
   if (numTargets <= 0 || totalQty <= 0) return []
-  const pcts = distribution.slice(0, numTargets)
+  // The profile distribution is sized for its own max_targets (the DEFAULT
+  // profile is [100], one KL target). When the operator manually selects more
+  // targets than the distribution covers, an even split keeps every target
+  // funded — otherwise the uncovered targets get 0 contracts, the backend
+  // drops them as non-real, and re-pads those slots with placeholders.
+  const pcts = distribution.length >= numTargets
+    ? distribution.slice(0, numTargets)
+    : Array.from({ length: numTargets }, () => 100 / numTargets)
   const result = pcts.map(p => Math.ceil((p / 100) * totalQty))
   while (result.reduce((a, b) => a + b, 0) > totalQty) {
     const maxIdx = result.indexOf(Math.max(...result))
@@ -172,6 +179,10 @@ interface PriceTargetEditorProps {
     price?: number
     displayName?: string
   }[]
+  /** Reprice mode: edit only this slot's TP price on an open trade. The slot's
+   *  quantity is fixed by its native bracket, so no quantity/add/remove UI is
+   *  shown. Index is into `initialTargets` (the trade's still-working slots). */
+  repriceSlotIndex?: number
 }
 
 export function PriceTargetEditor({
@@ -189,6 +200,7 @@ export function PriceTargetEditor({
   onUpdate,
   onSelect,
   initialTargets,
+  repriceSlotIndex,
 }: PriceTargetEditorProps) {
   const [mode, setMode] = useState<'target' | 'stop'>(initialMode)
   // Stop mode still uses single-select; track source to avoid dual green dots
@@ -216,6 +228,14 @@ export function PriceTargetEditor({
   const [remainderPts, setRemainderPts] = useState(40)
 
   const posQty = remainingQuantity ?? initialQuantity ?? 1
+
+  // Reprice = editing one existing bracket's TP price on an open trade. Its
+  // quantity is locked by the bracket, so it uses the single-select flow (shared
+  // with stop mode) and skips the multi-select / quantity / remainder UI.
+  const isReprice = repriceSlotIndex != null && repriceSlotIndex >= 0
+  const singleSelect = mode === 'stop' || isReprice
+  const repriceSlot = isReprice ? initialTargets?.[repriceSlotIndex] : undefined
+  const repriceQty = repriceSlot?.quantity ?? posQty
 
   const checkLevelsScroll = useCallback(() => {
     const el = levelsScrollRef.current
@@ -378,7 +398,7 @@ export function PriceTargetEditor({
       }
 
       // Hydrate from initialTargets if editing existing trade
-      if (initialTargets && initialTargets.length > 0 && initialMode === 'target') {
+      if (!isReprice && initialTargets && initialTargets.length > 0 && initialMode === 'target') {
         const entry = entryPrice ?? effectivePrice ?? openPrice
         const hydratedSelections: SelectedTarget[] = []
         const hydratedQtys: number[] = []
@@ -523,6 +543,28 @@ export function PriceTargetEditor({
             // Preview failed — fall through to empty state (user selects manually)
           }
         }
+      } else if (isReprice && repriceSlot && repriceSlot.level !== 'placeholder') {
+        // Preselect the slot's current TP so the operator sees where it sits.
+        const entry = entryPrice ?? effectivePrice ?? openPrice
+        const lvl = repriceSlot.level ?? 'custom'
+        let price = repriceSlot.price
+          ?? Math.round(
+              (direction === 'long' ? entry + repriceSlot.points : entry - repriceSlot.points)
+                * 100,
+            ) / 100
+        let source: 'level' | 'custom' = 'custom'
+        if (lvl !== 'custom') {
+          const matchedLevel = levelsData.find(l => l.name === lvl)
+          if (matchedLevel) {
+            price = matchedLevel.price
+            source = 'level'
+          } else if (lvl.startsWith('fvg_')) {
+            source = 'level'
+          }
+        }
+        setSelectedValue(price)
+        setSelectedSource(source)
+        setCustomPrice(String(price))
       }
     } catch (error) {
       console.error('Failed to load levels and zones:', error)
@@ -721,6 +763,62 @@ export function PriceTargetEditor({
         return
       }
 
+      // Reprice mode — change one bracket's TP price; quantity is fixed and the
+      // other slots are carried through untouched so editing one TP can't revert
+      // another. Placeholder slots are dropped (the backend re-pads them) except
+      // the one being edited, which becomes a real target.
+      if (isReprice && repriceSlotIndex != null) {
+        const price = selectedValue
+        if (price === null) return
+        const validationError = validatePrice(price)
+        if (validationError) {
+          alert(validationError)
+          return
+        }
+        const matchedLevel = relevantLevels.find(l => l.price === price)
+        const matchedZone = !matchedLevel
+          ? relevantZones.find(z => nearestZoneEdge(z, openPrice).price === price)
+          : undefined
+        let level = 'custom'
+        let displayName = 'Custom'
+        if (matchedLevel) {
+          level = matchedLevel.name
+          displayName = matchedLevel.display_name || matchedLevel.name
+        } else if (matchedZone) {
+          const { edge } = nearestZoneEdge(matchedZone, openPrice)
+          const dir = matchedZone.direction.charAt(0).toUpperCase()
+            + matchedZone.direction.slice(1)
+          level = `fvg_${matchedZone.direction}_${edge}`
+          displayName = `${dir} Zone ${edge.charAt(0).toUpperCase() + edge.slice(1)}`
+        }
+        const entry = entryPrice ?? openPrice
+        const points = direction === 'long' ? price - entry : entry - price
+        const slots = (initialTargets ?? []).map(t => ({
+          points: t.points,
+          quantity: t.quantity,
+          level: t.level ?? 'custom',
+          price: t.price,
+          displayName: t.displayName,
+        }))
+        slots[repriceSlotIndex] = {
+          points,
+          quantity: slots[repriceSlotIndex]?.quantity ?? posQty,
+          level,
+          price,
+          displayName,
+        }
+        const realSlots = slots.filter((t, i) =>
+          i === repriceSlotIndex || t.level !== 'placeholder'
+        )
+        await api.updateTargets(
+          tradeId!,
+          realSlots as { points: number; quantity: number; level: string }[],
+        )
+        onUpdate?.()
+        onClose()
+        return
+      }
+
       // Target mode — multi-select (or remainder-only)
       if (orderedSelections.length === 0 && !hasRemainderTarget) return
       const entry = entryPrice ?? openPrice
@@ -803,7 +901,7 @@ export function PriceTargetEditor({
   const remainderQtyCap = Math.max(0, posQty - totalLevelQty)
 
   const hasRemainderTarget = remainderEnabled && remainderQty > 0
-  const canSave = mode === 'stop'
+  const canSave = singleSelect
     ? selectedValue !== null
     : orderedSelections.length > 0 || hasRemainderTarget
 
@@ -812,7 +910,11 @@ export function PriceTargetEditor({
       <DialogContent className='max-w-3xl min-w-[480px] max-h-[85vh] overflow-hidden flex flex-col'>
         <DialogHeader>
           <DialogTitle className='text-xl'>
-            {mode === 'target'
+            {isReprice
+              ? `Edit TP ${repriceSlotIndex! + 1} Price for ${
+                direction === 'long' ? 'Long' : 'Short'
+              } ${ticker}`
+              : mode === 'target'
               ? `Set Profit Target for ${direction === 'long' ? 'Long' : 'Short'} ${ticker}`
               : `Set Stop Loss for ${direction === 'long' ? 'Long' : 'Short'} ${ticker}`}
           </DialogTitle>
@@ -850,15 +952,15 @@ export function PriceTargetEditor({
                 className='space-y-2 max-h-[470px] overflow-y-auto'
               >
                 {relevantLevels.map((level, idx) => {
-                  const selected = mode === 'target'
-                    ? isLevelSelected(level.name, level.price)
-                    : selectedSource === 'level' && selectedValue === level.price
-                  const targetNum = mode === 'target'
+                  const selected = singleSelect
+                    ? selectedSource === 'level' && selectedValue === level.price
+                    : isLevelSelected(level.name, level.price)
+                  const targetNum = !singleSelect
                     ? getTargetNumber(level.name, level.price)
                     : null
                   const distance = level.price - livePrice
                   const stale = level.timestamp ? isLevelStale(level) : false
-                  const atMax = mode === 'target' && selections.length >= MAX_TARGETS && !selected
+                  const atMax = !singleSelect && selections.length >= MAX_TARGETS && !selected
                   const clustersWithPrev = idx > 0 && levelClustersWithNext[idx - 1]
                   const clustersWithNext = levelClustersWithNext[idx]
                   const inCluster = clustersWithPrev || clustersWithNext
@@ -882,7 +984,7 @@ export function PriceTargetEditor({
                       </div>
                       <button
                         onClick={() => {
-                          if (mode === 'target') {
+                          if (!singleSelect) {
                             toggleSelection(
                               level.price,
                               level.name,
@@ -909,8 +1011,8 @@ export function PriceTargetEditor({
                         }`}
                       >
                         <div className='flex items-center gap-3'>
-                          {mode === 'target' && targetNum && <TargetBadge number={targetNum} />}
-                          {mode === 'stop' && <SelectionDotSlot selected={selected} />}
+                          {!singleSelect && targetNum && <TargetBadge number={targetNum} />}
+                          {singleSelect && <SelectionDotSlot selected={selected} />}
                           <div className='text-left'>
                             <div className='font-medium'>{level.display_name || level.name}</div>
                             <div
@@ -958,7 +1060,7 @@ export function PriceTargetEditor({
           </div>
 
           {/* Custom Price Card */}
-          {mode === 'target'
+          {mode === 'target' && !isReprice
             ? (
               <div>
                 <h3 className='text-sm font-semibold mb-3'>Custom Target</h3>
@@ -1012,7 +1114,9 @@ export function PriceTargetEditor({
             )
             : (
               <div>
-                <h3 className='text-sm font-semibold mb-3'>Custom Stop</h3>
+                <h3 className='text-sm font-semibold mb-3'>
+                  {isReprice ? 'Custom TP Price' : 'Custom Stop'}
+                </h3>
                 <div className='flex gap-0'>
                   {/* Spacer to match cluster bar width on level cards */}
                   <div className='w-1 shrink-0' />
@@ -1046,7 +1150,9 @@ export function PriceTargetEditor({
                       <div className='text-left'>
                         <div className='font-medium'>Custom Price</div>
                         <div className='text-xs text-muted-foreground'>
-                          Enter a specific stop price
+                          {isReprice
+                            ? 'Enter a specific price target'
+                            : 'Enter a specific stop price'}
                         </div>
                       </div>
                     </div>
@@ -1108,14 +1214,14 @@ export function PriceTargetEditor({
                 {relevantZones.map((zone, zIdx) => {
                   const { edge: zoneEdge, price: relevantPrice } = nearestZoneEdge(zone, openPrice)
                   const zoneLevelName = `fvg_${zone.direction}_${zoneEdge}`
-                  const selected = mode === 'target'
-                    ? isLevelSelected(zoneLevelName, relevantPrice)
-                    : selectedSource === 'level' && selectedValue === relevantPrice
-                  const targetNum = mode === 'target'
+                  const selected = singleSelect
+                    ? selectedSource === 'level' && selectedValue === relevantPrice
+                    : isLevelSelected(zoneLevelName, relevantPrice)
+                  const targetNum = !singleSelect
                     ? getTargetNumber(zoneLevelName, relevantPrice)
                     : null
                   const distance = relevantPrice - livePrice
-                  const atMax = mode === 'target' && selections.length >= MAX_TARGETS && !selected
+                  const atMax = !singleSelect && selections.length >= MAX_TARGETS && !selected
                   const dirTitle = zone.direction.charAt(0).toUpperCase() + zone.direction.slice(1)
                   const edgeTitle = zoneEdge.charAt(0).toUpperCase() + zoneEdge.slice(1)
                   const healthPct = zone.health != null ? Math.round(zone.health * 100) : null
@@ -1143,7 +1249,7 @@ export function PriceTargetEditor({
                       </div>
                       <button
                         onClick={() => {
-                          if (mode === 'target') {
+                          if (!singleSelect) {
                             const displayName = `${dirTitle} Zone ${edgeTitle}`
                             toggleSelection(relevantPrice, zoneLevelName, displayName)
                           } else {
@@ -1167,8 +1273,8 @@ export function PriceTargetEditor({
                         }`}
                       >
                         <div className='flex items-center gap-3'>
-                          {mode === 'target' && targetNum && <TargetBadge number={targetNum} />}
-                          {mode === 'stop' && <SelectionDotSlot selected={selected} />}
+                          {!singleSelect && targetNum && <TargetBadge number={targetNum} />}
+                          {singleSelect && <SelectionDotSlot selected={selected} />}
                           <div className='text-left'>
                             <div className='font-medium capitalize flex items-center gap-2'>
                               {zone.direction} Zone
@@ -1234,8 +1340,17 @@ export function PriceTargetEditor({
             </div>
           </div>
 
+          {/* Reprice: quantity is locked by the bracket — show it read-only. */}
+          {isReprice && (
+            <div className='text-sm text-muted-foreground'>
+              This take-profit closes{' '}
+              <span className='font-semibold text-foreground'>{repriceQty}</span>{' '}
+              contract{repriceQty === 1 ? '' : 's'} — fixed by its bracket.
+            </div>
+          )}
+
           {/* Take Profit Configuration (target mode, multi-contract) */}
-          {mode === 'target' && posQty > 1 && (
+          {mode === 'target' && !isReprice && posQty > 1 && (
             <div className='border rounded-lg p-4 bg-card space-y-3'>
               <label className='text-sm font-semibold block'>Take Profit Configuration</label>
               {/* One line per selected target */}
@@ -1362,7 +1477,11 @@ export function PriceTargetEditor({
             onClick={handleSave}
             disabled={saving || !canSave}
           >
-            {saving ? 'Saving...' : `Set ${mode === 'target' ? 'Target' : 'Stop'}`}
+            {saving
+              ? 'Saving...'
+              : isReprice
+              ? 'Set TP Price'
+              : `Set ${mode === 'target' ? 'Target' : 'Stop'}`}
           </Button>
         </div>
       </DialogContent>
