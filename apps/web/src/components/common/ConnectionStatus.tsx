@@ -287,28 +287,42 @@ function WebhookHealthTooltip({ health }: { health: WebhookHealth | null }) {
   )
 }
 
+// Maps the stable indicator id emitted by emit_heartbeat() (e.g. PB_FVG)
+// to the .pine filename so the operator can find the source script at a
+// glance. Keep in sync with _EXPECTED_INDICATORS in routers/alerts.py.
+const INDICATOR_FILENAMES: Record<string, string> = {
+  PB_POWER_MOVE: 'power-move',
+  PB_FVG: 'fvg',
+  PB_VPL: 'volume-profile-levels',
+  PB_VMVT: 'volatility-momentum-volume-trend',
+  PB_SMC: 'smc-gamma-etf-combo',
+  PB_DAYTRADER: 'daytrader',
+}
+
+// Pine reports timeframe.period as a raw resolution string ("1", "5",
+// "60", "D"). Format it the way the operator reads it on their charts.
+function formatTimeframe(tf: string | null): string {
+  if (!tf) return '— TF'
+  if (/^\d+$/.test(tf)) {
+    const n = parseInt(tf, 10)
+    if (n < 60) return `${n}m TF`
+    if (n % 60 === 0) return `${n / 60}H TF`
+    return `${tf}m TF`
+  }
+  return `${tf} TF`
+}
+
 function IndicatorsHealthTooltip(
   { health }: { health: IndicatorsHealth | null },
 ) {
   if (!health) {
     return <p className='text-xs text-blue-200'>No heartbeat data yet</p>
   }
-  const fmt = (iso: string | null) => {
-    if (!iso) return '—'
-    const d = new Date(iso)
-    return d.toLocaleString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    })
-  }
   return (
     <div className='space-y-2.5'>
       <div className='space-y-1'>
         <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
-          Indicator Heartbeats (06:00 & 16:00 PT)
+          Indicator Heartbeats (06:00 & 17:00 PT)
         </div>
         {health.indicators.map((ind) => (
           <div
@@ -324,12 +338,12 @@ function IndicatorsHealthTooltip(
                   ? 'text-warning'
                   : 'text-destructive'}
               >
-                {ind.name}
+                {INDICATOR_FILENAMES[ind.name] ?? ind.name}
               </span>
               {ind.detail && <span className='text-[10px] text-warning/70'>({ind.detail})</span>}
             </div>
             <span className='text-blue-300/50 text-[10px] shrink-0'>
-              {ind.ticker} · {fmt(ind.last_seen)}
+              {ind.ticker} ({formatTimeframe(ind.timeframe)})
             </span>
           </div>
         ))}

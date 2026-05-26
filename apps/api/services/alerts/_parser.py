@@ -211,6 +211,7 @@ def is_context_alert(message: str) -> bool:
         "U5",
         "U15",
         "U30",
+        "HEARTBEAT",
     }
 
     if alert_type in trade_alert_sources:
@@ -784,12 +785,16 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
             elif result["source"] == "HEARTBEAT" and len(p) >= 2:
                 # HEARTBEAT format (after TVID extraction):
                 #   p[0]=TICKER, p[1]=INDICATOR_NAME (stable per-script id,
-                #   e.g. "PB_POWER_MOVE"). Used by the alerts-health widget
-                #   to detect TV alerts that have been paused/expired.
-                # No direction or price — heartbeats are pure liveness pings.
+                #   e.g. "PB_POWER_MOVE"), p[2]=CHART_TF (optional, added
+                #   in PBUtilsLib v49 — older v48 emitters omit it).
+                # Used by the alerts-health widget to detect TV alerts
+                # that have been paused/expired. No direction or price —
+                # heartbeats are pure liveness pings.
                 result["pattern_type"] = "heartbeat"
                 if len(p) > 1:
                     hb_meta: TradeAlertMetadataDict = {"indicator_name": p[1].strip()}
+                    if len(p) > 2 and p[2].strip():
+                        hb_meta["chart_tf"] = p[2].strip()
                     result["metadata"] = hb_meta
                 return result
 

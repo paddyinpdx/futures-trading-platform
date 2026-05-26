@@ -77,7 +77,10 @@ def get_alert_type(message: str) -> str:
 
     source = parts[0].strip().upper()
 
-    if source in TRADE_ALERT_SOURCES:
+    # HEARTBEAT is a liveness ping handled inside handle_trade_alert
+    # (short-circuits before any trade logic). Routed via the trade stream
+    # so the API's trade consumer picks it up.
+    if source == "HEARTBEAT" or source in TRADE_ALERT_SOURCES:
         return "trade"
     elif source in CONTEXT_ALERT_SOURCES:
         return "context"

@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/48 as utils
+import paddyinpdx/PBUtilsLib/49 as utils
 
 // Version tracking
 indicator_version = input.string("v1.3", "Indicator Version",
@@ -722,5 +722,3 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
         onMsg += "|gapdir:" + todayGapDirection
 
     alert(onMsg, alert.freq_once_per_bar)
-
-utils.emit_heartbeat("PB_KDL")

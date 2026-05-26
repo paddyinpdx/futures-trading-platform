@@ -125,6 +125,34 @@ async def check_levels_data(client: httpx.AsyncClient) -> tuple[bool, str]:
         return False, str(e)
 
 
+async def check_alerts_data(client: httpx.AsyncClient) -> tuple[bool, str]:
+    """Check indicator heartbeat freshness."""
+    try:
+        resp = await client.get(f"{API_INTERNAL_URL}/alerts/check-indicators-health")
+        if resp.status_code != 200:
+            return False, f"HTTP {resp.status_code}"
+
+        data = resp.json()
+        status = data.get("status", "unknown")
+        if status == "ok":
+            return True, ""
+
+        indicators = data.get("indicators", [])
+        problems = [
+            i.get("name", "?")
+            for i in indicators
+            if isinstance(i, dict) and i.get("status") != "ok"
+        ]
+        reason = f"{status}: {', '.join(problems)}" if problems else f"status={status}"
+        return False, reason
+    except httpx.TimeoutException:
+        return False, "request timed out"
+    except httpx.ConnectError:
+        return False, "API connection refused"
+    except Exception as e:
+        return False, str(e)
+
+
 async def check_webhook(client: httpx.AsyncClient) -> tuple[bool, str]:
     """Check webhook service via public URL."""
     try:
@@ -202,6 +230,7 @@ ALWAYS_ON_MONITORS = {
 MARKET_HOURS_MONITORS = {
     "IBKR": check_ibkr,
     "Levels Data": check_levels_data,
+    "Alerts Data": check_alerts_data,
 }
 
 ALL_MONITORS = {**ALWAYS_ON_MONITORS, **MARKET_HOURS_MONITORS}

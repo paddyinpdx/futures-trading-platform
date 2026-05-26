@@ -87,6 +87,7 @@ export interface IndicatorStatus {
   name: string
   ticker: string
   last_seen: string | null
+  timeframe: string | null
   status: 'ok' | 'warning' | 'error'
   detail: string | null
 }

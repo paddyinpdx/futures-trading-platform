@@ -262,8 +262,10 @@ async def handle_trade_alert(
             # indicator_heartbeats table.
             from repositories.indicator_heartbeats import IndicatorHeartbeatsRepository
 
-            meta = parsed.get("metadata") or {}
-            indicator_name = cast(dict[str, object], meta).get("indicator_name") if meta else None
+            meta = cast(dict[str, object], parsed.get("metadata") or {})
+            indicator_name = meta.get("indicator_name")
+            chart_tf_raw = meta.get("chart_tf")
+            chart_tf = chart_tf_raw if isinstance(chart_tf_raw, str) else None
             if indicator_name and ticker:
                 ts_raw = parsed.get("timestamp")
                 seen_at: datetime
@@ -278,8 +280,12 @@ async def handle_trade_alert(
                     indicator_name=str(indicator_name),
                     ticker=ticker,
                     seen_at=seen_at,
+                    timeframe=chart_tf,
                 )
-                log_debug(f"Heartbeat: {indicator_name} on {ticker} @ {seen_at.isoformat()}")
+                log_debug(
+                    f"Heartbeat: {indicator_name} on {ticker} "
+                    f"({chart_tf or 'no TF'}) @ {seen_at.isoformat()}"
+                )
                 result = {"action": "heartbeat", "indicator_name": str(indicator_name)}
             else:
                 result = {"action": "skipped", "reason": "heartbeat missing fields"}

@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict GJauUpikqDiC5had5HnAEhMx2hAgWQEfkKF3ry5CfTy8aUt3AayaAif6hrOI56b
+\restrict YuKHfoDQjXAf9nrXZpQUg0YCYng0pi47Bu1tMHuOWafH3lZlrXv50f8L4ElxWap
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -493,7 +493,8 @@ ALTER TABLE public.ibkr_orders OWNER TO keryx;
 CREATE TABLE public.indicator_heartbeats (
     indicator_name text NOT NULL,
     ticker text NOT NULL,
-    last_seen_at timestamp with time zone NOT NULL
+    last_seen_at timestamp with time zone NOT NULL,
+    timeframe text
 );
 
 
@@ -2215,5 +2216,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict GJauUpikqDiC5had5HnAEhMx2hAgWQEfkKF3ry5CfTy8aUt3AayaAif6hrOI56b
+\unrestrict YuKHfoDQjXAf9nrXZpQUg0YCYng0pi47Bu1tMHuOWafH3lZlrXv50f8L4ElxWap
 

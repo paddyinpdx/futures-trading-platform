@@ -138,19 +138,17 @@ async def get_alerts_qual_data_availability(
 
 # Indicators we expect to be heartbeating each session. Each entry is a
 # (indicator_name, ticker) pair matching what the indicator emits in its
-# HEARTBEAT alert payload. Keep this in sync with the heartbeat blocks
-# in the indicator .pine files.
+# HEARTBEAT alert payload. Scope is intentionally narrow: only indicators
+# that produce *trade* alerts (PWR/FVGREV/BBREV_*/HVNTAG/SMCREV/VMVTREV/
+# U5/U15/U30/VIX_SMT). Context-only indicators (KDL/RVW/2DVW/MA) are
+# covered by the separate Levels Data health check. Keep this in sync
+# with the emit_heartbeat() calls in the indicator .pine files.
 _EXPECTED_INDICATORS: list[tuple[str, str]] = [
     ("PB_POWER_MOVE", "MNQ"),
+    ("PB_FVG", "MNQ"),
     ("PB_VPL", "MNQ"),
     ("PB_VMVT", "MNQ"),
     ("PB_SMC", "MNQ"),
-    ("PB_FVG", "MNQ"),
-    ("PB_BBREV", "MNQ"),
-    ("PB_KDL", "MNQ"),
-    ("PB_RVW", "MNQ"),
-    ("PB_2DVW", "MNQ"),
-    ("PB_MA", "MNQ"),
     ("PB_DAYTRADER", "SPX"),
 ]
 
@@ -165,11 +163,11 @@ async def get_indicators_health(
     """Per-indicator liveness status based on HEARTBEAT webhooks.
 
     Each indicator we care about should fire a HEARTBEAT alert twice
-    daily (06:00 + 16:00 PT) so we can detect TV alerts that have been
+    daily (06:00 + 17:00 PT) so we can detect TV alerts that have been
     paused or expired. Status logic:
 
     - "ok" if last_seen within 18 hours (covers the gap between the
-       16:00 PT heartbeat and the next 06:00 PT one — 14h, plus slack)
+       17:00 PT heartbeat and the next 06:00 PT one — 13h, plus slack)
     - "warning" if last_seen 18-30 hours ago (missed one cycle)
     - "error" if last_seen >30 hours ago, or never seen
     """
@@ -178,27 +176,34 @@ async def get_indicators_health(
     from utils.time import now_pt
 
     rows = await repos.indicator_heartbeats.all_recent()
-    seen: dict[tuple[str, str], datetime] = {}
+    seen: dict[tuple[str, str], tuple[datetime, str | None]] = {}
     for r in rows:
         name_val = r.get("indicator_name")
         ticker_val = r.get("ticker")
         last_val = r.get("last_seen_at")
+        tf_val = r.get("timeframe")
         if (
             isinstance(name_val, str)
             and isinstance(ticker_val, str)
             and isinstance(last_val, datetime)
         ):
-            seen[(name_val, ticker_val)] = last_val
+            seen[(name_val, ticker_val)] = (
+                last_val,
+                tf_val if isinstance(tf_val, str) else None,
+            )
 
     now = now_pt()
     indicators: list[dict[str, object]] = []
     worst = "ok"
     for name, ticker in _EXPECTED_INDICATORS:
-        last_seen = seen.get((name, ticker))
-        if last_seen is None:
+        entry = seen.get((name, ticker))
+        if entry is None:
             status = "error"
             detail: str | None = "never seen"
+            last_seen: datetime | None = None
+            timeframe: str | None = None
         else:
+            last_seen, timeframe = entry
             age = now - last_seen
             if age < timedelta(hours=18):
                 status = "ok"
@@ -218,6 +223,7 @@ async def get_indicators_health(
                 "name": name,
                 "ticker": ticker,
                 "last_seen": last_seen.isoformat() if last_seen else None,
+                "timeframe": timeframe,
                 "status": status,
                 "detail": detail,
             }
