@@ -622,6 +622,7 @@ class IBKREventService:
                         f"{exc_class} (orderId={order_id}). Reconciler will "
                         f"auto-recover; check API logs for traceback."
                     ),
+                    channel="trades",
                     priority=2,
                     sound="siren",
                 )

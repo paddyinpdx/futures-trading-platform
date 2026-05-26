@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB 2-Day VWAP", overlay=true, max_bars_back=0)
 import liquid-trader/UtilityLibrary/5 as util
-import paddyinpdx/PBUtilsLib/30 as pb_utils
+import paddyinpdx/PBUtilsLib/48 as pb_utils
 
 // ---------------------------------------------------- SETTINGS ---------------------------------------------------- {
 
@@ -94,7 +94,7 @@ vwap2d = vol > 0 ? prc / vol : na
 // ----------------------------------------------------- PLOTS ------------------------------------------------------ {
 
 // Plot 2-Day VWAP
-plot(newSession or not show_vwaps ? na : vwap2d, "2d VWAP", vwapClr, vWidth + 1, plot.style_linebr, editable = false)
+plot(newSession or not show_vwaps ? na : vwap2d, "2d VWAP", vwapClr, vWidth + 1, plot.style_linebr, editable = false, display = display.all - display.price_scale)
 
 // Update Label
 if not na(vwapLabel) and not na(vwap2d)
@@ -122,3 +122,5 @@ if barstate.isconfirmed and log_this_bar and not na(vwap2d) and vwap2d > 0
 // ============================================================================
 if barstate.isconfirmed and is_5m_timeframe and not na(vwap2d) and vwap2d > 0
     alert("2DVW|" + syminfo.ticker + "|" + str.tostring(vwap2d), alert.freq_once_per_bar)
+
+pb_utils.emit_heartbeat("PB_2DVW")

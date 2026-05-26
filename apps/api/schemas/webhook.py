@@ -2,7 +2,7 @@
 Pydantic models for webhook endpoints.
 """
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -34,10 +34,16 @@ class TTSAnnounceRequest(BaseModel):
 
 
 class PushNotificationRequest(BaseModel):
-    """Request for ad-hoc push notification via Pushover."""
+    """Request for ad-hoc push notification via Pushover.
+
+    ``channel`` selects which Pushover application the message is routed
+    through — see ``services/pushover_service.py``. Defaults to ``trades``
+    since most ad-hoc operator pings are about open positions or IBKR ops.
+    """
 
     title: str = Field(..., max_length=250)
     message: str = Field(..., max_length=1024)
+    channel: Literal["alerts", "trades"] = "trades"
     priority: int = Field(default=0, ge=-2, le=2)
     retry: int = Field(default=60, ge=30)
     expire: int = Field(default=600, ge=60, le=10800)

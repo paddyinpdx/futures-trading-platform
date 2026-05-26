@@ -214,6 +214,7 @@ class IBKROrdersReconciliationService:
                         f"ibkr_order_id={ibkr_oid}, pending_since={since}. "
                         f"Check TWS / IBKR Mobile and the ibkr_errors table."
                     ),
+                    channel="trades",
                     priority=2,
                     retry=60,
                     expire=1800,
@@ -312,6 +313,7 @@ class IBKROrdersReconciliationService:
                     f"{leg_tag}orderId={req_id}{cleared_tag}\n\n"
                     f"Operator action: investigate in TWS; check ibkr_errors history."
                 ),
+                channel="trades",
                 priority=2,
                 retry=60,
                 expire=1800,

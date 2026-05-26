@@ -1,12 +1,13 @@
 """
 Level Cross Subscriber
 
-Detects when a 1-minute candle closes through a key structural level
+Detects when a 5-minute candle closes through a key structural level
 and announces via TTS. Each level cross has a 15-minute cooldown before
 re-announcing (price may cross back and forth around a level).
 
 Subscribes to PriceUpdatedEvent (live only, skip_during_backtest=True).
-Uses 60-second bar bucketing (same pattern as zone health tracker's 5-min bars).
+Uses 300-second bar bucketing — closes-only detection avoids announcing
+on intra-bar wicks that may not represent a real break.
 """
 
 from __future__ import annotations
@@ -58,9 +59,9 @@ _LEVEL_DISPLAY: dict[str, str] = {
     "on_high": "overnight high",
     "on_low": "overnight low",
     "settlement": "settlement",
-    "poc": "P O C",
-    "val": "V A L",
-    "vah": "V A H",
+    "poc": "prior P O C",
+    "val": "prior V A L",
+    "vah": "prior V A H",
     "prior_halfback": "prior halfback",
     # SpotGamma — TTS-friendly pronunciations (S G spelled out, level expanded)
     "sg_vt": "S G Volatility Trigger",
@@ -80,16 +81,16 @@ _LEVEL_DISPLAY: dict[str, str] = {
     "sg_large_gamma_4": "S G Large Gamma four",
 }
 
-_BAR_INTERVAL = 60  # 1-minute bars
+_BAR_INTERVAL = 300  # 5-minute bars
 _CROSS_COOLDOWN_SECONDS = 15 * 60  # 15-minute cooldown between re-announcements
 
 
 class LevelCrossSubscriber:
-    """Detects 1-minute candle closes through key structural levels."""
+    """Detects 5-minute candle closes through key structural levels."""
 
     def __init__(self, get_db_pool: Callable[[], Optional["asyncpg.Pool"]]) -> None:
         self._get_db_pool = get_db_pool
-        self._last_1m_bucket: dict[str, int] = {}
+        self._last_bar_bucket: dict[str, int] = {}
         self._current_bar_price: dict[str, float] = {}
         self._last_bar_close: dict[str, float | None] = {}
         self._announced_crosses: dict[str, dict[str, datetime]] = {}
@@ -129,7 +130,7 @@ class LevelCrossSubscriber:
             return {}
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
-        """Check for 1-min bar close level crosses on each price tick."""
+        """Check for 5-min bar close level crosses on each price tick."""
         if event.time_context is not None:
             return
 
@@ -138,13 +139,13 @@ class LevelCrossSubscriber:
         epoch = int(event.timestamp.timestamp())
         current_bucket = epoch - (epoch % _BAR_INTERVAL)
 
-        if ticker not in self._last_1m_bucket:
-            self._last_1m_bucket[ticker] = current_bucket
+        if ticker not in self._last_bar_bucket:
+            self._last_bar_bucket[ticker] = current_bucket
             self._current_bar_price[ticker] = price
             self._last_bar_close[ticker] = None
             return
 
-        if current_bucket <= self._last_1m_bucket[ticker]:
+        if current_bucket <= self._last_bar_bucket[ticker]:
             # Same bar — update current price (becomes close when bar ends)
             self._current_bar_price[ticker] = price
             return
@@ -155,7 +156,7 @@ class LevelCrossSubscriber:
 
         # Advance state
         self._last_bar_close[ticker] = bar_close
-        self._last_1m_bucket[ticker] = current_bucket
+        self._last_bar_bucket[ticker] = current_bucket
         self._current_bar_price[ticker] = price
 
         # Need two consecutive closes to detect a cross
@@ -188,8 +189,9 @@ class LevelCrossSubscriber:
 
             direction = "above" if crossed_above else "below"
             display = _LEVEL_DISPLAY.get(level_name, level_name)
+            points = int(round(abs(bar_close - level_price)))
             announce(
-                f"Price closed {direction} {display} at {int(bar_close)}",
+                f"Price did a 5 minute close {points} points {direction} {display}",
                 icons="📊",
             )
             announced[level_name] = now

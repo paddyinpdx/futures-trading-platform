@@ -28,6 +28,10 @@ _TTS_ONLY_PHRASES: dict[str, str] = {
     "RCLM": "Potential {direction}reclaim",
     "PIN": "Potential {direction}pinbar",
     "CMB": "Potential {direction}combi breakout",
+    "U5": "Potential {direction}5 minute U-Turn",
+    "U15": "Potential {direction}15 minute U-Turn",
+    "U30": "Potential {direction}30 minute U-Turn",
+    "SMCREV": "Potential {direction}S M C reversal",
 }
 
 # Full colon-separated reasons are checked first, then base reason as fallback
@@ -66,6 +70,13 @@ def format_trade_alert_for_tts(
         price: Alert price or None
         message: Raw pipe-delimited message
     """
+    # VIX SMT divergence has a distinct phrasing — no price, no "trade alert"
+    # framing, and "Vicks" spelled out so Polly pronounces it correctly
+    # instead of "vee eye ex".
+    if source == "VIX_SMT":
+        dir_str = direction or ""
+        return f"Vicks SMT divergence, {dir_str} on {ticker}"
+
     tts_only_phrase = _TTS_ONLY_PHRASES.get(source)
     if tts_only_phrase is not None:
         price_str = f" {int(price)}" if price is not None else ""

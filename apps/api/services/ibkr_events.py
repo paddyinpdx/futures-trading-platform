@@ -309,6 +309,7 @@ async def record_ibkr_event(
             await send_push(
                 title=push_title or f"IBKR: {policy.event_class.value}",
                 message=push_message or message,
+                channel="trades",
                 priority=policy.push_priority,
                 retry=push_retry,
                 expire=push_expire,

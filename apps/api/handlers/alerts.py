@@ -16,7 +16,8 @@ Alert routing:
     - PROXIMITY alerts (unknown sources) → LevelProximityAlertService → level_alerts table
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
+
 from typing import Literal, cast
 
 from domain.types import (
@@ -254,7 +255,36 @@ async def handle_trade_alert(
 
     try:
         # Route based on alert source
-        if not source:
+        if source and source.upper() == "HEARTBEAT":
+            # Liveness ping — record last-seen and skip every other branch.
+            # NOT stored in trade_alerts (would pollute the feed); the
+            # /alerts/check-indicators-health endpoint reads the dedicated
+            # indicator_heartbeats table.
+            from repositories.indicator_heartbeats import IndicatorHeartbeatsRepository
+
+            meta = parsed.get("metadata") or {}
+            indicator_name = cast(dict[str, object], meta).get("indicator_name") if meta else None
+            if indicator_name and ticker:
+                ts_raw = parsed.get("timestamp")
+                seen_at: datetime
+                if isinstance(ts_raw, datetime):
+                    seen_at = ts_raw
+                elif isinstance(ts_raw, str):
+                    seen_at = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                else:
+                    seen_at = datetime.now(timezone.utc)
+                hb_repo = IndicatorHeartbeatsRepository(db_pool)
+                await hb_repo.record(
+                    indicator_name=str(indicator_name),
+                    ticker=ticker,
+                    seen_at=seen_at,
+                )
+                log_debug(f"Heartbeat: {indicator_name} on {ticker} @ {seen_at.isoformat()}")
+                result = {"action": "heartbeat", "indicator_name": str(indicator_name)}
+            else:
+                result = {"action": "skipped", "reason": "heartbeat missing fields"}
+
+        elif not source:
             # Manual TV alert (user-set price alert, no indicator source)
             log_info(f"Manual TV alert received: {message}")
             if await tts_enabled("tts_manual_alerts"):
@@ -264,7 +294,7 @@ async def handle_trade_alert(
             if message.startswith("Pending "):
                 from services.pushover_service import send_push
 
-                await send_push(title="Pending Alert", message=message)
+                await send_push(title="Pending Alert", message=message, channel="alerts")
             result = {"action": "announced", "reason": "manual TV alert"}
 
         elif source.upper() in (
@@ -282,6 +312,10 @@ async def handle_trade_alert(
             "U5",
             "U15",
             "U30",
+            "VIX_SMT",
+            "HVNTAG",
+            "VMVTREV",
+            "SMCREV",
         ):
             direction = parsed.get("direction")
             price = parsed.get("price")

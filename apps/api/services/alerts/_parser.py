@@ -781,6 +781,84 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["zone_tvid"] = p[8].strip()
                 return result
 
+            elif result["source"] == "HEARTBEAT" and len(p) >= 2:
+                # HEARTBEAT format (after TVID extraction):
+                #   p[0]=TICKER, p[1]=INDICATOR_NAME (stable per-script id,
+                #   e.g. "PB_POWER_MOVE"). Used by the alerts-health widget
+                #   to detect TV alerts that have been paused/expired.
+                # No direction or price — heartbeats are pure liveness pings.
+                result["pattern_type"] = "heartbeat"
+                if len(p) > 1:
+                    hb_meta: TradeAlertMetadataDict = {"indicator_name": p[1].strip()}
+                    result["metadata"] = hb_meta
+                return result
+
+            elif result["source"] == "SMCREV" and len(p) >= 4:
+                # SMCREV format (after TVID extraction):
+                #   p[0]=TICKER, p[1]=DIR, p[2]=PRICE, p[3]=SOURCE_TF ("15")
+                # Informational only — 15m swing CHoCH inside the premium
+                # (bearish) or discount (bullish) half of the swing range.
+                result["direction"] = p[1].lower()
+                try:
+                    result["price"] = float(p[2])
+                except (ValueError, TypeError):
+                    pass
+                smc_meta: TradeAlertMetadataDict = {
+                    "source_tf": p[3] + "m" if p[3].isdigit() else p[3]
+                }
+                result["metadata"] = smc_meta
+                return result
+
+            elif result["source"] == "VMVTREV" and len(p) >= 3:
+                # VMVTREV format (after TVID extraction):
+                #   p[0]=TICKER, p[1]=DIR, p[2]=CLOSE_PRICE
+                # Informational only — fires on the indicator's 3-star
+                # confluence event (double divergence + Parabolic SAR flip).
+                result["direction"] = p[1].lower()
+                try:
+                    result["price"] = float(p[2])
+                except (ValueError, TypeError):
+                    pass
+                return result
+
+            elif result["source"] == "HVNTAG" and len(p) >= 6:
+                # HVNTAG format (after TVID extraction):
+                #   p[0]=TICKER, p[1]=DIR, p[2]=TOUCH_PRICE, p[3]=POC,
+                #   p[4]=POC_MM (zero-padded), p[5]=POC_DD (zero-padded),
+                #   p[6]=IS_VPOC ("1" if the POC was confirmed as a VPOC
+                #   at its next RTH close, else "0"; optional — defaults
+                #   to false for older indicator versions).
+                # Informational only — fires when price re-enters a prior
+                # RTH's HVN box. POC + date carry through to the push body.
+                result["direction"] = p[1].lower()
+                try:
+                    result["price"] = float(p[2])
+                except (ValueError, TypeError):
+                    pass
+                try:
+                    hvn_meta: TradeAlertMetadataDict = {
+                        "poc_price": float(p[3]),
+                        "poc_date": f"{p[4]}/{p[5]}",
+                        "is_vpoc": len(p) > 6 and p[6].strip() == "1",
+                    }
+                    result["metadata"] = hvn_meta
+                except (ValueError, TypeError):
+                    pass
+                return result
+
+            elif result["source"] == "VIX_SMT" and len(p) >= 3:
+                # VIX_SMT format (after TVID extraction):
+                #   p[0]=TICKER, p[1]=DIR, p[2]=PIVOT_PRICE
+                # Informational only — divergence at chart pivot vs CBOE:VIX.
+                # Routed to LevelProximityAlertService (not trade_alerts), so
+                # no metadata enrichment needed beyond direction + price.
+                result["direction"] = p[1].lower()
+                try:
+                    result["price"] = float(p[2])
+                except (ValueError, TypeError):
+                    pass
+                return result
+
             elif result["source"] in _POWER_MOVE_PAYLOAD_SOURCES and len(p) >= 10:
                 # power-move.pine payload (after TVID extraction):
                 # TICKER|DIR|RM|BM|TR|DISP|O|H|L|C[|VREV_GAP]

@@ -1452,6 +1452,7 @@ class TradeService:
                                 f"Trade {str(trade_id)[:8]}: Path-3 finalize without "
                                 f"keryx_orders exit leg. Check _send_market_exit logs."
                             ),
+                            channel="trades",
                             priority=1,
                         )
                     except Exception as e:  # noqa: BLE001 — push failure must not propagate
@@ -1836,6 +1837,7 @@ class TradeService:
                 "Manual close from IBKR app",
                 f"{display_ticker} qty={effective_qty} @ ${fill_price:.2f} "
                 f"(P&L ${pnl_dollars:+.0f}, remaining={remaining})",
+                channel="trades",
             )
         except Exception as e:  # noqa: BLE001 — push is best-effort
             log_debug(f"handle_manual_close_fill: push notification failed: {e}")

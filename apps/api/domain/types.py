@@ -424,6 +424,14 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     displacement: bool  # True if close extended beyond prior-N extreme
     vrev_gap: int  # 0 = back-to-back VREV, 1 = sandwich VREV (only set when source=VREV)
 
+    # HEARTBEAT field — stable per-indicator identifier (e.g. PB_POWER_MOVE)
+    indicator_name: str
+
+    # HVNTAG fields — POC + date of the HVN box that price re-entered
+    poc_price: float  # POC price of the tagged HVN box
+    poc_date: str  # Zero-padded MM/DD of the POC's RTH session (e.g. "05/26")
+    is_vpoc: bool  # True if the POC was confirmed as a VPOC (survived its next RTH untagged)
+
 
 class ParsedTradeAlertDict(TypedDict, total=False):
     """

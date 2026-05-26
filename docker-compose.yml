@@ -48,6 +48,8 @@ services:
       # point at a real/native IB gateway (host.docker.internal). Prod is unaffected —
       # it deploys from infrastructure/prod/docker-compose.prod.yml, not this file.
       - KERYX_FAKE_BROKER=${KERYX_FAKE_BROKER:-1}
+      - PUSHOVER_APP_TOKEN_ALERTS=${PUSHOVER_APP_TOKEN_ALERTS}
+      - PUSHOVER_APP_TOKEN_TRADES=${PUSHOVER_APP_TOKEN_TRADES}
       - PUSHOVER_USER_KEY=${PUSHOVER_USER_KEY}
     volumes:
       - ./apps/api:/app

@@ -360,6 +360,7 @@ class IBKRPositionsReconciliationService:
                     f"{total_qty} contracts). Check API logs for the "
                     f"original finalize exception that caused the stick."
                 ),
+                channel="trades",
                 priority=1,
             )
         except Exception as e:  # noqa: BLE001 - push must never block recovery
@@ -434,6 +435,7 @@ class IBKRPositionsReconciliationService:
             await send_push(
                 title=title,
                 message=body,
+                channel="trades",
                 priority=2,
                 retry=60,
                 expire=1800,

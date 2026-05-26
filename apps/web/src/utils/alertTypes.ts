@@ -19,6 +19,15 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   PIN: { textColor: 'text-yellow-500', icon: '📍', label: 'PIN' },
   VREV: { textColor: 'text-sky-500', icon: '🔁', label: 'VREV' },
   RCLM: { textColor: 'text-indigo-500', icon: '🔄', label: 'RCLM' },
+  VIX_SMT: { textColor: 'text-orange-500', icon: '🚨', label: 'VIX_SMT' },
+  HVNTAG: { textColor: 'text-amber-500', icon: '🎯', label: 'HVNTAG' },
+  VMVTREV: { textColor: 'text-yellow-500', icon: '⭐', label: 'VMVTREV' },
+  // U-Turn (multi-TF). Magnet icon — default orientation (curve on bottom)
+  // for bullish; vertically flipped to ∩ for bearish (see AlertCard).
+  U5: { textColor: 'text-purple-500', icon: '🧲', label: 'U5' },
+  U15: { textColor: 'text-purple-500', icon: '🧲', label: 'U15' },
+  U30: { textColor: 'text-purple-500', icon: '🧲', label: 'U30' },
+  SMCREV: { textColor: 'text-pink-500', icon: '💔', label: 'SMCREV' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }

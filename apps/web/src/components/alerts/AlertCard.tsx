@@ -11,7 +11,25 @@ interface AlertCardProps {
   alert: Alert
 }
 
-const TRADE_ALERT_SOURCES = new Set(['FVGREV', 'PWR', 'PIN', 'VREV', 'RCLM'])
+const TRADE_ALERT_SOURCES = new Set([
+  'FVGREV',
+  'PWR',
+  'PIN',
+  'VREV',
+  'RCLM',
+  'VIX_SMT',
+  'HVNTAG',
+  'VMVTREV',
+  'U5',
+  'U15',
+  'U30',
+  'SMCREV',
+])
+
+// Sources whose badge icon flips vertically when the alert is bullish —
+// used to give the magnet emoji a "U" shape for bullish (curve on bottom)
+// and the default "∩" for bearish (curve on top, matches macOS rendering).
+const FLIP_ICON_ON_BULLISH = new Set(['U5', 'U15', 'U30'])
 
 function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason === 'outside_market_hours') {
@@ -121,9 +139,11 @@ export function AlertCard({ alert }: AlertCardProps) {
     hour12: false,
   })
 
-  // Handle both normalized (long/short) and legacy (bullish/bearish) direction values
-  const isBullish = alert.direction === 'long' || alert.direction === 'bullish'
-  const isBearish = alert.direction === 'short' || alert.direction === 'bearish'
+  // Trade alerts carry direction in `bias` (bullish/bearish); trades use
+  // `direction` (long/short). Accept either so this card renders uniformly.
+  const dirOrBias = alert.direction ?? alert.bias ?? null
+  const isBullish = dirOrBias === 'long' || dirOrBias === 'bullish'
+  const isBearish = dirOrBias === 'short' || dirOrBias === 'bearish'
   const msg = (alert.message || '').toLowerCase()
 
   // Parse qualification_details if it's a JSON string
@@ -141,7 +161,7 @@ export function AlertCard({ alert }: AlertCardProps) {
   const getAlertStyle = (): AlertStyle => {
     // Trade alerts: use source-based badge with direction-tinted background
     if (isTradeAlert) {
-      const badge = getAlertTypeBadgeClasses(alert.source, alert.direction)
+      const badge = getAlertTypeBadgeClasses(alert.source, dirOrBias)
       return {
         badge: {
           icon: badge.icon,
@@ -341,7 +361,13 @@ export function AlertCard({ alert }: AlertCardProps) {
             style.badge.color,
           )}
         >
-          {style.badge.icon}
+          {FLIP_ICON_ON_BULLISH.has(alert.source?.toUpperCase() ?? '') && isBullish
+            ? (
+              <span className='inline-block' style={{ transform: 'scaleY(-1)' }}>
+                {style.badge.icon}
+              </span>
+            )
+            : style.badge.icon}
           <span className='ml-1'>{style.badge.label}</span>
         </span>
       )}
@@ -364,6 +390,24 @@ export function AlertCard({ alert }: AlertCardProps) {
         // For BBREV variants: strip direction + pattern text (both shown in badge)
         if (isBBREVSource(alert.source) && bodyParts.length >= 2) {
           bodyParts.splice(0, 2)
+        }
+        // For VIX_SMT: badge carries the source, bg carries the direction —
+        // no need to repeat "bullish|<price>" in the message body.
+        if (alert.source?.toUpperCase() === 'VIX_SMT') {
+          bodyParts.length = 0
+        }
+        // Sources where bg color already conveys direction — drop the
+        // leading direction token from the displayed body.
+        const stripDirSources = new Set([
+          'HVNTAG',
+          'VMVTREV',
+          'U5',
+          'U15',
+          'U30',
+          'SMCREV',
+        ])
+        if (stripDirSources.has(alert.source?.toUpperCase() ?? '') && bodyParts.length >= 1) {
+          bodyParts.shift()
         }
 
         // Alert TVID (second segment, present when hasTvid)

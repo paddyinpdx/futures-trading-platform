@@ -701,6 +701,7 @@ class BracketController:
                         f"filled @ ${new_price:.2f} ({delta:+.2f} pts; threshold "
                         f"{threshold:.0f}). Stop and targets auto-shifted; review."
                     ),
+                    channel="trades",
                     priority=1,
                 )
             except Exception as e:  # noqa: BLE001 — push failure must not block correction
@@ -1031,6 +1032,7 @@ class BracketController:
                     f"modifies failed. Brackets may have inconsistent SL/TP. "
                     f"Operator review required."
                 ),
+                channel="trades",
                 priority=2,
                 sound="siren",
             )
@@ -1353,6 +1355,7 @@ class BracketController:
                     f"Trade {str(trade_id)[:8]} ({ticker}) — Keryx wanted to close "
                     f"{quantity}, IBKR holds {ibkr_qty}. Investigate before retrying."
                 ),
+                channel="trades",
                 priority=2,
                 sound="siren",
             )
@@ -1386,6 +1389,7 @@ class BracketController:
                 await send_push(
                     title="CRITICAL: Market exit status uncertain",
                     message=f"Trade {str(trade_id)[:8]} ({ticker}) — manual review.",
+                    channel="trades",
                     priority=2,
                     sound="siren",
                 )
@@ -1408,6 +1412,7 @@ class BracketController:
             await send_push(
                 title="CRITICAL: Market exit failed",
                 message=f"Trade {str(trade_id)[:8]} ({ticker}) — manual close required.",
+                channel="trades",
                 priority=2,
                 sound="siren",
             )
@@ -1625,6 +1630,7 @@ class BracketController:
         await send_push(
             title="CRITICAL: Bracket kill switch tripped",
             message=f"{reason}. New trades blocked.",
+            channel="trades",
             priority=2,
             sound="siren",
         )

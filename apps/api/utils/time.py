@@ -94,6 +94,22 @@ def session_start_pt(trading_date: date) -> datetime:
     return PT_TZ.localize(datetime(prev_day.year, prev_day.month, prev_day.day, _SESSION_HOUR, 0))
 
 
+def is_on_session(when: datetime | None = None) -> bool:
+    """True when current wall-clock PT time is outside RTH (06:30-13:00 PT).
+
+    Used to gate notifications that should only buzz the operator overnight,
+    when they're not already watching the chart. Bypasses the fake-broker
+    "always open" shortcut in ``is_market_open`` because that hides the
+    actual ON/RTH boundary in local-dev fake-broker mode.
+
+    Saturday returns True (off-hours fires still useful for backtests),
+    weekends in prod just won't see live alerts.
+    """
+    pt = (when or now_pt()).astimezone(PT_TZ)
+    minutes = pt.hour * 60 + pt.minute
+    return minutes < 6 * 60 + 30 or minutes >= 13 * 60
+
+
 def trading_date_for(dt: datetime) -> date:
     """Map a datetime to its trading date label.
 

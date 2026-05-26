@@ -1,6 +1,6 @@
 //@version=6
 indicator("PB Moving Averages", overlay = true)
-import paddyinpdx/PBUtilsLib/38 as utils
+import paddyinpdx/PBUtilsLib/48 as utils
 
 time_zone = "America/Los_Angeles"
 
@@ -62,7 +62,7 @@ if barstate.isfirst
 // These are 1m and 5m moving averages, but to make the lines smooth, I use 1 minute in the request.security call.
 sma_1m_50_title = "1m 50 SMA"
 sma_1m_50 = request.security(syminfo.tickerid, '1', ta.sma(close, 50), barmerge.gaps_off, barmerge.lookahead_on)
-plot(input_show_1m_50sma and show_5m_mas ? sma_1m_50 : na, title=sma_1m_50_title, color=sma_1m_50_color, linewidth=3)
+plot(input_show_1m_50sma and show_5m_mas ? sma_1m_50 : na, title=sma_1m_50_title, color=sma_1m_50_color, linewidth=3, display = display.all - display.price_scale)
 
 if input_show_1m_50sma and show_5m_mas
     var sma_1m_50_label = utils.create_label(sma_1m_50, color = sma_1m_50_color)
@@ -89,7 +89,7 @@ else if sma_1m_200_diff < -slope_sensitivity
 else
     sma_1m_200_color := color.yellow
 
-plot(show_5m_mas ? sma_1m_200 : na, title=sma_1m_200_title, color=sma_1m_200_color, linewidth=2, style = plot.style_circles)
+plot(show_5m_mas ? sma_1m_200 : na, title=sma_1m_200_title, color=sma_1m_200_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
 
 if show_5m_mas
     var sma_1m_200_label = utils.create_label(sma_1m_200, color = color.maroon)
@@ -98,7 +98,7 @@ if show_5m_mas
 
 ema_5m_8_title = "5m 8 EMA"
 ema_5m_8 = request.security(syminfo.tickerid, '1', ta.ema(close, 40), barmerge.gaps_off, barmerge.lookahead_on)
-plot(show_5m_mas ? ema_5m_8 : na, title=ema_5m_8_title, color=ema_5m_8_color, linewidth=3)
+plot(show_5m_mas ? ema_5m_8 : na, title=ema_5m_8_title, color=ema_5m_8_color, linewidth=3, display = display.all - display.price_scale)
 
 if show_5m_mas
     var ema_5m_8_label = utils.create_label(ema_5m_8, color = ema_5m_8_color)
@@ -106,7 +106,7 @@ if show_5m_mas
 
 ema_5m_21_title = "5m 21 EMA"
 ema_5m_21 = request.security(syminfo.tickerid, '1', ta.ema(close, 105), barmerge.gaps_off, barmerge.lookahead_on)
-plot(show_5m_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color, linewidth=3)
+plot(show_5m_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color, linewidth=3, display = display.all - display.price_scale)
 
 if show_5m_mas
     var ema_5m_21_label = utils.create_label(ema_5m_21, color = ema_5m_21_color)
@@ -129,9 +129,9 @@ ema_15m_800 = request.security(syminfo.tickerid, '15', ta.ema(close, 800), barme
 sma_15m_150 = request.security(syminfo.tickerid, '15', ta.sma(close, 150), barmerge.gaps_off, barmerge.lookahead_on)
 
 ema_15m_800_title = "15m 800 EMA"
-plot(input_show_15m_800ema and show_15m_mas ? ema_15m_800 : na, title=ema_15m_800_title, color=ema_15m_800_color, linewidth=2, style = plot.style_circles)
+plot(input_show_15m_800ema and show_15m_mas ? ema_15m_800 : na, title=ema_15m_800_title, color=ema_15m_800_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
 sma_15m_150_title = "15m 150 SMA"
-plot(input_show_15m_150sma and show_15m_mas ? sma_15m_150 : na, title=sma_15m_150_title, color=sma_15m_150_color, linewidth=2, style = plot.style_circles)
+plot(input_show_15m_150sma and show_15m_mas ? sma_15m_150 : na, title=sma_15m_150_title, color=sma_15m_150_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
 
 if input_show_15m_800ema and show_15m_mas
     var ema_15m_800_label = utils.create_label(ema_15m_800, color = ema_15m_800_color)
@@ -151,7 +151,7 @@ ema_hourly_8 = request.security(syminfo.tickerid, hourly_tf, ta.ema(close, 8), b
 chart_minutes_for_hourly = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
 show_hourly_mas = timeframe.isseconds or (chart_minutes_for_hourly > 0 and chart_minutes_for_hourly <= hourly_tf_minutes)
 ema_hourly_8_title = "Hourly 8 EMA"
-plot(input_show_hourly_8ema and show_hourly_mas ? ema_hourly_8 : na, title=ema_hourly_8_title, color=ema_hourly_8_color, linewidth=4)
+plot(input_show_hourly_8ema and show_hourly_mas ? ema_hourly_8 : na, title=ema_hourly_8_title, color=ema_hourly_8_color, linewidth=4, display = display.all - display.price_scale)
 
 if input_show_hourly_8ema and show_hourly_mas
     var ema_hourly_8_label = utils.create_label(ema_hourly_8, color = ema_hourly_8_color)
@@ -184,7 +184,7 @@ needs_5dma_warning = input_show_5dma and tf_5d_minutes > 0 and not tf_5d_support
 // the 5000-bar ta.sma limit inside the lib.
 sma_5d_val = tf_5d_supported ? utils.sma_5d(not utils.is_futures()) : float(na)
 
-plot(show_5dma ? sma_5d_val : na, title=sma_5d_title, color=sma_5d_color, linewidth=4)
+plot(show_5dma ? sma_5d_val : na, title=sma_5d_title, color=sma_5d_color, linewidth=4, display = display.all - display.price_scale)
 
 if show_5dma
     var sma_5d_label = utils.create_label(sma_5d_val, color = sma_5d_color)
@@ -213,7 +213,7 @@ if needs_5dma_warning
 // The all-important daily moving averages
 ema_daily_8 = request.security(syminfo.tickerid, 'D', ta.ema(close, 8), barmerge.gaps_off, barmerge.lookahead_on)
 ema_daily_8_title = "Daily 8 EMA"
-plot(ema_daily_8, title=ema_daily_8_title, color=ema_daily_8_color, linewidth=4)
+plot(ema_daily_8, title=ema_daily_8_title, color=ema_daily_8_color, linewidth=4, display = display.all - display.price_scale)
 
 var ema_daily_8_label = utils.create_label(ema_daily_8, color = ema_daily_8_color)
 utils.update_label(ema_daily_8_label, ema_daily_8, ema_daily_8_title, bold = true, offset = 1)
@@ -221,7 +221,7 @@ utils.emphasize_label(ema_daily_8_label, color.new(ema_daily_8_color, 60), color
 
 ema_daily_21 = request.security(syminfo.tickerid, 'D', ta.ema(close, 21), barmerge.gaps_off, barmerge.lookahead_on)
 ema_daily_21_title = "Daily 21 EMA"
-plot(ema_daily_21, title=ema_daily_21_title, color=ema_daily_21_color, linewidth=4)
+plot(ema_daily_21, title=ema_daily_21_title, color=ema_daily_21_color, linewidth=4, display = display.all - display.price_scale)
 
 var ema_daily_21_label = utils.create_label(ema_daily_21, color = ema_daily_21_color)
 utils.update_label(ema_daily_21_label, ema_daily_21, ema_daily_21_title, bold = true, offset = 1)
@@ -229,14 +229,14 @@ utils.emphasize_label(ema_daily_21_label, color.new(ema_daily_21_color, 60), col
 
 sma_daily_50 = request.security(syminfo.tickerid, 'D', ta.sma(close, 50), barmerge.gaps_off, barmerge.lookahead_on)
 sma_daily_50_title = "Daily 50 SMA"
-plot(sma_daily_50, title=sma_daily_50_title, color=sma_daily_50_color, linewidth=4)
+plot(sma_daily_50, title=sma_daily_50_title, color=sma_daily_50_color, linewidth=4, display = display.all - display.price_scale)
 
 var sma_daily_50_label = utils.create_label(sma_daily_50, color = sma_daily_50_color)
 utils.update_label(sma_daily_50_label, sma_daily_50, sma_daily_50_title, bold = true)
 
 sma_daily_200 = request.security(syminfo.tickerid, 'D', ta.sma(close, 200), barmerge.gaps_off, barmerge.lookahead_on)
 sma_daily_200_title = "Daily 200 SMA"
-plot(sma_daily_200, title=sma_daily_200_title, color=sma_daily_200_color, linewidth=4)
+plot(sma_daily_200, title=sma_daily_200_title, color=sma_daily_200_color, linewidth=4, display = display.all - display.price_scale)
 
 var sma_daily_200_label = utils.create_label(sma_daily_200, color = sma_daily_200_color)
 utils.update_label(sma_daily_200_label, sma_daily_200, sma_daily_200_title, bold = true)
@@ -277,3 +277,5 @@ if is_new_day and not na(sma_daily_200[1])
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
     utils.log_trade_alert(csv_log_ma, "All", 0, 0, maMsg)
+
+utils.emit_heartbeat("PB_MA")

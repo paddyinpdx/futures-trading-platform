@@ -2,7 +2,7 @@ import { api } from '@/api/client'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn, LEVEL_DISPLAY_NAMES } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { AlertsHealth, IBKRHealth, WebhookHealth } from '@/types/system'
+import type { AlertsHealth, IBKRHealth, IndicatorsHealth, WebhookHealth } from '@/types/system'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -180,9 +180,7 @@ function DataHealthTooltip(
             <StatusDot status={health.zones.status} />
             <span className='text-blue-200'>Zones</span>
           </div>
-          <span className='text-blue-300/50 text-[10px]'>
-            {health.zones.count ?? 0} nearby / {health.zones.total ?? 0} total
-          </span>
+          <span className='text-blue-300/50 text-[10px]'>FVG</span>
         </div>
       </div>
     </div>
@@ -289,6 +287,57 @@ function WebhookHealthTooltip({ health }: { health: WebhookHealth | null }) {
   )
 }
 
+function IndicatorsHealthTooltip(
+  { health }: { health: IndicatorsHealth | null },
+) {
+  if (!health) {
+    return <p className='text-xs text-blue-200'>No heartbeat data yet</p>
+  }
+  const fmt = (iso: string | null) => {
+    if (!iso) return '—'
+    const d = new Date(iso)
+    return d.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+  }
+  return (
+    <div className='space-y-2.5'>
+      <div className='space-y-1'>
+        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+          Indicator Heartbeats (06:00 & 16:00 PT)
+        </div>
+        {health.indicators.map((ind) => (
+          <div
+            key={`${ind.name}-${ind.ticker}`}
+            className='flex items-center justify-between gap-3 text-xs'
+          >
+            <div className='flex items-center gap-1.5 min-w-0'>
+              <StatusDot status={ind.status} />
+              <span
+                className={ind.status === 'ok'
+                  ? 'text-blue-200'
+                  : ind.status === 'warning'
+                  ? 'text-warning'
+                  : 'text-destructive'}
+              >
+                {ind.name}
+              </span>
+              {ind.detail && <span className='text-[10px] text-warning/70'>({ind.detail})</span>}
+            </div>
+            <span className='text-blue-300/50 text-[10px] shrink-0'>
+              {ind.ticker} · {fmt(ind.last_seen)}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function ConnectionStatus() {
   const { connected } = useSystemStore()
   const [apiHealthy, setApiHealthy] = useState(true)
@@ -297,6 +346,7 @@ export function ConnectionStatus() {
   const [webhookHealth, setWebhookHealth] = useState<WebhookHealth | null>(null)
   const [dataStatus, setDataStatus] = useState<DataStatus>('unknown')
   const [dataHealth, setDataHealth] = useState<AlertsHealth | null>(null)
+  const [indicatorsHealth, setIndicatorsHealth] = useState<IndicatorsHealth | null>(null)
   const [isMarketOpen, setIsMarketOpen] = useState<boolean | null>(null)
   const prevConnected = useRef(connected)
 
@@ -341,6 +391,15 @@ export function ConnectionStatus() {
       } catch {
         setDataStatus('error')
         setDataHealth(null)
+      }
+
+      // Alerts Data — indicator heartbeats (not gated on market hours; heartbeats
+      // run twice daily including off-hours so we want continuous monitoring).
+      try {
+        const ih = await api.getIndicatorsHealth(true)
+        setIndicatorsHealth(ih)
+      } catch {
+        setIndicatorsHealth(null)
       }
     }
 
@@ -469,6 +528,33 @@ export function ConnectionStatus() {
               isMarketOpen={isMarketOpen}
               status={dataStatus}
             />
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+
+      {/* Alerts Data — indicator heartbeat health */}
+      <TooltipProvider delayDuration={200}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className='flex items-center gap-2 cursor-default'>
+              <div
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  !indicatorsHealth && 'bg-muted',
+                  indicatorsHealth?.status === 'ok' && 'bg-success animate-pulse',
+                  indicatorsHealth?.status === 'warning' && 'bg-warning',
+                  indicatorsHealth?.status === 'error' && 'bg-destructive',
+                )}
+              />
+              <span className='text-xs text-muted-foreground'>Alerts Data</span>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent
+            side='bottom'
+            align='end'
+            className='w-80 p-3 bg-blue-600 text-white border-blue-700'
+          >
+            <IndicatorsHealthTooltip health={indicatorsHealth} />
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>

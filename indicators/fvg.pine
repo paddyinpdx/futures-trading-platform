@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", overlay=true, max_boxes_count=500, max_lines_count=50, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/35 as utils
+import paddyinpdx/PBUtilsLib/48 as utils
 
 // ============================================================================
 // PURPOSE
@@ -354,7 +354,7 @@ shortColor = input.color(color.orange, "Short Marker", group="Colors")
 // for visual reference only.
 // ============================================================================
 ema8 = ta.ema(close, 8)
-plot(ema8, "EMA 8 (chart)", color=emaColor, linewidth=2)
+plot(ema8, "EMA 8 (chart)", color=emaColor, linewidth=2, display = display.all - display.price_scale)
 
 // ============================================================================
 // LTF 1m DATA via request.security_lower_tf
@@ -1952,3 +1952,5 @@ if array.size(amFvgBoxes) > 0 and timeframe.isintraday and amFvgPtDay == amFvgDa
     amFvgPtHm = hour(time, "America/Los_Angeles") * 100 + minute(time, "America/Los_Angeles")
     if amFvgPtHm <= 1400
         box.set_right(array.get(amFvgBoxes, 0), time)
+
+utils.emit_heartbeat("PB_FVG")

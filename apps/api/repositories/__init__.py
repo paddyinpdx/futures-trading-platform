@@ -31,6 +31,7 @@ from .keryx_orders import KeryxOrdersRepository
 from .trades import TradeRepository
 from .trading_profiles import TradingProfileRepository
 from .zones import ZoneRepository
+from .indicator_heartbeats import IndicatorHeartbeatsRepository
 
 
 class Repositories:
@@ -53,6 +54,7 @@ class Repositories:
         self._ibkr_executions: Optional[IbkrExecutionsRepository] = None
         self._ibkr_orders: Optional[IbkrOrdersRepository] = None
         self._keryx_orders: Optional[KeryxOrdersRepository] = None
+        self._indicator_heartbeats: Optional[IndicatorHeartbeatsRepository] = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -77,6 +79,12 @@ class Repositories:
         if self._alerts is None:
             self._alerts = AlertRepository(self.db)
         return self._alerts
+
+    @property
+    def indicator_heartbeats(self) -> IndicatorHeartbeatsRepository:
+        if self._indicator_heartbeats is None:
+            self._indicator_heartbeats = IndicatorHeartbeatsRepository(self.db)
+        return self._indicator_heartbeats
 
     @property
     def trades(self) -> TradeRepository:

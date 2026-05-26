@@ -23,7 +23,7 @@ from shared import log_error, log_info, log_warning
 
 API_INTERNAL_URL = os.environ.get("API_INTERNAL_URL", "http://api:8000")
 WEBHOOK_PUBLIC_URL = os.environ.get("WEBHOOK_PUBLIC_URL", "https://alerts.keryx.io")
-PUSHOVER_APP_TOKEN = os.environ.get("PUSHOVER_APP_TOKEN", "")
+PUSHOVER_APP_TOKEN = os.environ.get("PUSHOVER_APP_TOKEN_HEALTH", "")
 PUSHOVER_USER_KEY = os.environ.get("PUSHOVER_USER_KEY", "")
 CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "15"))
 FAILURE_THRESHOLD = int(os.environ.get("FAILURE_THRESHOLD", "2"))

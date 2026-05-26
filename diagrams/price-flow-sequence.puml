@@ -43,7 +43,7 @@ box "Subscribers (PriceUpdatedEvent)" #E8F5E9
   participant "TradeMonitoringSubscriber\n(exit checks, runs in BT)" as MonSub
   participant "PositionsSnapshotSubscriber\n(P&L broadcast, 1Hz throttle,\nskip in BT)" as SnapSub
   participant "ZoneHealthSubscriber\n(both live and BT)" as ZoneSub
-  participant "Other PriceUpdatedEvent\nsubscribers — Level cross,\nSPX BB detector, Position recon,\nTrade ripping" as OtherSubs
+  participant "Other PriceUpdatedEvent\nsubscribers — Level cross,\nSPX BB detector, Position recon" as OtherSubs
 end box
 
 database "prices (5s buckets)\n+ daily_closes" as DB
@@ -143,8 +143,7 @@ Events ->> OtherSubs: PriceUpdatedEvent
 note right of OtherSubs #FFF9C4
   LevelCrossSubscriber (1m candle close through level),
   SPXBBDetector (0DTE BB %B signals), PositionReconciliationSubscriber
-  (5min IBKR-vs-Keryx position diff), TradeRippingSubscriber (EMA-tracker
-  for ripping detection after TP1).
+  (5min IBKR-vs-Keryx position diff).
 end note
 
 == Read side: PriceFetchService ==
@@ -180,8 +179,8 @@ note across #FFF3E0
   `backtest_run_id` and `time_context` set on the event.
   TradeMonitoringSubscriber and ZoneHealthSubscriber run as in live;
   the live-only subscribers (WS broadcast, P&L snapshot, level cross,
-  SPX BB detector, position reconciliation, trade ripping) are
-  gated out via `skip_during_backtest=True` on subscription.
+  SPX BB detector, position reconciliation) are gated out via
+  `skip_during_backtest=True` on subscription.
 end note
 
 BT -> BT: load TimeContext (prices, alerts, levels, ...)

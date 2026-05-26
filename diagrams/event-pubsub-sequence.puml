@@ -256,7 +256,6 @@ note across #E8F5E9
    5. PositionReconciliationSubscriber (5min IBKR vs Keryx — skip BT)
    6. LevelCrossSubscriber (1m candle closes through levels — skip BT)
    7. SPXBBDetector (0DTE BB %B signals — skip BT)
-   8. TradeRippingSubscriber.handle_price_update (EMA tracker — skip BT)
 
   **Trade lifecycle → WS broadcast + TTS subscribers** (all skip BT):
    TradePending, TradePendingApproval, TradeTriggered, TradeOpened,

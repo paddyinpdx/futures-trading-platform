@@ -136,6 +136,96 @@ async def get_alerts_qual_data_availability(
     return await check_live_data_health(repos)
 
 
+# Indicators we expect to be heartbeating each session. Each entry is a
+# (indicator_name, ticker) pair matching what the indicator emits in its
+# HEARTBEAT alert payload. Keep this in sync with the heartbeat blocks
+# in the indicator .pine files.
+_EXPECTED_INDICATORS: list[tuple[str, str]] = [
+    ("PB_POWER_MOVE", "MNQ"),
+    ("PB_VPL", "MNQ"),
+    ("PB_VMVT", "MNQ"),
+    ("PB_SMC", "MNQ"),
+    ("PB_FVG", "MNQ"),
+    ("PB_BBREV", "MNQ"),
+    ("PB_KDL", "MNQ"),
+    ("PB_RVW", "MNQ"),
+    ("PB_2DVW", "MNQ"),
+    ("PB_MA", "MNQ"),
+    ("PB_DAYTRADER", "SPX"),
+]
+
+
+@router.get(
+    "/check-indicators-health",
+    summary="Check Indicator Heartbeat Health",
+)
+async def get_indicators_health(
+    repos: Repositories = Depends(get_repositories),
+) -> dict[str, object]:
+    """Per-indicator liveness status based on HEARTBEAT webhooks.
+
+    Each indicator we care about should fire a HEARTBEAT alert twice
+    daily (06:00 + 16:00 PT) so we can detect TV alerts that have been
+    paused or expired. Status logic:
+
+    - "ok" if last_seen within 18 hours (covers the gap between the
+       16:00 PT heartbeat and the next 06:00 PT one — 14h, plus slack)
+    - "warning" if last_seen 18-30 hours ago (missed one cycle)
+    - "error" if last_seen >30 hours ago, or never seen
+    """
+    from datetime import datetime, timedelta
+
+    from utils.time import now_pt
+
+    rows = await repos.indicator_heartbeats.all_recent()
+    seen: dict[tuple[str, str], datetime] = {}
+    for r in rows:
+        name_val = r.get("indicator_name")
+        ticker_val = r.get("ticker")
+        last_val = r.get("last_seen_at")
+        if (
+            isinstance(name_val, str)
+            and isinstance(ticker_val, str)
+            and isinstance(last_val, datetime)
+        ):
+            seen[(name_val, ticker_val)] = last_val
+
+    now = now_pt()
+    indicators: list[dict[str, object]] = []
+    worst = "ok"
+    for name, ticker in _EXPECTED_INDICATORS:
+        last_seen = seen.get((name, ticker))
+        if last_seen is None:
+            status = "error"
+            detail: str | None = "never seen"
+        else:
+            age = now - last_seen
+            if age < timedelta(hours=18):
+                status = "ok"
+                detail = None
+            elif age < timedelta(hours=30):
+                status = "warning"
+                detail = f"{int(age.total_seconds() // 3600)}h stale"
+            else:
+                status = "error"
+                detail = f"{int(age.total_seconds() // 3600)}h stale"
+        if status == "error":
+            worst = "error"
+        elif status == "warning" and worst != "error":
+            worst = "warning"
+        indicators.append(
+            {
+                "name": name,
+                "ticker": ticker,
+                "last_seen": last_seen.isoformat() if last_seen else None,
+                "status": status,
+                "detail": detail,
+            }
+        )
+
+    return {"status": worst, "indicators": indicators}
+
+
 async def _resolve_source_filter(
     repos: Repositories,
     parsed_start: Optional[date],
@@ -207,8 +297,24 @@ async def _resolve_source_filter(
     return None, None
 
 
-# SPX 0DTE alerts always included regardless of profile ticker
-_SPX_0DTE_PAIRS = {("BBREV_CROSS_SPX", "SPX"), ("BBREV_DIV_SPX", "SPX")}
+# Informational alerts that surface regardless of the active profile's
+# ticker — they're useful context across all charts, so we union them
+# into the resolved (source, ticker) filter rather than gating on a
+# single profile's `position.ticker`. Add new informational sources here
+# alongside the chart tickers they can fire on.
+_ALWAYS_SHOWN_PAIRS = {
+    ("BBREV_CROSS_SPX", "SPX"),
+    ("BBREV_DIV_SPX", "SPX"),
+    ("VIX_SMT", "MES"),
+    ("VIX_SMT", "MNQ"),
+    ("VIX_SMT", "SPX"),
+    ("HVNTAG", "MES"),
+    ("HVNTAG", "MNQ"),
+    ("VMVTREV", "MES"),
+    ("VMVTREV", "MNQ"),
+    ("SMCREV", "MES"),
+    ("SMCREV", "MNQ"),
+}
 
 
 @router.get("", response_model=AlertsResponse, summary="List Alerts")
@@ -259,9 +365,9 @@ async def get_alerts(
         pairs, source_filter = await _resolve_source_filter(
             repos, parsed_start, parsed_end, profile_name=profile_name
         )
-        # SPX 0DTE alerts always shown regardless of profile
+        # Informational alerts (SPX 0DTE, VIX SMT) always shown regardless of profile
         if pairs is not None:
-            pairs = pairs | _SPX_0DTE_PAIRS
+            pairs = pairs | _ALWAYS_SHOWN_PAIRS
 
         # Resolve backtest_run_id for explicit filtering
         resolved_run_id = None

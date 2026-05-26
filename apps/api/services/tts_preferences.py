@@ -30,10 +30,13 @@ TTS_DEFAULTS: dict[str, bool] = {
     "tts_trade_alerts_pin": True,
     "tts_trade_alerts_vrev": True,
     "tts_trade_alerts_rclm": True,
+    "tts_trade_alerts_u5": True,
+    "tts_trade_alerts_u15": True,
+    "tts_trade_alerts_u30": True,
+    "tts_trade_alerts_smcrev": True,
     # Trade lifecycle
     "tts_trade_opens": True,
     "tts_trade_closes": True,
-    "tts_trade_momentum": True,
     # System
     "tts_profile_changes": True,
     "tts_scheduled": True,
@@ -42,6 +45,7 @@ TTS_DEFAULTS: dict[str, bool] = {
     # Market conditions
     "tts_candle_close_narrative": False,
     "tts_gaps": True,
+    "tts_trade_alerts_vix_smt": True,
     # Manual TV alerts (user-set price alerts, not from indicators)
     "tts_manual_alerts": True,
     # Level crosses (1m candle close through level)

@@ -340,7 +340,7 @@ async def get_db_pool():
                                 await process_and_broadcast_alert(msg)
                                 from services.pushover_service import send_push
 
-                                await send_push("Contract Rollover", msg)
+                                await send_push("Contract Rollover", msg, channel="alerts")
 
                         try:
                             loop = asyncio.get_running_loop()
@@ -489,6 +489,7 @@ async def push_notification(body: PushNotificationRequest):
     await send_push(
         title=body.title,
         message=body.message,
+        channel=body.channel,
         priority=body.priority,
         retry=body.retry,
         expire=body.expire,
@@ -574,7 +575,8 @@ async def startup_event():
     from services.pushover_service import configure as configure_pushover
 
     configure_pushover(
-        app_token=os.environ.get("PUSHOVER_APP_TOKEN", ""),
+        alerts_token=os.environ.get("PUSHOVER_APP_TOKEN_ALERTS", ""),
+        trades_token=os.environ.get("PUSHOVER_APP_TOKEN_TRADES", ""),
         user_key=os.environ.get("PUSHOVER_USER_KEY", ""),
     )
 

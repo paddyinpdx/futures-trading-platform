@@ -8,6 +8,7 @@ import type {
   BacktestRunListResponse,
   Candle,
   DataAvailabilityResponse,
+  IndicatorsHealth,
   Level,
   MarketStatus,
   Position,
@@ -491,6 +492,10 @@ class KeryxAPI {
 
   async getAlertsQualDataAvailability(silent = false): Promise<AlertsHealth> {
     return this.request('/alerts/check-qual-data', undefined, false, silent)
+  }
+
+  async getIndicatorsHealth(silent = false): Promise<IndicatorsHealth> {
+    return this.request('/alerts/check-indicators-health', undefined, false, silent)
   }
 
   async getCandles(ticker: string, date: string, interval = 5): Promise<Candle[]> {

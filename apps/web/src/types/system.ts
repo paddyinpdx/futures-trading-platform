@@ -81,3 +81,18 @@ export interface AlertsHealth {
   zones: DataHealthCheck
   warnings: string[]
 }
+
+/** One indicator's heartbeat liveness status. */
+export interface IndicatorStatus {
+  name: string
+  ticker: string
+  last_seen: string | null
+  status: 'ok' | 'warning' | 'error'
+  detail: string | null
+}
+
+/** Response for GET /alerts/check-indicators-health endpoint */
+export interface IndicatorsHealth {
+  status: 'ok' | 'warning' | 'error'
+  indicators: IndicatorStatus[]
+}

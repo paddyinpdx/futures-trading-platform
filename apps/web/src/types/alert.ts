@@ -5,6 +5,7 @@ export interface Alert {
   source: string
   message: string
   direction: 'long' | 'short' | 'bullish' | 'bearish' | null
+  bias?: 'bullish' | 'bearish' | null
   price: number | null
   alert_type: 'trade' | 'level' | 'zone' | 'price'
   icons?: string

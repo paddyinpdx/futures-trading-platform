@@ -149,14 +149,14 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
                 onToggle={handleToggle}
               />
               <ToggleRow
-                label='Market Ripping'
-                settingKey='tts_trade_momentum'
+                label='Gaps'
+                settingKey='tts_gaps'
                 prefs={prefs}
                 onToggle={handleToggle}
               />
               <ToggleRow
-                label='Gaps'
-                settingKey='tts_gaps'
+                label='VIX SMT Divergence'
+                settingKey='tts_trade_alerts_vix_smt'
                 prefs={prefs}
                 onToggle={handleToggle}
               />

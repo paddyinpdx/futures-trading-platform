@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/30 as utils
+import paddyinpdx/PBUtilsLib/48 as utils
 
 // Version tracking
 indicator_version = input.string("v1.3", "Indicator Version",
@@ -429,9 +429,9 @@ if is_ext
 
 // Global scope plots
 // Pre-Market
-plot(is_rth ? on.high_curr : na, "Previous ON High", color=high_color, style=on_style, linewidth=1)
-plot(is_rth ? on.low_curr : na, "Previous ON Low", color=low_color, style=on_style, linewidth=1)
-plot(is_rth ? on.hb_curr : na, "Previous ON Halfback", color=hb_color, style=on_style, linewidth=1)
+plot(is_rth ? on.high_curr : na, "Previous ON High", color=high_color, style=on_style, linewidth=1, display = display.all - display.price_scale)
+plot(is_rth ? on.low_curr : na, "Previous ON Low", color=low_color, style=on_style, linewidth=1, display = display.all - display.price_scale)
+plot(is_rth ? on.hb_curr : na, "Previous ON Halfback", color=hb_color, style=on_style, linewidth=1, display = display.all - display.price_scale)
 
 // Regular Market
 plot(is_rth ? rth.open : na, "Current RTH Open", display = display.data_window)
@@ -461,21 +461,21 @@ if input_show_bar_index_for_rth and is_rth and (bar_index_diff) % 5 == 0
 plot(not na(rth[1]) ? (rth[1]).bar_index_high : na, "Prev RTH High Bar Index", display = display.data_window, precision = 0, color = high_color)
 plot(not na(rth[1]) ? (rth[1]).bar_index_low : na, "Prev RTH Low Bar Index", display = display.data_window, precision = 0, color = low_color)
 
-plot(not na(rth[1]) ? (rth[1]).open_final : na, "Prev RTH Open", color=open_color, style=market_style, linewidth=2)
-plot(not na(rth[1]) ? (rth[1]).high_final : na, "Prev RTH High", color=high_color, style=market_style, linewidth=2)
-plot(not na(rth[1]) ? (rth[1]).low_final : na, "Prev RTH Low", color=low_color, style=market_style, linewidth=2)
-plot(not na(rth[1]) ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2)
-plot(not na(rth[1]) ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2)
-plot(not na(rth[1]) ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2)
+plot(not na(rth[1]) ? (rth[1]).open_final : na, "Prev RTH Open", color=open_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) ? (rth[1]).high_final : na, "Prev RTH High", color=high_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) ? (rth[1]).low_final : na, "Prev RTH Low", color=low_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2, display = display.all - display.price_scale)
 
 // Pivot for coming day based on previous RTH.
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r3 : na, "R3", color=pivot_color, style=plot.style_cross, linewidth=1)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r2 : na, "R2", color=pivot_color, style=plot.style_cross, linewidth=1)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r1 : na, "R1", color=pivot_color, style=plot.style_cross, linewidth=1)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).pivot : na, "Pivot", color=pivot_color, style=plot.style_cross, linewidth=1)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s1 : na, "S1", color=pivot_color, style=plot.style_cross, linewidth=1)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s2 : na, "S2", color=pivot_color, style=plot.style_cross, linewidth=1)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s3 : na, "S3", color=pivot_color, style=plot.style_cross, linewidth=1)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r3 : na, "R3", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r2 : na, "R2", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r1 : na, "R1", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).pivot : na, "Pivot", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s1 : na, "S1", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s2 : na, "S2", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s3 : na, "S3", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
 
 price_exceeded_percent(priceToCompare, priceLevel, above = true, percent_threshold = .2) =>
     percent_diff = 0.0
@@ -723,3 +723,4 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
 
     alert(onMsg, alert.freq_once_per_bar)
 
+utils.emit_heartbeat("PB_KDL")

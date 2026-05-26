@@ -227,7 +227,6 @@ legend top right
    • PositionReconciliationSubscriber (no IBKR connection)
    • LevelCrossSubscriber, SPXBBDetector (live-only TTS)
    • TradeOpened/Closed/PartialClose/...Subscribers (TTS + WS)
-   • TradeRippingSubscriber (TTS + push)
    • TtsExitCoalescer (TTS dedup — no TTS in BT)
    • Most alert TTS subscribers
 

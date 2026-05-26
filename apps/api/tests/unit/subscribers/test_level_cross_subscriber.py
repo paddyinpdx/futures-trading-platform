@@ -112,7 +112,7 @@ class TestBacktestSkip:
             time_context=MagicMock(),
         )
         await sub.handle(event)
-        assert sub._last_1m_bucket == {}
+        assert sub._last_bar_bucket == {}
 
 
 class TestBarBucketing:
@@ -120,7 +120,7 @@ class TestBarBucketing:
     async def test_first_tick_initializes_state(self) -> None:
         sub = _make_subscriber()
         await sub.handle(_make_event(24000.0, _ts(_BASE)))
-        assert "MNQ" in sub._last_1m_bucket
+        assert "MNQ" in sub._last_bar_bucket
         assert sub._last_bar_close["MNQ"] is None
 
     @pytest.mark.asyncio
@@ -154,7 +154,9 @@ class TestLevelCrossDetection:
             msg = mocks.announce.call_args[0][0]
             assert "below" in msg
             assert "settlement" in msg
-            assert "24190" in msg
+            # New format: "Price did a 5 minute close N points below settlement"
+            # Distance = |24190 - 24200| = 10
+            assert "10 points" in msg
 
     @pytest.mark.asyncio
     async def test_detects_cross_above(self) -> None:
@@ -275,5 +277,5 @@ class TestMultipleTickers:
         sub = _make_subscriber()
         await sub.handle(_make_event(24200.0, _ts(_BASE), ticker="MNQ"))
         await sub.handle(_make_event(6000.0, _ts(_BASE), ticker="MES"))
-        assert "MNQ" in sub._last_1m_bucket
-        assert "MES" in sub._last_1m_bucket
+        assert "MNQ" in sub._last_bar_bucket
+        assert "MES" in sub._last_bar_bucket

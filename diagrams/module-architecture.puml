@@ -108,7 +108,7 @@ System_Boundary(backend, "Backend (apps/api — Python 3.13 / FastAPI / asyncpg 
     }
 
     Container_Boundary(subscribers_mod, "Subscribers — apps/api/subscribers/") {
-        Component(price_subscriber, "price_subscriber.py", "Module", "PriceUpdated subscribers, trade-lifecycle subscribers (Pending/Triggered/Opened/Closed/PartialClose/...), TtsExitCoalescer (Phase-3 Chunk 6), TradeRippingSubscriber, ProfileConfigChangedSubscriber, GapDetectedSubscriber. register_subscribers() wires them all.")
+        Component(price_subscriber, "price_subscriber.py", "Module", "PriceUpdated subscribers, trade-lifecycle subscribers (Pending/Triggered/Opened/Closed/PartialClose/...), TtsExitCoalescer (Phase-3 Chunk 6), ProfileConfigChangedSubscriber, GapDetectedSubscriber. register_subscribers() wires them all.")
         Component(alert_subscriber, "alert_subscriber.py", "Module", "AlertQualifierSubscriber, TradeOpeningSubscriber, TradeAlertTTSSubscriber, TradeAlertDisqualifiedSubscriber. register_alert_subscribers() wires them.")
         Component(level_cross_sub, "level_cross_subscriber.py", "Module", "LevelCrossSubscriber — 1m candle closes through structural levels.")
         Component(dynamic_level_sub, "dynamic_level_subscriber.py", "Module", "DynamicLevelSubscriber — VWAP updates re-resolve KL TPs for open trades.")
@@ -225,7 +225,7 @@ Rel(redis_bus, redis, "Streams + Pub/Sub")
 ' Subscribers → broadcasters / TTS
 Rel(price_subscriber, broadcaster_mod, "send_to_frontend")
 Rel(price_subscriber, tts_svc, "speak")
-Rel(price_subscriber, pushover_svc, "push (ripping, etc.)")
+Rel(price_subscriber, pushover_svc, "push (trade lifecycle, approval-required)")
 Rel(alert_subscriber, broadcaster_mod, "send_to_frontend")
 Rel(alert_subscriber, tts_svc, "speak alert")
 Rel(level_cross_sub, tts_svc, "speak level cross")
