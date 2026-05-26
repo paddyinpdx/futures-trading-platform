@@ -54,6 +54,8 @@ _CONTRACT_MAP: dict[str, Contract] = {
     "SPX": Index("SPX", exchange="CBOE"),
 }
 
+SUPPORTED_TICKERS: frozenset[str] = frozenset(_CONTRACT_MAP.keys())
+
 
 class IBKRClient:
     """

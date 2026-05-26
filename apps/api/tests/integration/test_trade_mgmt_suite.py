@@ -488,19 +488,68 @@ class TestOpenTrade:
         assert r.status_code >= 400, r.text
         assert fake.total_broker_calls == 0, fake.calls
 
-    async def test_open_wrong_ticker_never_reaches_broker(self, app):
-        """Sad: ticker that doesn't match the active profile (MNQ) → 400
-        INVALID_TICKER, ZERO broker calls. MES is a valid instrument but the
-        profile is MNQ, so the open is rejected before placement."""
+    async def test_open_cross_ticker_supported_reaches_broker(self, app):
+        """Happy: manual MES open succeeds while the active profile is MNQ.
+        Manual trades may use any IBKR-qualified ticker. 2 MES brackets ×
+        3 legs = 6 placeOrder calls, same as MNQ."""
         client, fake, _ = app
         await _seed_price(client, "MNQ", 28937.00)
         await _seed_price(client, "MES", 5900.00)
         fake.reset_call_counts()
 
-        r = await _open_market_trade(client, ticker="MES", price=5900.00, stop=5870.00)
+        r = await _open_market_trade(client, ticker="MES", price=5900.00, stop=5870.00, quantity=2)
+        assert r.status_code in (200, 201), r.text
+        body = r.json()
+        assert body.get("status") in ("opened", "pending")
+        assert fake.calls["place"] == 6, fake.calls
+
+    async def test_open_ibkr_unqualified_ticker_rejected(self, app):
+        """Sad: SPY passes pydantic ticker validation but is not in IBKR's
+        qualified-contract map → 400 UNSUPPORTED_TICKER, ZERO broker calls."""
+        client, fake, _ = app
+        await _seed_price(client, "MNQ", 28937.00)
+        fake.reset_call_counts()
+
+        r = await _open_market_trade(client, ticker="SPY", price=600.00, stop=590.00)
         assert r.status_code == 400, r.text
-        assert "ticker" in r.text.lower()
+        assert "supported" in r.text.lower() or "UNSUPPORTED_TICKER" in r.text
         assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_open_cross_ticker_blocked_by_account_margin_cap(self, app):
+        """Margin cap is account-level (cross-ticker). With max_open_contracts
+        = 2 from the default profile, an open MNQ qty=1 leaves room for only 1
+        more contract. A manual MES qty=2 (1 MNQ + 2 MES = 3 > 2) is rejected;
+        MES qty=1 (1 MNQ + 1 MES = 2 = cap) is accepted."""
+        client, fake, main = app
+        await _seed_price(client, "MES", 5900.00)
+
+        # FakeIB doesn't auto-fill MKT parents — the MNQ trade rests at
+        # status='pending' until we drive the entry fill. Only status='open'
+        # trades count toward the margin cap, so use _open_and_fill which
+        # polls until the trade reaches 'open'.
+        single = [{"points": 10, "quantity": 1}]
+        await _open_and_fill(client, fake, main, quantity=1, targets=single)
+
+        fake.reset_call_counts()
+
+        # 1 MNQ + 2 MES = 3 > 2 → rejected at the margin gate, no broker calls.
+        r_reject = await _open_market_trade(
+            client, ticker="MES", price=5900.00, stop=5870.00, quantity=2
+        )
+        assert r_reject.status_code == 400, r_reject.text
+        assert "QUANTITY_EXCEEDS_MARGIN" in r_reject.text, r_reject.text
+        assert fake.total_broker_calls == 0, fake.calls
+
+        # 1 MNQ + 1 MES = 2 = cap → accepted.
+        r_accept = await _open_market_trade(
+            client,
+            ticker="MES",
+            price=5900.00,
+            stop=5870.00,
+            quantity=1,
+            targets=single,
+        )
+        assert r_accept.status_code in (200, 201), r_accept.text
 
     async def test_open_stop_wrong_side_never_reaches_broker(self, app):
         """Sad: long with a stop ABOVE entry → 422 at schema validation,

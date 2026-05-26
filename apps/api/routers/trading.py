@@ -81,6 +81,7 @@ from utils.exceptions import (
     ValidationError,
 )
 from utils.logger import log_debug, log_error, log_info, log_warning
+from brokers.ibkr.client import SUPPORTED_TICKERS
 from services.prices import get_ticker_price
 from services.trading._placeholder_tp import (
     pad_targets_with_placeholders,
@@ -1560,25 +1561,21 @@ async def open_manual_trade(
                 code="EXTENDED_HOURS_PRE_ON_SKIPPED",
             )
 
+    # Manual trades may use any IBKR-qualified ticker, not just the profile's.
+    # Active profile remains for auto-trading; manual is per-order.
+    if normalize_ticker(body.ticker) not in SUPPORTED_TICKERS:
+        raise ValidationError(
+            f"Ticker {body.ticker} is not supported. Supported: {sorted(SUPPORTED_TICKERS)}",
+            code="UNSUPPORTED_TICKER",
+            details={"ticker": body.ticker, "supported": sorted(SUPPORTED_TICKERS)},
+        )
+
     if pcs:
         try:
             pos_settings = await pcs.get_position_settings()
-            if pos_settings and pos_settings.ticker:
-                profile_ticker = normalize_ticker(pos_settings.ticker)
-                if normalize_ticker(body.ticker) != profile_ticker:
-                    raise ValidationError(
-                        f"Ticker {body.ticker} does not match profile ticker {pos_settings.ticker}",
-                        code="INVALID_TICKER",
-                        details={"ticker": body.ticker, "profile_ticker": pos_settings.ticker},
-                    )
-        except ValidationError:
-            raise
         except Exception:  # noqa: BLE001 - graceful fallback
-            log_debug("Failed to validate ticker against profile, allowing")
+            log_debug("Failed to load profile position settings")
 
-    # Skipped silently if profile config unavailable — graceful degradation
-    # matches the ticker-mismatch block above (better to allow the trade than
-    # block on a config-load failure).
     if body.quantity is not None and pos_settings and mgmt:
         if body.quantity > pos_settings.quantity:
             raise ValidationError(
@@ -1594,7 +1591,10 @@ async def open_manual_trade(
             margin_cap = mgmt.max_open_contracts_overnight
             margin_label = "overnight"
 
-        open_trades = await repos.trades.get_open_trades_by_ticker(ticker=body.ticker)
+        # Margin cap is broker-account-level: count contracts across all
+        # open tickers, not just body.ticker. An open MNQ position consumes
+        # the same account-level slot budget as MES.
+        open_trades = await repos.trades.get_all_open_trades()
         open_count = sum(
             t.get("remaining_quantity", t.get("initial_quantity", 1)) for t in open_trades
         )

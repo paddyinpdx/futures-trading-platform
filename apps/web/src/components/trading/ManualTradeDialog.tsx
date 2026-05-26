@@ -38,6 +38,11 @@ interface ManualTradeDialogProps {
 // Fallback prices when price feed is not running (e.g., localhost)
 const FALLBACK_PRICES: Record<string, number> = { MES: 6900, MNQ: 25000 }
 
+// Tickers selectable for manual trades. Mirrors apps/api/brokers/ibkr/client.py
+// SUPPORTED_TICKERS (subset: futures the operator manually trades).
+const SUPPORTED_TICKERS = ['MES', 'MNQ'] as const
+type SupportedTicker = (typeof SUPPORTED_TICKERS)[number]
+
 export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTradeDialogProps) {
   const { tickerPrices, activeProfileTicker } = useSystemStore()
   const [direction, setDirection] = useState<'long' | 'short'>('long')
@@ -47,8 +52,12 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   const [submitting, setSubmitting] = useState(false)
   const [showConfirmation, setShowConfirmation] = useState(false)
 
-  // Use active profile ticker — no manual ticker selection
-  const ticker = activeProfileTicker || 'MES'
+  const defaultTicker: SupportedTicker =
+    (SUPPORTED_TICKERS as readonly string[]).includes(activeProfileTicker ?? '')
+      ? (activeProfileTicker as SupportedTicker)
+      : 'MNQ'
+  const [selectedTicker, setSelectedTicker] = useState<SupportedTicker>(defaultTicker)
+  const ticker = selectedTicker
   // Exit settings
   const [profitTargets, setProfitTargets] = useState<EditableTarget[] | null>(null)
   const [stopLossPrice, setStopLossPrice] = useState<number | null>(null)
@@ -94,8 +103,24 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           ? editingOrder.targets
           : null,
       )
+      if ((SUPPORTED_TICKERS as readonly string[]).includes(editingOrder.ticker)) {
+        setSelectedTicker(editingOrder.ticker as SupportedTicker)
+      }
     }
   }, [editingOrder, open])
+
+  // Targets/stop/limit price were resolved against the prior ticker's levels.
+  // Switching tickers invalidates them: reseed limitPrice from the new ticker's
+  // market and clear the level-bound exits so the user re-picks.
+  const handleTickerChange = (next: SupportedTicker) => {
+    if (next === selectedTicker) return
+    setSelectedTicker(next)
+    setProfitTargets(null)
+    setStopLossPrice(null)
+    setStopLossLevelKey(null)
+    const nextPrice = tickerPrices?.[next]?.current || FALLBACK_PRICES[next] || null
+    setLimitPrice(nextPrice && nextPrice > 0 ? nextPrice.toFixed(2) : '')
+  }
 
   const handleInitialSubmit = () => {
     if (orderType === 'limit') {
@@ -180,6 +205,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setStopLossPrice(null)
       setStopLossLevelKey(null)
       setLimitPrice('')
+      setSelectedTicker(defaultTicker)
     } catch (error) {
       console.error(
         editingOrder ? 'Failed to update pending order:' : 'Failed to open manual trade:',
@@ -199,6 +225,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setQuantity(1)
       setProfitTargets(null)
       setStopLossPrice(null)
+      setSelectedTicker(defaultTicker)
     }
     onOpenChange(open)
   }
@@ -257,7 +284,27 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
         </DialogHeader>
 
         <div className='space-y-6 py-4'>
-          {/* Direction Selection */}
+          <div>
+            <label className='text-sm font-medium mb-2 block'>Ticker</label>
+            <div className='grid grid-cols-2 gap-2'>
+              {SUPPORTED_TICKERS.map((t) => (
+                <button
+                  key={t}
+                  type='button'
+                  onClick={() => handleTickerChange(t)}
+                  disabled={!!editingOrder}
+                  className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
+                    selectedTicker === t
+                      ? 'border-blue-500 bg-blue-500/10 text-blue-500'
+                      : 'border-border bg-background hover:bg-muted'
+                  } ${editingOrder ? 'opacity-60 cursor-not-allowed' : ''}`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div>
             <label className='text-sm font-medium mb-2 block'>Direction</label>
             <div className='grid grid-cols-2 gap-2'>
