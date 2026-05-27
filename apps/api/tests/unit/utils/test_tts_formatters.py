@@ -96,19 +96,21 @@ class TestFormatQualificationResultForTts:
 
     def test_qualified(self):
         msg = format_qualification_result_for_tts("FVGREV", "bullish", "", qualified=True)
-        assert msg == "FVGREV bullish trade alert qualified."
+        assert msg == "FVG reversal bullish trade alert qualified."
 
     def test_disqualified_outside_window_says_ignored(self):
         """Early rejection (no qualification gate) → 'ignored' matches gray UI badge."""
         msg = format_qualification_result_for_tts(
             "FVGREV", "bearish", "outside_allowed_window:09:15", qualified=False
         )
-        assert msg == "FVGREV bearish trade alert ignored. Outside its allowed trading window."
+        assert msg == (
+            "FVG reversal bearish trade alert ignored. Outside its allowed trading window."
+        )
 
     def test_disqualified_no_direction_says_ignored(self):
         """max_trades is an early rejection → 'ignored'."""
         msg = format_qualification_result_for_tts("FVGREV", None, "max_trades", qualified=False)
-        assert msg == "FVGREV trade alert ignored. Maximum open trades reached."
+        assert msg == "FVG reversal trade alert ignored. Maximum open trades reached."
 
     def test_disqualified_unknown_reason_says_ignored(self):
         """Unknown reasons default to 'ignored' (not a known gate)."""
@@ -116,7 +118,12 @@ class TestFormatQualificationResultForTts:
             "FVGREV", "bullish", "some_new_gate", qualified=False
         )
         # Underscores left as-is; normalize_for_speech() handles them globally
-        assert msg == "FVGREV bullish trade alert ignored. Some_new_gate."
+        assert msg == "FVG reversal bullish trade alert ignored. Some_new_gate."
+
+    def test_qualified_engulfing_uses_friendly_name(self):
+        """E source resolves to 'engulfing' instead of the bare letter."""
+        msg = format_qualification_result_for_tts("E", "bullish", "", qualified=True)
+        assert msg == "engulfing bullish trade alert qualified."
 
 
 class TestFormatPendingTradeForTts:

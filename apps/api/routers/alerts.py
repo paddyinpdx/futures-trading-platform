@@ -162,10 +162,10 @@ async def get_indicators_health(
 ) -> dict[str, object]:
     """Per-indicator liveness status based on HEARTBEAT webhooks.
 
-    Each indicator emits a HEARTBEAT alert on a chart-appropriate
-    schedule (most fire at 06:00 + 17:00 PT; SPX-RTH-only daytrader
-    fires once mid-RTH at 07:00 PT). The threshold below covers the
-    widest expected inter-ping gap (24h for daytrader) plus slack.
+    Each indicator fires a HEARTBEAT alert on the confirmed close of
+    the 06:30-PT bar (the first RTH bar — works on RTH-only and ETH
+    charts alike). Once daily, Mon-Fri. The threshold below covers
+    the 24h inter-ping gap plus slack.
 
     - "ok" if last_seen within 26 hours
     - "warning" if last_seen 26-38 hours ago (missed one cycle)

@@ -206,6 +206,10 @@ def is_context_alert(message: str) -> bool:
         "U5",
         "U15",
         "U30",
+        "VIX_SMT",
+        "HVNTAG",
+        "VMVTREV",
+        "SMCREV",
         "HEARTBEAT",
     }
 

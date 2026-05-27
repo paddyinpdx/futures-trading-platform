@@ -17,6 +17,7 @@ _SOURCE_NAMES: dict[str, str] = {
     "BBREV_CROSS_SPX": "SPX options crossover",
     "BBREV_DIV_SPX": "SPX options divergence",
     "PWR": "power move",
+    "E": "engulfing",
 }
 
 # TTS-only sources get a bespoke, minimal phrasing — no "trade alert" prefix,
@@ -105,16 +106,17 @@ def format_qualification_result_for_tts(
         reason: Skip reason code (e.g. "outside_allowed_window:09:15") or empty
         qualified: True if alert qualified, False if blocked
     """
+    name = _SOURCE_NAMES.get(source, source)
     dir_str = f" {direction}" if direction else ""
 
     if qualified:
-        return f"{source}{dir_str} trade alert qualified."
+        return f"{name}{dir_str} trade alert qualified."
 
     # Check full reason first (e.g. "fvgrev_negation:..."), then base
     base_reason = reason.split(":")[0] if reason else "unknown"
     spoken = _SKIP_REASON_SPEECH.get(reason) or _SKIP_REASON_SPEECH.get(base_reason, base_reason)
     verb = "blocked" if base_reason in _GATE_REASONS else "ignored"
-    return f"{source}{dir_str} trade alert {verb}. {spoken.capitalize()}."
+    return f"{name}{dir_str} trade alert {verb}. {spoken.capitalize()}."
 
 
 def _direction_for_speech(direction: str | None) -> str:

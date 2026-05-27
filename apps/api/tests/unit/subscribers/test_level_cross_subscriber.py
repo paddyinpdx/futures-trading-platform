@@ -154,7 +154,7 @@ class TestLevelCrossDetection:
             msg = mocks.announce.call_args[0][0]
             assert "below" in msg
             assert "settlement" in msg
-            # New format: "Price did a 5 minute close N points below settlement"
+            # Format: "{ticker} did a 5 minute close N points below settlement"
             # Distance = |24190 - 24200| = 10
             assert "10 points" in msg
 

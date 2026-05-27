@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/49 as utils
+import paddyinpdx/PBUtilsLib/50 as utils
 
 // Version tracking
 indicator_version = input.string("v1.3", "Indicator Version",

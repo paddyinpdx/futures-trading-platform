@@ -191,7 +191,7 @@ class LevelCrossSubscriber:
             display = _LEVEL_DISPLAY.get(level_name, level_name)
             points = int(round(abs(bar_close - level_price)))
             announce(
-                f"Price did a 5 minute close {points} points {direction} {display}",
+                f"{ticker} did a 5 minute close {points} points {direction} {display}",
                 icons="📊",
             )
             announced[level_name] = now

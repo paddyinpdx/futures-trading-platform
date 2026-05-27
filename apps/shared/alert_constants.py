@@ -5,8 +5,9 @@ Used by both the webhook (for routing) and the API (for parsing).
 
 Alert Categories:
     - TRADE: Sources stored in trade_alerts. May trigger trades when enabled
-      on a profile (PWR, FVGREV, BBREV_CROSS) OR TTS-only and unable to open
-      trades (PIN, VREV, RCLM, CMB, BBREV_CROSS_SPX, BBREV_DIV_SPX — see
+      on a profile (PWR, FVGREV, BBREV_CROSS) OR TTS-only / push-only and
+      unable to open trades (PIN, VREV, E, U5/U15/U30, BBREV_CROSS_SPX,
+      BBREV_DIV_SPX, VIX_SMT, HVNTAG, VMVTREV, SMCREV — see
       TTS_ONLY_SOURCES in services/data_availability.py).
     - CONTEXT: Market data used for trade qualification (KDL, VPL, MA, FVGNEW, FVGFILL, SUP, RES, etc.)
     - PROXIMITY: Informational alerts (unknown sources → level_alerts table)
@@ -26,6 +27,10 @@ TRADE_ALERT_SOURCES = {
     "U5",
     "U15",
     "U30",
+    "VIX_SMT",
+    "HVNTAG",
+    "VMVTREV",
+    "SMCREV",
 }
 
 # Context alert source prefixes - these provide market context data

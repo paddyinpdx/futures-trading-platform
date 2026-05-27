@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB 2-Day VWAP", overlay=true, max_bars_back=0)
 import liquid-trader/UtilityLibrary/5 as util
-import paddyinpdx/PBUtilsLib/49 as pb_utils
+import paddyinpdx/PBUtilsLib/50 as pb_utils
 
 // ---------------------------------------------------- SETTINGS ---------------------------------------------------- {
 
