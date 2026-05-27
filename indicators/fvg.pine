@@ -502,6 +502,31 @@ var int bearTrackingStartBar   = na
 var bool bullPendingSetupAlerted = false
 var bool bearPendingSetupAlerted = false
 
+// Last CONFIRM that was suppressed by the indicator (direction lock,
+// max-attempts-per-zone, or opposing-zone proximity). Captured so the table
+// can show a SUPPRESSED block — lets the operator tell indicator-side
+// suppression apart from a missing webhook downstream. Cleared on midnight
+// reset and on the next successful commit_alert in that direction.
+var float  bullSuppressedEntry      = na
+var float  bullSuppressedExtreme    = na
+var float  bullSuppressedZoneLow    = na
+var float  bullSuppressedZoneHigh   = na
+var string bullSuppressedZoneTvid   = na
+var string bullSuppressedAlertId    = na
+var int    bullSuppressedCommitTime = na
+var int    bullSuppressedDetectTime = na
+var string bullSuppressedReason     = na
+
+var float  bearSuppressedEntry      = na
+var float  bearSuppressedExtreme    = na
+var float  bearSuppressedZoneLow    = na
+var float  bearSuppressedZoneHigh   = na
+var string bearSuppressedZoneTvid   = na
+var string bearSuppressedAlertId    = na
+var int    bearSuppressedCommitTime = na
+var int    bearSuppressedDetectTime = na
+var string bearSuppressedReason     = na
+
 // Gap-detection timestamps — the chart bar where each pending zone was first
 // detected (the impulse 1m candle). Used as the confirmed box's left-edge
 // anchor when the htf bar closes, instead of htfTime0[1] which would put the
@@ -529,6 +554,8 @@ if isNewDay
     array.clear(alertedDemandZones)
     array.clear(alertedSupplyZones)
     todayDirection := 0
+    bullSuppressedAlertId := na
+    bearSuppressedAlertId := na
 
 // ============================================================================
 // EXTREME BREACH — reset todayDirection so the opposite direction can fire,
@@ -1155,6 +1182,15 @@ if barstate.isconfirmed
                 if bullSuppressed
                     if enableLogging
                         log.info(">>> CONFIRM SUPPRESSED dir=1 (" + bullSuppressReason + ") entry=" + str.tostring(bullState.confirmEntry, "#.##"))
+                    bullSuppressedEntry      := bullState.confirmEntry
+                    bullSuppressedExtreme    := bullState.extreme
+                    bullSuppressedZoneLow    := bullState.zoneLow
+                    bullSuppressedZoneHigh   := bullState.zoneHigh
+                    bullSuppressedZoneTvid   := bullState.zoneTvid
+                    bullSuppressedAlertId    := utils.generate_tvid()
+                    bullSuppressedCommitTime := bTime
+                    bullSuppressedDetectTime := bullTrackingDetectTime
+                    bullSuppressedReason     := bullSuppressReason
                     bullState.reset_confirm()
                     bullState.reset_tracking()
                 else
@@ -1186,6 +1222,7 @@ if barstate.isconfirmed
                     alert(bullRevPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bTime)
                     f_register_alert(alertedDemandZones, bullState.alertZoneLow, bullState.alertZoneHigh, bullState.alertExtreme)
+                    bullSuppressedAlertId := na
                     todayDirection := 1
                     bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry,
                          color=longEntryColor, width=2, extend=extend.right)
@@ -1267,6 +1304,15 @@ if barstate.isconfirmed
                 if bearSuppressed
                     if enableLogging
                         log.info(">>> CONFIRM SUPPRESSED dir=-1 (" + bearSuppressReason + ") entry=" + str.tostring(bearState.confirmEntry, "#.##"))
+                    bearSuppressedEntry      := bearState.confirmEntry
+                    bearSuppressedExtreme    := bearState.extreme
+                    bearSuppressedZoneLow    := bearState.zoneLow
+                    bearSuppressedZoneHigh   := bearState.zoneHigh
+                    bearSuppressedZoneTvid   := bearState.zoneTvid
+                    bearSuppressedAlertId    := utils.generate_tvid()
+                    bearSuppressedCommitTime := bTime
+                    bearSuppressedDetectTime := bearTrackingDetectTime
+                    bearSuppressedReason     := bearSuppressReason
                     bearState.reset_confirm()
                     bearState.reset_tracking()
                 else
@@ -1298,6 +1344,7 @@ if barstate.isconfirmed
                     alert(bearRevPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bTime)
                     f_register_alert(alertedSupplyZones, bearState.alertZoneLow, bearState.alertZoneHigh, bearState.alertExtreme)
+                    bearSuppressedAlertId := na
                     todayDirection := -1
                     bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry,
                          color=shortEntryColor, width=2, extend=extend.right)
@@ -1570,7 +1617,7 @@ if barstate.islast
 // ============================================================================
 var table monitorTable = na
 if barstate.isfirst
-    monitorTable := table.new(position.top_right, 2, 64, bgcolor=color.white,
+    monitorTable := table.new(position.top_right, 2, 80, bgcolor=color.white,
          border_width=1, border_color=color.new(color.gray, 60),
          frame_width=1, frame_color=color.new(color.gray, 60))
 
@@ -1578,10 +1625,19 @@ if barstate.isfirst
 f_fmt_time(int t) =>
     na(t) ? "—" : str.format_time(t, "yy/MM/dd HH:mm", "America/Los_Angeles")
 
+f_suppress_reason_human(string r) =>
+    switch r
+        "direction_lock_long"           => "A LONG already fired today and Direction Lock is ON — this SHORT confirm was blocked indicator-side and not sent to Keryx. Toggle off 'Enable Direction Lock' to allow both directions in a day."
+        "direction_lock_short"          => "A SHORT already fired today and Direction Lock is ON — this LONG confirm was blocked indicator-side and not sent to Keryx. Toggle off 'Enable Direction Lock' to allow both directions in a day."
+        "max_attempts_per_zone_reached" => "This zone has hit the per-zone daily alert cap — this confirm was blocked indicator-side and not sent to Keryx. Raise 'Max FVGREV attempts per zone per day' to allow more re-entries."
+        "opposing_zone_proximity"       => "Confirm entry was within 'Opposing Zone Buffer' of an unfilled opposing FVG zone — this confirm was blocked indicator-side and not sent to Keryx. Lower or zero the buffer to allow."
+        => "Confirm blocked indicator-side and not sent to Keryx. Reason code: " + r
+
 dividerBg = color.new(color.gray, 80)
+suppressBg = color.new(color.yellow, 30)
 
 if barstate.islast and not na(monitorTable)
-    table.clear(monitorTable, 0, 0, 1, 63)
+    table.clear(monitorTable, 0, 0, 1, 79)
 
     // State summary flags. Bull and bear states are independent; either or
     // both can be ACTIVE/PENDING simultaneously.
@@ -1600,9 +1656,11 @@ if barstate.islast and not na(monitorTable)
     hasBullZone       = array.size(bullishZones) > 0
     hasBearZone       = array.size(bearishZones) > 0
 
-    bullSectionRows = isBullActive or isBullPending ? 12 : 0
-    bearSectionRows = isBearActive or isBearPending ? 12 : 0
-    anyAlertActivity = isBullActive or isBullPending or isBearActive or isBearPending
+    hasBullSuppressed = not na(bullSuppressedAlertId)
+    hasBearSuppressed = not na(bearSuppressedAlertId)
+    bullSectionRows = isBullActive or isBullPending or hasBullSuppressed ? 12 : 0
+    bearSectionRows = isBearActive or isBearPending or hasBearSuppressed ? 12 : 0
+    anyAlertActivity = isBullActive or isBullPending or isBearActive or isBearPending or hasBullSuppressed or hasBearSuppressed
 
     // Zone Status header (row 0). FORMING in IDLE state replaces the header
     // value but keeps the same row.
@@ -1731,6 +1789,33 @@ if barstate.islast and not na(monitorTable)
             table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
         rowCursor := rowCursor + 12
 
+    // Bull SUPPRESSED block — the last CONFIRM the indicator dropped (direction
+    // lock / max-attempts / opposing-zone). Surfaced so a missing Keryx alert
+    // can be diagnosed as indicator-side vs downstream.
+    if hasBullSuppressed
+        bullSupRisk = bullSuppressedEntry - bullSuppressedExtreme
+        bullSupRiskClr = na(bullSupRisk) ? color.new(color.black, 30) : (bullSupRisk > 24 * pointScale ? color.red : (bullSupRisk > 16 * pointScale ? color.blue : color.green))
+        if isBullActive or isBullPending
+            table.cell(monitorTable, 0, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
+            rowCursor := rowCursor + 1
+        bullSupTip = f_suppress_reason_human(bullSuppressedReason)
+        table.cell(monitorTable, 0, rowCursor,     "Alert Status", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor,     "SUPPRESSED", text_color=color.black, bgcolor=suppressBg, text_size=size.small, tooltip=bullSupTip)
+        table.cell(monitorTable, 0, rowCursor + 1, "Alert TVID", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 1, bullSuppressedAlertId, bgcolor=suppressBg, text_size=size.small, tooltip=bullSupTip)
+        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone TVID", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 2, na(bullSuppressedZoneTvid) ? "—" : bullSuppressedZoneTvid, bgcolor=suppressBg, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 3, "Confirmed at", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 3, f_fmt_time(bullSuppressedCommitTime), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 4, "Would-be close above", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(bullSuppressedEntry, "#.##"), text_color=longEntryColor, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 5, "Extreme", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 5, str.tostring(bullSuppressedExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 6, "Risk Points", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 6, str.tostring(bullSupRisk, "#.##"), text_color=bullSupRiskClr, text_size=size.small)
+        rowCursor := rowCursor + 7
+
     // Divider between bull and bear sections (only if both rendered).
     if bullSectionRows > 0 and bearSectionRows > 0
         table.cell(monitorTable, 0, rowCursor, "", bgcolor=dividerBg, text_size=size.small)
@@ -1843,6 +1928,31 @@ if barstate.islast and not na(monitorTable)
             table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
             table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
         rowCursor := rowCursor + 12
+
+    // Bear SUPPRESSED block — symmetric with the bull SUPPRESSED block above.
+    if hasBearSuppressed
+        bearSupRisk = bearSuppressedExtreme - bearSuppressedEntry
+        bearSupRiskClr = na(bearSupRisk) ? color.new(color.black, 30) : (bearSupRisk > 24 * pointScale ? color.red : (bearSupRisk > 16 * pointScale ? color.blue : color.green))
+        if isBearActive or isBearPending
+            table.cell(monitorTable, 0, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
+            rowCursor := rowCursor + 1
+        bearSupTip = f_suppress_reason_human(bearSuppressedReason)
+        table.cell(monitorTable, 0, rowCursor,     "Alert Status", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor,     "SUPPRESSED", text_color=color.black, bgcolor=suppressBg, text_size=size.small, tooltip=bearSupTip)
+        table.cell(monitorTable, 0, rowCursor + 1, "Alert TVID", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 1, bearSuppressedAlertId, bgcolor=suppressBg, text_size=size.small, tooltip=bearSupTip)
+        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone TVID", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 2, na(bearSuppressedZoneTvid) ? "—" : bearSuppressedZoneTvid, bgcolor=suppressBg, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 3, "Confirmed at", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 3, f_fmt_time(bearSuppressedCommitTime), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 4, "Would-be close below", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(bearSuppressedEntry, "#.##"), text_color=shortEntryColor, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 5, "Extreme", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 5, str.tostring(bearSuppressedExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 6, "Risk Points", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 6, str.tostring(bearSupRisk, "#.##"), text_color=bearSupRiskClr, text_size=size.small)
+        rowCursor := rowCursor + 7
 
     // ---- IDLE fallback — no active/pending in either direction ----
     if not anyAlertActivity
