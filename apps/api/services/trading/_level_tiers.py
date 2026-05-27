@@ -193,13 +193,6 @@ def is_level_fresh_for_date(
     relevant for trading on day N+1. They're considered fresh if created on
     the previous trading day or the trading date itself.
 
-    SpotGamma levels are paste-driven on the morning of the same trading day
-    and become stale once the NEXT RTH session opens. The is_level_fresh_for_date
-    function only has trading_date (no time-of-day), so for sg_* we require
-    level_date == trading_date — strict enough for inside-RTH KL TP/SL eligibility
-    (which is where this gate matters). The looser "valid through overnight"
-    rule is enforced in services/data_availability.py for live health display.
-
     Uses PT date (not UTC) to avoid DST edge cases where a 15:00 PT timestamp
     could land on the next UTC calendar day.
 
@@ -210,10 +203,6 @@ def is_level_fresh_for_date(
     # Convert to PT before extracting date to match DB queries that use
     # DATE(created_at AT TIME ZONE 'America/Los_Angeles')
     level_date = created_at.astimezone(PT_TZ).date()
-
-    # SpotGamma: strict same-trading-day rule (see docstring).
-    if level_name.startswith("sg_"):
-        return level_date == trading_date
 
     if level_name in PRIOR_DAY_LEVELS:
         if level_date == trading_date:

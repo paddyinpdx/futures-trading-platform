@@ -10,7 +10,7 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { Loader2, Upload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-const STATIC_SOURCES = ['KDL', 'VPL', 'SG']
+const STATIC_SOURCES = ['KDL', 'VPL']
 const DYNAMIC_SOURCES = ['MA', 'RVW', '2DVW']
 
 // Fallback display names for VPL levels (when display_name is missing from DB)
@@ -212,18 +212,6 @@ export function Levels() {
         },
         borderColor: 'border-l-rose-500',
         bgColor: 'bg-rose-500/5',
-      }
-    }
-
-    if (level.source === 'SG') {
-      return {
-        badge: {
-          icon: '🌀',
-          label: 'SpotGamma',
-          color: 'bg-fuchsia-500/20 text-fuchsia-700 dark:text-fuchsia-400 border-fuchsia-500/30',
-        },
-        borderColor: 'border-l-fuchsia-500',
-        bgColor: 'bg-fuchsia-500/5',
       }
     }
 

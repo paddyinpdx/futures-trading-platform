@@ -130,25 +130,6 @@ VPL_DISPLAY_NAMES = {
     "val": "Value Area Low",
 }
 
-# Display names for SG (SpotGamma) levels
-SG_DISPLAY_NAMES = {
-    "sg_vt": "Vol Trigger / Hedge Wall",
-    "sg_pivot": "SG Pivot",
-    "sg_implied_move_high": "Implied Move High",
-    "sg_implied_move_low": "Implied Move Low",
-    "sg_combo_1": "Combo 1",
-    "sg_combo_2": "Combo 2",
-    "sg_combo_3": "Combo 3",
-    "sg_combo_4": "Combo 4",
-    "sg_call_wall": "Call Wall",
-    "sg_put_wall": "Put Wall",
-    "sg_zero_gamma": "Zero Gamma",
-    "sg_large_gamma_1": "Large Gamma 1",
-    "sg_large_gamma_2": "Large Gamma 2",
-    "sg_large_gamma_3": "Large Gamma 3",
-    "sg_large_gamma_4": "Large Gamma 4",
-}
-
 # Valid timeframes for PRICE alerts
 VALID_TIMEFRAMES = {
     "1",
@@ -279,12 +260,6 @@ def parse_context_alert(
         if result:
             result["source"] = "VPL"
 
-    # SpotGamma gamma-derived levels (batch, key:value format — paste-driven daily)
-    elif alert_type == "SG":
-        result = _parse_level_alert("static", ticker, remaining, level_names, source="SG")
-        if result:
-            result["source"] = "SG"
-
     elif alert_type == "FVGNEW":
         result = _parse_fvg_new_alert(ticker, remaining, message)
         if result and tvid != "000000":
@@ -393,8 +368,6 @@ def _parse_level_alert(
                 display_name = KDL_DISPLAY_NAMES.get(full_name, full_name.replace("_", " ").title())
             elif source == "VPL":
                 display_name = VPL_DISPLAY_NAMES.get(full_name, full_name.upper())
-            elif source == "SG":
-                display_name = SG_DISPLAY_NAMES.get(full_name, full_name.replace("_", " ").title())
 
             # Store both price and display_name
             levels[full_name] = {"price": price, "display_name": display_name}

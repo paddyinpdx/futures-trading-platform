@@ -35,22 +35,6 @@ LEVEL_TTS_MAP: dict[str, str] = {
     "val": "tts_val_cross",
     "vah": "tts_vah_cross",
     "prior_halfback": "tts_prior_hb_cross",
-    # SpotGamma — grouped per pref category (matches tts_preferences.py)
-    "sg_vt": "tts_sg_vt_cross",
-    "sg_pivot": "tts_sg_pivot_cross",
-    "sg_implied_move_high": "tts_sg_im_cross",
-    "sg_implied_move_low": "tts_sg_im_cross",
-    "sg_combo_1": "tts_sg_combo_cross",
-    "sg_combo_2": "tts_sg_combo_cross",
-    "sg_combo_3": "tts_sg_combo_cross",
-    "sg_combo_4": "tts_sg_combo_cross",
-    "sg_call_wall": "tts_sg_walls_cross",
-    "sg_put_wall": "tts_sg_walls_cross",
-    "sg_zero_gamma": "tts_sg_zero_gamma_cross",
-    "sg_large_gamma_1": "tts_sg_large_gamma_cross",
-    "sg_large_gamma_2": "tts_sg_large_gamma_cross",
-    "sg_large_gamma_3": "tts_sg_large_gamma_cross",
-    "sg_large_gamma_4": "tts_sg_large_gamma_cross",
 }
 
 _LEVEL_DISPLAY: dict[str, str] = {
@@ -63,22 +47,6 @@ _LEVEL_DISPLAY: dict[str, str] = {
     "val": "prior V A L",
     "vah": "prior V A H",
     "prior_halfback": "prior halfback",
-    # SpotGamma — TTS-friendly pronunciations (S G spelled out, level expanded)
-    "sg_vt": "S G Volatility Trigger",
-    "sg_pivot": "S G Pivot",
-    "sg_implied_move_high": "S G Implied Move high",
-    "sg_implied_move_low": "S G Implied Move low",
-    "sg_combo_1": "S G Combo one",
-    "sg_combo_2": "S G Combo two",
-    "sg_combo_3": "S G Combo three",
-    "sg_combo_4": "S G Combo four",
-    "sg_call_wall": "S G Call Wall",
-    "sg_put_wall": "S G Put Wall",
-    "sg_zero_gamma": "S G Zero Gamma",
-    "sg_large_gamma_1": "S G Large Gamma one",
-    "sg_large_gamma_2": "S G Large Gamma two",
-    "sg_large_gamma_3": "S G Large Gamma three",
-    "sg_large_gamma_4": "S G Large Gamma four",
 }
 
 _BAR_INTERVAL = 300  # 5-minute bars

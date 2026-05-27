@@ -52,14 +52,6 @@ TTS_DEFAULTS: dict[str, bool] = {
     "tts_val_cross": False,
     "tts_vah_cross": False,
     "tts_prior_hb_cross": False,
-    # SpotGamma level crosses (grouped to mirror KDL's per-category pattern)
-    "tts_sg_vt_cross": False,
-    "tts_sg_pivot_cross": False,
-    "tts_sg_im_cross": False,
-    "tts_sg_combo_cross": False,
-    "tts_sg_walls_cross": False,
-    "tts_sg_zero_gamma_cross": False,
-    "tts_sg_large_gamma_cross": False,
 }
 
 _CACHE_TTL = 10.0  # seconds
