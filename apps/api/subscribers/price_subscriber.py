@@ -56,7 +56,7 @@ from events import (
 from utils.instruments import get_trade_pnl_dollars, is_market_open
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.pushover_service import send_push
-from services.tts_preferences import tts_enabled
+from services.tts_preferences import tts_enabled, tts_key_for_source
 from services.tts_service import announce
 from utils.transformers import serialize_for_json, transform_target_fields
 from utils.tts_formatters import (
@@ -849,7 +849,7 @@ class TradeAlertDisqualifiedSubscriber:
             if event.disqualification_reason.startswith("alert_ticker_mismatch"):
                 return
 
-            tts_key = f"tts_trade_alerts_{event.source.lower()}"
+            tts_key = tts_key_for_source(event.source)
             if not await tts_enabled(tts_key, event.ticker):
                 return
 
@@ -877,7 +877,7 @@ class TradeAlertTTSSubscriber:
             # TTS path — gated per-source. HVNTAG and VMVTREV are
             # push-only by design, so skip TTS even if a pref exists.
             if event.source not in ("HVNTAG", "VMVTREV"):
-                tts_key = f"tts_trade_alerts_{event.source.lower()}"
+                tts_key = tts_key_for_source(event.source)
                 if await tts_enabled(tts_key, event.ticker):
                     msg = format_trade_alert_for_tts(
                         source=event.source,

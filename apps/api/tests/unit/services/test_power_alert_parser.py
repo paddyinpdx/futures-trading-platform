@@ -1,12 +1,12 @@
 """
-Unit tests for PWR/VREV/RCLM alert parsing (power-move.pine payload).
+Unit tests for PWR/VREV alert parsing (power-move.pine payload).
 
 Format (pipe-delimited, 13 fields):
     SRC|TVID|TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP
 
-SRC ∈ {PWR, VREV, RCLM}. PWR is the primary trade-alert entry path;
-VREV/RCLM fire alerts for TTS but default to qualification.alert_types.
-{vrev,rclm}.enabled = False (not opened as trades).
+SRC ∈ {PWR, VREV}. PWR is the primary trade-alert entry path; VREV
+fires alerts for TTS but defaults to qualification.alert_types.vrev.
+enabled = False (not opened as trades).
 """
 
 import pytest
@@ -66,14 +66,3 @@ class TestVrevPayload:
         assert result["source"] == "VREV"
         meta = result.get("metadata") or {}
         assert meta["vrev_gap"] == 1
-
-
-class TestRclmPayload:
-    """RCLM alerts parse identically to PWR/VREV."""
-
-    def test_rclm_bull(self):
-        msg = "RCLM|333333|MNQ1!|bullish|0.80|0.60|0.40|n|25500.00|25510.00|25490.00|25505.00|0"
-        result = parse_trade_alert(msg)
-        assert result["source"] == "RCLM"
-        assert result["direction"] == "bullish"
-        assert result["price"] == pytest.approx(25505.00)

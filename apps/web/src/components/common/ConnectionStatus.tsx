@@ -322,7 +322,7 @@ function IndicatorsHealthTooltip(
     <div className='space-y-2.5'>
       <div className='space-y-1'>
         <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
-          Indicator Heartbeats (06:00 & 17:00 PT)
+          Indicator Heartbeats
         </div>
         {health.indicators.map((ind) => (
           <div

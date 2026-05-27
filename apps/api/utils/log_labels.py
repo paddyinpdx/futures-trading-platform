@@ -11,8 +11,7 @@ ALERT_SOURCE_ICONS: dict[str, str] = {
     "PWR": "💥",
     "PIN": "📍",
     "VREV": "🔁",
-    "RCLM": "🔄",
-    "BBREV_CROSS": "🪃",
+    "E": "🫂",
     "BBREV_CROSS_SPX": "⚡",
     "BBREV_DIV_SPX": "↗️",
 }

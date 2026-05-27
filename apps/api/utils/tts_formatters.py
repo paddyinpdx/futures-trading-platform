@@ -25,9 +25,8 @@ _SOURCE_NAMES: dict[str, str] = {
 # the token are unaffected.
 _TTS_ONLY_PHRASES: dict[str, str] = {
     "VREV": "Potential {direction}V-reversal",
-    "RCLM": "Potential {direction}reclaim",
     "PIN": "Potential {direction}pinbar",
-    "CMB": "Potential {direction}combi breakout",
+    "E": "Potential {direction}engulfing",
     "U5": "Potential {direction}5 minute U-Turn",
     "U15": "Potential {direction}15 minute U-Turn",
     "U30": "Potential {direction}30 minute U-Turn",

@@ -16,7 +16,7 @@ const TRADE_ALERT_SOURCES = new Set([
   'PWR',
   'PIN',
   'VREV',
-  'RCLM',
+  'E',
   'VIX_SMT',
   'HVNTAG',
   'VMVTREV',

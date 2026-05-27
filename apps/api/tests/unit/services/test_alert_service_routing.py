@@ -101,7 +101,7 @@ class TestTradeAlertRouting:
 
 class TestPowerMoveAlertRouting:
     """
-    End-to-end routing for the power-move.pine sources (PWR, VREV, RCLM).
+    End-to-end routing for the power-move.pine sources (PWR, VREV, PIN, E).
 
     Mirrors the CSV upload routing pattern called out in CLAUDE-testing.md:
     a wire is added in many places (TRADE_ALERT_SOURCES, parser, handler,
@@ -215,36 +215,6 @@ class TestPowerMoveAlertRouting:
         assert meta["vrev_gap"] == 1, "VREV sandwich gap (1) preserved through DB round-trip"
 
     @pytest.mark.asyncio
-    async def test_rclm_alert_parsed_and_stored(self, db):
-        """RCLM alert lands in trade_alerts with correct metadata."""
-        from services.alerts._parser import parse_trade_alert
-
-        payload = "RCLM|333333|MNQ1!|bullish|0.80|0.60|0.40|n|25500.00|25510.00|25490.00|25505.00|0"
-        parsed = parse_trade_alert(payload)
-        assert parsed.get("source") == "RCLM"
-
-        repo = AlertRepository(db)
-        alert_id, _ = await repo.store_trade_alert(
-            {
-                "ticker": parsed["ticker"],
-                "source": parsed["source"],
-                "direction": parsed["direction"],
-                "price": parsed["price"],
-                "message": payload,
-                "metadata": parsed.get("metadata"),
-                "alert_tvid": parsed.get("alert_tvid"),
-            },
-            "America/Los_Angeles",
-        )
-
-        row = await db.fetchrow(
-            "SELECT source, bias FROM trade_alerts WHERE id = $1",
-            alert_id,
-        )
-        assert row["source"] == "RCLM"
-        assert row["bias"] == "bullish"
-
-    @pytest.mark.asyncio
     async def test_pin_alert_parsed_and_stored(self, db):
         """PIN alert shares the power-move payload format and routes to trade_alerts."""
         from services.alerts._parser import parse_trade_alert
@@ -278,11 +248,11 @@ class TestPowerMoveAlertRouting:
 
     @pytest.mark.asyncio
     async def test_all_power_sources_route_to_trade_alerts(self, db):
-        """All four power-move sources route to trade_alerts and not to other tables."""
+        """All power-move sources route to trade_alerts and not to other tables."""
         from services.alerts._parser import parse_trade_alert
 
         repo = AlertRepository(db)
-        sources = ("PWR", "PIN", "VREV", "RCLM")
+        sources = ("PWR", "PIN", "VREV", "E")
         # Each source's payload — only the prefix differs
         for src in sources:
             payload = (

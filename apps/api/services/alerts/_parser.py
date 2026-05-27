@@ -42,9 +42,7 @@ from utils.ticker import normalize_ticker
 # Sources that emit power-move.pine's pipe payload shape
 # (TICKER|DIR|RM|BM|TR|DISP|O|H|L|C[|VREV_GAP]). Module-local because the
 # API container doesn't have apps/shared on its path.
-_POWER_MOVE_PAYLOAD_SOURCES = frozenset(
-    {"PWR", "PIN", "VREV", "RCLM", "CMB", "S", "E", "U5", "U15", "U30"}
-)
+_POWER_MOVE_PAYLOAD_SOURCES = frozenset({"PWR", "PIN", "VREV", "E", "U5", "U15", "U30"})
 
 # TVID detection regex: exactly 6 digits
 _TVID_RE = re.compile(r"^\d{6}$")
@@ -200,9 +198,6 @@ def is_context_alert(message: str) -> bool:
         "PWR",
         "PIN",
         "VREV",
-        "RCLM",
-        "CMB",
-        "S",
         "E",
         "FVGREV",
         "BBREV_CROSS",

@@ -70,13 +70,6 @@ class TestFormatTradeAlertForTts:
         )
         assert msg == "Potential bullish V-reversal at MNQ 25515."
 
-    def test_rclm_tts_only_phrasing(self):
-        """RCLM uses bespoke TTS-only phrasing with direction."""
-        msg = format_trade_alert_for_tts(
-            "RCLM", "MES", "bearish", 6050.75, "RCLM|333|MES1!|bearish|..."
-        )
-        assert msg == "Potential bearish reclaim at MES 6050."
-
     def test_vrev_no_price_omits_price(self):
         msg = format_trade_alert_for_tts("VREV", "MNQ", "bullish", None, "VREV|...")
         assert msg == "Potential bullish V-reversal at MNQ."
@@ -88,23 +81,14 @@ class TestFormatTradeAlertForTts:
         )
         assert msg == "Potential bullish pinbar at MNQ 25100."
 
-    def test_cmb_tts_only_phrasing_bullish(self):
-        """CMB includes direction in the phrasing."""
-        msg = format_trade_alert_for_tts(
-            "CMB", "MNQ", "bullish", 25200.5, "CMB|444|MNQ1!|bullish|..."
-        )
-        assert msg == "Potential bullish combi breakout at MNQ 25200."
+    def test_engulfing_tts_only_phrasing(self):
+        """E source speaks "engulfing" rather than the bare letter."""
+        msg = format_trade_alert_for_tts("E", "MNQ", "bullish", 25200.5, "E|444|MNQ1!|bullish|...")
+        assert msg == "Potential bullish engulfing at MNQ 25200."
 
-    def test_cmb_tts_only_phrasing_bearish(self):
-        msg = format_trade_alert_for_tts(
-            "CMB", "MNQ", "bearish", 25200.5, "CMB|444|MNQ1!|bearish|..."
-        )
-        assert msg == "Potential bearish combi breakout at MNQ 25200."
-
-    def test_cmb_tts_only_phrasing_no_direction(self):
-        """CMB without direction falls back gracefully (no leading space)."""
-        msg = format_trade_alert_for_tts("CMB", "MNQ", None, 25200.5, "CMB|444|MNQ1!|...")
-        assert msg == "Potential combi breakout at MNQ 25200."
+    def test_engulfing_no_direction(self):
+        msg = format_trade_alert_for_tts("E", "MNQ", None, 25200.5, "E|444|MNQ1!|...")
+        assert msg == "Potential engulfing at MNQ 25200."
 
 
 class TestFormatQualificationResultForTts:

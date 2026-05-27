@@ -11,14 +11,12 @@ interface AlertTypeInfo {
 
 export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   FVGREV: { textColor: 'text-rose-500', icon: '🔷', label: 'FVGREV' },
-  BBREV_CROSS: { textColor: 'text-amber-500', icon: '🪃', label: 'BBREV_CROSS' },
-  BBREV_C60: { textColor: 'text-amber-500', icon: '🪃', label: 'BBREV_CROSS' },
   BBREV_CROSS_SPX: { textColor: 'text-cyan-500', icon: '⚡', label: 'BBREV_CROSS_SPX' },
   BBREV_DIV_SPX: { textColor: 'text-teal-500', icon: '↗️', label: 'BBREV_DIV_SPX' },
   PWR: { textColor: 'text-emerald-500', icon: '💥', label: 'PWR' },
   PIN: { textColor: 'text-yellow-500', icon: '📍', label: 'PIN' },
   VREV: { textColor: 'text-sky-500', icon: '🔁', label: 'VREV' },
-  RCLM: { textColor: 'text-indigo-500', icon: '🔄', label: 'RCLM' },
+  E: { textColor: 'text-amber-500', icon: '🫂', label: 'E' },
   VIX_SMT: { textColor: 'text-orange-500', icon: '🚨', label: 'VIX_SMT' },
   HVNTAG: { textColor: 'text-amber-500', icon: '🎯', label: 'HVNTAG' },
   VMVTREV: { textColor: 'text-yellow-500', icon: '⭐', label: 'VMVTREV' },
@@ -35,7 +33,7 @@ const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', lab
 /** Check if a source is any BBREV variant. */
 export function isBBREVSource(source: string | null | undefined): boolean {
   const upper = source?.toUpperCase() ?? ''
-  return upper === 'BBREV_CROSS' || upper === 'BBREV_CROSS_SPX' || upper === 'BBREV_DIV_SPX'
+  return upper === 'BBREV_CROSS_SPX' || upper === 'BBREV_DIV_SPX'
 }
 
 interface AlertTypeBadgeClasses {

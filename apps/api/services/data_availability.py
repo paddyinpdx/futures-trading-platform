@@ -709,7 +709,7 @@ ALERT_TYPE_TO_SOURCES = {
 # These NEVER open trades — no profile toggle exists and the qualifier
 # short-circuits them with action="tts_only". Any code that treats these
 # as trade-opening sources is a bug.
-#   PWR, PIN, VREV, RCLM, CMB, S, E — power-move.pine alert-only paths
+#   PWR, PIN, VREV, E               — power-move.pine alert-only paths
 #   U5, U15, U30                    — multi-TF U-Turn (advisory only)
 #   BBREV_CROSS/DIV_SPX             — SPX 0DTE info alerts (manual options)
 TTS_ONLY_SOURCES: frozenset[str] = frozenset(
@@ -717,9 +717,6 @@ TTS_ONLY_SOURCES: frozenset[str] = frozenset(
         "PWR",
         "PIN",
         "VREV",
-        "RCLM",
-        "CMB",
-        "S",
         "E",
         "U5",
         "U15",

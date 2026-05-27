@@ -162,14 +162,14 @@ async def get_indicators_health(
 ) -> dict[str, object]:
     """Per-indicator liveness status based on HEARTBEAT webhooks.
 
-    Each indicator we care about should fire a HEARTBEAT alert twice
-    daily (06:00 + 17:00 PT) so we can detect TV alerts that have been
-    paused or expired. Status logic:
+    Each indicator emits a HEARTBEAT alert on a chart-appropriate
+    schedule (most fire at 06:00 + 17:00 PT; SPX-RTH-only daytrader
+    fires once mid-RTH at 07:00 PT). The threshold below covers the
+    widest expected inter-ping gap (24h for daytrader) plus slack.
 
-    - "ok" if last_seen within 18 hours (covers the gap between the
-       17:00 PT heartbeat and the next 06:00 PT one — 13h, plus slack)
-    - "warning" if last_seen 18-30 hours ago (missed one cycle)
-    - "error" if last_seen >30 hours ago, or never seen
+    - "ok" if last_seen within 26 hours
+    - "warning" if last_seen 26-38 hours ago (missed one cycle)
+    - "error" if last_seen >38 hours ago, or never seen
     """
     from datetime import datetime, timedelta
 
@@ -205,10 +205,10 @@ async def get_indicators_health(
         else:
             last_seen, timeframe = entry
             age = now - last_seen
-            if age < timedelta(hours=18):
+            if age < timedelta(hours=26):
                 status = "ok"
                 detail = None
-            elif age < timedelta(hours=30):
+            elif age < timedelta(hours=38):
                 status = "warning"
                 detail = f"{int(age.total_seconds() // 3600)}h stale"
             else:

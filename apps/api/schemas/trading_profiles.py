@@ -168,9 +168,9 @@ class AlertTypesSettings(BaseModel):
     - fvgrev (FVGREV): FVG zone reversal alerts
     - bbrev (BBREV): BB %B crossover reversal alerts (computed server-side)
 
-    All sources from power-move.pine (PWR, PIN, VREV, RCLM, CMB, S, E,
-    U5/U15/U30) are advisory only — stored for TTS/visibility, never open
-    trades. See TTS_ONLY_SOURCES in services/data_availability.py.
+    All sources from power-move.pine (PWR, PIN, VREV, E, U5/U15/U30) are
+    advisory only — stored for TTS/visibility, never open trades. See
+    TTS_ONLY_SOURCES in services/data_availability.py.
     """
 
     model_config = ConfigDict(extra="forbid")

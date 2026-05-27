@@ -114,12 +114,35 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
                 onToggle={handleToggle}
               />
               <ToggleRow
-                label='RCLM alerts'
-                settingKey='tts_trade_alerts_rclm'
+                label='Engulfing alerts'
+                settingKey='tts_trade_alerts_e'
                 prefs={prefs}
                 onToggle={handleToggle}
               />
-
+              <ToggleRow
+                label='U-Turn alerts (all TF)'
+                settingKey='tts_trade_alerts_uturn'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
+              <ToggleRow
+                label='VIX SMT Divergence'
+                settingKey='tts_trade_alerts_vix_smt'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
+              <ToggleRow
+                label='BBREV cross (SPX)'
+                settingKey='tts_trade_alerts_bbrev_cross_spx'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
+              <ToggleRow
+                label='SMCREV alerts'
+                settingKey='tts_trade_alerts_smcrev'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
               <ToggleRow
                 label='Manual TV alerts'
                 settingKey='tts_manual_alerts'
@@ -154,12 +177,6 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
                 prefs={prefs}
                 onToggle={handleToggle}
               />
-              <ToggleRow
-                label='VIX SMT Divergence'
-                settingKey='tts_trade_alerts_vix_smt'
-                prefs={prefs}
-                onToggle={handleToggle}
-              />
               <SectionHeader title='Prior RTH Levels' />
               <ToggleRow
                 label='RTH high / low'
@@ -188,7 +205,7 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
                 onToggle={handleToggle}
               />
 
-              <SectionHeader title='Value Area Levels' />
+              <SectionHeader title='Prior Value Area Levels' />
               <ToggleRow
                 label='POC'
                 settingKey='tts_poc_cross'

@@ -18,10 +18,7 @@ if TYPE_CHECKING:
 
 TTS_DEFAULTS: dict[str, bool] = {
     # Trade alerts (per source — covers received + disqualified)
-    "tts_trade_alerts_rev": True,
-    "tts_trade_alerts_mac": True,
     "tts_trade_alerts_fvgrev": True,
-    "tts_trade_alerts_bbrev_cross": True,
     "tts_trade_alerts_bbrev_cross_spx": True,
     # BBREV_DIV_SPX is informational only (no trades) — always on, no UI toggle
     "tts_trade_alerts_bbrev_div_spx": True,
@@ -29,11 +26,13 @@ TTS_DEFAULTS: dict[str, bool] = {
     "tts_trade_alerts_pwr": True,
     "tts_trade_alerts_pin": True,
     "tts_trade_alerts_vrev": True,
-    "tts_trade_alerts_rclm": True,
-    "tts_trade_alerts_u5": True,
-    "tts_trade_alerts_u15": True,
-    "tts_trade_alerts_u30": True,
+    "tts_trade_alerts_e": True,
+    # U-Turn alerts (U5/U15/U30) share one toggle — see tts_key_for_source.
+    "tts_trade_alerts_uturn": True,
+    "tts_trade_alerts_vix_smt": True,
     "tts_trade_alerts_smcrev": True,
+    # Manual TV alerts (user-set price alerts, not from indicators)
+    "tts_manual_alerts": True,
     # Trade lifecycle
     "tts_trade_opens": True,
     "tts_trade_closes": True,
@@ -45,9 +44,6 @@ TTS_DEFAULTS: dict[str, bool] = {
     # Market conditions
     "tts_candle_close_narrative": False,
     "tts_gaps": True,
-    "tts_trade_alerts_vix_smt": True,
-    # Manual TV alerts (user-set price alerts, not from indicators)
-    "tts_manual_alerts": True,
     # Level crosses (1m candle close through level)
     "tts_prior_rth_high_low_cross": False,
     "tts_prior_on_high_low_cross": False,
@@ -130,3 +126,14 @@ async def tts_enabled(key: str, ticker: str | None = None) -> bool:
     """
     prefs = _instance
     return not prefs or await prefs.is_enabled(key)
+
+
+def tts_key_for_source(source: str) -> str:
+    """Resolve the TTS preference key for a trade-alert source.
+
+    U-Turn alerts (U5/U15/U30) share a single ``uturn`` toggle so the
+    operator mutes the family with one switch instead of three.
+    """
+    if source in ("U5", "U15", "U30"):
+        return "tts_trade_alerts_uturn"
+    return f"tts_trade_alerts_{source.lower()}"
