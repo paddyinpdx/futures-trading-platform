@@ -19,7 +19,7 @@
 // "Session Character Change Likely" banner row in RTH; the day's arc shows in
 // the Character cell tooltip.
 //
-// Structure detection is shared with smc-gamma-etf-combo via
+// Structure detection is shared with smc-etf-combo via
 // PBUtilsLib.market_structure(). Chart drawing (optional vol bg tint, SL hint
 // bands, 1m focus warning) is inherited from the vol-regime indicator; the
 // Character half contributes table rows + its tooltip only.
@@ -32,6 +32,16 @@ indicator(title='PB Market Context', shorttitle='PB MktCtx', overlay=true)
 import paddyinpdx/PBUtilsLib/47 as utils
 
 PT = 'America/Los_Angeles'
+
+// On non-futures (SPY/QQQ), bypass utils.is_rth_session() / is_on_session() —
+// time_close() with a session string misbehaves inside request.security for
+// equities. Use a clock-only check against bar time PT instead; ON is forced
+// false since cash equities don't have an overnight session.
+isFuturesChart = utils.is_futures()
+f_clock_in_rth() =>
+    int d = dayofweek(time, PT)
+    int tm = hour(time, PT) * 60 + minute(time, PT)
+    (d >= 2 and d <= 6) and tm >= 390 and tm < 780
 
 // =================================================================
 // Inputs — Volatility Regime
@@ -135,8 +145,8 @@ absExtremePtsOn  = absExtremePtsMesOn  * ptsScale * tfScale
 f_atr_reset(simple int period) =>
     var float prev_close = na
     var array<float> tr_buf = array.new<float>()
-    bool in_rth = utils.is_rth_session()
-    bool in_on  = utils.is_on_session()
+    bool in_rth = isFuturesChart ? utils.is_rth_session() : f_clock_in_rth()
+    bool in_on  = isFuturesChart and utils.is_on_session()
     bool in_sess = in_rth or in_on
     int  sess_code = in_rth ? 1 : in_on ? 2 : 0
     bool new_session = ta.change(sess_code) != 0 and in_sess
@@ -161,8 +171,8 @@ atrContinuous = request.security(syminfo.tickerid, atrTimeframe, ta.atr(atrPerio
 atr5m = resetAtRthOpen ? atrResetVal : atrContinuous
 bool isWarmingUp = resetAtRthOpen and warmupBars < atrPeriod
 
-bool inRthNow = utils.is_rth_session()
-bool inOnNow  = utils.is_on_session()
+bool inRthNow = isFuturesChart ? utils.is_rth_session() : f_clock_in_rth()
+bool inOnNow  = isFuturesChart and utils.is_on_session()
 [atrR, baseR, ratioR, regR, filledR] = utils.vol_regime_data(atr5m, baselineSessions, absElevatedPts, absExtremePts, ratioElevated, ratioExtreme, 'RTH')
 [atrO, baseO, ratioO, regO, filledO] = utils.vol_regime_data(atr5m, baselineSessions, absElevatedPtsOn, absExtremePtsOn, ratioElevated, ratioExtreme, 'ON')
 float atrVal      = inRthNow ? atrR : inOnNow ? atrO : na
@@ -211,11 +221,14 @@ getTimeframeString() =>
      sec < 604800 ? str.tostring(sec / 86400) + 'D' :
      str.tostring(sec / 604800) + 'W'
 
+// Green = safe-to-decide (candle shape mostly committed). Reserved for the last
+// 20% of the TF; the earlier portion is yellow, and the first 40% is red (bar
+// just opened, anything can happen).
 getCountdownBg(float secondsRemaining) =>
     float pctRemaining = secondsRemaining / timeframe.in_seconds()
-    pctRemaining > 0.66 ? color.new(color.green, 30) :
-     pctRemaining > 0.33 ? color.new(color.yellow, 30) :
-     color.new(color.red, 30)
+    pctRemaining > 0.60 ? color.new(color.red, 30) :
+     pctRemaining > 0.20 ? color.new(color.yellow, 30) :
+     color.new(color.green, 30)
 
 float secondsRemaining = math.max(0, (time_close - timenow) / 1000)
 
@@ -319,8 +332,8 @@ f_session_char() =>
     var float armedVal = na
     var float biasInsideVa = na
 
-    bool inRth_   = utils.is_rth_session()
-    bool inOn_    = utils.is_on_session()
+    bool inRth_   = isFuturesChart ? utils.is_rth_session() : f_clock_in_rth()
+    bool inOn_    = isFuturesChart and utils.is_on_session()
     bool inSess_  = inRth_ or inOn_
     bool inEarly_ = not na(time(timeframe.period, earlySess, PT))
     int  sessType = inRth_ ? 1 : inOn_ ? 2 : 0
@@ -570,9 +583,13 @@ prevVaCellBg(float in_value) =>
         out := color.new(hue, tp)
     out
 
-bool volRegimeApplicable = timeframe.isintraday and (timeframe.in_seconds() / 60) <= 15
+// On non-futures, suppress the Vol/Character rows + SC banner so only the
+// countdown header + countdown row render — matching what HTF futures (e.g.
+// 4H) naturally produces. The bg tint and SL hint bands follow
+// volRegimeApplicable so they auto-disable too.
+bool volRegimeApplicable = isFuturesChart and timeframe.isintraday and (timeframe.in_seconds() / 60) <= 15
 bool inSession = inRthNow or inOnNow
-bool inScWin = inRthNow and not na(time(timeframe.period, changeWinSess, PT))
+bool inScWin = isFuturesChart and inRthNow and not na(time(timeframe.period, changeWinSess, PT))
 
 f_new_table() => table.new(getTablePos(positionStr), 4, 10, border_width=1, border_color=color.new(color.gray, 60))
 

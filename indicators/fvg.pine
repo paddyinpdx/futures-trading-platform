@@ -342,8 +342,9 @@ bullBorder = input.color(color.new(color.green, 60), "Demand Border", group="Col
 bearColor = input.color(color.new(color.red, 85), "Supply FVG", group="Colors")
 bearBorder = input.color(color.new(color.red, 60), "Supply Border", group="Colors")
 emaColor = input.color(color.green, "8 EMA", group="Colors")
-entryColor = input.color(color.blue, "Entry", group="Colors")
-extremeColor = input.color(color.purple, "Extreme (Stop Ref)", group="Colors")
+longEntryColor = input.color(color.green, "Long Entry", group="Colors")
+shortEntryColor = input.color(color.red, "Short Entry", group="Colors")
+extremeColor = input.color(color.orange, "Extreme (Stop Ref)", group="Colors")
 longColor = input.color(color.teal, "Long Marker", group="Colors")
 shortColor = input.color(color.orange, "Short Marker", group="Colors")
 
@@ -1187,7 +1188,7 @@ if barstate.isconfirmed
                     f_register_alert(alertedDemandZones, bullState.alertZoneLow, bullState.alertZoneHigh, bullState.alertExtreme)
                     todayDirection := 1
                     bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry,
-                         color=entryColor, width=2, extend=extend.right)
+                         color=longEntryColor, width=2, extend=extend.right)
                     bullExtremeLine := line.new(bar_index, bullState.alertExtreme, bar_index + 1, bullState.alertExtreme,
                          color=extremeColor, width=2, extend=extend.right)
                     bullRiskSpan = math.abs(bullState.alertEntry - bullState.alertExtreme)
@@ -1299,7 +1300,7 @@ if barstate.isconfirmed
                     f_register_alert(alertedSupplyZones, bearState.alertZoneLow, bearState.alertZoneHigh, bearState.alertExtreme)
                     todayDirection := -1
                     bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry,
-                         color=entryColor, width=2, extend=extend.right)
+                         color=shortEntryColor, width=2, extend=extend.right)
                     bearExtremeLine := line.new(bar_index, bearState.alertExtreme, bar_index + 1, bearState.alertExtreme,
                          color=extremeColor, width=2, extend=extend.right)
                     bearRiskSpan = math.abs(bearState.alertEntry - bearState.alertExtreme)
@@ -1450,7 +1451,7 @@ if barstate.islast
         if not na(bullExtremeLbl)
             label.delete(bullExtremeLbl)
         bullEntryLbl := label.new(rightEdge, bullState.alertEntry, "Confirmed long with close above " + str.tostring(bullState.alertEntry, "#.##"),
-             color=na, textcolor=entryColor, style=label.style_label_lower_left, size=size.small)
+             color=na, textcolor=longEntryColor, style=label.style_label_lower_left, size=size.small)
         bullExtremeLbl := label.new(rightEdge, bullState.alertExtreme, "Extreme " + str.tostring(bullState.alertExtreme, "#.##") + " for current long",
              color=na, textcolor=extremeColor, style=label.style_label_upper_left, size=size.small)
     else
@@ -1478,7 +1479,7 @@ if barstate.islast
         if not na(bearExtremeLbl)
             label.delete(bearExtremeLbl)
         bearEntryLbl := label.new(rightEdgeBe, bearState.alertEntry, "Confirmed short with close below " + str.tostring(bearState.alertEntry, "#.##"),
-             color=na, textcolor=entryColor, style=label.style_label_lower_left, size=size.small)
+             color=na, textcolor=shortEntryColor, style=label.style_label_lower_left, size=size.small)
         bearExtremeLbl := label.new(rightEdgeBe, bearState.alertExtreme, "Extreme " + str.tostring(bearState.alertExtreme, "#.##") + " for current short",
              color=na, textcolor=extremeColor, style=label.style_label_upper_left, size=size.small)
     else
@@ -1647,7 +1648,7 @@ if barstate.islast and not na(monitorTable)
         table.cell(monitorTable, 0, rowCursor + 8, "Confirmed at", text_size=size.small)
         table.cell(monitorTable, 1, rowCursor + 8, f_fmt_time(bullAlertCommitTime), text_size=size.small)
         table.cell(monitorTable, 0, rowCursor + 9, "Closed above", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bullState.alertEntry, "#.##"), text_color=entryColor, text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bullState.alertEntry, "#.##"), text_color=longEntryColor, text_size=size.small)
         table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
         table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullState.alertExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
         table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
@@ -1681,14 +1682,14 @@ if barstate.islast and not na(monitorTable)
             table.cell(monitorTable, 1, rowCursor + 9, subEmaCountStr, text_color=subEmaCountClr, text_size=size.small)
             if not na(bullEffectiveSetupLevel)
                 table.cell(monitorTable, 0, rowCursor + 10, "Close above", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullEffectiveSetupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullEffectiveSetupLevel, "#.##") + " confirms", text_color=longEntryColor, text_size=size.small)
                 table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
                 table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
                 table.cell(monitorTable, 0, rowCursor + 12, "Risk Points", text_size=size.small)
                 table.cell(monitorTable, 1, rowCursor + 12, str.tostring(subRiskPts, "#.##"), text_color=subRiskClr, text_size=size.small)
             else
                 table.cell(monitorTable, 0, rowCursor + 10, "Close above", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 10, "—", text_color=entryColor, text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 10, "—", text_color=longEntryColor, text_size=size.small)
                 table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
                 table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
             rowCursor := rowCursor + 13
@@ -1718,14 +1719,14 @@ if barstate.islast and not na(monitorTable)
         table.cell(monitorTable, 1, rowCursor + 8, emaCountStr, text_color=emaCountClr, text_size=size.small)
         if not na(bullEffectiveSetupLevel)
             table.cell(monitorTable, 0, rowCursor + 9, "Close above", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bullEffectiveSetupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bullEffectiveSetupLevel, "#.##") + " confirms", text_color=longEntryColor, text_size=size.small)
             table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
             table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
             table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
             table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
         else
             table.cell(monitorTable, 0, rowCursor + 9, "Close above", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 9, "—", text_color=entryColor, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 9, "—", text_color=longEntryColor, text_size=size.small)
             table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
             table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
         rowCursor := rowCursor + 12
@@ -1760,7 +1761,7 @@ if barstate.islast and not na(monitorTable)
         table.cell(monitorTable, 0, rowCursor + 8, "Confirmed at", text_size=size.small)
         table.cell(monitorTable, 1, rowCursor + 8, f_fmt_time(bearAlertCommitTime), text_size=size.small)
         table.cell(monitorTable, 0, rowCursor + 9, "Closed below", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bearState.alertEntry, "#.##"), text_color=entryColor, text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bearState.alertEntry, "#.##"), text_color=shortEntryColor, text_size=size.small)
         table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
         table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearState.alertExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
         table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
@@ -1794,14 +1795,14 @@ if barstate.islast and not na(monitorTable)
             table.cell(monitorTable, 1, rowCursor + 9, subEmaCountStr, text_color=subEmaCountClr, text_size=size.small)
             if not na(bearEffectiveSetupLevel)
                 table.cell(monitorTable, 0, rowCursor + 10, "Close below", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearEffectiveSetupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearEffectiveSetupLevel, "#.##") + " confirms", text_color=shortEntryColor, text_size=size.small)
                 table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
                 table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
                 table.cell(monitorTable, 0, rowCursor + 12, "Risk Points", text_size=size.small)
                 table.cell(monitorTable, 1, rowCursor + 12, str.tostring(subRiskPts, "#.##"), text_color=subRiskClr, text_size=size.small)
             else
                 table.cell(monitorTable, 0, rowCursor + 10, "Close below", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 10, "—", text_color=entryColor, text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 10, "—", text_color=shortEntryColor, text_size=size.small)
                 table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
                 table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
             rowCursor := rowCursor + 13
@@ -1831,14 +1832,14 @@ if barstate.islast and not na(monitorTable)
         table.cell(monitorTable, 1, rowCursor + 8, emaCountStr, text_color=emaCountClr, text_size=size.small)
         if not na(bearEffectiveSetupLevel)
             table.cell(monitorTable, 0, rowCursor + 9, "Close below", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bearEffectiveSetupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bearEffectiveSetupLevel, "#.##") + " confirms", text_color=shortEntryColor, text_size=size.small)
             table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
             table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
             table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
             table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
         else
             table.cell(monitorTable, 0, rowCursor + 9, "Close below", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 9, "—", text_color=entryColor, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor + 9, "—", text_color=shortEntryColor, text_size=size.small)
             table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
             table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
         rowCursor := rowCursor + 12
