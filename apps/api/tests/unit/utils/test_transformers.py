@@ -429,6 +429,132 @@ class TestTransformTargetFields:
         assert result["targets"][1]["from_ibkr"] is False
 
 
+class TestTransformTargetPointsRecomputedFromBrokerPrice:
+    """When the broker's mirror carries an operator-edited TP price that
+    diverges from the at-creation target.points sentinel, the displayed
+    (price, points) pair MUST stay consistent — points has to be derived
+    from the broker price + entry, not echoed from the stale placeholder.
+
+    Repro: 2026-05-27 trade bf2452b0 TP2. The trade was a MNQ short with
+    entry 30005 and a placeholder target carrying points=1500 (the
+    "never-trigger" sentinel at $28505). Operator edited the broker LMT
+    to $29940 via IBKR mobile. The trade card rendered "+1500 pts at
+    $29940" — the price was right but the points label was the stale
+    placeholder. Real value was +65 pts.
+    """
+
+    def test_long_tp_broker_edit_recomputes_points(self):
+        """Long trade. Placeholder points 1500 (sentinel) overridden by a
+        broker-edited TP price → points recomputed as (broker - entry)."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {
+                        "points": 1500.0,
+                        "quantity": 1,
+                        "level": "placeholder",
+                        "origin": "placeholder",
+                        "status": "pending",
+                    },
+                ]
+            },
+            "tp1_broker_price": 6065.0,
+            "tp1_from_ibkr": True,
+            "tp1_broker_status": "Submitted",
+        }
+        result = transform_target_fields(trade)
+        target = result["targets"][0]
+        assert target["price"] == 6065.0, "price must reflect the broker mirror"
+        assert target["points"] == 65.0, (
+            f"points must be recomputed from (broker_price - entry_price) for long; "
+            f"got {target['points']} expected 65.0"
+        )
+        assert target["from_ibkr"] is True
+
+    def test_short_tp_broker_edit_recomputes_points(self):
+        """Short trade. Reproduces the bf2452b0 shape exactly: entry
+        30005, placeholder points 1500, broker mirror $29940."""
+        trade = {
+            "entry_price": Decimal("30005.00"),
+            "direction": "short",
+            "exit_settings": {
+                "targets": [
+                    {
+                        "points": 1500.0,
+                        "quantity": 1,
+                        "level": "placeholder",
+                        "origin": "placeholder",
+                        "status": "pending",
+                    },
+                ]
+            },
+            "tp1_broker_price": 29940.0,
+            "tp1_from_ibkr": True,
+            "tp1_broker_status": "Submitted",
+        }
+        result = transform_target_fields(trade)
+        target = result["targets"][0]
+        assert target["price"] == 29940.0
+        assert target["points"] == 65.0, (
+            f"points must be recomputed from (entry_price - broker_price) for short; "
+            f"got {target['points']} expected 65.0"
+        )
+
+    def test_no_broker_price_leaves_points_from_intent(self):
+        """When there's no broker mirror (pre-placement, or pending entry
+        with no children yet), the at-creation points carries the display
+        and the price derives from entry + points."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {
+                        "points": 10.0,
+                        "quantity": 1,
+                        "level": "POC",
+                        "status": "pending",
+                    },
+                ]
+            },
+            # No tp1_broker_price — pre-placement row.
+        }
+        result = transform_target_fields(trade)
+        target = result["targets"][0]
+        assert target["points"] == 10.0
+        assert target["price"] == 6010.0
+        assert target["from_ibkr"] is False
+
+    def test_broker_price_equals_intent_still_recomputes_consistent_points(self):
+        """Sanity case: even when broker price matches what the placeholder
+        would have computed, the recompute path produces the same number
+        — no observable change for Keryx-side modifies that push intent
+        and broker in lockstep."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {
+                        "points": 10.0,
+                        "quantity": 1,
+                        "level": "POC",
+                        "status": "pending",
+                    },
+                ]
+            },
+            "tp1_broker_price": 6010.0,
+            "tp1_from_ibkr": False,  # Keryx-side modify: broker == intent
+            "tp1_broker_status": "Submitted",
+        }
+        result = transform_target_fields(trade)
+        target = result["targets"][0]
+        assert target["price"] == 6010.0
+        assert target["points"] == 10.0
+
+
 class TestTransformTargetStatusFromBroker:
     """B5: target.status reflects ibkr_orders.status (broker truth) when
     present, not the JSONB intent. A Cancelled bracket child can't fill,

@@ -1351,20 +1351,61 @@ async def update_pending_trade(
         if not updated_trade:
             raise TradeNotFoundError(str(trade_uuid))
 
-        # exit_settings is config-only. The intended stop price for resubmit
-        # comes from body.price_stop_loss if the operator provided one;
-        # otherwise carry the previous keryx_orders stop_loss intent
-        # forward.
-        keryx_pre = await repos.keryx_orders.get_for_trade(trade_uuid)
-        prev_stop_intent = next(
-            (leg for leg in keryx_pre if leg.get("order_role") == "stop_loss"),
-            None,
+        # Normalize exit_settings.targets to the bracket invariant (exactly
+        # 2 qty>0 entries) before broker resubmit. The creation path calls
+        # enforce_bracket_invariant; this edit path historically did not,
+        # so a pending trade whose JSONB targets carried only 1 user entry
+        # would 500 inside _place_broker_orders_for_trade with
+        # "Bracket invariant violated at placement time". Padding here
+        # makes the edit independent of whichever upstream branch produced
+        # the un-padded JSONB. Repro: 2026-05-27 trade 71c0d02c — operator
+        # tried to nudge the limit on a 2-contract MNQ short with one
+        # fallback target stored; resubmit hit the invariant and the trade
+        # was force-cancelled with the LMT slot lost.
+        position_qty = int(updated_trade.get("initial_quantity") or 0)
+        exit_raw = updated_trade.get("exit_settings")
+        if isinstance(exit_raw, str):
+            try:
+                exit_raw = _json.loads(exit_raw)
+            except Exception:  # noqa: BLE001 - malformed JSONB shouldn't block the edit
+                exit_raw = None
+        if isinstance(exit_raw, dict) and position_qty >= 1:
+            current_targets = exit_raw.get("targets") or []
+            if isinstance(current_targets, list):
+                try:
+                    padded = pad_targets_with_placeholders(
+                        cast(list[TargetDict], current_targets), position_qty
+                    )
+                except ValueError as e:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            f"Cannot normalize targets for resubmit on trade {trade_uuid}: {e}"
+                        ),
+                    ) from e
+                if padded != current_targets:
+                    persisted = await repos.trades.update_trade_targets(trade_uuid, padded)
+                    if persisted is not None:
+                        updated_trade = persisted
+
+        # The intended stop price for resubmit comes from
+        # body.price_stop_loss if the operator provided one; otherwise we
+        # carry the previous stop forward. Read it from
+        # exit_settings.stop_loss.price — the keryx_orders rows were just
+        # deleted by reset_pending_for_resubmit (FK cascade from
+        # keryx_brackets DELETE), so the post-reset keryx_orders lookup
+        # would return nothing. exit_settings JSONB is preserved across
+        # reset and is the durable source of stop-price intent for a
+        # pending trade.
+        prev_stop_from_settings = (
+            float((pre_exit.get("stop_loss") or {}).get("price") or 0) or None
+            if isinstance(pre_exit, dict)
+            else None
         )
-        prev_intended_price = prev_stop_intent.get("intended_price") if prev_stop_intent else None
         stop_loss_price = (
             float(body.price_stop_loss)
             if body.price_stop_loss is not None
-            else (float(prev_intended_price) if prev_intended_price is not None else None)
+            else prev_stop_from_settings
         )
         new_limit = float(body.limit_price) if body.limit_price is not None else None
 

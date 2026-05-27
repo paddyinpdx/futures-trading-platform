@@ -418,6 +418,21 @@ class FakeIB:
         ib_trade.orderStatus.status = "Cancelled"
         self.orderStatusEvent.emit(ib_trade)
 
+        # Native bracket cascade: cancelling a parent before it fills
+        # auto-cancels its bracket children at IBKR. The pending-trade
+        # cancel-and-recreate edit flow relies on this — without the
+        # cascade, reset_pending_for_resubmit can't DELETE keryx_brackets
+        # (its DELETE skips brackets whose children are still alive), and
+        # the next submit_bracket collides on UNIQUE(trade_id, tp_rank).
+        # Mirrors real IBKR's native-bracket primitive.
+        children = self._bracket_children.get(oid, set())
+        for child_oid in children:
+            child = self._trades.get(child_oid)
+            if child is None or child.orderStatus.status in _TERMINAL_STATUSES:
+                continue
+            child.orderStatus.status = "Cancelled"
+            self.orderStatusEvent.emit(child)
+
     async def reqOpenOrdersAsync(self) -> list[IBTrade]:
         return [
             t

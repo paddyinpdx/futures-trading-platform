@@ -1743,8 +1743,19 @@ class TradeRepository(BaseRepository):
         # price AND it diverges from Keryx intent — the signature of an
         # external (mobile / TWS) edit, since Keryx-side edits push
         # intent and broker in lockstep.
-        # SL: both parallel brackets carry the same stop, so the first
-        # bracket's leg suffices.
+        #
+        # SL: at trade creation both brackets carry the same stop, but
+        # after a partial close (one bracket's TP fires → its SL auto-
+        # cancels) only the surviving bracket's SL is still armed. And
+        # operator IBKR-mobile edits typically only target the alive
+        # SL. So prefer broker-alive legs first; fall back to oldest by
+        # created_at only when none are alive (terminal trade window).
+        # Repro: 2026-05-27 trade bf2452b0 — bracket 1's SL went terminal
+        # at 07:25:55 when its TP filled; operator widened bracket 2's SL
+        # to $30067.50 via mobile at 07:47:41. Without the broker-alive
+        # preference, the SL panel showed the stale $30006.00 from
+        # bracket 1's cancelled leg — a 62.5-point understatement of the
+        # operator's actual risk exposure.
         base_query = """
             SELECT
                 t.*,
@@ -1758,7 +1769,8 @@ class TradeRepository(BaseRepository):
                 tp1.tp_broker_status AS tp1_broker_status,
                 tp2.tp_broker_price  AS tp2_broker_price,
                 tp2.tp_from_ibkr     AS tp2_from_ibkr,
-                tp2.tp_broker_status AS tp2_broker_status
+                tp2.tp_broker_status AS tp2_broker_status,
+                bs.derived_bracket_state
             FROM keryx_trades t
             LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
             LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
@@ -1771,7 +1783,15 @@ class TradeRepository(BaseRepository):
                 FROM keryx_orders ko
                 LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
                 WHERE ko.trade_id = t.id AND ko.order_role = 'stop_loss'
-                ORDER BY ko.created_at ASC
+                ORDER BY
+                    CASE
+                        WHEN io.status IN (
+                            'Submitted', 'PreSubmitted',
+                            'PendingSubmit', 'ApiPending'
+                        ) THEN 0
+                        ELSE 1
+                    END,
+                    ko.created_at ASC
                 LIMIT 1
             ) sl_display ON true
             LEFT JOIN LATERAL (
@@ -1798,6 +1818,54 @@ class TradeRepository(BaseRepository):
                 WHERE b.trade_id = t.id AND b.tp_rank = 2
                 LIMIT 1
             ) tp2 ON true
+            LEFT JOIN LATERAL (
+                -- Per-trade aggregate of bracket lifecycle state. Mirrors
+                -- bracket_state_derivation.derive_bracket_state for the
+                -- subset of states that gate evaluate_trade's SL check
+                -- (KERYX_PRICE_EXIT_BLOCKED_STATES = open / awaiting_entry
+                -- / modifying / closing). When ANY bracket is broker-owned,
+                -- the trade is reported as 'open'; otherwise 'pending'.
+                -- The gate at _exit_orchestration.py only checks set
+                -- membership, so the 2-value collapse is sufficient and
+                -- avoids reproducing the full 7-state machine in SQL.
+                -- Fixed 2026-05-26: prior version of this query omitted
+                -- the column entirely, leaving the gate evaluating
+                -- trade.get("derived_bracket_state") to None for every
+                -- live trade (trade 5cfce2cc naked-position incident).
+                SELECT
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM keryx_orders ko
+                            LEFT JOIN ibkr_orders io
+                                ON io.ibkr_order_id = ko.ibkr_order_id
+                            WHERE ko.trade_id = t.id
+                              AND (
+                                  ko.pending_since IS NOT NULL
+                                  OR (
+                                      ko.order_role = 'exit'
+                                      AND (
+                                          io.status IS NULL
+                                          OR io.status NOT IN (
+                                              'Filled', 'Cancelled',
+                                              'ApiCancelled', 'Inactive'
+                                          )
+                                      )
+                                  )
+                                  OR (
+                                      ko.order_role IN (
+                                          'entry', 'stop_loss', 'take_profit'
+                                      )
+                                      AND io.status IN (
+                                          'Submitted', 'PreSubmitted',
+                                          'PendingSubmit', 'ApiPending'
+                                      )
+                                  )
+                              )
+                        ) THEN 'open'
+                        ELSE 'pending'
+                    END AS derived_bracket_state
+            ) bs ON true
             WHERE t.status = 'open'
         """
         params: list[Union[str, datetime, UUID]] = []

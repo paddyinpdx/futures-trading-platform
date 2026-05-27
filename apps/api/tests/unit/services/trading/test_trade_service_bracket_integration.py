@@ -67,14 +67,25 @@ def mock_ibkr():
 
     ibkr.place_native_bracket = AsyncMock(side_effect=_place_native_bracket)
     ibkr.modify_order = AsyncMock(return_value=True)
-    ibkr.cancel_order = AsyncMock(return_value=True)
+
+    cancelled_oids: set[int] = set()
+
+    async def _cancel_order(oid):
+        cancelled_oids.add(int(oid))
+        return True
+
+    ibkr.cancel_order = AsyncMock(side_effect=_cancel_order)
 
     # Entry orders are (counter + 0): 1000, 1010, ...
     # SL orders are (counter + 1): 1001, 1011, ...
     # TP orders are (counter + 2): 1002, 1012, ...
     # Derive 'open' state requires entry Filled and at least one of SL/TP alive.
+    # Cancelled orders flip to 'Cancelled' so request_close's cancel-await
+    # observes the broker ack and proceeds without timing out.
     def _status_for(oid: int):
         oid = int(oid)
+        if oid in cancelled_oids:
+            return {"status": "Cancelled", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}
         if oid % 10 == 0:
             return {"status": "Filled", "filled": 1, "remaining": 0, "avgFillPrice": 6050.0}
         return {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0.0}

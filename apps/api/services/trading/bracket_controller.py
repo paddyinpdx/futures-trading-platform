@@ -1099,18 +1099,27 @@ class BracketController:
     # ------------------------------------------------------------------
 
     async def request_close(self, trade: TradeRow, *, exit_reason: str) -> bool:
-        """Close all live brackets via shape (a): cancel TPs, market-exit position, cancel SLs.
+        """Close all live brackets: cancel SLs and TPs (await acks), then MKT exit.
 
-        `exit_reason` labels the Path-3 close on the new `order_role='exit'`
+        `exit_reason` labels the Path-3 close on the `order_role='exit'`
         keryx_orders row — read at fill time by the IBKR event handler so
         `trade_exits.exit_reason` reflects the close trigger
-        (`eod_close`, `daily_loss_cb`, `operator_close`, etc.) rather than
-        the dropped legacy `ibkr_pending_exit_reason` column.
+        (`eod_close`, `daily_loss_cb`, `operator_close`, etc.).
 
-        Empirically the orphan window between MKT exit fill and explicit cancel
-        round-trip is ~111ms on paper (test_separate_market_exit_does_not_cancel),
-        well within tolerance. Gating is driven by trade.status plus the
-        derived per-bracket state.
+        Race shape this ordering closes: the prior shape ("cancel TPs → MKT
+        → cancel SLs") let the MKT hit the matching engine while bracket
+        SLs were still armed. When the MKT's selling pressure (or natural
+        price drift) crossed the SL trigger before our cancel reached IBKR,
+        the SL fired too. Net result: an over-fill in the close direction,
+        leaving a naked opposing position. Reproduced 2026-05-26 by trade
+        5cfce2cc (MKT submitted .290, SL filled .463 — 173ms race lost).
+
+        Cancel-then-MKT here is provably race-free for the broker-vs-Keryx
+        shape: we wait until the broker acknowledges each cancel as
+        terminal before placing the MKT. ``_send_market_exit`` already
+        re-fetches remaining_quantity AND checks IBKR positions, so if an
+        SL/TP filled during the cancel-await window, we either skip the
+        MKT (position drained naturally) or refuse to overshoot.
         """
         trade_id = trade["id"]
         trade_status = str(trade.get("status") or "")
@@ -1147,36 +1156,72 @@ class BracketController:
         await self._trade_repo.set_closing(trade_id)
         trade = await self._trade_repo.get_trade_by_id(trade_id) or trade
 
-        # Step 1: cancel all TPs across live brackets. A bracket in
-        # 'modifying' (LIVE_BRACKET_STATES includes it) has a pending modify
-        # in flight but is still alive at IBKR — cancel it too, otherwise
-        # orphan TP/SL orders persist after close.
-        for b in brackets:
-            if bracket_states.get(b["id"]) not in LIVE_BRACKET_STATES:
-                continue
-            tp_oid = b.get("ibkr_tp_order_id")
-            if tp_oid:
-                try:
-                    await self._ibkr.cancel_order(int(tp_oid))
-                except Exception as e:  # noqa: BLE001 — best effort
-                    log_warning(f"request_close: TP cancel {tp_oid} failed: {e}")
-
-        # Step 2: send a single combined market exit for the remaining position.
-        if not await self._send_market_exit(trade, exit_reason=exit_reason):
-            return False
-
-        # Step 3: cancel SLs across live brackets (after MKT exit submitted).
+        # Step 1: cancel all live bracket children (SLs AND TPs) and wait
+        # for the broker to ack each cancel as terminal. 'modifying' is in
+        # LIVE_BRACKET_STATES — a pending modify is still alive at IBKR.
+        cancel_oids: list[int] = []
         for b in brackets:
             if bracket_states.get(b["id"]) not in LIVE_BRACKET_STATES:
                 continue
             stop_oid = b.get("ibkr_stop_order_id")
             if stop_oid:
-                try:
-                    await self._ibkr.cancel_order(int(stop_oid))
-                except Exception as e:  # noqa: BLE001
-                    log_warning(f"request_close: SL cancel {stop_oid} failed: {e}")
+                cancel_oids.append(int(stop_oid))
+            tp_oid = b.get("ibkr_tp_order_id")
+            if tp_oid:
+                cancel_oids.append(int(tp_oid))
+
+        for oid in cancel_oids:
+            try:
+                await self._ibkr.cancel_order(oid)
+            except Exception as e:  # noqa: BLE001 — best effort
+                log_warning(f"request_close: cancel {oid} failed: {e}")
+
+        await self._await_orders_terminal(cancel_oids, timeout_ms=CANCEL_TIMEOUT_MS)
+
+        # Step 2: send a single combined market exit for the remaining position.
+        # By this point bracket children are terminal (Cancelled or Filled);
+        # _send_market_exit re-fetches quantity and checks IBKR positions, so
+        # an SL/TP that filled during the cancel-await drains naturally.
+        if not await self._send_market_exit(trade, exit_reason=exit_reason):
+            return False
 
         return True
+
+    async def _await_orders_terminal(
+        self,
+        order_ids: list[int],
+        *,
+        timeout_ms: int,
+        poll_interval_s: float = 0.05,
+    ) -> None:
+        """Block until every order reaches a terminal broker status or timeout.
+
+        Terminal = Filled (sibling fired naturally during the window) or
+        any cancel state. A still-alive order at deadline is logged but
+        not raised — the caller (request_close) then sends a MKT exit
+        whose own preconditions (re-fetch quantity, IBKR position guard
+        in ``_send_market_exit``) handle the residual race.
+        """
+        if not order_ids:
+            return
+        terminal = {"Filled", "Cancelled", "ApiCancelled", "Inactive"}
+        deadline = asyncio.get_event_loop().time() + (timeout_ms / 1000.0)
+        pending = set(order_ids)
+        while pending and asyncio.get_event_loop().time() < deadline:
+            for oid in list(pending):
+                try:
+                    status = await self._ibkr.get_order_status(oid)
+                except Exception:  # noqa: BLE001 — transient query error: retry
+                    continue
+                if status and status.get("status") in terminal:
+                    pending.discard(oid)
+            if pending:
+                await asyncio.sleep(poll_interval_s)
+        if pending:
+            log_warning(
+                f"_await_orders_terminal: cancel ack timeout after {timeout_ms}ms "
+                f"for orders {sorted(pending)}; proceeding (MKT exit guards cover residual race)"
+            )
 
     async def _cancel_pending_brackets(
         self,

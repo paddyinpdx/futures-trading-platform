@@ -827,6 +827,97 @@ class TestUpdatePending:
         assert r.status_code == 404, r.text
         assert fake.total_broker_calls == 0, fake.calls
 
+    async def test_limit_price_edit_repads_targets_for_resubmit(self, app):
+        """RED before fix, GREEN after: a pending trade whose
+        ``exit_settings.targets`` carries only 1 qty>0 entry (because the
+        manual-entry / approval flow stored it that way, or an earlier
+        targets edit stripped a placeholder) MUST still accept a limit-price
+        edit. Today this 500s with
+        ``ValueError: Bracket invariant violated at placement time: trade
+        ... has 1 qty>0 targets, expected 2``.
+
+        Repro: 2026-05-27 trade ``71c0d02c-eb28-451a-8423-9cc3c77e96a2`` —
+        operator tried to nudge the limit on a 2-contract MNQ short with
+        one fallback target stored in exit_settings. The edit flow cancels
+        the LMT at IBKR, resets pending state, then calls
+        ``_place_broker_orders_for_trade`` which invokes the bracket
+        invariant on the un-padded targets list. Invariant fires, 500
+        bubbles, the trade is force-cancelled — operator has lost the LMT
+        slot AND has no edited replacement.
+
+        The fix: the edit path must call
+        ``enforce_bracket_invariant(exit_settings, position_qty)`` (or
+        equivalently ``pad_targets_with_placeholders``) on the resolved
+        ``exit_settings`` before ``_place_broker_orders_for_trade`` — same
+        guard the trade-creation path uses. Limit-price edits should not
+        be sensitive to whether the placeholder is materialized in JSONB.
+
+        This test forces the un-padded state directly so the test is
+        independent of whichever upstream code path produces it in prod
+        (the bug is in the edit-pending consumer, not in the creator).
+        """
+        client, fake, main = app
+        r = await _open_limit_trade(
+            client,
+            direction="short",
+            limit=29935.00,
+            current=29900.00,
+            stop=29976.50,
+            quantity=2,
+            targets=[{"points": 75, "quantity": 1, "level": "fallback"}],
+        )
+        assert r.status_code in (200, 201), r.text
+        trade_id = r.json()["trade_id"]
+
+        # Confirm the trade reached the broker as 2 native brackets — the
+        # bracket controller pads internally even when JSONB doesn't.
+        entry_oids = await _order_ids(main, trade_id, "entry")
+        assert len(entry_oids) == 2, (
+            f"expected 2 entry orders for a 2-contract trade, got {len(entry_oids)}"
+        )
+
+        # Force the un-padded JSONB state. In prod we've observed trades
+        # reach this state via at least one creation/approval branch; the
+        # test seeds it directly so the assertion is independent of root
+        # cause.
+        pool = main._get_db_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE keryx_trades
+                SET exit_settings = jsonb_set(
+                    exit_settings,
+                    '{targets}',
+                    '[{"level":"fallback","origin":"manual","points":75.0,"status":"pending","quantity":1}]'::jsonb
+                )
+                WHERE id = $1
+                """,
+                UUID(trade_id),
+            )
+
+        # Edit the limit price. Currently this 500s on the invariant check
+        # at trade_service.py:_place_broker_orders_for_trade; after the fix
+        # (re-pad targets before resubmit), it must return 200.
+        fake.reset_call_counts()
+        r = await client.patch(
+            f"/trades/{trade_id}/pending",
+            json={"limit_price": 29940.00},
+        )
+        assert r.status_code == 200, (
+            f"limit-price edit on a pending trade must succeed regardless of "
+            f"whether exit_settings.targets carries a materialized placeholder; "
+            f"got {r.status_code}: {r.text}"
+        )
+        # Trade must remain pending (the edit cancel-and-recreates the LMT
+        # at IBKR; the row stays alive).
+        assert await _trade_status(main, trade_id) == "pending"
+        # New LMT must be placed at FakeIB.
+        new_entry_oids = await _order_ids(main, trade_id, "entry")
+        assert new_entry_oids != entry_oids, (
+            "limit-price edit should have cancelled the old LMT and placed "
+            "a fresh one with new orderIds"
+        )
+
 
 # =====================================================================
 # APPROVE — POST /trades/{id}/approve

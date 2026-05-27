@@ -780,3 +780,78 @@ def test_inv9_trade_state_service_verbs_publish_an_event():
             "publication — that is the entire point of the chokepoint. See "
             "plans/ibkr-airtight-structural-fix.md §4.6."
         )
+
+
+# =============================================================================
+# INV-10 (AST-level): request_close cancels bracket children + awaits acks BEFORE
+# placing the MKT exit
+# =============================================================================
+
+
+def test_inv10_request_close_cancels_and_awaits_before_market_exit():
+    """INV-10 (LOAD-BEARING): ``BracketController.request_close`` must:
+
+      1. Issue cancels for the live bracket SL+TP children (calls to
+         ``self._ibkr.cancel_order``), AND
+      2. Await terminal status on those orders (call to
+         ``self._await_orders_terminal``), AND
+      3. THEN call ``self._send_market_exit``.
+
+    This pins the cancel-and-await-then-MKT ordering that closes the
+    Keryx-vs-broker race that drove the 2026-05-26 trade ``5cfce2cc``
+    naked-short incident. The prior shape (cancel TPs → MKT → cancel SLs)
+    let the MKT hit the matching engine while the bracket STP was still
+    armed; on the 173ms during which our cancel was in flight, the STP
+    triggered and oversold the position by 1 contract.
+
+    A regression that reorders these steps — e.g., moves the cancel
+    loop after ``_send_market_exit``, or removes the await — reopens
+    that race. Hard to FakeIB-test (synchronous broker), so we pin it
+    structurally instead.
+    """
+    src = (APP_DIR / "services" / "trading" / "bracket_controller.py").read_text()
+    tree = ast.parse(src)
+    fn = _find_function(tree, "request_close")
+    assert fn is not None, "missing request_close"
+
+    first_cancel: int | None = None
+    first_await_terminal: int | None = None
+    first_send_market_exit: int | None = None
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not isinstance(func, ast.Attribute):
+            continue
+        if func.attr == "cancel_order" and first_cancel is None:
+            first_cancel = node.lineno
+        elif func.attr == "_await_orders_terminal" and first_await_terminal is None:
+            first_await_terminal = node.lineno
+        elif func.attr == "_send_market_exit" and first_send_market_exit is None:
+            first_send_market_exit = node.lineno
+
+    if first_cancel is None:
+        pytest.fail(
+            "INV-10 violation: request_close has no `cancel_order` call. "
+            "Live bracket children must be cancelled before the MKT exit."
+        )
+    if first_await_terminal is None:
+        pytest.fail(
+            "INV-10 violation: request_close has no `_await_orders_terminal` "
+            "call. After issuing cancels, the broker must ack them as "
+            "terminal before placing the MKT exit; otherwise the still-armed "
+            "STP can race the MKT (the 5cfce2cc race shape)."
+        )
+    assert first_send_market_exit is not None, (
+        "request_close must call _send_market_exit on the open-trade path"
+    )
+
+    if not (first_cancel < first_await_terminal < first_send_market_exit):
+        pytest.fail(
+            f"INV-10 violation: request_close call order is "
+            f"cancel_order(line {first_cancel}), "
+            f"_await_orders_terminal(line {first_await_terminal}), "
+            f"_send_market_exit(line {first_send_market_exit}). "
+            f"The required order is cancel → await → MKT. See "
+            f"plans/ibkr-truth-audit-2026-05-26.md."
+        )

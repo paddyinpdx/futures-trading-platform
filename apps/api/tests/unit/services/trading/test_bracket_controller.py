@@ -943,7 +943,9 @@ async def _open_trade_with_brackets(controller, mock_ibkr, db) -> UUID:
 
     Wires the IBKR mock so derive_state_for_bracket reads Filled entries and
     live SL/TP — that is what _maybe_promote_trade_to_open needs to see for
-    the trade-level CAS to fire.
+    the trade-level CAS to fire. ``cancel_order`` flips the order's status
+    to ``Cancelled`` so ``_await_orders_terminal`` (called by
+    ``request_close``) observes the broker ack and returns promptly.
     """
     trade_id = await _insert_trade(db, status="pending", quantity=2)
     trade = await _trade_state(db, trade_id)
@@ -953,16 +955,24 @@ async def _open_trade_with_brackets(controller, mock_ibkr, db) -> UUID:
     entry_oids = {int(b["ibkr_entry_order_id"]) for b in brackets}
     stop_oids = {int(b["ibkr_stop_order_id"]) for b in brackets}
     tp_oids = {int(b["ibkr_tp_order_id"]) for b in brackets}
+    cancelled_oids: set[int] = set()
 
     async def _status(oid):
         oid = int(oid)
+        if oid in cancelled_oids:
+            return {"status": "Cancelled", "filled": 0.0, "remaining": 1.0}
         if oid in entry_oids:
             return {"status": "Filled", "filled": 1.0, "remaining": 0.0}
         if oid in stop_oids or oid in tp_oids:
             return {"status": "Submitted", "filled": 0.0, "remaining": 1.0}
         return None
 
+    async def _cancel_order(oid):
+        cancelled_oids.add(int(oid))
+        return True
+
     mock_ibkr.get_order_status = AsyncMock(side_effect=_status)
+    mock_ibkr.cancel_order = AsyncMock(side_effect=_cancel_order)
 
     for b in brackets:
         await controller.on_entry_fill(

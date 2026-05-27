@@ -386,6 +386,22 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                         broker_status = tp_broker_status_by_rank[i] if has_broker_slot else None
                         if broker_price is not None:
                             price = broker_price
+                            # Recompute points from the broker price so
+                            # the displayed (price, points) pair stays
+                            # consistent when an operator edits the TP
+                            # via IBKR mobile. The placeholder target's
+                            # stored points (e.g. 1500 for the
+                            # "never-trigger" sentinel) is meaningless
+                            # once the broker carries a real edited price.
+                            # Repro: 2026-05-27 trade bf2452b0 TP2 — broker
+                            # at $29940 with placeholder points=1500
+                            # rendered as "+1500 pts at $29940" instead
+                            # of the actual +65 pts the operator wanted.
+                            points = (
+                                broker_price - entry_price
+                                if is_long
+                                else entry_price - broker_price
+                            )
                         else:
                             price = entry_price + points if is_long else entry_price - points
                         level: dict[str, Any] = {
