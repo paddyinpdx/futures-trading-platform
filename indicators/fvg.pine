@@ -300,6 +300,12 @@ chartTfLabel = timeframe.period == "1"   ? "1m" :
                timeframe.period == "30"  ? "30m" :
                timeframe.period == "60"  ? "1H" :
                timeframe.period == "240" ? "4H" : timeframe.period
+
+// Hide zone DT/DB/ST/SB labels on 1H+ chart TFs — at those resolutions the
+// labels stack into a wall on the right edge and obscure the zones themselves.
+hideZoneLabels = timeframe.in_seconds() >= 3600
+zoneLabelTextColor        = hideZoneLabels ? color.new(color.black,  100) : color.black
+zoneLabelPendingTextColor = hideZoneLabels ? color.new(color.orange, 100) : color.orange
 enableLogging = input.bool(false, "Debug Logging", group="Detection",
     tooltip="Emit log.info messages on every state transition (zone detection, entry, setup, confirm, invalidation, commit, fill). Use the Pine Logs panel.")
 alertOnPending = input.bool(true, "Fire alert on pending entry", group="Detection",
@@ -314,7 +320,7 @@ pointScale = isNQ ? 2.5 : 1.0
 
 minZoneSize = input.float(3.0, "Min Zone Size (MES base pts)", group="Detection", minval=0.0,
     tooltip="Minimum gap width. Auto-scaled 2.5x for NQ/MNQ.") * pointScale
-fvgFillPct = input.float(100.0, "Fill Threshold (%)", group="Detection", minval=10.0, maxval=100.0,
+fvgFillPct = input.float(95.0, "Fill Threshold (%)", group="Detection", minval=10.0, maxval=100.0,
     tooltip="Fill % at which a zone is considered closed (and excluded from tracking). 100 retains zones until fully filled; lower values close zones earlier. Validated 2026-05-05: 100 outperformed 90 by +$567 / +0.8pp WR over the 1H source TF window — gained 12 new trades at 75% WR vs 9 displaced at 55.6% WR.")
 
 // Zone entry tolerance: price can tag within 1 MNQ pt OUTSIDE the boundary and
@@ -604,9 +610,9 @@ if isNewHtfBar and barstate.isconfirmed
             bx = box.new(bullLeft, bull.high, time, bull.low,
                  border_color=bullBorder, bgcolor=bullColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
-            lblT = label.new(time, bull.high, htfLabel + " - " + tvid + " - DT", color=na, textcolor=color.black,
+            lblT = label.new(time, bull.high, htfLabel + " - " + tvid + " - DT", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-            lblB = label.new(time, bull.low, htfLabel + " - " + tvid + " - DB", color=na, textcolor=color.black,
+            lblB = label.new(time, bull.low, htfLabel + " - " + tvid + " - DB", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
             array.push(bullishZones, bull)
             array.push(bullVis, ZoneVis.new(bx, lblT, lblB, na))
@@ -623,9 +629,9 @@ if isNewHtfBar and barstate.isconfirmed
             bx = box.new(bearLeft, bear.high, time, bear.low,
                  border_color=bearBorder, bgcolor=bearColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
-            lblT = label.new(time, bear.high, htfLabel + " - " + tvid + " - ST", color=na, textcolor=color.black,
+            lblT = label.new(time, bear.high, htfLabel + " - " + tvid + " - ST", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-            lblB = label.new(time, bear.low, htfLabel + " - " + tvid + " - SB", color=na, textcolor=color.black,
+            lblB = label.new(time, bear.low, htfLabel + " - " + tvid + " - SB", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
             array.push(bearishZones, bear)
             array.push(bearVis, ZoneVis.new(bx, lblT, lblB, na))
@@ -649,9 +655,9 @@ if show5mZones and htfInput != "5" and isNew5mBar and barstate.isconfirmed
             bx = box.new(bull5Left, bull5.high, time, bull5.low,
                  border_color=bullBorder, bgcolor=bullColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
-            lblT = label.new(time, bull5.high, "5m - " + tvid5 + " - DT", color=na, textcolor=color.black,
+            lblT = label.new(time, bull5.high, "5m - " + tvid5 + " - DT", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-            lblB = label.new(time, bull5.low, "5m - " + tvid5 + " - DB", color=na, textcolor=color.black,
+            lblB = label.new(time, bull5.low, "5m - " + tvid5 + " - DB", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
             array.push(bull5mZones, bull5)
             array.push(bull5mVis, ZoneVis.new(bx, lblT, lblB, na))
@@ -664,9 +670,9 @@ if show5mZones and htfInput != "5" and isNew5mBar and barstate.isconfirmed
             bx = box.new(bear5Left, bear5.high, time, bear5.low,
                  border_color=bearBorder, bgcolor=bearColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
-            lblT = label.new(time, bear5.high, "5m - " + tvid5 + " - ST", color=na, textcolor=color.black,
+            lblT = label.new(time, bear5.high, "5m - " + tvid5 + " - ST", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-            lblB = label.new(time, bear5.low, "5m - " + tvid5 + " - SB", color=na, textcolor=color.black,
+            lblB = label.new(time, bear5.low, "5m - " + tvid5 + " - SB", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
             array.push(bear5mZones, bear5)
             array.push(bear5mVis, ZoneVis.new(bx, lblT, lblB, na))
@@ -687,9 +693,9 @@ if show15mZones and htfInput != "15" and isNew15mBar and barstate.isconfirmed
             bx = box.new(bull15Left, bull15.high, time, bull15.low,
                  border_color=bullBorder, bgcolor=bullColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
-            lblT = label.new(time, bull15.high, "15m - " + tvid15 + " - DT", color=na, textcolor=color.black,
+            lblT = label.new(time, bull15.high, "15m - " + tvid15 + " - DT", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-            lblB = label.new(time, bull15.low, "15m - " + tvid15 + " - DB", color=na, textcolor=color.black,
+            lblB = label.new(time, bull15.low, "15m - " + tvid15 + " - DB", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
             array.push(bull15mZones, bull15)
             array.push(bull15mVis, ZoneVis.new(bx, lblT, lblB, na))
@@ -702,9 +708,9 @@ if show15mZones and htfInput != "15" and isNew15mBar and barstate.isconfirmed
             bx = box.new(bear15Left, bear15.high, time, bear15.low,
                  border_color=bearBorder, bgcolor=bearColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
-            lblT = label.new(time, bear15.high, "15m - " + tvid15 + " - ST", color=na, textcolor=color.black,
+            lblT = label.new(time, bear15.high, "15m - " + tvid15 + " - ST", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-            lblB = label.new(time, bear15.low, "15m - " + tvid15 + " - SB", color=na, textcolor=color.black,
+            lblB = label.new(time, bear15.low, "15m - " + tvid15 + " - SB", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
             array.push(bear15mZones, bear15)
             array.push(bear15mVis, ZoneVis.new(bx, lblT, lblB, na))
@@ -771,8 +777,10 @@ if isNew15mBar
     pending15mBullDetectTime := na
     pending15mBearDetectTime := na
 
-// Eval/create gated on confirmed bar close — avoids per-tick box churn.
-if barstate.isconfirmed
+// On historical bars, evaluate once per bar close. On the live developing bar,
+// evaluate every tick so the pending preview tracks higher-TF price action
+// without waiting for the chart bar to close.
+if barstate.isconfirmed or barstate.islast
     // ---- HTF (source TF) ----
     if not isNewHtfBar
         // Compute pending tvid once per HTF bar (when the zone first forms)
@@ -787,9 +795,9 @@ if barstate.isconfirmed
                      border_color=bullBorder, bgcolor=color.new(color.green, 92),
                      border_width=1, border_style=line.style_dashed,
                      extend=extend.right, xloc=xloc.bar_time)
-                pendingHtfBullLblT := label.new(time, close, htfLabel + " - " + pendingHtfTvid + " - DT", color=na, textcolor=color.orange,
+                pendingHtfBullLblT := label.new(time, close, htfLabel + " - " + pendingHtfTvid + " - DT", color=na, textcolor=zoneLabelPendingTextColor,
                      style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-                pendingHtfBullLblB := label.new(time, htfHigh1, htfLabel + " - " + pendingHtfTvid + " - DB", color=na, textcolor=color.orange,
+                pendingHtfBullLblB := label.new(time, htfHigh1, htfLabel + " - " + pendingHtfTvid + " - DB", color=na, textcolor=zoneLabelPendingTextColor,
                      style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
                 pendingHtfBullDetectTime := time
             else
@@ -809,9 +817,9 @@ if barstate.isconfirmed
                      border_color=bearBorder, bgcolor=color.new(color.red, 92),
                      border_width=1, border_style=line.style_dashed,
                      extend=extend.right, xloc=xloc.bar_time)
-                pendingHtfBearLblT := label.new(time, htfLow1, htfLabel + " - " + pendingHtfTvid + " - ST", color=na, textcolor=color.orange,
+                pendingHtfBearLblT := label.new(time, htfLow1, htfLabel + " - " + pendingHtfTvid + " - ST", color=na, textcolor=zoneLabelPendingTextColor,
                      style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-                pendingHtfBearLblB := label.new(time, close, htfLabel + " - " + pendingHtfTvid + " - SB", color=na, textcolor=color.orange,
+                pendingHtfBearLblB := label.new(time, close, htfLabel + " - " + pendingHtfTvid + " - SB", color=na, textcolor=zoneLabelPendingTextColor,
                      style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
                 pendingHtfBearDetectTime := time
             else
@@ -902,7 +910,10 @@ if barstate.isconfirmed
 // ============================================================================
 // ZONE FILL PROCESSING — call lib's update; remove visuals on fill
 // ============================================================================
-if barstate.isconfirmed
+// Per-tick on the live bar so higher-TF fills surface immediately. update()
+// is monotonic (filled flips once, justFilled fires once); FVGFILL alerts use
+// freq_once_per_bar so they can't double-fire. Historical bars are unchanged.
+if barstate.isconfirmed or barstate.islast
     if array.size(bullishZones) > 0
         for i = array.size(bullishZones) - 1 to 0
             z = array.get(bullishZones, i)
@@ -2028,6 +2039,13 @@ if barstate.islast and not na(monitorTable)
 // equivalent to the source's 09:31-10:30 ET (skips the 09:30 ET opening bar).
 // On a 1m chart this is a 1m FVG; on 5m, a 5m FVG.
 // ============================================================================
+type AmFvg
+    box   bx
+    bool  isBull
+    float top
+    float bot
+    int   daysOld
+
 grpAmFvg = "First AM FVG (06:31-07:30 PT)"
 showAmFvg      = input.bool(true, "Show First AM FVG", group=grpAmFvg)
 amFvgLookback  = input.int(5, "History (Days)", minval=1, maxval=10, group=grpAmFvg)
@@ -2035,7 +2053,7 @@ amFvgBoxCol    = input.color(color.new(color.yellow, 85), "Box", group=grpAmFvg)
 amFvgBorderCol = input.color(color.new(color.yellow, 60), "Border", group=grpAmFvg)
 amFvgTxtCol    = input.color(color.new(color.gray, 50), "Text", group=grpAmFvg)
 
-var array<box> amFvgBoxes = array.new_box()
+var array<AmFvg> amFvgBoxes = array.new<AmFvg>()
 var bool amFvgFoundToday = false
 var int  amFvgDay = na
 
@@ -2043,6 +2061,10 @@ amFvgPtDay = dayofmonth(time, "America/Los_Angeles")
 if ta.change(amFvgPtDay) != 0
     amFvgFoundToday := false
     amFvgDay := amFvgPtDay
+    if array.size(amFvgBoxes) > 0
+        for i = 0 to array.size(amFvgBoxes) - 1
+            f = array.get(amFvgBoxes, i)
+            f.daysOld := f.daysOld + 1
 
 // Window checked on the middle bar of the 3-bar pattern ([2]).
 amFvgInWin = not na(time(timeframe.period, "0631-0730", "America/Los_Angeles")[2])
@@ -2054,14 +2076,32 @@ if showAmFvg and amFvgInWin and not amFvgFoundToday and (amFvgBull or amFvgBear)
     amFvgDay := amFvgPtDay
     float amTop = amFvgBull ? low[1]  : low[3]
     float amBot = amFvgBull ? high[3] : high[1]
-    array.unshift(amFvgBoxes, box.new(left=time[2], top=amTop, right=time, bottom=amBot, xloc=xloc.bar_time, bgcolor=amFvgBoxCol, border_color=amFvgBorderCol, text="1st AM FVG", text_color=amFvgTxtCol, text_size=size.normal, text_halign=text.align_center, text_valign=text.align_center))
+    bx = box.new(left=time[2], top=amTop, right=time, bottom=amBot, xloc=xloc.bar_time, bgcolor=amFvgBoxCol, border_color=amFvgBorderCol, text="1st AM FVG", text_color=amFvgTxtCol, text_size=size.normal, text_halign=text.align_center, text_valign=text.align_center)
+    array.unshift(amFvgBoxes, AmFvg.new(bx, amFvgBull, amTop, amBot, 0))
     while array.size(amFvgBoxes) > amFvgLookback
-        box.delete(array.pop(amFvgBoxes))
+        gone = array.pop(amFvgBoxes)
+        box.delete(gone.bx)
 
-// Extend the current day's box rightward until ~1h past RTH close (14:00 PT).
-if array.size(amFvgBoxes) > 0 and timeframe.isintraday and amFvgPtDay == amFvgDay
-    amFvgPtHm = hour(time, "America/Los_Angeles") * 100 + minute(time, "America/Los_Angeles")
-    if amFvgPtHm <= 1400
-        box.set_right(array.get(amFvgBoxes, 0), time)
+// Drop boxes once price retraces fully through the gap (filled), or once
+// they're 3 trading days old and still unfilled. Iterate descending (via
+// reversed index) so array.remove doesn't shift indices we haven't visited.
+if array.size(amFvgBoxes) > 0
+    n = array.size(amFvgBoxes)
+    for k = 0 to n - 1
+        i = n - 1 - k
+        f = array.get(amFvgBoxes, i)
+        filled = f.isBull ? (low <= f.bot) : (high >= f.top)
+        if filled or f.daysOld >= 3
+            box.delete(f.bx)
+            array.remove(amFvgBoxes, i)
+
+// Extend today's box rightward until ~1h past RTH close (14:00 PT). The front
+// box is today's only if it survived the fill/age check above (daysOld == 0).
+if array.size(amFvgBoxes) > 0 and timeframe.isintraday
+    front = array.get(amFvgBoxes, 0)
+    if front.daysOld == 0
+        amFvgPtHm = hour(time, "America/Los_Angeles") * 100 + minute(time, "America/Los_Angeles")
+        if amFvgPtHm <= 1400
+            box.set_right(front.bx, time)
 
 utils.emit_heartbeat("PB_FVG")
