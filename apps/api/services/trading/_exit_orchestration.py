@@ -404,7 +404,16 @@ def evaluate_trade(
             opened_at = trade.get("opened_at")
             if opened_at is not None:
                 elapsed_min = (current_time - opened_at).total_seconds() / 60.0
-                if elapsed_min >= stb.minutes and peak_pnl < stb.min_profit_points:
+                # "Stale" requires BOTH: peak never reached the threshold AND the
+                # trade is currently in profit. Moving the stop to BE while price
+                # is already adverse would fire the new stop on the next tick —
+                # that's not protecting a stalled winner, it's just a worse exit
+                # than the original stop. Guard with pnl_points > 0.
+                if (
+                    elapsed_min >= stb.minutes
+                    and peak_pnl < stb.min_profit_points
+                    and pnl_points > 0
+                ):
                     apply_rule = True
                     if stb.session != "both":
                         from constants.market import RTH_CLOSE_TIME, RTH_OPEN_TIME

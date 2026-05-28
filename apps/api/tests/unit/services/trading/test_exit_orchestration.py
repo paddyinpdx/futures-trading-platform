@@ -33,6 +33,7 @@ def _trade(
     initial_quantity: int = 1,
     quantity: int = 1,
     backtest_run_id: UUID | None = None,
+    opened_at: datetime | None = None,
 ) -> dict:
     """Build a trade dict for testing.
 
@@ -58,6 +59,7 @@ def _trade(
         "initial_quantity": initial_quantity,
         "quantity": quantity,
         "backtest_run_id": backtest_run_id if backtest_run_id is not None else uuid4(),
+        "opened_at": opened_at,
     }
 
 
@@ -338,6 +340,140 @@ class TestPreOnBEWindow:
             is_pre_on_be_window=True,
         )
         # No buffer defined → no BE move, but also no exception.
+        assert ev.tighter_stop is None
+
+
+# =============================================================================
+# Stale Trade BE
+# =============================================================================
+
+
+def _stale_be_settings(
+    *,
+    stop_price: float = 5950.0,
+    minutes: float = 5.0,
+    min_profit_points: float = 30.0,
+) -> dict:
+    """Exit settings with time_based.stale_trade_be enabled (session='both')."""
+    return {
+        "stop_loss": {"price": stop_price},
+        "time_based": {
+            "enabled": True,
+            "stale_trade_be": {
+                "enabled": True,
+                "minutes": minutes,
+                "min_profit_points": min_profit_points,
+                "session": "both",
+            },
+        },
+    }
+
+
+class TestStaleTradeBE:
+    """Move stop to BE when a trade has stalled — but only when doing so
+    won't fire the new stop on the next tick (i.e. the trade is currently
+    in profit). Regression for the 2026-05-27 prod incident where a stale
+    trade currently underwater was force-closed by the BE move.
+    """
+
+    def test_be_move_fires_when_stale_and_in_profit_long(self):
+        opened = NOW.replace(hour=9, minute=0)  # 90 min before NOW (10:30)
+        trade = _trade(
+            entry_price=6000.0,
+            exit_settings=_stale_be_settings(),
+            peak_pnl_pts=5.0,
+            opened_at=opened,
+        )
+        ev = evaluate_trade(trade, 6003.0, NOW, is_pre_on_flat_time=False)
+        assert ev.tighter_stop is not None
+        tid, new_stop, level = ev.tighter_stop
+        assert tid == trade["id"]
+        assert new_stop == 6000.0
+        assert level == "stale_trade_be"
+
+    def test_be_move_skipped_when_stale_but_currently_adverse_long(self):
+        """The fix: a deeply-underwater trade past the stale window must NOT
+        get its stop yanked up to entry — that would close it at market."""
+        opened = NOW.replace(hour=9, minute=0)
+        trade = _trade(
+            entry_price=6000.0,
+            exit_settings=_stale_be_settings(),
+            peak_pnl_pts=2.0,
+            opened_at=opened,
+        )
+        ev = evaluate_trade(trade, 5985.0, NOW, is_pre_on_flat_time=False)
+        assert ev.tighter_stop is None
+
+    def test_be_move_skipped_at_breakeven_long(self):
+        """current_price == entry: pnl_points is not > 0, skip."""
+        opened = NOW.replace(hour=9, minute=0)
+        trade = _trade(
+            entry_price=6000.0,
+            exit_settings=_stale_be_settings(),
+            peak_pnl_pts=2.0,
+            opened_at=opened,
+        )
+        ev = evaluate_trade(trade, 6000.0, NOW, is_pre_on_flat_time=False)
+        assert ev.tighter_stop is None
+
+    def test_be_move_skipped_before_stale_window(self):
+        opened = NOW.replace(hour=10, minute=28)  # 2 min before NOW, < 5 min
+        trade = _trade(
+            entry_price=6000.0,
+            exit_settings=_stale_be_settings(),
+            peak_pnl_pts=2.0,
+            opened_at=opened,
+        )
+        ev = evaluate_trade(trade, 6003.0, NOW, is_pre_on_flat_time=False)
+        assert ev.tighter_stop is None
+
+    def test_be_move_skipped_when_peak_above_threshold(self):
+        opened = NOW.replace(hour=9, minute=0)
+        trade = _trade(
+            entry_price=6000.0,
+            exit_settings=_stale_be_settings(min_profit_points=30.0),
+            peak_pnl_pts=35.0,
+            opened_at=opened,
+        )
+        ev = evaluate_trade(trade, 6003.0, NOW, is_pre_on_flat_time=False)
+        assert ev.tighter_stop is None
+
+    def test_be_move_fires_when_stale_and_in_profit_short(self):
+        opened = NOW.replace(hour=9, minute=0)
+        trade = _trade(
+            direction="short",
+            entry_price=6000.0,
+            exit_settings=_stale_be_settings(stop_price=6050.0),
+            peak_pnl_pts=5.0,
+            opened_at=opened,
+        )
+        ev = evaluate_trade(trade, 5997.0, NOW, is_pre_on_flat_time=False)
+        assert ev.tighter_stop is not None
+        assert ev.tighter_stop[1] == 6000.0
+        assert ev.tighter_stop[2] == "stale_trade_be"
+
+    def test_be_move_skipped_when_stale_but_currently_adverse_short(self):
+        opened = NOW.replace(hour=9, minute=0)
+        trade = _trade(
+            direction="short",
+            entry_price=6000.0,
+            exit_settings=_stale_be_settings(stop_price=6050.0),
+            peak_pnl_pts=2.0,
+            opened_at=opened,
+        )
+        ev = evaluate_trade(trade, 6015.0, NOW, is_pre_on_flat_time=False)
+        assert ev.tighter_stop is None
+
+    def test_be_move_skipped_when_current_stop_already_at_or_past_entry(self):
+        """Don't loosen a stop that's already at or beyond BE."""
+        opened = NOW.replace(hour=9, minute=0)
+        trade = _trade(
+            entry_price=6000.0,
+            exit_settings=_stale_be_settings(stop_price=6005.0),
+            peak_pnl_pts=5.0,
+            opened_at=opened,
+        )
+        ev = evaluate_trade(trade, 6003.0, NOW, is_pre_on_flat_time=False)
         assert ev.tighter_stop is None
 
 

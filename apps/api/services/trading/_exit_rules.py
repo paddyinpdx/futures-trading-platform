@@ -80,9 +80,9 @@ def check_stop_loss(
         points past the stop, producing phantom slippage that doesn't exist in
         live trading. prev_price lets us detect the clean-cross case and price
         the fill realistically. The already-past branch is still needed for
-        legitimately-placed stops behind the market (e.g. stale_trade_be
-        moving the stop to entry when price is already adverse) — those
-        immediately fill at the prevailing price.
+        legitimately-placed stops behind the market (e.g. a manual operator
+        edit moving the stop adverse) — those immediately fill at the
+        prevailing price.
     """
     if stop_price is None:
         return StopTargetResult(triggered=False)
