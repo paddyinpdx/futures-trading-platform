@@ -42,6 +42,7 @@ import pytest
 import pytest_asyncio
 from testcontainers.postgres import PostgresContainer
 
+from sim.fake_ib import _TERMINAL_STATUSES
 from tests.unit.conftest import init_database_sync
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -990,6 +991,73 @@ class TestCancelPending:
         r = await client.post(f"/trades/{uuid4()}/cancel")
         assert r.status_code == 404, r.text
         assert fake.total_broker_calls == 0, fake.calls
+
+    async def test_cancel_pending_all_legs_fail_at_broker_returns_502(self, app):
+        """Sad: every entry-leg cancel fails → 502, row stays 'pending' so
+        the reconciler can retry. The production shape the user hit."""
+        client, fake, main = app
+        r = await _open_limit_trade(client, quantity=2)
+        trade_id = r.json()["trade_id"]
+        entry_oids = await _order_ids(main, trade_id, "entry")
+        assert len(entry_oids) == 2, entry_oids
+        for oid in entry_oids:
+            fake.fail_cancel(oid)
+        fake.reset_call_counts()
+
+        r = await client.post(f"/trades/{trade_id}/cancel")
+        assert r.status_code == 502, r.text
+        assert fake.calls["cancel"] == 2, fake.calls
+        assert fake.calls["place"] == 0
+        assert await _trade_status(main, trade_id) == "pending"
+        for oid in entry_oids:
+            assert fake._trades[oid].orderStatus.status not in _TERMINAL_STATUSES, (
+                oid,
+                fake._trades[oid].orderStatus.status,
+            )
+
+    async def test_cancel_pending_partial_failure_exposes_asymmetric_state(self, app):
+        """Sad (bug shape worth pinning): when N>1 brackets and only some
+        cancels fail, the successful cancels land at IBKR irreversibly while
+        the 502 says "remains live at IBKR" — half the trade is not live."""
+        client, fake, main = app
+        r = await _open_limit_trade(client, quantity=2)
+        trade_id = r.json()["trade_id"]
+        entry_oids = await _order_ids(main, trade_id, "entry")
+        assert len(entry_oids) == 2, entry_oids
+        succeed_oid, fail_oid = entry_oids
+        fake.fail_cancel(fail_oid)
+        fake.reset_call_counts()
+
+        r = await client.post(f"/trades/{trade_id}/cancel")
+        assert r.status_code == 502, r.text
+        assert fake.calls["cancel"] == 2, fake.calls
+        assert await _trade_status(main, trade_id) == "pending"
+
+        assert fake._trades[succeed_oid].orderStatus.status == "Cancelled"
+        assert fake._trades[fail_oid].orderStatus.status not in _TERMINAL_STATUSES, fake._trades[
+            fail_oid
+        ].orderStatus.status
+
+    async def test_cancel_pending_retry_after_partial_failure_short_circuits(self, app):
+        """Retry path: after a partial-failure 502 (one leg already Cancelled
+        at IBKR), clearing the failure knob and re-issuing cancels only the
+        still-live leg — _cancel_pending_brackets short-circuits brackets
+        whose derived state is in TERMINAL_STATES."""
+        client, fake, main = app
+        r = await _open_limit_trade(client, quantity=2)
+        trade_id = r.json()["trade_id"]
+        succeed_oid, fail_oid = await _order_ids(main, trade_id, "entry")
+        fake.fail_cancel(fail_oid)
+        r = await client.post(f"/trades/{trade_id}/cancel")
+        assert r.status_code == 502, r.text
+
+        fake.clear_fail_cancel(fail_oid)
+        fake.reset_call_counts()
+        r = await client.post(f"/trades/{trade_id}/cancel")
+        assert r.status_code == 200, r.text
+        assert fake.calls["cancel"] == 1, fake.calls
+        status = await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "cancelled")
+        assert status == "cancelled", status
 
 
 # =====================================================================

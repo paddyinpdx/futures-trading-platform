@@ -23,6 +23,7 @@ Scenario knobs live on ``FakeIB`` itself; tests drive them imperatively:
     fake.cancel_bracket_children(trade_id)
     fake.age_out_order(oid)               # remove from open-orders cache
     fake.drop_modify_silently(oid)        # ack the modify, never apply it
+    fake.fail_cancel(oid)                 # cancelOrder raises → client returns False
 
 Out-of-scope methods/fields raise ``NotImplementedError`` with a message
 naming the gap, so test expansion is explicit.
@@ -200,6 +201,7 @@ class FakeIB:
         # Per-orderId knobs
         self._aged_out: set[int] = set()
         self._drop_modify_silently_set: set[int] = set()
+        self._fail_cancel_set: set[int] = set()
 
         # Bracket relationships: parentId -> set of child orderIds.
         # IBKR's native bracket primitive auto-cancels the sibling on fill;
@@ -410,6 +412,8 @@ class FakeIB:
         _ = manualCancelOrderTime
         self.calls["cancel"] += 1
         oid = int(order.orderId)
+        if oid in self._fail_cancel_set:
+            raise RuntimeError(f"FakeIB: simulated cancel failure for orderId={oid}")
         ib_trade = self._trades.get(oid)
         if ib_trade is None:
             return
@@ -666,6 +670,7 @@ class FakeIB:
         self._positions.clear()
         self._aged_out.clear()
         self._drop_modify_silently_set.clear()
+        self._fail_cancel_set.clear()
         # Clear price state so each test starts price-less — the "no price
         # available" sad path needs a clean slate, and price-needing tests
         # re-seed via push_price/set_price.
@@ -719,6 +724,15 @@ class FakeIB:
         """Make modifyOrder ack but never apply the change (transmit=False
         carryover bug behind trade 884fc701)."""
         self._drop_modify_silently_set.add(int(order_id))
+
+    def fail_cancel(self, order_id: int) -> None:
+        """Make ``cancelOrder`` raise for this orderId, simulating broker
+        rejection. ``IBKRClient.cancel_order`` catches and returns ``False``."""
+        self._fail_cancel_set.add(int(order_id))
+
+    def clear_fail_cancel(self, order_id: int) -> None:
+        """Undo ``fail_cancel`` for a single orderId — for retry-after-failure tests."""
+        self._fail_cancel_set.discard(int(order_id))
 
     def fire_error(
         self,
