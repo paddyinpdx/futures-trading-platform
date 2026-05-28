@@ -874,9 +874,9 @@ class TradeAlertTTSSubscriber:
             return
 
         try:
-            # TTS path — gated per-source. HVNTAG and VMVTREV are
+            # TTS path — gated per-source. HVNTAG, VMVTREV, and LRCTAG are
             # push-only by design, so skip TTS even if a pref exists.
-            if event.source not in ("HVNTAG", "VMVTREV"):
+            if event.source not in ("HVNTAG", "VMVTREV", "LRCTAG"):
                 tts_key = tts_key_for_source(event.source)
                 if await tts_enabled(tts_key, event.ticker):
                     msg = format_trade_alert_for_tts(
@@ -919,6 +919,20 @@ class TradeAlertTTSSubscriber:
                     f"{direction_label} SMC reversal on {event.ticker} at {event.price:.2f}"
                 )
                 await send_push(push_title, push_title, channel="alerts")
+
+            # Push for LRCTAG — linreg σ-band tag. P1 to buzz the Apple Watch.
+            # Title carries the tagged side + price; body shows the channel slope
+            # so the operator can tell with-trend overextension from counter-trend
+            # pullback at a glance.
+            if event.source == "LRCTAG":
+                meta = event.metadata or {}
+                side = meta.get("side", "?")
+                slope_dir = meta.get("slope_dir", "?")
+                mult = meta.get("trigger_mult")
+                title = f"{event.ticker} LRC {side} band tag at {event.price:.2f}"
+                mult_str = f"{mult:.1f}σ" if isinstance(mult, (int, float)) else "?σ"
+                body = f"{slope_dir} channel · {mult_str}"
+                await send_push(title, body, channel="alerts", priority=1)
 
             # Push for HVNTAG — high-priority (P1 to buzz the Apple Watch),
             # ON-session-only (the operator is watching during RTH and

@@ -14,6 +14,7 @@ ALERT_SOURCE_ICONS: dict[str, str] = {
     "E": "🫂",
     "BBREV_CROSS_SPX": "⚡",
     "BBREV_DIV_SPX": "↗️",
+    "LRCTAG": "📐",
 }
 
 # Exit reason → label (from formatExitReason in apps/web/src/utils/exitReasons.ts)

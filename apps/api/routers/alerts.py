@@ -137,19 +137,25 @@ async def get_alerts_qual_data_availability(
 
 
 # Indicators we expect to be heartbeating each session. Each entry is a
-# (indicator_name, ticker) pair matching what the indicator emits in its
-# HEARTBEAT alert payload. Scope is intentionally narrow: only indicators
-# that produce *trade* alerts (PWR/FVGREV/BBREV_*/HVNTAG/SMCREV/VMVTREV/
-# U5/U15/U30/VIX_SMT). Context-only indicators (KDL/RVW/2DVW/MA) are
+# (indicator_name, ticker, expected_tf) triple matching what the indicator
+# emits in its HEARTBEAT alert payload. Scope is intentionally narrow: only
+# indicators that produce *trade* alerts (PWR/FVGREV/BBREV_*/HVNTAG/SMCREV/
+# VMVTREV/U5/U15/U30/VIX_SMT). Context-only indicators (KDL/RVW/2DVW/MA) are
 # covered by the separate Levels Data health check. Keep this in sync
 # with the emit_heartbeat() calls in the indicator .pine files.
-_EXPECTED_INDICATORS: list[tuple[str, str]] = [
-    ("PB_POWER_MOVE", "MNQ"),
-    ("PB_FVG", "MNQ"),
-    ("PB_VPL", "MNQ"),
-    ("PB_VMVT", "MNQ"),
-    ("PB_SMC", "MNQ"),
-    ("PB_DAYTRADER", "SPX"),
+#
+# expected_tf is TradingView's raw resolution string ("1", "5", "15", "30",
+# "60", "240", "D", ...). When set, /check-indicators-health downgrades to
+# `warning` if the reported TF differs — catches a chart accidentally
+# switched to the wrong period. None = display-only (no enforcement).
+_EXPECTED_INDICATORS: list[tuple[str, str, str | None]] = [
+    ("PB_POWER_MOVE", "MNQ", "5"),
+    ("PB_FVG", "MNQ", "1"),
+    ("PB_VPL", "MNQ", "5"),
+    ("PB_VMVT", "MNQ", "5"),
+    ("PB_SMC", "MNQ", "5"),
+    ("PB_LRC", "MNQ", "60"),
+    ("PB_DAYTRADER", "SPX", "5"),
 ]
 
 
@@ -176,56 +182,87 @@ async def get_indicators_health(
     from utils.time import now_pt
 
     rows = await repos.indicator_heartbeats.all_recent()
-    seen: dict[tuple[str, str], tuple[datetime, str | None]] = {}
+    # Two indexes:
+    #   - seen_by_key: exact (name, ticker) match — happy path
+    #   - seen_by_name: most-recent heartbeat per name regardless of ticker —
+    #     lets us distinguish "indicator never ran" from "indicator ran on
+    #     the wrong ticker" (operator chart misconfig).
+    seen_by_key: dict[tuple[str, str], tuple[datetime, str | None]] = {}
+    seen_by_name: dict[str, tuple[str, datetime, str | None]] = {}
     for r in rows:
         name_val = r.get("indicator_name")
         ticker_val = r.get("ticker")
         last_val = r.get("last_seen_at")
         tf_val = r.get("timeframe")
-        if (
+        if not (
             isinstance(name_val, str)
             and isinstance(ticker_val, str)
             and isinstance(last_val, datetime)
         ):
-            seen[(name_val, ticker_val)] = (
-                last_val,
-                tf_val if isinstance(tf_val, str) else None,
-            )
+            continue
+        tf = tf_val if isinstance(tf_val, str) else None
+        seen_by_key[(name_val, ticker_val)] = (last_val, tf)
+        prev = seen_by_name.get(name_val)
+        if prev is None or last_val > prev[1]:
+            seen_by_name[name_val] = (ticker_val, last_val, tf)
 
     now = now_pt()
     indicators: list[dict[str, object]] = []
     worst = "ok"
-    for name, ticker in _EXPECTED_INDICATORS:
-        entry = seen.get((name, ticker))
+    for name, ticker, expected_tf in _EXPECTED_INDICATORS:
+        entry = seen_by_key.get((name, ticker))
+        actual_ticker: str = ticker
+        timeframe: str | None = None
+        last_seen: datetime | None = None
+        details: list[str] = []
+        status = "ok"
+
         if entry is None:
-            status = "error"
-            detail: str | None = "never seen"
-            last_seen: datetime | None = None
-            timeframe: str | None = None
-        else:
-            last_seen, timeframe = entry
-            age = now - last_seen
-            if age < timedelta(hours=26):
-                status = "ok"
-                detail = None
-            elif age < timedelta(hours=38):
+            # No heartbeat at (name, expected_ticker). Check if the indicator
+            # is heartbeating somewhere else — that's a misconfigured chart,
+            # not a missing indicator.
+            elsewhere = seen_by_name.get(name)
+            if elsewhere is not None:
+                actual_ticker, last_seen, timeframe = elsewhere
                 status = "warning"
-                detail = f"{int(age.total_seconds() // 3600)}h stale"
+                details.append(f"running on {actual_ticker}, expected {ticker}")
             else:
                 status = "error"
-                detail = f"{int(age.total_seconds() // 3600)}h stale"
+                details.append("never seen")
+        else:
+            last_seen, timeframe = entry
+
+        if last_seen is not None:
+            age = now - last_seen
+            if age >= timedelta(hours=26):
+                details.append(f"{int(age.total_seconds() // 3600)}h stale")
+                if age >= timedelta(hours=38):
+                    status = "error"
+                elif status == "ok":
+                    status = "warning"
+
+        # TF mismatch — operator changed the chart period. Only enforced when
+        # the registry pins an expected TF.
+        if expected_tf is not None and timeframe is not None and timeframe != expected_tf:
+            details.append(f"chart TF {timeframe}, expected {expected_tf}")
+            if status == "ok":
+                status = "warning"
+
         if status == "error":
             worst = "error"
         elif status == "warning" and worst != "error":
             worst = "warning"
+
         indicators.append(
             {
                 "name": name,
-                "ticker": ticker,
+                "ticker": actual_ticker,
+                "expected_ticker": ticker,
                 "last_seen": last_seen.isoformat() if last_seen else None,
                 "timeframe": timeframe,
+                "expected_timeframe": expected_tf,
                 "status": status,
-                "detail": detail,
+                "detail": "; ".join(details) if details else None,
             }
         )
 

@@ -432,6 +432,17 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     poc_date: str  # Zero-padded MM/DD of the POC's RTH session (e.g. "05/26")
     is_vpoc: bool  # True if the POC was confirmed as a VPOC (survived its next RTH untagged)
 
+    # LRCTAG fields — linear-regression-channel σ-band tag (informational)
+    side: str  # "upper" | "lower" — which σ band was tagged
+    trigger_mult: float  # σ multiplier that fired (with- or against-trend)
+    close_price: float  # Close at fire time (price field carries the trigger band)
+    slope_dir: str  # "bull" | "bear" | "flat" — current channel slope sign
+    trend_strength: float  # slope / dev — normalized trend strength
+    midline: float  # Channel midline (linreg intercept extended to current bar)
+    dev: float  # 1-σ deviation of the channel
+    chan_top: float  # Channel top boundary (mid + dev*devlen)
+    chan_bottom: float  # Channel bottom boundary (mid - dev*devlen)
+
 
 class ParsedTradeAlertDict(TypedDict, total=False):
     """

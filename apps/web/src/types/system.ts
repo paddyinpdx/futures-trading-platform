@@ -85,9 +85,15 @@ export interface AlertsHealth {
 /** One indicator's heartbeat liveness status. */
 export interface IndicatorStatus {
   name: string
+  /** Ticker reported by the most recent heartbeat (or expected ticker if never seen). */
   ticker: string
+  /** Operator-registered ticker the indicator should be running on. */
+  expected_ticker: string
   last_seen: string | null
+  /** TF reported by the heartbeat payload (TV raw resolution: "1", "5", "60", "D"). */
   timeframe: string | null
+  /** Operator-registered TF the indicator should be running on; null = no enforcement. */
+  expected_timeframe: string | null
   status: 'ok' | 'warning' | 'error'
   detail: string | null
 }

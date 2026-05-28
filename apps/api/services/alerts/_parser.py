@@ -191,6 +191,7 @@ def is_context_alert(message: str) -> bool:
         "HVNTAG",
         "VMVTREV",
         "SMCREV",
+        "LRCTAG",
         "HEARTBEAT",
     }
 
@@ -821,6 +822,42 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["metadata"] = hvn_meta
                 except (ValueError, TypeError):
                     pass
+                return result
+
+            elif result["source"] == "LRCTAG" and len(p) >= 12:
+                # LRCTAG format (after TVID extraction):
+                #   p[0]=TICKER, p[1]=DIR (bullish/bearish), p[2]=TRIGGER_PRICE,
+                #   p[3]=SIDE (upper/lower), p[4]=TRIGGER_MULT (sigma),
+                #   p[5]=TF (e.g. "60"), p[6]=CLOSE, p[7]=SLOPE_DIR (bull/bear/flat),
+                #   p[8]=TREND_STRENGTH, p[9]=MIDLINE, p[10]=DEV,
+                #   p[11]=CHAN_TOP, p[12]=CHAN_BOT.
+                # Informational — fires when price tags the with/against-trend σ
+                # band on a rolling linreg channel (linear-regression-channel.pine).
+                # Routed via TradeAlertService for Alerts-page visibility, but
+                # short-circuited to TTS_ONLY in the qualifier (never opens a trade).
+                result["direction"] = p[1].lower()
+                try:
+                    result["price"] = float(p[2])
+                except (ValueError, TypeError):
+                    pass
+                try:
+                    lrc_meta: TradeAlertMetadataDict = {
+                        "side": p[3],
+                        "trigger_mult": float(p[4]),
+                        "chart_tf": p[5],
+                        "close_price": float(p[6]),
+                        "slope_dir": p[7],
+                        "trend_strength": float(p[8]),
+                        "midline": float(p[9]),
+                        "dev": float(p[10]),
+                        "chan_top": float(p[11]),
+                        "chan_bottom": float(p[12]),
+                    }
+                    if tvid != "000000":
+                        lrc_meta["tvid"] = tvid
+                    result["metadata"] = lrc_meta
+                except (ValueError, TypeError):
+                    log_warning(f"LRCTAG parse error: could not parse payload from {parts}")
                 return result
 
             elif result["source"] == "VIX_SMT" and len(p) >= 3:

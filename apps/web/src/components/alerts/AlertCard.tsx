@@ -24,6 +24,7 @@ const TRADE_ALERT_SOURCES = new Set([
   'U15',
   'U30',
   'SMCREV',
+  'LRCTAG',
 ])
 
 // Sources whose badge icon flips vertically when the alert is bullish —
@@ -389,6 +390,12 @@ export function AlertCard({ alert }: AlertCardProps) {
         }
         // For BBREV variants: strip direction + pattern text (both shown in badge)
         if (isBBREVSource(alert.source) && bodyParts.length >= 2) {
+          bodyParts.splice(0, 2)
+        }
+        // For LRCTAG: bg color carries direction, price badge carries the trigger
+        // price — drop both leading tokens. What remains is the σ-band context
+        // (side, trigger_mult, tf, close, slope_dir, trend_strength, mid, dev, …).
+        if (alert.source?.toUpperCase() === 'LRCTAG' && bodyParts.length >= 2) {
           bodyParts.splice(0, 2)
         }
         // For VIX_SMT: badge carries the source, bg carries the direction —

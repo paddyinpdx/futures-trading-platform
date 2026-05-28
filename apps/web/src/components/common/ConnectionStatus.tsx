@@ -296,6 +296,7 @@ const INDICATOR_FILENAMES: Record<string, string> = {
   PB_VPL: 'volume-profile-levels',
   PB_VMVT: 'volatility-momentum-volume-trend',
   PB_SMC: 'smc-etf-combo',
+  PB_LRC: 'linear-regression-channel',
   PB_DAYTRADER: 'daytrader',
 }
 
@@ -343,7 +344,23 @@ function IndicatorsHealthTooltip(
               {ind.detail && <span className='text-[10px] text-warning/70'>({ind.detail})</span>}
             </div>
             <span className='text-blue-300/50 text-[10px] shrink-0'>
-              {ind.ticker} ({formatTimeframe(ind.timeframe)})
+              {ind.ticker !== ind.expected_ticker
+                ? (
+                  <span className='text-warning'>
+                    {ind.ticker}, expected {ind.expected_ticker}
+                  </span>
+                )
+                : ind.ticker} (
+              {ind.expected_timeframe && ind.timeframe
+                  && ind.timeframe !== ind.expected_timeframe
+                ? (
+                  <span className='text-warning'>
+                    {formatTimeframe(ind.timeframe)}, expected{' '}
+                    {formatTimeframe(ind.expected_timeframe)}
+                  </span>
+                )
+                : formatTimeframe(ind.timeframe)}
+              )
             </span>
           </div>
         ))}

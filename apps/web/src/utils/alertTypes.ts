@@ -26,6 +26,7 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   U15: { textColor: 'text-purple-500', icon: '🧲', label: 'U15' },
   U30: { textColor: 'text-purple-500', icon: '🧲', label: 'U30' },
   SMCREV: { textColor: 'text-pink-500', icon: '💔', label: 'SMCREV' },
+  LRCTAG: { textColor: 'text-indigo-500', icon: '📐', label: 'LRCTAG' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }

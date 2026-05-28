@@ -684,6 +684,7 @@ ALERT_TYPE_TO_SOURCES = {
 #   PWR, PIN, VREV, E               — power-move.pine alert-only paths
 #   U5, U15, U30                    — multi-TF U-Turn (advisory only)
 #   BBREV_CROSS/DIV_SPX             — SPX 0DTE info alerts (manual options)
+#   LRCTAG                          — linreg σ-band tag (informational)
 TTS_ONLY_SOURCES: frozenset[str] = frozenset(
     {
         "PWR",
@@ -699,6 +700,7 @@ TTS_ONLY_SOURCES: frozenset[str] = frozenset(
         "HVNTAG",
         "VMVTREV",
         "SMCREV",
+        "LRCTAG",
     }
 )
 
