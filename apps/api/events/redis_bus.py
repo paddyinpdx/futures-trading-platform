@@ -114,7 +114,7 @@ class RedisEventBus:
                 decode_responses=True,
             )
             # Test connection
-            await cast("Awaitable[bool]", self._redis.ping())
+            await self._redis.ping()
             log_info(f"Redis connected: {self._redis_url}")
             return True
         except Exception as e:  # noqa: BLE001 - Redis connection failure
@@ -183,10 +183,13 @@ class RedisEventBus:
             # Serialize data
             payload = _serialize_for_redis(data)
 
-            # Add to stream with auto-generated ID
-            message_id = await self._redis.xadd(stream, {"data": payload})
+            # Add to stream with auto-generated ID.
+            # decode_responses=True on the client makes xadd return str at
+            # runtime, but the redis-py stubs declare bytes|str. Cast at the
+            # boundary so downstream code (and the f-string here) sees str.
+            message_id = cast("str", await self._redis.xadd(stream, {"data": payload}))
             log_debug(f"Published to stream {stream}: {message_id}")
-            return str(message_id) if message_id else None
+            return message_id if message_id else None
         except Exception as e:  # noqa: BLE001 - Redis stream publish failure
             log_error(f"Failed to publish to stream {stream}: {e}")
             return None
@@ -253,8 +256,12 @@ class RedisEventBus:
                     await asyncio.sleep(1)
                     continue
 
-                # Read new messages
-                messages = await self._redis.xreadgroup(
+                # Read new messages.
+                # decode_responses=True on the client makes the runtime shape
+                # the legacy nested-str form; redis-py 8.x XReadGroupResponse
+                # is a loose union (list[Any] | dict[...]) that doesn't model
+                # that flag, so narrow at the boundary.
+                raw_messages = await self._redis.xreadgroup(
                     groupname=group,
                     consumername=consumer,
                     streams={stream: ">"},
@@ -262,9 +269,13 @@ class RedisEventBus:
                     block=block_ms,
                 )
 
-                if not messages:
+                if not raw_messages:
                     continue
 
+                messages = cast(
+                    "list[tuple[str, list[tuple[str, dict[str, str]]]]]",
+                    raw_messages,
+                )
                 for stream_name, entries in messages:
                     for message_id, fields in entries:
                         try:
