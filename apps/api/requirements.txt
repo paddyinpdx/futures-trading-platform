@@ -19,8 +19,12 @@ ib_async>=1.0.0
 PyJWT>=2.8.0
 cryptography>=42.0.0
 
-# Redis for event bus
-redis>=5.0.0
+# Redis for event bus.
+# Cap at <8.0.0 — 8.x changed default socket_timeout behavior, causing
+# xreadgroup with block= to TimeoutError on every empty-wait cycle in the
+# consumer loop. 8.x also broke the redis-py type stubs (loose Awaitable
+# unions on ping/xadd/xreadgroup). Revisit when an 8.x patch addresses both.
+redis>=5.0.0,<8.0.0
 
 # Optional - for database storage
 psycopg2-binary>=2.9.9

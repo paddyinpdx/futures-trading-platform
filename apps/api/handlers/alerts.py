@@ -295,9 +295,10 @@ async def handle_trade_alert(
             log_info(f"Manual TV alert received: {message}")
             if await tts_enabled("tts_manual_alerts"):
                 announce(message, icons="📌")
-            # Pending FVGREV/etc. alerts get a pushover notification too —
-            # they're heads-up notices that don't go through the trade path.
-            if message.startswith("Pending "):
+            # Pending alerts get a pushover heads-up too — except FVGREV,
+            # which is TTS-only by operator preference (the desk-time pending
+            # FVGREV cadence is high enough that phone buzzes become noise).
+            if message.startswith("Pending ") and "FVGREV" not in message:
                 from services.pushover_service import send_push
 
                 await send_push(title="Pending Alert", message=message, channel="alerts")
@@ -316,10 +317,11 @@ async def handle_trade_alert(
             "U15",
             "U30",
             "VIX_SMT",
-            "HVNTAG",
+            "POCHVNTAG",
             "VMVTREV",
             "SMCREV",
             "LRCTAG",
+            "HTFPVTSWP",
         ):
             direction = parsed.get("direction")
             price = parsed.get("price")

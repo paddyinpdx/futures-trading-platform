@@ -188,10 +188,11 @@ def is_context_alert(message: str) -> bool:
         "U15",
         "U30",
         "VIX_SMT",
-        "HVNTAG",
+        "POCHVNTAG",
         "VMVTREV",
         "SMCREV",
         "LRCTAG",
+        "HTFPVTSWP",
         "HEARTBEAT",
     }
 
@@ -799,27 +800,27 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 return result
 
-            elif result["source"] == "HVNTAG" and len(p) >= 6:
-                # HVNTAG format (after TVID extraction):
+            elif result["source"] == "POCHVNTAG" and len(p) >= 6:
+                # POCHVNTAG format (after TVID extraction):
                 #   p[0]=TICKER, p[1]=DIR, p[2]=TOUCH_PRICE, p[3]=POC,
                 #   p[4]=POC_MM (zero-padded), p[5]=POC_DD (zero-padded),
                 #   p[6]=IS_VPOC ("1" if the POC was confirmed as a VPOC
                 #   at its next RTH close, else "0"; optional — defaults
                 #   to false for older indicator versions).
                 # Informational only — fires when price re-enters a prior
-                # RTH's HVN box. POC + date carry through to the push body.
+                # RTH's POC HVN box. POC + date carry through to the push body.
                 result["direction"] = p[1].lower()
                 try:
                     result["price"] = float(p[2])
                 except (ValueError, TypeError):
                     pass
                 try:
-                    hvn_meta: TradeAlertMetadataDict = {
+                    pochvn_meta: TradeAlertMetadataDict = {
                         "poc_price": float(p[3]),
                         "poc_date": f"{p[4]}/{p[5]}",
                         "is_vpoc": len(p) > 6 and p[6].strip() == "1",
                     }
-                    result["metadata"] = hvn_meta
+                    result["metadata"] = pochvn_meta
                 except (ValueError, TypeError):
                     pass
                 return result
@@ -858,6 +859,22 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["metadata"] = lrc_meta
                 except (ValueError, TypeError):
                     log_warning(f"LRCTAG parse error: could not parse payload from {parts}")
+                return result
+
+            elif result["source"] == "HTFPVTSWP" and len(p) >= 4:
+                # HTFPVTSWP format (after TVID extraction):
+                #   p[0]=TICKER, p[1]=DIR (bullish/bearish), p[2]=SWEPT_PRICE,
+                #   p[3]=TF (HTF label, e.g. "1H").
+                # Informational — fires when chart price breaches an HTF pivot
+                # (External Range Liquidity sweep). Bull = HTF pivot LOW taken;
+                # bear = HTF pivot HIGH taken. From pivot-tracker.pine.
+                result["direction"] = p[1].lower()
+                try:
+                    result["price"] = float(p[2])
+                except (ValueError, TypeError):
+                    pass
+                htfpvt_meta: TradeAlertMetadataDict = {"chart_tf": p[3]}
+                result["metadata"] = htfpvt_meta
                 return result
 
             elif result["source"] == "VIX_SMT" and len(p) >= 3:

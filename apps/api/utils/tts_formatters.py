@@ -18,6 +18,8 @@ _SOURCE_NAMES: dict[str, str] = {
     "BBREV_DIV_SPX": "SPX options divergence",
     "PWR": "power move",
     "E": "engulfing",
+    "LRCTAG": "channel tag",
+    "HTFPVTSWP": "high timeframe pivot sweep",
 }
 
 # TTS-only sources get a bespoke, minimal phrasing — no "trade alert" prefix,

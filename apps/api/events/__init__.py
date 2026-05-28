@@ -69,6 +69,7 @@ from events.types import (
     GapDetectedEvent,
     GapFilledEvent,
     ZoneFilledEvent,
+    FvgNewEvent,
 )
 
 __all__ = [
@@ -109,4 +110,5 @@ __all__ = [
     "ZoneFilledEvent",
     "GapDetectedEvent",
     "GapFilledEvent",
+    "FvgNewEvent",
 ]

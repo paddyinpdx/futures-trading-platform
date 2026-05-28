@@ -697,10 +697,11 @@ TTS_ONLY_SOURCES: frozenset[str] = frozenset(
         "BBREV_CROSS_SPX",
         "BBREV_DIV_SPX",
         "VIX_SMT",
-        "HVNTAG",
+        "POCHVNTAG",
         "VMVTREV",
         "SMCREV",
         "LRCTAG",
+        "HTFPVTSWP",
     }
 )
 

@@ -113,8 +113,11 @@ class RedisEventBus:
                 encoding="utf-8",
                 decode_responses=True,
             )
-            # Test connection
-            await self._redis.ping()
+            # Test connection. Cast because redis-py stubs (7.x and 8.x both)
+            # type the async ping() as a union that includes a bare bool —
+            # mypy then refuses the await on the union. The runtime always
+            # returns an awaitable on the async client.
+            await cast("Awaitable[bool]", self._redis.ping())
             log_info(f"Redis connected: {self._redis_url}")
             return True
         except Exception as e:  # noqa: BLE001 - Redis connection failure

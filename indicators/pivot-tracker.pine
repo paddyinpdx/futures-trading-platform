@@ -58,6 +58,8 @@ htf_pivot_color      = input.color(color.purple, title="HTF Pivot Line/Label Col
 htf_pivot_width      = input.int(3,        title="HTF Pivot Line Width",       group="Sweep Markers", minval=1, maxval=5)
 enable_htf_logging   = input.bool(false,   title="Enable HTF Sweep Logging",   group="Sweep Markers",
      tooltip="Pine logs (Data Window → Logs tab) for each HTF pivot created, breach event, and eviction. Mirrors fvg.pine's debug pattern. Off by default to keep the log clean.")
+alertOnHtfPivotSweep = input.bool(true,    title="Fire HTFPVTSWP webhook on sweep", group="Sweep Markers",
+     tooltip="On the first breach of each HTF pivot, fire an HTFPVTSWP webhook alert to Keryx. Bull = HTF pivot LOW taken (potential bullish reversal setup). Bear = HTF pivot HIGH taken. One alert per pivot, mirrors the chevron + export plots.")
 
 // === VARIABLES ===
 var array<Pivot> pivots = array.new<Pivot>()
@@ -478,6 +480,13 @@ if barstate.isconfirmed and array.size(htf_sweep_pivots) > 0
                     line.set_color(p.htf_line, color.new(htf_pivot_color, 30))
                 if not na(p.htf_label)
                     label.set_text(p.htf_label, "🧹 " + tf_label + " " + str.tostring(p.price, format.mintick))
+                if alertOnHtfPivotSweep
+                    // Inline TVID (PBUtilsLib v10 doesn't export generate_tvid;
+                    // matches v50's intraday-seconds shape).
+                    int sweep_secs = hour(time, TIMEZONE) * 3600 + minute(time, TIMEZONE) * 60 + second(time, TIMEZONE)
+                    string sweep_tvid = str.format("{0,number,000000}", sweep_secs)
+                    string sweep_dir = p.is_high ? "bearish" : "bullish"
+                    alert("HTFPVTSWP|" + sweep_tvid + "|" + syminfo.ticker + "|" + sweep_dir + "|" + str.tostring(p.price) + "|" + tf_label, alert.freq_once_per_bar)
                 if enable_htf_logging
                     log.info(">>> HTF SWEEP dir=" + (p.is_high ? "BEAR" : "BULL") + " level=" + str.tostring(p.price, "#.##") + " breach_bar_extreme=" + str.tostring(p.is_high ? high : low, "#.##") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles"))
 
@@ -631,5 +640,15 @@ plotchar(sweep_bear_marker, title="Sweep Bear Marker", char="🔴", location=loc
 
 plot(sweep_bull_price, "Pivot Sweep Bull", color.lime, display=display.data_window)
 plot(sweep_bear_price, "Pivot Sweep Bear", color.red,  display=display.data_window)
+
+// Heartbeat — once-daily liveness ping at 06:30 PT (Mon-Fri). Inlined because
+// PBUtilsLib v10 (pinned above for maybe_trigger_level_alert/is_1500_reset
+// compatibility) doesn't export emit_heartbeat. Matches v50's payload shape.
+if barstate.isconfirmed and hour(time, TIMEZONE) == 6 and minute(time, TIMEZONE) == 30
+    int _hb_dow = dayofweek(time, TIMEZONE)
+    if _hb_dow >= 2 and _hb_dow <= 6
+        int _hb_secs = 6 * 3600 + 30 * 60 + second(time, TIMEZONE)
+        string _hb_tvid = str.format("{0,number,000000}", _hb_secs)
+        alert("HEARTBEAT|" + _hb_tvid + "|" + syminfo.ticker + "|PB_PIVOT_TRACKER|" + timeframe.period, alert.freq_once_per_bar)
 
 

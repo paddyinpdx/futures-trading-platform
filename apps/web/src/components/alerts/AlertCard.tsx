@@ -18,13 +18,14 @@ const TRADE_ALERT_SOURCES = new Set([
   'VREV',
   'E',
   'VIX_SMT',
-  'HVNTAG',
+  'POCHVNTAG',
   'VMVTREV',
   'U5',
   'U15',
   'U30',
   'SMCREV',
   'LRCTAG',
+  'HTFPVTSWP',
 ])
 
 // Sources whose badge icon flips vertically when the alert is bullish —
@@ -406,12 +407,13 @@ export function AlertCard({ alert }: AlertCardProps) {
         // Sources where bg color already conveys direction — drop the
         // leading direction token from the displayed body.
         const stripDirSources = new Set([
-          'HVNTAG',
+          'POCHVNTAG',
           'VMVTREV',
           'U5',
           'U15',
           'U30',
           'SMCREV',
+          'HTFPVTSWP',
         ])
         if (stripDirSources.has(alert.source?.toUpperCase() ?? '') && bodyParts.length >= 1) {
           bodyParts.shift()

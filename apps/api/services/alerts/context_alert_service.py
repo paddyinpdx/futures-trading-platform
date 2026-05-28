@@ -30,6 +30,7 @@ from domain.types import (
     GapMetadataDict,
     JsonValue,
 )
+from events import FvgNewEvent, get_event_bus
 from repositories.alerts import AlertRepository
 from repositories.zones import ZoneRepository
 from services.broadcaster import send_to_frontend
@@ -210,5 +211,21 @@ class ContextAlertService:
                 tracker.on_new_zone(
                     zone_id, zone_type, top_price, bottom_price, datetime.now(pytz.UTC)
                 )
+
+        # FVGNEW is operator-actionable (potential reversal setup forming) so
+        # we emit an event for the subscriber to do TTS + push. SUP/RES also
+        # come through this path but are background context, no announce.
+        if source == "FVGNEW" and zone_id is not None:
+            await get_event_bus().publish(
+                "FvgNewEvent",
+                FvgNewEvent(
+                    ticker=ticker,
+                    zone_id=str(zone_id),
+                    zone_type=zone_type,
+                    top_price=top_price,
+                    bottom_price=bottom_price,
+                    timestamp=datetime.now(pytz.UTC),
+                ),
+            )
 
         return {"status": "ok", "type": "zone_new", "zone_type": zone_type}

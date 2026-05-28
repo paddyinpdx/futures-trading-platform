@@ -496,6 +496,26 @@ class GapDetectedEvent:
 
 
 @dataclass
+class FvgNewEvent:
+    """
+    New FVG zone confirmed by the indicator.
+
+    Publishers:
+        - services/alerts/context_alert_service.py (after FVGNEW zone insert)
+
+    Subscribers:
+        - subscribers/price_subscriber.py (FvgNewSubscriber: TTS, push, frontend)
+    """
+
+    ticker: str
+    zone_id: str
+    zone_type: str  # "demand" or "supply"
+    top_price: float
+    bottom_price: float
+    timestamp: datetime
+
+
+@dataclass
 class GapFilledEvent:
     """
     Session gap filled - emitted when price fills the opening gap.

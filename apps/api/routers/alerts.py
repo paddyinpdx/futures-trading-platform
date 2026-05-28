@@ -139,7 +139,7 @@ async def get_alerts_qual_data_availability(
 # Indicators we expect to be heartbeating each session. Each entry is a
 # (indicator_name, ticker, expected_tf) triple matching what the indicator
 # emits in its HEARTBEAT alert payload. Scope is intentionally narrow: only
-# indicators that produce *trade* alerts (PWR/FVGREV/BBREV_*/HVNTAG/SMCREV/
+# indicators that produce *trade* alerts (PWR/FVGREV/BBREV_*/POCHVNTAG/SMCREV/
 # VMVTREV/U5/U15/U30/VIX_SMT). Context-only indicators (KDL/RVW/2DVW/MA) are
 # covered by the separate Levels Data health check. Keep this in sync
 # with the emit_heartbeat() calls in the indicator .pine files.
@@ -155,6 +155,7 @@ _EXPECTED_INDICATORS: list[tuple[str, str, str | None]] = [
     ("PB_VMVT", "MNQ", "5"),
     ("PB_SMC", "MNQ", "5"),
     ("PB_LRC", "MNQ", "60"),
+    ("PB_PIVOT_TRACKER", "MNQ", "60"),
     ("PB_DAYTRADER", "SPX", "5"),
 ]
 
@@ -351,8 +352,8 @@ _ALWAYS_SHOWN_PAIRS = {
     ("VIX_SMT", "MES"),
     ("VIX_SMT", "MNQ"),
     ("VIX_SMT", "SPX"),
-    ("HVNTAG", "MES"),
-    ("HVNTAG", "MNQ"),
+    ("POCHVNTAG", "MES"),
+    ("POCHVNTAG", "MNQ"),
     ("VMVTREV", "MES"),
     ("VMVTREV", "MNQ"),
     ("SMCREV", "MES"),

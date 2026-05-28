@@ -36,6 +36,7 @@ from domain.types import JsonValue, TradeRow
 from services.broadcaster import send_to_frontend, should_suppress_broadcast
 from events import (
     EventBus,
+    FvgNewEvent,
     GapDetectedEvent,
     PriceUpdatedEvent,
     ProfileConfigChangedEvent,
@@ -874,9 +875,9 @@ class TradeAlertTTSSubscriber:
             return
 
         try:
-            # TTS path — gated per-source. HVNTAG, VMVTREV, and LRCTAG are
-            # push-only by design, so skip TTS even if a pref exists.
-            if event.source not in ("HVNTAG", "VMVTREV", "LRCTAG"):
+            # TTS path — gated per-source. POCHVNTAG and VMVTREV are push-only
+            # by design, so skip TTS even if a pref exists.
+            if event.source not in ("POCHVNTAG", "VMVTREV"):
                 tts_key = tts_key_for_source(event.source)
                 if await tts_enabled(tts_key, event.ticker):
                     msg = format_trade_alert_for_tts(
@@ -934,17 +935,32 @@ class TradeAlertTTSSubscriber:
                 body = f"{slope_dir} channel · {mult_str}"
                 await send_push(title, body, channel="alerts", priority=1)
 
-            # Push for HVNTAG — high-priority (P1 to buzz the Apple Watch),
+            # Push for HTFPVTSWP — HTF pivot sweep (External Range Liquidity).
+            # P1 to buzz the Apple Watch. Title carries direction-friendly
+            # framing (low taken = bull setup, high taken = bear setup) so the
+            # operator can read it at a glance without expanding the body.
+            if event.source == "HTFPVTSWP":
+                meta = event.metadata or {}
+                tf = meta.get("chart_tf", "?")
+                side = "low" if event.direction == "bullish" else "high"
+                setup = "Bull" if event.direction == "bullish" else "Bear"
+                title = f"{event.ticker} HTF pivot sweep — {tf} {side} at {event.price:.2f}"
+                body = f"{setup} setup (HTF {side} taken)"
+                await send_push(title, body, channel="alerts", priority=1)
+
+            # Push for POCHVNTAG — high-priority (P1 to buzz the Apple Watch),
             # ON-session-only (the operator is watching during RTH and
             # doesn't want their watch buzzed then). Subject carries
             # upper/lower + touch price; body carries the tagged box's POC
-            # date and price (mirrors the VPOC chart label).
-            if event.source == "HVNTAG":
+            # date and price (mirrors the VPOC chart label). The indicator
+            # itself blacks out fires outside 15:00-06:30 PT, so this gate
+            # is a defense-in-depth fallback for the RTH+gap window.
+            if event.source == "POCHVNTAG":
                 from utils.time import is_on_session
 
                 if is_on_session():
                     boundary = "upper" if event.direction == "bullish" else "lower"
-                    title = f"{event.ticker} tagged {boundary} HVN zone at {event.price:.2f}"
+                    title = f"{event.ticker} tagged {boundary} POC HVN zone at {event.price:.2f}"
                     meta = event.metadata or {}
                     poc_price = meta.get("poc_price")
                     poc_date = meta.get("poc_date")
@@ -1031,6 +1047,38 @@ class GapDetectedSubscriber:
                 )
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error broadcasting gap detection: {e}")
+
+
+class FvgNewSubscriber:
+    """TTS + P1 push when a new FVG zone is confirmed by the indicator."""
+
+    async def handle(self, event: FvgNewEvent) -> None:
+        try:
+            if not should_suppress_broadcast():
+                await send_to_frontend(
+                    "FvgNewEvent",
+                    {
+                        "ticker": event.ticker,
+                        "zone_id": event.zone_id,
+                        "zone_type": event.zone_type,
+                        "top_price": event.top_price,
+                        "bottom_price": event.bottom_price,
+                        "timestamp": event.timestamp.isoformat(),
+                    },
+                )
+
+            low, high = event.bottom_price, event.top_price
+            if await tts_enabled("tts_fvg_new", event.ticker):
+                announce(
+                    f"{event.ticker} new {event.zone_type} zone, {low:.0f} to {high:.0f}.",
+                    icons="🎯",
+                )
+
+            title = f"{event.ticker} — new {event.zone_type} FVG zone"
+            body = f"{low:.2f} – {high:.2f} (width {high - low:.2f})"
+            await send_push(title, body, channel="alerts", priority=1)
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            log_error(f"Error in FvgNewSubscriber: {e}")
 
 
 # =============================================================================
@@ -1195,10 +1243,13 @@ def register_subscribers(
     gap_detected = GapDetectedSubscriber()
     event_bus.subscribe("GapDetectedEvent", gap_detected.handle, skip_during_backtest=True)
 
+    fvg_new = FvgNewSubscriber()
+    event_bus.subscribe("FvgNewEvent", fvg_new.handle, skip_during_backtest=True)
+
     log_info(
         "Event subscribers registered: PriceUpdatedEvent, TradePendingEvent, "
         "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradePartialCloseEvent, TradeSettingsChangedEvent, "
         "TradeAlertStoredEvent (TTS), TradeAlertQualifiedEvent, TradeAlertDisqualifiedEvent, "
-        "ProfileConfigChangedEvent, GapDetectedEvent, "
+        "ProfileConfigChangedEvent, GapDetectedEvent, FvgNewEvent, "
         "PositionReconciliationSubscriber, OnCompressionSubscriber"
     )
