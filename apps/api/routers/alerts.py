@@ -454,30 +454,36 @@ async def submit_manual_alert(
     trading_engine=Depends(get_trading_engine_optional),
 ):
     """
-    Submit a manual trade alert for processing.
+    Submit a manual alert for processing.
 
-    This endpoint is used by the frontend to submit alerts manually,
-    bypassing the webhook service. The alert goes through the same
-    qualification and trade opening flow as real TradingView alerts.
+    Two shapes accepted, distinguished by the presence of a pipe:
 
-    The message should be in TradingView format, e.g.:
-    - "FVGREV|SPX|bullish|6050|Demand zone reversal|6045|6040|6048|09:45"
-    - "BBREV_CROSS|MNQ|bearish|BB %B crossover|24150"
+    - Pipe-format (source-routed indicator alert): "SOURCE|TICKER|...".
+      Validated for ticker + RTH; flows through the trade pipeline
+      identically to a real TradingView webhook alert.
+        - "FVGREV|SPX|bullish|6050|Demand zone reversal|6045|6040|6048|09:45"
+        - "BBREV_CROSS|MNQ|bearish|BB %B crossover|24150"
 
-    Format: SOURCE|TICKER|DIRECTION|...
-
-    Alerts are validated to be within regular trading hours (RTH).
+    - Plain text (manual TradingView user-set price alert): no pipe.
+      Routes to the `not source` branch in handle_trade_alert — TTS only,
+      plus Pushover heads-up for "Pending …" messages and a priority-1
+      push when the message contains a bare "P1" token. No DB writes,
+      no trade pipeline, no alerts-page entry.
     """
-    parts = request.message.split("|")
-    if len(parts) < 2 or not parts[1].strip():
-        raise HTTPException(
-            status_code=400, detail="Invalid alert format: ticker is required (SOURCE|TICKER|...)"
-        )
-    ticker = parts[1].strip()
+    message = request.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="message is required")
 
-    _validate_rth(ticker, request.timestamp)
+    if "|" in message:
+        parts = message.split("|")
+        if len(parts) < 2 or not parts[1].strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid alert format: ticker is required (SOURCE|TICKER|...)",
+            )
+        _validate_rth(parts[1].strip(), request.timestamp)
 
-    payload = {"message": request.message}
+    payload: dict[str, str] = {"message": request.message}
     if request.timestamp:
         payload["timestamp"] = request.timestamp
 

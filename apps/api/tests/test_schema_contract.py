@@ -60,6 +60,7 @@ class TestSchemaConformance:
             "/trades/manual",  # Creates data
             "/trades/close",  # Modifies data
             "/reports/eod",  # Triggers EOD processing
+            "/alerts/manual",  # Plain-text branch fires TTS / Polly per call
         ]
 
         if any(skip in case.path for skip in skip_paths):

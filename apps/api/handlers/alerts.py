@@ -16,6 +16,7 @@ Alert routing:
     - PROXIMITY alerts (unknown sources) → LevelProximityAlertService → level_alerts table
 """
 
+import re
 from datetime import datetime, timezone
 
 from typing import Literal, cast
@@ -293,15 +294,28 @@ async def handle_trade_alert(
         elif not source:
             # Manual TV alert (user-set price alert, no indicator source)
             log_info(f"Manual TV alert received: {message}")
+            from services.pushover_service import send_push
+
+            # "P1" anywhere in the message escalates to a priority-1 push.
+            # The token is stripped before TTS/push body so it's a routing
+            # tag, not something the operator has to hear or read back.
+            is_p1 = bool(re.search(r"\bP1\b", message, re.IGNORECASE))
+            clean_message = re.sub(r"\s*\bP1\b\s*", " ", message, flags=re.IGNORECASE).strip()
+
             if await tts_enabled("tts_manual_alerts"):
-                announce(message, icons="📌")
+                announce(clean_message, icons="📌")
             # Pending alerts get a pushover heads-up too — except FVGREV,
             # which is TTS-only by operator preference (the desk-time pending
             # FVGREV cadence is high enough that phone buzzes become noise).
             if message.startswith("Pending ") and "FVGREV" not in message:
-                from services.pushover_service import send_push
-
-                await send_push(title="Pending Alert", message=message, channel="alerts")
+                await send_push(title="Pending Alert", message=clean_message, channel="alerts")
+            if is_p1:
+                await send_push(
+                    title="P1 TV Alert",
+                    message=clean_message,
+                    channel="alerts",
+                    priority=1,
+                )
             result = {"action": "announced", "reason": "manual TV alert"}
 
         elif source.upper() in (
