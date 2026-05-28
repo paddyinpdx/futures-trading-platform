@@ -86,6 +86,8 @@ type POCEntry
     label vpoc_label     = na
     line  connector      = na
     int   right_edge_bar = na
+    int   mm             = na
+    int   dd             = na
 
 var map<float, float>   vol_map = map.new<float, float>()
 var float               total_vol = 0.0
@@ -148,11 +150,14 @@ if is_rth_end
             if not p.confirmed_vpoc and not p.tagged
                 p.confirmed_vpoc := true
                 if showPoc
-                    p.vpoc_label := label.new(bar_index - 1, p.poc, "VPOC 🎯",
+                    string mm = (p.mm < 10 ? "0" : "") + str.tostring(p.mm)
+                    string dd = (p.dd < 10 ? "0" : "") + str.tostring(p.dd)
+                    p.vpoc_label := label.new(bar_index + 1, p.poc, "VPOC for " + mm + "/" + dd + " " + str.tostring(p.poc, format.mintick),
                          style=label.style_label_left,
-                         color=color.new(color.white, 100),
-                         textcolor=color.orange,
-                         size=size.normal)
+                         color=color.new(#D35400, 50),
+                         textcolor=color.white,
+                         size=size.small,
+                         text_formatting=text.format_bold)
 
     if total_vol > 0
         prices = vol_map.keys()
@@ -183,6 +188,8 @@ if is_rth_end
             prior_poc := poc_price
             np = POCEntry.new()
             np.poc := poc_price
+            np.mm := month(time, PT)
+            np.dd := dayofmonth(time, PT)
             array.push(poc_entries, np)
             if array.size(poc_entries) > 50
                 old = array.shift(poc_entries)
@@ -190,6 +197,12 @@ if is_rth_end
                     label.delete(old.vpoc_label)
                 if not na(old.connector)
                     line.delete(old.connector)
+
+// Keep VPOC labels in the offset-1 column relative to the current bar.
+if showPoc and barstate.islast and array.size(poc_entries) > 0
+    for p in poc_entries
+        if not na(p.vpoc_label)
+            label.set_x(p.vpoc_label, bar_index + 1)
 
 // =============================================================================
 // RTH GAPS — gray translucent box from today's RTH open to prior RTH H/L
@@ -271,7 +284,8 @@ if showGaps and not gap_drawn_today and not na(curr_rth_open) and not na(prev_rt
         int   m = month(time, PT)
         int   d = dayofmonth(time, PT)
         string date_str = (m < 10 ? "0" : "") + str.tostring(m) + "/" + (d < 10 ? "0" : "") + str.tostring(d)
-        string label_text = "Gap " + (gap_dir == "up" ? "Up" : "Down") + " " + str.tostring(gap_pts, "#.##") + "pts on " + date_str
+        string label_text = "Gap " + str.tostring(gap_pts, "#.##") + "pts on " + date_str
+        color  label_bg   = gap_dir == "up" ? color.new(color.green, 50) : color.new(color.red, 50)
 
         ge = GapEntry.new()
         ge.dir := gap_dir
@@ -281,11 +295,12 @@ if showGaps and not gap_drawn_today and not na(curr_rth_open) and not na(prev_rt
              border_color=color.new(color.gray, 100),
              border_width=1,
              extend=extend.right)
-        ge.gap_label := label.new(bar_index, (box_top + box_bottom) / 2.0, label_text,
+        ge.gap_label := label.new(bar_index + 1, (box_top + box_bottom) / 2.0, label_text,
              style=label.style_label_left,
-             color=color.new(color.white, 100),
-             textcolor=color.black,
-             size=size.small)
+             color=label_bg,
+             textcolor=color.white,
+             size=size.small,
+             text_formatting=text.format_bold)
         array.push(gap_entries, ge)
         if array.size(gap_entries) > 10
             old = array.shift(gap_entries)
@@ -315,7 +330,7 @@ if is_rth and array.size(gap_entries) > 0
 if array.size(gap_entries) > 0
     for g in gap_entries
         if not g.filled and not na(g.gap_label)
-            label.set_x(g.gap_label, bar_index)
+            label.set_x(g.gap_label, bar_index + 1)
 
 // =============================================================================
 // PLOTS — references first (so bias triangles + bg overlay them)
