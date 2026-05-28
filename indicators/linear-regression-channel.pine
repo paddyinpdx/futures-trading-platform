@@ -1,0 +1,126 @@
+// This source code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © LonesomeTheBlue
+
+//@version=6
+import paddyinpdx/PBUtilsLib/50 as utils
+indicator('PB Linear Regression Channel', overlay = true, max_bars_back = 1000, max_lines_count = 300)
+src = input(defval = close, title = 'Source')
+len = input.int(defval = 100, title = 'Length', minval = 10)
+devlen = input.float(defval = 2., title = 'Deviation', minval = 0.1, step = 0.1)
+extendit = input(defval = true, title = 'Extend Lines')
+showfibo = input(defval = true, title = 'Show Fibonacci Levels')
+showbroken = input.bool(defval = false, title = 'Show Broken Channel', inline = 'brk')
+brokencol = input.color(defval = color.blue, title = '', inline = 'brk')
+upcol = input.color(defval = color.green, title = 'Up/Down Trend Colors', inline = 'trcols')
+dncol = input.color(defval = color.red, title = '', inline = 'trcols')
+widt = input(defval = 2, title = 'Line Width')
+trigger_dot_width = input.int(defval = 2, title = 'Trigger Dot Size', minval = 1)
+withMult = input.float(defval = 1.5, title = 'With-trend σ (overextension)', minval = 0.1, step = 0.1, group = 'Alerts')
+againstMult = input.float(defval = 3., title = 'Counter-trend σ (pullback)', minval = 0.1, step = 0.1, group = 'Alerts')
+debug = input.bool(defval = true, title = 'Debug: mark alert bars', group = 'Alerts')
+
+var fibo_ratios = array.new_float(0)
+var colors = array.new_color(2)
+if barstate.isfirst
+    array.unshift(colors, upcol)
+    array.unshift(colors, dncol)
+    array.push(fibo_ratios, 0.236)
+    array.push(fibo_ratios, 0.382)
+    array.push(fibo_ratios, 0.618)
+    array.push(fibo_ratios, 0.786)
+
+
+get_channel(src, len) =>
+    mid = math.sum(src, len) / len
+    slope = ta.linreg(src, len, 0) - ta.linreg(src, len, 1)
+    intercept = mid - slope * math.floor(len / 2) + (1 - len % 2) / 2 * slope
+    endy = intercept + slope * (len - 1)
+    dev = 0.0
+    for x = 0 to len - 1 by 1
+        dev := dev + math.pow(src[x] - (slope * (len - x) + intercept), 2)
+        dev
+    dev := math.sqrt(dev / len)
+    [intercept, endy, dev, slope]
+
+[y1_, y2_, dev, slope] = get_channel(src, len)
+
+outofchannel = slope > 0 and close < y2_ - dev * devlen ? 0 : slope < 0 and close > y2_ + dev * devlen ? 2 : -1
+
+var reglines = array.new_line(3)
+var fibolines = array.new_line(4)
+for x = 0 to 2 by 1
+    if not showbroken or outofchannel != x or nz(outofchannel[1], -1) != -1
+        line.delete(array.get(reglines, x))
+    else
+        line.set_color(array.get(reglines, x), color = brokencol)
+        line.set_width(array.get(reglines, x), width = 2)
+        line.set_style(array.get(reglines, x), style = line.style_dotted)
+        line.set_extend(array.get(reglines, x), extend = extend.none)
+
+    array.set(reglines, x, line.new(x1 = bar_index - (len - 1), y1 = y1_ + dev * devlen * (x - 1), x2 = bar_index, y2 = y2_ + dev * devlen * (x - 1), color = array.get(colors, math.round(math.max(math.sign(slope), 0))), style = x % 2 == 1 ? line.style_solid : line.style_dashed, width = widt, extend = extendit ? extend.right : extend.none))
+if showfibo
+    for x = 0 to 3 by 1
+        line.delete(array.get(fibolines, x))
+        array.set(fibolines, x, line.new(x1 = bar_index - (len - 1), y1 = y1_ - dev * devlen + dev * devlen * 2 * array.get(fibo_ratios, x), x2 = bar_index, y2 = y2_ - dev * devlen + dev * devlen * 2 * array.get(fibo_ratios, x), color = array.get(colors, math.round(math.max(math.sign(slope), 0))), style = line.style_dotted, width = widt, extend = extendit ? extend.right : extend.none))
+
+var label sidelab = label.new(x = bar_index - (len - 1), y = y1_, text = 'S', size = size.large)
+txt = slope > 0 ? slope > slope[1] ? '⇑' : '⇗' : slope < 0 ? slope < slope[1] ? '⇓' : '⇘' : '⇒'
+stl = slope > 0 ? slope > slope[1] ? label.style_label_up : label.style_label_upper_right : slope < 0 ? slope < slope[1] ? label.style_label_down : label.style_label_lower_right : label.style_label_right
+label.set_style(sidelab, stl)
+label.set_text(sidelab, txt)
+label.set_x(sidelab, bar_index - (len - 1))
+label.set_y(sidelab, slope > 0 ? y1_ - dev * devlen : slope < 0 ? y1_ + dev * devlen : y1_)
+label.set_color(sidelab, slope > 0 ? upcol : slope < 0 ? dncol : color.blue)
+
+// A rolling linreg channel chases the trend, so with-trend excursions stay small
+// while counter-trend pullbacks open a large lagging deviation. One fixed σ would
+// fire constantly on the pullback side and almost never on the overextension side
+// (an uptrend never tags the upper 3σ). So each side's σ is keyed to the slope:
+// the with-trend boundary uses the smaller `withMult` to stay reachable, the
+// counter-trend boundary uses the larger `againstMult` to stay selective. `dev` is
+// one standard deviation and `y2_` is the mid line at the current bar.
+// Edge-triggered: fires only on the bar that first reaches the level.
+upper_mult = slope > 0 ? withMult : againstMult
+lower_mult = slope < 0 ? withMult : againstMult
+dev_upper = y2_ + dev * upper_mult
+dev_lower = y2_ - dev * lower_mult
+tagged_upper = high >= dev_upper
+tagged_lower = low <= dev_lower
+
+fire_upper = barstate.isconfirmed and tagged_upper and not tagged_upper[1]
+fire_lower = barstate.isconfirmed and tagged_lower and not tagged_lower[1]
+
+slope_dir = slope > 0 ? 'bull' : slope < 0 ? 'bear' : 'flat'
+trend_strength = dev > 0 ? slope / dev : 0.
+channel_top = y2_ + dev * devlen
+channel_bottom = y2_ - dev * devlen
+// Positional payload:
+//   LRCTAG|TICKER|DIR|PRICE|SIDE|TRIG_MULT|TF|CLOSE|SLOPE_DIR|TREND_STR|MID|DEV|CHAN_TOP|CHAN_BOT
+// DIR: 'bullish' (lower band tag) | 'bearish' (upper band tag). Mirrors how the
+// webhook expects direction in apps/api/services/alerts/_parser.py (LRCTAG branch).
+// Field order is contractual — do not reorder without updating the parser.
+ctx = '|' + syminfo.ticker + '|'
+tail = '|' + timeframe.period + '|' + str.tostring(close, '#.##') + '|' + slope_dir + '|' + str.tostring(trend_strength, '#.###') + '|' + str.tostring(y2_, '#.##') + '|' + str.tostring(dev, '#.##') + '|' + str.tostring(channel_top, '#.##') + '|' + str.tostring(channel_bottom, '#.##')
+
+if fire_upper
+    alert('LRCTAG' + ctx + 'bearish|' + str.tostring(dev_upper, '#.##') + '|upper|' + str.tostring(upper_mult, '#.##') + tail, alert.freq_once_per_bar)
+
+if fire_lower
+    alert('LRCTAG' + ctx + 'bullish|' + str.tostring(dev_lower, '#.##') + '|lower|' + str.tostring(lower_mult, '#.##') + tail, alert.freq_once_per_bar)
+
+plot(debug ? dev_upper : na, title = 'Trigger Upper', color = dncol, style = plot.style_circles, linewidth = trigger_dot_width)
+plot(debug ? dev_lower : na, title = 'Trigger Lower', color = upcol, style = plot.style_circles, linewidth = trigger_dot_width)
+plotchar(debug and fire_upper, title = 'Debug Upper', char = '💥', location = location.abovebar, color = dncol, size = size.tiny)
+plotchar(debug and fire_lower, title = 'Debug Lower', char = '💥', location = location.belowbar, color = upcol, size = size.tiny)
+
+// utils.emit_heartbeat() fires only when the bar's open time has minute==30
+// (1m/5m/15m/30m charts). On a 1H chart the first RTH bar opens at h=6, m=0
+// (covers the 06:30 PT RTH open), so we emit the same payload inline. Keep
+// in sync with libs/utils.pine:emit_heartbeat if its payload shape changes.
+hb_h = hour(time, 'America/Los_Angeles')
+hb_m = minute(time, 'America/Los_Angeles')
+hb_dow = dayofweek(time, 'America/Los_Angeles')
+hb_weekday = hb_dow >= 2 and hb_dow <= 6
+if barstate.isconfirmed and hb_weekday and hb_h == 6 and hb_m == 0
+    alert('HEARTBEAT|' + utils.generate_tvid() + '|' + syminfo.ticker + '|PB_LRC|' + timeframe.period, alert.freq_once_per_bar)
+

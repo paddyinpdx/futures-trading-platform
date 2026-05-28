@@ -79,6 +79,10 @@ is_initial_balance_period = is_initial_balance_period()
 is_avoid_trading_period = is_avoid_trading_period()
 is_futures = utils.is_futures()
 is_settlement_time = utils.is_settlement_time()
+// HTF chart guard — on 1H+ timeframes, hide all horizontal lines and most labels for
+// a clean swing-trading view. Session-boundary backgrounds and a small set of Prev RTH
+// labels (High/Low/HB) are kept.
+is_htf_chart = timeframe.in_seconds() >= 3600
 
 // Background default colors
 var BG_TRANSPARENCY = 90
@@ -229,7 +233,7 @@ if new_rth
             array.unshift(gapBars, bar_index)
 
             // Draw gap box
-            if input_show_gap_box
+            if input_show_gap_box and not is_htf_chart
                 gap_color = color.new(color.gray, 85)
                 border_clr = color.new(color.gray, 100)
                 box_top = todayGapDirection == "up" ? open : todayGapFillPrice
@@ -429,9 +433,9 @@ if is_ext
 
 // Global scope plots
 // Pre-Market
-plot(is_rth ? on.high_curr : na, "Previous ON High", color=high_color, style=on_style, linewidth=1, display = display.all - display.price_scale)
-plot(is_rth ? on.low_curr : na, "Previous ON Low", color=low_color, style=on_style, linewidth=1, display = display.all - display.price_scale)
-plot(is_rth ? on.hb_curr : na, "Previous ON Halfback", color=hb_color, style=on_style, linewidth=1, display = display.all - display.price_scale)
+plot(is_rth and not is_htf_chart ? on.high_curr : na, "Previous ON High", color=high_color, style=on_style, linewidth=1, display = display.all - display.price_scale)
+plot(is_rth and not is_htf_chart ? on.low_curr : na, "Previous ON Low", color=low_color, style=on_style, linewidth=1, display = display.all - display.price_scale)
+plot(is_rth and not is_htf_chart ? on.hb_curr : na, "Previous ON Halfback", color=hb_color, style=on_style, linewidth=1, display = display.all - display.price_scale)
 
 // Regular Market
 plot(is_rth ? rth.open : na, "Current RTH Open", display = display.data_window)
@@ -442,7 +446,7 @@ plot(is_rth ? rth.hb_curr : na, "Developing HB", display = display.data_window, 
 
 [fib_382, fib_618, fib_786] = calculate_fibs(rth.high_curr, rth.low_curr, rth.hb_curr)
 show_hb = true // bar_index >= rth.bar_index_start and bar_index <= rth.bar_index_curr
-show_fibs = input_show_fibs and is_rth and _hour_tz >=7
+show_fibs = input_show_fibs and is_rth and _hour_tz >=7 and not is_htf_chart
 plot(show_fibs ? fib_382 : na, title="Current RTH 38.2%", color = color.new(color.blue, 50), linewidth=1, style = plot.style_cross, display = display.all)
 plot(show_fibs ? fib_618 : na, title="Current RTH 61.8%", color = color.new(color.purple, 50), linewidth=1, style = plot.style_cross, display = display.all)
 plot(show_fibs ? fib_786 : na, title="Current RTH 78.6%", color = color.new(color.maroon, 50), linewidth=1, style = plot.style_cross, display = display.all)
@@ -461,21 +465,21 @@ if input_show_bar_index_for_rth and is_rth and (bar_index_diff) % 5 == 0
 plot(not na(rth[1]) ? (rth[1]).bar_index_high : na, "Prev RTH High Bar Index", display = display.data_window, precision = 0, color = high_color)
 plot(not na(rth[1]) ? (rth[1]).bar_index_low : na, "Prev RTH Low Bar Index", display = display.data_window, precision = 0, color = low_color)
 
-plot(not na(rth[1]) ? (rth[1]).open_final : na, "Prev RTH Open", color=open_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) ? (rth[1]).high_final : na, "Prev RTH High", color=high_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) ? (rth[1]).low_final : na, "Prev RTH Low", color=low_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).open_final : na, "Prev RTH Open", color=open_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).high_final : na, "Prev RTH High", color=high_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).low_final : na, "Prev RTH Low", color=low_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2, display = display.all - display.price_scale)
 
 // Pivot for coming day based on previous RTH.
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r3 : na, "R3", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r2 : na, "R2", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r1 : na, "R1", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).pivot : na, "Pivot", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s1 : na, "S1", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s2 : na, "S2", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s3 : na, "S3", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).r3 : na, "R3", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).r2 : na, "R2", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).r1 : na, "R1", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).pivot : na, "Pivot", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).s1 : na, "S1", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).s2 : na, "S2", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).s3 : na, "S3", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
 
 price_exceeded_percent(priceToCompare, priceLevel, above = true, percent_threshold = .2) =>
     percent_diff = 0.0
@@ -508,7 +512,7 @@ if barstate.islast
 
     var ib_high_breached = false
     var ib_low_breached = false
-    if input_show_initial_balance_period and is_rth and is_futures
+    if input_show_initial_balance_period and is_rth and is_futures and not is_htf_chart
         utils.update_label(ib_high_label, ib.high_curr, "IB High")
         utils.update_label(ib_hb_label, ib.hb_curr, "IB HB", offset = 23)
         utils.update_label(ib_low_label, ib.low_curr, "IB Low")
@@ -532,11 +536,11 @@ if barstate.islast
         ib_low_label.delete()
         ib_hb_label.delete()
 
-    if input_show_prev_rth_open
+    if input_show_prev_rth_open and not is_htf_chart
         utils.update_label(rth_prev_open_label, (rth[1]).open_final, "Prev RTH Open", offset = 23)
     else
         rth_prev_open_label.delete()
-    if input_show_prev_rth_close
+    if input_show_prev_rth_close and not is_htf_chart
         utils.update_label(rth_prev_close_label, (rth[1]).close_final, "Prev RTH Close", offset = 23)
     else
         rth_prev_close_label.delete()
@@ -544,31 +548,35 @@ if barstate.islast
     utils.emphasize_label(rth_prev_high_label, high_color)
     utils.update_label(rth_prev_low_label, (rth[1]).low_final, "Prev RTH Low", offset = 1)
     utils.emphasize_label(rth_prev_low_label, low_color)
-    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB", offset = 23)
+    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB", offset = is_htf_chart ? 1 : 23)
     utils.emphasize_label(rth_prev_hb_label, hb_color)
-    utils.update_label(rth_prev_settlement_label, (rth[1]).settlement, "Prev Settlement", offset = 1)
-    utils.emphasize_label(rth_prev_settlement_label, settlement_color)
+    if not is_htf_chart
+        utils.update_label(rth_prev_settlement_label, (rth[1]).settlement, "Prev Settlement", offset = 1)
+        utils.emphasize_label(rth_prev_settlement_label, settlement_color)
+    else
+        rth_prev_settlement_label.delete()
 
-    var rth_r3_label = utils.create_label(input_show_pivots ? (rth[1]).r3 : na, pivot_color)
-    var rth_r2_label = utils.create_label(input_show_pivots ? (rth[1]).r2 : na, pivot_color)
-    var rth_r1_label = utils.create_label(input_show_pivots ? (rth[1]).r1 : na, pivot_color)
-    var rth_pivot_label = utils.create_label(input_show_pivots ? (rth[1]).pivot : na, pivot_color)
-    var rth_s1_label = utils.create_label(input_show_pivots ? (rth[1]).s1 : na, pivot_color)
-    var rth_s2_label = utils.create_label(input_show_pivots ? (rth[1]).s2 : na, pivot_color)
-    var rth_s3_label = utils.create_label(input_show_pivots ? (rth[1]).s3 : na, pivot_color)
+    show_pivots_effective = input_show_pivots and not is_htf_chart
+    var rth_r3_label = utils.create_label(show_pivots_effective ? (rth[1]).r3 : na, pivot_color)
+    var rth_r2_label = utils.create_label(show_pivots_effective ? (rth[1]).r2 : na, pivot_color)
+    var rth_r1_label = utils.create_label(show_pivots_effective ? (rth[1]).r1 : na, pivot_color)
+    var rth_pivot_label = utils.create_label(show_pivots_effective ? (rth[1]).pivot : na, pivot_color)
+    var rth_s1_label = utils.create_label(show_pivots_effective ? (rth[1]).s1 : na, pivot_color)
+    var rth_s2_label = utils.create_label(show_pivots_effective ? (rth[1]).s2 : na, pivot_color)
+    var rth_s3_label = utils.create_label(show_pivots_effective ? (rth[1]).s3 : na, pivot_color)
 
-    utils.update_label(rth_pivot_label, input_show_pivots ? (rth[1]).pivot : na, "Pivot", offset = 23)
-    utils.update_label(rth_s1_label, input_show_pivots ? (rth[1]).s1 : na, "S1", offset = 23)
-    utils.update_label(rth_s2_label, input_show_pivots ? (rth[1]).s2 : na, "S2", offset = 23)
-    utils.update_label(rth_s3_label, input_show_pivots ? (rth[1]).s3 : na, "S3", offset = 23)
-    utils.update_label(rth_r1_label, input_show_pivots ? (rth[1]).r1 : na, "R1", offset = 23)
-    utils.update_label(rth_r2_label, input_show_pivots ? (rth[1]).r2 : na, "R2", offset = 23)
-    utils.update_label(rth_r3_label, input_show_pivots ? (rth[1]).r3 : na, "R3", offset = 23)
+    utils.update_label(rth_pivot_label, show_pivots_effective ? (rth[1]).pivot : na, "Pivot", offset = 23)
+    utils.update_label(rth_s1_label, show_pivots_effective ? (rth[1]).s1 : na, "S1", offset = 23)
+    utils.update_label(rth_s2_label, show_pivots_effective ? (rth[1]).s2 : na, "S2", offset = 23)
+    utils.update_label(rth_s3_label, show_pivots_effective ? (rth[1]).s3 : na, "S3", offset = 23)
+    utils.update_label(rth_r1_label, show_pivots_effective ? (rth[1]).r1 : na, "R1", offset = 23)
+    utils.update_label(rth_r2_label, show_pivots_effective ? (rth[1]).r2 : na, "R2", offset = 23)
+    utils.update_label(rth_r3_label, show_pivots_effective ? (rth[1]).r3 : na, "R3", offset = 23)
 
     var rth_curr_hb_label = utils.create_label(rth.hb_curr, color = color.new(hb_color, 50))
     var rth_curr_open_label = utils.create_label(rth.open, color = color.new(open_color, 50))
 
-    if input_show_current_rth_open
+    if input_show_current_rth_open and not is_htf_chart
         utils.update_label(rth_curr_open_label, rth.open, "RTH Open")
     else
         rth_curr_open_label.delete()
@@ -588,7 +596,7 @@ if barstate.islast
         rth_curr_fib_618_label.delete()
         rth_curr_fib_786_label.delete()
 
-    if is_rth and is_futures
+    if is_rth and is_futures and not is_htf_chart
         var on_high_curr_label = utils.create_label(on.high_curr, high_color)
         var on_low_curr_label = utils.create_label(on.low_curr, low_color)
         var on_hb_label = utils.create_label(on.hb_curr, hb_color)
@@ -599,7 +607,7 @@ if barstate.islast
         utils.update_label(on_hb_label, on.hb_curr, "ON HB", offset = 23)
         utils.emphasize_label(on_hb_label, color.new(hb_color, 30), color.black)
 
-    if array.size(rth_history) > 0
+    if array.size(rth_history) > 0 and not is_htf_chart
         for i = 0 to math.min(array.size(rth_history) - 1, input_rth_high_lows_to_show - 1)
             historical_rth = array.get(rth_history, i)
 

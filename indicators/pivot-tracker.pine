@@ -85,6 +85,8 @@ var line fib_38b_line = na
 var poly_buffer_size = 2
 var avwap_pivot_high = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color.lime,  lines_buffer_size = poly_buffer_size)
 var avwap_pivot_low = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color.red,   lines_buffer_size = poly_buffer_size)
+var label avwap_high_label = na
+var label avwap_low_label = na
 
 // === HELPER FUNCTIONS ===
 // Format a Pine timeframe string ("60", "240", "D", etc.) as a human label ("1H", "4H", "1D").
@@ -566,6 +568,37 @@ avwap_pivot_low.push_point(chart.point.new(time, bar_index, price_avwap_low_pivo
 
 plot_high_vwap = (array.size(highs) >= 1 and (bar_index - array.get(highs, array.size(highs) - 1).bar_idx) <= MAX_PIVOT_AGE) ? price_avwap_high_pivot : na
 plot_low_vwap = (array.size(lows) >= 1 and (bar_index - array.get(lows, array.size(lows) - 1).bar_idx) <= MAX_PIVOT_AGE) ? price_avwap_low_pivot : na
+
+// AVWAP end-labels — sit at the right edge of each polyline, styled like the
+// chart-TF pivot labels (transparent bg, label_left arrow). Text shows the
+// current AVWAP price + which pivot it's anchored to.
+if not na(plot_high_vwap)
+    avwap_h_anchor = array.get(highs, array.size(highs) - 1)
+    avwap_h_text = str.tostring(price_avwap_high_pivot, format.mintick) + " AVWAP H " + format_time(avwap_h_anchor.timestamp)
+    if na(avwap_high_label)
+        avwap_high_label := label.new(bar_index, price_avwap_high_pivot, avwap_h_text,
+             style=label.style_label_left, color=color.new(color.white, 100),
+             textcolor=color.lime, size=size.small)
+    else
+        label.set_xy(avwap_high_label, bar_index, price_avwap_high_pivot)
+        label.set_text(avwap_high_label, avwap_h_text)
+else if not na(avwap_high_label)
+    label.delete(avwap_high_label)
+    avwap_high_label := na
+
+if not na(plot_low_vwap)
+    avwap_l_anchor = array.get(lows, array.size(lows) - 1)
+    avwap_l_text = str.tostring(price_avwap_low_pivot, format.mintick) + " AVWAP L " + format_time(avwap_l_anchor.timestamp)
+    if na(avwap_low_label)
+        avwap_low_label := label.new(bar_index, price_avwap_low_pivot, avwap_l_text,
+             style=label.style_label_left, color=color.new(color.white, 100),
+             textcolor=color.red, size=size.small)
+    else
+        label.set_xy(avwap_low_label, bar_index, price_avwap_low_pivot)
+        label.set_text(avwap_low_label, avwap_l_text)
+else if not na(avwap_low_label)
+    label.delete(avwap_low_label)
+    avwap_low_label := na
 
 // ALERTS 
 [_hour_tz, _minute_tz] = utils.current_hour_and_minute()
