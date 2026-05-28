@@ -1,361 +1,602 @@
 //@version=6
-indicator("PB Pivots Enhanced", shorttitle="PB Pivots Enhanced", overlay=true, max_labels_count=500, max_polylines_count=100, max_lines_count=500, max_bars_back=2000)
+indicator("PB Pivot Tracker", overlay=true, max_lines_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/35 as utils
+import paddyinpdx/PBUtilsLib/10 as utils
+import algotraderdev/polylineplus/1 as pp
 
-lengthGroupTitle = "LENGTH LEFT / RIGHT"
-colorGroupTitle = "Text Color / Label Color"
-leftLenH = input.int(title="Pivot High", defval=10, minval=1, inline="Pivot High", group=lengthGroupTitle)
-rightLenH = input.int(title="/", defval=10, minval=1, inline="Pivot High", group=lengthGroupTitle)
-textColorH = input(title="Pivot High", defval=color.black, inline="Pivot High", group=colorGroupTitle)
-labelColorH = input(title="", defval=color.white, inline="Pivot High", group=colorGroupTitle)
+// === UDT DEFINITION ===
+type Pivot
+    float price
+    int bar_idx
+    int timestamp
+    bool is_high        // true for high, false for low
+    bool is_target
+    int week_index      // a simple counter that tracks which week this pivot belongs to. Allows later processing of a week's worth of pivots.
+    bool is_weekly      // pivot is currently the new high or low for the week. At the start of the new week, all is_weekly pivots for the previous week are set to false except the final low and high.
+    bool is_swept = false
+    line pivot_line
+    label pivot_label
 
-leftLenL = input.int(title="Pivot Low", defval=10, minval=1, inline="Pivot Low", group=lengthGroupTitle)
-rightLenL = input.int(title="/", defval=10, minval=1, inline="Pivot Low", group=lengthGroupTitle)
-textColorL = input(title="Pivot Low", defval=color.black, inline="Pivot Low", group=colorGroupTitle)
-labelColorL = input(title="", defval=color.white, inline="Pivot Low", group=colorGroupTitle)
+// HTF sweep pivot — separate pool sourced from request.security at the configured
+// HTF (default 4H). Visual chart-TF pivots above don't feed sweep markers.
+type HtfSweepPivot
+    float price
+    bool  is_high
+    bool  is_swept = false
+    line  htf_line  = na
+    label htf_label = na
 
-// VWAP Settings
-vwapColorHigh = input(title="VWAP Color High", defval=color.new(color.red, 40), group="VWAP Settings")
-vwapColorLow = input(title="VWAP Color Low", defval=color.lime, group="VWAP Settings")
-enableLogging = input.bool(title="Enable Debug Logging", defval=false, group="VWAP Settings")
-maxPlots = input.int(title="Max VWAP Plots", defval=10, minval=1, maxval=20, tooltip="Number of VWAP values to show in Data Window", group="VWAP Settings")
+// === INPUTS ===
+lookback = input.int(4, title="Lookback Period", minval=1, group="Settings")
+lookahead = input.int(4, title="Lookahead Period", minval=1, group="Settings")
+max_pivots = input.int(60, title="Max Pivots to Show", minval=1, maxval=60, group="Settings")
 
-// Cleanup Settings
-cleanupHour = input.int(title="Cleanup Time - Hour (PST)", defval=21, minval=0, maxval=23, tooltip="Remove all pivots from before this time", group="Cleanup Settings", inline="cleanup")
-cleanupMinute = input.int(title="Minute", defval=0, minval=0, maxval=59, group="Cleanup Settings", inline="cleanup")
+// Colors
+high_color = input.color(color.green, title="Pivot High Color", group="Colors")
+low_color = input.color(color.red, title="Pivot Low Color", group="Colors")
+target_color = input.color(color.orange, title="Target Color", group="Colors")
 
-// Sweep Settings
-enableSweep = input.bool(title="Enable Pivot Sweep", defval=true, group="Sweep Settings",
-     tooltip="When on, a new higher pivot high removes prior pivot highs ≤ the new one, and a new lower pivot low removes prior lows ≥ the new one. Off: keep all pivots until cleanup.")
+// Debug
+debug = input.bool(false, title="Debug Mode", group="Debug")
+var TIMEZONE = "America/Los_Angeles"
 
-// Triangle Lines
-showTriangleLines = input.bool(title="Show Triangle Lines", defval=true, group="Triangle Lines")
-triangleColor     = input.color(title="Line color", defval=color.gray, group="Triangle Lines")
+// Sweep Markers (M2 — ERLIRL backbone)
+show_sweep_markers   = input.bool(true,    title="Show Sweep Markers",         group="Sweep Markers",
+     tooltip="Small chevron near the breached HTF pivot's price on the bar the breach fires. Hidden plots Pivot Sweep Bull/Bear export the swept price for downstream indicators via input.source(). Bull = an HTF pivot LOW was taken out (SMC bullish-reversal setup candidate). Bear = an HTF pivot HIGH was taken out. Each HTF pivot fires only on the first breach.")
+sweep_marker_offset  = input.float(30.0,   title="Sweep Marker Offset (pts)",  group="Sweep Markers", minval=0.0, step=0.25,
+     tooltip="Points to offset the chevron from the breach bar's own high/low so it doesn't overlap the candle. Bull marker drops below the bar's low; Bear marker lifts above the bar's high. Hidden export plots remain at the exact swept pivot price.")
+sweep_pivot_tf       = input.timeframe("60", title="Sweep Pivot Timeframe",     group="Sweep Markers",
+     tooltip="HTF to source pivots for sweep detection. Default 1H (60) with 6/6 lookback/lookahead = pivots confirm 6 hours after they form. Chart-TF pivots (above) remain visible for structural context but no longer feed sweep markers — they were too noisy on lower TFs.")
+sweep_left_len       = input.int(6,        title="Sweep Pivot Lookback",       group="Sweep Markers", minval=1)
+sweep_right_len      = input.int(6,        title="Sweep Pivot Lookahead",      group="Sweep Markers", minval=1)
+show_htf_pivot_lines  = input.bool(false,  title="Draw HTF Pivot Lines",       group="Sweep Markers",
+     tooltip="Horizontal line at each unswept HTF pivot price, extending right. Off by default; labels alone usually carry enough information. Turn on if you want the visual ERL band running across the chart.")
+show_htf_pivot_labels = input.bool(true,   title="Draw HTF Pivot Labels",      group="Sweep Markers",
+     tooltip="Text label at each HTF pivot's birth bar (e.g. '1H 30150.25', colored green for highs and red for lows). On sweep, label is prefixed with 🧹 and its position/color persist.")
+htf_pivot_color      = input.color(color.purple, title="HTF Pivot Line/Label Color", group="Sweep Markers",
+     tooltip="Color for HTF pivot lines and labels (the static ERLs). Default purple so they stay visually distinct from chart-TF pivots and weekly-structure overlays. Sweep markers use green (bull, low taken) and red (bear, high taken) regardless of this setting — direction is encoded by color and shape on the markers themselves.")
+htf_pivot_width      = input.int(3,        title="HTF Pivot Line Width",       group="Sweep Markers", minval=1, maxval=5)
+enable_htf_logging   = input.bool(false,   title="Enable HTF Sweep Logging",   group="Sweep Markers",
+     tooltip="Pine logs (Data Window → Logs tab) for each HTF pivot created, breach event, and eviction. Mirrors fvg.pine's debug pattern. Off by default to keep the log clean.")
 
-ph = ta.pivothigh(leftLenH, rightLenH)
-pl = ta.pivotlow(leftLenL, rightLenL)
+// === VARIABLES ===
+var array<Pivot> pivots = array.new<Pivot>()
+var array<HtfSweepPivot> htf_sweep_pivots = array.new<HtfSweepPivot>()
 
-drawLabel(_offset, _pivot, _style, _color, _textColor) =>
-    if not na(_pivot)
-        label.new(bar_index[_offset], _pivot, str.tostring(_pivot, format.mintick), style=_style, color=_color, textcolor=_textColor)
+// Variables to track weekly high and low
+var int current_week_index = 0
+var Pivot weekly_high_pivot = na
+var Pivot weekly_low_pivot = na
+var float weekly_high_price = na
+var float weekly_low_price = na
+var float prev_weekly_high_price = na
+var float prev_weekly_low_price = na
 
-drawLabel(rightLenH, ph, label.style_label_down, labelColorH, textColorH)
-drawLabel(rightLenL, pl, label.style_label_up, labelColorL, textColorL)
+var float latest_pivot_high_price = 0.0
+var float latest_pivot_low_price = 0.0
 
-// Type to store pivot information
-type PivotData
-    int startBar
-    float pivotPrice
-    float barHigh = na       // bar_high at the pivot bar (used for upper envelope)
-    float barLow  = na       // bar_low  at the pivot bar (used for lower envelope)
-    int pivotTime
-    int pivotHour
-    int pivotMinute
-    bool isHigh
-    float sumPV = 0.0
-    float sumV = 0.0
-    array<chart.point> points
-    polyline vwapLine = na
-    label vwapLabel = na
-    bool hasStartedDrawing = false
-    int lastProcessedBar = na
+// Fib line objects. "38a" represents the 38.2% Fib that is above the midpoint, and "38b" is 
+// the same, but below the midpoint. In this way one or the other represents 61.8 depending
+// upon price in relation to current fib range.
+var line fib_38a_line = na
+var line fib_50_line = na
+var line fib_38b_line = na
 
-// Array to store all pivots
-var array<PivotData> pivots = array.new<PivotData>()
+var poly_buffer_size = 2
+var avwap_pivot_high = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color.lime,  lines_buffer_size = poly_buffer_size)
+var avwap_pivot_low = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color.red,   lines_buffer_size = poly_buffer_size)
 
-// Arrays for plot values
-var array<float> plotValues = array.new<float>(maxPlots, na)
-var array<color> plotColors = array.new<color>(maxPlots, na)
+// === HELPER FUNCTIONS ===
+// Format a Pine timeframe string ("60", "240", "D", etc.) as a human label ("1H", "4H", "1D").
+format_tf(tf_str) =>
+    secs = timeframe.in_seconds(tf_str)
+    secs < 60        ? str.tostring(secs) + "s" :
+     secs < 3600     ? str.tostring(math.round(secs / 60)) + "m" :
+     secs < 86400    ? str.tostring(math.round(secs / 3600)) + "H" :
+     secs < 604800   ? str.tostring(math.round(secs / 86400)) + "D" :
+     tf_str
 
-// Temporary arrays to collect active VWAPs
-var array<float> tempVwaps = array.new<float>()
-var array<color> tempColors = array.new<color>()
+log(message) =>
+    if debug
+        log.info(message)
 
-// Function to delete all drawings for a pivot
-deletePivotDrawings(PivotData pivot) =>
-    if not na(pivot.vwapLine)
-        polyline.delete(pivot.vwapLine)
-    if not na(pivot.vwapLabel)
-        label.delete(pivot.vwapLabel)
+format_time(timestamp) => 
+    // str.format_time(timestamp, "MM/dd HHmm", TIMEZONE)
+    str.format_time(timestamp, "MM/dd", TIMEZONE)
 
-// Get current time in user's timezone (PST)
-[currentHour, currentMinute] = utils.current_hour_and_minute()
+// Get all pivots of a specific type (high or low)
+get_pivots_by_type(is_high_type) =>
+    var array<Pivot> filtered = array.new<Pivot>()
+    array.clear(filtered)
+    pivot_array_size = array.size(pivots)
+    if pivot_array_size > 0
+        for i = 0 to pivot_array_size - 1
+            pivot = array.get(pivots, i)
+            if not pivot.is_swept and pivot.is_high == is_high_type
+                array.push(filtered, pivot)
+    filtered
 
-// Function to calculate the cutoff time for cleanup
-getCutoffTime() =>
-    // Get current date components in PST
-    currentYear = year(time, "America/Los_Angeles")
-    currentMonth = month(time, "America/Los_Angeles")
-    currentDay = dayofmonth(time, "America/Los_Angeles")
+// Update target status for all pivots based on the most recent high and low
+update_bullseye() =>
+    if array.size(pivots) > 0
+        // Reset all targets first
+        for i = 0 to array.size(pivots) - 1
+            pivot = array.get(pivots, i)
+            pivot.is_target := false
+
+        highs = get_pivots_by_type(true)
+        lows = get_pivots_by_type(false)
+
+        // log(str.format("Bullseye Logic - Highs array size: {0}, Lows array size: {1}", array.size(highs), array.size(lows)))
+
+        if array.size(highs) > 0
+            latest_high_pivot = array.get(highs, array.size(highs) - 1)
+            latest_high_pivot.is_target := true
+            // log(str.format("Bullseye applied to latest high pivot at price: {0}", str.tostring(latest_high_pivot.price, format.mintick)))
+
+        if array.size(lows) > 0
+            latest_low_pivot = array.get(lows, array.size(lows) - 1)
+            latest_low_pivot.is_target := true
+            // log(str.format("Bullseye applied to latest low pivot at price: {0}", str.tostring(latest_low_pivot.price, format.mintick)))
+
+// Get label text for a pivot
+get_label_text(pivot) =>
+    base_text = str.format("{0} {1}", str.tostring(pivot.price, format.mintick), format_time(pivot.timestamp))
+    weekly_suffix = str.format(" Week{0} {1} ", debug ? str.format(" {0}", pivot.week_index) : "", pivot.is_high ? "High" : "Low")
+    target_prefix = pivot.is_target ? "🎯 " : pivot.is_swept ? "🧹 " : ""
     
-    // Get the cleanup time for today in PST
-    cutoffToday = timestamp("America/Los_Angeles", currentYear, currentMonth, currentDay, cleanupHour, cleanupMinute)
-    
-    // If current time is at or past cutoff today, use today's cutoff. Otherwise use yesterday's.
-    isPastCutoff = (currentHour > cleanupHour) or (currentHour == cleanupHour and currentMinute >= cleanupMinute)
-    result = isPastCutoff ? cutoffToday : cutoffToday - 86400000
-    result
+    if pivot.is_weekly
+        target_prefix + str.tostring(pivot.price, format.mintick) + weekly_suffix + format_time(pivot.timestamp)
+    else
+        target_prefix + base_text    
 
-// Calculate cutoff time once per bar
-cutoffTime = getCutoffTime()
+unset_other_weekly_pivot(is_high) =>
+    size = array.size(pivots)
+    
+    if size > 0
+        for i = 0 to size - 1
+            pivot = array.get(pivots, i)
+            if pivot.week_index == current_week_index and pivot.is_high == is_high
+                updated_pivot = pivot
+                updated_pivot.is_weekly := false
+                array.set(pivots, i, updated_pivot)
 
-// Continuous cleanup - remove pivots older than cutoff
-if array.size(pivots) > 0
-    removedCount = 0
-    
-    for i = array.size(pivots) - 1 to 0
-        pivot = array.get(pivots, i)
-        if pivot.pivotTime < cutoffTime
-            deletePivotDrawings(pivot)
-            array.remove(pivots, i)
-            removedCount += 1
-    
-    if removedCount > 0 and enableLogging
-        log.info("🗑️ Removed " + str.tostring(removedCount) + " old pivot(s)")
+// Create a pivot
+create_pivot(price, bar_idx, timestamp, is_high, is_weekly) =>
+    pivot = Pivot.new(price = price, bar_idx = bar_idx, timestamp = timestamp, is_high = is_high, is_target = false, is_weekly = is_weekly, pivot_line = na, pivot_label = na, week_index = current_week_index)
 
-// Detect new pivot high
-if not na(ph)
-    pivotBarIndex = bar_index[rightLenH]
-    pivotTime = time[rightLenH]
+    // Create line
+    line_color = is_high ? high_color : low_color
+    pivot.pivot_line := line.new(x1 = timestamp, y1 = price, x2 = time, y2 = price, color = line_color, width = 2, style = line.style_solid, xloc = xloc.bar_time)
     
-    // Get hour and minute in PST
-    pivotHour = hour(time[rightLenH], "America/Los_Angeles")
-    pivotMinute = minute(time[rightLenH], "America/Los_Angeles")
+    // Create label
+    label_text = get_label_text(pivot)
+    text_color = is_high ? high_color : low_color
     
-    // Remove any previous pivot highs that are at or below this new high (swept pivots)
-    sweptCount = 0
-    if enableSweep and array.size(pivots) > 0
-        for i = array.size(pivots) - 1 to 0
-            existingPivot = array.get(pivots, i)
-            // Only check other highs
-            if existingPivot.isHigh and existingPivot.pivotPrice <= ph
-                if enableLogging
-                    sweptTimeStr = str.format("{0,number,00}:{1,number,00}", existingPivot.pivotHour, existingPivot.pivotMinute)
-                    log.info("🧹 Swept HIGH @ " + sweptTimeStr + " (" + str.tostring(existingPivot.pivotPrice) + ")")
-                deletePivotDrawings(existingPivot)
-                array.remove(pivots, i)
-                sweptCount += 1
+    pivot.pivot_label := label.new(x = time, y = price, text = label_text, style = label.style_label_left, color = color.new(color.white, 100), textcolor = text_color, size = size.small, xloc = xloc.bar_time)
     
-    newPivot = PivotData.new(
-         startBar = pivotBarIndex,
-         pivotPrice = ph,
-         barHigh = high[rightLenH],
-         barLow  = low[rightLenH],
-         pivotTime = pivotTime,
-         pivotHour = pivotHour,
-         pivotMinute = pivotMinute,
-         isHigh = true,
-         points = array.new<chart.point>(),
-         lastProcessedBar = pivotBarIndex - 1
-     )
-    array.push(pivots, newPivot)
+    if is_weekly
+        bg_color = is_high ? color.new(color.green, 60) : color.new(color.red, 60)
+        utils.emphasize_label(pivot.pivot_label, bg_color, color.black)
+        // Ensure that the previous high or low pivot for the current week is unset. There should only ever be one low and one high pivot with is_weekly set for the same week.
+        unset_other_weekly_pivot(is_high)
+    
+    pivot
 
-    if enableLogging
-        pivotTimeStr = str.format("{0,number,00}:{1,number,00}", pivotHour, pivotMinute)
-        sweptInfo = sweptCount > 0 ? " (swept " + str.tostring(sweptCount) + ")" : ""
-        log.info("🟢 PIVOT HIGH: " + pivotTimeStr + " " + str.tostring(ph) + sweptInfo)
+// Update all pivot visuals
+update_pivot_visuals() =>
+    time_offset = timeframe.in_seconds() * 1000 * 2
 
-// Detect new pivot low
-if not na(pl)
-    pivotBarIndex = bar_index[rightLenL]
-    pivotTime = time[rightLenL]
-    
-    // Get hour and minute in PST
-    pivotHour = hour(time[rightLenL], "America/Los_Angeles")
-    pivotMinute = minute(time[rightLenL], "America/Los_Angeles")
-    
-    // Remove any previous pivot lows that are at or above this new low (swept pivots)
-    sweptCount = 0
-    if enableSweep and array.size(pivots) > 0
-        for i = array.size(pivots) - 1 to 0
-            existingPivot = array.get(pivots, i)
-            // Only check other lows
-            if not existingPivot.isHigh and existingPivot.pivotPrice >= pl
-                if enableLogging
-                    sweptTimeStr = str.format("{0,number,00}:{1,number,00}", existingPivot.pivotHour, existingPivot.pivotMinute)
-                    log.info("🧹 Swept LOW @ " + sweptTimeStr + " (" + str.tostring(existingPivot.pivotPrice) + ")")
-                deletePivotDrawings(existingPivot)
-                array.remove(pivots, i)
-                sweptCount += 1
-    
-    newPivot = PivotData.new(
-         startBar = pivotBarIndex,
-         pivotPrice = pl,
-         barHigh = high[rightLenL],
-         barLow  = low[rightLenL],
-         pivotTime = pivotTime,
-         pivotHour = pivotHour,
-         pivotMinute = pivotMinute,
-         isHigh = false,
-         points = array.new<chart.point>(),
-         lastProcessedBar = pivotBarIndex - 1
-     )
-    array.push(pivots, newPivot)
-    
-    if enableLogging
-        pivotTimeStr = str.format("{0,number,00}:{1,number,00}", pivotHour, pivotMinute)
-        sweptInfo = sweptCount > 0 ? " (swept " + str.tostring(sweptCount) + ")" : ""
-        log.info("🔴 PIVOT LOW: " + pivotTimeStr + " " + str.tostring(pl) + sweptInfo)
-
-// Reset plot arrays and temp arrays each bar
-array.fill(plotValues, na)
-array.fill(plotColors, na)
-array.clear(tempVwaps)
-array.clear(tempColors)
-
-// Update VWAPs for all active pivots
-if array.size(pivots) > 0
-    for i = 0 to array.size(pivots) - 1
-        pivot = array.get(pivots, i)
-        
-        // Determine line color
-        lineColor = pivot.isHigh ? vwapColorHigh : vwapColorLow
-        
-        // Only calculate if current bar is at or after pivot bar
-        if bar_index >= pivot.startBar
-            // Log when we start drawing
-            if not pivot.hasStartedDrawing and enableLogging
-                pivotTimeStr = str.format("{0,number,00}:{1,number,00}", pivot.pivotHour, pivot.pivotMinute)
-                log.info("✏️ VWAP " + (pivot.isHigh ? "HIGH" : "LOW") + " @ " + pivotTimeStr)
-                pivot.hasStartedDrawing := true
+    if array.size(pivots) > 0
+        for i = 0 to array.size(pivots) - 1
+            pivot = array.get(pivots, i)
             
-            // Process all bars from lastProcessedBar+1 to current bar_index
-            startProcessBar = math.max(pivot.startBar, pivot.lastProcessedBar + 1)
+            // Update line endpoint
+            if not na(pivot.pivot_line)
+                line.set_xy2(pivot.pivot_line, time + time_offset, pivot.price)
             
-            for barOffset = bar_index - startProcessBar to 0
-                lookbackBar = bar_index - barOffset
+            // Update label position and text
+            if not na(pivot.pivot_label)
+                // log(str.format("Updating label for pivot.price {0}, is_high {1}, is_target {2}", str.tostring(pivot.price, format.mintick), pivot.is_high, pivot.is_target))
+                label.set_xy(pivot.pivot_label, time + time_offset, pivot.price)
+                label.set_text(pivot.pivot_label, get_label_text(pivot))
+
+            if pivot.is_swept
+                label.set_text_formatting(pivot.pivot_label, text.format_none)
+                label.set_textcolor(pivot.pivot_label, pivot.is_high ? high_color : low_color)
+                label.set_color(pivot.pivot_label, color.new(color.white, 100))
+                line.set_style(pivot.pivot_line, line.style_dotted)
                 
-                if lookbackBar >= pivot.startBar and lookbackBar <= bar_index
-                    // Calculate VWAP incrementally
-                    pivot.sumPV += (hlc3[barOffset] * volume[barOffset])
-                    pivot.sumV += volume[barOffset]
-                    
-                    currentVwap = pivot.sumV > 0 ? pivot.sumPV / pivot.sumV : hlc3[barOffset]
-                    
-                    // Add point to array
-                    array.push(pivot.points, chart.point.from_index(lookbackBar, currentVwap))
-            
-            pivot.lastProcessedBar := bar_index
-            
-            // Delete old polyline
-            if not na(pivot.vwapLine)
-                polyline.delete(pivot.vwapLine)
-            
-            // Draw new polyline with all points
-            pivot.vwapLine := polyline.new(pivot.points, closed=false, line_color=lineColor, line_width=3)
-            
-            // Get the current VWAP value for label positioning
-            finalVwap = pivot.sumV > 0 ? pivot.sumPV / pivot.sumV : hlc3
-            
-            // Collect active VWAP values
-            array.push(tempVwaps, finalVwap)
-            array.push(tempColors, lineColor)
-            
-            // Update or create label (offset by 2 bars to the right)
-            timeStr = str.format("{0,number,00}:{1,number,00}", pivot.pivotHour, pivot.pivotMinute)
-            priceStr = str.tostring(pivot.pivotPrice, format.mintick)
-            labelText = timeStr + " " + priceStr
-            
-            labelBarIndex = bar_index + 2
-            
-            if na(pivot.vwapLabel)
-                pivot.vwapLabel := label.new(
-                     labelBarIndex, finalVwap, labelText,
-                     style = label.style_label_left,
-                     color = color.new(lineColor, 80),
-                     textcolor = lineColor,
-                     size = size.small
-                 )
+
+// Returns 'true' if a pivot was removed, 'false' otherwise.
+process_breached_pivots() =>
+    var bool removed_any = false
+    if array.size(pivots) > 0
+        current_high = high
+        current_low = low
+
+        i = array.size(pivots) - 1
+        while i >= 0
+            pivot = array.get(pivots, i)
+            should_remove = false
+
+            if pivot.is_high and current_high >= pivot.price
+                if pivot.is_weekly
+                    // Don't remove weekly pivots b/c they may be important later. Just mark as "swept".
+                    pivot.is_swept := true
+                    log(str.format("Marking weekly HIGH pivot {0} as swept at {1}", str.tostring(pivot.price, format.mintick), str.tostring(current_high, format.mintick)))
+                else
+                    should_remove := true
+                    log(str.format("Removing breached pivot high: {0}", str.tostring(pivot.price, format.mintick)))
+            else if not pivot.is_high and current_low <= pivot.price
+                if pivot.is_weekly
+                    // Don't remove weekly pivots b/c they may be important later. Just mark as "swept".
+                    pivot.is_swept := true
+                    log(str.format("Marking weekly LOW pivot {0} as swept at {1}", str.tostring(pivot.price, format.mintick), str.tostring(current_low, format.mintick)))
+                else
+                    should_remove := true
+                    log(str.format("Removing breached pivot low: {0}", str.tostring(pivot.price, format.mintick)))
+
+            if should_remove
+                // Clean up visuals
+                if not na(pivot.pivot_line)
+                    line.delete(pivot.pivot_line)
+                if not na(pivot.pivot_label)
+                    label.delete(pivot.pivot_label)
+
+                array.remove(pivots, i)
+
+            i := i - 1
+    removed_any
+
+// Clean up fib lines
+cleanup_fib_lines() =>
+    if not na(fib_38a_line)
+        line.delete(fib_38a_line)    
+    if not na(fib_50_line)
+        line.delete(fib_50_line)
+    if not na(fib_38b_line)
+        line.delete(fib_38b_line)
+
+// Update fib line endpoints
+update_fib_visuals() =>
+    if not na(fib_38a_line)
+        line.set_xy2(fib_38a_line, time, line.get_y1(fib_38a_line))
+    if not na(fib_50_line)
+        line.set_xy2(fib_50_line, time, line.get_y1(fib_50_line))
+    if not na(fib_38b_line)
+        line.set_xy2(fib_38b_line, time, line.get_y1(fib_38b_line))
+
+// Clean up old pivots
+cleanup_pivots() =>
+    while array.size(pivots) > max_pivots
+        old_pivot = array.shift(pivots)
+        if not na(old_pivot.pivot_line)
+            line.delete(old_pivot.pivot_line)
+        if not na(old_pivot.pivot_label)
+            label.delete(old_pivot.pivot_label)
+
+// === WEEKLY HIGH/LOW TRACKING ===
+var date_week = 0
+[hour_tz, minute_tz] = utils.current_hour_and_minute()
+current_day_of_week = dayofweek(time, TIMEZONE)
+is_1500_reset = utils.is_1500_reset()
+
+var DAY_IN_MILLISECONDS = 23 * 60 * 60 * 1000
+var WEEK_IN_MILLISECONDS = DAY_IN_MILLISECONDS * 7
+is_new_week() => is_1500_reset and time - date_week > DAY_IN_MILLISECONDS * 3 and array.includes(array.from(1,2), current_day_of_week)
+
+if is_new_week()
+    current_week_index := current_week_index + 1
+    prev_weekly_high_price := weekly_high_price
+    prev_weekly_low_price := weekly_low_price
+    weekly_high_price := high
+    weekly_low_price := low
+    date_week := time
+else
+    weekly_high_price := math.max(weekly_high_price, high)
+    weekly_low_price := math.min(weekly_low_price, low)
+
+// === MAIN LOGIC ===
+htf_high = ta.pivothigh(high, lookback, lookahead)
+htf_low = ta.pivotlow(low, lookback, lookahead)
+
+// Process new pivot highs
+if not na(htf_high) and barstate.isconfirmed
+    is_weekly_high = htf_high >= weekly_high_price
+    new_pivot = create_pivot(htf_high, bar_index[lookback], time[lookback], true, is_weekly_high)
+    if is_weekly_high
+        weekly_high_pivot := new_pivot
+    array.push(pivots, new_pivot)
+    avwap_pivot_high.delete()
+    
+    // Update latest high price
+    latest_pivot_high_price := htf_high
+    log(str.format("Added pivot high: {0}, Weekly: {1}, bar_index: {2}", str.tostring(htf_high, format.mintick), is_weekly_high, new_pivot.bar_idx))
+    
+    // Call cleanup only after adding
+    cleanup_pivots()
+
+// Process new pivot lows  
+if not na(htf_low) and barstate.isconfirmed
+    is_weekly_low = htf_low <= weekly_low_price
+    new_pivot = create_pivot(htf_low, bar_index[lookback], time[lookback], false, is_weekly_low)
+    if is_weekly_low
+        weekly_low_pivot := new_pivot    
+    array.push(pivots, new_pivot)
+    avwap_pivot_low.delete()
+
+    // Update latest low price
+    latest_pivot_low_price := htf_low
+    log(str.format("Added pivot low: {0}, Weekly: {1}, bar_index: {2}", str.tostring(htf_low, format.mintick), is_weekly_low, new_pivot.bar_idx))
+    
+    // Call cleanup only after adding
+    cleanup_pivots()
+
+// === MAIN LOGIC (Refactored) ===
+if barstate.isconfirmed
+    process_breached_pivots()
+
+    // Calculate latest prices and times for fib levels
+    highs = get_pivots_by_type(true)
+    lows = get_pivots_by_type(false)
+    
+    latest_high_time = 0
+    latest_low_time = 0
+    
+    // Now get the truly latest prices after cleanup
+    if array.size(highs) > 0
+        latest_high_pivot = array.get(highs, array.size(highs) - 1)
+        latest_pivot_high_price := latest_high_pivot.price
+        latest_high_time := latest_high_pivot.timestamp
+
+    if array.size(lows) > 0
+        latest_low_pivot = array.get(lows, array.size(lows) - 1)
+        latest_pivot_low_price := latest_low_pivot.price
+        latest_low_time := latest_low_pivot.timestamp    
+
+    // Update fib lines if we have both high and low pivots
+    if latest_pivot_high_price > 0 and latest_pivot_low_price > 0
+        // Calculate fib levels
+        fib_38a_price = latest_pivot_low_price + ((latest_pivot_high_price - latest_pivot_low_price) * 0.382)
+        fib_50_price = latest_pivot_high_price - ((latest_pivot_high_price - latest_pivot_low_price) * 0.5)
+        fib_38b_price = latest_pivot_low_price + ((latest_pivot_high_price - latest_pivot_low_price) * 0.618)
+        
+        // Determine which pivot is more recent
+        most_recent_pivot_price = latest_high_time > latest_low_time ? latest_pivot_high_price : latest_pivot_low_price
+        
+        // Check if current price is > 25% away from the most recent pivot's price
+        pivot_range = math.abs(latest_pivot_high_price - latest_pivot_low_price)
+        
+        show_fibs = math.abs(close - most_recent_pivot_price) > (pivot_range * 0.15)
+        log(str.format("show_fibs: {0}, most_recent_pivot_price: {1}", show_fibs, str.tostring(most_recent_pivot_price, format.mintick)))
+        
+        // If the condition is met, activate the display state
+        if show_fibs
+            // Create or update fib lines
+            if na(fib_50_line)
+                x1 = time - timeframe.in_seconds(timeframe.period) / time
+                // Create lines if they don't exist
+                fib_38a_line := line.new(x1, y1 = fib_38a_price, x2 = time, y2 = fib_38a_price, color = color.new(color.orange, 20), width = 2, style = line.style_solid, xloc = xloc.bar_time)
+                fib_50_line := line.new(x1, y1 = fib_50_price, x2 = time, y2 = fib_50_price, color = color.new(color.blue, 20), width = 2, style = line.style_solid, xloc = xloc.bar_time)
+                fib_38b_line := line.new(x1, y1 = fib_38b_price, x2 = time, y2 = fib_38b_price, color = color.new(color.orange, 20), width = 2, style = line.style_solid, xloc = xloc.bar_time)
             else
-                label.set_xy(pivot.vwapLabel, labelBarIndex, finalVwap)
-                label.set_text(pivot.vwapLabel, labelText)
-            
-            // Update the pivot in the array
-            array.set(pivots, i, pivot)
+                // Update lines if they exist
+                line.set_y1(fib_38a_line, fib_38a_price)
+                line.set_xy2(fib_38a_line, time, fib_38a_price)
+                line.set_y1(fib_50_line, fib_50_price)
+                line.set_xy2(fib_50_line, time, fib_50_price)
+                line.set_y1(fib_38b_line, fib_38b_price)
+                line.set_xy2(fib_38b_line, time, fib_38b_price)
+        else
+            // If condition is not met, but state is not active, clean up.
+            // This happens when the script is first run or when the state is reset.
+            cleanup_fib_lines()
+            fib_38a_line := na
+            fib_50_line := na
+            fib_38b_line := na
+            arr_size = array.size(pivots)
+            if arr_size > 0
+                for i = 0 to arr_size - 1
+                    pivot = array.get(pivots, i)
+                    pivot.is_target := false
+    
+        // Bullseye logic
+        update_bullseye()
 
-// Take the last maxPlots from active VWAPs and populate plot arrays
-numActive = array.size(tempVwaps)
-if numActive > 0
-    startIndex = math.max(0, numActive - maxPlots)
-    for i = startIndex to numActive - 1
-        plotIndex = i - startIndex
-        array.set(plotValues, plotIndex, array.get(tempVwaps, i))
-        array.set(plotColors, plotIndex, array.get(tempColors, i))
+    // Update visuals last so that the labels are rendered with the correct state.
+    update_pivot_visuals()
 
-// Plot all VWAP values (these show up in Data Window)
-plot(array.get(plotValues, 0), "VWAP 1", array.get(plotColors, 0), 3, display=display.none)
-plot(array.get(plotValues, 1), "VWAP 2", array.get(plotColors, 1), 3, display=display.none)
-plot(array.get(plotValues, 2), "VWAP 3", array.get(plotColors, 2), 3, display=display.none)
-plot(array.get(plotValues, 3), "VWAP 4", array.get(plotColors, 3), 3, display=display.none)
-plot(array.get(plotValues, 4), "VWAP 5", array.get(plotColors, 4), 3, display=display.none)
-plot(array.get(plotValues, 5), "VWAP 6", array.get(plotColors, 5), 3, display=display.none)
-plot(array.get(plotValues, 6), "VWAP 7", array.get(plotColors, 6), 3, display=display.none)
-plot(array.get(plotValues, 7), "VWAP 8", array.get(plotColors, 7), 3, display=display.none)
-plot(array.get(plotValues, 8), "VWAP 9", array.get(plotColors, 8), 3, display=display.none)
-plot(array.get(plotValues, 9), "VWAP 10", array.get(plotColors, 9), 3, display=display.none)
+// === HTF SWEEP DETECTION (M2 — ERLIRL backbone) ===
+// Independent 4H-by-default pivot pool. Chart-TF pivots above were too noisy to feed
+// sweep markers; this pool is sourced from request.security at the configured HTF.
+// Each pivot fires its sweep event exactly once (first time chart-TF price reaches it),
+// then stays marked is_swept=true so it doesn't re-fire while price camps beyond.
+[htf_pivot_high_val, htf_pivot_low_val] = request.security(syminfo.tickerid, sweep_pivot_tf,
+     [ta.pivothigh(high, sweep_left_len, sweep_right_len), ta.pivotlow(low, sweep_left_len, sweep_right_len)],
+     gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off)
 
-// ============================================================================
-// TRIANGLE LINES
-// ============================================================================
-// Draws two trend lines: one through the surviving pivot highs (upper) and one
-// through the surviving pivot lows (lower). Each line is anchored at the oldest
-// and newest surviving pivot of that side, and extends right so we can see
-// where price would break out.
-//
-// Color classification is relative — compares |upper slope| vs |lower slope|:
-//   flat top    (|upper| < ratio × |lower|)  → ascending triangle → GREEN (pending bull)
-//   flat bottom (|lower| < ratio × |upper|)  → descending triangle → RED   (pending bear)
-//   otherwise                                → symmetric → BLUE
-// Per-pivot-pair snapshot: on every new pivot confirmation, draw one pair of
-// best-fit lines between the just-added pivot and the previous pivot in the
-// array. Each pair persists historically (no delete), so 6 pivots → 5 sets
-// of line-pairs on chart.
-if showTriangleLines and (not na(ph) or not na(pl)) and array.size(pivots) >= 2
-    curPivot  = array.get(pivots, array.size(pivots) - 1)
-    prevPivot = array.get(pivots, array.size(pivots) - 2)
-    int firstBar = prevPivot.startBar
-    int lastBar  = curPivot.startBar
+tf_label = format_tf(sweep_pivot_tf)
 
-    if lastBar > firstBar
-        // Least-squares regression across bars [firstBar, lastBar].
-        // x = bar offset from firstBar (keeps magnitudes small).
-        n = 0
-        sumX   = 0.0
-        sumXX  = 0.0
-        sumYH  = 0.0
-        sumXYH = 0.0
-        sumYL  = 0.0
-        sumXYL = 0.0
-        for b = firstBar to lastBar
-            offset = bar_index - b
-            if offset >= 0
-                x  = b - firstBar
-                yh = high[offset]
-                yl = low[offset]
-                n      += 1
-                sumX   += x
-                sumXX  += x * x
-                sumYH  += yh
-                sumXYH += x * yh
-                sumYL  += yl
-                sumXYL += x * yl
+if barstate.isconfirmed
+    if not na(htf_pivot_high_val)
+        new_high = HtfSweepPivot.new(price = htf_pivot_high_val, is_high = true)
+        if show_htf_pivot_lines
+            new_high.htf_line  := line.new(bar_index, htf_pivot_high_val, bar_index + 1, htf_pivot_high_val,
+                 color=htf_pivot_color, width=htf_pivot_width, extend=extend.right)
+        if show_htf_pivot_labels
+            new_high.htf_label := label.new(bar_index, htf_pivot_high_val,
+                 text=tf_label + " " + str.tostring(htf_pivot_high_val, format.mintick),
+                 style=label.style_none, textcolor=color.green, size=size.small)
+        array.push(htf_sweep_pivots, new_high)
+        if enable_htf_logging
+            log.info(">>> HTF PIVOT NEW dir=H price=" + str.tostring(htf_pivot_high_val, "#.##") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles") + " poolCount=" + str.tostring(array.size(htf_sweep_pivots)))
+    if not na(htf_pivot_low_val)
+        new_low = HtfSweepPivot.new(price = htf_pivot_low_val, is_high = false)
+        if show_htf_pivot_lines
+            new_low.htf_line  := line.new(bar_index, htf_pivot_low_val, bar_index + 1, htf_pivot_low_val,
+                 color=htf_pivot_color, width=htf_pivot_width, extend=extend.right)
+        if show_htf_pivot_labels
+            new_low.htf_label := label.new(bar_index, htf_pivot_low_val,
+                 text=tf_label + " " + str.tostring(htf_pivot_low_val, format.mintick),
+                 style=label.style_none, textcolor=color.red, size=size.small)
+        array.push(htf_sweep_pivots, new_low)
+        if enable_htf_logging
+            log.info(">>> HTF PIVOT NEW dir=L price=" + str.tostring(htf_pivot_low_val, "#.##") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles") + " poolCount=" + str.tostring(array.size(htf_sweep_pivots)))
 
-        if n >= 2
-            denom = n * sumXX - sumX * sumX
-            if denom != 0
-                upperSlope     = (n * sumXYH - sumX * sumYH) / denom
-                upperIntercept = (sumYH - upperSlope * sumX) / n
-                lowerSlope     = (n * sumXYL - sumX * sumYL) / denom
-                lowerIntercept = (sumYL - lowerSlope * sumX) / n
+    while array.size(htf_sweep_pivots) > 30
+        evicted = array.shift(htf_sweep_pivots)
+        if not na(evicted.htf_line)
+            line.delete(evicted.htf_line)
+        if not na(evicted.htf_label)
+            label.delete(evicted.htf_label)
+        if enable_htf_logging
+            log.info(">>> HTF PIVOT EVICTED dir=" + (evicted.is_high ? "H" : "L") + " price=" + str.tostring(evicted.price, "#.##") + " was_swept=" + str.tostring(evicted.is_swept))
 
-                xSpan = lastBar - firstBar
-                upperY1 = upperIntercept
-                upperY2 = upperIntercept + upperSlope * xSpan
-                lowerY1 = lowerIntercept
-                lowerY2 = lowerIntercept + lowerSlope * xSpan
+// Sweep-event exports — most extreme breached HTF pivot price on this bar, na otherwise.
+// Read by PB Backbone via input.source() once M5 wires consumers.
+float sweep_bull_price = na
+float sweep_bear_price = na
 
-                line.new(firstBar, upperY1, lastBar, upperY2,
-                     xloc=xloc.bar_index, color=triangleColor, width=2)
-                line.new(firstBar, lowerY1, lastBar, lowerY2,
-                     xloc=xloc.bar_index, color=triangleColor, width=2)
+if barstate.isconfirmed and array.size(htf_sweep_pivots) > 0
+    for j = 0 to array.size(htf_sweep_pivots) - 1
+        p = array.get(htf_sweep_pivots, j)
+        if not p.is_swept
+            swept_now = (p.is_high and high >= p.price) or (not p.is_high and low <= p.price)
+            if swept_now
+                if p.is_high
+                    sweep_bear_price := na(sweep_bear_price) ? p.price : math.max(sweep_bear_price, p.price)
+                else
+                    sweep_bull_price := na(sweep_bull_price) ? p.price : math.min(sweep_bull_price, p.price)
+                p.is_swept := true
+                if not na(p.htf_line)
+                    line.set_extend(p.htf_line, extend.none)
+                    line.set_x2(p.htf_line, bar_index)
+                    line.set_style(p.htf_line, line.style_dotted)
+                    line.set_color(p.htf_line, color.new(htf_pivot_color, 30))
+                if not na(p.htf_label)
+                    label.set_text(p.htf_label, "🧹 " + tf_label + " " + str.tostring(p.price, format.mintick))
+                if enable_htf_logging
+                    log.info(">>> HTF SWEEP dir=" + (p.is_high ? "BEAR" : "BULL") + " level=" + str.tostring(p.price, "#.##") + " breach_bar_extreme=" + str.tostring(p.is_high ? high : low, "#.##") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles"))
+
+if debug
+    if bar_index % 5 == 0
+        label.new(time, low, str.format("{0}", bar_index), yloc = yloc.belowbar, size = size.small, xloc = xloc.bar_time, style = label.style_none, textcolor = color.blue)
+
+// Add plots so that the prices shows up in the Data Window and can be a source for other indicators
+plot(latest_pivot_high_price, "Latest Pivot High 🎯", color.lime, display = display.data_window)
+plot(latest_pivot_low_price, "Latest Pivot Low 🎯", color.red, display = display.data_window)
+plot(weekly_high_price, "Weekly High", color.lime, display = display.data_window)
+plot(weekly_low_price, "Weekly Low", color.red, display = display.data_window)
+plot(prev_weekly_high_price, "Prev Weekly High", color.lime, display = display.data_window)
+plot(prev_weekly_low_price, "Prev Weekly Low", color.red, display = display.data_window)
+
+// ============================================
+// All the logic for displaying AVWAP lines from the most recent swing high and low.
+// ============================================
+MAX_AVWAP_PRICE_STORAGE_HISTORY = 500
+// When you remove breached pivots, if there are no recent pivot highs left, your code falls back to a very old pivot high (bar 18,753). Now you're calculating VWAP from potentially 1,700+ bars ago, which:
+// - Includes way more data than intended
+// - Averages out to a much lower price (hence the ~23,566 vs ~23,700)
+// - Creates visual spikes when the anchor changes dramatically
+// Therefore, set a reasonable maximum age for pivots (like 50-100 bars) to prevent these extreme historical calculations from creating visual artifacts.
+MAX_PIVOT_AGE = 50
+
+// Store historical data
+var array<float> pv_data = array.new<float>()
+var array<float> vol_data = array.new<float>()
+var array<int> idx_data = array.new<int>()
+
+pv = hlc3 * volume
+array.unshift(pv_data, pv)
+array.unshift(vol_data, volume)
+array.unshift(idx_data, bar_index)
+
+if array.size(pv_data) > MAX_AVWAP_PRICE_STORAGE_HISTORY
+    array.pop(pv_data)
+    array.pop(vol_data)
+    array.pop(idx_data)
+
+// Function to calculate retroactive VWAP
+get_retroactive_vwap(anchor_bar_index) =>
+    if na(anchor_bar_index)
+        na
+    else
+        cumulative_pv = 0.0
+        cumulative_vol = 0.0
+        size = array.size(idx_data)
+        
+        for i = 0 to size - 1
+            current_bar_idx = array.get(idx_data, i)
+            if current_bar_idx >= anchor_bar_index
+                vol = array.get(vol_data, i)
+                pv_val = array.get(pv_data, i)
+                cumulative_pv += pv_val
+                cumulative_vol += vol
+            else if current_bar_idx < anchor_bar_index
+                break
+        
+        cumulative_vol > 0 ? cumulative_pv / cumulative_vol : na
+
+var price_avwap_high_pivot = 0.0
+var price_avwap_low_pivot = 0.0
+
+highs = get_pivots_by_type(true)
+if array.size(highs) >= 1
+    latest_high_pivot = array.get(highs, array.size(highs) - 1)
+    if (bar_index - latest_high_pivot.bar_idx) <= MAX_PIVOT_AGE
+        price_avwap_high_pivot := get_retroactive_vwap(latest_high_pivot.bar_idx)
+    else 
+        log("Deleting avwap_pivot_high because (bar_index - latest_high_pivot.bar_idx) > MAX_PIVOT_AGE")
+        avwap_pivot_high.delete()
+    // log(str.format("price_avwap_high_pivot: {0}, latest_high_pivot.bar_idx: {1}", str.tostring(price_avwap_high_pivot, format.mintick), latest_high_pivot.bar_idx))
+
+lows = get_pivots_by_type(false)
+if array.size(lows) >= 1
+    latest_low_pivot = array.get(lows, array.size(lows) - 1)
+    if (bar_index - latest_low_pivot.bar_idx) <= MAX_PIVOT_AGE
+        price_avwap_low_pivot := get_retroactive_vwap(latest_low_pivot.bar_idx)
+    else 
+        log("Deleting avwap_pivot_high because (bar_index - latest_low_pivot.bar_idx) > MAX_PIVOT_AGE")
+        avwap_pivot_high.delete()
+    // log(str.format("price_avwap_low_pivot: {0}, latest_low_pivot.bar_idx: {1}", str.tostring(price_avwap_low_pivot, format.mintick), latest_low_pivot.bar_idx))
+
+avwap_pivot_high.push_point(chart.point.new(time, bar_index, price_avwap_high_pivot))
+avwap_pivot_low.push_point(chart.point.new(time, bar_index, price_avwap_low_pivot))
+
+plot_high_vwap = (array.size(highs) >= 1 and (bar_index - array.get(highs, array.size(highs) - 1).bar_idx) <= MAX_PIVOT_AGE) ? price_avwap_high_pivot : na
+plot_low_vwap = (array.size(lows) >= 1 and (bar_index - array.get(lows, array.size(lows) - 1).bar_idx) <= MAX_PIVOT_AGE) ? price_avwap_low_pivot : na
+
+// ALERTS 
+[_hour_tz, _minute_tz] = utils.current_hour_and_minute()
+
+var map<string, int>map_alert_tracker = map.new<string, int>()
+CLEAR_MAP_EVERY_N_MIN = 15
+if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
+    map.clear(map_alert_tracker)
+
+if barstate.isconfirmed
+    utils.maybe_trigger_level_alert(low, prev_weekly_high_price, "Prev Weekly High", map_alert_tracker)
+    utils.maybe_trigger_level_alert(high, prev_weekly_high_price, "Prev Weekly High", map_alert_tracker)
+    utils.maybe_trigger_level_alert(low, prev_weekly_low_price, "Prev Weekly Low", map_alert_tracker)
+    utils.maybe_trigger_level_alert(high, prev_weekly_low_price, "Prev Weekly Low", map_alert_tracker)
+
+// ============================================
+// SWEEP MARKERS + EXPORTS (M2 — ERLIRL backbone)
+// ============================================
+// Visual: small chevron offset from the breach bar's own high/low so it sits clearly off
+// the candle (offsetting from the pivot's price puts the chevron inside the breach
+// candle when price has stretched well past the level).
+// Exports: scalar floats at the exact swept price, consumable by PB Backbone via input.source().
+sweep_bull_marker = show_sweep_markers and not na(sweep_bull_price) ? low  - sweep_marker_offset : na
+sweep_bear_marker = show_sweep_markers and not na(sweep_bear_price) ? high + sweep_marker_offset : na
+
+plotchar(sweep_bull_marker, title="Sweep Bull Marker", char="🟢", location=location.absolute,
+     color=color.lime, size=size.tiny)
+plotchar(sweep_bear_marker, title="Sweep Bear Marker", char="🔴", location=location.absolute,
+     color=color.red,  size=size.tiny)
+
+plot(sweep_bull_price, "Pivot Sweep Bull", color.lime, display=display.data_window)
+plot(sweep_bear_price, "Pivot Sweep Bear", color.red,  display=display.data_window)
+
+
