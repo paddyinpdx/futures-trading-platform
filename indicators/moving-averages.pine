@@ -17,7 +17,7 @@ var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
 var input_show_15m_150sma = input.bool(false, "Show 15m 150 SMA")
 var input_show_15m_800ema = input.bool(false, "Show 15m 800 EMA")
 var input_show_hourly_8ema = input.bool(true, "Show Hourly 8 EMA",
-    tooltip="'Hourly' source TF follows the 60 vs 65m distinction: 60m on futures (clean for ETH session), 65m on stocks (clean for RTH session). Shown on chart TFs ≤ the hourly source.")
+    tooltip="'Hourly' source TF follows the 60 vs 65m distinction: 60m on futures (clean for ETH session), 65m on stocks (clean for RTH session). Shown only on chart TFs below 1H.")
 var slope_sensitivity = input.float(defval=0.05, title="1m 200 SMA Slope Color Threshold", minval=0.0,
     tooltip="Controls 200 SMA dot color: green (rising), red (falling), yellow (flat). Higher = more bars classified as flat. Visual only — no effect on alerts.")
 
@@ -143,13 +143,12 @@ if input_show_15m_150sma and show_15m_mas
 
 // Hourly 8 EMA - trend filter. Source TF follows the 60 vs 65m distinction:
 // 60m for futures (clean for ETH session), 65m for stocks (clean for RTH).
-// Shown only on chart TFs ≤ the source TF (above that, one EMA value per
-// chart bar isn't useful as a trend reference).
+// Shown only on chart TFs below 1H (at 1H and above, one EMA value per chart
+// bar isn't useful as a trend reference).
 hourly_tf = utils.is_futures() ? "60" : "65"
-hourly_tf_minutes = utils.is_futures() ? 60 : 65
 ema_hourly_8 = request.security(syminfo.tickerid, hourly_tf, ta.ema(close, 8), barmerge.gaps_off, barmerge.lookahead_on)
 chart_minutes_for_hourly = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
-show_hourly_mas = timeframe.isseconds or (chart_minutes_for_hourly > 0 and chart_minutes_for_hourly <= hourly_tf_minutes)
+show_hourly_mas = timeframe.isseconds or (chart_minutes_for_hourly > 0 and chart_minutes_for_hourly < 60)
 ema_hourly_8_title = "Hourly 8 EMA"
 plot(input_show_hourly_8ema and show_hourly_mas ? ema_hourly_8 : na, title=ema_hourly_8_title, color=ema_hourly_8_color, linewidth=4, display = display.all - display.price_scale)
 
