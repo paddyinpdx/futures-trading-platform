@@ -39,6 +39,8 @@ showBiasBg        = input.bool(true, "Show Bias Background Tint",         group=
 showWeekSeparator = input.bool(true, "Show Week Separator (Sun 15:00 PT)",group="Display")
 showGaps          = input.bool(true, "Show RTH Gap Boxes",                group="Display",
      tooltip="Gray translucent box spanning today's RTH-open gap (vs the prior RTH session's H/L). Box extends right until the gap fills (price reaches the prior-RTH boundary), then disappears.")
+showBiasTable     = input.bool(true, "Show Bias Label",                   group="Display",
+     tooltip="Top-right composite bias label. BULLISH only when POC trend (last 3 sessions, using developing POC during RTH) AND position (close vs current POC) both agree on direction. Otherwise NEUTRAL — including transitions where structure and positioning disagree (early rollover signal).")
 
 bullColor  = input.color(color.new(color.green,  60), "Bull Background",  group="Colors")
 bearColor  = input.color(color.new(color.red,    60), "Bear Background",  group="Colors")
@@ -85,6 +87,7 @@ type POCEntry
     bool  confirmed_vpoc = false
     label vpoc_label     = na
     line  connector      = na
+    int   left_edge_bar  = na
     int   right_edge_bar = na
     int   mm             = na
     int   dd             = na
@@ -92,6 +95,7 @@ type POCEntry
 var map<float, float>   vol_map = map.new<float, float>()
 var float               total_vol = 0.0
 var float               prior_poc = na
+var float               developing_poc = na
 var array<POCEntry>     poc_entries = array.new<POCEntry>()
 
 add_bar_to_profile(float bar_low, float bar_high, float bar_vol) =>
@@ -107,6 +111,7 @@ add_bar_to_profile(float bar_low, float bar_high, float bar_vol) =>
 if is_rth_start
     vol_map.clear()
     total_vol := 0.0
+    developing_poc := na
 
 if is_rth
     int m = array.size(ltf_vols)
@@ -127,6 +132,24 @@ if is_rth
     else if not na(volume) and not na(low) and not na(high)
         add_bar_to_profile(low, high, volume)
         total_vol += volume
+
+    // Developing POC: rescan vol_map for current max-vol price. On 1H chart
+    // this fires once per confirmed RTH bar (~6-7/day) plus on every tick of
+    // the live forming bar.
+    if total_vol > 0
+        dev_keys = vol_map.keys()
+        n_dev = dev_keys.size()
+        if n_dev > 0
+            float dev_max = 0.0
+            float dev_price = na
+            for k_dev = 0 to n_dev - 1
+                pk = dev_keys.get(k_dev)
+                vk = vol_map.get(pk)
+                if vk > dev_max
+                    dev_max := vk
+                    dev_price := pk
+            if not na(dev_price)
+                developing_poc := dev_price
 
 // Tag monitoring (RTH only): any untagged POC entry whose price is inside the
 // current bar's range gets tagged. If the entry had already been confirmed a
@@ -173,24 +196,27 @@ if is_rth_end
                     poc_price := p
 
             // Cap the prior entry's right edge at bar_index - 1 (last bar of
-            // its segment, just before this RTH end's gap). Then connect the
-            // PRIOR-PRIOR entry's right edge to the prior entry's right edge
-            // with an orange dotted line — i.e., the connector links the two
-            // most recent completed segments' right ends.
+            // its segment, just before this RTH end's gap).
             if array.size(poc_entries) > 0 and showPoc
                 prior_entry = array.last(poc_entries)
                 prior_entry.right_edge_bar := bar_index - 1
-                if array.size(poc_entries) >= 2
-                    pp = array.get(poc_entries, array.size(poc_entries) - 2)
-                    if not na(pp.right_edge_bar)
-                        prior_entry.connector := line.new(pp.right_edge_bar, pp.poc, prior_entry.right_edge_bar, prior_entry.poc, color=color.orange, width=3, style=line.style_dotted)
 
             prior_poc := poc_price
             np = POCEntry.new()
             np.poc := poc_price
+            np.left_edge_bar := bar_index + 1
             np.mm := month(time, PT)
             np.dd := dayofmonth(time, PT)
             array.push(poc_entries, np)
+
+            // Connect the prior segment's left edge to the new segment's left
+            // edge with an orange dotted line — drawn immediately so the most
+            // recently completed session shows its connector without waiting
+            // for the next RTH end.
+            if array.size(poc_entries) >= 2 and showPoc
+                pp = array.get(poc_entries, array.size(poc_entries) - 2)
+                if not na(pp.left_edge_bar)
+                    np.connector := line.new(pp.left_edge_bar, pp.poc, np.left_edge_bar, np.poc, color=color.orange, width=3, style=line.style_dotted)
             if array.size(poc_entries) > 50
                 old = array.shift(poc_entries)
                 if not na(old.vpoc_label)
@@ -348,6 +374,12 @@ plot(showDayRefs  ? dayLow   : na, title="D.L.", color=color.red,    style=plot.
 pocPlotValue = is_rth_end ? na : prior_poc
 plot(showPoc      ? pocPlotValue : na, title="Prev RTH POC", color=color.orange, linewidth=3, style=plot.style_linebr)
 
+// Developing POC during RTH — dashed (alternate-bar gating + linebr) so it
+// reads as in-progress vs the solid prior-POC segment. Hardens into today's
+// segment at RTH close.
+devPocPlotValue = (is_rth and bar_index % 2 == 0) ? developing_poc : na
+plot(showPoc      ? devPocPlotValue : na, title="Developing POC", color=color.new(color.orange, 30), linewidth=2, style=plot.style_linebr)
+
 // Close colored by daily bias: green = above D.O., red = below D.O., blue = D.O. unavailable
 closeColor = na(dayOpen) ? color.blue : (close > dayOpen ? color.green : (close < dayOpen ? color.red : color.blue))
 plot(showClose    ? close    : na, title="Close", color=closeColor,   linewidth=2)
@@ -382,3 +414,48 @@ else if (weekBull and dayBear) or (weekBear and dayBull)
     bg := mixedColor
 
 bgcolor(showBiasBg ? bg : na, title="Bias Background")
+
+// =============================================================================
+// BIAS LABEL — top-right composite of POC structure + position
+// =============================================================================
+// BULLISH only when both POC trend (last 3 sessions, using developing POC as
+// "today" during RTH) AND close-vs-current-POC agree on direction. Same for
+// BEARISH. Anything else → NEUTRAL, including the transitional case where
+// structure says one thing but price has already rolled the other way (early
+// reversal signal — exactly when you want to be cautious).
+var table biasTable = table.new(position.top_right, 1, 1, border_width=1, frame_color=color.new(color.black, 60))
+
+if showBiasTable and barstate.islast
+    int n_entries = array.size(poc_entries)
+    bool have_dev = is_rth and not na(developing_poc)
+    int dev_offset = have_dev ? 0 : 1
+
+    float p3 = have_dev ? developing_poc : (n_entries >= 1 ? array.get(poc_entries, n_entries - 1).poc : na)
+    float p2 = (n_entries >= 1 + dev_offset) ? array.get(poc_entries, n_entries - 1 - dev_offset).poc : na
+    float p1 = (n_entries >= 2 + dev_offset) ? array.get(poc_entries, n_entries - 2 - dev_offset).poc : na
+
+    int struct_score = 0
+    if not na(p1) and not na(p2) and not na(p3)
+        if p3 > p2 and p2 > p1
+            struct_score := 1
+        else if p3 < p2 and p2 < p1
+            struct_score := -1
+
+    float poc_ref = have_dev ? developing_poc : (n_entries >= 1 ? array.last(poc_entries).poc : na)
+    int pos_score = 0
+    if not na(poc_ref)
+        if close > poc_ref
+            pos_score := 1
+        else if close < poc_ref
+            pos_score := -1
+
+    string bias_label = "⚖️ NEUTRAL"
+    color bias_bg = color.new(color.gray, 30)
+    if struct_score == 1 and pos_score == 1
+        bias_label := "🐂 BULLISH"
+        bias_bg := color.new(color.green, 20)
+    else if struct_score == -1 and pos_score == -1
+        bias_label := "🐻 BEARISH"
+        bias_bg := color.new(color.red, 20)
+
+    table.cell(biasTable, 0, 0, bias_label, bgcolor=bias_bg, text_color=color.white, text_size=size.large, text_halign=text.align_center)
