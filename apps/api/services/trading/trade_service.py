@@ -247,6 +247,7 @@ class TradeService:
                 self._trade_logger,
                 exec_repo=self.repos.ibkr_executions,
                 keryx_orders_repo=self.repos.keryx_orders,
+                ibkr_orders_repo=self.repos.ibkr_orders,
             )
             if ibkr_client is not None
             else None

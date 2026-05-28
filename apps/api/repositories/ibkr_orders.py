@@ -215,6 +215,30 @@ class IbkrOrdersRepository(BaseRepository):
         )
         return cast(list[IbkrOrderRow], rows)
 
+    async def get_by_order_ids(self, order_ids: list[int]) -> dict[int, IbkrOrderRow]:
+        """Return ``{ibkr_order_id: row}`` for each id present in the mirror.
+
+        Read path: the bracket-state derivation falls back to the persisted
+        broker mirror when ``IBKRClient.get_order_status`` returns None
+        (typical post-reconnect shape — Filled entries are not re-added to
+        the in-memory cache by ``reqAllOpenOrders``).
+        """
+        if not order_ids:
+            return {}
+        rows = await self.fetch(
+            """
+            SELECT id, ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker, contract_ticker,
+                   action, order_type, quantity, limit_price, aux_price,
+                   tif, ibkr_parent_order_id, transmit, outside_rth,
+                   client_id, status, filled_qty, remaining_qty, avg_fill_price,
+                   submitted_at, last_status_at, created_at, updated_at
+            FROM ibkr_orders
+            WHERE ibkr_order_id = ANY($1::bigint[])
+            """,
+            order_ids,
+        )
+        return {int(r["ibkr_order_id"]): cast(IbkrOrderRow, r) for r in rows}
+
     async def get_mirror_refresh_candidates(self) -> list[IbkrOrderRow]:
         """Rows the reconciler should refresh against ``ib.get_open_orders()``.
 

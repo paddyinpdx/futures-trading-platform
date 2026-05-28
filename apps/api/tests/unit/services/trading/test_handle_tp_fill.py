@@ -164,13 +164,21 @@ async def _create_open_trade(
                     mirror_status = "Cancelled" if role == "stop_loss" else "Filled"
                 else:
                     mirror_status = "Filled" if role == "entry" else "Submitted"
+                # IBKR contract: Filled has filled=qty/remaining=0; everything
+                # else has filled=0/remaining=qty. derive_bracket_state reads
+                # both fields to distinguish "filled" from "cancelled before
+                # fill" — a Filled row with filled=0 wrongly derives the
+                # bracket to 'cancelled' once the broker-mirror fallback in
+                # derive_state_for_bracket consults this table.
+                mirror_filled = spec["quantity"] if mirror_status == "Filled" else 0
+                mirror_remaining = 0 if mirror_status == "Filled" else spec["quantity"]
                 await conn.execute(
                     """
                     INSERT INTO ibkr_orders (
                         ibkr_perm_id, ibkr_order_id, keryx_trade_id, ticker,
                         action, order_type, quantity, status,
                         filled_qty, remaining_qty, submitted_at, last_status_at
-                    ) VALUES ($1, $2, $3, 'MES', 'BUY', $4, $5, $6, 0, 0, NOW(), NOW())
+                    ) VALUES ($1, $2, $3, 'MES', 'BUY', $4, $5, $6, $7, $8, NOW(), NOW())
                     """,
                     secrets.randbits(62),
                     oid,
@@ -178,6 +186,8 @@ async def _create_open_trade(
                     otype,
                     spec["quantity"],
                     mirror_status,
+                    mirror_filled,
+                    mirror_remaining,
                 )
     return trade_id
 
@@ -470,8 +480,13 @@ class TestHandleManualCloseFill:
     async def test_partial_flatten_picks_lowest_tp_rank_bracket(self, unit_db_pool):
         """Trade with 2 brackets (tp_rank=0,1), user flattens 1 contract.
         Bracket 0 (closer TP) gets marked closed; bracket 1 (runner) stays open.
+
+        mirror_terminal=False so SL+TP are seeded Submitted (alive). The
+        default seeds them terminal for closure_ready convenience, but this
+        path's contract is "cancels still-live SL+TP" — derive must see the
+        brackets as open or the bracket-cleanup loop short-circuits.
         """
-        trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2, mirror_terminal=False)
         try:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")

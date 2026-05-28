@@ -146,6 +146,7 @@ class TestEntryFillCallbackWiring:
             logger,
             exec_repo=repos.ibkr_executions,
             keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
         )
 
         # Place native brackets so keryx_brackets rows exist with order IDs.
@@ -190,6 +191,7 @@ class TestEntryFillCallbackWiring:
             logger,
             exec_repo=repos.ibkr_executions,
             keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
         )
 
         trade = await repo.get_trade_by_id(trade_id)

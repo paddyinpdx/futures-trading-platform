@@ -120,6 +120,7 @@ def _make_controller(pool, ibkr) -> BracketController:
         TradeLogger(repos),
         exec_repo=repos.ibkr_executions,
         keryx_orders_repo=repos.keryx_orders,
+        ibkr_orders_repo=repos.ibkr_orders,
     )
 
 
@@ -172,6 +173,7 @@ async def test_request_close_short_circuits_when_remaining_none():
         logger,
         exec_repo=MagicMock(),
         keryx_orders_repo=MagicMock(),
+        ibkr_orders_repo=MagicMock(),
     )
     snapshot = {
         "id": uuid4(),

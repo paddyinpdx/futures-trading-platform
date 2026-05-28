@@ -76,6 +76,7 @@ from utils.transformers import safe_jsonb
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
     from repositories.ibkr_executions import IbkrExecutionsRepository
+    from repositories.ibkr_orders import IbkrOrdersRepository
     from repositories.keryx_orders import KeryxOrdersRepository
     from repositories.trades import TradeRepository
     from services.trading.trade_logger import TradeLogger
@@ -170,6 +171,7 @@ class BracketController:
         trade_logger: TradeLogger,
         exec_repo: "IbkrExecutionsRepository",
         keryx_orders_repo: "KeryxOrdersRepository",
+        ibkr_orders_repo: "IbkrOrdersRepository",
     ) -> None:
         self._ibkr = ibkr
         self._trade_repo = trade_repo
@@ -179,6 +181,8 @@ class BracketController:
         # the reconciler can compare intent vs broker state without
         # silently rolling back operator edits.
         self._keryx_orders_repo = keryx_orders_repo
+        # Broker mirror — fallback for cache misses in derive_state_for_bracket.
+        self._ibkr_orders_repo = ibkr_orders_repo
 
         self._modify_queues: dict[UUID, asyncio.Queue[_ModifyRequest]] = {}
         self._modify_workers: dict[UUID, asyncio.Task[None]] = {}
@@ -194,12 +198,13 @@ class BracketController:
     async def derive_state_for_bracket(self, bracket: BracketRow) -> BracketStateValue:
         """Resolve the canonical per-bracket lifecycle state.
 
-        Loads the bracket's keryx_orders legs + the corresponding
-        broker rows from IBKRClient (single round trip via get_open_orders),
-        then calls bracket_state_derivation.derive_bracket_state.
+        Loads the bracket's keryx_orders legs + the corresponding broker
+        rows (IBKRClient cache first, ibkr_orders DB mirror for cache
+        misses — the post-reconnect shape where reqAllOpenOrders only
+        re-adds ALIVE orders, leaving Filled entries invisible to
+        get_order_status), then calls bracket_state_derivation.derive_bracket_state.
 
-        Returns 'pending' when no intent rows have been written yet, which
-        matches the pre-migration default value of the dropped column.
+        Returns 'pending' when no intent rows have been written yet.
         """
         intents = cast(
             list[BracketIntent],
@@ -219,6 +224,31 @@ class BracketController:
                 continue
             if status is not None:
                 broker_orders[int(oid)] = cast(BrokerOrderState, dict(status))
+
+        # Cache wins when both sources have a row; mirror fills the gaps.
+        missing = [
+            int(oid)
+            for intent in intents
+            if (oid := intent.get("ibkr_order_id")) is not None and int(oid) not in broker_orders
+        ]
+        if missing:
+            try:
+                mirror = await self._ibkr_orders_repo.get_by_order_ids(missing)
+            except Exception as e:  # noqa: BLE001 - DB blip → treat as unknown
+                log_warning(
+                    f"derive_state_for_bracket: ibkr_orders fallback failed for oids {missing}: {e}"
+                )
+                mirror = {}
+            for oid, row in mirror.items():
+                broker_orders[oid] = cast(
+                    BrokerOrderState,
+                    {
+                        "ibkr_order_id": oid,
+                        "status": row.get("status") or "",
+                        "filled": float(row.get("filled_qty") or 0),
+                        "remaining": float(row.get("remaining_qty") or 0),
+                    },
+                )
 
         return derive_bracket_state(bracket, intents, broker_orders)
 

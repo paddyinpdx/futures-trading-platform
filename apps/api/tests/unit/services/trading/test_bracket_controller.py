@@ -140,6 +140,7 @@ async def controller(db, mock_ibkr):
         logger,
         exec_repo=repos.ibkr_executions,
         keryx_orders_repo=repos.keryx_orders,
+        ibkr_orders_repo=repos.ibkr_orders,
     )
 
 
@@ -979,6 +980,61 @@ async def _open_trade_with_brackets(controller, mock_ibkr, db) -> UUID:
             trade_id, b["ibkr_entry_order_id"], fill_qty=1, fill_price=6000.0
         )
     return trade_id
+
+
+class TestDeriveStateFallsBackToMirror:
+    """Post-reconnect cache misses fall back to the ibkr_orders DB mirror."""
+
+    async def test_filled_entry_in_mirror_with_alive_children_derives_open(
+        self, controller, mock_ibkr, db
+    ):
+        trade_id = await _insert_trade(db, status="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
+        brackets = await _brackets_for_trade(db, trade_id)
+        bracket = brackets[0]
+        entry_oid = int(bracket["ibkr_entry_order_id"])
+        stop_oid = int(bracket["ibkr_stop_order_id"])
+        tp_oid = int(bracket["ibkr_tp_order_id"])
+
+        async def _status(oid):
+            oid = int(oid)
+            if oid == entry_oid:
+                return None  # cache miss — filled entry evicted post-reconnect
+            if oid in (stop_oid, tp_oid):
+                return {"status": "Submitted", "filled": 0.0, "remaining": 1.0}
+            return None
+
+        mock_ibkr.get_order_status = AsyncMock(side_effect=_status)
+
+        await db.execute(
+            """
+            INSERT INTO ibkr_orders (
+                ibkr_perm_id, ibkr_order_id, ticker, action, order_type,
+                quantity, status, filled_qty, remaining_qty,
+                submitted_at, last_status_at
+            ) VALUES ($1, $2, 'MES', 'BUY', 'MKT', 1,
+                      'Filled', 1, 0, NOW(), NOW())
+            """,
+            entry_oid * 100,
+            entry_oid,
+        )
+
+        state = await controller.derive_state_for_bracket(bracket)
+        assert state == "open", state
+
+    async def test_no_mirror_row_for_missing_entry_still_pending(self, controller, mock_ibkr, db):
+        """Mirror has no row either → truly unknown → 'pending' (unchanged
+        behavior). The fallback is non-destructive."""
+        trade_id = await _insert_trade(db, status="pending", quantity=2)
+        trade = await _trade_state(db, trade_id)
+        await controller.submit_bracket(trade, stop_price=5990.0)
+        bracket = (await _brackets_for_trade(db, trade_id))[0]
+
+        mock_ibkr.get_order_status = AsyncMock(return_value=None)
+
+        state = await controller.derive_state_for_bracket(bracket)
+        assert state == "pending", state
 
 
 class TestRequestModify:

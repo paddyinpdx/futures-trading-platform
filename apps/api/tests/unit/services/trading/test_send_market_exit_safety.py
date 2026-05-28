@@ -224,6 +224,7 @@ def _make_controller(pool, ibkr) -> BracketController:
         TradeLogger(repos),
         exec_repo=repos.ibkr_executions,
         keryx_orders_repo=repos.keryx_orders,
+        ibkr_orders_repo=repos.ibkr_orders,
     )
 
 

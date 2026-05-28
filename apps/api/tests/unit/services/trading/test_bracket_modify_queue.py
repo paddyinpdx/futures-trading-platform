@@ -79,6 +79,7 @@ async def controller(db, mock_ibkr):
         logger,
         exec_repo=repos.ibkr_executions,
         keryx_orders_repo=repos.keryx_orders,
+        ibkr_orders_repo=repos.ibkr_orders,
     )
 
 

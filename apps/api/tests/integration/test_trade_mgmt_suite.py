@@ -780,6 +780,42 @@ class TestModifyStopLoss:
         assert r.status_code == 400, r.text
         assert fake.total_broker_calls == 0, fake.calls
 
+    async def test_modify_stop_after_filled_entry_evicted_from_cache(self, app):
+        """Regression: post-reconnect, the Filled entry is gone from
+        `IBKRClient._ibkr_trades_cache` (reqAllOpenOrders only returns alive
+        orders). SL/TP children are still alive at IBKR and in the cache.
+        The DB mirror `ibkr_orders` still has the entry's Filled row.
+
+        Before the derive-fallback fix, derive_state_for_bracket only
+        consults the in-memory cache, sees entry_broker=None, and returns
+        'pending' for every bracket → _perform_modify returns "no live
+        brackets to modify" → router maps to HTTP 409. After the fix,
+        derive_state_for_bracket merges the ibkr_orders mirror into
+        broker_orders, sees the entry as Filled, and the bracket derives
+        to 'open' → modify reaches the broker."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, stop=28900.00)
+        sl_oids = await _order_ids(main, trade_id, "stop_loss")
+        entry_oids = await _order_ids(main, trade_id, "entry")
+        assert len(sl_oids) == 2 and len(entry_oids) == 2
+
+        # Simulate post-reconnect: cache lost the Filled entries; SL/TP are
+        # still cached (alive at broker, would be re-added by
+        # reqAllOpenOrders). The ibkr_orders DB mirror keeps the Filled
+        # entry rows (persisted by IBKREventService at fill time).
+        ibkr_cache = main._get_ibkr_client()._ibkr_trades_cache
+        for oid in entry_oids:
+            ibkr_cache.pop(oid, None)
+        fake.reset_call_counts()
+
+        r = await client.patch(
+            f"/trades/{trade_id}/price-stop-loss",
+            json={"price_stop_loss": 28910.00},
+        )
+        assert r.status_code == 200, r.text
+        assert fake.calls["modify"] >= 2, fake.calls
+        assert _fake_prices(fake, sl_oids, "auxPrice") == [28910.00, 28910.00]
+
 
 # =====================================================================
 # UPDATE PENDING — PATCH /trades/{id}/pending

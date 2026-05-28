@@ -144,6 +144,7 @@ async def _open_trade_with_brackets(db, ibkr) -> tuple[UUID, BracketController]:
         logger,
         exec_repo=repos.ibkr_executions,
         keryx_orders_repo=repos.keryx_orders,
+        ibkr_orders_repo=repos.ibkr_orders,
     )
 
     trade = await _trade_state(db, trade_id)

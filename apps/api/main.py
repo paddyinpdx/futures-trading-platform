@@ -229,6 +229,7 @@ async def get_db_pool():
                         trading_engine._trade_logger,
                         exec_repo=trading_engine.repos.ibkr_executions,
                         keryx_orders_repo=trading_engine.repos.keryx_orders,
+                        ibkr_orders_repo=trading_engine.repos.ibkr_orders,
                     )
 
                     # Initialize IBKR execution service for fill capture
