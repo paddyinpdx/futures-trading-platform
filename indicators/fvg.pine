@@ -343,6 +343,11 @@ show5mZones = input.bool(false, "Show 5m Zones Overlay", group="Detection",
 show15mZones = input.bool(false, "Show 15m Zones Overlay", group="Detection",
     tooltip="Detect and render 15m FVG zones for additional context. Visual only — not used for trade detection.")
 
+showFilledZones = input.bool(false, "Show Filled Zones", group="Detection",
+    tooltip="When on, a zone that fills isn't deleted — its box is restyled (dotted border, extra-faded fill) and frozen at the fill bar so you can see where prior FVGs were consumed. Trade logic is unaffected (the zone is still excluded from tracking). Visual only.")
+filledZoneDays = input.int(5, "Filled Zone History (trading days)", group="Detection", minval=1,
+    tooltip="How many trading days a filled zone box is retained before being pruned. Bounds the box count so retained fills don't accumulate indefinitely.")
+
 bullColor = input.color(color.new(color.green, 85), "Demand FVG", group="Colors")
 bullBorder = input.color(color.new(color.green, 60), "Demand Border", group="Colors")
 bearColor = input.color(color.new(color.red, 85), "Supply FVG", group="Colors")
@@ -415,6 +420,13 @@ var array<FvgZone> bull15mZones = array.new<FvgZone>()
 var array<ZoneVis>     bull15mVis   = array.new<ZoneVis>()
 var array<FvgZone> bear15mZones = array.new<FvgZone>()
 var array<ZoneVis>     bear15mVis   = array.new<ZoneVis>()
+
+// Retained filled-zone boxes (visual only, decoupled from the logic arrays
+// above so trade detection is untouched). filledBoxDays tags each box with the
+// trading-day index at fill so the midnight-reset prune can age them out.
+var array<box> filledBoxes    = array.new<box>()
+var array<int> filledBoxDays  = array.new<int>()
+var int        tradingDayCount = 0
 
 // Parallel direction trackers. Each handles its own direction's zones; they
 // share only day-level dedup state (alertedZones, todayDirection) and the
@@ -562,6 +574,13 @@ if isNewDay
     todayDirection := 0
     bullSuppressedAlertId := na
     bearSuppressedAlertId := na
+    tradingDayCount += 1
+    if array.size(filledBoxes) > 0
+        for i = array.size(filledBoxes) - 1 to 0
+            if tradingDayCount - array.get(filledBoxDays, i) >= filledZoneDays
+                box.delete(array.get(filledBoxes, i))
+                array.remove(filledBoxes, i)
+                array.remove(filledBoxDays, i)
 
 // ============================================================================
 // EXTREME BREACH — reset todayDirection so the opposite direction can fire,
@@ -907,6 +926,30 @@ if barstate.isconfirmed or barstate.islast
         pending15mBullDetectTime := na
         pending15mBearDetectTime := na
 
+// Retire a filled zone's visuals. Always disposes the penetration overlay and
+// boundary labels. When keepFilled is on, the zone box is restored to its full
+// bounds (it was shrunk to z.deepest during partial fill), restyled with a
+// dotted border (same fill transparency as active zones), frozen at the fill
+// bar, and retained in filledBoxes for later
+// pruning; otherwise the box is deleted outright. The FvgZone/ZoneVis array
+// removal stays at the call site since the arrays differ per source TF.
+f_retire_zone(box bx, box penBox, label lblT, label lblB, float zLow, float zHigh, bool isSupply, bool keepFilled) =>
+    if not na(penBox)
+        box.delete(penBox)
+    label.delete(lblT)
+    label.delete(lblB)
+    if keepFilled
+        box.set_top(bx, zHigh)
+        box.set_bottom(bx, zLow)
+        box.set_extend(bx, extend.none)
+        box.set_right(bx, time)
+        box.set_border_style(bx, line.style_dotted)
+        box.set_bgcolor(bx, isSupply ? bearColor : bullColor)
+        array.push(filledBoxes, bx)
+        array.push(filledBoxDays, tradingDayCount)
+    else
+        box.delete(bx)
+
 // ============================================================================
 // ZONE FILL PROCESSING — call lib's update; remove visuals on fill
 // ============================================================================
@@ -932,11 +975,7 @@ if barstate.isconfirmed or barstate.islast
                 fvgFillBullPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel
                 alert(fvgFillBullPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgFillBullPayload)
-                box.delete(v.bx)
-                if not na(v.penBox)
-                    box.delete(v.penBox)
-                label.delete(v.lblT)
-                label.delete(v.lblB)
+                f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
                 array.remove(bullishZones, i)
                 array.remove(bullVis, i)
                 if enableLogging
@@ -976,11 +1015,7 @@ if barstate.isconfirmed or barstate.islast
                 fvgFillBearPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel
                 alert(fvgFillBearPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgFillBearPayload)
-                box.delete(v.bx)
-                if not na(v.penBox)
-                    box.delete(v.penBox)
-                label.delete(v.lblT)
-                label.delete(v.lblB)
+                f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
                 array.remove(bearishZones, i)
                 array.remove(bearVis, i)
                 if enableLogging
@@ -1017,11 +1052,7 @@ if barstate.isconfirmed or barstate.islast
                 else
                     box.set_bottom(v.penBox, z.deepest)
             if justFilled
-                box.delete(v.bx)
-                if not na(v.penBox)
-                    box.delete(v.penBox)
-                label.delete(v.lblT)
-                label.delete(v.lblB)
+                f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
                 array.remove(bull5mZones, i)
                 array.remove(bull5mVis, i)
                 if enableLogging
@@ -1040,11 +1071,7 @@ if barstate.isconfirmed or barstate.islast
                 else
                     box.set_top(v.penBox, z.deepest)
             if justFilled
-                box.delete(v.bx)
-                if not na(v.penBox)
-                    box.delete(v.penBox)
-                label.delete(v.lblT)
-                label.delete(v.lblB)
+                f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
                 array.remove(bear5mZones, i)
                 array.remove(bear5mVis, i)
                 if enableLogging
@@ -1063,11 +1090,7 @@ if barstate.isconfirmed or barstate.islast
                 else
                     box.set_bottom(v.penBox, z.deepest)
             if justFilled
-                box.delete(v.bx)
-                if not na(v.penBox)
-                    box.delete(v.penBox)
-                label.delete(v.lblT)
-                label.delete(v.lblB)
+                f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
                 array.remove(bull15mZones, i)
                 array.remove(bull15mVis, i)
                 if enableLogging
@@ -1086,11 +1109,7 @@ if barstate.isconfirmed or barstate.islast
                 else
                     box.set_top(v.penBox, z.deepest)
             if justFilled
-                box.delete(v.bx)
-                if not na(v.penBox)
-                    box.delete(v.penBox)
-                label.delete(v.lblT)
-                label.delete(v.lblB)
+                f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
                 array.remove(bear15mZones, i)
                 array.remove(bear15mVis, i)
                 if enableLogging
