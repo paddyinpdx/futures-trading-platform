@@ -1,0 +1,369 @@
+//@version=6
+indicator("PB Weekly Structure", shorttitle="PB Weekly Structure", overlay=false, max_lines_count=500, max_labels_count=500, max_boxes_count=500)
+
+// =============================================================================
+// PURPOSE
+// =============================================================================
+// Sub-pane "general bias" workspace. Direct v6 port of an old v3 indicator
+// that plots weekly + daily reference levels and tints the pane by bias.
+//
+//   REFERENCES PLOTTED IN PANE:
+//     - W.O. (weekly open)     thick black line
+//     - W.H. / W.L.            green / red circles (developing week H/L)
+//     - D.O. (daily open)      silver line
+//     - D.H. / D.L.            purple / yellow crosses (developing day H/L)
+//     - Close                  blue line (current bar's close)
+//
+//   CROSSOVER MARKERS — triangles when Close crosses W.O. (black) or D.O.
+//   (aqua). Inflection flags.
+//
+//   BIAS BACKGROUND (single bgcolor, 50% transp):
+//     - Green   close > W.O. AND close > D.O.    both TFs bull
+//     - Red     close < W.O. AND close < D.O.    both TFs bear
+//     - Yellow  mixed                             one TF fighting the other
+//     - none    close equals an open, or open is na
+//
+// No webhook. Operator-visual only.
+
+// =============================================================================
+// INPUTS
+// =============================================================================
+showWeekRefs      = input.bool(true, "Show Weekly H/L/O",                 group="Display")
+showDayRefs       = input.bool(true, "Show Daily H/L/O",                  group="Display")
+showPoc           = input.bool(true, "Show Prior RTH POC",                group="Display",
+     tooltip="Previous RTH session's Point of Control (highest-volume price). Each day's POC is a separate horizontal segment — segments don't connect between days; migration is visible from segment-to-segment level. POC built from 1m sub-bars during RTH (06:30-13:00 PT) with fallback to chart-TF distribution on older bars.")
+showClose         = input.bool(true, "Show Close Line",                   group="Display")
+showCrossovers    = input.bool(true, "Show W.O. Crossover Triangles",     group="Display")
+showBiasBg        = input.bool(true, "Show Bias Background Tint",         group="Display",
+     tooltip="Green = close above BOTH W.O. and D.O. Red = below both. Yellow = mixed (transitional).")
+showWeekSeparator = input.bool(true, "Show Week Separator (Sun 15:00 PT)",group="Display")
+showGaps          = input.bool(true, "Show RTH Gap Boxes",                group="Display",
+     tooltip="Gray translucent box spanning today's RTH-open gap (vs the prior RTH session's H/L). Box extends right until the gap fills (price reaches the prior-RTH boundary), then disappears.")
+
+bullColor  = input.color(color.new(color.green,  60), "Bull Background",  group="Colors")
+bearColor  = input.color(color.new(color.red,    60), "Bear Background",  group="Colors")
+mixedColor = input.color(color.new(color.yellow, 60), "Mixed Background", group="Colors")
+
+// =============================================================================
+// DATA REQUESTS
+// =============================================================================
+[weekOpen, weekHigh, weekLow] = request.security(syminfo.tickerid, "W", [open, high, low], lookahead=barmerge.lookahead_on)
+[dayOpen, dayHigh, dayLow]    = request.security(syminfo.tickerid, "D", [open, high, low], lookahead=barmerge.lookahead_on)
+
+// 1m sub-bars for POC + precise RTH H/L/open. security_lower_tf reaches back
+// a limited window; older chart bars return empty and fall back to coarse
+// chart-TF distribution for POC (gap detection is skipped without sub-bars).
+[ltf_opens, ltf_highs, ltf_lows, ltf_vols, ltf_times] = request.security_lower_tf(syminfo.tickerid, "1", [open, high, low, volume, time], ignore_invalid_timeframe=true)
+
+// =============================================================================
+// WEEK SEPARATOR — vertical line at Sun 15:00 PT (CME Globex week start)
+// =============================================================================
+PT = "America/Los_Angeles"
+dow = dayofweek(time, PT)  // 1=Sun, 2=Mon, ..., 7=Sat
+sun_15pm = timestamp(PT, year(time, PT), month(time, PT), dayofmonth(time, PT) - (dow - 1), 15, 0)
+trading_week_start_ts = (dow == 1 and hour(time, PT) < 15) ? sun_15pm - 7 * 86400000 : sun_15pm
+new_week = barstate.isconfirmed and not na(trading_week_start_ts[1]) and trading_week_start_ts != trading_week_start_ts[1]
+
+if new_week and showWeekSeparator
+    line.new(bar_index, 0.0, bar_index, 1.0, color=color.black, width=2, extend=extend.both, xloc=xloc.bar_index)
+
+// =============================================================================
+// POC — per-RTH-session volume profile, day-over-day migration colored
+// =============================================================================
+// Bins 1m volume by price level during RTH, snapshots POC at RTH close, then
+// retains that value (as prior_poc) until the next close. Color is set at the
+// moment of snapshot — compares new POC to the prior one — and stays constant
+// for the day. Algorithm copied from indicators/volume-profile-levels.pine.
+is_rth     = not na(time(timeframe.period, "0630-1300", PT))
+was_rth    = is_rth[1] == true
+is_rth_start = is_rth and not was_rth
+is_rth_end   = was_rth and not is_rth
+
+type POCEntry
+    float poc
+    bool  tagged         = false
+    bool  confirmed_vpoc = false
+    label vpoc_label     = na
+    line  connector      = na
+    int   right_edge_bar = na
+
+var map<float, float>   vol_map = map.new<float, float>()
+var float               total_vol = 0.0
+var float               prior_poc = na
+var array<POCEntry>     poc_entries = array.new<POCEntry>()
+
+add_bar_to_profile(float bar_low, float bar_high, float bar_vol) =>
+    float lo = math.round(bar_low / syminfo.mintick) * syminfo.mintick
+    float hi = math.round(bar_high / syminfo.mintick) * syminfo.mintick
+    int num_levels = math.max(1, math.round((hi - lo) / syminfo.mintick) + 1)
+    float vol_per_level = bar_vol / num_levels
+    for i = 0 to num_levels - 1
+        float p = lo + i * syminfo.mintick
+        float existing = vol_map.contains(p) ? vol_map.get(p) : 0.0
+        vol_map.put(p, existing + vol_per_level)
+
+if is_rth_start
+    vol_map.clear()
+    total_vol := 0.0
+
+if is_rth
+    int m = array.size(ltf_vols)
+    if m > 0
+        float bar_total = 0.0
+        for k = 0 to m - 1
+            t = array.get(ltf_times, k)
+            if not na(t)
+                mins_pt = hour(t, PT) * 60 + minute(t, PT)
+                if mins_pt >= 390 and mins_pt < 780
+                    float bl = array.get(ltf_lows, k)
+                    float bh = array.get(ltf_highs, k)
+                    float v  = array.get(ltf_vols, k)
+                    if not na(v) and not na(bl) and not na(bh)
+                        add_bar_to_profile(bl, bh, v)
+                        bar_total += v
+        total_vol += bar_total
+    else if not na(volume) and not na(low) and not na(high)
+        add_bar_to_profile(low, high, volume)
+        total_vol += volume
+
+// Tag monitoring (RTH only): any untagged POC entry whose price is inside the
+// current bar's range gets tagged. If the entry had already been confirmed a
+// VPOC (touched later than the next-RTH-end window), clear the VPOC label —
+// it's no longer virgin.
+if is_rth and array.size(poc_entries) > 0
+    for p in poc_entries
+        if not p.tagged and not na(p.poc) and high >= p.poc and low <= p.poc
+            p.tagged := true
+            if p.confirmed_vpoc
+                p.confirmed_vpoc := false
+                if not na(p.vpoc_label)
+                    label.delete(p.vpoc_label)
+                    p.vpoc_label := na
+
+// At RTH end: confirm any still-untagged prior POCs as VPOCs (drop the 🎯 label
+// at the right edge of their segment), THEN compute today's POC and push it.
+if is_rth_end
+    if array.size(poc_entries) > 0
+        for p in poc_entries
+            if not p.confirmed_vpoc and not p.tagged
+                p.confirmed_vpoc := true
+                if showPoc
+                    p.vpoc_label := label.new(bar_index - 1, p.poc, "VPOC 🎯",
+                         style=label.style_label_left,
+                         color=color.new(color.white, 100),
+                         textcolor=color.orange,
+                         size=size.normal)
+
+    if total_vol > 0
+        prices = vol_map.keys()
+        n = prices.size()
+        if n > 0
+            float max_vol = 0.0
+            float poc_price = 0.0
+            for i = 0 to n - 1
+                p = prices.get(i)
+                v = vol_map.get(p)
+                if v > max_vol
+                    max_vol := v
+                    poc_price := p
+
+            // Cap the prior entry's right edge at bar_index - 1 (last bar of
+            // its segment, just before this RTH end's gap). Then connect the
+            // PRIOR-PRIOR entry's right edge to the prior entry's right edge
+            // with an orange dotted line — i.e., the connector links the two
+            // most recent completed segments' right ends.
+            if array.size(poc_entries) > 0 and showPoc
+                prior_entry = array.last(poc_entries)
+                prior_entry.right_edge_bar := bar_index - 1
+                if array.size(poc_entries) >= 2
+                    pp = array.get(poc_entries, array.size(poc_entries) - 2)
+                    if not na(pp.right_edge_bar)
+                        prior_entry.connector := line.new(pp.right_edge_bar, pp.poc, prior_entry.right_edge_bar, prior_entry.poc, color=color.orange, width=3, style=line.style_dotted)
+
+            prior_poc := poc_price
+            np = POCEntry.new()
+            np.poc := poc_price
+            array.push(poc_entries, np)
+            if array.size(poc_entries) > 50
+                old = array.shift(poc_entries)
+                if not na(old.vpoc_label)
+                    label.delete(old.vpoc_label)
+                if not na(old.connector)
+                    line.delete(old.connector)
+
+// =============================================================================
+// RTH GAPS — gray translucent box from today's RTH open to prior RTH H/L
+// =============================================================================
+// At RTH session start, compare today's open to prior RTH's H/L. If outside
+// the prior range, draw a gray box spanning the gap, extending right until
+// price reaches the prior boundary (gap fill). Same logic as KDL on the main
+// chart, simplified (no labels, no alerts).
+type GapEntry
+    string dir
+    float  fill_price
+    box    gap_box
+    label  gap_label = na
+    bool   filled = false
+
+var float curr_rth_high = na
+var float curr_rth_low  = na
+var float curr_rth_open = na
+var float prev_rth_high = na
+var float prev_rth_low  = na
+var bool  gap_drawn_today = false
+var array<GapEntry> gap_entries = array.new<GapEntry>()
+
+// Reset per-session tracking at RTH start (chart-TF).
+if is_rth_start
+    curr_rth_high := na
+    curr_rth_low  := na
+    curr_rth_open := na
+    gap_drawn_today := false
+
+// Track RTH H/L and capture the RTH open. Precise path: 1m sub-bars filtered
+// to [06:30, 13:00) PT. Fallback (older history beyond sub-bar lookback):
+// chart-TF data, less precise but always available.
+if is_rth
+    if array.size(ltf_times) > 0
+        for i = 0 to array.size(ltf_times) - 1
+            t = array.get(ltf_times, i)
+            if not na(t)
+                mins_pt = hour(t, PT) * 60 + minute(t, PT)
+                if mins_pt >= 390 and mins_pt < 780
+                    bh = array.get(ltf_highs, i)
+                    bl = array.get(ltf_lows, i)
+                    if not na(bh)
+                        curr_rth_high := na(curr_rth_high) ? bh : math.max(curr_rth_high, bh)
+                    if not na(bl)
+                        curr_rth_low  := na(curr_rth_low)  ? bl : math.min(curr_rth_low,  bl)
+                    if na(curr_rth_open)
+                        bo = array.get(ltf_opens, i)
+                        if not na(bo)
+                            curr_rth_open := bo
+    else
+        if not na(high)
+            curr_rth_high := na(curr_rth_high) ? high : math.max(curr_rth_high, high)
+        if not na(low)
+            curr_rth_low  := na(curr_rth_low)  ? low  : math.min(curr_rth_low,  low)
+        if is_rth_start and na(curr_rth_open) and not na(open)
+            curr_rth_open := open
+
+if is_rth_end
+    prev_rth_high := curr_rth_high
+    prev_rth_low  := curr_rth_low
+
+// Gap detection: fires once per day on the confirmed bar, after the 06:30 PT
+// open is captured AND a prior RTH H/L exists to compare against.
+if showGaps and not gap_drawn_today and not na(curr_rth_open) and not na(prev_rth_high) and not na(prev_rth_low) and barstate.isconfirmed
+    string gap_dir = "none"
+    float  fill_price = na
+    if curr_rth_open > prev_rth_high
+        gap_dir := "up"
+        fill_price := prev_rth_high
+    else if curr_rth_open < prev_rth_low
+        gap_dir := "down"
+        fill_price := prev_rth_low
+
+    if gap_dir != "none"
+        float box_top    = gap_dir == "up" ? curr_rth_open : fill_price
+        float box_bottom = gap_dir == "up" ? fill_price    : curr_rth_open
+        float gap_pts = math.abs(curr_rth_open - fill_price)
+        int   m = month(time, PT)
+        int   d = dayofmonth(time, PT)
+        string date_str = (m < 10 ? "0" : "") + str.tostring(m) + "/" + (d < 10 ? "0" : "") + str.tostring(d)
+        string label_text = "Gap " + (gap_dir == "up" ? "Up" : "Down") + " " + str.tostring(gap_pts, "#.##") + "pts on " + date_str
+
+        ge = GapEntry.new()
+        ge.dir := gap_dir
+        ge.fill_price := fill_price
+        ge.gap_box := box.new(bar_index, box_top, bar_index, box_bottom,
+             bgcolor=color.new(color.gray, 70),
+             border_color=color.new(color.gray, 100),
+             border_width=1,
+             extend=extend.right)
+        ge.gap_label := label.new(bar_index, (box_top + box_bottom) / 2.0, label_text,
+             style=label.style_label_left,
+             color=color.new(color.white, 100),
+             textcolor=color.black,
+             size=size.small)
+        array.push(gap_entries, ge)
+        if array.size(gap_entries) > 10
+            old = array.shift(gap_entries)
+            if not na(old.gap_box)
+                box.delete(old.gap_box)
+            if not na(old.gap_label)
+                label.delete(old.gap_label)
+
+    gap_drawn_today := true
+
+// Fill detection during RTH — when price reaches the prior-RTH boundary,
+// delete the box + label and mark filled.
+if is_rth and array.size(gap_entries) > 0
+    for g in gap_entries
+        if not g.filled
+            if (g.dir == "up" and low <= g.fill_price) or (g.dir == "down" and high >= g.fill_price)
+                g.filled := true
+                if not na(g.gap_box)
+                    box.delete(g.gap_box)
+                    g.gap_box := na
+                if not na(g.gap_label)
+                    label.delete(g.gap_label)
+                    g.gap_label := na
+
+// Reposition each unfilled gap label to the current bar so it tracks the
+// right edge of its (extend.right) box.
+if array.size(gap_entries) > 0
+    for g in gap_entries
+        if not g.filled and not na(g.gap_label)
+            label.set_x(g.gap_label, bar_index)
+
+// =============================================================================
+// PLOTS — references first (so bias triangles + bg overlay them)
+// =============================================================================
+plot(showWeekRefs ? weekOpen : na, title="W.O.", color=color.black,  linewidth=2)
+plot(showWeekRefs ? weekHigh : na, title="W.H.", color=color.green,  style=plot.style_circles, linewidth=2)
+plot(showWeekRefs ? weekLow  : na, title="W.L.", color=color.red,    style=plot.style_circles, linewidth=2)
+
+plot(showDayRefs  ? dayOpen  : na, title="D.O.", color=color.blue,   linewidth=2)
+plot(showDayRefs  ? dayHigh  : na, title="D.H.", color=color.green,  style=plot.style_cross, linewidth=2)
+plot(showDayRefs  ? dayLow   : na, title="D.L.", color=color.red,    style=plot.style_cross, linewidth=2)
+
+// Prior RTH POC — flat segment per day, na on the transition bar so segments
+// don't visually connect between days.
+pocPlotValue = is_rth_end ? na : prior_poc
+plot(showPoc      ? pocPlotValue : na, title="Prev RTH POC", color=color.orange, linewidth=3, style=plot.style_linebr)
+
+// Close colored by daily bias: green = above D.O., red = below D.O., blue = D.O. unavailable
+closeColor = na(dayOpen) ? color.blue : (close > dayOpen ? color.green : (close < dayOpen ? color.red : color.blue))
+plot(showClose    ? close    : na, title="Close", color=closeColor,   linewidth=2)
+
+// =============================================================================
+// CROSSOVER MARKERS
+// =============================================================================
+// ta.crossover/crossunder must run unconditionally every bar (CW10002) — they
+// track state across bars. Pre-evaluate, then gate the visual on inputs.
+woCrossOver  = ta.crossover(close, weekOpen)
+woCrossUnder = ta.crossunder(close, weekOpen)
+woCrossUp    = showCrossovers and not na(weekOpen) and woCrossOver
+woCrossDown  = showCrossovers and not na(weekOpen) and woCrossUnder
+
+plotshape(woCrossUp,   title="W.O. Cross Up",   location=location.belowbar, color=color.green, style=shape.triangleup,   size=size.small)
+plotshape(woCrossDown, title="W.O. Cross Down", location=location.abovebar, color=color.red,   style=shape.triangledown, size=size.small)
+
+// =============================================================================
+// BIAS BACKGROUND
+// =============================================================================
+weekBull = not na(weekOpen) and close > weekOpen
+weekBear = not na(weekOpen) and close < weekOpen
+dayBull  = not na(dayOpen)  and close > dayOpen
+dayBear  = not na(dayOpen)  and close < dayOpen
+
+color bg = na
+if weekBull and dayBull
+    bg := bullColor
+else if weekBear and dayBear
+    bg := bearColor
+else if (weekBull and dayBear) or (weekBear and dayBull)
+    bg := mixedColor
+
+bgcolor(showBiasBg ? bg : na, title="Bias Background")
