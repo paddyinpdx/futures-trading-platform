@@ -881,7 +881,11 @@ class TradeAlertTTSSubscriber:
             # that warrant escalation beyond TTS.
             tts_key = tts_key_for_source(event.source)
             if await tts_enabled(tts_key, event.ticker):
-                direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
+                direction_label = {
+                    "bullish": "Bullish",
+                    "bearish": "Bearish",
+                    "neutral": "Neutral",
+                }.get(event.direction or "", "Bearish")
                 if event.source == "VMVTREV":
                     msg = (
                         f"{direction_label} VMVT triple confluence on "
@@ -932,7 +936,11 @@ class TradeAlertTTSSubscriber:
             # screen-takeover). Regime changes happen more often than 3-star
             # confluence and are context, not actionable on their own.
             if event.source == "VMVTREG":
-                direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
+                direction_label = {
+                    "bullish": "Bullish",
+                    "bearish": "Bearish",
+                    "neutral": "Neutral",
+                }.get(event.direction or "", "Bearish")
                 push_title = (
                     f"{direction_label} trend regime change on {event.ticker} at {event.price:.2f}"
                 )

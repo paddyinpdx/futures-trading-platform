@@ -54,11 +54,16 @@ export function getAlertTypeBadgeClasses(
   const upperSource = source?.toUpperCase() ?? ''
   const info = (upperSource ? ALERT_TYPE_MAP[upperSource] : null) ?? FALLBACK
   const isLong = direction === 'long' || direction === 'bullish'
+  const isNeutral = direction === 'neutral'
 
   return {
-    bgColor: isLong ? 'bg-green-500/20' : 'bg-red-500/20',
+    bgColor: isNeutral ? 'bg-slate-500/20' : isLong ? 'bg-green-500/20' : 'bg-red-500/20',
     textColor: info.textColor,
-    borderColor: isLong ? 'border-green-500/30' : 'border-red-500/30',
+    borderColor: isNeutral
+      ? 'border-slate-500/30'
+      : isLong
+      ? 'border-green-500/30'
+      : 'border-red-500/30',
     icon: info.icon,
     label: info.label || (source ?? 'Alert'),
   }

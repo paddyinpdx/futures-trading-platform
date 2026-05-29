@@ -340,7 +340,7 @@ async def handle_trade_alert(
         ):
             direction = parsed.get("direction")
             price = parsed.get("price")
-            if direction and direction in ("bullish", "bearish") and price is not None:
+            if direction and direction in ("bullish", "bearish", "neutral") and price is not None:
                 ts_raw = parsed.get("timestamp")
                 ts_value: datetime | None = None
                 if isinstance(ts_raw, datetime):
