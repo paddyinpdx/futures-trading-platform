@@ -8,27 +8,19 @@ indicator_version = input.string("v1.3", "Indicator Version",
     tooltip="Version tag for this indicator configuration")
 
 // CSV Logging
-group_csv = "CSV Logging"
-use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="CSV Logging",
     tooltip="Enable to generate downloadable CSV from Pine Logs")
-csv_mode = input.string("All", "CSV Mode", options=["All", "Date Range"], group=group_csv,
-    tooltip="'All' logs entire chart history, 'Date Range' logs specific period")
-csv_start_date = input.time(timestamp("2024-12-01 00:00"), "Start Date", group=group_csv)
-csv_end_date = input.time(timestamp("2024-12-31 23:59"), "End Date", group=group_csv)
 
 // Display options
-var session_values = input.bool(true, "Show Session OHLC", group="Session Analysis")
 var input_show_background = input.bool(true, "Show Session Background", group="Display Options")
 var input_show_halfback = input.bool(true, "Show Session Halfback", group="Session Analysis")
 var input_show_initial_balance_period = input.bool(false, "Show Initial Balance Period During RTH Session", group="Session Analysis", tooltip = "The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
 var input_show_avoid_trading_period = input.bool(false, "Show Hours to Avoid Trading", group="Session Analysis")
 var input_show_bar_index_for_rth = input(false, "Show Bar Index for RTH")
-var input_show_pivots = input(false, title = "Show Pivots")
 var input_show_fibs = input(true, title = "Show Fibs")
-var input_show_current_rth_open = input(false, title = "Show Current RTH Open")
-var input_show_prev_rth_open = input(true, title = "Show Prev RTH Open")
-var input_show_prev_rth_close = input(false, title = "Show Prev RTH Close")
+var input_show_rth_opens = input(false, title = "Show RTH Opens")
+var input_show_rth_closes = input(false, title = "Show RTH Closes")
 var input_rth_high_lows_to_show = input.int(3, "Number of RTH Highs/Lows to Show", minval=1, maxval=20)
 
 grp_gaps = "Gap Tracking"
@@ -61,7 +53,6 @@ var time_zone = "America/Los_Angeles"
 if barstate.isfirst
     var string settings_str = na
     settings_str := "show_halfback=" + str.tostring(input_show_halfback)
-    settings_str := settings_str + ",show_pivots=" + str.tostring(input_show_pivots)
     settings_str := settings_str + ",show_fibs=" + str.tostring(input_show_fibs)
     settings_str := settings_str + ",rth_highs_lows_count=" + str.tostring(input_rth_high_lows_to_show)
     utils.log_settings(indicator_version, settings_str)
@@ -100,7 +91,6 @@ var color low_color = color.red
 var color settlement_color = color.maroon
 var color hb_color = color.blue
 var color close_color = color.new(color.black, 60)
-var color pivot_color = color.new(color.orange, 0)
 
 // Plot default style settings
 var on_style = plot.style_circles
@@ -151,13 +141,6 @@ type Session
     float   close_final = na
 
     float   settlement = na
-    float   pivot = na
-    float   r1 = na
-    float   r2 = na
-    float   r3 = na
-    float   s1 = na
-    float   s2 = na
-    float   s3 = na
 
     box     high_low_box
 
@@ -412,14 +395,6 @@ if is_ext
     // The RTH session is done, so for each main value, add to the series for the previous regular market.
     if (is_settlement_time)
         rth.settlement := close[1]
-        // log.info(str.format("RTH high: {0}, low: {1}, close: {2}, pivot: {3}", rth.high_final, rth.low_final, rth.settlement, (rth.high_final + rth.low_final + rth.settlement) / 3))
-        rth.pivot := (rth.high_final + rth.low_final + rth.settlement) / 3
-        rth.r1 := (2 * rth.pivot) - rth.low_final
-        rth.s1 := (2 * rth.pivot) - rth.high_final
-        rth.r2 := rth.pivot + (rth.r1 - rth.s1)
-        rth.s2 := rth.pivot - (rth.r1 - rth.s1)
-        rth.s3 := rth.low_final - 2 * (rth.high_final - rth.pivot)
-        rth.r3 := rth.high_final + 2 * (rth.pivot - rth.low_final)
 
     ext.open := nz(ext.open, open)
     ext.high_curr := math.max(high, nz(ext.high_curr, high))
@@ -465,21 +440,12 @@ if input_show_bar_index_for_rth and is_rth and (bar_index_diff) % 5 == 0
 plot(not na(rth[1]) ? (rth[1]).bar_index_high : na, "Prev RTH High Bar Index", display = display.data_window, precision = 0, color = high_color)
 plot(not na(rth[1]) ? (rth[1]).bar_index_low : na, "Prev RTH Low Bar Index", display = display.data_window, precision = 0, color = low_color)
 
-plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).open_final : na, "Prev RTH Open", color=open_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_rth_opens and not is_htf_chart ? (rth[1]).open_final : na, "Prev RTH Open", color=open_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).high_final : na, "Prev RTH High", color=high_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).low_final : na, "Prev RTH Low", color=low_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) and input_show_rth_closes and not is_htf_chart ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2, display = display.all - display.price_scale)
-
-// Pivot for coming day based on previous RTH.
-plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).r3 : na, "R3", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).r2 : na, "R2", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).r1 : na, "R1", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).pivot : na, "Pivot", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).s1 : na, "S1", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).s2 : na, "S2", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
-plot(not na(rth[1]) and input_show_pivots and not is_htf_chart ? (rth[1]).s3 : na, "S3", color=pivot_color, style=plot.style_cross, linewidth=1, display = display.all - display.price_scale)
 
 price_exceeded_percent(priceToCompare, priceLevel, above = true, percent_threshold = .2) =>
     percent_diff = 0.0
@@ -536,11 +502,11 @@ if barstate.islast
         ib_low_label.delete()
         ib_hb_label.delete()
 
-    if input_show_prev_rth_open and not is_htf_chart
+    if input_show_rth_opens and not is_htf_chart
         utils.update_label(rth_prev_open_label, (rth[1]).open_final, "Prev RTH Open", offset = 23)
     else
         rth_prev_open_label.delete()
-    if input_show_prev_rth_close and not is_htf_chart
+    if input_show_rth_closes and not is_htf_chart
         utils.update_label(rth_prev_close_label, (rth[1]).close_final, "Prev RTH Close", offset = 23)
     else
         rth_prev_close_label.delete()
@@ -548,7 +514,7 @@ if barstate.islast
     utils.emphasize_label(rth_prev_high_label, high_color)
     utils.update_label(rth_prev_low_label, (rth[1]).low_final, "Prev RTH Low", offset = 1)
     utils.emphasize_label(rth_prev_low_label, low_color)
-    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB", offset = is_htf_chart ? 1 : 23)
+    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB", offset = 1)
     utils.emphasize_label(rth_prev_hb_label, hb_color)
     if not is_htf_chart
         utils.update_label(rth_prev_settlement_label, (rth[1]).settlement, "Prev Settlement", offset = 1)
@@ -556,27 +522,10 @@ if barstate.islast
     else
         rth_prev_settlement_label.delete()
 
-    show_pivots_effective = input_show_pivots and not is_htf_chart
-    var rth_r3_label = utils.create_label(show_pivots_effective ? (rth[1]).r3 : na, pivot_color)
-    var rth_r2_label = utils.create_label(show_pivots_effective ? (rth[1]).r2 : na, pivot_color)
-    var rth_r1_label = utils.create_label(show_pivots_effective ? (rth[1]).r1 : na, pivot_color)
-    var rth_pivot_label = utils.create_label(show_pivots_effective ? (rth[1]).pivot : na, pivot_color)
-    var rth_s1_label = utils.create_label(show_pivots_effective ? (rth[1]).s1 : na, pivot_color)
-    var rth_s2_label = utils.create_label(show_pivots_effective ? (rth[1]).s2 : na, pivot_color)
-    var rth_s3_label = utils.create_label(show_pivots_effective ? (rth[1]).s3 : na, pivot_color)
-
-    utils.update_label(rth_pivot_label, show_pivots_effective ? (rth[1]).pivot : na, "Pivot", offset = 23)
-    utils.update_label(rth_s1_label, show_pivots_effective ? (rth[1]).s1 : na, "S1", offset = 23)
-    utils.update_label(rth_s2_label, show_pivots_effective ? (rth[1]).s2 : na, "S2", offset = 23)
-    utils.update_label(rth_s3_label, show_pivots_effective ? (rth[1]).s3 : na, "S3", offset = 23)
-    utils.update_label(rth_r1_label, show_pivots_effective ? (rth[1]).r1 : na, "R1", offset = 23)
-    utils.update_label(rth_r2_label, show_pivots_effective ? (rth[1]).r2 : na, "R2", offset = 23)
-    utils.update_label(rth_r3_label, show_pivots_effective ? (rth[1]).r3 : na, "R3", offset = 23)
-
     var rth_curr_hb_label = utils.create_label(rth.hb_curr, color = color.new(hb_color, 50))
     var rth_curr_open_label = utils.create_label(rth.open, color = color.new(open_color, 50))
 
-    if input_show_current_rth_open and not is_htf_chart
+    if input_show_rth_opens and not is_htf_chart
         utils.update_label(rth_curr_open_label, rth.open, "RTH Open")
     else
         rth_curr_open_label.delete()
@@ -694,11 +643,11 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
     rthLevelsSent := true
 
     // CSV Logging for backfill — RTH levels use rth (current day, just closed)
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_close", nz(rth.close_final, 0), "Prior RTH Close")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "settlement", nz(rth.settlement, 0), "Settlement")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_high", nz(rth.high_final, 0), "Prior RTH High")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_low", nz(rth.low_final, 0), "Prior RTH Low")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_halfback", nz(rth.hb_final, 0), "Prior Halfback")
+    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "prior_rth_close", nz(rth.close_final, 0), "Prior RTH Close")
+    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "settlement", nz(rth.settlement, 0), "Settlement")
+    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "prior_rth_high", nz(rth.high_final, 0), "Prior RTH High")
+    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "prior_rth_low", nz(rth.low_final, 0), "Prior RTH Low")
+    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "prior_halfback", nz(rth.hb_final, 0), "Prior Halfback")
 
     // Webhook alert — RTH structural levels
     rthMsg = "KDL|" + syminfo.ticker
@@ -715,8 +664,8 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
     onLevelsSent := true
 
     // CSV Logging for backfill — ON levels only (RTH levels now logged at 15:00 PT above)
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "on_high", nz(on.high_curr, 0), "ON High")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "on_low", nz(on.low_curr, 0), "ON Low")
+    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "on_high", nz(on.high_curr, 0), "ON High")
+    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "on_low", nz(on.low_curr, 0), "ON Low")
 
     // Webhook alert — ON session levels + gap data
     onMsg = "KDL|" + syminfo.ticker

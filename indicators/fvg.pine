@@ -1522,7 +1522,7 @@ if barstate.islast
 
     // ---- BULL active alert labels ----
     if isBullActiveState
-        rightEdge = bar_index + 5
+        rightEdge = bar_index
         if not na(bullEntryLbl)
             label.delete(bullEntryLbl)
         if not na(bullExtremeLbl)
@@ -1550,7 +1550,7 @@ if barstate.islast
 
     // ---- BEAR active alert labels ----
     if isBearActiveState
-        rightEdgeBe = bar_index + 5
+        rightEdgeBe = bar_index
         if not na(bearEntryLbl)
             label.delete(bearEntryLbl)
         if not na(bearExtremeLbl)
