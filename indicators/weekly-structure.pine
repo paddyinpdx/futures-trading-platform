@@ -76,10 +76,41 @@ if new_week and showWeekSeparator
 // retains that value (as prior_poc) until the next close. Color is set at the
 // moment of snapshot — compares new POC to the prior one — and stays constant
 // for the day. Algorithm copied from indicators/volume-profile-levels.pine.
-is_rth     = not na(time(timeframe.period, "0630-1300", PT))
-was_rth    = is_rth[1] == true
-is_rth_start = is_rth and not was_rth
-is_rth_end   = was_rth and not is_rth
+//
+// RTH transitions are derived from 1m sub-bars, NOT from time(timeframe.period,
+// "0630-1300") on the chart bar. On 1H (top-of-hour aligned), the 06:00-07:00
+// PT chart bar straddles 06:30 RTH start but its time() returns na (bar's
+// time = 06:00, pre-session). Chart-bar gating would skip 06:30-06:59 and
+// push curr_rth_open to 07:00 — that produced the phantom +245.5 MNQ gap on
+// 2026-05-25. Sub-bar transitions fire at the exact 06:30 / 13:00 boundary
+// regardless of chart-bar alignment. Falls back to chart-bar time() when
+// sub-bars are unavailable (older history beyond lower_tf lookback).
+var bool sb_in_rth_state = false
+bool is_rth_start = false
+bool is_rth_end   = false
+bool is_rth       = false
+
+if array.size(ltf_times) > 0
+    for i_rth = 0 to array.size(ltf_times) - 1
+        t_rth = array.get(ltf_times, i_rth)
+        if not na(t_rth)
+            mins_pt_rth = hour(t_rth, PT) * 60 + minute(t_rth, PT)
+            sb_in_rth = mins_pt_rth >= 390 and mins_pt_rth < 780
+            if sb_in_rth
+                is_rth := true
+                if not sb_in_rth_state
+                    is_rth_start := true
+            if (not sb_in_rth) and sb_in_rth_state
+                is_rth_end := true
+            sb_in_rth_state := sb_in_rth
+else
+    chart_in_rth = not na(time(timeframe.period, "0630-1300", PT))
+    is_rth := chart_in_rth
+    if chart_in_rth and not sb_in_rth_state
+        is_rth_start := true
+    if (not chart_in_rth) and sb_in_rth_state
+        is_rth_end := true
+    sb_in_rth_state := chart_in_rth
 
 type POCEntry
     float poc
