@@ -43,8 +43,9 @@ var TIMEZONE = "America/Los_Angeles"
 // Sweep Markers (M2 — ERLIRL backbone)
 show_sweep_markers   = input.bool(true,    title="Show Sweep Markers",         group="Sweep Markers",
      tooltip="Small chevron near the breached HTF pivot's price on the bar the breach fires. Hidden plots Pivot Sweep Bull/Bear export the swept price for downstream indicators via input.source(). Bull = an HTF pivot LOW was taken out (SMC bullish-reversal setup candidate). Bear = an HTF pivot HIGH was taken out. Each HTF pivot fires only on the first breach.")
-sweep_marker_offset  = input.float(30.0,   title="Sweep Marker Offset (pts)",  group="Sweep Markers", minval=0.0, step=0.25,
-     tooltip="Points to offset the chevron from the breach bar's own high/low so it doesn't overlap the candle. Bull marker drops below the bar's low; Bear marker lifts above the bar's high. Hidden export plots remain at the exact swept pivot price.")
+// Sweep marker offset is auto-scaled per ticker so MES (~6k price) doesn't get the same
+// 30-pt offset as MNQ (~20k); MES uses ~1/5 of MNQ's points to look the same on chart.
+sweep_marker_offset  = syminfo.root == "MNQ" ? 30.0 : 6.0
 sweep_pivot_tf       = input.timeframe("60", title="Sweep Pivot Timeframe",     group="Sweep Markers",
      tooltip="HTF to source pivots for sweep detection. Default 1H (60) with 6/6 lookback/lookahead = pivots confirm 6 hours after they form. Chart-TF pivots (above) remain visible for structural context but no longer feed sweep markers — they were too noisy on lower TFs.")
 sweep_left_len       = input.int(6,        title="Sweep Pivot Lookback",       group="Sweep Markers", minval=1)
