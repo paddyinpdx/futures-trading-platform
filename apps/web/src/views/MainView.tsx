@@ -182,8 +182,8 @@ export function MainView() {
         </div>
 
         {/* Right side: Open Position button - hidden in historical mode */}
-        {/* Temporarily hidden per user request — uncomment to restore.
-        {!isHistorical && (
+        {/* Temporarily hidden per user request — flip `false` to `!isHistorical` to restore. */}
+        {false && !isHistorical && (
           <div className='flex flex-col items-center gap-2 shrink-0'>
             <Button
               onClick={() => setShowManualTrade(true)}
@@ -195,7 +195,6 @@ export function MainView() {
             </Button>
           </div>
         )}
-        */}
       </div>
 
       {activeTab === 'dashboard' && <Dashboard onEditPendingOrder={handleEditPendingOrder} />}
