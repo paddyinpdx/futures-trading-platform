@@ -792,9 +792,9 @@ class KeryxAPI {
     trade_id: string
     executions: Array<{
       id: string
-      exec_id: string
-      order_id: number
-      trade_id: string | null
+      ibkr_exec_id: string
+      ibkr_order_id: number
+      keryx_trade_id: string | null
       ticker: string
       side: string
       quantity: number
@@ -814,9 +814,9 @@ class KeryxAPI {
     date: string
     executions: Array<{
       id: string
-      exec_id: string
-      order_id: number
-      trade_id: string | null
+      ibkr_exec_id: string
+      ibkr_order_id: number
+      keryx_trade_id: string | null
       ticker: string
       side: string
       quantity: number
@@ -843,9 +843,9 @@ class KeryxAPI {
     date: string
     orders: Array<{
       id: string
-      perm_id: number
-      order_id: number
-      trade_id: string | null
+      ibkr_perm_id: number
+      ibkr_order_id: number
+      keryx_trade_id: string | null
       ticker: string
       contract_ticker: string | null
       action: string
@@ -854,9 +854,7 @@ class KeryxAPI {
       limit_price: number | null
       aux_price: number | null
       tif: string | null
-      oca_group: string | null
-      oca_type: number | null
-      parent_order_id: number | null
+      ibkr_parent_order_id: number | null
       transmit: boolean | null
       outside_rth: boolean | null
       client_id: number | null
@@ -899,9 +897,9 @@ class KeryxAPI {
     }>
     fills: Array<{
       id: string
-      exec_id: string
-      order_id: number
-      trade_id: string | null
+      ibkr_exec_id: string
+      ibkr_order_id: number
+      keryx_trade_id: string | null
       ticker: string
       side: string
       quantity: number

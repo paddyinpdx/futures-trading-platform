@@ -6,9 +6,9 @@ import { Fragment, useEffect, useState } from 'react'
 
 interface IBKROrder {
   id: string
-  perm_id: number
-  order_id: number
-  trade_id: string | null
+  ibkr_perm_id: number
+  ibkr_order_id: number
+  keryx_trade_id: string | null
   ticker: string
   contract_ticker: string | null
   action: string
@@ -17,9 +17,7 @@ interface IBKROrder {
   limit_price: number | null
   aux_price: number | null
   tif: string | null
-  oca_group: string | null
-  oca_type: number | null
-  parent_order_id: number | null
+  ibkr_parent_order_id: number | null
   transmit: boolean | null
   outside_rth: boolean | null
   client_id: number | null
@@ -33,9 +31,9 @@ interface IBKROrder {
 
 interface IBKRExecution {
   id: string
-  exec_id: string
-  order_id: number
-  trade_id: string | null
+  ibkr_exec_id: string
+  ibkr_order_id: number
+  keryx_trade_id: string | null
   ticker: string
   side: string
   quantity: number
@@ -138,9 +136,9 @@ export function IBKROrdersDialog({ isOpen, onClose, date }: IBKROrdersDialogProp
       setOrders(ordersResp.orders)
       const map = new Map<number, IBKRExecution[]>()
       for (const ex of execResp.executions) {
-        const list = map.get(ex.order_id) ?? []
+        const list = map.get(ex.ibkr_order_id) ?? []
         list.push(ex)
-        map.set(ex.order_id, list)
+        map.set(ex.ibkr_order_id, list)
       }
       for (const list of map.values()) {
         list.sort((a, b) => new Date(a.executed_at).getTime() - new Date(b.executed_at).getTime())
@@ -185,7 +183,7 @@ export function IBKROrdersDialog({ isOpen, onClose, date }: IBKROrdersDialogProp
   let totalCommission = 0
   let totalPnl = 0
   for (const o of visible) {
-    const fills = fillsByOrderId.get(o.order_id) ?? []
+    const fills = fillsByOrderId.get(o.ibkr_order_id) ?? []
     for (const f of fills) {
       totalCommission += f.commission ?? 0
       if (!isEntryFill(f) && f.realized_pnl != null) totalPnl += f.realized_pnl
@@ -193,7 +191,7 @@ export function IBKROrdersDialog({ isOpen, onClose, date }: IBKROrdersDialogProp
   }
 
   const orderRollups = (order: IBKROrder): { commission: number | null; pnl: number | null } => {
-    const fills = fillsByOrderId.get(order.order_id) ?? []
+    const fills = fillsByOrderId.get(order.ibkr_order_id) ?? []
     if (fills.length === 0) return { commission: null, pnl: null }
     let c: number | null = null
     let p: number | null = null
@@ -329,14 +327,13 @@ export function IBKROrdersDialog({ isOpen, onClose, date }: IBKROrdersDialogProp
                       <th className='py-2 pr-3 text-right'>Avg Fill</th>
                       <th className='py-2 pr-3 text-right'>Comm.</th>
                       <th className='py-2 pr-3 text-right'>P&L</th>
-                      <th className='py-2 pr-3'>OCA</th>
                       <th className='py-2 pr-3'>Source</th>
                       <th className='py-2'>Trade</th>
                     </tr>
                   </thead>
                   <tbody className='font-mono'>
                     {visible.map((o) => {
-                      const fills = fillsByOrderId.get(o.order_id) ?? []
+                      const fills = fillsByOrderId.get(o.ibkr_order_id) ?? []
                       const hasFills = fills.length > 0
                       const isExpanded = expanded.has(o.id)
                       const { commission, pnl } = orderRollups(o)
@@ -392,9 +389,6 @@ export function IBKROrdersDialog({ isOpen, onClose, date }: IBKROrdersDialogProp
                             >
                               {pnl != null ? `$${formatPrice(pnl)}` : '-'}
                             </td>
-                            <td className='py-1.5 pr-3 text-muted-foreground text-xs'>
-                              {o.oca_group ? o.oca_group.replace(/^kx_/, '') : '-'}
-                            </td>
                             <td
                               className={`py-1.5 pr-3 text-xs ${
                                 sourceLabel(o.client_id).className
@@ -403,12 +397,12 @@ export function IBKROrdersDialog({ isOpen, onClose, date }: IBKROrdersDialogProp
                               {sourceLabel(o.client_id).text}
                             </td>
                             <td className='py-1.5 text-muted-foreground text-xs'>
-                              {o.trade_id ? o.trade_id.substring(0, 8) : '-'}
+                              {o.keryx_trade_id ? o.keryx_trade_id.substring(0, 8) : '-'}
                             </td>
                           </tr>
                           {isExpanded && hasFills && (
                             <tr className='border-b border-border/50'>
-                              <td colSpan={15} className='py-2 pl-8 pr-3 bg-muted/10'>
+                              <td colSpan={14} className='py-2 pl-8 pr-3 bg-muted/10'>
                                 <div className='text-xs text-muted-foreground mb-1'>
                                   {fills.length} fill{fills.length !== 1 ? 's' : ''}
                                 </div>

@@ -13,9 +13,9 @@ interface TradeLog {
 
 interface IBKRExecution {
   id: string
-  exec_id: string
-  order_id: number
-  trade_id: string | null
+  ibkr_exec_id: string
+  ibkr_order_id: number
+  keryx_trade_id: string | null
   ticker: string
   side: string
   quantity: number
