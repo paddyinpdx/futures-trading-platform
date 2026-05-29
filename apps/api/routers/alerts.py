@@ -356,6 +356,8 @@ _ALWAYS_SHOWN_PAIRS = {
     ("POCHVNTAG", "MNQ"),
     ("VMVTREV", "MES"),
     ("VMVTREV", "MNQ"),
+    ("VMVTREG", "MES"),
+    ("VMVTREG", "MNQ"),
     ("SMCREV", "MES"),
     ("SMCREV", "MNQ"),
 }

@@ -20,6 +20,7 @@ const TRADE_ALERT_SOURCES = new Set([
   'VIX_SMT',
   'POCHVNTAG',
   'VMVTREV',
+  'VMVTREG',
   'U5',
   'U15',
   'U30',
@@ -409,11 +410,14 @@ export function AlertCard({ alert }: AlertCardProps) {
         const stripDirSources = new Set([
           'POCHVNTAG',
           'VMVTREV',
+          'VMVTREG',
           'U5',
           'U15',
           'U30',
           'SMCREV',
           'HTFPVTSWP',
+          'E',
+          'PIN',
         ])
         if (stripDirSources.has(alert.source?.toUpperCase() ?? '') && bodyParts.length >= 1) {
           bodyParts.shift()

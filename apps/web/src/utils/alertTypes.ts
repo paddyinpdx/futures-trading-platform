@@ -16,11 +16,12 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   PWR: { textColor: 'text-emerald-500', icon: '💥', label: 'PWR' },
   PIN: { textColor: 'text-yellow-500', icon: '📍', label: 'PIN' },
   VREV: { textColor: 'text-sky-500', icon: '🔁', label: 'VREV' },
-  E: { textColor: 'text-amber-500', icon: '🫂', label: 'E' },
+  E: { textColor: 'text-amber-500', icon: '🫂', label: 'Engulfing' },
   VIX_SMT: { textColor: 'text-orange-500', icon: '🚨', label: 'VIX_SMT' },
   POCHVNTAG: { textColor: 'text-amber-500', icon: '🎯', label: 'POCHVNTAG' },
   HTFPVTSWP: { textColor: 'text-purple-500', icon: '🧹', label: 'HTFPVTSWP' },
   VMVTREV: { textColor: 'text-yellow-500', icon: '⭐', label: 'VMVTREV' },
+  VMVTREG: { textColor: 'text-orange-500', icon: '🚦', label: 'VMVTREG' },
   // U-Turn (multi-TF). Magnet icon — default orientation (curve on bottom)
   // for bullish; vertically flipped to ∩ for bearish (see AlertCard).
   U5: { textColor: 'text-purple-500', icon: '🧲', label: 'U5' },

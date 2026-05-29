@@ -333,6 +333,7 @@ async def handle_trade_alert(
             "VIX_SMT",
             "POCHVNTAG",
             "VMVTREV",
+            "VMVTREG",
             "SMCREV",
             "LRCTAG",
             "HTFPVTSWP",

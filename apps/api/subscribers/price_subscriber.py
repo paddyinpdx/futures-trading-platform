@@ -875,11 +875,26 @@ class TradeAlertTTSSubscriber:
             return
 
         try:
-            # TTS path — gated per-source. POCHVNTAG and VMVTREV are push-only
-            # by design, so skip TTS even if a pref exists.
-            if event.source not in ("POCHVNTAG", "VMVTREV"):
-                tts_key = tts_key_for_source(event.source)
-                if await tts_enabled(tts_key, event.ticker):
+            # TTS is the baseline alert mechanism — every trade alert flows
+            # here, gated by per-source tts_enabled() preference. Push (below)
+            # is a special subset on top: a phone notification for sources
+            # that warrant escalation beyond TTS.
+            tts_key = tts_key_for_source(event.source)
+            if await tts_enabled(tts_key, event.ticker):
+                direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
+                if event.source == "VMVTREV":
+                    msg = (
+                        f"{direction_label} VMVT triple confluence on "
+                        f"{event.ticker} at {event.price:.2f}"
+                    )
+                elif event.source == "VMVTREG":
+                    msg = (
+                        f"{direction_label} trend regime change on "
+                        f"{event.ticker} at {event.price:.2f}"
+                    )
+                elif event.source == "POCHVNTAG":
+                    msg = f"{direction_label} POC tag on {event.ticker} at {event.price:.2f}"
+                else:
                     msg = format_trade_alert_for_tts(
                         source=event.source,
                         ticker=event.ticker,
@@ -887,7 +902,7 @@ class TradeAlertTTSSubscriber:
                         price=event.price,
                         message=event.message,
                     )
-                    announce(msg, icons="💥")
+                announce(msg, icons="💥")
 
             # Push notification for BBREV SPX alerts (manual trading signals)
             if event.source in ("BBREV_CROSS_SPX", "BBREV_DIV_SPX"):
@@ -912,6 +927,16 @@ class TradeAlertTTSSubscriber:
                 direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
                 push_title = f"{direction_label} VMVTREV on {event.ticker} at {event.price:.2f}"
                 await send_push(push_title, push_title, channel="alerts")
+
+            # Push for VMVTREG regime change — P1 (Apple Watch buzz, not
+            # screen-takeover). Regime changes happen more often than 3-star
+            # confluence and are context, not actionable on their own.
+            if event.source == "VMVTREG":
+                direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
+                push_title = (
+                    f"{direction_label} trend regime change on {event.ticker} at {event.price:.2f}"
+                )
+                await send_push(push_title, push_title, channel="alerts", priority=1)
 
             # Push for SMCREV — 15m swing CHoCH in premium/discount half. P0.
             if event.source == "SMCREV":

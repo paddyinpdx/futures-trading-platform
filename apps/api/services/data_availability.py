@@ -699,6 +699,7 @@ TTS_ONLY_SOURCES: frozenset[str] = frozenset(
         "VIX_SMT",
         "POCHVNTAG",
         "VMVTREV",
+        "VMVTREG",
         "SMCREV",
         "LRCTAG",
         "HTFPVTSWP",

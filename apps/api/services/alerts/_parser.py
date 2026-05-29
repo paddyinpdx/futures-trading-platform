@@ -190,6 +190,7 @@ def is_context_alert(message: str) -> bool:
         "VIX_SMT",
         "POCHVNTAG",
         "VMVTREV",
+        "VMVTREG",
         "SMCREV",
         "LRCTAG",
         "HTFPVTSWP",
@@ -788,11 +789,12 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 result["metadata"] = smc_meta
                 return result
 
-            elif result["source"] == "VMVTREV" and len(p) >= 3:
-                # VMVTREV format (after TVID extraction):
+            elif result["source"] in ("VMVTREV", "VMVTREG") and len(p) >= 3:
+                # VMVTREV / VMVTREG share format (after TVID extraction):
                 #   p[0]=TICKER, p[1]=DIR, p[2]=CLOSE_PRICE
-                # Informational only — fires on the indicator's 3-star
-                # confluence event (double divergence + Parabolic SAR flip).
+                # Both informational. VMVTREV = 3-star confluence (double
+                # divergence + Parabolic SAR flip). VMVTREG = ADX regime
+                # change (gray dot transitions to green/red).
                 result["direction"] = p[1].lower()
                 try:
                     result["price"] = float(p[2])
