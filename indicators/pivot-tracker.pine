@@ -61,6 +61,8 @@ enable_htf_logging   = input.bool(false,   title="Enable HTF Sweep Logging",   g
      tooltip="Pine logs (Data Window → Logs tab) for each HTF pivot created, breach event, and eviction. Mirrors fvg.pine's debug pattern. Off by default to keep the log clean.")
 alertOnHtfPivotSweep = input.bool(true,    title="Fire HTFPVTSWP webhook on sweep", group="Sweep Markers",
      tooltip="On the first breach of each HTF pivot, fire an HTFPVTSWP webhook alert to Keryx. Bull = HTF pivot LOW taken (potential bullish reversal setup). Bear = HTF pivot HIGH taken. One alert per pivot, mirrors the chevron + export plots.")
+use_csv_logging      = input.bool(false,   title="Generate CSV for Backfill",       group="Sweep Markers",
+     tooltip="When on, every HTFPVTSWP fire is also written to Pine Logs in the format consumed by the Keryx CSV backfill tool — used to replay alerts into a backtest. Same payload as the webhook alert, prefixed with the bar-close timestamp.")
 
 // === VARIABLES ===
 var array<Pivot> pivots = array.new<Pivot>()
@@ -487,7 +489,13 @@ if barstate.isconfirmed and array.size(htf_sweep_pivots) > 0
                     int sweep_secs = hour(time, TIMEZONE) * 3600 + minute(time, TIMEZONE) * 60 + second(time, TIMEZONE)
                     string sweep_tvid = str.format("{0,number,000000}", sweep_secs)
                     string sweep_dir = p.is_high ? "bearish" : "bullish"
-                    alert("HTFPVTSWP|" + sweep_tvid + "|" + syminfo.ticker + "|" + sweep_dir + "|" + str.tostring(p.price) + "|" + tf_label, alert.freq_once_per_bar)
+                    string sweep_payload = "HTFPVTSWP|" + sweep_tvid + "|" + syminfo.ticker + "|" + sweep_dir + "|" + str.tostring(p.price) + "|" + tf_label
+                    alert(sweep_payload, alert.freq_once_per_bar)
+                    // CSV backfill: PBUtilsLib v10 doesn't export log_trade_alert (v50 does), so
+                    // emit the same "<bar_close_ts>,<payload>" shape directly. Inner ts has no TZ
+                    // marker — Keryx's CSV parser interprets it as PT (matches LRC/VPL inner format).
+                    if use_csv_logging
+                        log.info(str.format_time(time + timeframe.in_seconds() * 1000, "yyyy-MM-dd'T'HH:mm:ss", TIMEZONE) + "," + sweep_payload)
                 if enable_htf_logging
                     log.info(">>> HTF SWEEP dir=" + (p.is_high ? "BEAR" : "BULL") + " level=" + str.tostring(p.price, "#.##") + " breach_bar_extreme=" + str.tostring(p.is_high ? high : low, "#.##") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles"))
 

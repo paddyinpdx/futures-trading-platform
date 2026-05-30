@@ -18,6 +18,7 @@ trigger_dot_width = input.int(defval = 2, title = 'Trigger Dot Size', minval = 1
 withMult = input.float(defval = 1.5, title = 'With-trend σ (overextension)', minval = 0.1, step = 0.1, group = 'Alerts')
 againstMult = input.float(defval = 3., title = 'Counter-trend σ (pullback)', minval = 0.1, step = 0.1, group = 'Alerts')
 debug = input.bool(defval = true, title = 'Debug: mark alert bars', group = 'Alerts')
+use_csv_logging = input.bool(false, 'Generate CSV for Backfill', group = 'Alerts', tooltip = 'When on, every LRCTAG fire is also written to Pine Logs in the format consumed by the Keryx CSV backfill tool — used to replay alerts into a backtest. Same payload as the webhook alert.')
 
 var fibo_ratios = array.new_float(0)
 var colors = array.new_color(2)
@@ -103,10 +104,14 @@ ctx = '|' + syminfo.ticker + '|'
 tail = '|' + timeframe.period + '|' + str.tostring(close, '#.##') + '|' + slope_dir + '|' + str.tostring(trend_strength, '#.###') + '|' + str.tostring(y2_, '#.##') + '|' + str.tostring(dev, '#.##') + '|' + str.tostring(channel_top, '#.##') + '|' + str.tostring(channel_bottom, '#.##')
 
 if fire_upper
-    alert('LRCTAG' + ctx + 'bearish|' + str.tostring(dev_upper, '#.##') + '|upper|' + str.tostring(upper_mult, '#.##') + tail, alert.freq_once_per_bar)
+    string upperPayload = 'LRCTAG' + ctx + 'bearish|' + str.tostring(dev_upper, '#.##') + '|upper|' + str.tostring(upper_mult, '#.##') + tail
+    alert(upperPayload, alert.freq_once_per_bar)
+    utils.log_trade_alert(use_csv_logging, "All", 0, 0, upperPayload)
 
 if fire_lower
-    alert('LRCTAG' + ctx + 'bullish|' + str.tostring(dev_lower, '#.##') + '|lower|' + str.tostring(lower_mult, '#.##') + tail, alert.freq_once_per_bar)
+    string lowerPayload = 'LRCTAG' + ctx + 'bullish|' + str.tostring(dev_lower, '#.##') + '|lower|' + str.tostring(lower_mult, '#.##') + tail
+    alert(lowerPayload, alert.freq_once_per_bar)
+    utils.log_trade_alert(use_csv_logging, "All", 0, 0, lowerPayload)
 
 plot(debug ? dev_upper : na, title = 'Trigger Upper', color = dncol, style = plot.style_circles, linewidth = trigger_dot_width)
 plot(debug ? dev_lower : na, title = 'Trigger Lower', color = upcol, style = plot.style_circles, linewidth = trigger_dot_width)
