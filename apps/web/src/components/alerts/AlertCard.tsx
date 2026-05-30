@@ -169,7 +169,7 @@ export function AlertCard({ alert }: AlertCardProps) {
         badge: {
           icon: badge.icon,
           label: badge.label,
-          color: cn(badge.bgColor, badge.textColor, 'border', badge.borderColor),
+          color: cn(badge.bgColor, badge.textColor, badge.borderColor),
         },
         borderColor: isBullish ? 'border-l-green-500' : 'border-l-red-500',
         bgColor: isBullish ? 'bg-green-500/5' : 'bg-red-500/5',
@@ -360,9 +360,14 @@ export function AlertCard({ alert }: AlertCardProps) {
       {style.badge && (
         <span
           className={cn(
-            'px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border',
+            'px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap',
             style.badge.color,
           )}
+          style={{
+            border: `3px solid ${
+              isBullish ? '#16a34a' : isBearish ? '#dc2626' : '#64748b'
+            }`,
+          }}
         >
           {FLIP_ICON_ON_BULLISH.has(alert.source?.toUpperCase() ?? '') && isBullish
             ? (
@@ -418,6 +423,9 @@ export function AlertCard({ alert }: AlertCardProps) {
           'HTFPVTSWP',
           'E',
           'PIN',
+          'VREV',
+          'PWR',
+          'FVGREV',
         ])
         if (stripDirSources.has(alert.source?.toUpperCase() ?? '') && bodyParts.length >= 1) {
           bodyParts.shift()

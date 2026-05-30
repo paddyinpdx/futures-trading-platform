@@ -62,8 +62,8 @@ export function getAlertTypeBadgeClasses(
     borderColor: isNeutral
       ? 'border-slate-500/30'
       : isLong
-      ? 'border-green-500/30'
-      : 'border-red-500/30',
+      ? 'border-green-500'
+      : 'border-red-500',
     icon: info.icon,
     label: info.label || (source ?? 'Alert'),
   }
