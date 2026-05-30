@@ -164,8 +164,15 @@ function DataHealthTooltip(
                 >
                   {item.displayName}
                 </span>
-                {item.detail && <span className='text-[10px] text-warning/70'>({item.detail})
-                </span>}
+                {item.detail && (
+                  <span
+                    className={item.status === 'error'
+                      ? 'text-[10px] text-destructive/80'
+                      : 'text-[10px] text-warning/70'}
+                  >
+                    ({item.detail})
+                  </span>
+                )}
               </div>
               <span className='text-blue-300/50 text-[10px] shrink-0'>{item.source}</span>
             </div>
@@ -314,6 +321,16 @@ function formatTimeframe(tf: string | null): string {
   return `${tf} TF`
 }
 
+/** Resolve the timeframe to display for an indicator row. Prefer the
+ * heartbeat-reported timeframe; fall back to the operator-registered
+ * expected TF so never-seen rows still show what *should* be running. */
+function resolveDisplayTimeframe(
+  tf: string | null,
+  expectedTf: string | null,
+): string {
+  return formatTimeframe(tf ?? expectedTf)
+}
+
 function IndicatorsHealthTooltip(
   { health }: { health: IndicatorsHealth | null },
 ) {
@@ -342,7 +359,15 @@ function IndicatorsHealthTooltip(
               >
                 {INDICATOR_FILENAMES[ind.name] ?? ind.name}
               </span>
-              {ind.detail && <span className='text-[10px] text-warning/70'>({ind.detail})</span>}
+              {ind.detail && (
+                <span
+                  className={ind.status === 'error'
+                    ? 'text-[10px] text-destructive/80'
+                    : 'text-[10px] text-warning/70'}
+                >
+                  ({ind.detail})
+                </span>
+              )}
             </div>
             <span className='text-blue-300/50 text-[10px] shrink-0'>
               {ind.ticker !== ind.expected_ticker
@@ -360,7 +385,7 @@ function IndicatorsHealthTooltip(
                     {formatTimeframe(ind.expected_timeframe)}
                   </span>
                 )
-                : formatTimeframe(ind.timeframe)}
+                : resolveDisplayTimeframe(ind.timeframe, ind.expected_timeframe)}
               )
             </span>
           </div>

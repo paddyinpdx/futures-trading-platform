@@ -35,8 +35,15 @@ export function formatExitReason(reason: string): string {
     // level name (and its LEVEL_DISPLAY_NAMES lookup), then re-append.
     const body = reason.slice(3)
     const match = body.match(/^(.*?)(\s\([+-][0-9.]+\))$/)
-    if (match) return `${formatLevelDisplayName(match[1])}${match[2]}`
-    return formatLevelDisplayName(body)
+    const levelName = match ? match[1] : body
+    const suffix = match ? match[2] : ''
+    // Fixed two-target TP slots render as "Fixed TP" — the points distance
+    // is not encoded in the level name and the slot identity (tp1 vs tp2)
+    // is bookkeeping that doesn't matter for the display.
+    if (levelName === 'fixed_tp1' || levelName === 'fixed_tp2') {
+      return `Fixed TP${suffix}`
+    }
+    return `${formatLevelDisplayName(levelName)}${suffix}`
   }
   return toTitleCase(reason)
 }

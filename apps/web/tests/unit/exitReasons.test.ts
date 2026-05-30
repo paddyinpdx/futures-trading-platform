@@ -36,4 +36,14 @@ describe('formatExitReason', () => {
     expect(formatExitReason('stop_loss')).toBe('Stop Loss')
     expect(formatExitReason('tighten_on_tp')).toBe('Tighten on TP')
   })
+
+  it('formats fixed_tp1/fixed_tp2 as Fixed TP (slot identity dropped)', () => {
+    expect(formatExitReason('tp:fixed_tp1')).toBe('Fixed TP')
+    expect(formatExitReason('tp:fixed_tp2')).toBe('Fixed TP')
+  })
+
+  it('formats fixed_tp slots with offset suffix', () => {
+    expect(formatExitReason('tp:fixed_tp1 (+0.50)')).toBe('Fixed TP (+0.50)')
+    expect(formatExitReason('tp:fixed_tp2 (-1.25)')).toBe('Fixed TP (-1.25)')
+  })
 })

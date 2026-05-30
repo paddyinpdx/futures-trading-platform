@@ -136,6 +136,16 @@ function TargetLabel({ target }: { target: Target }) {
       </span>
     )
   }
+  // Fixed two-target TP — render as "Fixed +60pts" using the target's points
+  // field rather than the slot label ("fixed_tp1" / "fixed_tp2"), which is
+  // bookkeeping not display.
+  if (target.level.name === 'fixed_tp1' || target.level.name === 'fixed_tp2') {
+    return (
+      <span className='text-green-600'>
+        Fixed +{Math.round(target.points)}pts
+      </span>
+    )
+  }
   if (
     target.level.name && target.level.name !== 'custom' && target.level.name !== 'remainder'
   ) {

@@ -148,16 +148,61 @@ async def get_alerts_qual_data_availability(
 # "60", "240", "D", ...). When set, /check-indicators-health downgrades to
 # `warning` if the reported TF differs — catches a chart accidentally
 # switched to the wrong period. None = display-only (no enforcement).
-_EXPECTED_INDICATORS: list[tuple[str, str, str | None]] = [
-    ("PB_POWER_MOVE", "MNQ", "5"),
-    ("PB_FVG", "MNQ", "1"),
-    ("PB_VPL", "MNQ", "5"),
-    ("PB_VMVT", "MNQ", "5"),
-    ("PB_SMC", "MNQ", "5"),
-    ("PB_LRC", "MNQ", "60"),
-    ("PB_PIVOT_TRACKER", "MNQ", "60"),
-    ("PB_DAYTRADER", "SPX", "5"),
+#
+# expected_fire_time_pt is "HH:MM" of the daily heartbeat arrival in PT.
+# Observed in indicator_heartbeats: 1m charts arrive ~06:01, 5m ETH charts
+# ~06:05, 5m RTH charts ~06:35, 1H charts ~07:00. Staleness is computed
+# relative to the most-recent expected fire time (plus a small grace
+# window) — so between yesterday's beat and today's expected fire time,
+# the indicator is NOT considered stale.
+_HEARTBEAT_GRACE_MINUTES = 10
+_EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
+    ("PB_POWER_MOVE", "MNQ", "5", "06:05"),
+    ("PB_FVG", "MNQ", "1", "06:01"),
+    ("PB_VPL", "MNQ", "5", "06:35"),
+    ("PB_VMVT", "MNQ", "5", "06:05"),
+    ("PB_SMC", "MNQ", "5", "06:35"),
+    ("PB_LRC", "MNQ", "60", "07:00"),
+    ("PB_PIVOT_TRACKER", "MNQ", "60", "07:00"),
+    ("PB_DAYTRADER", "SPX", "5", "06:35"),
 ]
+
+
+def _most_recent_expected_fire_pt(
+    now_pt: "datetime", fire_time_str: str, grace_minutes: int = _HEARTBEAT_GRACE_MINUTES
+) -> "datetime":
+    """Return the most-recent expected heartbeat fire time in PT, accounting for
+    weekends. The grace window means "after today's expected fire time + grace,
+    today's heartbeat is overdue." Before that, yesterday's fire time is the
+    bar.
+
+    Works correctly across DST transitions: walks back naive calendar days
+    and re-localizes at the end, so the returned datetime has the correct
+    PST/PDT offset for its calendar date.
+
+    Pure function; no DB access.
+    """
+    from datetime import time as _time
+    from datetime import timedelta
+
+    from constants.market import PT_TZ
+
+    hh, mm = fire_time_str.split(":")
+    fire_t = _time(int(hh), int(mm))
+
+    today_fire = now_pt.replace(hour=fire_t.hour, minute=fire_t.minute, second=0, microsecond=0)
+    if now_pt >= today_fire + timedelta(minutes=grace_minutes):
+        most_recent_date = now_pt.date()
+    else:
+        most_recent_date = now_pt.date() - timedelta(days=1)
+
+    # Skip weekends — TradingView doesn't fire indicator alerts when CME is
+    # closed (Sat any time, Sun before 15:00 PT futures reopen). Walk naive
+    # calendar dates so DST transitions don't muddle the tzinfo.
+    while most_recent_date.weekday() in (5, 6):  # Saturday=5, Sunday=6
+        most_recent_date -= timedelta(days=1)
+
+    return PT_TZ.localize(datetime.combine(most_recent_date, fire_t))
 
 
 @router.get(
@@ -169,16 +214,18 @@ async def get_indicators_health(
 ) -> dict[str, object]:
     """Per-indicator liveness status based on HEARTBEAT webhooks.
 
-    Each indicator fires a HEARTBEAT alert on the confirmed close of
-    the 06:30-PT bar (the first RTH bar — works on RTH-only and ETH
-    charts alike). Once daily, Mon-Fri. The threshold below covers
-    the 24h inter-ping gap plus slack.
+    Each indicator fires a HEARTBEAT alert daily, Mon-Fri. The arrival
+    time depends on the chart timeframe: 1m chart fires ~06:01 PT, 5m ETH
+    chart ~06:05 PT, 5m RTH-only chart ~06:35 PT, 1H chart ~07:00 PT.
+    See `_EXPECTED_INDICATORS` for the per-indicator schedule.
 
-    - "ok" if last_seen within 26 hours
-    - "warning" if last_seen 26-38 hours ago (missed one cycle)
-    - "error" if last_seen >38 hours ago, or never seen
+    Status:
+    - "ok" if last_seen >= most-recent expected fire time (-grace)
+    - "error" if last_seen < most-recent expected fire time (stale)
+    - "error" if never seen
+    - "warning" only for ticker / timeframe mismatch (chart misconfigured)
     """
-    from datetime import datetime, timedelta
+    from datetime import datetime
 
     from utils.time import now_pt
 
@@ -210,7 +257,7 @@ async def get_indicators_health(
     now = now_pt()
     indicators: list[dict[str, object]] = []
     worst = "ok"
-    for name, ticker, expected_tf in _EXPECTED_INDICATORS:
+    for name, ticker, expected_tf, fire_time_pt in _EXPECTED_INDICATORS:
         entry = seen_by_key.get((name, ticker))
         actual_ticker: str = ticker
         timeframe: str | None = None
@@ -233,14 +280,16 @@ async def get_indicators_health(
         else:
             last_seen, timeframe = entry
 
+        # Staleness anchored to the indicator's expected fire schedule, not
+        # a raw hours-ago threshold. This eliminates the daily flicker where
+        # an indicator that hasn't beat yet *today* but had its last fire
+        # exactly ~24h ago would otherwise hover near the threshold.
         if last_seen is not None:
-            age = now - last_seen
-            if age >= timedelta(hours=26):
-                details.append(f"{int(age.total_seconds() // 3600)}h stale")
-                if age >= timedelta(hours=38):
-                    status = "error"
-                elif status == "ok":
-                    status = "warning"
+            most_recent_expected = _most_recent_expected_fire_pt(now, fire_time_pt)
+            if last_seen < most_recent_expected:
+                age_hours = int((now - last_seen).total_seconds() // 3600)
+                details.append(f"{age_hours}h stale")
+                status = "error"
 
         # TF mismatch — operator changed the chart period. Only enforced when
         # the registry pins an expected TF.
