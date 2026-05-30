@@ -42,10 +42,11 @@ var TIMEZONE = "America/Los_Angeles"
 
 // Sweep Markers (M2 — ERLIRL backbone)
 show_sweep_markers   = input.bool(true,    title="Show Sweep Markers",         group="Sweep Markers",
-     tooltip="Small chevron near the breached HTF pivot's price on the bar the breach fires. Hidden plots Pivot Sweep Bull/Bear export the swept price for downstream indicators via input.source(). Bull = an HTF pivot LOW was taken out (SMC bullish-reversal setup candidate). Bear = an HTF pivot HIGH was taken out. Each HTF pivot fires only on the first breach.")
-// Sweep marker offset is auto-scaled per ticker so MES (~6k price) doesn't get the same
-// 30-pt offset as MNQ (~20k); MES uses ~1/5 of MNQ's points to look the same on chart.
-sweep_marker_offset  = syminfo.root == "MNQ" ? 30.0 : 6.0
+     tooltip="Small triangle near the breached HTF pivot's price on the bar the breach fires — green ▲ below the bar for bull sweeps (HTF pivot LOW taken, SMC bullish-reversal setup candidate), red ▼ above the bar for bear sweeps (HTF pivot HIGH taken). Hidden plots Pivot Sweep Bull/Bear export the swept price for downstream indicators via input.source(). Each HTF pivot fires only on the first breach.")
+// Sweep marker offset is auto-scaled per ticker so the triangle sits the same visual
+// distance off the bar on both: MES (~6k price) gets 12pt, MNQ (~20k price) gets 60pt.
+// MNQ's empirical visual ratio is higher than price-ratio scaling would suggest.
+sweep_marker_offset  = syminfo.root == "MNQ" ? 60.0 : 12.0
 sweep_pivot_tf       = input.timeframe("60", title="Sweep Pivot Timeframe",     group="Sweep Markers",
      tooltip="HTF to source pivots for sweep detection. Default 1H (60) with 6/6 lookback/lookahead = pivots confirm 6 hours after they form. Chart-TF pivots (above) remain visible for structural context but no longer feed sweep markers — they were too noisy on lower TFs.")
 sweep_left_len       = input.int(6,        title="Sweep Pivot Lookback",       group="Sweep Markers", minval=1)
@@ -635,17 +636,18 @@ if barstate.isconfirmed
 // ============================================
 // SWEEP MARKERS + EXPORTS (M2 — ERLIRL backbone)
 // ============================================
-// Visual: small chevron offset from the breach bar's own high/low so it sits clearly off
-// the candle (offsetting from the pivot's price puts the chevron inside the breach
-// candle when price has stretched well past the level).
+// Visual: small triangle offset from the breach bar's own high/low so it sits clearly off
+// the candle (offsetting from the pivot's price puts the triangle inside the breach
+// candle when price has stretched well past the level). Bull = green ▲ below the bar
+// (LOW swept, reversal-up candidate); Bear = red ▼ above the bar (HIGH swept).
 // Exports: scalar floats at the exact swept price, consumable by PB Backbone via input.source().
 sweep_bull_marker = show_sweep_markers and not na(sweep_bull_price) ? low  - sweep_marker_offset : na
 sweep_bear_marker = show_sweep_markers and not na(sweep_bear_price) ? high + sweep_marker_offset : na
 
-plotchar(sweep_bull_marker, title="Sweep Bull Marker", char="🟢", location=location.absolute,
-     color=color.lime, size=size.tiny)
-plotchar(sweep_bear_marker, title="Sweep Bear Marker", char="🔴", location=location.absolute,
-     color=color.red,  size=size.tiny)
+plotshape(sweep_bull_marker, title="Sweep Bull Marker", style=shape.triangleup, location=location.absolute,
+     color=color.lime, size=size.small)
+plotshape(sweep_bear_marker, title="Sweep Bear Marker", style=shape.triangledown, location=location.absolute,
+     color=color.red,  size=size.small)
 
 plot(sweep_bull_price, "Pivot Sweep Bull", color.lime, display=display.data_window)
 plot(sweep_bear_price, "Pivot Sweep Bear", color.red,  display=display.data_window)
