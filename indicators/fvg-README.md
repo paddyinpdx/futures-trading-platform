@@ -16,14 +16,14 @@ It supersedes the legacy split between `fvg-detector.pine` and
 ## Architecture
 
 `fvg.pine` is self-contained — all FVG types and state-machine code live in
-the file. It imports only `paddyinpdx/PBUtilsLib/35` for general utilities.
+the file. It imports only `paddyinpdx/PBUtilsLib/50` for general utilities.
 
 | Component | Location |
 |---|---|
 | `FvgZone` UDT, `detect_bullish` / `detect_bearish` | inline |
 | Penetration tracking + fill check (`zone.update`) | inline |
 | Entry threshold formula (`zone.entry_threshold`) | inline |
-| `RevState` bar-by-bar state machine (`try_enter`, `update_tracking`, `commit_alert`) | inline |
+| `RevState` bar-by-bar state machine (`try_enter_bull` / `try_enter_bear`, `update_tracking`, `commit_alert`) — parallel per-direction trackers since `f3911549` | inline |
 | HTF source data fetch via `request.security` (lookahead_on) | inline |
 | LTF 1m sub-bar data via `request.security_lower_tf("1", ...)` | inline |
 | Gates: direction lock, max-attempts-per-zone-per-day, opposing-zone | inline |
@@ -51,47 +51,77 @@ identical trades, with the 4 divergences attributable to fill-timing noise
 
 ## Alert Payloads
 
-All payloads end with `|{chart_tf}` so live (1m) vs backfill (5m) origin can be
-distinguished downstream.
+All payloads end with `|{chart_tf}|{run_started_at}`. `chart_tf` distinguishes
+live (1m) vs backfill (5m) origin downstream; `run_started_at` is the
+wall-clock timestamp of the script run that fired the alert, used for
+chart-state forensics (see [Chart-State Divergence](#chart-state-divergence-lookahead-bias-and-script-reloads)).
 
-### FVGNEW / FVGFILL (zone context)
+### FVGNEW (zone created)
 
 ```
-FVGNEW|{zone_tvid}|{ticker}|{direction}|{zone_low}|{zone_high}|{confirm_time}|{source_tf}|{chart_tf}
-FVGFILL|{zone_tvid}|{ticker}|{fill_time}|{source_tf}|{chart_tf}
+FVGNEW|{zone_tvid}|{ticker}|{direction}|{zone_high}|{zone_low}|{source_tf}|{chart_tf}|{run_started_at}
 ```
+
+For supply (`direction=supply`), `zone_high` is the top of the zone (= low of
+the bar 2 ago) and `zone_low` is the bottom (= high of the impulse-down bar).
+For demand (`direction=demand`), `zone_high` is the top of the impulse-up bar
+gap (= low of the current bar) and `zone_low` is the bottom (= high of the
+bar 2 ago).
+
+### FVGFILL (zone closed by penetration)
+
+```
+FVGFILL|{zone_tvid}|{ticker}|{direction}|{zone_high}|{zone_low}|{source_tf}|{chart_tf}|{run_started_at}
+```
+
+Same field order as FVGNEW. Fires when penetration crosses `fvgFillPct` of
+zone height.
 
 ### FVGREV (trade alert)
 
 ```
-FVGREV|{alert_tvid}|{ticker}|{direction}|{entry_price}|{reason}|{extreme}|{zone_low}|{zone_high}|{confirm_time}|{zone_tvid}|{source_tf}|final|{chart_tf}
+FVGREV|{alert_tvid}|{ticker}|{direction}|{entry_price}|{reason}|{extreme}|{zone_low}|{zone_high}|{confirm_time}|{zone_tvid}|{source_tf}|final|{chart_tf}|{run_started_at}
 ```
 
 | Field | Description |
 |---|---|
-| `alert_tvid` | Unique 6-digit ID for this trade alert |
+| `alert_tvid` | Unique 6-digit ID derived from `generate_tvid()` at the chart bar's `time`. Minute-precise on 1m charts, hour-precise on 1H charts. |
 | `entry_price` | Setup candle's high (long) or low (short) |
+| `reason` | Literal `"Demand zone reversal"` or `"Supply zone reversal"` |
 | `extreme` | Deepest price reached in the zone before reversal |
-| `confirm_time` | HH:MM PT when the 1m reversal confirmed |
-| `zone_tvid` | Links to the FVGNEW zone in the `zones` table |
+| `confirm_time` | HH:MM PT when the 1m reversal confirmed (sub-bar precision, independent of chart TF) |
+| `zone_tvid` | Links to the FVGNEW zone via the `zones` table |
 | `source_tf` | Source TF label (`15m`, `30m`, `1H`, `4H`) — selected via `htfInput` |
 | `final` | Literal — every commit is final (state machine fires once per detection) |
-| `chart_tf` | Chart resolution the indicator was running on (`1m`, `5m`, `15m`, ...) |
+| `chart_tf` | Chart resolution the indicator was running on (`1m`, `5m`, `15m`, `1H`, ...) |
+| `run_started_at` | ISO PT timestamp of the moment the firing script run reached the latest bar. Lets you cluster alerts by run and detect reload-related state divergence. |
 
 The backend parser (`apps/api/services/alerts/_parser.py`) extracts `chart_tf`
-from position 11 (0-indexed) and stores it in alert metadata.
+into alert metadata; `run_started_at` is currently kept only in the raw
+payload (queryable via `trade_alerts.tv_alert_message` with
+`split_part(tv_alert_message, '|', N)` or `LIKE`-grep).
 
 ### Pending Alerts (TTS Heads-Up)
 
-When tracking begins (`try_enter` activates), a non-FVGREV alert fires for
-TTS announcement only (not stored in `trade_alerts`):
+When a 2/2-above-EMA (long) or 2/2-below-EMA (short) **SETUP** establishes —
+i.e., `setupLevel` is locked in and price is now poised to confirm — a
+free-form text alert fires for TTS announcement only (not stored in
+`trade_alerts`):
 
 ```
-Pending {ticker} FVGREV {long|short} at {price} from {source_tf} {demand|supply} zone.
+Pending {ticker} FVGREV {long|short}, confirms {above|below} {setupLevel} from {source_tf} {demand|supply} zone.
 ```
 
 Restricted to 0530–1300 PT (RTH-aligned). Used as a heads-up to monitor for
-confirmation; no trading decision is made on Pending.
+confirmation; no trading decision is made on Pending. Re-fires on every fresh
+setup within a tracking session when `pendingAlertPerSetup` is on (default);
+once per tracking session when off. Suppressed when the zone has hit
+`maxAttemptsPerZonePerDay`.
+
+(History: pending alerts originally fired on `try_enter` zone entry. Moved to
+the 2/2-EMA setup boundary in commit `8c3378b1` because zone-entry alerts had
+too many false positives — price would tag a zone, briefly pause, and snap
+back without forming a setup.)
 
 ## Suppression Gates
 
@@ -100,28 +130,165 @@ midnight PT.
 
 | Gate | Description |
 |---|---|
-| **Direction lock** | One direction per calendar day. A long blocks subsequent shorts and vice versa. |
+| **Direction lock** (opt-in) | When `enableDirectionLock` is ON, one direction per calendar day: a long blocks subsequent shorts and vice versa. **Default OFF** as of commit `97b3cebe` — backtest 2026-01-20→2026-04-30 on MNQ showed lock-off netted +$811 / +202 pts vs lock-on with comparable WR and identical drawdown. |
 | **Max attempts per zone per day** | A zone can fire at most `maxAttemptsPerZonePerDay` times (default 2). Validated empirically: attempt 1 PF 4.18, attempt 2 PF 2.51, attempt 3 PF 1.51 — cap=2 captures all real value while killing low-quality 3rd+ retries. |
-| **Opposing zone proximity** | If entry price is within `revOppZoneBuffer` points of an unfilled opposing FVG zone, suppress. |
+| **Opposing zone proximity** | If entry price is within `revOppZoneBuffer` points of an unfilled opposing FVG zone, suppress. Default `0` (disabled). |
 
-Note: extremes-breach behavior differs from the legacy detector. There is no
-"reset on extreme breach" — the cap is a hard count per zone per day. The
-state machine's natural ordering plus the cap was empirically cleaner than
-the detector's reset-on-breach logic, which had implicit dependence on the
+**Extreme-breach behavior** differs from the legacy detector. When `enableDirectionLock`
+is ON, extreme breach resets `todayDirection` (allowing the opposite
+direction to fire again). The per-zone count in `alertedZones` is NOT cleared
+by breach — `maxAttemptsPerZonePerDay` remains a hard cap. The state
+machine's natural ordering plus the cap was empirically cleaner than the
+detector's reset-on-breach logic, which had implicit dependence on the
 shifting `lowestIdx` anchor.
 
 ## Inputs (Tunable)
 
 | Input | Default | Notes |
 |---|---|---|
-| `htfInput` | `1H` | Source TF for FVG zone detection (`15m`/`30m`/`1H`/`4H`) |
-| `fvgFillPct` | `100` | Zone considered filled at this % penetration. Validated against 90 (see below). |
-| `revZoneEntry` | `0` | Buffer past zone boundary required before tracking starts |
-| `revOppZoneBuffer` | (per profile) | Suppress entries near opposing unfilled zones |
-| `maxAttemptsPerZonePerDay` | `2` | Hard cap on FVGREV per zone per calendar day |
-| `emaLength` | `8` | 1m EMA used in reversal pattern (2 closes above/below + breakout) |
-| `minZoneSize` | (auto, NQ/MNQ-scaled) | Minimum zone height to track |
-| `useCsvLogging` | `false` | Toggles CSV-friendly alert format for backfill upload |
+| `htfInput` | `60` (1H) | Source TF for FVG zone detection (`15`/`30`/`60`/`240`) |
+| `fvgFillPct` | `95` | Zone considered filled at this % penetration. (Tooltip notes 100 outperformed 90 on the validation window; current default of 95 is a slight back-off from 100 for conservatism — see Validation Status.) |
+| `minZoneSize` | `3.0` × `pointScale` (= 7.5 on NQ/MNQ) | Minimum zone height (in MES base pts) to track. Auto-scaled 2.5× for NQ/MNQ. |
+| `revZoneEntry` | **hardcoded `-1.0` (not an input)** | 1pt tolerance OUTSIDE the zone boundary still counts as a tag. Hardcoded for MNQ as of commit `97b3cebe` — wicks within 1 pt of the boundary were previously ignored, causing near-miss frustrations. Negative value flips the threshold check so demand triggers at high+1 and supply at low-1. |
+| `revOppZoneBuffer` | `0.0` (disabled) | Suppress entries within N base pts of an opposing unfilled FVG zone. Scaled by `pointScale`. |
+| `maxAttemptsPerZonePerDay` | `2` | Hard cap on FVGREV alerts per (zone, day). 0 = unlimited (legacy). 1 = no re-entries. |
+| `enableDirectionLock` | `false` | When ON: once a long fires, no further longs can fire today until price breaches that alert's extreme low (and vice versa). Default OFF per validation backtest. |
+| `alertOnPending` | `true` | Fire a "Pending FVGREV" TTS heads-up at the 2/2-EMA setup boundary. |
+| `pendingAlertPerSetup` | `true` | When ON, every fresh 2/2-EMA setup re-fires the pending alert. When OFF, fires once per tracking session. |
+| `enableLogging` | `false` | Verbose debug logging — emits `>>> EVENT`, `>>> CONFIRM_GATE`, `>>> COMMIT_ALERT`, `>>> ENTRY MISS`, etc. to Pine Logs. Use for forensics; toggling causes a script reload. |
+| `use_csv_logging` | `false` | Emit FVGREV/FVGNEW/FVGFILL alerts to Pine Logs in CSV-friendly format for backfill upload. |
+| `show5mZones` / `show15mZones` | `false` | Render 5m / 15m FVG zone overlays for visual context. Not used for trade detection. |
+| `showFilledZones` / `filledZoneDays` | `false`, `5` | Retain filled zone boxes (restyled, frozen at fill bar) for N trading days. Visual only. |
+
+**Note on `enableLogging` vs `use_csv_logging`**: as of the current code,
+both can be on simultaneously. CSV log lines have no `>>>` prefix; debug log
+lines do. Filter Pine Logs by prefix to separate them.
+
+## Chart-State Divergence (Lookahead Bias and Script Reloads)
+
+This is a non-obvious gotcha that affects how `fvg.pine` behaves across
+different chart instances and across script-restart boundaries. It is **not a
+bug** — it's a structural consequence of `request.security(..., lookahead=barmerge.lookahead_on)`
+combined with Pine's per-run state model. Understand this before reconciling
+the on-chart status table against the CSV backfill or the DB.
+
+### The asymmetry
+
+HTF zone detection at `fvg.pine:390-391` uses `lookahead=barmerge.lookahead_on`.
+The flag returns different values depending on whether the script is
+evaluating the bar in real-time or historical mode:
+
+| Bar state at the moment script processes the 18:00 1m sub-bar | What `htfHigh0` returns | Effect on supply `zone.low` |
+|---|---|---|
+| Real-time (live chart running through 18:00, or Bar Replay playing through 18:00 with that bar still "current") | Developing 1H bar's **running** high — just the 18:00 1m's high so far | Lower (e.g., `30262.25`) → more permissive entry threshold |
+| Historical (chart loaded after the 1H bar already closed, or replay past the bar) | The **final** 1H high — the whole 1H bar is complete | Higher (e.g., `30263.5`) → stricter entry threshold |
+
+Both behaviors are "correct" for their context. The trade-off in the
+indicator's design is documented at `fvg.pine:386-388`: lookahead is used so
+that a live monitor recognizes the zone the instant the new HTF bar opens
+(rather than waiting up to 59 minutes for the HTF to close). The cost is
+that historical re-evaluation sees future HTF data the live chart didn't.
+
+### Practical consequence #1: 1m chart CSV backfills systematically under-count
+
+A 1m-chart CSV backfill generated *after* the trading day will miss every
+"opening-minute wick" near-miss entry that a live 1m chart would have
+captured. Concretely: if the very first 1m of an HTF bar wicks within ~1 pt
+of an opposing FVG zone and then pulls back (rather than continuing higher
+and re-stamping the 1H high), the live chart's `zone.low` was set permissively
+and the wick tagged; the historical re-eval's `zone.low` is stricter and the
+wick misses by a fraction of a point.
+
+Concrete example from 2026-05-28: 18:00 1m had `bHigh=30262.25`. Live
+detection put `zone.low=30262.25` (threshold `30261.25` with `revZoneEntry=-1.0`)
+— wick tags, tracking starts, 18:03 CONFIRM, alert fires. Historical
+re-detection put `zone.low=30263.5` (final 1H high; threshold `30262.5`) —
+wick misses by `0.25`, no tracking, no 18:03 alert.
+
+Frequency: probably **0-5 affected alerts per day** on MNQ, averaging maybe
+1-2 per active session. Cumulative over a multi-month backtest this is
+non-trivial — these are precisely the trades where price showed weakness
+at the zone boundary and reversed quickly, which is a real edge.
+
+**Mitigation**: prefer DB-replay backtests (alerts from `trade_alerts`,
+which captures whatever live actually delivered) over CSV-backfill
+backtests for fidelity-critical work. Treat CSV-backfill counts as a lower
+bound.
+
+### Practical consequence #2: chart reloads wipe `var` state
+
+Pine's `var` arrays and `RevState` fields are re-initialized on every
+script restart. Reloads happen on: input changes (including toggling
+`enableLogging`), browser refresh, chart tab close/reopen, TradingView's
+own server-side script recompile pushes.
+
+After a reload, historical re-evaluation rebuilds zones with the strict
+(final-lookahead) bounds. Any near-miss tracker that was alive from a live
+session is gone. The status table then shows "no alert ever happened" for a
+trade that genuinely fired live and is in the DB.
+
+The trade itself is safe — once `alert()` ran on a real-time bar and the
+webhook received, the row is in `trade_alerts`. But the chart's visual
+state will look like it forgot.
+
+### Practical consequence #3: same chart, different runs, different outputs
+
+If you generate a CSV from Pine Logs at time T1 (with the chart in one
+run), then enter Bar Replay (forcing a script restart) and screenshot the
+status table at T2, the two artifacts can show different state for the
+same bar — because they came from two different runs with different
+lookahead regimes. This was the source of the entire 2026-05-28 18:03
+investigation. The table showed an `Alert TVID 064980` commit at 18:03
+that did not exist in the CSV log; both were correct for their respective
+runs.
+
+### Diagnostics
+
+Two complementary mechanisms are wired into `fvg.pine` to surface
+run-boundary forensics:
+
+1. **`>>> SCRIPT RUN INIT` log line** (`fvg.pine` RUN-START CAPTURE block) —
+   emits once per script run on first reach of `barstate.islast`. Includes
+   `runStartedAt` (wall-clock at run start), `latestBarTime` (the bar the
+   script caught up to), and a dump of every resolved input. Intentionally
+   NOT gated by `enableLogging`, because enabling that input would itself
+   trigger the reload we're trying to detect. Grep Pine Logs for
+   `RUN INIT` to see every restart with timestamps.
+
+2. **`run_started_at` field in every alert payload** — appended as the last
+   pipe-fragment of FVGNEW / FVGFILL / FVGREV. Stored verbatim in
+   `trade_alerts.tv_alert_message`. Query examples:
+
+   ```sql
+   -- Cluster alerts by firing run:
+   SELECT alert_tvid, created_at,
+          split_part(tv_alert_message, '|', N) AS run_started_at
+   FROM trade_alerts WHERE source='FVGREV' ORDER BY created_at;
+   ```
+   (Adjust `N` to the payload's run_started_at position.) Suspicious gaps
+   in delivery followed by `run_started_at` jumping forward indicate the
+   chart reloaded during the gap.
+
+### Mental model for reconciling discrepancies
+
+When the status table and a CSV / DB row disagree, walk through this checklist:
+
+1. **What chart TF fired the DB alert?** Check `metadata->>'chart_tf'`. A
+   1H chart can't fire opening-wick alerts; a 1m chart can.
+2. **What run produced the table state?** Check the most recent
+   `>>> SCRIPT RUN INIT` log line. If it's recent, the table is from a
+   fresh run that may have re-detected zones with strict (final-lookahead)
+   bounds.
+3. **What run produced the alert?** Check the alert payload's
+   `run_started_at` field. If different from the current run, the alert
+   came from a different chart instance or a prior run.
+4. **Are there `>>> ENTRY MISS` lines near the missing alert's time?** A
+   near-miss within ~1 MNQ pt tells you the historical re-eval saw a
+   stricter zone and the wick fell just short.
+
+If steps 1-4 all check out and the alert still appears in the table without
+a matching COMMIT_ALERT log line in the same run, then you have a real
+bug. Until then, suspect chart-state divergence first.
 
 ## Validation Status
 

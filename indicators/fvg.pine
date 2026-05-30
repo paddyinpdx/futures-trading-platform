@@ -565,6 +565,27 @@ var string pendingHtfTvid = na
 
 
 // ============================================================================
+// RUN-START CAPTURE — wall-clock timestamp of the moment this script run
+// began processing. Captured on barstate.isfirst (bar 0) so the value is
+// available throughout the historical re-evaluation sweep — not just on
+// real-time bars. varip resets on script restart (initial load, reload,
+// settings change, replay start), so the next run captures a fresh value.
+// runStartIso is appended as the last field of every alert payload (FVGNEW /
+// FVGFILL / FVGREV), riding along in trade_alerts.tv_alert_message so any
+// alert in the DB can be traced back to the chart-run that produced it.
+// Must be set BEFORE the first alert site (FVG detection, fill, state
+// machine) so every alert on every bar of the run sees the same stable value.
+// ============================================================================
+varip int _runStartedAt = na
+varip string _runStartIso = na
+varip bool _runInitLogged = false
+if barstate.isfirst
+    _runStartedAt := timenow
+    _runStartIso := str.format_time(_runStartedAt, "yyyy-MM-dd'T'HH:mm:ss", "America/Los_Angeles")
+runStartIso = na(_runStartIso) ? "—" : _runStartIso
+
+
+// ============================================================================
 // DAILY RESET — clear alerted-zone lists + direction lock at midnight PT.
 // ============================================================================
 isNewDay = utils.is_midnight_reset()
@@ -638,7 +659,7 @@ if isNewHtfBar and barstate.isconfirmed
             if enableLogging
                 log.info(">>> ZONE DETECT bullish HTF tvid=" + tvid + " low=" + str.tostring(bull.low, "#.##") + " high=" + str.tostring(bull.high, "#.##") + " bullCount=" + str.tostring(array.size(bullishZones)))
             // FVGNEW alert + CSV log (replaces detector's emission)
-            fvgNewBullPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(bull.high, "#.##") + "|" + str.tostring(bull.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel
+            fvgNewBullPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(bull.high, "#.##") + "|" + str.tostring(bull.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
             alert(fvgNewBullPayload, alert.freq_once_per_bar)
             utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBullPayload, htfTime0)
         bear = detect_bearish(htfHigh0, htfLow2, htfTime0, tvid, minZoneSize)
@@ -656,7 +677,7 @@ if isNewHtfBar and barstate.isconfirmed
             array.push(bearVis, ZoneVis.new(bx, lblT, lblB, na))
             if enableLogging
                 log.info(">>> ZONE DETECT bearish HTF tvid=" + tvid + " low=" + str.tostring(bear.low, "#.##") + " high=" + str.tostring(bear.high, "#.##") + " bearCount=" + str.tostring(array.size(bearishZones)))
-            fvgNewBearPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(bear.high, "#.##") + "|" + str.tostring(bear.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel
+            fvgNewBearPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(bear.high, "#.##") + "|" + str.tostring(bear.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
             alert(fvgNewBearPayload, alert.freq_once_per_bar)
             utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBearPayload, htfTime0)
 
@@ -972,7 +993,7 @@ if barstate.isconfirmed or barstate.islast
                     box.set_bottom(v.penBox, z.deepest)
             if justFilled
                 // FVGFILL alert + CSV log (replaces detector's emission)
-                fvgFillBullPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel
+                fvgFillBullPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
                 alert(fvgFillBullPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgFillBullPayload)
                 f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
@@ -1012,7 +1033,7 @@ if barstate.isconfirmed or barstate.islast
                 else
                     box.set_top(v.penBox, z.deepest)
             if justFilled
-                fvgFillBearPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel
+                fvgFillBearPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
                 alert(fvgFillBearPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgFillBearPayload)
                 f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
@@ -1130,6 +1151,13 @@ if barstate.isconfirmed or barstate.islast
 // because they reference the chart's bar grid, not the LTF bars. When
 // multiple events fire across LTF bars in one chart-bar tick, only the final
 // state's visuals persist — created/destroyed in sequence within the loop.
+// SCRIPT RUN INIT log — paired with the RUN-START CAPTURE block above.
+// Fires once per script run; intentionally NOT gated by enableLogging because
+// toggling that input would itself trigger the reload we're trying to detect.
+if barstate.islast and not _runInitLogged
+    log.info(">>> SCRIPT RUN INIT runStartedAt=" + runStartIso + " latestBarTime=" + str.format_time(time, "yyyy-MM-dd HH:mm:ss", "America/Los_Angeles") + " barIndex=" + str.tostring(bar_index) + " ticker=" + syminfo.ticker + " chartTf=" + chartTfLabel + " htfInput=" + htfInput + " minZoneSize=" + str.tostring(minZoneSize, "#.##") + " fvgFillPct=" + str.tostring(fvgFillPct, "#.##") + " revZoneEntry=" + str.tostring(revZoneEntry, "#.##") + " maxAttemptsPerZonePerDay=" + str.tostring(maxAttemptsPerZonePerDay) + " enableDirectionLock=" + str.tostring(enableDirectionLock) + " revOppZoneBuffer=" + str.tostring(revOppZoneBuffer, "#.##") + " alertOnPending=" + str.tostring(alertOnPending) + " pendingAlertPerSetup=" + str.tostring(pendingAlertPerSetup) + " pointScale=" + str.tostring(pointScale, "#.##"))
+    _runInitLogged := true
+
 if barstate.isconfirmed
     ltfSize = array.size(ltfClose)
     if ltfSize > 0
@@ -1158,11 +1186,19 @@ if barstate.isconfirmed
                 bullPendingSetupAlerted := false
                 if enableLogging
                     log.info(">>> TRY_ENTER ok dir=1 zoneTvid=" + bullState.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(bullState.zoneLow, "#.##") + " zoneHigh=" + str.tostring(bullState.zoneHigh, "#.##") + " extreme=" + str.tostring(bullState.extreme, "#.##"))
+            if bullDirBefore == 0 and bullState.dir == 0 and enableLogging and array.size(bullishZones) > 0
+                for zi = 0 to array.size(bullishZones) - 1
+                    z = array.get(bullishZones, zi)
+                    if not z.filled and (z.high - z.low) >= minZoneSize
+                        bullThreshold = z.high - revZoneEntry
+                        if bLow > bullThreshold and (bLow - bullThreshold) <= 2.0 * pointScale
+                            log.info(">>> ENTRY MISS dir=1 zoneTvid=" + z.tvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " bLow=" + str.tostring(bLow, "#.##") + " threshold=" + str.tostring(bullThreshold, "#.##") + " missBy=" + str.tostring(bLow - bullThreshold, "#.##") + " zoneLow=" + str.tostring(z.low, "#.##") + " zoneHigh=" + str.tostring(z.high, "#.##"))
+                            break
 
             bullEvent = bullState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
             if bullEvent != 0 and enableLogging
                 evLbl = bullEvent == 1 ? "INVALIDATED" : bullEvent == 2 ? "SETUP" : "CONFIRM"
-                log.info(">>> EVENT " + evLbl + " dir=1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " setupLevel=" + (na(bullState.setupLevel) ? "na" : str.tostring(bullState.setupLevel, "#.##")) + " confirmEntry=" + (na(bullState.confirmEntry) ? "na" : str.tostring(bullState.confirmEntry, "#.##")) + " extreme=" + (na(bullState.extreme) ? "na" : str.tostring(bullState.extreme, "#.##")))
+                log.info(">>> EVENT " + evLbl + " dir=1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " rawEvent=" + str.tostring(bullEvent) + " setupLevel=" + (na(bullState.setupLevel) ? "na" : str.tostring(bullState.setupLevel, "#.##")) + " confirmEntry=" + (na(bullState.confirmEntry) ? "na" : str.tostring(bullState.confirmEntry, "#.##")) + " extreme=" + (na(bullState.extreme) ? "na" : str.tostring(bullState.extreme, "#.##")))
 
             if bullEvent == 2 and alertOnPending and (pendingAlertPerSetup or not bullPendingSetupAlerted)
                 bullPendingAtCap = maxAttemptsPerZonePerDay > 0 and f_zone_alert_count(alertedDemandZones, bullState.zoneLow, bullState.zoneHigh) >= maxAttemptsPerZonePerDay
@@ -1192,6 +1228,8 @@ if barstate.isconfirmed
                      color=color.new(extremeColor, 40), width=2, extend=extend.right)
 
             if bullEvent == 3
+                if enableLogging
+                    log.info(">>> CONFIRM_GATE dir=1 bullEvent=" + str.tostring(bullEvent) + " dirLockOn=" + str.tostring(enableDirectionLock) + " todayDir=" + str.tostring(todayDirection) + " maxPerZone=" + str.tostring(maxAttemptsPerZonePerDay) + " zoneCount=" + str.tostring(f_zone_alert_count(alertedDemandZones, bullState.zoneLow, bullState.zoneHigh)) + " oppBuffer=" + str.tostring(revOppZoneBuffer) + " bearZones=" + str.tostring(array.size(bearishZones)))
                 bullSuppressed = false
                 bullSuppressReason = ""
                 if enableDirectionLock and todayDirection == -1
@@ -1211,6 +1249,8 @@ if barstate.isconfirmed
                                 break
                 if bullSuppressed
                     if enableLogging
+                        log.info(">>> CONFIRM_GATE dir=1 entering SUPPRESS branch reason=" + bullSuppressReason)
+                    if enableLogging
                         log.info(">>> CONFIRM SUPPRESSED dir=1 (" + bullSuppressReason + ") entry=" + str.tostring(bullState.confirmEntry, "#.##"))
                     bullSuppressedEntry      := bullState.confirmEntry
                     bullSuppressedExtreme    := bullState.extreme
@@ -1224,6 +1264,8 @@ if barstate.isconfirmed
                     bullState.reset_confirm()
                     bullState.reset_tracking()
                 else
+                    if enableLogging
+                        log.info(">>> CONFIRM_GATE dir=1 entering COMMIT branch")
                     if not na(bullEntryLine)
                         line.delete(bullEntryLine)
                         bullEntryLine := na
@@ -1246,9 +1288,9 @@ if barstate.isconfirmed
                     bullAlertCommitTime := bTime
                     bullTrackingDetectTime := na
                     if enableLogging
-                        log.info(">>> COMMIT_ALERT new tvid=" + bullState.alertTvid + " prevTvid=" + (na(bullPrevAlertTvid) ? "na" : bullPrevAlertTvid) + " alertDir=1 alertEntry=" + str.tostring(bullState.alertEntry, "#.##") + " alertExtreme=" + str.tostring(bullState.alertExtreme, "#.##"))
+                        log.info(">>> COMMIT_ALERT new tvid=" + bullState.alertTvid + " alertId=" + (na(bullAlertId) ? "na" : bullAlertId) + " prevTvid=" + (na(bullPrevAlertTvid) ? "na" : bullPrevAlertTvid) + " alertDir=1 alertEntry=" + str.tostring(bullState.alertEntry, "#.##") + " alertExtreme=" + str.tostring(bullState.alertExtreme, "#.##") + " chartBarTime=" + str.format_time(time, "HH:mm:ss", "America/Los_Angeles") + " ltfTime=" + str.format_time(bTime, "HH:mm:ss", "America/Los_Angeles") + " chartTf=" + chartTfLabel)
                     bullRevConfirmTs = str.format_time(bTime, "HH:mm", "America/Los_Angeles")
-                    bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + str.tostring(bullState.alertZoneLow, "#.##") + "|" + str.tostring(bullState.alertZoneHigh, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel
+                    bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + str.tostring(bullState.alertZoneLow, "#.##") + "|" + str.tostring(bullState.alertZoneHigh, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + runStartIso
                     alert(bullRevPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bTime)
                     f_register_alert(alertedDemandZones, bullState.alertZoneLow, bullState.alertZoneHigh, bullState.alertExtreme)
@@ -1280,11 +1322,19 @@ if barstate.isconfirmed
                 bearPendingSetupAlerted := false
                 if enableLogging
                     log.info(">>> TRY_ENTER ok dir=-1 zoneTvid=" + bearState.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(bearState.zoneLow, "#.##") + " zoneHigh=" + str.tostring(bearState.zoneHigh, "#.##") + " extreme=" + str.tostring(bearState.extreme, "#.##"))
+            if bearDirBefore == 0 and bearState.dir == 0 and enableLogging and array.size(bearishZones) > 0
+                for zi = 0 to array.size(bearishZones) - 1
+                    z = array.get(bearishZones, zi)
+                    if not z.filled and (z.high - z.low) >= minZoneSize
+                        bearThreshold = z.low + revZoneEntry
+                        if bHigh < bearThreshold and (bearThreshold - bHigh) <= 2.0 * pointScale
+                            log.info(">>> ENTRY MISS dir=-1 zoneTvid=" + z.tvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " bHigh=" + str.tostring(bHigh, "#.##") + " threshold=" + str.tostring(bearThreshold, "#.##") + " missBy=" + str.tostring(bearThreshold - bHigh, "#.##") + " zoneLow=" + str.tostring(z.low, "#.##") + " zoneHigh=" + str.tostring(z.high, "#.##"))
+                            break
 
             bearEvent = bearState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
             if bearEvent != 0 and enableLogging
                 evLblBear = bearEvent == 1 ? "INVALIDATED" : bearEvent == 2 ? "SETUP" : "CONFIRM"
-                log.info(">>> EVENT " + evLblBear + " dir=-1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " setupLevel=" + (na(bearState.setupLevel) ? "na" : str.tostring(bearState.setupLevel, "#.##")) + " confirmEntry=" + (na(bearState.confirmEntry) ? "na" : str.tostring(bearState.confirmEntry, "#.##")) + " extreme=" + (na(bearState.extreme) ? "na" : str.tostring(bearState.extreme, "#.##")))
+                log.info(">>> EVENT " + evLblBear + " dir=-1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " rawEvent=" + str.tostring(bearEvent) + " setupLevel=" + (na(bearState.setupLevel) ? "na" : str.tostring(bearState.setupLevel, "#.##")) + " confirmEntry=" + (na(bearState.confirmEntry) ? "na" : str.tostring(bearState.confirmEntry, "#.##")) + " extreme=" + (na(bearState.extreme) ? "na" : str.tostring(bearState.extreme, "#.##")))
 
             if bearEvent == 2 and alertOnPending and (pendingAlertPerSetup or not bearPendingSetupAlerted)
                 bearPendingAtCap = maxAttemptsPerZonePerDay > 0 and f_zone_alert_count(alertedSupplyZones, bearState.zoneLow, bearState.zoneHigh) >= maxAttemptsPerZonePerDay
@@ -1314,6 +1364,8 @@ if barstate.isconfirmed
                      color=color.new(extremeColor, 40), width=2, extend=extend.right)
 
             if bearEvent == 3
+                if enableLogging
+                    log.info(">>> CONFIRM_GATE dir=-1 bearEvent=" + str.tostring(bearEvent) + " dirLockOn=" + str.tostring(enableDirectionLock) + " todayDir=" + str.tostring(todayDirection) + " maxPerZone=" + str.tostring(maxAttemptsPerZonePerDay) + " zoneCount=" + str.tostring(f_zone_alert_count(alertedSupplyZones, bearState.zoneLow, bearState.zoneHigh)) + " oppBuffer=" + str.tostring(revOppZoneBuffer) + " bullZones=" + str.tostring(array.size(bullishZones)))
                 bearSuppressed = false
                 bearSuppressReason = ""
                 if enableDirectionLock and todayDirection == 1
@@ -1333,6 +1385,8 @@ if barstate.isconfirmed
                                 break
                 if bearSuppressed
                     if enableLogging
+                        log.info(">>> CONFIRM_GATE dir=-1 entering SUPPRESS branch reason=" + bearSuppressReason)
+                    if enableLogging
                         log.info(">>> CONFIRM SUPPRESSED dir=-1 (" + bearSuppressReason + ") entry=" + str.tostring(bearState.confirmEntry, "#.##"))
                     bearSuppressedEntry      := bearState.confirmEntry
                     bearSuppressedExtreme    := bearState.extreme
@@ -1346,6 +1400,8 @@ if barstate.isconfirmed
                     bearState.reset_confirm()
                     bearState.reset_tracking()
                 else
+                    if enableLogging
+                        log.info(">>> CONFIRM_GATE dir=-1 entering COMMIT branch")
                     if not na(bearEntryLine)
                         line.delete(bearEntryLine)
                         bearEntryLine := na
@@ -1368,9 +1424,9 @@ if barstate.isconfirmed
                     bearAlertCommitTime := bTime
                     bearTrackingDetectTime := na
                     if enableLogging
-                        log.info(">>> COMMIT_ALERT new tvid=" + bearState.alertTvid + " prevTvid=" + (na(bearPrevAlertTvid) ? "na" : bearPrevAlertTvid) + " alertDir=-1 alertEntry=" + str.tostring(bearState.alertEntry, "#.##") + " alertExtreme=" + str.tostring(bearState.alertExtreme, "#.##"))
+                        log.info(">>> COMMIT_ALERT new tvid=" + bearState.alertTvid + " alertId=" + (na(bearAlertId) ? "na" : bearAlertId) + " prevTvid=" + (na(bearPrevAlertTvid) ? "na" : bearPrevAlertTvid) + " alertDir=-1 alertEntry=" + str.tostring(bearState.alertEntry, "#.##") + " alertExtreme=" + str.tostring(bearState.alertExtreme, "#.##") + " chartBarTime=" + str.format_time(time, "HH:mm:ss", "America/Los_Angeles") + " ltfTime=" + str.format_time(bTime, "HH:mm:ss", "America/Los_Angeles") + " chartTf=" + chartTfLabel)
                     bearRevConfirmTs = str.format_time(bTime, "HH:mm", "America/Los_Angeles")
-                    bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + str.tostring(bearState.alertZoneLow, "#.##") + "|" + str.tostring(bearState.alertZoneHigh, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel
+                    bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + str.tostring(bearState.alertZoneLow, "#.##") + "|" + str.tostring(bearState.alertZoneHigh, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + runStartIso
                     alert(bearRevPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bTime)
                     f_register_alert(alertedSupplyZones, bearState.alertZoneLow, bearState.alertZoneHigh, bearState.alertExtreme)
