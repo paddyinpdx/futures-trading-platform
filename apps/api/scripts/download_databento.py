@@ -38,10 +38,22 @@ _CONTRACT_RE = re.compile(r"^(MES|MNQ)([HMUZ])(\d{1,4})$")
 
 
 async def get_db_connection():
-    """Get database connection."""
+    """Get database connection.
+
+    Prefers a direct Tailscale path to prod (TAILSCALE_IP:5441) when TAILSCALE_IP
+    is set in env — avoids needing an SSH tunnel. Falls back to the SSH-tunnel
+    config (localhost:5435) otherwise. PROD_DB_PASSWORD authenticates as the
+    write-capable keryx user in either case.
+    """
+    if os.environ.get("TAILSCALE_IP"):
+        host = os.environ["TAILSCALE_IP"]
+        port = 5441
+    else:
+        host = "localhost"
+        port = 5435
     return await asyncpg.connect(
-        host="localhost",
-        port=5435,
+        host=host,
+        port=port,
         user="keryx",
         password=os.environ["PROD_DB_PASSWORD"],
         database="keryx",
