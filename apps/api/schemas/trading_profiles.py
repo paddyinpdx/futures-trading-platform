@@ -395,6 +395,27 @@ class StopLossSettings(BaseModel):
     )
 
 
+class FixedTwoTpSettings(BaseModel):
+    """Two fixed-point take-profit targets with explicit per-leg quantity.
+
+    Mutually exclusive with key_level scanning. When enabled, key_level is
+    ignored and targets are placed at exactly entry ± tp1_pts and entry ± tp2_pts.
+
+    Defaults (100/100, qty 1+1) reflect the FVGREV BT peak across the
+    2025-11 → 2026-05 IS + OOS windows: +11.7% IS / +25.3% OOS vs KL TP.
+    Both targets at the same distance is intentional — sweep across TP1
+    showed monotone improvement up to 100, sharp decline past it, and
+    TP2 > 100 hurt at every TP1 setting. Equivalent to a single +100pt TP
+    on the whole position, wrapped to satisfy the 2-target bracket invariant.
+    """
+
+    enabled: bool = Field(False, description="Enable fixed-twotp targets")
+    tp1_pts: float = Field(100.0, gt=0, description="TP1 distance from entry in pts")
+    tp1_qty: int = Field(1, ge=1, description="TP1 contracts")
+    tp2_pts: float = Field(100.0, gt=0, description="TP2 distance from entry in pts")
+    tp2_qty: int = Field(1, ge=1, description="TP2 contracts")
+
+
 class TakeProfitSettings(BaseModel):
     """Unified take profit configuration — replaces old breakeven, trailing."""
 
@@ -412,6 +433,21 @@ class TakeProfitSettings(BaseModel):
         description="If no KL target within this distance, use as fixed TP. "
         "Prevents trades from running without any profit target.",
     )
+    fixed_twotp: Optional[FixedTwoTpSettings] = Field(
+        None,
+        description="Fixed two-target TP mode (mutually exclusive with key_level).",
+    )
+
+    @model_validator(mode="after")
+    def validate_mutually_exclusive_kl_twotp(self) -> "TakeProfitSettings":
+        if (
+            self.fixed_twotp
+            and self.fixed_twotp.enabled
+            and self.key_level
+            and self.key_level.enabled
+        ):
+            raise ValueError("key_level and fixed_twotp cannot both be enabled")
+        return self
 
 
 class StaleTradeBESettings(BaseModel):

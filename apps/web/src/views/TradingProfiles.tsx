@@ -954,36 +954,119 @@ export function TradingProfiles() {
 
                     {editedSettings.management.exit_settings?.take_profit != null && (
                       <div className='ml-7 space-y-2'>
-                        {/* Min level distance */}
-                        <div className='flex items-center gap-2'>
-                          <Label path='management.exit_settings.take_profit.min_level_distance_points'>
-                            Consider levels at least
-                          </Label>
-                          <input
-                            type='number'
-                            min='1'
-                            step='1'
-                            value={editedSettings.management.exit_settings.take_profit
-                              .min_level_distance_points ?? 20}
-                            onChange={(e) => {
-                              const val = Math.max(1, parseFloat(e.target.value) || 20)
-                              const tp = editedSettings.management.exit_settings!.take_profit!
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  take_profit: {
-                                    ...tp,
-                                    min_level_distance_points: val,
-                                  },
-                                },
-                              })
-                            }}
-                            className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          />
-                          <span className='text-sm text-muted-foreground'>pts away</span>
-                        </div>
+                        {
+                          /* TP strategy: Key Level vs Fixed two-target.
+                            Mutually exclusive — Pydantic validator rejects both-on. */
+                        }
+                        {(() => {
+                          const tp = editedSettings.management.exit_settings!.take_profit!
+                          const ftpOn = tp.fixed_twotp?.enabled === true
+                          // Default to key_level when neither is on (legacy profiles)
+                          const mode: 'key_level' | 'fixed_twotp' = ftpOn
+                            ? 'fixed_twotp'
+                            : 'key_level'
+                          return (
+                            <div className='flex items-center gap-4 pb-1 border-b border-muted'>
+                              <span className='text-sm font-medium text-muted-foreground'>
+                                TP target source:
+                              </span>
+                              <label className='flex items-center gap-1.5 text-sm'>
+                                <input
+                                  type='radio'
+                                  name='tp-strategy'
+                                  checked={mode === 'key_level'}
+                                  onChange={() =>
+                                    updateManagement({
+                                      exit_settings: {
+                                        ...editedSettings.management.exit_settings,
+                                        take_profit: {
+                                          ...tp,
+                                          key_level: tp.key_level
+                                            ? { ...tp.key_level, enabled: true }
+                                            : {
+                                              enabled: true,
+                                              max_targets: 1,
+                                              distribution: [100],
+                                              min_target_spacing: 15,
+                                            },
+                                          fixed_twotp: tp.fixed_twotp
+                                            ? { ...tp.fixed_twotp, enabled: false }
+                                            : undefined,
+                                        },
+                                      },
+                                    })}
+                                  className='h-4 w-4'
+                                />
+                                Key Level
+                              </label>
+                              <label className='flex items-center gap-1.5 text-sm'>
+                                <input
+                                  type='radio'
+                                  name='tp-strategy'
+                                  checked={mode === 'fixed_twotp'}
+                                  onChange={() =>
+                                    updateManagement({
+                                      exit_settings: {
+                                        ...editedSettings.management.exit_settings,
+                                        take_profit: {
+                                          ...tp,
+                                          key_level: tp.key_level
+                                            ? { ...tp.key_level, enabled: false }
+                                            : undefined,
+                                          remainder: tp.remainder
+                                            ? { ...tp.remainder, enabled: false }
+                                            : undefined,
+                                          fixed_twotp: tp.fixed_twotp ?? {
+                                            enabled: true,
+                                            tp1_pts: 100,
+                                            tp1_qty: 1,
+                                            tp2_pts: 100,
+                                            tp2_qty: 1,
+                                          },
+                                        },
+                                      },
+                                    })}
+                                  className='h-4 w-4'
+                                />
+                                Fixed two-target
+                              </label>
+                            </div>
+                          )
+                        })()}
 
-                        {/* Key Level settings (always shown when TP enabled) */}
+                        {/* Min level distance (Key Level only) */}
+                        {!editedSettings.management.exit_settings.take_profit.fixed_twotp?.enabled
+                          && (
+                            <div className='flex items-center gap-2'>
+                              <Label path='management.exit_settings.take_profit.min_level_distance_points'>
+                                Consider levels at least
+                              </Label>
+                              <input
+                                type='number'
+                                min='1'
+                                step='1'
+                                value={editedSettings.management.exit_settings.take_profit
+                                  .min_level_distance_points ?? 20}
+                                onChange={(e) => {
+                                  const val = Math.max(1, parseFloat(e.target.value) || 20)
+                                  const tp = editedSettings.management.exit_settings!.take_profit!
+                                  updateManagement({
+                                    exit_settings: {
+                                      ...editedSettings.management.exit_settings,
+                                      take_profit: {
+                                        ...tp,
+                                        min_level_distance_points: val,
+                                      },
+                                    },
+                                  })
+                                }}
+                                className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                              />
+                              <span className='text-sm text-muted-foreground'>pts away</span>
+                            </div>
+                          )}
+
+                        {/* Key Level settings (shown only when Key Level mode is selected) */}
                         {editedSettings.management.exit_settings.take_profit.key_level?.enabled && (
                           <div className='space-y-2'>
                             <div className='flex items-center gap-2'>
@@ -1133,40 +1216,138 @@ export function TradingProfiles() {
 
                         {/* Remainder TP hidden — dead config with 2 TPs at 100% distribution */}
 
-                        {/* Fallback TP */}
-                        <div className='mt-2 flex items-center gap-2'>
-                          <Label
-                            path='management.exit_settings.take_profit.fallback_pts'
-                            className='text-sm text-muted-foreground'
-                          >
-                            TP1 fallback if no key levels within:
-                          </Label>
-                          <input
-                            type='number'
-                            value={editedSettings.management.exit_settings?.take_profit
-                              ?.fallback_pts ?? ''}
-                            onChange={(e) => {
-                              const tp = editedSettings.management.exit_settings!.take_profit!
-                              const val = e.target.value ? parseFloat(e.target.value) : null
+                        {/* Fallback TP (Key Level only — fixed_twotp doesn't scan for KL) */}
+                        {!editedSettings.management.exit_settings.take_profit.fixed_twotp?.enabled
+                          && (
+                            <div className='mt-2 flex items-center gap-2'>
+                              <Label
+                                path='management.exit_settings.take_profit.fallback_pts'
+                                className='text-sm text-muted-foreground'
+                              >
+                                TP1 fallback if no key levels within:
+                              </Label>
+                              <input
+                                type='number'
+                                value={editedSettings.management.exit_settings?.take_profit
+                                  ?.fallback_pts ?? ''}
+                                onChange={(e) => {
+                                  const tp = editedSettings.management.exit_settings!.take_profit!
+                                  const val = e.target.value ? parseFloat(e.target.value) : null
+                                  updateManagement({
+                                    exit_settings: {
+                                      ...editedSettings.management.exit_settings,
+                                      take_profit: {
+                                        ...tp,
+                                        fallback_pts: val,
+                                      },
+                                    },
+                                  })
+                                }}
+                                placeholder='off'
+                                className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
+                                step='5'
+                                min='0'
+                              />
+                              <span className='text-sm text-muted-foreground'>
+                                pts (TP2 auto-sets to 1.4x based on backtesting)
+                              </span>
+                            </div>
+                          )}
+
+                        {/* Fixed two-target TP (when fixed_twotp mode is selected) */}
+                        {editedSettings.management.exit_settings.take_profit.fixed_twotp?.enabled
+                          && (() => {
+                            const tp = editedSettings.management.exit_settings!.take_profit!
+                            const ftp = tp.fixed_twotp!
+                            const posQty = editedSettings.position?.quantity ?? 0
+                            const qtySum = ftp.tp1_qty + ftp.tp2_qty
+                            const qtyMismatch = posQty > 0 && qtySum !== posQty
+                            const update = (patch: Partial<typeof ftp>) =>
                               updateManagement({
                                 exit_settings: {
                                   ...editedSettings.management.exit_settings,
                                   take_profit: {
                                     ...tp,
-                                    fallback_pts: val,
+                                    fixed_twotp: { ...ftp, ...patch },
                                   },
                                 },
                               })
-                            }}
-                            placeholder='off'
-                            className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
-                            step='5'
-                            min='0'
-                          />
-                          <span className='text-sm text-muted-foreground'>
-                            pts (TP2 auto-sets to 1.4x based on backtesting)
-                          </span>
-                        </div>
+                            return (
+                              <div className='space-y-2'>
+                                <div className='flex items-center gap-2'>
+                                  <Label path='management.exit_settings.take_profit.fixed_twotp.tp1_pts'>
+                                    <span className='text-sm text-muted-foreground'>TP1:</span>
+                                  </Label>
+                                  <input
+                                    type='number'
+                                    min='1'
+                                    step='1'
+                                    value={ftp.tp1_pts}
+                                    onChange={(e) =>
+                                      update({
+                                        tp1_pts: Math.max(1, parseFloat(e.target.value) || 60),
+                                      })}
+                                    className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                                  />
+                                  <span className='text-sm text-muted-foreground'>pts ×</span>
+                                  <input
+                                    type='number'
+                                    min='1'
+                                    step='1'
+                                    value={ftp.tp1_qty}
+                                    onChange={(e) =>
+                                      update({
+                                        tp1_qty: Math.max(1, parseInt(e.target.value) || 1),
+                                      })}
+                                    className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                                  />
+                                  <span className='text-sm text-muted-foreground'>contracts</span>
+                                </div>
+                                <div className='flex items-center gap-2'>
+                                  <Label path='management.exit_settings.take_profit.fixed_twotp.tp2_pts'>
+                                    <span className='text-sm text-muted-foreground'>TP2:</span>
+                                  </Label>
+                                  <input
+                                    type='number'
+                                    min='1'
+                                    step='1'
+                                    value={ftp.tp2_pts}
+                                    onChange={(e) =>
+                                      update({
+                                        tp2_pts: Math.max(1, parseFloat(e.target.value) || 100),
+                                      })}
+                                    className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                                  />
+                                  <span className='text-sm text-muted-foreground'>pts ×</span>
+                                  <input
+                                    type='number'
+                                    min='1'
+                                    step='1'
+                                    value={ftp.tp2_qty}
+                                    onChange={(e) =>
+                                      update({
+                                        tp2_qty: Math.max(1, parseInt(e.target.value) || 1),
+                                      })}
+                                    className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                                  />
+                                  <span className='text-sm text-muted-foreground'>contracts</span>
+                                </div>
+                                {qtyMismatch && (
+                                  <div className='text-xs text-amber-600 dark:text-amber-400'>
+                                    TP1 qty + TP2 qty = {qtySum} but position quantity is {posQty}.
+                                    {qtySum < posQty
+                                      && " Remaining contracts won't have a take-profit target."}
+                                    {qtySum > posQty
+                                      && ' Targets exceed position size — extras will be ignored.'}
+                                  </div>
+                                )}
+                                <div className='text-xs text-muted-foreground'>
+                                  Bypasses key-level scanning. SL falls back to{' '}
+                                  <code>stop_loss.initial</code>.
+                                </div>
+                              </div>
+                            )
+                          })()}
                       </div>
                     )}
                   </div>

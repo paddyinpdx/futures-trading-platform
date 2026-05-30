@@ -743,6 +743,8 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 try:
                     fvg_meta: TradeAlertMetadataDict = {
                         "confirm_time": p[7],
+                        "zone_low": float(p[5]),
+                        "zone_high": float(p[6]),
                     }
                     if tvid != "000000":
                         fvg_meta["tvid"] = tvid

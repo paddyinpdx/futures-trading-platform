@@ -30,11 +30,20 @@ export interface StopLossSettings {
   stop_on_tp_points?: number | null
 }
 
+export interface FixedTwoTpSettings {
+  enabled: boolean
+  tp1_pts: number
+  tp1_qty: number
+  tp2_pts: number
+  tp2_qty: number
+}
+
 export interface TakeProfitSettings {
   min_level_distance_points: number
   key_level?: KeyLevelSettings
   remainder?: RemainderSettings
   fallback_pts?: number | null // If no KL target within this distance, use as fixed TP
+  fixed_twotp?: FixedTwoTpSettings // Mutually exclusive with key_level
 }
 
 // Consolidated exit settings - 1:1 with UI controls

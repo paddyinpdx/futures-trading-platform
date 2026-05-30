@@ -99,6 +99,10 @@ from ._key_level_tp import (
     resolve_key_level_targets,
     top_up_with_fallback,
 )
+from ._fixed_twotp import (
+    build_fixed_twotp_targets,
+    get_fixed_twotp_cfg,
+)
 from ._zone_health_tracker import get_zone_health_tracker
 from ._qualification import TradeAlertQualificationResult, TradeAlertQualifier
 from ._exit_orchestration import TradeMonitoringResult
@@ -3160,7 +3164,21 @@ class TradeService:
         kl_targets: list[ResolvedTargetDict] = []
         kl_distribution: list[int] = [100]
         kl_max_targets: int = 1
-        if isinstance(tp_settings, dict):
+        fixed_twotp_cfg = get_fixed_twotp_cfg(tp_settings)
+        if fixed_twotp_cfg is not None:
+            # Fixed two-target TP — bypass KL/fallback/remainder scanning entirely.
+            unified_targets.extend(
+                build_fixed_twotp_targets(fixed_twotp_cfg, float(entry_price), direction)
+            )
+            log_info(
+                f"Fixed twotp TP: {unified_targets[0]['quantity']}x "
+                f"@ {unified_targets[0]['points']:.0f}pts "
+                f"({unified_targets[0]['level_price']:.2f}), "
+                f"{unified_targets[1]['quantity']}x "
+                f"@ {unified_targets[1]['points']:.0f}pts "
+                f"({unified_targets[1]['level_price']:.2f})"
+            )
+        elif isinstance(tp_settings, dict):
             kl_config = tp_settings.get("key_level")
             if kl_config and isinstance(kl_config, dict) and kl_config.get("enabled"):
                 # Get levels and zones: TimeContext for backtest, repository for live

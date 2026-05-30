@@ -407,6 +407,10 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     alert_candle_close: float  # Alert candle close
 
     confirm_time: str  # HH:MM in PT (FVGREV, e.g. "09:45") or ISO datetime (REV legacy)
+    # Alert-origin zone bounds (currently FVGREV payload fields 5/6).
+    # Read by the zone-anchored SL mode.
+    zone_low: float
+    zone_high: float
     # FVGREV source TF: "15m"/"30m"/"1H"/"4H". Lets us compare backtest
     # performance across runs at different htfInput values.
     source_tf: str
@@ -1248,6 +1252,16 @@ class StopLossSettingsDict(TypedDict, total=False):
     stop_on_tp_points: NotRequired[float]
 
 
+class FixedTwoTpSettingsDict(TypedDict, total=False):
+    """Fixed two-target TP config (profile-side only; resolved to targets[] at creation)."""
+
+    enabled: bool
+    tp1_pts: float
+    tp1_qty: int
+    tp2_pts: float
+    tp2_qty: int
+
+
 class TakeProfitSettingsDict(TypedDict, total=False):
     """Take profit resolver configuration (profile config only).
 
@@ -1258,6 +1272,8 @@ class TakeProfitSettingsDict(TypedDict, total=False):
     min_level_distance_points: float
     key_level: Optional[KeyLevelSettingsDict]
     remainder: Optional[RemainderSettingsDict]
+    fallback_pts: NotRequired[float]
+    fixed_twotp: NotRequired[FixedTwoTpSettingsDict]
 
 
 class TargetDict(TypedDict, total=False):

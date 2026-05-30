@@ -271,8 +271,9 @@ class TestTradeAlertBackwardCompat:
         assert result["price"] == pytest.approx(6911.5)
         assert result["metadata"]["confirm_time"] == "09:45"
         assert result["metadata"].get("tvid") is None
-        assert "zone_low" not in result["metadata"]
-        assert "zone_high" not in result["metadata"]
+        # Zone bounds (payload fields 5/6) surfaced for zone-anchored SL.
+        assert result["metadata"]["zone_low"] == 6875.0
+        assert result["metadata"]["zone_high"] == 6900.0
 
 
 # =============================================================================
@@ -292,8 +293,9 @@ class TestTradeAlertWithTvid:
         assert result["price"] == pytest.approx(6911.5)
         assert result["metadata"]["confirm_time"] == "09:45"
         assert result["metadata"]["tvid"] == "192837"
-        assert "zone_low" not in result["metadata"]
-        assert "zone_high" not in result["metadata"]
+        # Zone bounds (payload fields 5/6) surfaced for zone-anchored SL.
+        assert result["metadata"]["zone_low"] == 6875.0
+        assert result["metadata"]["zone_high"] == 6900.0
         # FVGREV EXTREME field (formerly stored as fvgrev_invalid_price) is no
         # longer kept — the pending-LMT invalidation feature was removed 2026-05-12.
         assert "fvgrev_invalid_price" not in result["metadata"]
