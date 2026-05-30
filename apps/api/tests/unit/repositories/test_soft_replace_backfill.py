@@ -18,6 +18,7 @@ from repositories.alerts import AlertRepository
 from repositories.gaps import GapRepository
 from repositories.levels import LevelRepository
 from repositories.zones import ZoneRepository
+from utils.time import session_range_utc
 
 
 async def _insert_backfill_history(db, *, ticker: str = "MES", source: str = "KDL") -> int:
@@ -381,17 +382,24 @@ class TestTradeAlertsSoftReplace:
         assert row["replaced_by_backfill_id"] == bid
 
     @pytest.mark.asyncio
-    async def test_replaced_alerts_excluded_from_backtest_query(self, db):
-        """get_trade_alerts_for_backtest should only return active alerts."""
+    async def test_replaced_alerts_excluded_from_backfill_query(self, db):
+        """Default alert_origin='backfill' returns active backfill rows only.
+
+        Setup mimics post-backfill state: a soft-replaced live row (replaced_by_backfill_id
+        set, no created_by_backfill_id) and an active backfill row (created_by_backfill_id
+        set, no replaced_by_backfill_id). The backfill-default BT query returns only the
+        latter.
+        """
         ts = datetime(2026, 1, 22, 14, 30, tzinfo=timezone.utc)
         bid = await _insert_backfill_history(db, source="REV")
 
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, created_at, replaced_by_backfill_id)
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message,
+                                       created_at, replaced_by_backfill_id, created_by_backfill_id)
             VALUES
-                ($1, 'MES', 'REV', 'bullish', 6050, 'REV|MES|bullish|6050', $3, $4),
-                ($2, 'MES', 'REV', 'bearish', 6030, 'REV|MES|bearish|6030', $3, NULL)
+                ($1, 'MES', 'REV', 'bullish', 6050, 'REV|MES|bullish|6050', $3, $4, NULL),
+                ($2, 'MES', 'REV', 'bearish', 6030, 'REV|MES|bearish|6030', $3, NULL, $4)
             """,
             uuid4(),
             uuid4(),
@@ -399,15 +407,218 @@ class TestTradeAlertsSoftReplace:
             bid,
         )
 
-        from utils.time import session_range_utc
-
         repo = AlertRepository(db)
         s_start, s_end = session_range_utc(ts.date())
+        # Default (alert_origin="backfill") returns ONLY the backfill-inserted row.
         alerts = await repo.get_trade_alerts_for_backtest(s_start, s_end)
 
         assert len(alerts) == 1
-        # Post-migration 145: trade_alerts.direction renamed to bias.
         assert alerts[0]["bias"] == "bearish"
+
+
+class TestAlertOriginFilter:
+    """Tests for the alert_origin parameter on get_trade_alerts_for_backtest.
+
+    Covers the BT-engine split between backfill-only (default) and live-only
+    replay. Migration 155 added `created_by_backfill_id` to distinguish the
+    two structurally — these tests pin the filter behavior.
+    """
+
+    @pytest.mark.asyncio
+    async def test_backfill_origin_excludes_pure_live_rows(self, db):
+        """alert_origin='backfill' must NOT return live-received rows (no backfill id)."""
+        ts = datetime(2026, 2, 3, 14, 30, tzinfo=timezone.utc)
+        live_id = uuid4()
+
+        # Live row: both backfill columns NULL.
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, created_at)
+            VALUES ($1, 'MES', 'FVGREV', 'bullish', 6050, 'FVGREV|...|bullish|6050', $2)
+            """,
+            live_id,
+            ts,
+        )
+
+        repo = AlertRepository(db)
+        s_start, s_end = session_range_utc(ts.date())
+        alerts = await repo.get_trade_alerts_for_backtest(s_start, s_end, alert_origin="backfill")
+
+        assert alerts == []
+
+    @pytest.mark.asyncio
+    async def test_live_origin_returns_pure_live_rows(self, db):
+        """alert_origin='live' returns live-received rows."""
+        ts = datetime(2026, 2, 3, 14, 30, tzinfo=timezone.utc)
+        live_id = uuid4()
+
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message, created_at)
+            VALUES ($1, 'MES', 'FVGREV', 'bullish', 6050, 'FVGREV|...|bullish|6050', $2)
+            """,
+            live_id,
+            ts,
+        )
+
+        repo = AlertRepository(db)
+        s_start, s_end = session_range_utc(ts.date())
+        alerts = await repo.get_trade_alerts_for_backtest(s_start, s_end, alert_origin="live")
+
+        assert len(alerts) == 1
+        assert alerts[0]["bias"] == "bullish"
+
+    @pytest.mark.asyncio
+    async def test_live_origin_includes_soft_replaced_live_rows(self, db):
+        """alert_origin='live' must include live rows even after a backfill soft-replaced them.
+
+        This is the load-bearing property: live alerts are preserved across backfill so
+        BT can replay them after the fact.
+        """
+        ts = datetime(2026, 2, 3, 14, 30, tzinfo=timezone.utc)
+        replaced_live_id = uuid4()
+        bid = await _insert_backfill_history(db, source="FVGREV")
+
+        # Live row that has been soft-replaced by a later backfill.
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message,
+                                       created_at, replaced_by_backfill_id, created_by_backfill_id)
+            VALUES ($1, 'MES', 'FVGREV', 'bullish', 6050, 'FVGREV|...|bullish|6050',
+                    $2, $3, NULL)
+            """,
+            replaced_live_id,
+            ts,
+            bid,
+        )
+
+        repo = AlertRepository(db)
+        s_start, s_end = session_range_utc(ts.date())
+        alerts = await repo.get_trade_alerts_for_backtest(s_start, s_end, alert_origin="live")
+
+        assert len(alerts) == 1
+        assert str(alerts[0]["id"]) == str(replaced_live_id)
+
+    @pytest.mark.asyncio
+    async def test_backfill_origin_returns_only_active_backfill_rows(self, db):
+        """alert_origin='backfill' returns backfill rows that haven't been replaced themselves.
+
+        Setup: a backfill row from an earlier batch (B1) that a later batch (B2) has since
+        replaced, plus a fresh active backfill row from B2. Only the B2-active row should
+        come back.
+        """
+        ts = datetime(2026, 2, 3, 14, 30, tzinfo=timezone.utc)
+        bid1 = await _insert_backfill_history(db, source="FVGREV")
+        bid2 = await _insert_backfill_history(db, source="FVGREV")
+
+        old_bf_id = uuid4()
+        new_bf_id = uuid4()
+        # B1-inserted, B2-replaced (should be excluded — B1 row is no longer active).
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message,
+                                       created_at, created_by_backfill_id, replaced_by_backfill_id)
+            VALUES ($1, 'MES', 'FVGREV', 'bullish', 6050, 'FVGREV|...|6050',
+                    $2, $3, $4)
+            """,
+            old_bf_id,
+            ts,
+            bid1,
+            bid2,
+        )
+        # B2-inserted, currently active.
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message,
+                                       created_at, created_by_backfill_id, replaced_by_backfill_id)
+            VALUES ($1, 'MES', 'FVGREV', 'bearish', 6030, 'FVGREV|...|6030',
+                    $2, $3, NULL)
+            """,
+            new_bf_id,
+            ts,
+            bid2,
+        )
+
+        repo = AlertRepository(db)
+        s_start, s_end = session_range_utc(ts.date())
+        alerts = await repo.get_trade_alerts_for_backtest(s_start, s_end, alert_origin="backfill")
+
+        assert len(alerts) == 1
+        assert str(alerts[0]["id"]) == str(new_bf_id)
+
+    @pytest.mark.asyncio
+    async def test_backfill_and_live_are_disjoint(self, db):
+        """For any given date range, alert_origin='backfill' and 'live' return disjoint sets."""
+        ts = datetime(2026, 2, 3, 14, 30, tzinfo=timezone.utc)
+        bid = await _insert_backfill_history(db, source="FVGREV")
+        live_id = uuid4()
+        bf_id = uuid4()
+
+        # One live row, one backfill row, both within the same session.
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, bias, price, tv_alert_message,
+                                       created_at, created_by_backfill_id)
+            VALUES
+                ($1, 'MES', 'FVGREV', 'bullish', 6050, 'FVGREV|...|6050a', $3, NULL),
+                ($2, 'MES', 'FVGREV', 'bearish', 6030, 'FVGREV|...|6030b', $3 + interval '1 minute', $4)
+            """,
+            live_id,
+            bf_id,
+            ts,
+            bid,
+        )
+
+        repo = AlertRepository(db)
+        s_start, s_end = session_range_utc(ts.date())
+        bf_alerts = await repo.get_trade_alerts_for_backtest(
+            s_start, s_end, alert_origin="backfill"
+        )
+        live_alerts = await repo.get_trade_alerts_for_backtest(s_start, s_end, alert_origin="live")
+
+        bf_ids = {str(a["id"]) for a in bf_alerts}
+        live_ids = {str(a["id"]) for a in live_alerts}
+
+        assert bf_ids == {str(bf_id)}
+        assert live_ids == {str(live_id)}
+        assert bf_ids.isdisjoint(live_ids)
+
+    @pytest.mark.asyncio
+    async def test_insert_backfill_trade_alert_sets_created_by_backfill_id(self, db):
+        """insert_backfill_trade_alert must populate created_by_backfill_id from the FK arg."""
+        ts = datetime(2026, 2, 3, 14, 30, tzinfo=timezone.utc)
+        bid = await _insert_backfill_history(db, source="FVGREV")
+        repo = AlertRepository(db)
+
+        alert_id = await repo.insert_backfill_trade_alert(
+            created_at=ts,
+            ticker="MES",
+            source="FVGREV",
+            direction="bullish",
+            price=Decimal("6050.0"),
+            tv_alert_message="FVGREV|...|6050",
+            backfill_history_id=bid,
+        )
+
+        row = await db.fetchrow(
+            "SELECT created_by_backfill_id, replaced_by_backfill_id FROM trade_alerts WHERE id = $1",
+            alert_id,
+        )
+        assert row is not None
+        assert row["created_by_backfill_id"] == bid
+        assert row["replaced_by_backfill_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_invalid_alert_origin_raises(self, db):
+        """alert_origin must be one of the two literals — invalid values fail fast."""
+        repo = AlertRepository(db)
+        s_start, s_end = session_range_utc(datetime(2026, 2, 3, tzinfo=timezone.utc).date())
+        with pytest.raises(ValueError, match="Invalid alert_origin"):
+            await repo.get_trade_alerts_for_backtest(
+                s_start,
+                s_end,
+                alert_origin="bogus",  # noqa
+            )
 
     @pytest.mark.asyncio
     async def test_soft_replace_preserves_backtest_trades(self, db):

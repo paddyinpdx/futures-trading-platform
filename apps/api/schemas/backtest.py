@@ -3,7 +3,7 @@ Pydantic models for backtest endpoints.
 """
 
 from datetime import date as DateType, datetime
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -85,6 +85,15 @@ class BacktestRequest(BaseModel):
         description="Skip data availability check. Use if you know data exists.",
     )
 
+    # Rare override — defaults to 'backfill' which is the production analysis mode.
+    # Set to 'live' to replay live-received alerts instead (e.g. to compare what
+    # production actually saw vs what backfill reproduces for a session). The two
+    # are mutually exclusive — a single BT run must not mix sources.
+    alert_origin: Literal["backfill", "live"] = Field(
+        default="backfill",
+        description="Replay 'backfill' (default) or 'live' alerts. Rare override.",
+    )
+
     @model_validator(mode="after")
     def validate_date_params(self) -> "BacktestRequest":
         """Ensure date and date_range are mutually exclusive."""
@@ -139,6 +148,17 @@ class BacktestRunConfig(BaseModel):
         default=None,
         description="Pre-resolved ProfileSettings to cache for subscribers",
         exclude=True,
+    )
+
+    # Alert-source selector for replay. See AlertRepository.get_trade_alerts_for_backtest
+    # for full semantics. Default is "backfill" — replay only CSV-backfill-inserted
+    # rows, ignoring any soft-replaced live rows. "live" replays only live-received
+    # rows (including soft-replaced ones). The two modes are mutually exclusive by
+    # design — a single BT run must not mix backfill and live alerts for the same
+    # window, because that would double-count.
+    alert_origin: Literal["backfill", "live"] = Field(
+        default="backfill",
+        description="Which alert source to replay: 'backfill' (default) or 'live'",
     )
 
 

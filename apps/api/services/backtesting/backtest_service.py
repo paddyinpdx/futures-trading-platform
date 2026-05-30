@@ -88,7 +88,7 @@ import json
 import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Union, cast
+from typing import TYPE_CHECKING, Literal, Union, cast
 from uuid import UUID
 
 import pytz
@@ -907,6 +907,7 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
         "extended_hours_start": extended_hours_start,
         "close_trades_before_on_session": close_at_eod,
         "go_flat_friday": go_flat_friday,
+        "alert_origin": run_config.alert_origin,
     }
 
     if run_config.backtest_run_id:
@@ -987,11 +988,13 @@ async def _run_single_day_impl(
     from utils.time import session_range_utc
 
     s_start, s_end = session_range_utc(backtest_date)
+    alert_origin = cast(Literal["backfill", "live"], params.get("alert_origin", "backfill"))
     raw_trade_alerts = await get_backtest_trade_alerts(
         db_pool=db_pool,
         session_start_utc=s_start,
         session_end_utc=s_end,
         ticker=trade_ticker,
+        alert_origin=alert_origin,
     )
 
     trade_alerts: list[TradeAlertForBacktest] = list(raw_trade_alerts)

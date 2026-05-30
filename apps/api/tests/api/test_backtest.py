@@ -449,6 +449,7 @@ class TestBacktestProfileTickerResolution:
                     "date": "2025-01-15",
                     "profile_name": profile_name,
                     "skip_data_check": True,
+                    "alert_origin": "live",
                 },
             )
 
@@ -523,9 +524,12 @@ class TestBacktestFuturesInstrumentType:
             )
 
             # Run backtest on our test date with prepared data
+            # alert_origin="live": this test seeds trade_alerts directly (no
+            # backfill_history_id), so the rows look live-origin. Default
+            # alert_origin="backfill" would filter them out → 0 trades.
             response = await client.post(
                 "backtest",
-                json={"date": self.TEST_DATE, "profile_name": profile_name},
+                json={"date": self.TEST_DATE, "profile_name": profile_name, "alert_origin": "live"},
             )
 
             assert response.status_code == 200
@@ -617,7 +621,7 @@ class TestBacktestFuturesInstrumentType:
             # Run backtest
             response = await client.post(
                 "backtest",
-                json={"date": self.TEST_DATE, "profile_name": profile_name},
+                json={"date": self.TEST_DATE, "profile_name": profile_name, "alert_origin": "live"},
             )
 
             assert response.status_code == 200
@@ -690,7 +694,7 @@ class TestBacktestFuturesInstrumentType:
 
             response = await client.post(
                 "backtest",
-                json={"date": self.TEST_DATE, "profile_name": profile_name},
+                json={"date": self.TEST_DATE, "profile_name": profile_name, "alert_origin": "live"},
             )
 
             assert response.status_code == 200
@@ -899,7 +903,7 @@ class TestBacktestBearishDirection:
 
             response = await client.post(
                 "backtest",
-                json={"date": self.TEST_DATE, "profile_name": profile_name},
+                json={"date": self.TEST_DATE, "profile_name": profile_name, "alert_origin": "live"},
             )
 
             assert response.status_code == 200
@@ -1089,7 +1093,7 @@ class TestBacktestRunTradesLinkage:
         try:
             response = await client.post(
                 "backtest",
-                json={"date": self.TEST_DATE},
+                json={"date": self.TEST_DATE, "alert_origin": "live"},
             )
 
             assert response.status_code == 200
@@ -1191,6 +1195,7 @@ class TestBacktestFieldNameConsistency:
                     "date": "2025-01-15",
                     "profile_name": profile_name,
                     "skip_data_check": True,
+                    "alert_origin": "live",
                 },
             )
 
@@ -1290,6 +1295,7 @@ class TestBacktestRunIsolation:
                         "date": self.TEST_DATE,
                         "profile_name": profile_name,
                         "skip_data_check": True,
+                        "alert_origin": "live",
                     },
                 )
                 assert response.status_code == 200
@@ -1391,6 +1397,7 @@ class TestBacktestRunIsolation:
                         "date": self.TEST_DATE,
                         "profile_name": profile_name,
                         "skip_data_check": True,
+                        "alert_origin": "live",
                     },
                 )
                 assert response.status_code == 200
@@ -1480,6 +1487,7 @@ class TestBacktestTradeTimestampInvariants:
                     "date": "2025-01-15",
                     "profile_name": profile_name,
                     "skip_data_check": True,
+                    "alert_origin": "live",
                 },
             )
             assert resp.status_code == 200

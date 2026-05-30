@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 from uuid import UUID
 
 if TYPE_CHECKING:
@@ -248,6 +248,7 @@ class AlertRepository(BaseRepository):
         session_start_utc: datetime,
         session_end_utc: datetime,
         ticker: Optional[str] = None,
+        alert_origin: Literal["backfill", "live"] = "backfill",
     ) -> list[TradeAlertForBacktest]:
         """
         Get trade alerts for backtesting within a session range.
@@ -256,14 +257,34 @@ class AlertRepository(BaseRepository):
             session_start_utc: Session start (prev day 15:00 PT as UTC)
             session_end_utc: Session end (trading date 15:00 PT as UTC)
             ticker: If set, only load alerts for this ticker
+            alert_origin: Which alert source to replay (default "backfill"):
+              - "backfill": only rows inserted by a CSV backfill run AND not
+                themselves replaced by a later backfill. Empty for date ranges
+                that have never been backfilled (or backfilled before
+                migration 155). This is the BT default.
+              - "live": only rows received via the live webhook. Includes
+                soft-replaced live rows (preserved across backfill), so the
+                BT can replay what production actually saw — regardless of
+                whether a later backfill has since marked those rows as
+                replaced.
 
         Returns:
             List of trade alert dicts with stored confidence if available
         """
+        if alert_origin == "backfill":
+            origin_conditions = [
+                "a.created_by_backfill_id IS NOT NULL",
+                "a.replaced_by_backfill_id IS NULL",
+            ]
+        elif alert_origin == "live":
+            origin_conditions = ["a.created_by_backfill_id IS NULL"]
+        else:
+            raise ValueError(f"Invalid alert_origin: {alert_origin!r}")
+
         conditions = [
             "a.created_at >= $1 AND a.created_at < $2",
             "a.bias IS NOT NULL",
-            "a.replaced_by_backfill_id IS NULL",
+            *origin_conditions,
         ]
         params: list[object] = [session_start_utc, session_end_utc]
         if ticker:
@@ -493,16 +514,22 @@ class AlertRepository(BaseRepository):
         direction: str,
         price: Decimal,
         tv_alert_message: str,
+        backfill_history_id: int,
         icons: str | None = None,
         metadata: str | None = None,
         alert_tvid: str | None = None,
         zone_tvid: str | None = None,
     ) -> UUID:
-        """Insert a trade alert from CSV backfill. Soft-replace clears the range first."""
+        """Insert a trade alert from CSV backfill. Soft-replace clears the range first.
+
+        backfill_history_id is the FK to the backfill_history row that produced
+        this insert — written to `created_by_backfill_id` so BT runs can later
+        filter to backfill-only alerts (the default) vs live-only alerts.
+        """
         row = await self.fetchrow(
             """
-            INSERT INTO trade_alerts (created_at, ticker, source, bias, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            INSERT INTO trade_alerts (created_at, ticker, source, bias, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid, created_by_backfill_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             RETURNING id
             """,
             created_at,
@@ -515,6 +542,7 @@ class AlertRepository(BaseRepository):
             metadata,
             alert_tvid,
             zone_tvid,
+            backfill_history_id,
         )
         assert row is not None
         return UUID(str(row["id"]))

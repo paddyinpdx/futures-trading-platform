@@ -195,6 +195,7 @@ async def run_backtest(
         backtest_run_id=run_id,
         skip_qualification=False,
         config_settings=run_config,
+        alert_origin=body.alert_origin,
     )
 
     start_time = time.time()

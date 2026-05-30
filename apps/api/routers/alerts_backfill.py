@@ -849,6 +849,7 @@ async def insert_rows_by_type(
     repos: Repositories,
     row_type: str,
     rows: list[BackfillRow],
+    backfill_history_id: int,
 ) -> tuple[int, int, int]:
     """
     Insert rows into the appropriate table based on type.
@@ -856,6 +857,10 @@ async def insert_rows_by_type(
 
     Trade alerts are stored via AlertService (same code path as live alerts).
     Qualification happens when a backtest is run on the imported data.
+
+    backfill_history_id is the FK to the backfill_history row driving this
+    batch — required for trade_alerts so the inserted rows are tagged as
+    backfill-origin (visible to BT runs filtering on alert_origin).
     """
     allowed_types = {"trade_alerts", "levels", "zones", "level_alerts", "gaps"}
     if row_type not in allowed_types:
@@ -881,6 +886,7 @@ async def insert_rows_by_type(
                 direction=trade_row["direction"],
                 price=Decimal(str(trade_row["price"])),
                 tv_alert_message=trade_row["tv_alert_message"],
+                backfill_history_id=backfill_history_id,
                 metadata=metadata_json,
                 alert_tvid=trade_row.get("alert_tvid"),
                 zone_tvid=trade_row.get("zone_tvid"),
@@ -1109,7 +1115,9 @@ async def commit_csv_upload(
     total_skipped_zero_price = 0
 
     for row_type, rows in parsed_rows_by_type.items():
-        ins, dup, zero = await insert_rows_by_type(repos, row_type, rows)
+        ins, dup, zero = await insert_rows_by_type(
+            repos, row_type, rows, backfill_ids.get(row_type, 0)
+        )
         total_inserted += ins
         total_skipped_duplicates += dup
         total_skipped_zero_price += zero

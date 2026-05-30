@@ -1150,6 +1150,9 @@ class BacktestParamsDict(TypedDict, total=False):
     # Optional - added conditionally
     backtest_run_id: str
     skip_qualification: bool
+    # Alert-source selector for replay: "backfill" (default) or "live".
+    # See AlertRepository.get_trade_alerts_for_backtest for semantics.
+    alert_origin: str
 
 
 # =============================================================================

@@ -18,7 +18,7 @@ Usage:
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from enum import Enum
-from typing import TYPE_CHECKING, Callable, Mapping, Optional, cast
+from typing import TYPE_CHECKING, Callable, Literal, Mapping, Optional, cast
 
 
 from constants.levels import (
@@ -1574,6 +1574,7 @@ async def get_backtest_trade_alerts(
     session_start_utc: datetime,
     session_end_utc: datetime,
     ticker: Optional[str] = None,
+    alert_origin: Literal["backfill", "live"] = "backfill",
 ) -> list[TradeAlertForBacktest]:
     """
     Get trade alerts for backtesting within a session range.
@@ -1583,6 +1584,8 @@ async def get_backtest_trade_alerts(
         session_start_utc: Session start (prev day 15:00 PT as UTC)
         session_end_utc: Session end (trading date 15:00 PT as UTC)
         ticker: If set, only load alerts for this ticker
+        alert_origin: Source filter (default "backfill"). See
+            AlertRepository.get_trade_alerts_for_backtest for full semantics.
 
     Returns:
         List of trade alert dicts with stored confidence if available
@@ -1592,4 +1595,5 @@ async def get_backtest_trade_alerts(
         session_start_utc=session_start_utc,
         session_end_utc=session_end_utc,
         ticker=ticker,
+        alert_origin=alert_origin,
     )

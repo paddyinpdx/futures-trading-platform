@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict FFfIIs9YesBYzHvLGyygorZxSd3c5EGovjw57jWI41adudpiba3P2t9RhIy6zDX
+\restrict TBZKX9Gh1OYrhg3xmBRB3luoBMA9vgXghHA1q5iVOSt1opcRawFUMidjtNYjVR0
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -1009,6 +1009,7 @@ CREATE TABLE public.trade_alerts (
     replaced_by_backfill_id integer,
     alert_tvid text,
     zone_tvid text,
+    created_by_backfill_id integer,
     CONSTRAINT trade_alerts_bias_check CHECK ((bias = ANY (ARRAY['bullish'::text, 'bearish'::text])))
 );
 
@@ -1832,6 +1833,13 @@ CREATE UNIQUE INDEX idx_trade_alerts_backfill_unique ON public.trade_alerts USIN
 
 
 --
+-- Name: idx_trade_alerts_created_by_backfill; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_alerts_created_by_backfill ON public.trade_alerts USING btree (ticker, created_at) WHERE (created_by_backfill_id IS NOT NULL);
+
+
+--
 -- Name: idx_trade_alerts_replaced; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -2118,6 +2126,14 @@ ALTER TABLE ONLY public.trade_alert_qualifications
 
 
 --
+-- Name: trade_alerts trade_alerts_created_by_backfill_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_alerts
+    ADD CONSTRAINT trade_alerts_created_by_backfill_id_fkey FOREIGN KEY (created_by_backfill_id) REFERENCES public.backfill_history(id) ON DELETE SET NULL;
+
+
+--
 -- Name: trade_alerts trade_alerts_replaced_by_backfill_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -2216,5 +2232,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict FFfIIs9YesBYzHvLGyygorZxSd3c5EGovjw57jWI41adudpiba3P2t9RhIy6zDX
+\unrestrict TBZKX9Gh1OYrhg3xmBRB3luoBMA9vgXghHA1q5iVOSt1opcRawFUMidjtNYjVR0
 
