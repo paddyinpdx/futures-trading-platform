@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import UUID, uuid4
 
+import asyncpg
 import httpx
 import psycopg2
 import pytest
@@ -169,9 +170,20 @@ async def app(_booted_app):
     pool = main._get_db_pool()
     async with pool.acquire() as conn:
         # CASCADE from keryx_trades clears brackets/orders/exits/executions/
-        # ibkr_orders/trade_logs via their FKs.
-        await conn.execute("TRUNCATE keryx_trades CASCADE")
-        await conn.execute("TRUNCATE prices")
+        # ibkr_orders/trade_logs via their FKs. Retry on deadlock: the booted
+        # app's background loops (price poll, reconcilers, monitors) hold pooled
+        # connections and query concurrently, so TRUNCATE ... CASCADE — which takes
+        # AccessExclusiveLock across the whole cascade set — can deadlock with a
+        # concurrent reader. Postgres aborts one party; retrying the victim clears it.
+        for attempt in range(6):
+            try:
+                await conn.execute("TRUNCATE keryx_trades CASCADE")
+                await conn.execute("TRUNCATE prices")
+                break
+            except asyncpg.exceptions.DeadlockDetectedError:
+                if attempt == 5:
+                    raise
+                await asyncio.sleep(0.1 * (attempt + 1))
     yield client, fake, main
 
 

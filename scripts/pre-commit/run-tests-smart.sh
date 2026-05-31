@@ -37,6 +37,7 @@ read_marker() {
 # Determine which test suites are needed based on staged files.
 detect_needed_suites() {
     NEED_UNIT=false
+    NEED_INTEGRATION=false
     NEED_API=false
     NEED_WEBHOOK=false
     NEED_WEB=false
@@ -46,7 +47,7 @@ detect_needed_suites() {
 
     while IFS= read -r file; do
         case "$file" in
-            apps/api/*|apps/shared/*) NEED_UNIT=true; NEED_API=true ;;
+            apps/api/*|apps/shared/*) NEED_UNIT=true; NEED_API=true; NEED_INTEGRATION=true ;;
             apps/webhook/*)           NEED_WEBHOOK=true ;;
             apps/web/*)               NEED_WEB=true ;;
         esac
@@ -61,13 +62,14 @@ detect_needed_suites
 
 # Build flags for suites that are needed but not yet cached
 FLAGS=""
-if $NEED_UNIT    && [[ ! " $CACHED_SUITES " == *" unit "*    ]]; then FLAGS="$FLAGS --unit"; fi
-if $NEED_API     && [[ ! " $CACHED_SUITES " == *" api "*     ]]; then FLAGS="$FLAGS --api"; fi
-if $NEED_WEBHOOK && [[ ! " $CACHED_SUITES " == *" webhook "* ]]; then FLAGS="$FLAGS --webhook"; fi
-if $NEED_WEB     && [[ ! " $CACHED_SUITES " == *" web "*     ]]; then FLAGS="$FLAGS --web"; fi
+if $NEED_UNIT        && [[ ! " $CACHED_SUITES " == *" unit "*        ]]; then FLAGS="$FLAGS --unit"; fi
+if $NEED_INTEGRATION && [[ ! " $CACHED_SUITES " == *" integration "* ]]; then FLAGS="$FLAGS --integration"; fi
+if $NEED_API         && [[ ! " $CACHED_SUITES " == *" api "*         ]]; then FLAGS="$FLAGS --api"; fi
+if $NEED_WEBHOOK     && [[ ! " $CACHED_SUITES " == *" webhook "*     ]]; then FLAGS="$FLAGS --webhook"; fi
+if $NEED_WEB         && [[ ! " $CACHED_SUITES " == *" web "*         ]]; then FLAGS="$FLAGS --web"; fi
 
 if [ -z "$FLAGS" ]; then
-    if $NEED_UNIT || $NEED_API || $NEED_WEBHOOK || $NEED_WEB; then
+    if $NEED_UNIT || $NEED_INTEGRATION || $NEED_API || $NEED_WEBHOOK || $NEED_WEB; then
         printf "${GREEN}All required tests already passed for these changes. Skipping.${NC}\n"
     else
         printf "${YELLOW}No test-relevant files changed. Skipping tests.${NC}\n"
