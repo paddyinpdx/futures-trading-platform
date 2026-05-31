@@ -1203,9 +1203,9 @@ class TradeOpeningSubscriber:
             #                           (far_edge ± sl_pad_pts, expressed
             #                           as entry-relative pts in metadata)
             #   - stop_loss.atr_scale → None (zone anchoring supersedes ATR)
-            #   - take_profit.fixed_twotp → profile fixed_twotp × tp_multiplier
-            #                                (or fallback_pts × multiplier
-            #                                if profile uses KL instead)
+            #   - take_profit.fixed_twotp → HTFMR's own tp1_pts/tp2_pts from
+            #                                metadata (per-source, independent
+            #                                of FVGREV's take_profit)
             #   - take_profit.key_level / .remainder → None (fixed_twotp is
             #                                                mutex with KL)
             #
@@ -1227,34 +1227,21 @@ class TradeOpeningSubscriber:
 
                 htfmr_meta = _htfmr_meta_raw if isinstance(_htfmr_meta_raw, dict) else {}
                 sl_initial_pts = float(htfmr_meta.get("sl_initial_pts") or 60.0)
-                tp_multiplier = float(htfmr_meta.get("tp_multiplier") or 1.0)
+                htfmr_tp1 = float(htfmr_meta.get("tp1_pts") or 120.0)
+                htfmr_tp2 = float(htfmr_meta.get("tp2_pts") or htfmr_tp1)
 
                 profile_exit = settings.management.exit_settings
                 profile_sl = profile_exit.stop_loss
                 profile_tp = profile_exit.take_profit
 
-                # Resolve the TP base. Prefer the profile's fixed_twotp pts
-                # when configured; fall back to fallback_pts when the profile
-                # uses KL scanning (HTFMR rides fixed_twotp — mutex with KL —
-                # and the "n% farther than FVGREV" semantic is fixed-pt).
-                base_tp1 = 100.0
-                base_tp2 = 100.0
-                if (
-                    profile_tp is not None
-                    and profile_tp.fixed_twotp is not None
-                    and profile_tp.fixed_twotp.enabled
-                ):
-                    base_tp1 = float(profile_tp.fixed_twotp.tp1_pts)
-                    base_tp2 = float(profile_tp.fixed_twotp.tp2_pts)
-                elif profile_tp is not None and profile_tp.fallback_pts is not None:
-                    base_tp1 = float(profile_tp.fallback_pts)
-                    base_tp2 = float(profile_tp.fallback_pts)
-
+                # HTFMR owns its TP geometry outright — per-source tp1/tp2 carried
+                # in the trigger metadata, independent of FVGREV's take_profit.
+                # TP1 lot banks (stop → BE); TP2 lot rides the reversion.
                 htfmr_fixed_twotp = FixedTwoTpSettings(
                     enabled=True,
-                    tp1_pts=base_tp1 * tp_multiplier,
+                    tp1_pts=htfmr_tp1,
                     tp1_qty=1,
-                    tp2_pts=base_tp2 * tp_multiplier,
+                    tp2_pts=htfmr_tp2,
                     tp2_qty=1,
                 )
 

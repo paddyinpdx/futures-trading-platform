@@ -10,10 +10,9 @@ must:
      `management.exit_settings`, overriding only:
        - `stop_loss.initial` ← `metadata.htfmr.sl_initial_pts`
        - `stop_loss.atr_scale` ← None (zone anchoring supersedes ATR)
-       - `take_profit.fixed_twotp` ← FixedTwoTpSettings from
-         `profile_fixed_twotp.tp1/tp2_pts × tp_multiplier`
-         (falling back to `fallback_pts × multiplier` when the profile
-         uses KL TP)
+       - `take_profit.fixed_twotp` ← FixedTwoTpSettings from HTFMR's own
+         `metadata.htfmr.tp1_pts` / `tp2_pts` (per-source, independent of
+         the profile's take_profit)
        - `take_profit.key_level` ← None
        - `take_profit.remainder` ← None
      and inheriting EVERYTHING ELSE verbatim — `stop_loss.tighter`,
@@ -87,8 +86,8 @@ def _profile_with_exit_settings(exit_settings: ExitSettings) -> ProfileSettings:
 
 
 def _fixed_twotp_profile(tp1_pts: float = 100.0, tp2_pts: float = 100.0) -> ProfileSettings:
-    """Profile with fixed_twotp TP — the FVGREV-validated default shape.
-    HTFMR scales tp1/tp2 from these values × tp_multiplier."""
+    """Profile with fixed_twotp TP — FVGREV's shape. HTFMR ignores this and
+    uses its own metadata tp1/tp2; kept here to verify that independence."""
     return _profile_with_exit_settings(
         ExitSettings(
             stop_loss=StopLossSettings(initial=30.0),
@@ -106,8 +105,8 @@ def _fixed_twotp_profile(tp1_pts: float = 100.0, tp2_pts: float = 100.0) -> Prof
 
 
 def _kl_tp_profile(fallback_pts: float = 100.0) -> ProfileSettings:
-    """Profile with KL TP (not fixed_twotp). HTFMR can't ride KL — it
-    must fall back to fallback_pts × multiplier."""
+    """Profile with KL TP (not fixed_twotp). HTFMR ignores the profile TP
+    entirely and builds its own fixed_twotp from metadata."""
     return _profile_with_exit_settings(
         ExitSettings(
             stop_loss=StopLossSettings(initial=30.0),
@@ -171,7 +170,8 @@ def _make_htfmr_event(
     direction: str = "bearish",
     price: float = 30000.0,
     sl_initial_pts: float = 100.0,
-    tp_multiplier: float = 1.2,
+    tp1_pts: float = 120.0,
+    tp2_pts: float = 240.0,
 ) -> TradeAlertQualifiedEvent:
     """Build a TradeAlertQualifiedEvent shaped like one
     `HTFMRTriggerMonitor._fire_trigger` would publish."""
@@ -190,7 +190,8 @@ def _make_htfmr_event(
             "sl_price": 30095.0 if direction == "bearish" else 29915.0,
             "sl_initial_pts": sl_initial_pts,
             "sl_pad_pts": 60.0,
-            "tp_multiplier": tp_multiplier,
+            "tp1_pts": tp1_pts,
+            "tp2_pts": tp2_pts,
             "trigger_bar_ts": "2026-05-30T14:30:00+00:00",
         }
     }
@@ -371,16 +372,17 @@ class TestStopLossOverrides:
 
 
 class TestTakeProfitOverrides:
-    """HTFMR overrides `take_profit.fixed_twotp` (scaling from profile
-    base × tp_multiplier), nulls `key_level` and `remainder` (since
-    fixed_twotp is mutex with KL), and inherits all other tp fields."""
+    """HTFMR sets `take_profit.fixed_twotp` from its own `tp1_pts`/`tp2_pts`
+    in metadata (independent of the profile's take_profit), nulls `key_level`
+    and `remainder` (fixed_twotp is mutex with KL), and inherits all other
+    tp fields."""
 
     @pytest.mark.asyncio
-    async def test_fixed_twotp_scales_from_profile_tp1_tp2(self) -> None:
-        """tp_multiplier=1.2 with profile fixed_twotp.tp1_pts=100,
-        tp2_pts=100 → HTFMR fixed_twotp.tp1_pts=120, tp2_pts=120."""
+    async def test_fixed_twotp_from_metadata(self) -> None:
+        """HTFMR's metadata tp1_pts/tp2_pts become the fixed_twotp targets
+        verbatim, regardless of the profile's fixed_twotp values."""
         sub, engine = _make_subscriber(_fixed_twotp_profile(tp1_pts=100.0, tp2_pts=100.0))
-        event = _make_htfmr_event(tp_multiplier=1.2)
+        event = _make_htfmr_event(tp1_pts=150.0, tp2_pts=300.0)
 
         await sub.handle(event)
 
@@ -389,17 +391,17 @@ class TestTakeProfitOverrides:
         ft = exit_settings.take_profit.fixed_twotp
         assert ft is not None
         assert ft.enabled is True
-        assert ft.tp1_pts == pytest.approx(120.0)
-        assert ft.tp2_pts == pytest.approx(120.0)
+        assert ft.tp1_pts == pytest.approx(150.0)
+        assert ft.tp2_pts == pytest.approx(300.0)
         assert ft.tp1_qty == 1
         assert ft.tp2_qty == 1
 
     @pytest.mark.asyncio
-    async def test_fixed_twotp_scales_asymmetric_profile_tps(self) -> None:
-        """Profile may set tp1 ≠ tp2; the multiplier scales both
-        independently."""
+    async def test_fixed_twotp_independent_of_profile_tp(self) -> None:
+        """A different profile fixed_twotp does not change HTFMR's TP —
+        the targets come from metadata, not the profile."""
         sub, engine = _make_subscriber(_fixed_twotp_profile(tp1_pts=80.0, tp2_pts=120.0))
-        event = _make_htfmr_event(tp_multiplier=1.5)
+        event = _make_htfmr_event(tp1_pts=120.0, tp2_pts=260.0)
 
         await sub.handle(event)
 
@@ -407,16 +409,15 @@ class TestTakeProfitOverrides:
         assert exit_settings.take_profit is not None
         ft = exit_settings.take_profit.fixed_twotp
         assert ft is not None
-        assert ft.tp1_pts == pytest.approx(120.0)  # 80 × 1.5
-        assert ft.tp2_pts == pytest.approx(180.0)  # 120 × 1.5
+        assert ft.tp1_pts == pytest.approx(120.0)
+        assert ft.tp2_pts == pytest.approx(260.0)
 
     @pytest.mark.asyncio
-    async def test_kl_profile_falls_back_to_fallback_pts(self) -> None:
-        """When profile uses KL TP (not fixed_twotp), HTFMR can't ride
-        KL — it falls back to `fallback_pts × multiplier`. This handles
-        legacy KL-style profiles transitioning to HTFMR."""
+    async def test_kl_profile_still_gets_metadata_tp(self) -> None:
+        """Even when the profile uses KL TP (not fixed_twotp), HTFMR builds
+        its own fixed_twotp from metadata — it never rides the profile TP."""
         sub, engine = _make_subscriber(_kl_tp_profile(fallback_pts=80.0))
-        event = _make_htfmr_event(tp_multiplier=1.5)
+        event = _make_htfmr_event(tp1_pts=150.0, tp2_pts=300.0)
 
         await sub.handle(event)
 
@@ -425,8 +426,8 @@ class TestTakeProfitOverrides:
         ft = exit_settings.take_profit.fixed_twotp
         assert ft is not None
         assert ft.enabled is True
-        assert ft.tp1_pts == pytest.approx(120.0)  # 80 × 1.5
-        assert ft.tp2_pts == pytest.approx(120.0)
+        assert ft.tp1_pts == pytest.approx(150.0)
+        assert ft.tp2_pts == pytest.approx(300.0)
 
     @pytest.mark.asyncio
     async def test_key_level_nullified(self) -> None:
@@ -635,12 +636,13 @@ class TestMetadataDefaults:
         assert exit_settings.stop_loss.initial == 60.0
 
     @pytest.mark.asyncio
-    async def test_missing_tp_multiplier_falls_back_to_one(self) -> None:
-        """`tp_multiplier` should default to 1.0 if missing — HTFMR
-        trades land at the same TP as profile in that case."""
+    async def test_missing_tp_pts_falls_back_to_default(self) -> None:
+        """If `tp1_pts`/`tp2_pts` are missing from metadata, HTFMR defaults
+        to 120/120 (tp2 falls back to tp1) rather than crashing."""
         sub, engine = _make_subscriber(_fixed_twotp_profile(tp1_pts=100, tp2_pts=100))
         event = _make_htfmr_event()
-        event.metadata["htfmr"].pop("tp_multiplier")  # type: ignore[index]
+        event.metadata["htfmr"].pop("tp1_pts")  # type: ignore[index]
+        event.metadata["htfmr"].pop("tp2_pts")  # type: ignore[index]
 
         await sub.handle(event)
 
@@ -648,8 +650,8 @@ class TestMetadataDefaults:
         assert exit_settings.take_profit is not None
         ft = exit_settings.take_profit.fixed_twotp
         assert ft is not None
-        assert ft.tp1_pts == pytest.approx(100.0)
-        assert ft.tp2_pts == pytest.approx(100.0)
+        assert ft.tp1_pts == pytest.approx(120.0)
+        assert ft.tp2_pts == pytest.approx(120.0)
 
 
 class TestFVGREVUnaffected:

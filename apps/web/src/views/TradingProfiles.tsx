@@ -247,15 +247,17 @@ export function TradingProfiles() {
         enabled: true,
         sides: ['upper'],
         require_slope_with_trend: true,
-        tp_multiplier: 1.2,
+        tp1_pts: 120,
+        tp2_pts: 260,
         sl_pad_pts: 60,
       },
       htfpvtswp: {
         enabled: true,
         sides: ['upper', 'lower'],
         require_slope_with_trend: false,
-        tp_multiplier: 1.5,
-        sl_pad_pts: 40,
+        tp1_pts: 150,
+        tp2_pts: 300,
+        sl_pad_pts: 60,
       },
     },
     zone: { width_pts: 50, near_offset_pts: 5 },
@@ -286,6 +288,68 @@ export function TradingProfiles() {
         [which]: { ...current.sources[which], ...updates },
       },
     })
+  }
+
+  // One HTFMR source's exit geometry (zone-anchored SL + its own TP1/TP2). LRCTAG
+  // and HTFPVTSWP render identically; only the label, paths, and BT note differ.
+  const renderHtfmrSourceExit = (
+    src: 'lrctag' | 'htfpvtswp',
+    label: string,
+    btNote: string,
+  ) => {
+    const cfg = getHtfmr().sources[src]
+    return (
+      <div className='border-l-2 border-muted pl-3 space-y-2'>
+        <div className='text-sm font-medium'>{label}</div>
+        {cfg.enabled
+          ? (
+            <div className='flex flex-col gap-2 text-sm pl-3'>
+              <div className='flex items-center gap-2'>
+                <Label path={`htfmr.sources.${src}.tp1_pts`}>TP1:</Label>
+                <input
+                  type='number'
+                  value={cfg.tp1_pts}
+                  onChange={(e) => updateHtfmrSource(src, { tp1_pts: Number(e.target.value) })}
+                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                  min={10}
+                  max={600}
+                />
+                <Label path={`htfmr.sources.${src}.tp2_pts`}>TP2:</Label>
+                <input
+                  type='number'
+                  value={cfg.tp2_pts}
+                  onChange={(e) => updateHtfmrSource(src, { tp2_pts: Number(e.target.value) })}
+                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                  min={10}
+                  max={600}
+                />
+                <span className='text-sm text-muted-foreground'>
+                  pts — TP1 banks 1 lot → BE; TP2 runs (BT {btNote})
+                </span>
+              </div>
+              <div className='flex items-center gap-2'>
+                <Label path={`htfmr.sources.${src}.sl_pad_pts`}>SL buffer:</Label>
+                <input
+                  type='number'
+                  value={cfg.sl_pad_pts}
+                  onChange={(e) => updateHtfmrSource(src, { sl_pad_pts: Number(e.target.value) })}
+                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                  min={5}
+                  max={200}
+                />
+                <span className='text-sm text-muted-foreground'>
+                  pts past the far (opposite) zone boundary
+                </span>
+              </div>
+            </div>
+          )
+          : (
+            <div className='text-sm text-muted-foreground pl-3'>
+              Source disabled — enable it under Entry Settings.
+            </div>
+          )}
+      </div>
+    )
   }
 
   return (
@@ -747,65 +811,7 @@ export function TradingProfiles() {
                                 LRCTAG (linreg σ-band tag)
                               </Label>
                             </div>
-                            {getHtfmr().sources.lrctag.enabled && (
-                              <div className='flex flex-col gap-2 text-sm pl-7'>
-                                <div className='flex items-center gap-2'>
-                                  <Label path='htfmr.sources.lrctag.tp_multiplier'>
-                                    TP Boost:
-                                  </Label>
-                                  <input
-                                    type='number'
-                                    step='1'
-                                    value={Math.round(
-                                      (getHtfmr().sources.lrctag.tp_multiplier - 1) * 100,
-                                    )}
-                                    onChange={(e) =>
-                                      updateHtfmrSource('lrctag', {
-                                        tp_multiplier: 1 + Number(e.target.value) / 100,
-                                      })}
-                                    className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                                    min={-50}
-                                    max={400}
-                                  />
-                                  <span className='text-sm text-muted-foreground'>
-                                    % over main TP
-                                  </span>
-                                  <TooltipProvider delayDuration={200}>
-                                    <Tooltip>
-                                      <TooltipTrigger>
-                                        <Info size={14} className='text-muted-foreground' />
-                                      </TooltipTrigger>
-                                      <TooltipContent
-                                        side='right'
-                                        className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                                      >
-                                        Percent above the profile's main TP that HTFMR trades from
-                                        this source are expected to run. Applied to both TP1 and TP2
-                                        at HTFMR trigger time. Backtest peak with FVGREV main TP at
-                                        +100pt was +120pt for LRCTAG, hence +20% default.
-                                      </TooltipContent>
-                                    </Tooltip>
-                                  </TooltipProvider>
-                                </div>
-                                <div className='flex items-center gap-2'>
-                                  <Label path='htfmr.sources.lrctag.sl_pad_pts'>SL buffer:</Label>
-                                  <input
-                                    type='number'
-                                    value={getHtfmr().sources.lrctag.sl_pad_pts}
-                                    onChange={(e) =>
-                                      updateHtfmrSource('lrctag', {
-                                        sl_pad_pts: Number(e.target.value),
-                                      })}
-                                    className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                                    min={5}
-                                    max={200}
-                                  />
-                                  <span className='text-sm text-muted-foreground'>
-                                    pts past opposite reversal zone boundary
-                                  </span>
-                                </div>
-                              </div>
-                            )}
+                            {/* TP1/TP2 + SL buffer moved to "Exit Settings — HTFMR". */}
                           </div>
 
                           {/* HTFPVTSWP */}
@@ -825,67 +831,7 @@ export function TradingProfiles() {
                                 HTFPVTSWP (HTF pivot sweep)
                               </Label>
                             </div>
-                            {getHtfmr().sources.htfpvtswp.enabled && (
-                              <div className='flex flex-col gap-2 text-sm pl-7'>
-                                <div className='flex items-center gap-2'>
-                                  <Label path='htfmr.sources.htfpvtswp.tp_multiplier'>
-                                    TP Boost:
-                                  </Label>
-                                  <input
-                                    type='number'
-                                    step='1'
-                                    value={Math.round(
-                                      (getHtfmr().sources.htfpvtswp.tp_multiplier - 1) * 100,
-                                    )}
-                                    onChange={(e) =>
-                                      updateHtfmrSource('htfpvtswp', {
-                                        tp_multiplier: 1 + Number(e.target.value) / 100,
-                                      })}
-                                    className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                                    min={-50}
-                                    max={400}
-                                  />
-                                  <span className='text-sm text-muted-foreground'>
-                                    % over main TP
-                                  </span>
-                                  <TooltipProvider delayDuration={200}>
-                                    <Tooltip>
-                                      <TooltipTrigger>
-                                        <Info size={14} className='text-muted-foreground' />
-                                      </TooltipTrigger>
-                                      <TooltipContent
-                                        side='right'
-                                        className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                                      >
-                                        Percent above the profile's main TP that HTFMR trades from
-                                        this source are expected to run. Applied to both TP1 and TP2
-                                        at HTFMR trigger time. Backtest peak with FVGREV main TP at
-                                        +100pt was +150pt for HTFPVTSWP, hence +50% default.
-                                      </TooltipContent>
-                                    </Tooltip>
-                                  </TooltipProvider>
-                                </div>
-                                <div className='flex items-center gap-2'>
-                                  <Label path='htfmr.sources.htfpvtswp.sl_pad_pts'>
-                                    SL buffer:
-                                  </Label>
-                                  <input
-                                    type='number'
-                                    value={getHtfmr().sources.htfpvtswp.sl_pad_pts}
-                                    onChange={(e) =>
-                                      updateHtfmrSource('htfpvtswp', {
-                                        sl_pad_pts: Number(e.target.value),
-                                      })}
-                                    className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                                    min={5}
-                                    max={200}
-                                  />
-                                  <span className='text-sm text-muted-foreground'>
-                                    pts past opposite reversal zone boundary
-                                  </span>
-                                </div>
-                              </div>
-                            )}
+                            {/* TP1/TP2 + SL buffer moved to "Exit Settings — HTFMR". */}
                           </div>
 
                           {/* Shared (zone + lifecycle + gating) */}
@@ -1101,8 +1047,177 @@ export function TradingProfiles() {
                 </div>
               </Section>
 
-              {/* Exit Settings */}
-              <Section title='Exit Settings'>
+              {
+                /* Shared Exit Settings — behaviors applied to every trade type
+                  (FVGREV + HTFMR): tighter stop + move-stop-on-TP1 (→ BE). Stored
+                  under exit_settings.stop_loss, so a stop loss must be configured
+                  in "Exit Settings — FVGREV" below. */
+              }
+              <Section title='Shared Exit Settings'>
+                {editedSettings.management.exit_settings?.stop_loss
+                  ? (
+                    <div className='space-y-3'>
+                      {/* Tighter stop */}
+                      <div className='flex items-center gap-2'>
+                        <input
+                          type='checkbox'
+                          checked={editedSettings.management.exit_settings.stop_loss.tighter
+                            ?.enabled ?? false}
+                          onChange={(e) => {
+                            const sl = editedSettings.management.exit_settings!.stop_loss!
+                            updateManagement({
+                              exit_settings: {
+                                ...editedSettings.management.exit_settings,
+                                stop_loss: {
+                                  ...sl,
+                                  tighter: {
+                                    enabled: e.target.checked,
+                                    stop_points: sl.tighter?.stop_points ?? 5,
+                                    trigger_points: sl.tighter?.trigger_points ?? 15,
+                                  },
+                                },
+                              },
+                            })
+                          }}
+                          className='h-4 w-4'
+                        />
+                        {editedSettings.management.exit_settings.stop_loss.tighter?.enabled
+                          ? (
+                            <>
+                              <Label path='management.exit_settings.stop_loss.tighter'>
+                                Move stop to
+                              </Label>
+                              <input
+                                type='number'
+                                min='0'
+                                step='1'
+                                value={editedSettings.management.exit_settings.stop_loss.tighter
+                                  ?.stop_points ?? 5}
+                                onChange={(e) => {
+                                  const val = Math.max(0, parseFloat(e.target.value) || 5)
+                                  const sl = editedSettings.management.exit_settings!.stop_loss!
+                                  updateManagement({
+                                    exit_settings: {
+                                      ...editedSettings.management.exit_settings,
+                                      stop_loss: {
+                                        ...sl,
+                                        tighter: { ...sl.tighter!, stop_points: val },
+                                      },
+                                    },
+                                  })
+                                }}
+                                className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                              />
+                              <span className='text-sm text-muted-foreground'>pts at</span>
+                              <input
+                                type='number'
+                                min='1'
+                                step='1'
+                                value={editedSettings.management.exit_settings.stop_loss.tighter
+                                  ?.trigger_points ?? 15}
+                                onChange={(e) => {
+                                  const val = Math.max(1, parseFloat(e.target.value) || 15)
+                                  const sl = editedSettings.management.exit_settings!.stop_loss!
+                                  updateManagement({
+                                    exit_settings: {
+                                      ...editedSettings.management.exit_settings,
+                                      stop_loss: {
+                                        ...sl,
+                                        tighter: { ...sl.tighter!, trigger_points: val },
+                                      },
+                                    },
+                                  })
+                                }}
+                                className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                              />
+                              <span className='text-sm text-muted-foreground'>pts profit</span>
+                            </>
+                          )
+                          : (
+                            <Label
+                              path='management.exit_settings.stop_loss.tighter'
+                              className='text-sm text-muted-foreground/50'
+                            >
+                              Tighten stop loss after reaching profit threshold
+                            </Label>
+                          )}
+                      </div>
+
+                      {/* Move stop on first TP (→ BE) */}
+                      <div className='flex items-center gap-2'>
+                        <input
+                          type='checkbox'
+                          checked={editedSettings.management.exit_settings.stop_loss
+                            .stop_on_tp_points != null}
+                          onChange={(e) => {
+                            const sl = editedSettings.management.exit_settings!.stop_loss!
+                            updateManagement({
+                              exit_settings: {
+                                ...editedSettings.management.exit_settings,
+                                stop_loss: {
+                                  ...sl,
+                                  stop_on_tp_points: e.target.checked
+                                    ? (sl.stop_on_tp_points ?? 0)
+                                    : undefined,
+                                },
+                              },
+                            })
+                          }}
+                          className='h-4 w-4'
+                        />
+                        {editedSettings.management.exit_settings.stop_loss.stop_on_tp_points != null
+                          ? (
+                            <>
+                              <Label path='management.exit_settings.stop_loss.stop_on_tp_points'>
+                                Move stop to
+                              </Label>
+                              <input
+                                type='number'
+                                min='0'
+                                step='1'
+                                value={editedSettings.management.exit_settings.stop_loss
+                                  .stop_on_tp_points ?? 0}
+                                onChange={(e) => {
+                                  const val = Math.max(0, parseFloat(e.target.value) || 0)
+                                  const sl = editedSettings.management.exit_settings!.stop_loss!
+                                  updateManagement({
+                                    exit_settings: {
+                                      ...editedSettings.management.exit_settings,
+                                      stop_loss: { ...sl, stop_on_tp_points: val },
+                                    },
+                                  })
+                                }}
+                                className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                              />
+                              <span className='text-sm text-muted-foreground'>pts at TP1</span>
+                            </>
+                          )
+                          : (
+                            <Label
+                              path='management.exit_settings.stop_loss.stop_on_tp_points'
+                              className='text-sm text-muted-foreground/50'
+                            >
+                              Move stop when first take profit target is hit
+                            </Label>
+                          )}
+                      </div>
+
+                      <p className='text-xs text-muted-foreground'>
+                        Applies to every trade type (FVGREV + HTFMR). Stored under the stop loss, so
+                        a stop loss must be configured in "Exit Settings — FVGREV".
+                      </p>
+                    </div>
+                  )
+                  : (
+                    <div className='text-sm text-muted-foreground'>
+                      Configure a stop loss in "Exit Settings — FVGREV" to enable the shared
+                      tighter-stop and move-to-BE behaviors.
+                    </div>
+                  )}
+              </Section>
+
+              {/* Exit Settings — FVGREV geometry: stop distance + take profit. */}
+              <Section title='Exit Settings — FVGREV'>
                 <div className='space-y-2'>
                   {/* Stop Loss - points against trade (always positive) */}
                   <div>
@@ -1163,169 +1278,6 @@ export function TradingProfiles() {
                         </>
                       )}
                     </div>
-
-                    {/* Tighter Stop (under Stop Loss) */}
-                    {editedSettings.management.exit_settings?.stop_loss && (
-                      <div className='ml-7 mt-2'>
-                        <div className='flex items-center gap-2'>
-                          <input
-                            type='checkbox'
-                            checked={editedSettings.management.exit_settings.stop_loss
-                              .tighter?.enabled ?? false}
-                            onChange={(e) => {
-                              const sl = editedSettings.management.exit_settings!.stop_loss!
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  stop_loss: {
-                                    ...sl,
-                                    tighter: {
-                                      enabled: e.target.checked,
-                                      stop_points: sl.tighter?.stop_points ?? 5,
-                                      trigger_points: sl.tighter?.trigger_points ?? 15,
-                                    },
-                                  },
-                                },
-                              })
-                            }}
-                            className='h-4 w-4'
-                          />
-                          {editedSettings.management.exit_settings.stop_loss.tighter?.enabled
-                            ? (
-                              <>
-                                <Label path='management.exit_settings.stop_loss.tighter'>
-                                  Move stop to
-                                </Label>
-                                <input
-                                  type='number'
-                                  min='0'
-                                  step='1'
-                                  value={editedSettings.management.exit_settings.stop_loss
-                                    .tighter?.stop_points ?? 5}
-                                  onChange={(e) => {
-                                    const val = Math.max(0, parseFloat(e.target.value) || 5)
-                                    const sl = editedSettings.management.exit_settings!.stop_loss!
-                                    updateManagement({
-                                      exit_settings: {
-                                        ...editedSettings.management.exit_settings,
-                                        stop_loss: {
-                                          ...sl,
-                                          tighter: {
-                                            ...sl.tighter!,
-                                            stop_points: val,
-                                          },
-                                        },
-                                      },
-                                    })
-                                  }}
-                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                                />
-                                <span className='text-sm text-muted-foreground'>pts at</span>
-                                <input
-                                  type='number'
-                                  min='1'
-                                  step='1'
-                                  value={editedSettings.management.exit_settings.stop_loss
-                                    .tighter?.trigger_points ?? 15}
-                                  onChange={(e) => {
-                                    const val = Math.max(1, parseFloat(e.target.value) || 15)
-                                    const sl = editedSettings.management.exit_settings!.stop_loss!
-                                    updateManagement({
-                                      exit_settings: {
-                                        ...editedSettings.management.exit_settings,
-                                        stop_loss: {
-                                          ...sl,
-                                          tighter: {
-                                            ...sl.tighter!,
-                                            trigger_points: val,
-                                          },
-                                        },
-                                      },
-                                    })
-                                  }}
-                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                                />
-                                <span className='text-sm text-muted-foreground'>pts profit</span>
-                              </>
-                            )
-                            : (
-                              <Label
-                                path='management.exit_settings.stop_loss.tighter'
-                                className='text-sm text-muted-foreground/50'
-                              >
-                                Tighten stop loss after reaching profit threshold
-                              </Label>
-                            )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Stop on TP — move stop when first TP target fires */}
-                    {editedSettings.management.exit_settings?.stop_loss && (
-                      <div className='ml-7 mt-2'>
-                        <div className='flex items-center gap-2'>
-                          <input
-                            type='checkbox'
-                            checked={editedSettings.management.exit_settings.stop_loss
-                              .stop_on_tp_points != null}
-                            onChange={(e) => {
-                              const sl = editedSettings.management.exit_settings!.stop_loss!
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  stop_loss: {
-                                    ...sl,
-                                    stop_on_tp_points: e.target.checked
-                                      ? (sl.stop_on_tp_points ?? 0)
-                                      : undefined,
-                                  },
-                                },
-                              })
-                            }}
-                            className='h-4 w-4'
-                          />
-                          {editedSettings.management.exit_settings.stop_loss.stop_on_tp_points
-                              != null
-                            ? (
-                              <>
-                                <Label path='management.exit_settings.stop_loss.stop_on_tp_points'>
-                                  Move stop to
-                                </Label>
-                                <input
-                                  type='number'
-                                  min='0'
-                                  step='1'
-                                  value={editedSettings.management.exit_settings.stop_loss
-                                    .stop_on_tp_points ?? 0}
-                                  onChange={(e) => {
-                                    const val = Math.max(0, parseFloat(e.target.value) || 0)
-                                    const sl = editedSettings.management.exit_settings!.stop_loss!
-                                    updateManagement({
-                                      exit_settings: {
-                                        ...editedSettings.management.exit_settings,
-                                        stop_loss: {
-                                          ...sl,
-                                          stop_on_tp_points: val,
-                                        },
-                                      },
-                                    })
-                                  }}
-                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                                />
-                                <span className='text-sm text-muted-foreground'>pts at TP1</span>
-                              </>
-                            )
-                            : (
-                              <Label
-                                path='management.exit_settings.stop_loss.stop_on_tp_points'
-                                className='text-sm text-muted-foreground/50'
-                              >
-                                Move stop when first take profit target is hit
-                              </Label>
-                            )}
-                        </div>
-                      </div>
-                    )}
                   </div>
 
                   {/* Take Profit (unified: key level + remainder + tighter stop) */}
@@ -1768,6 +1720,31 @@ export function TradingProfiles() {
                     )}
                   </div>
                 </div>
+              </Section>
+
+              {
+                /* Exit Settings — HTFMR. Per-source exit geometry (zone-anchored SL +
+                  HTFMR's own TP1/TP2), independent of FVGREV. Entry triggers (zone,
+                  window, dedup) stay under Entry Settings. Shared behaviors (tighter
+                  stop, TP1→BE) live in "Exit Settings — FVGREV & Shared". */
+              }
+              <Section title='Exit Settings — HTFMR'>
+                {getHtfmr().enabled
+                  ? (
+                    <div className='space-y-4'>
+                      {renderHtfmrSourceExit('lrctag', 'LRCTAG (linreg σ-band tag)', '120 / 260')}
+                      {renderHtfmrSourceExit(
+                        'htfpvtswp',
+                        'HTFPVTSWP (HTF pivot sweep)',
+                        '150 / 300',
+                      )}
+                    </div>
+                  )
+                  : (
+                    <div className='text-sm text-muted-foreground'>
+                      Enable HTF Mean Reversion under Entry Settings to configure its exits.
+                    </div>
+                  )}
               </Section>
             </div>
           )

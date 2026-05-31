@@ -289,10 +289,10 @@ def _default_htfmr_sides() -> list[Literal["upper", "lower"]]:
 class HTFMRSourceSettings(BaseModel):
     """Per-source HTFMR config (one of: LRCTAG, HTFPVTSWP).
 
-    `tp_multiplier` scales the profile's main `take_profit.fixed_twotp.tp1_pts`
-    and `tp2_pts` at trigger time — i.e., HTFMR rides the profile's TP geometry,
-    just stretched. Backtest peak with the FVGREV main TP at +100pt: LRCTAG
-    1.2x (=120pt) PF 2.73; HTFPVTSWP 1.5x (=150pt) PF 1.32.
+    `tp1_pts` / `tp2_pts` are the HTFMR take-profit targets in entry-relative
+    points, fully independent of FVGREV's `take_profit`. The first lot banks at
+    tp1 (stop → break-even), the runner rides to tp2. Backtest (MNQ, IS+OOS):
+    HTFPVTSWP wants wide targets (150/300), LRCTAG moderate (120/260).
 
     SL stays anchored to the synthetic zone's far edge (zone-relative, not
     entry-relative), so it carries its own `sl_pad_pts` rather than scaling
@@ -310,16 +310,20 @@ class HTFMRSourceSettings(BaseModel):
         description="LRCTAG-only: require slope_dir matches trade direction "
         "(upper→bull slope, lower→bear slope). Ignored for HTFPVTSWP.",
     )
-    tp_multiplier: float = Field(
-        1.0,
-        ge=0.5,
-        le=5.0,
-        description="Multiplier applied to the profile's main "
-        "`take_profit.fixed_twotp.tp1_pts` / `tp2_pts` at HTFMR trigger time. "
-        "1.0 = same as the profile; 1.2 = profile TP × 1.2 (i.e. +20%); "
-        "1.5 = profile TP × 1.5 (+50%). Stored as a multiplier, shown in the "
-        "UI as a percent boost. Captures the empirical observation that HTFMR "
-        "trades run further than FVGREV at the same TP geometry.",
+    tp1_pts: float = Field(
+        120.0,
+        ge=10,
+        le=600,
+        description="HTFMR TP1 distance in points (entry-relative). The first "
+        "lot banks here and the stop moves to break-even. Independent of "
+        "FVGREV's `take_profit` — HTFMR owns its TP geometry per source.",
+    )
+    tp2_pts: float = Field(
+        240.0,
+        ge=10,
+        le=600,
+        description="HTFMR TP2 (runner) distance in points (entry-relative). "
+        "The second lot rides to here. Must be >= tp1_pts.",
     )
     sl_pad_pts: float = Field(
         60.0,
@@ -328,6 +332,12 @@ class HTFMRSourceSettings(BaseModel):
         description="Stop distance in points past the far edge of the synthetic "
         "zone (absolute SL = far_edge ± sl_pad).",
     )
+
+    @model_validator(mode="after")
+    def _validate_tp_order(self) -> "HTFMRSourceSettings":
+        if self.tp2_pts < self.tp1_pts:
+            raise ValueError(f"tp2_pts ({self.tp2_pts}) must be >= tp1_pts ({self.tp1_pts})")
+        return self
 
 
 class HTFMRZoneSettings(BaseModel):
@@ -367,22 +377,24 @@ class HTFMRSourcesSettings(BaseModel):
             enabled=True,
             sides=["upper"],
             require_slope_with_trend=True,
-            tp_multiplier=1.2,
+            tp1_pts=120.0,
+            tp2_pts=260.0,
             sl_pad_pts=60.0,
         ),
-        description="LRCTAG (linreg σ-band tag) config. Default 1.2× the "
-        "profile's main TP — BT peak with FVGREV main TP at +100pt was +120pt.",
+        description="LRCTAG (linreg σ-band tag) config. Moderate TP "
+        "(120/260) — wide targets hurt LRCTAG's win rate in BT.",
     )
     htfpvtswp: HTFMRSourceSettings = Field(
         default_factory=lambda: HTFMRSourceSettings(
             enabled=True,
             sides=["upper", "lower"],
             require_slope_with_trend=False,
-            tp_multiplier=1.5,
-            sl_pad_pts=40.0,
+            tp1_pts=150.0,
+            tp2_pts=300.0,
+            sl_pad_pts=60.0,
         ),
-        description="HTFPVTSWP (HTF pivot sweep) config. Default 1.5× — BT "
-        "peak was +150pt against a +100pt profile TP.",
+        description="HTFPVTSWP (HTF pivot sweep) config. Wide runner TP "
+        "(150/300) — deep reversion that runs far; biggest BT profit source.",
     )
 
 

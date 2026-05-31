@@ -84,7 +84,8 @@ export interface HTFMRSourceSettings {
   enabled: boolean
   sides: Array<'upper' | 'lower'>
   require_slope_with_trend?: boolean
-  tp_multiplier: number
+  tp1_pts: number
+  tp2_pts: number
   sl_pad_pts: number
 }
 

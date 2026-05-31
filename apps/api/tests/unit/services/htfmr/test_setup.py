@@ -82,7 +82,8 @@ class TestSideFilter:
             enabled=True,
             sides=["upper"],
             require_slope_with_trend=False,
-            tp_multiplier=1.2,
+            tp1_pts=120.0,
+            tp2_pts=240.0,
             sl_pad_pts=60.0,
         )
         setup, reason = build_setup_from_alert(
@@ -98,7 +99,8 @@ class TestSideFilter:
             source_cfg=st.sources.lrctag,
         )
         assert setup is not None and reason is None
-        assert setup.tp_multiplier == 1.2
+        assert setup.tp1_pts == 120.0
+        assert setup.tp2_pts == 240.0
         assert setup.sl_pad_pts == 60.0
 
     def test_lrctag_lower_rejected_by_default(self):
@@ -145,7 +147,8 @@ class TestSlopeFilter:
             enabled=True,
             sides=["upper"],
             require_slope_with_trend=True,
-            tp_multiplier=1.2,
+            tp1_pts=120.0,
+            tp2_pts=240.0,
             sl_pad_pts=60.0,
         )
         # bull slope passes
@@ -203,7 +206,8 @@ class TestSlopeFilter:
             enabled=True,
             sides=["upper", "lower"],
             require_slope_with_trend=True,  # would block LRCTAG with no slope
-            tp_multiplier=1.5,
+            tp1_pts=150.0,
+            tp2_pts=300.0,
             sl_pad_pts=40.0,
         )
         setup, reason = build_setup_from_alert(
@@ -222,13 +226,14 @@ class TestSlopeFilter:
 
 
 class TestSetupConstruction:
-    def test_tp_multiplier_carries_through(self):
+    def test_tp_pts_carry_through(self):
         st = _settings()
         st.sources.htfpvtswp = HTFMRSourceSettings(
             enabled=True,
             sides=["upper"],
             require_slope_with_trend=False,
-            tp_multiplier=1.5,
+            tp1_pts=150.0,
+            tp2_pts=300.0,
             sl_pad_pts=40.0,
         )
         setup, _ = build_setup_from_alert(
@@ -244,7 +249,8 @@ class TestSetupConstruction:
             source_cfg=st.sources.htfpvtswp,
         )
         assert setup is not None
-        assert setup.tp_multiplier == pytest.approx(1.5)
+        assert setup.tp1_pts == pytest.approx(150.0)
+        assert setup.tp2_pts == pytest.approx(300.0)
 
     def test_expiry_uses_window_hr(self):
         from datetime import timedelta

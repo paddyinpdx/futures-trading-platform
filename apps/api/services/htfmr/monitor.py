@@ -299,7 +299,8 @@ class HTFMRTriggerMonitor:
             "sl_price": sl_price,
             "sl_initial_pts": sl_initial_pts,
             "sl_pad_pts": setup.sl_pad_pts,
-            "tp_multiplier": setup.tp_multiplier,
+            "tp1_pts": setup.tp1_pts,
+            "tp2_pts": setup.tp2_pts,
             "trigger_bar_ts": bar.minute_start.isoformat(),
         }
         metadata: dict[str, object] = {"htfmr": htfmr_meta}
@@ -343,7 +344,7 @@ class HTFMRTriggerMonitor:
         log_info(
             f"[htfmr] TRIGGER fired: {setup.origin_source} → trade "
             f"{setup.direction} {setup.ticker} entry={entry_price:.2f} "
-            f"tp_mult={setup.tp_multiplier:g}x sl_initial={sl_initial_pts:.2f}pt"
+            f"tp1={setup.tp1_pts:g} tp2={setup.tp2_pts:g} sl_initial={sl_initial_pts:.2f}pt"
         )
 
     async def _dedup_blocks_trigger(

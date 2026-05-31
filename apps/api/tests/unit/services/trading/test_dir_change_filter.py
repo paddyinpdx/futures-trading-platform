@@ -35,7 +35,9 @@ class TestHTFMRPathwayWinsByMetadata:
         filt, reason = resolve_close_opposing_source_filter(
             {
                 "source": "LRCTAG",
-                "metadata": {"htfmr": {"origin_source": "LRCTAG", "tp_multiplier": 1.2}},
+                "metadata": {
+                    "htfmr": {"origin_source": "LRCTAG", "tp1_pts": 120.0, "tp2_pts": 240.0}
+                },
             }
         )
         assert filt == frozenset({"LRCTAG", "HTFPVTSWP"})
@@ -47,7 +49,9 @@ class TestHTFMRPathwayWinsByMetadata:
         filt, reason = resolve_close_opposing_source_filter(
             {
                 "source": "HTFPVTSWP",
-                "metadata": {"htfmr": {"origin_source": "HTFPVTSWP", "tp_multiplier": 1.5}},
+                "metadata": {
+                    "htfmr": {"origin_source": "HTFPVTSWP", "tp1_pts": 150.0, "tp2_pts": 300.0}
+                },
             }
         )
         assert filt == frozenset({"LRCTAG", "HTFPVTSWP"})

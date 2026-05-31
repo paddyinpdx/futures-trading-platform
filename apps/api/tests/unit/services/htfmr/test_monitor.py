@@ -32,7 +32,8 @@ def _short_setup(alert_ts: datetime, alert_price: float = 30000.0) -> PendingHTF
         side="upper",
         zone=zone,
         expires_at=alert_ts + timedelta(hours=24),
-        tp_multiplier=1.2,
+        tp1_pts=120.0,
+        tp2_pts=240.0,
         sl_pad_pts=60.0,
     )
 
@@ -55,7 +56,8 @@ def _long_setup(alert_ts: datetime, alert_price: float = 29812.0) -> PendingHTFM
         side="lower",
         zone=zone,
         expires_at=alert_ts + timedelta(hours=24),
-        tp_multiplier=1.5,
+        tp1_pts=150.0,
+        tp2_pts=300.0,
         sl_pad_pts=40.0,
     )
 

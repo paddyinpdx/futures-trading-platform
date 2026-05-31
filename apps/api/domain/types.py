@@ -471,7 +471,8 @@ class HTFMRMetadataDict(TypedDict, total=False):
     sl_price: float  # absolute stop price (far edge ± sl_pad)
     sl_initial_pts: float  # entry-relative stop distance
     sl_pad_pts: float
-    tp_multiplier: float  # scales the profile's fixed TP (stored as float, e.g. 1.2)
+    tp1_pts: float  # HTFMR TP1 distance (entry-relative pts); first lot banks here
+    tp2_pts: float  # HTFMR TP2 (runner) distance (entry-relative pts)
     trigger_bar_ts: str  # ISO timestamp of the 1m bar that triggered
 
 

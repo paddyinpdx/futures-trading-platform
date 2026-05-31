@@ -100,14 +100,16 @@ def _make_htfmr_settings(
                 enabled=lrctag_enabled,
                 sides=lrctag_sides or ["upper", "lower"],
                 require_slope_with_trend=lrctag_require_slope,
-                tp_multiplier=1.2,
+                tp1_pts=120.0,
+                tp2_pts=240.0,
                 sl_pad_pts=60.0,
             ),
             htfpvtswp=HTFMRSourceSettings(
                 enabled=htfpvtswp_enabled,
                 sides=htfpvtswp_sides or ["upper", "lower"],
                 require_slope_with_trend=False,
-                tp_multiplier=1.5,
+                tp1_pts=150.0,
+                tp2_pts=300.0,
                 sl_pad_pts=40.0,
             ),
         ),
@@ -574,8 +576,9 @@ class TestSetupRegistrationHappyPath:
         # zone width=50, near_offset=5 → near=29817, far=29767
         assert setup.zone.near_edge == pytest.approx(29817.0)
         assert setup.zone.far_edge == pytest.approx(29767.0)
-        # tp_multiplier carried through from htfpvtswp config.
-        assert setup.tp_multiplier == pytest.approx(1.5)
+        # tp1/tp2 carried through from htfpvtswp config.
+        assert setup.tp1_pts == pytest.approx(150.0)
+        assert setup.tp2_pts == pytest.approx(300.0)
         assert setup.sl_pad_pts == pytest.approx(40.0)
 
     @pytest.mark.asyncio

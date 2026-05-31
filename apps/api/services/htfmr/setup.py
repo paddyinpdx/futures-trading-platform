@@ -87,9 +87,9 @@ class PendingHTFMRSetup:
 
     `tagged` records that price has wicked through the far edge (the deep
     test). The trigger fires when a subsequent 1m close pierces back
-    through the near edge. `tp_multiplier` is applied to the profile's
-    main TP at trade-open time (see TradeOpeningSubscriber), so the trade
-    rides the profile's TP geometry scaled by N×.
+    through the near edge. `tp1_pts` / `tp2_pts` are the HTFMR-specific TP
+    targets (entry-relative points) carried to trade-open time (see
+    TradeOpeningSubscriber); they're independent of FVGREV's TP.
     """
 
     alert_id: UUID
@@ -101,7 +101,8 @@ class PendingHTFMRSetup:
     side: str
     zone: SyntheticZone
     expires_at: datetime
-    tp_multiplier: float
+    tp1_pts: float
+    tp2_pts: float
     sl_pad_pts: float
     slope_dir: Optional[str] = None
     tagged: bool = False
@@ -209,7 +210,8 @@ def build_setup_from_alert(
             side=side,
             zone=zone,
             expires_at=alert_ts + timedelta(hours=htfmr_settings.window_hr),
-            tp_multiplier=source_cfg.tp_multiplier,
+            tp1_pts=source_cfg.tp1_pts,
+            tp2_pts=source_cfg.tp2_pts,
             sl_pad_pts=source_cfg.sl_pad_pts,
             slope_dir=slope_dir,
         ),

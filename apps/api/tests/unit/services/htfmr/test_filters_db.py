@@ -140,7 +140,8 @@ def _short_setup() -> PendingHTFMRSetup:
         side="upper",
         zone=zone,
         expires_at=_alert_ts() + timedelta(hours=24),
-        tp_multiplier=1.2,
+        tp1_pts=120.0,
+        tp2_pts=240.0,
         sl_pad_pts=60.0,
     )
 
