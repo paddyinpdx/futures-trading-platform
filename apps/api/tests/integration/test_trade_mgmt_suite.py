@@ -1488,3 +1488,147 @@ class TestUnprotectedPositionReconciler:
 
         naked = await _unprotected_issues(main, trade_id)
         assert len(naked) == 1, f"genuinely naked bracket must page exactly once: {naked}"
+
+
+# =====================================================================
+# STUCK-CLOSING RECOVERY — regression for the 4 MNQ trades wedged in
+# 'closing' for up to 11 days (investigated 2026-05-30, see
+# plans/ibkr-stale-order-321-oca-null.md). All were flat (remaining=0,
+# both bracket slices booked in trade_exits with non-NULL
+# ibkr_exit_order_id) but never finalized to 'closed'. Two coupled gaps
+# in the stuck-closing recovery loop kept them stranded:
+#
+#   1. DETECTION BLINDNESS (primary). get_stuck_closing_trades only finds
+#      trades with an order_role='exit' leg carrying pending_since — i.e.
+#      Path-3 Keryx-initiated MKT closes. A native-bracket stop-out / TP
+#      fill (Path 1/2) has NO exit leg, so the recovery loop never even
+#      sees it. Verified against prod: all 4 had zero exit legs.
+#   2. CLOSURE-READY GATE (secondary). Even when detected, the loop gates
+#      finalize on closure_ready(), which requires every bracket leg
+#      terminal in the ibkr_orders mirror. A missed terminal Cancelled
+#      event (disconnect during the native-bracket sibling cancel — the
+#      daily 14:45 PT gateway restart is exactly such a window) leaves a
+#      TP leg stuck at PendingCancel, pinning closure_ready false forever.
+#      Verified against prod: trades 4606d3cc / 44e232b2 had a TP leg at
+#      PendingCancel.
+#
+# Both tests drive a REAL double stop-out (authentic trade_exits +
+# ibkr_orders mirror), then reproduce the wedged artifact via the same
+# direct-UPDATE technique TestFinalizeBracketRaceGuard uses, and assert
+# the recovery loop finalizes the flat trade. A flat stuck trade is no
+# capital risk, but it strands P&L bookkeeping and needs a manual SQL
+# unstick — the loop should self-heal it.
+# =====================================================================
+
+
+def _build_stuck_closing_recon(main: Any) -> Any:
+    """A reconciler wired to the real engine/FakeIB, as the live one is."""
+    from services.ibkr_positions_reconciliation_service import (
+        IBKRPositionsReconciliationService,
+    )
+
+    engine = main._get_trading_engine()
+    return IBKRPositionsReconciliationService(
+        main._get_ibkr_client(),
+        engine.trade_repo,
+        contracts={"MNQ"},
+        executions_repo=engine.repos.ibkr_executions,
+        trade_service=engine,
+    )
+
+
+async def _drive_double_stop_out(client: httpx.AsyncClient, fake: Any, main: Any) -> str:
+    """Open + fill a 2-contract trade, then cross both bracket STPs so it
+    closes cleanly through real code. Returns the trade_id (status='closed',
+    two stop_loss exits booked from broker truth)."""
+    trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2, stop=28900.00)
+    fake.push_price("MNQ", 28899.00)
+    status = await _poll(
+        lambda: _trade_status(main, trade_id), lambda s: s == "closed", timeout=15.0
+    )
+    assert status == "closed", status
+    assert await _trade_exit_count(main, trade_id) == 2
+    return trade_id
+
+
+async def _wedge_in_closing(main: Any, trade_id: str, *, pending_cancel_tp: bool = False) -> None:
+    """Reproduce the prod wedged state on an already-closed trade: revert it
+    to 'closing' with finalize never having landed (closed_at / pnl_points
+    cleared). The two stop_loss exits and bracket mirror rows are left intact
+    — exactly the shape the 4 prod trades were found in. With
+    ``pending_cancel_tp``, also flip one take_profit mirror leg back to a
+    non-terminal status (the missed-Cancelled-event case, prod legs 230/261)
+    so closure_ready() returns false."""
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE keryx_trades SET status='closing', closed_at=NULL, pnl_points=NULL WHERE id=$1",
+            UUID(trade_id),
+        )
+        if pending_cancel_tp:
+            tp_oids = await _order_ids(main, trade_id, "take_profit")
+            assert tp_oids, "no take_profit legs to wedge"
+            await conn.execute(
+                "UPDATE ibkr_orders SET status='PendingCancel' WHERE ibkr_order_id=$1",
+                tp_oids[0],
+            )
+
+
+async def _trade_closed_at(main: Any, trade_id: str) -> Any:
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT closed_at FROM keryx_trades WHERE id = $1", UUID(trade_id)
+        )
+    return row["closed_at"] if row else None
+
+
+class TestStuckClosingRecovery:
+    async def test_bracket_closed_trade_with_no_exit_leg_is_recovered(self, app):
+        """DETECTION BLINDNESS: a flat trade wedged in 'closing' from a native
+        bracket stop-out (no order_role='exit' leg) — closure_ready is TRUE,
+        yet get_stuck_closing_trades can't see it. RED today (loop returns 0,
+        trade stays 'closing'); GREEN once recovery detects remaining=0
+        'closing' trades regardless of exit leg and finalizes from trade_exits.
+        """
+        client, fake, main = app
+        trade_id = await _drive_double_stop_out(client, fake, main)
+        await _wedge_in_closing(main, trade_id)
+
+        engine = main._get_trading_engine()
+        assert await engine.trade_repo.closure_ready(UUID(trade_id)) is True, (
+            "all bracket legs terminal — closure_ready should be true; this trade is "
+            "stuck purely because the recovery loop can't see it"
+        )
+        assert await _trade_status(main, trade_id) == "closing"
+
+        recovered = await _build_stuck_closing_recon(main)._check_and_recover_stuck_closing(0)
+
+        assert recovered == 1, "recovery loop must finalize a flat bracket-closed trade"
+        assert await _trade_status(main, trade_id) == "closed"
+        assert await _trade_exit_count(main, trade_id) == 2, "no phantom/duplicate exit row"
+        assert await _trade_pnl_points(main, trade_id) is not None, "trade-level P&L must be set"
+        assert await _trade_closed_at(main, trade_id) is not None, "closed_at must be stamped"
+
+    async def test_pending_cancel_leg_does_not_block_recovery(self, app):
+        """CLOSURE-READY GATE: same flat wedged trade, but a missed terminal
+        Cancelled event leaves a TP leg at PendingCancel, so closure_ready is
+        FALSE. The recovery must finalize anyway — the trade_exits already
+        prove the position is flat. RED today; GREEN once recovery finalizes
+        from existing exits without gating on closure_ready."""
+        client, fake, main = app
+        trade_id = await _drive_double_stop_out(client, fake, main)
+        await _wedge_in_closing(main, trade_id, pending_cancel_tp=True)
+
+        engine = main._get_trading_engine()
+        assert await engine.trade_repo.closure_ready(UUID(trade_id)) is False, (
+            "the PendingCancel leg should pin closure_ready false (the prod 230/261 case)"
+        )
+        assert await _trade_status(main, trade_id) == "closing"
+
+        recovered = await _build_stuck_closing_recon(main)._check_and_recover_stuck_closing(0)
+
+        assert recovered == 1, "recovery must not gate on closure_ready when exits cover the trade"
+        assert await _trade_status(main, trade_id) == "closed"
+        assert await _trade_exit_count(main, trade_id) == 2, "no phantom/duplicate exit row"
+        assert await _trade_pnl_points(main, trade_id) is not None

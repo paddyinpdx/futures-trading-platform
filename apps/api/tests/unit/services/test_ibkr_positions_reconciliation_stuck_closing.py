@@ -54,6 +54,9 @@ def _make_repos(
     """
     trade_repo = MagicMock()
     trade_repo.get_stuck_closing_trades = AsyncMock(return_value=[trade] if trade else [])
+    # Pass A (flat bracket-native recovery) runs before the exit-leg pass these
+    # tests target; default it empty so the exit-leg path is exercised in isolation.
+    trade_repo.get_flat_closing_trades = AsyncMock(return_value=[])
     trade_repo.closure_ready = AsyncMock(return_value=closure_ready)
 
     executions_repo = MagicMock()

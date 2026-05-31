@@ -285,17 +285,79 @@ class IBKRPositionsReconciliationService:
         """
         if self._executions_repo is None or self._trade_service is None:
             return 0
-        stuck = await self._trade_repo.get_stuck_closing_trades(older_than_seconds=age_seconds)
-        if not stuck:
-            return 0
         recovered = 0
+        recovered_ids: set[UUID] = set()
+
+        # Pass A — flat bracket-native closes (no order_role='exit' leg). These
+        # are invisible to get_stuck_closing_trades (which keys off the exit
+        # leg's pending_since), so finalize them straight from the booked
+        # trade_exits, bypassing closure_ready (the 2026-05-30 class).
+        flat = await self._trade_repo.get_flat_closing_trades(older_than_seconds=age_seconds)
+        for trade in flat:
+            trade_id = trade["id"]
+            try:
+                if await self._recover_flat_closing_trade(trade):
+                    recovered += 1
+                    recovered_ids.add(trade_id)
+            except Exception as e:  # noqa: BLE001 - per-trade isolation
+                log_error(f"flat-closing recovery failed for trade {trade_id}: {e}")
+
+        # Pass B — Path-3 exit-leg closes: VWAP from the executions ledger,
+        # gated on closure_ready. Skip any trade Pass A already finalized.
+        stuck = await self._trade_repo.get_stuck_closing_trades(older_than_seconds=age_seconds)
         for trade in stuck:
+            if trade["id"] in recovered_ids:
+                continue
             try:
                 if await self._recover_stuck_closing_trade(trade):
                     recovered += 1
             except Exception as e:  # noqa: BLE001 - per-trade isolation
                 log_error(f"stuck-closing recovery failed for trade {trade.get('id')}: {e}")
         return recovered
+
+    async def _recover_flat_closing_trade(self, trade: TradeRow) -> bool:
+        """Finalize a flat trade wedged in 'closing' from its booked trade_exits.
+
+        For a bracket-native close the position is already flat and every slice
+        is in trade_exits; closure_ready may still be false if a terminal
+        Cancelled event was missed (PendingCancel mirror leg). Delegate to
+        ``TradeService.close_from_existing_exits``, which finalizes from the
+        exits without consulting closure_ready or the executions ledger, and
+        writes no duplicate exit row.
+
+        Returns True iff the trade finalized.
+        """
+        assert self._trade_service is not None  # caller checks
+        trade_id = trade["id"]
+        result = await self._trade_service.close_from_existing_exits(trade_id)
+        if result is None:
+            return False
+
+        ticker = trade.get("ticker") or "?"
+        direction = trade.get("direction") or ""
+        log_info(
+            f"Flat-closing auto-recovered trade {trade_id} ({ticker} {direction}) "
+            f"from booked trade_exits — bracket-native close that never finalized"
+        )
+        await self._notify_recovered(
+            f"Trade {str(trade_id)[:8]} ({ticker} {direction}) — finalized "
+            f"from booked exits (flat bracket-native close). Check API logs "
+            f"for the original finalize miss."
+        )
+        return True
+
+    async def _notify_recovered(self, message: str) -> None:
+        """Priority-1 'Stuck trade auto-recovered' push; never raises (a push
+        failure must not roll back a recovery that already committed)."""
+        try:
+            await send_push(
+                title="Stuck trade auto-recovered",
+                message=message,
+                channel="trades",
+                priority=1,
+            )
+        except Exception as e:  # noqa: BLE001 - push must never block recovery
+            log_error(f"Pushover send failed during stuck-closing recovery: {e}")
 
     async def _recover_stuck_closing_trade(self, trade: TradeRow) -> bool:
         """Recover one stuck-closing trade by retrying the canonical finalize path.
@@ -351,20 +413,12 @@ class IBKRPositionsReconciliationService:
             f"Stuck-closing auto-recovered trade {trade_id} ({ticker} {direction}) "
             f"via canonical finalize_close (vwap=${vwap:.2f}, {total_qty} contracts)"
         )
-        try:
-            await send_push(
-                title="Stuck trade auto-recovered",
-                message=(
-                    f"Trade {str(trade_id)[:8]} ({ticker} {direction}) — "
-                    f"finalized via canonical close path (vwap=${vwap:.2f}, "
-                    f"{total_qty} contracts). Check API logs for the "
-                    f"original finalize exception that caused the stick."
-                ),
-                channel="trades",
-                priority=1,
-            )
-        except Exception as e:  # noqa: BLE001 - push must never block recovery
-            log_error(f"Pushover send failed during stuck-closing recovery: {e}")
+        await self._notify_recovered(
+            f"Trade {str(trade_id)[:8]} ({ticker} {direction}) — "
+            f"finalized via canonical close path (vwap=${vwap:.2f}, "
+            f"{total_qty} contracts). Check API logs for the "
+            f"original finalize exception that caused the stick."
+        )
         return True
 
     async def _confirm_issues(

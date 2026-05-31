@@ -1150,24 +1150,30 @@ class TradeService:
         )
 
     async def close_from_existing_exits(self, trade_id: UUID) -> Optional[TradeRow]:
-        """Finalize a race-stuck-open trade from existing ``trade_exits`` rows.
+        """Finalize a race-stuck trade from existing ``trade_exits`` rows.
 
-        Defense-in-depth recovery for the bookkeeping race that left trade
-        3645652c at remaining_quantity=1 / status='open' on 2026-05-08.
-        The atomic decrement (migration 144 + ``decrement_remaining_quantity``)
-        prevents that specific race; this method catches future regressions
-        of the same shape: ``SUM(trade_exits.quantity) >= initial_quantity``
-        but the trade never finalized.
+        Defense-in-depth recovery for two shapes that leave a trade un-finalized
+        despite its slices already being booked (``SUM(trade_exits.quantity) >=
+        initial_quantity``):
+          * ``status='open'`` — the bookkeeping race that left trade 3645652c at
+            remaining_quantity=1 on 2026-05-08 (the atomic decrement in
+            migration 144 prevents that specific race; this catches regressions).
+          * ``status='closing'`` — a bracket-native close (no order_role='exit'
+            leg) wedged because finalize never landed: closure_ready may be
+            false from a missed terminal Cancelled event (PendingCancel mirror
+            leg), and the executions-ledger recovery path can't key off a
+            non-existent exit leg. This finalizes straight from the booked
+            exits, bypassing closure_ready entirely (the 2026-05-30 class).
 
         No new exit row is written — partial closes are already recorded.
         Cancels any alive protective orders, forces remaining_quantity to 0,
         and finalizes from VWAP of the existing exits.
 
         Returns the closed trade row on success, None when no recovery is
-        warranted (already closed, no exits, sum < initial).
+        warranted (already terminal, no exits, sum < initial).
         """
         trade = await self.trade_repo.get_trade_by_id(trade_id)
-        if not trade or trade.get("status") != "open":
+        if not trade or trade.get("status") not in ("open", "closing"):
             return None
 
         initial_qty = int(trade.get("initial_quantity") or 0)

@@ -495,6 +495,46 @@ class TradeRepository(BaseRepository):
             await self.fetch(query, float(older_than_seconds)),
         )
 
+    async def get_flat_closing_trades(
+        self,
+        older_than_seconds: int = 60,
+    ) -> List[TradeRow]:
+        """Non-backtest trades wedged in 'closing' that are already flat and
+        fully booked: ``remaining_quantity = 0`` and ``trade_exits`` covering
+        ``initial_quantity``.
+
+        Unlike ``get_stuck_closing_trades`` — which keys off the
+        ``order_role='exit'`` leg's ``pending_since`` and therefore only sees
+        Path-3 Keryx-initiated MKT closes — this finds bracket-native stop-out /
+        TP-fill closes that have NO exit leg. Those reach 'closing' with every
+        slice booked in ``trade_exits`` but can never satisfy
+        ``get_stuck_closing_trades``, so the recovery loop was blind to them
+        (the 4606d3cc / 44e232b2 / 51ede57c / 59ab6f11 class, 2026-05-30).
+
+        Age is anchored on the latest exit fill's ``closed_at`` (these trades
+        have no exit-leg ``pending_since`` to key off).
+        """
+        query = """
+            SELECT t.* FROM keryx_trades t
+            JOIN LATERAL (
+                SELECT MAX(closed_at) AS last_exit_at,
+                       COALESCE(SUM(quantity), 0) AS qty_closed
+                FROM trade_exits
+                WHERE trade_id = t.id
+            ) ex ON true
+            WHERE t.status = 'closing'
+              AND t.remaining_quantity = 0
+              AND t.backtest_run_id IS NULL
+              AND ex.last_exit_at IS NOT NULL
+              AND ex.qty_closed >= t.initial_quantity
+              AND ex.last_exit_at < NOW() - make_interval(secs => $1)
+            ORDER BY ex.last_exit_at ASC
+        """
+        return cast(
+            List[TradeRow],
+            await self.fetch(query, float(older_than_seconds)),
+        )
+
     async def get_trade_by_id(self, trade_id: UUID) -> Optional[TradeRow]:
         """
         Get a trade by ID.
