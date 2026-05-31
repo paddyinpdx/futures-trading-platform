@@ -674,7 +674,6 @@ CHECK_SECONDS_PER_DAY = 1
 # Only sources here participate in profile-driven trade qualification.
 ALERT_TYPE_TO_SOURCES = {
     "fvgrev": ["FVGREV"],
-    "bbrev": ["BBREV_CROSS"],
 }
 
 # Sources stored in trade_alerts for TTS + Alerts-page visibility only.
@@ -694,6 +693,11 @@ TTS_ONLY_SOURCES: frozenset[str] = frozenset(
         "U5",
         "U15",
         "U30",
+        # BBREV_CROSS (futures) was previously a trade-opening pathway via
+        # qualification.alert_types.bbrev. Now retained as a TTS / Alerts-page
+        # informational source only — qualifier short-circuits with "tts_only"
+        # so alerts still appear and announce but never open trades.
+        "BBREV_CROSS",
         "BBREV_CROSS_SPX",
         "BBREV_DIV_SPX",
         "VIX_SMT",

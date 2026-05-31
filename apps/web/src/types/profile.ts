@@ -78,6 +78,35 @@ export interface BBREVAlertTypeConfig extends AlertTypeConfig {
   sma_exit_enabled?: boolean
 }
 
+// HTF Mean Reversion subsystem — counter-trend trades off LRCTAG / HTFPVTSWP
+// alerts. See plans/htfmr-implementation.md for the design.
+export interface HTFMRSourceSettings {
+  enabled: boolean
+  sides: Array<'upper' | 'lower'>
+  require_slope_with_trend?: boolean
+  tp_multiplier: number
+  sl_pad_pts: number
+}
+
+export interface HTFMRZoneSettings {
+  width_pts: number
+  near_offset_pts: number
+}
+
+export interface HTFMRSourcesSettings {
+  lrctag: HTFMRSourceSettings
+  htfpvtswp: HTFMRSourceSettings
+}
+
+export interface HTFMRSettings {
+  enabled: boolean
+  sources: HTFMRSourcesSettings
+  zone: HTFMRZoneSettings
+  window_hr: number
+  fvg_overlap_lookback_hr: number
+  source_dedup_window_min: number
+}
+
 export interface TradingProfileSettings {
   position?: PositionSettings
   qualification: {
@@ -98,6 +127,7 @@ export interface TradingProfileSettings {
     last_entry_time_during_rth?: string | null
     approval_window?: TimeWindow | null
   }
+  htfmr?: HTFMRSettings
 }
 
 export interface TradingProfile {

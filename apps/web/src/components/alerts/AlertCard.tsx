@@ -364,9 +364,7 @@ export function AlertCard({ alert }: AlertCardProps) {
             style.badge.color,
           )}
           style={{
-            border: `3px solid ${
-              isBullish ? '#16a34a' : isBearish ? '#dc2626' : '#64748b'
-            }`,
+            border: `3px solid ${isBullish ? '#16a34a' : isBearish ? '#dc2626' : '#64748b'}`,
           }}
         >
           {FLIP_ICON_ON_BULLISH.has(alert.source?.toUpperCase() ?? '') && isBullish

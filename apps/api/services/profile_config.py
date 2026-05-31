@@ -34,6 +34,7 @@ from domain.types import JsonValue, SystemConfigDict, TradingProfileRow
 from repositories.trading_profiles import TradingProfileRepository
 from schemas.trading_profiles import (
     ExitSettings,
+    HTFMRSettings,
     ManagementSettings,
     PositionSettings,
     ProfileSettings,
@@ -253,6 +254,11 @@ class ProfileConfigService:
         """
         settings = await self.get_profile_settings()
         return settings.management.exit_settings
+
+    async def get_htfmr_settings(self) -> HTFMRSettings:
+        """Get HTFMR settings from active profile (default disabled)."""
+        settings = await self.get_profile_settings()
+        return settings.htfmr
 
     async def get_active_profile_name(self) -> Optional[str]:
         """Get the name of the active profile."""

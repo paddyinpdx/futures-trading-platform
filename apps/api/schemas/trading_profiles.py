@@ -162,15 +162,17 @@ class BBREVAlertTypeConfig(AlertTypeConfig):
 class AlertTypesSettings(BaseModel):
     """Which alert types are enabled for trading and their watch tickers.
 
-    At least one alert type must be enabled.
-
     Alert types (field names = lowercase source acronyms):
     - fvgrev (FVGREV): FVG zone reversal alerts
-    - bbrev (BBREV): BB %B crossover reversal alerts (computed server-side)
 
-    All sources from power-move.pine (PWR, PIN, VREV, E, U5/U15/U30) are
-    advisory only — stored for TTS/visibility, never open trades. See
-    TTS_ONLY_SOURCES in services/data_availability.py.
+    BBREV (futures BB %B crossover) is no longer a trade-opening pathway —
+    BBREV_CROSS alerts are TTS-only now. The `BBREVAlertTypeConfig` schema
+    class remains (used by the SPX detector + some tests) but isn't a
+    profile-level pathway. Old JSONB profiles carrying a `bbrev` block are
+    silently stripped on load.
+
+    Per-source TTS-only handling lives in TTS_ONLY_SOURCES in
+    services/data_availability.py.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -178,10 +180,6 @@ class AlertTypesSettings(BaseModel):
     fvgrev: FVGREVAlertTypeConfig = Field(
         default_factory=lambda: FVGREVAlertTypeConfig(enabled=True),
         description="FVG zone reversal alerts (FVGREV)",
-    )
-    bbrev: BBREVAlertTypeConfig = Field(
-        default_factory=lambda: BBREVAlertTypeConfig(enabled=False),
-        description="BB %B crossover reversal alerts (BBREV)",
     )
 
     @model_validator(mode="before")
@@ -201,15 +199,12 @@ class AlertTypesSettings(BaseModel):
                 "pin",
                 "pwr",
                 "uturn",
+                "bbrev",
             ):
                 data.pop(key, None)
         return data
 
-    @field_validator(
-        "fvgrev",
-        "bbrev",
-        mode="before",
-    )
+    @field_validator("fvgrev", mode="before")
     @classmethod
     def convert_bool_to_config(
         cls, v: bool | AlertTypeConfig | dict[str, bool | str | None]
@@ -217,7 +212,7 @@ class AlertTypesSettings(BaseModel):
         """Backward compatibility: convert bool or base AlertTypeConfig to dict.
 
         Pydantic needs a dict to validate into the correct subclass
-        (FVGREVAlertTypeConfig, BBREVAlertTypeConfig, etc.).
+        (FVGREVAlertTypeConfig, etc.).
         """
         if isinstance(v, bool):
             return {"enabled": v}
@@ -225,18 +220,9 @@ class AlertTypesSettings(BaseModel):
             return v.model_dump()
         return v
 
-    @model_validator(mode="after")
-    def at_least_one_enabled(self) -> "AlertTypesSettings":
-        """Ensure at least one alert type is enabled."""
-        enabled_count = sum(
-            [
-                self.fvgrev.enabled,
-                self.bbrev.enabled,
-            ]
-        )
-        if enabled_count == 0:
-            raise ValueError("At least one alert type must be enabled")
-        return self
+    # NOTE: the "at least one trade-opening pathway enabled" invariant lives
+    # on ProfileSettings, not here — HTFMR is a peer pathway outside
+    # alert_types and would otherwise be invisible to a local check.
 
 
 class BBPctbTrendGateSettings(BaseModel):
@@ -283,6 +269,156 @@ class QualificationSettings(BaseModel):
 
     # Toggleable trade gates (all disabled by default)
     gates: TradeGatesSettings = Field(default_factory=TradeGatesSettings)
+
+
+# === HTFMR (HTF Mean Reversion) Settings ===
+#
+# HTFMR fires off two existing 1H alert sources (LRCTAG, HTFPVTSWP). A state
+# machine watches live 1m bars after the alert: it arms the setup, waits for
+# price to wick the far edge of a synthetic zone wrapped around the alert
+# price, and then triggers a counter-trend bracket when price closes back
+# through the near edge. Distinct from qualification.alert_types because the
+# state machine is alert-time → trigger-time deferred work, not a
+# qualification gate.
+
+
+def _default_htfmr_sides() -> list[Literal["upper", "lower"]]:
+    return ["upper", "lower"]
+
+
+class HTFMRSourceSettings(BaseModel):
+    """Per-source HTFMR config (one of: LRCTAG, HTFPVTSWP).
+
+    `tp_multiplier` scales the profile's main `take_profit.fixed_twotp.tp1_pts`
+    and `tp2_pts` at trigger time — i.e., HTFMR rides the profile's TP geometry,
+    just stretched. Backtest peak with the FVGREV main TP at +100pt: LRCTAG
+    1.2x (=120pt) PF 2.73; HTFPVTSWP 1.5x (=150pt) PF 1.32.
+
+    SL stays anchored to the synthetic zone's far edge (zone-relative, not
+    entry-relative), so it carries its own `sl_pad_pts` rather than scaling
+    the profile's stop.
+    """
+
+    enabled: bool = Field(True, description="Enable this source as an HTFMR origin.")
+    sides: list[Literal["upper", "lower"]] = Field(
+        default_factory=_default_htfmr_sides,
+        description="Which alert sides spawn setups. LRCTAG: ['upper'] only "
+        "(lower had no edge); HTFPVTSWP: both.",
+    )
+    require_slope_with_trend: bool = Field(
+        False,
+        description="LRCTAG-only: require slope_dir matches trade direction "
+        "(upper→bull slope, lower→bear slope). Ignored for HTFPVTSWP.",
+    )
+    tp_multiplier: float = Field(
+        1.0,
+        ge=0.5,
+        le=5.0,
+        description="Multiplier applied to the profile's main "
+        "`take_profit.fixed_twotp.tp1_pts` / `tp2_pts` at HTFMR trigger time. "
+        "1.0 = same as the profile; 1.2 = profile TP × 1.2 (i.e. +20%); "
+        "1.5 = profile TP × 1.5 (+50%). Stored as a multiplier, shown in the "
+        "UI as a percent boost. Captures the empirical observation that HTFMR "
+        "trades run further than FVGREV at the same TP geometry.",
+    )
+    sl_pad_pts: float = Field(
+        60.0,
+        ge=5,
+        le=200,
+        description="Stop distance in points past the far edge of the synthetic "
+        "zone (absolute SL = far_edge ± sl_pad).",
+    )
+
+
+class HTFMRZoneSettings(BaseModel):
+    """Synthetic-zone geometry shared across sources.
+
+    `width_pts` and `near_offset_pts` define a box wrapped around the alert
+    price. The alert price sits `near_offset_pts` inside the near (entry-side)
+    edge; the far edge sits `width_pts - near_offset_pts` away on the deep
+    side.
+    """
+
+    width_pts: float = Field(50.0, ge=10, le=200, description="Total zone width.")
+    near_offset_pts: float = Field(
+        5.0,
+        ge=0,
+        le=50,
+        description="How far inside the near edge the alert price sits.",
+    )
+
+    @model_validator(mode="after")
+    def validate_offset_lt_width(self) -> "HTFMRZoneSettings":
+        if self.near_offset_pts >= self.width_pts:
+            raise ValueError(
+                f"near_offset_pts ({self.near_offset_pts}) must be less than "
+                f"width_pts ({self.width_pts})"
+            )
+        return self
+
+
+class HTFMRSourcesSettings(BaseModel):
+    """Container for per-source HTFMR config."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lrctag: HTFMRSourceSettings = Field(
+        default_factory=lambda: HTFMRSourceSettings(
+            enabled=True,
+            sides=["upper"],
+            require_slope_with_trend=True,
+            tp_multiplier=1.2,
+            sl_pad_pts=60.0,
+        ),
+        description="LRCTAG (linreg σ-band tag) config. Default 1.2× the "
+        "profile's main TP — BT peak with FVGREV main TP at +100pt was +120pt.",
+    )
+    htfpvtswp: HTFMRSourceSettings = Field(
+        default_factory=lambda: HTFMRSourceSettings(
+            enabled=True,
+            sides=["upper", "lower"],
+            require_slope_with_trend=False,
+            tp_multiplier=1.5,
+            sl_pad_pts=40.0,
+        ),
+        description="HTFPVTSWP (HTF pivot sweep) config. Default 1.5× — BT "
+        "peak was +150pt against a +100pt profile TP.",
+    )
+
+
+class HTFMRSettings(BaseModel):
+    """HTF Mean Reversion subsystem configuration.
+
+    Default disabled (master toggle off). Per-source toggles let one origin
+    run while the other is paused. See `plans/htfmr-implementation.md`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(False, description="Master toggle for HTFMR.")
+    sources: HTFMRSourcesSettings = Field(default_factory=HTFMRSourcesSettings)
+    zone: HTFMRZoneSettings = Field(default_factory=HTFMRZoneSettings)
+    window_hr: float = Field(
+        24.0,
+        ge=1,
+        le=72,
+        description="Drop pending setup if neither tag nor trigger fires within "
+        "this many hours of the alert.",
+    )
+    fvg_overlap_lookback_hr: float = Field(
+        2.0,
+        ge=0,
+        le=12,
+        description="Skip setup registration if a same-direction FVGREV alert "
+        "fired in the trailing N hours.",
+    )
+    source_dedup_window_min: float = Field(
+        180.0,
+        ge=0,
+        le=720,
+        description="At trigger time, skip if a same-direction HTFMR trade was "
+        "opened in the last N minutes (opened_at).",
+    )
 
 
 class KeyLevelSettings(BaseModel):
@@ -676,6 +812,10 @@ class ProfileSettings(BaseModel):
         ..., description="Qualification settings - REQUIRED"
     )
     management: ManagementSettings = Field(..., description="Management settings - REQUIRED")
+    htfmr: HTFMRSettings = Field(
+        default_factory=HTFMRSettings,
+        description="HTF Mean Reversion subsystem (default disabled).",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -684,6 +824,20 @@ class ProfileSettings(BaseModel):
         if isinstance(data, dict):
             data.pop("hls_strategy", None)
         return data
+
+    @model_validator(mode="after")
+    def at_least_one_pathway_enabled(self) -> "ProfileSettings":
+        """At least one trade-opening pathway must be enabled.
+
+        Pathways: FVGREV (under qualification.alert_types) or HTFMR
+        (peer-level, opens trades from LRCTAG / HTFPVTSWP origin alerts).
+        """
+        if not self.qualification.alert_types.fvgrev.enabled and not self.htfmr.enabled:
+            raise ValueError(
+                "At least one trade-opening pathway must be enabled "
+                "(qualification.alert_types.fvgrev or htfmr)"
+            )
+        return self
 
     @model_validator(mode="after")
     def coerce_remainder_quantity(self) -> "ProfileSettings":

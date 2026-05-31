@@ -119,11 +119,14 @@ class TestAlertTypesSettings:
     """Tests for AlertTypesSettings schema with backward compatibility."""
 
     def test_default_values(self):
-        """Default settings — only fvgrev enabled."""
+        """Default settings — fvgrev enabled. BBREV was removed as a
+        pathway (it's now TTS-only); only fvgrev remains as a field on
+        AlertTypesSettings."""
         settings = AlertTypesSettings()
 
         assert settings.fvgrev.enabled is True
-        assert settings.bbrev.enabled is False
+        # bbrev is no longer a field — must not be accessible.
+        assert not hasattr(settings, "bbrev")
 
     def test_backward_compat_boolean_true(self):
         """Should accept boolean True and convert to AlertTypeConfig."""
@@ -132,12 +135,23 @@ class TestAlertTypesSettings:
         assert isinstance(settings.fvgrev, AlertTypeConfig)
         assert settings.fvgrev.enabled is True
 
-    def test_backward_compat_boolean_false(self):
-        """Should accept boolean False alongside another enabled type."""
-        settings = AlertTypesSettings(fvgrev=False, bbrev=True)
+    def test_backward_compat_legacy_bbrev_block_stripped(self):
+        """Old JSONB profiles carrying a `bbrev` block must still load
+        — the strip-pass silently drops the legacy key. Replaces the
+        old `test_backward_compat_boolean_false` test which used
+        `bbrev=True` to keep one pathway enabled while fvgrev was off
+        (a shape that's no longer expressible now that bbrev is not a
+        pathway)."""
+        settings = AlertTypesSettings.model_validate(
+            {
+                "fvgrev": {"enabled": True},
+                "bbrev": {"enabled": True, "source": "BBREV_CROSS"},
+            }
+        )
 
-        assert settings.fvgrev.enabled is False
-        assert settings.bbrev.enabled is True
+        assert settings.fvgrev.enabled is True
+        assert "bbrev" not in settings.model_dump()
+        assert not hasattr(settings, "bbrev")
 
     def test_dict_format_conversion(self):
         """Should accept dict format (from JSON parsing)."""
@@ -146,17 +160,17 @@ class TestAlertTypesSettings:
         assert settings.fvgrev.enabled is True
 
     def test_serialization_roundtrip(self):
-        """Settings should serialize and deserialize correctly."""
+        """Settings should serialize and deserialize correctly. Only
+        fvgrev is a field now."""
         original = AlertTypesSettings(
             fvgrev={"enabled": True},
-            bbrev={"enabled": False},
         )
 
         data = original.model_dump()
         restored = AlertTypesSettings(**data)
 
         assert restored.fvgrev.enabled == original.fvgrev.enabled
-        assert restored.bbrev.enabled == original.bbrev.enabled
+        assert "bbrev" not in data
 
 
 class TestRemovedAlertTypeStripping:
@@ -188,15 +202,20 @@ class TestRemovedAlertTypeStripping:
         assert not hasattr(s, "pwr")
         assert not hasattr(s, "uturn")
 
-    def test_no_alert_types_enabled_raises(self):
-        """All-disabled raises (validator enforces at-least-one-enabled)."""
-        import pytest
+    def test_no_alert_types_enabled_validates_at_alert_types_layer(self):
+        """Constructing AlertTypesSettings with `fvgrev` disabled is OK
+        at this layer — the "at least one pathway" invariant now lives
+        on `ProfileSettings.at_least_one_pathway_enabled` because HTFMR
+        (a peer pathway outside alert_types) would have been invisible
+        to a local check on AlertTypesSettings.
 
-        with pytest.raises(ValueError, match="At least one alert type"):
-            AlertTypesSettings(
-                fvgrev={"enabled": False},
-                bbrev={"enabled": False},
-            )
+        See `tests/unit/schemas/test_profile_pathway_validator.py` for
+        the moved invariant; this test is intentionally minimal —
+        verifying that AlertTypesSettings alone no longer raises.
+        """
+        # No assertion failure expected — model constructs fine.
+        settings = AlertTypesSettings(fvgrev={"enabled": False})
+        assert settings.fvgrev.enabled is False
 
 
 class TestFvgrevLegacyKeyStripping:
@@ -220,24 +239,28 @@ class TestQualificationSettings:
     """Tests for QualificationSettings with alert_types."""
 
     def test_default_alert_types(self):
-        """Qualification settings should have default alert types."""
+        """Qualification settings should have default alert types. Only
+        fvgrev remains after the BBREV-as-pathway removal."""
         settings = QualificationSettings()
 
         assert settings.alert_types.fvgrev.enabled is True
-        assert settings.alert_types.bbrev.enabled is False
+        # bbrev is no longer a field on alert_types.
+        assert not hasattr(settings.alert_types, "bbrev")
 
 
 class TestProfileSettingsIntegration:
     """Integration tests for full profile settings structure."""
 
     def test_full_profile_with_alert_types(self):
-        """Full profile should support alert type configuration."""
+        """Full profile should support alert type configuration. Legacy
+        `bbrev` blocks in stored JSONB are silently stripped — verifies
+        that a legacy-shaped profile loads without errors."""
         settings = ProfileSettings(
             position={"ticker": "MES", "quantity": 2},
             qualification={
                 "alert_types": {
                     "fvgrev": {"enabled": True},
-                    "bbrev": {"enabled": False},
+                    "bbrev": {"enabled": False},  # legacy key — stripped
                 },
             },
             management={
@@ -250,16 +273,17 @@ class TestProfileSettingsIntegration:
 
         assert settings.position.ticker == "MES"
         assert settings.qualification.alert_types.fvgrev.enabled is True
-        assert settings.qualification.alert_types.bbrev.enabled is False
+        assert not hasattr(settings.qualification.alert_types, "bbrev")
 
     def test_backward_compat_full_profile(self):
-        """Profile with old boolean alert_types format should still work."""
+        """Profile with old boolean alert_types format should still work.
+        Legacy `bbrev: False` is silently stripped."""
         settings = ProfileSettings(
             position={"ticker": "MES", "quantity": 1},
             qualification={
                 "alert_types": {
                     "fvgrev": True,
-                    "bbrev": False,
+                    "bbrev": False,  # legacy key — stripped
                 },
             },
             management={
@@ -271,6 +295,7 @@ class TestProfileSettingsIntegration:
         )
 
         assert settings.qualification.alert_types.fvgrev.enabled is True
+        assert not hasattr(settings.qualification.alert_types, "bbrev")
 
 
 class TestRemainderSettings:

@@ -798,6 +798,66 @@ class TradeRepository(BaseRepository):
             result[ticker] = result.get(ticker, 0) + qty
         return result
 
+    async def has_recent_trade_from_sources(
+        self,
+        *,
+        ticker: str,
+        direction: str,
+        sources: List[str],
+        opened_after: datetime,
+        backtest_run_id: Optional[UUID],
+    ) -> bool:
+        """True if a same-direction trade whose origin alert is in `sources`
+        opened at/after `opened_after`. Drives the HTFMR source-dedup gate.
+
+        `keryx_trades` has no `source` column — the alert source is reached
+        via JOIN through trade_alert_qualifications → trade_alerts. Scoped to
+        `backtest_run_id` (NULL for live) so live/BT and BT/BT pools don't
+        dedup against each other.
+        """
+        if backtest_run_id is None:
+            row = await self.fetchrow(
+                """
+                SELECT 1
+                FROM keryx_trades t
+                JOIN trade_alert_qualifications q ON q.id = t.trade_alert_qualification_id
+                JOIN trade_alerts a ON a.id = q.trade_alert_id
+                WHERE a.source = ANY($1)
+                  AND t.ticker = $2
+                  AND t.direction = $3
+                  AND t.opened_at IS NOT NULL
+                  AND t.opened_at >= $4
+                  AND t.backtest_run_id IS NULL
+                LIMIT 1
+                """,
+                sources,
+                ticker,
+                direction,
+                opened_after,
+            )
+        else:
+            row = await self.fetchrow(
+                """
+                SELECT 1
+                FROM keryx_trades t
+                JOIN trade_alert_qualifications q ON q.id = t.trade_alert_qualification_id
+                JOIN trade_alerts a ON a.id = q.trade_alert_id
+                WHERE a.source = ANY($1)
+                  AND t.ticker = $2
+                  AND t.direction = $3
+                  AND t.opened_at IS NOT NULL
+                  AND t.opened_at >= $4
+                  AND t.backtest_run_id = $5
+                LIMIT 1
+                """,
+                sources,
+                ticker,
+                direction,
+                opened_after,
+                backtest_run_id,
+            )
+        return row is not None
+
     async def get_pending_trades(
         self, today_start: Optional[datetime] = None
     ) -> List[TradeRowWithContext]:

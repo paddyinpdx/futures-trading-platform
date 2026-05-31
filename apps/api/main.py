@@ -710,6 +710,18 @@ async def startup_event():
         get_price_provider=_get_price_provider,
     )
 
+    # HTFMR subscriber + trigger monitor (LRCTAG / HTFPVTSWP → synthetic-zone
+    # reversal trades). The monitor self-subscribes to PriceUpdatedEvent.
+    from subscribers.htfmr_subscriber import register_htfmr_subscriber
+
+    app.state.htfmr_monitor = register_htfmr_subscriber(
+        event_bus=event_bus,
+        get_db_pool=_get_db_pool,
+        get_profile_config_service=lambda: app.state.profile_config_service
+        if hasattr(app.state, "profile_config_service")
+        else None,
+    )
+
     asyncio.create_task(get_ibkr_ingest_service().start_polling())
 
     # These consume alerts published by the webhook service

@@ -12,6 +12,7 @@ deleted once those trades close out.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -22,6 +23,7 @@ from domain.types import BracketRow, TradeRow
 from schemas.system_config import SystemConfig
 from services.trading.trade_logger import disable_skip_mode, enable_skip_mode
 from services.trading.trade_service import TradeService, _legacy_compute_exit_reason
+from utils.time import now_pt, session_range_utc, trading_date_for
 
 
 @pytest.fixture(autouse=True)
@@ -311,15 +313,22 @@ class TestBracketExitFillReadsColumn:
             unit_db_pool, sl_exit_reason=None, tp_exit_reason="tp:D8EMA"
         )
         try:
-            # Insert a level visible to get_levels_for_date for today's
-            # trading session. session_range_utc uses prev-day 15:00 PT →
-            # today 15:00 PT, so a level created at NOW() lands in range.
+            # Insert a level visible to get_levels_for_date for the trade's
+            # trading session. The handler resolves the session from
+            # trading_date_for(opened_at); a literal NOW() created_at lands
+            # outside that window on weekends (trading_date_for skips Sat/Sun
+            # forward to Monday, whose session starts Sunday 15:00 PT). Anchor
+            # the level inside the resolved session window so the test is
+            # day-of-week independent.
+            session_start, _ = session_range_utc(trading_date_for(now_pt()))
+            level_ts = session_start + timedelta(hours=1)
             async with unit_db_pool.acquire() as conn:
                 await conn.execute(
                     """
                     INSERT INTO levels (ticker, name, price, display_name, created_at)
-                    VALUES ('MES', 'D8EMA', 6060.0, 'D8EMA', NOW())
-                    """
+                    VALUES ('MES', 'D8EMA', 6060.0, 'D8EMA', $1)
+                    """,
+                    level_ts,
                 )
 
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=_make_ibkr())

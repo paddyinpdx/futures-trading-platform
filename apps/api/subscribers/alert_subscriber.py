@@ -284,23 +284,16 @@ class AlertQualifierSubscriber:
             f"Source/ticker validation: alert={alert_pair}, usable={usable_pairs}, "
             f"alert_types={settings.qualification.alert_types}"
         )
-        from constants.market import is_bbrev_source
 
         if alert_pair not in usable_pairs:
-            # Distinguish "alert type disabled" from "actual ticker mismatch"
+            # Distinguish "alert type disabled" from "actual ticker mismatch".
+            # BBREV_CROSS is now in TTS_ONLY_SOURCES so it never reaches this
+            # block (qualifier short-circuits earlier) — no special branch.
             known_sources = {s for codes in ALERT_TYPE_TO_SOURCES.values() for s in codes}
-            if event.source not in known_sources and not is_bbrev_source(event.source):
+            if event.source not in known_sources:
                 reason = f"unknown_alert_source: {event.source}"
             elif event.ticker != position_ticker:
                 reason = f"alert_ticker_mismatch: {event.ticker} (expected {position_ticker})"
-            elif is_bbrev_source(event.source):
-                bbrev_cfg = settings.qualification.alert_types.bbrev
-                if not bbrev_cfg.enabled:
-                    reason = f"alert_type_disabled: {event.source}"
-                else:
-                    reason = (
-                        f"bbrev_source_mismatch: {event.source} (profile uses {bbrev_cfg.source})"
-                    )
             else:
                 reason = f"alert_type_disabled: {event.source}"
 
@@ -402,10 +395,13 @@ class AlertQualifierSubscriber:
 
         # =======================================================================
         # BBREV MIDLINE FILTER
-        # Skip BBREV alerts where BB %B has already crossed the midline (0.5).
-        # A bearish signal with %B < 0.5 or bullish with %B > 0.5 means the
-        # reversal has played out — the signal is structurally exhausted.
+        # Dead code path: BBREV_CROSS is now in TTS_ONLY_SOURCES, so the
+        # qualifier short-circuits before reaching here. Kept as defensive
+        # in case BBREV is ever re-enabled as a trade-opening pathway —
+        # then this midline filter would resume guarding entries.
         # =======================================================================
+        from constants.market import is_bbrev_source
+
         if is_bbrev_source(event.source):
             bbr = _extract_bbrev_bbr(event.message)
             if bbr is not None:
@@ -1095,8 +1091,16 @@ class TradeOpeningSubscriber:
         ticker = event.ticker
         alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
 
+        # HTFMR mechanism rides on TTS-only sources (LRCTAG / HTFPVTSWP) and
+        # promotes them to trade-opening when the state machine triggers. The
+        # presence of `metadata.htfmr` is the signal that the HTFMRTriggerMonitor
+        # produced this event — let it through the TTS-only gate.
+        _is_htfmr_event = bool(
+            event.metadata and isinstance(event.metadata, dict) and event.metadata.get("htfmr")
+        )
+
         # Defense-in-depth: qualifier should have short-circuited TTS-only sources.
-        if event.source in TTS_ONLY_SOURCES:
+        if event.source in TTS_ONLY_SOURCES and not _is_htfmr_event:
             log_warning(
                 f"TradeOpeningSubscriber received TTS-only source {event.source}; refusing to open."
             )
@@ -1115,8 +1119,6 @@ class TradeOpeningSubscriber:
                 "reason": "no_trading_engine",
                 "trade": None,
             }
-
-        from constants.market import is_bbrev_source
 
         try:
             settings: Optional[ProfileSettings] = None
@@ -1183,65 +1185,104 @@ class TradeOpeningSubscriber:
                             extra_exit_override = {}
                         extra_exit_override["stale_trade_be"] = stb.model_dump()
 
-            # BBREV trades: stop loss + optional tighter stop, no TPs. Exit via opposing BBREV_CROSS.
-            from constants.market import is_bbrev_source
+            # BBREV (futures) is no longer a trade-opening pathway — the
+            # qualifier short-circuits BBREV_CROSS as `tts_only` (see
+            # TTS_ONLY_SOURCES), so this branch can no longer be reached.
+            # The full BBREV pathway code was removed; SPX BBREV detection
+            # remains intact in services/detection/spx_bb_detector.py.
 
-            if is_bbrev_source(event.source):
+            # HTFMR mechanism: triggered when the metadata carries an `htfmr`
+            # payload (set by HTFMRTriggerMonitor). The `event.source` is the
+            # origin alert source (LRCTAG / HTFPVTSWP) — HTFMR itself isn't a
+            # source.
+            #
+            # Override policy: all profile exit settings apply to HTFMR
+            # trades unless an HTFMR-specific knob overrides them. Concretely
+            # we override:
+            #   - stop_loss.initial  → synthetic-zone-anchored distance
+            #                           (far_edge ± sl_pad_pts, expressed
+            #                           as entry-relative pts in metadata)
+            #   - stop_loss.atr_scale → None (zone anchoring supersedes ATR)
+            #   - take_profit.fixed_twotp → profile fixed_twotp × tp_multiplier
+            #                                (or fallback_pts × multiplier
+            #                                if profile uses KL instead)
+            #   - take_profit.key_level / .remainder → None (fixed_twotp is
+            #                                                mutex with KL)
+            #
+            # Everything else (stop_loss.tighter, stop_on_tp_points,
+            # take_profit.fallback_pts/min_level_distance_points,
+            # time_based.early_adverse_exit / stale_trade_be, any future
+            # fields) carries through from the profile unchanged.
+            _htfmr_meta_raw = (
+                event.metadata.get("htfmr")
+                if event.metadata and isinstance(event.metadata, dict)
+                else None
+            )
+            if _htfmr_meta_raw is not None and settings is not None:
                 from schemas.trading_profiles import (
-                    BBREVAlertTypeConfig,
+                    FixedTwoTpSettings,
                     StopLossSettings,
-                    TighterStopSettings,
+                    TakeProfitSettings,
                 )
 
-                bbrev_stop = 60.0
-                bbrev_tighter = None
-                bbrev_targets: list[dict[str, object]] = []
-                bbrev_sma: dict[str, object] | None = None
+                htfmr_meta = _htfmr_meta_raw if isinstance(_htfmr_meta_raw, dict) else {}
+                sl_initial_pts = float(htfmr_meta.get("sl_initial_pts") or 60.0)
+                tp_multiplier = float(htfmr_meta.get("tp_multiplier") or 1.0)
 
-                if settings:
-                    bbrev_cfg = settings.qualification.alert_types.bbrev
-                    if isinstance(bbrev_cfg, BBREVAlertTypeConfig):
-                        bbrev_stop = bbrev_cfg.stop_initial
-                        if bbrev_cfg.tighter_trigger:
-                            # stop_points=0 is intentional: move stop to breakeven after trigger
-                            bbrev_tighter = TighterStopSettings(
-                                enabled=True,
-                                stop_points=0,
-                                trigger_points=bbrev_cfg.tighter_trigger,
-                            )
-                        if bbrev_cfg.tp_points:
-                            bbrev_targets.append(
-                                {
-                                    "points": bbrev_cfg.tp_points,
-                                    "quantity": 1,
-                                    "level": "bbrev_tp",
-                                    "origin": "auto",
-                                    "status": "pending",
-                                }
-                            )
-                        if bbrev_cfg.sma_exit_enabled:
-                            bbrev_sma = {
-                                "enabled": True,
-                                "period": 200,
-                                "threshold_points": 5.0,
-                                "grace_minutes": 15,
-                            }
+                profile_exit = settings.management.exit_settings
+                profile_sl = profile_exit.stop_loss
+                profile_tp = profile_exit.take_profit
 
-                effective_exit_settings = ExitSettings(
-                    stop_loss=StopLossSettings(initial=bbrev_stop, tighter=bbrev_tighter),
-                )
-                extra_exit_override = {
-                    "targets": bbrev_targets,
-                }
-                if bbrev_sma:
-                    extra_exit_override["sma_exit"] = bbrev_sma
+                # Resolve the TP base. Prefer the profile's fixed_twotp pts
+                # when configured; fall back to fallback_pts when the profile
+                # uses KL scanning (HTFMR rides fixed_twotp — mutex with KL —
+                # and the "n% farther than FVGREV" semantic is fixed-pt).
+                base_tp1 = 100.0
+                base_tp2 = 100.0
                 if (
-                    settings
-                    and isinstance(bbrev_cfg, BBREVAlertTypeConfig)
-                    and bbrev_cfg.stale_trade_be
-                    and bbrev_cfg.stale_trade_be.enabled
+                    profile_tp is not None
+                    and profile_tp.fixed_twotp is not None
+                    and profile_tp.fixed_twotp.enabled
                 ):
-                    extra_exit_override["stale_trade_be"] = bbrev_cfg.stale_trade_be.model_dump()
+                    base_tp1 = float(profile_tp.fixed_twotp.tp1_pts)
+                    base_tp2 = float(profile_tp.fixed_twotp.tp2_pts)
+                elif profile_tp is not None and profile_tp.fallback_pts is not None:
+                    base_tp1 = float(profile_tp.fallback_pts)
+                    base_tp2 = float(profile_tp.fallback_pts)
+
+                htfmr_fixed_twotp = FixedTwoTpSettings(
+                    enabled=True,
+                    tp1_pts=base_tp1 * tp_multiplier,
+                    tp1_qty=1,
+                    tp2_pts=base_tp2 * tp_multiplier,
+                    tp2_qty=1,
+                )
+
+                # model_copy preserves every other field (tighter,
+                # stop_on_tp_points, time_based, etc.) verbatim. Override
+                # only the HTFMR-specific sub-fields.
+                if profile_sl is not None:
+                    new_sl = profile_sl.model_copy(
+                        update={"initial": sl_initial_pts, "atr_scale": None}
+                    )
+                else:
+                    new_sl = StopLossSettings(initial=sl_initial_pts)
+
+                if profile_tp is not None:
+                    new_tp = profile_tp.model_copy(
+                        update={
+                            "fixed_twotp": htfmr_fixed_twotp,
+                            "key_level": None,
+                            "remainder": None,
+                        }
+                    )
+                else:
+                    new_tp = TakeProfitSettings(fixed_twotp=htfmr_fixed_twotp)
+
+                effective_exit_settings = profile_exit.model_copy(
+                    update={"stop_loss": new_sl, "take_profit": new_tp}
+                )
+                extra_exit_override = None
 
             from utils.time import is_inside_window
 

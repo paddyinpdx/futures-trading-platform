@@ -16,7 +16,7 @@ import bisect
 import csv
 import io
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Literal, Optional, cast
 
@@ -207,6 +207,13 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "U5": "trade_alerts",
     "U15": "trade_alerts",
     "U30": "trade_alerts",
+    # HTFMR origins — historical CSV backfill from TradingView indicators
+    # (Pine `use_csv_logging` toggle on linear-regression-channel.pine /
+    # pivot-tracker.pine). Required to seed HTFMR-mechanism backtests.
+    # HTFMR isn't a source — it's the runtime umbrella that turns these into
+    # trades. Trade rows preserve `source = LRCTAG | HTFPVTSWP`.
+    "LRCTAG": "trade_alerts",
+    "HTFPVTSWP": "trade_alerts",
     # Levels
     "MA": "levels",
     "KDL": "levels",
@@ -364,7 +371,49 @@ def parse_csv_rows(
     if gap_rows:
         data_rows["gaps"] = list(gap_rows)  # widen type for BackfillRow union
 
+    # Stagger duplicate trade-alert timestamps by microsecond. HTFPVTSWP can
+    # legitimately fire multiple sweeps at the same H1 bar (different pivots
+    # swept simultaneously, each with its own swept_price). The
+    # `idx_trade_alerts_backfill_unique` index keys on
+    # (ticker, source, bias, created_at) — colliding rows would crash the
+    # insert. Each duplicate gets bumped by 1µs from the previous one so
+    # both sweeps survive as distinct alerts (each spawns its own HTFMR
+    # setup at its own swept_price).
+    _stagger_duplicate_trade_alert_timestamps(data_rows.get("trade_alerts", []))
+
     return data_rows, settings, errors
+
+
+def _stagger_duplicate_trade_alert_timestamps(rows: list[BackfillRow]) -> None:
+    """In-place stagger duplicate (ticker, source, bias, created_at) keys.
+
+    The unique index that backs the trade_alerts backfill insert spans those
+    four columns. Indicators that can fire multiple alerts at the same bar
+    (notably HTFPVTSWP) produce CSV rows with identical keys; we bump each
+    duplicate by 1µs from the previous so all rows survive.
+    """
+    last_ts_by_key: dict[tuple[str, str, str], datetime] = {}
+    for row in rows:
+        # Defensive: type narrow to BackfillTradeAlertRow shape (dict-ish)
+        if not isinstance(row, dict):
+            continue
+        ticker = row.get("ticker")
+        source = row.get("source")
+        bias = row.get("direction")
+        ts = row.get("created_at")
+        if (
+            not isinstance(ticker, str)
+            or not isinstance(source, str)
+            or not isinstance(bias, str)
+            or not isinstance(ts, datetime)
+        ):
+            continue
+        key = (ticker, source, bias)
+        prev = last_ts_by_key.get(key)
+        if prev is not None and ts <= prev:
+            ts = prev + timedelta(microseconds=1)
+            row["created_at"] = ts
+        last_ts_by_key[key] = ts
 
 
 def _extract_gap_rows(raw_rows: list[dict[str, str]]) -> list[BackfillGapRow]:

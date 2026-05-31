@@ -13,7 +13,12 @@ import {
 } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { FVGREVAlertTypeConfig, TimeWindow } from '@/types/profile'
+import type {
+  FVGREVAlertTypeConfig,
+  HTFMRSettings,
+  HTFMRSourceSettings,
+  TimeWindow,
+} from '@/types/profile'
 import { Check, Copy, Info, Play, Plus, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
@@ -230,6 +235,55 @@ export function TradingProfiles() {
       alert_types: {
         ...editedSettings.qualification.alert_types,
         fvgrev: { ...getFvgrevConfig(), ...updates },
+      },
+    })
+  }
+
+  // HTFMR helpers
+  const DEFAULT_HTFMR: HTFMRSettings = {
+    enabled: false,
+    sources: {
+      lrctag: {
+        enabled: true,
+        sides: ['upper'],
+        require_slope_with_trend: true,
+        tp_multiplier: 1.2,
+        sl_pad_pts: 60,
+      },
+      htfpvtswp: {
+        enabled: true,
+        sides: ['upper', 'lower'],
+        require_slope_with_trend: false,
+        tp_multiplier: 1.5,
+        sl_pad_pts: 40,
+      },
+    },
+    zone: { width_pts: 50, near_offset_pts: 5 },
+    window_hr: 24,
+    fvg_overlap_lookback_hr: 2,
+    source_dedup_window_min: 180,
+  }
+
+  const getHtfmr = (): HTFMRSettings => editedSettings.htfmr ?? DEFAULT_HTFMR
+
+  const updateHtfmr = (updates: Partial<HTFMRSettings>) => {
+    if (!editedSettings) return
+    setEditedSettings({
+      ...editedSettings,
+      htfmr: { ...getHtfmr(), ...updates },
+    })
+    setHasChanges(true)
+  }
+
+  const updateHtfmrSource = (
+    which: 'lrctag' | 'htfpvtswp',
+    updates: Partial<HTFMRSourceSettings>,
+  ) => {
+    const current = getHtfmr()
+    updateHtfmr({
+      sources: {
+        ...current.sources,
+        [which]: { ...current.sources[which], ...updates },
       },
     })
   }
@@ -643,6 +697,368 @@ export function TradingProfiles() {
                 <div className='space-y-4'>
                   {/* Alert type checkboxes with inline window editors */}
                   <div className='space-y-[21px]'>
+                    {/* HTFMR — HTF Mean Reversion */}
+                    <div className='space-y-2'>
+                      <div className='flex items-center gap-3 text-sm'>
+                        <input
+                          type='checkbox'
+                          checked={getHtfmr().enabled}
+                          onChange={(e) => updateHtfmr({ enabled: e.target.checked })}
+                          className='h-4 w-4'
+                        />
+                        <Label path='htfmr.enabled' className='text-sm'>
+                          HTF Mean Reversion (HTFMR)
+                        </Label>
+                        <TooltipProvider delayDuration={200}>
+                          <Tooltip>
+                            <TooltipTrigger>
+                              <Info size={14} className='text-muted-foreground' />
+                            </TooltipTrigger>
+                            <TooltipContent
+                              side='right'
+                              className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                            >
+                              <p className='font-semibold mb-1'>HTFMR</p>
+                              <p>
+                                Synthetic-zone reversal trades fired off LRCTAG / HTFPVTSWP alerts.
+                                Backtest peak: PF 1.47, $25,955 net over 18 months MNQ (Dec 2024–May
+                                2026). Default OFF until paper-validated.
+                              </p>
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      </div>
+                      {getHtfmr().enabled && (
+                        <div className='space-y-4 pl-7'>
+                          {/* LRCTAG */}
+                          <div className='border-l-2 border-muted pl-3 space-y-2'>
+                            <div className='flex items-center gap-3 text-sm'>
+                              <input
+                                type='checkbox'
+                                checked={getHtfmr().sources.lrctag.enabled}
+                                onChange={(e) =>
+                                  updateHtfmrSource('lrctag', { enabled: e.target.checked })}
+                                className='h-4 w-4'
+                              />
+                              <Label
+                                path='htfmr.sources.lrctag.enabled'
+                                className='text-sm font-medium'
+                              >
+                                LRCTAG (linreg σ-band tag)
+                              </Label>
+                            </div>
+                            {getHtfmr().sources.lrctag.enabled && (
+                              <div className='flex flex-col gap-2 text-sm pl-7'>
+                                <div className='flex items-center gap-2'>
+                                  <Label path='htfmr.sources.lrctag.tp_multiplier'>
+                                    TP Boost:
+                                  </Label>
+                                  <input
+                                    type='number'
+                                    step='1'
+                                    value={Math.round(
+                                      (getHtfmr().sources.lrctag.tp_multiplier - 1) * 100,
+                                    )}
+                                    onChange={(e) =>
+                                      updateHtfmrSource('lrctag', {
+                                        tp_multiplier: 1 + Number(e.target.value) / 100,
+                                      })}
+                                    className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                                    min={-50}
+                                    max={400}
+                                  />
+                                  <span className='text-sm text-muted-foreground'>
+                                    % over main TP
+                                  </span>
+                                  <TooltipProvider delayDuration={200}>
+                                    <Tooltip>
+                                      <TooltipTrigger>
+                                        <Info size={14} className='text-muted-foreground' />
+                                      </TooltipTrigger>
+                                      <TooltipContent
+                                        side='right'
+                                        className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                                      >
+                                        Percent above the profile's main TP that HTFMR trades from
+                                        this source are expected to run. Applied to both TP1 and TP2
+                                        at HTFMR trigger time. Backtest peak with FVGREV main TP at
+                                        +100pt was +120pt for LRCTAG, hence +20% default.
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+                                </div>
+                                <div className='flex items-center gap-2'>
+                                  <Label path='htfmr.sources.lrctag.sl_pad_pts'>SL buffer:</Label>
+                                  <input
+                                    type='number'
+                                    value={getHtfmr().sources.lrctag.sl_pad_pts}
+                                    onChange={(e) =>
+                                      updateHtfmrSource('lrctag', {
+                                        sl_pad_pts: Number(e.target.value),
+                                      })}
+                                    className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                                    min={5}
+                                    max={200}
+                                  />
+                                  <span className='text-sm text-muted-foreground'>
+                                    pts past opposite reversal zone boundary
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* HTFPVTSWP */}
+                          <div className='border-l-2 border-muted pl-3 space-y-2'>
+                            <div className='flex items-center gap-3 text-sm'>
+                              <input
+                                type='checkbox'
+                                checked={getHtfmr().sources.htfpvtswp.enabled}
+                                onChange={(e) =>
+                                  updateHtfmrSource('htfpvtswp', { enabled: e.target.checked })}
+                                className='h-4 w-4'
+                              />
+                              <Label
+                                path='htfmr.sources.htfpvtswp.enabled'
+                                className='text-sm font-medium'
+                              >
+                                HTFPVTSWP (HTF pivot sweep)
+                              </Label>
+                            </div>
+                            {getHtfmr().sources.htfpvtswp.enabled && (
+                              <div className='flex flex-col gap-2 text-sm pl-7'>
+                                <div className='flex items-center gap-2'>
+                                  <Label path='htfmr.sources.htfpvtswp.tp_multiplier'>
+                                    TP Boost:
+                                  </Label>
+                                  <input
+                                    type='number'
+                                    step='1'
+                                    value={Math.round(
+                                      (getHtfmr().sources.htfpvtswp.tp_multiplier - 1) * 100,
+                                    )}
+                                    onChange={(e) =>
+                                      updateHtfmrSource('htfpvtswp', {
+                                        tp_multiplier: 1 + Number(e.target.value) / 100,
+                                      })}
+                                    className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                                    min={-50}
+                                    max={400}
+                                  />
+                                  <span className='text-sm text-muted-foreground'>
+                                    % over main TP
+                                  </span>
+                                  <TooltipProvider delayDuration={200}>
+                                    <Tooltip>
+                                      <TooltipTrigger>
+                                        <Info size={14} className='text-muted-foreground' />
+                                      </TooltipTrigger>
+                                      <TooltipContent
+                                        side='right'
+                                        className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                                      >
+                                        Percent above the profile's main TP that HTFMR trades from
+                                        this source are expected to run. Applied to both TP1 and TP2
+                                        at HTFMR trigger time. Backtest peak with FVGREV main TP at
+                                        +100pt was +150pt for HTFPVTSWP, hence +50% default.
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+                                </div>
+                                <div className='flex items-center gap-2'>
+                                  <Label path='htfmr.sources.htfpvtswp.sl_pad_pts'>
+                                    SL buffer:
+                                  </Label>
+                                  <input
+                                    type='number'
+                                    value={getHtfmr().sources.htfpvtswp.sl_pad_pts}
+                                    onChange={(e) =>
+                                      updateHtfmrSource('htfpvtswp', {
+                                        sl_pad_pts: Number(e.target.value),
+                                      })}
+                                    className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                                    min={5}
+                                    max={200}
+                                  />
+                                  <span className='text-sm text-muted-foreground'>
+                                    pts past opposite reversal zone boundary
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Shared (zone + lifecycle + gating) */}
+                          <div className='border-l-2 border-muted pl-3 space-y-2'>
+                            <div className='text-sm font-medium'>Shared</div>
+                            <div className='flex flex-col gap-2 text-sm pl-3'>
+                              <div className='flex items-center gap-2'>
+                                <Label path='htfmr.zone.width_pts'>Zone width:</Label>
+                                <input
+                                  type='number'
+                                  value={getHtfmr().zone.width_pts}
+                                  onChange={(e) =>
+                                    updateHtfmr({
+                                      zone: {
+                                        ...getHtfmr().zone,
+                                        width_pts: Number(e.target.value),
+                                      },
+                                    })}
+                                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                                  min={10}
+                                  max={200}
+                                />
+                                <span className='text-sm text-muted-foreground'>pts</span>
+                                <TooltipProvider delayDuration={200}>
+                                  <Tooltip>
+                                    <TooltipTrigger>
+                                      <Info size={14} className='text-muted-foreground' />
+                                    </TooltipTrigger>
+                                    <TooltipContent
+                                      side='right'
+                                      className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                                    >
+                                      Total width of the synthetic reversal zone wrapped around the
+                                      alert price. Backtest peak: 50 pts on MNQ. Wider zones catch
+                                      more setups but at worse entries; narrower zones miss lots of
+                                      triggers.
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </TooltipProvider>
+                              </div>
+                              <div className='flex items-center gap-2'>
+                                <Label path='htfmr.zone.near_offset_pts'>Near offset:</Label>
+                                <input
+                                  type='number'
+                                  value={getHtfmr().zone.near_offset_pts}
+                                  onChange={(e) =>
+                                    updateHtfmr({
+                                      zone: {
+                                        ...getHtfmr().zone,
+                                        near_offset_pts: Number(e.target.value),
+                                      },
+                                    })}
+                                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                                  min={0}
+                                  max={50}
+                                />
+                                <span className='text-sm text-muted-foreground'>pts</span>
+                                <TooltipProvider delayDuration={200}>
+                                  <Tooltip>
+                                    <TooltipTrigger>
+                                      <Info size={14} className='text-muted-foreground' />
+                                    </TooltipTrigger>
+                                    <TooltipContent
+                                      side='right'
+                                      className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                                    >
+                                      How far inside the near (entry-side) edge of the zone the
+                                      alert price sits. 5pt default means the alert is 5pt past the
+                                      entry boundary into the zone; far edge sits at (width -
+                                      offset) on the deep side.
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </TooltipProvider>
+                              </div>
+                              <div className='flex items-center gap-2'>
+                                <Label path='htfmr.window_hr'>Setup window:</Label>
+                                <input
+                                  type='number'
+                                  value={getHtfmr().window_hr}
+                                  onChange={(e) =>
+                                    updateHtfmr({ window_hr: Number(e.target.value) })}
+                                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                                  min={1}
+                                  max={72}
+                                />
+                                <span className='text-sm text-muted-foreground'>hr</span>
+                                <TooltipProvider delayDuration={200}>
+                                  <Tooltip>
+                                    <TooltipTrigger>
+                                      <Info size={14} className='text-muted-foreground' />
+                                    </TooltipTrigger>
+                                    <TooltipContent
+                                      side='right'
+                                      className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                                    >
+                                      Lifetime of a pending setup. After the LRCTAG / HTFPVTSWP
+                                      alert fires, the state machine watches 1m bars for the
+                                      tag-then-trigger pattern. If it doesn't happen inside this
+                                      window the setup is dropped — no trade.
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </TooltipProvider>
+                              </div>
+                              <div className='flex items-center gap-2'>
+                                <Label path='htfmr.fvg_overlap_lookback_hr'>FVG overlap:</Label>
+                                <input
+                                  type='number'
+                                  step='0.5'
+                                  value={getHtfmr().fvg_overlap_lookback_hr}
+                                  onChange={(e) =>
+                                    updateHtfmr({
+                                      fvg_overlap_lookback_hr: Number(e.target.value),
+                                    })}
+                                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                                  min={0}
+                                  max={12}
+                                />
+                                <span className='text-sm text-muted-foreground'>hr</span>
+                                <TooltipProvider delayDuration={200}>
+                                  <Tooltip>
+                                    <TooltipTrigger>
+                                      <Info size={14} className='text-muted-foreground' />
+                                    </TooltipTrigger>
+                                    <TooltipContent
+                                      side='right'
+                                      className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                                    >
+                                      Skip the HTFMR setup if a same-direction FVGREV alert fired in
+                                      the trailing N hours. Prevents layering HTFMR on top of an
+                                      active FVGREV trade in the same direction — the BT showed this
+                                      combination systematically loses.
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </TooltipProvider>
+                              </div>
+                              <div className='flex items-center gap-2'>
+                                <Label path='htfmr.source_dedup_window_min'>Source dedup:</Label>
+                                <input
+                                  type='number'
+                                  value={getHtfmr().source_dedup_window_min}
+                                  onChange={(e) =>
+                                    updateHtfmr({
+                                      source_dedup_window_min: Number(e.target.value),
+                                    })}
+                                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+                                  min={0}
+                                  max={720}
+                                />
+                                <span className='text-sm text-muted-foreground'>min</span>
+                                <TooltipProvider delayDuration={200}>
+                                  <Tooltip>
+                                    <TooltipTrigger>
+                                      <Info size={14} className='text-muted-foreground' />
+                                    </TooltipTrigger>
+                                    <TooltipContent
+                                      side='right'
+                                      className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                                    >
+                                      At trigger time, skip opening a new HTFMR trade if a
+                                      same-direction HTFMR trade was already opened in the last N
+                                      minutes. Backtest peak: 180min. Wider window = fewer trades
+                                      but higher PF; narrower window risks late-fire duplicates on
+                                      the same underlying move.
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </TooltipProvider>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
                     {/* FVGREV - FVG Zone Reversals */}
                     <div className='space-y-2'>
                       <div className='flex items-center gap-3 text-sm'>

@@ -109,60 +109,53 @@ class TestFVGREVAlertTypeConfig:
 
 
 class TestConvertBoolToConfig:
-    """convert_bool_to_config preserves subclass fields when converting."""
+    """convert_bool_to_config preserves subclass fields when converting.
 
-    def test_bool_true_becomes_enabled_dict(self):
+    NOTE: BBREV is no longer a field on `AlertTypesSettings` — the
+    pathway was removed (BBREV_CROSS is now TTS-only). Tests that
+    previously verified bool/dict → subclass conversion for `bbrev`
+    were deleted. The `BBREVAlertTypeConfig` schema class itself is
+    still imported in some non-pathway code paths (e.g. SPX detector
+    config); the `TestBBREVAlertTypeConfig` class above still covers
+    direct class instantiation.
+    """
+
+    def test_bool_true_becomes_enabled_dict_for_fvgrev(self):
+        """FVGREV remains a pathway; its convert_bool_to_config still works."""
         from schemas.trading_profiles import AlertTypesSettings
 
-        settings = AlertTypesSettings(fvgrev=True, bbrev=True)
-        assert settings.fvgrev.enabled is True
-        assert settings.bbrev.enabled is True
-
-    def test_base_alerttypeconfig_converted_to_subclass(self):
-        """When stored JSONB has base AlertTypeConfig (no subclass fields),
-        it should load correctly into the subclass with defaults."""
-        from schemas.trading_profiles import AlertTypesSettings
-
-        settings = AlertTypesSettings(
-            bbrev={"enabled": True},
-            fvgrev={"enabled": True},
-        )
-        assert settings.bbrev.enabled is True
-        assert settings.bbrev.source == "BBREV_CROSS"
-        assert settings.bbrev.sma_exit_enabled is False
+        settings = AlertTypesSettings(fvgrev=True)
         assert settings.fvgrev.enabled is True
 
-    def test_subclass_fields_roundtrip(self):
-        """Full BBREV config survives model_dump → re-parse."""
-        from schemas.trading_profiles import AlertTypesSettings, BBREVAlertTypeConfig
-
-        original = AlertTypesSettings(
-            bbrev=BBREVAlertTypeConfig(
-                enabled=True,
-                source="BBREV_CROSS",
-                stop_initial=30.0,
-                tighter_trigger=50.0,
-                sma_exit_enabled=True,
-            ),
-        )
-        data = original.model_dump()
-        restored = AlertTypesSettings(**data)
-        assert restored.bbrev.source == "BBREV_CROSS"
-        assert restored.bbrev.stop_initial == 30.0
-        assert restored.bbrev.tighter_trigger == 50.0
-        assert restored.bbrev.sma_exit_enabled is True
-
-
-class TestBackwardCompatibility:
-    """Existing profiles without BBREV/FVGREV subclass fields load correctly."""
-
-    def test_old_profile_no_bbrev_key(self):
-        """Profile JSONB with no bbrev key at all → default disabled."""
+    def test_base_alerttypeconfig_converted_to_subclass_for_fvgrev(self):
+        """A bare {"enabled": True} dict is normalized to FVGREVAlertTypeConfig."""
         from schemas.trading_profiles import AlertTypesSettings
 
         settings = AlertTypesSettings(fvgrev={"enabled": True})
-        assert settings.bbrev.enabled is False
-        assert settings.bbrev.source == "BBREV_CROSS"
+        assert settings.fvgrev.enabled is True
+
+
+class TestBackwardCompatibility:
+    """Existing profile JSONB shapes load correctly across schema migrations."""
+
+    def test_old_profile_with_legacy_bbrev_block_strips_cleanly(self):
+        """Profiles stored before BBREV was removed as a pathway still
+        carry a `bbrev` key. The strip-pass drops it so the profile loads."""
+        from schemas.trading_profiles import AlertTypesSettings
+
+        legacy_payload = {
+            "fvgrev": {"enabled": True},
+            "bbrev": {
+                "source": "BBREV_CROSS",
+                "enabled": False,
+                "stop_initial": 30.0,
+            },
+        }
+        settings = AlertTypesSettings.model_validate(legacy_payload)
+        assert settings.fvgrev.enabled is True
+        # `bbrev` is silently stripped — not a field on the model anymore.
+        assert "bbrev" not in settings.model_dump()
+        assert not hasattr(settings, "bbrev")
 
     def test_old_profile_with_removed_alert_types(self):
         """Removed alert type keys are silently dropped."""
@@ -227,72 +220,16 @@ class TestGetAlertTypeKey:
 
 
 class TestBuildUsableAlertPairs:
-    """_build_usable_alert_pairs returns correct BBREV source variant from config."""
+    """_build_usable_alert_pairs returns (source, ticker) tuples for
+    enabled pathways. Post-HTFMR work, BBREV is no longer a pathway and
+    BBREV_CROSS no longer appears in pairs; only FVGREV does (HTFMR is
+    a peer pathway but doesn't go through this path — its origin
+    alerts LRCTAG/HTFPVTSWP are TTS-only at this layer)."""
 
-    def test_bbrev_uses_config_source_variant(self):
-        from schemas.trading_profiles import (
-            AlertTypesSettings,
-            BBREVAlertTypeConfig,
-            ExitSettings,
-            ManagementSettings,
-            PositionSettings,
-            ProfileSettings,
-            QualificationSettings,
-            StopLossSettings,
-        )
-        from services.data_availability import _build_usable_alert_pairs
-
-        settings = ProfileSettings(
-            position=PositionSettings(ticker="MNQ", quantity=1),
-            qualification=QualificationSettings(
-                alert_types=AlertTypesSettings(
-                    bbrev=BBREVAlertTypeConfig(enabled=True, source="BBREV_CROSS"),
-                ),
-            ),
-            management=ManagementSettings(
-                exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
-                max_open_contracts_rth=3,
-            ),
-        )
-        pairs = _build_usable_alert_pairs(settings, "MNQ")
-        assert ("BBREV_CROSS", "MNQ") in pairs
-        # Raw "BBREV" should NOT be in pairs — only the configured variant
-        assert ("BBREV", "MNQ") not in pairs
-
-    def test_bbrev_disabled_not_in_pairs(self):
-        from schemas.trading_profiles import (
-            AlertTypesSettings,
-            BBREVAlertTypeConfig,
-            ExitSettings,
-            ManagementSettings,
-            PositionSettings,
-            ProfileSettings,
-            QualificationSettings,
-            StopLossSettings,
-        )
-        from services.data_availability import _build_usable_alert_pairs
-
-        settings = ProfileSettings(
-            position=PositionSettings(ticker="MNQ", quantity=1),
-            qualification=QualificationSettings(
-                alert_types=AlertTypesSettings(
-                    bbrev=BBREVAlertTypeConfig(enabled=False, source="BBREV_CROSS"),
-                ),
-            ),
-            management=ManagementSettings(
-                exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
-                max_open_contracts_rth=3,
-            ),
-        )
-        pairs = _build_usable_alert_pairs(settings, "MNQ")
-        assert ("BBREV_CROSS", "MNQ") not in pairs
-
-    def test_fvgrev_and_bbrev_coexist(self):
-        """FVGREV and BBREV alert types should both show up in pairs."""
+    def test_fvgrev_enabled_appears_in_pairs(self):
         from schemas.trading_profiles import (
             AlertTypeConfig,
             AlertTypesSettings,
-            BBREVAlertTypeConfig,
             ExitSettings,
             ManagementSettings,
             PositionSettings,
@@ -307,7 +244,6 @@ class TestBuildUsableAlertPairs:
             qualification=QualificationSettings(
                 alert_types=AlertTypesSettings(
                     fvgrev=AlertTypeConfig(enabled=True),
-                    bbrev=BBREVAlertTypeConfig(enabled=True, source="BBREV_CROSS"),
                 ),
             ),
             management=ManagementSettings(
@@ -317,7 +253,74 @@ class TestBuildUsableAlertPairs:
         )
         pairs = _build_usable_alert_pairs(settings, "MES")
         assert ("FVGREV", "MES") in pairs
-        assert ("BBREV_CROSS", "MES") in pairs
+        # BBREV_CROSS is no longer a pathway — must NOT appear regardless
+        # of any legacy bbrev block that might be in stored JSONB.
+        assert ("BBREV_CROSS", "MES") not in pairs
+
+    def test_bbrev_cross_never_in_pairs_after_pathway_removal(self):
+        """Even if a stored profile carries a legacy bbrev block, the
+        strip-pass drops it before validation. There's no way to put
+        BBREV_CROSS back in usable_pairs from the profile layer; the
+        only way BBREV_CROSS alerts can affect the system now is via
+        TTS_ONLY_SOURCES (alerts display + TTS, no trade)."""
+        from schemas.trading_profiles import (
+            ProfileSettings,
+        )
+        from services.data_availability import _build_usable_alert_pairs
+
+        # Build via model_validate so the strip-pass fires on the dict.
+        settings = ProfileSettings.model_validate(
+            {
+                "position": {"ticker": "MNQ", "quantity": 1},
+                "qualification": {
+                    "alert_types": {
+                        "fvgrev": {"enabled": True},
+                        "bbrev": {"enabled": True, "source": "BBREV_CROSS"},
+                    },
+                },
+                "management": {
+                    "exit_settings": {"stop_loss": {"initial": 10.0}},
+                    "max_open_contracts_rth": 3,
+                },
+            }
+        )
+        # Sanity: bbrev silently dropped at the strip-pass.
+        assert not hasattr(settings.qualification.alert_types, "bbrev")
+        pairs = _build_usable_alert_pairs(settings, "MNQ")
+        assert ("BBREV_CROSS", "MNQ") not in pairs
+
+    def test_fvgrev_disabled_not_in_pairs(self):
+        """Disabling fvgrev requires htfmr to be enabled (the
+        at-least-one-pathway validator) — but the resulting usable_pairs
+        must NOT include FVGREV."""
+        from schemas.trading_profiles import (
+            AlertTypeConfig,
+            AlertTypesSettings,
+            ExitSettings,
+            HTFMRSettings,
+            ManagementSettings,
+            PositionSettings,
+            ProfileSettings,
+            QualificationSettings,
+            StopLossSettings,
+        )
+        from services.data_availability import _build_usable_alert_pairs
+
+        settings = ProfileSettings(
+            position=PositionSettings(ticker="MNQ", quantity=1),
+            qualification=QualificationSettings(
+                alert_types=AlertTypesSettings(
+                    fvgrev=AlertTypeConfig(enabled=False),
+                ),
+            ),
+            management=ManagementSettings(
+                exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
+                max_open_contracts_rth=3,
+            ),
+            htfmr=HTFMRSettings(enabled=True),  # satisfies pathway validator
+        )
+        pairs = _build_usable_alert_pairs(settings, "MNQ")
+        assert ("FVGREV", "MNQ") not in pairs
 
 
 # =============================================================================
@@ -675,12 +678,22 @@ class TestSPXSourceRenames:
     """SPX 0DTE sources correctly renamed to BBREV_CROSS_SPX / BBREV_DIV_SPX."""
 
     def test_spx_sources_are_tts_only(self):
-        """SPX 0DTE sources are TTS/push-notification only; they never open trades."""
+        """SPX 0DTE sources are TTS/push-notification only; they never open
+        trades.
+
+        BBREV_CROSS (futures BBREV) was previously a trade-opening pathway
+        via `qualification.alert_types.bbrev` and was deliberately kept
+        OUT of TTS_ONLY_SOURCES. After BBREV was removed as a pathway,
+        BBREV_CROSS joined the TTS-only set — alerts still flow, get
+        stored, and get TTS announced, but the qualifier short-circuits
+        them with `tts_only` (no trade opens).
+        """
         from services.data_availability import TTS_ONLY_SOURCES
 
         assert "BBREV_CROSS_SPX" in TTS_ONLY_SOURCES
         assert "BBREV_DIV_SPX" in TTS_ONLY_SOURCES
-        assert "BBREV_CROSS" not in TTS_ONLY_SOURCES
+        # BBREV_CROSS is now TTS-only (was a pathway before the HTFMR work).
+        assert "BBREV_CROSS" in TTS_ONLY_SOURCES
 
     def test_spx_tts_formatters(self):
         from utils.tts_formatters import format_trade_alert_for_tts

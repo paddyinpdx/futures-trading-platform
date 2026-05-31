@@ -3088,19 +3088,11 @@ class TradeService:
         # Same-family only: only the new trade's own source closes its own
         # prior opposing trades. PWR/U-variants are TTS-only and don't reach
         # this path.
-        alert_source = alert.get("source", "")
-        from constants.market import is_bbrev_source
+        # BBREV is no longer a trade-opening pathway so its dir-change branch
+        # was removed; the resolver below covers HTFMR + FVGREV + fallback.
+        from ._dir_change_filter import resolve_close_opposing_source_filter
 
-        create_source_filter: frozenset[str] | None
-        if alert_source and is_bbrev_source(alert_source):
-            create_source_filter = frozenset({alert_source})
-            create_reason = "bbrev_direction_change"
-        elif alert_source == "FVGREV":
-            create_source_filter = frozenset({"FVGREV"})
-            create_reason = "fvgrev_direction_change"
-        else:
-            create_source_filter = None  # Unknown source: close all
-            create_reason = "direction_change"
+        create_source_filter, create_reason = resolve_close_opposing_source_filter(alert)
 
         direction_change_ids = await self._close_opposing_trades(
             ticker,

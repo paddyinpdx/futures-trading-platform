@@ -447,6 +447,33 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     chan_top: float  # Channel top boundary (mid + dev*devlen)
     chan_bottom: float  # Channel bottom boundary (mid - dev*devlen)
 
+    # HTFMR (HTF Mean Reversion) — synthetic-zone geometry resolved at
+    # trigger time by HTFMRTriggerMonitor. Present only on trade alerts
+    # that the HTFMR mechanism turned into trades (origin LRCTAG/HTFPVTSWP).
+    htfmr: "HTFMRMetadataDict"
+
+
+class HTFMRMetadataDict(TypedDict, total=False):
+    """`metadata.htfmr` payload — synthetic-zone geometry + sizing for a
+    trade derived from an LRCTAG/HTFPVTSWP alert. See
+    services/htfmr/monitor.py:_fire_trigger."""
+
+    origin_source: str  # "LRCTAG" | "HTFPVTSWP"
+    origin_alert_id: str  # trade_alerts.id of the alert that armed the setup
+    alert_price: float
+    alert_ts: str  # ISO timestamp of the origin alert
+    side: str  # "upper" | "lower"
+    slope_dir: Optional[str]  # LRCTAG slope sign; None for HTFPVTSWP
+    near_edge: float
+    far_edge: float
+    zone_width: float
+    near_offset: float
+    sl_price: float  # absolute stop price (far edge ± sl_pad)
+    sl_initial_pts: float  # entry-relative stop distance
+    sl_pad_pts: float
+    tp_multiplier: float  # scales the profile's fixed TP (stored as float, e.g. 1.2)
+    trigger_bar_ts: str  # ISO timestamp of the 1m bar that triggered
+
 
 class ParsedTradeAlertDict(TypedDict, total=False):
     """

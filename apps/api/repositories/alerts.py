@@ -685,34 +685,51 @@ class AlertRepository(BaseRepository):
         Returns:
             UUID of qualification record (created or updated), or alert_id as placeholder in batch mode
         """
+        return await self.upsert_qualification(
+            alert_id,
+            action=qualification_result.action,
+            tags=qualification_result.tags,
+            skip_reason=qualification_result.skip_reason,
+            nearest_support=qualification_result.nearest_support,
+            nearest_resistance=qualification_result.nearest_resistance,
+            qualification_trace=qualification_result.qualification_trace,
+            backtest_run_id=backtest_run_id,
+        )
+
+    async def upsert_qualification(
+        self,
+        alert_id: UUID,
+        *,
+        action: str,
+        tags: list[str],
+        skip_reason: Optional[str] = None,
+        nearest_support: Optional[object] = None,
+        nearest_resistance: Optional[object] = None,
+        qualification_trace: Optional[object] = None,
+        backtest_run_id: Optional[UUID] = None,
+    ) -> UUID:
+        """Plain-args UPSERT of a qualification row (the SQL primitive behind
+        `store_qualification`). Lets callers outside services.trading record a
+        qualification without constructing a TradeAlertQualificationResult.
+
+        Batch mode accumulates non-"trade" records (flushed via
+        flush_qual_batch); action="trade" always writes immediately because
+        trades reference the row via FK.
+        """
         import json
 
-        # Build qualification_details JSONB
         details: dict[str, object] = {
-            "action": qualification_result.action,
-            "skip_reason": qualification_result.skip_reason,
-            "tags": qualification_result.tags,
-            "nearest_support": qualification_result.nearest_support,
-            "nearest_resistance": qualification_result.nearest_resistance,
+            "action": action,
+            "skip_reason": skip_reason,
+            "tags": tags,
+            "nearest_support": nearest_support,
+            "nearest_resistance": nearest_resistance,
         }
-
         details_json = json.dumps(details)
-        qualification_trace = qualification_result.qualification_trace
         trace_json = json.dumps(qualification_trace) if qualification_trace else None
 
-        # Batch mode: accumulate skip records instead of writing immediately.
-        # Trade-qualified records (action="trade") must be written immediately
-        # because trades reference them via FK (trades.trade_alert_qualification_id).
-        if is_qual_batch_enabled() and qualification_result.action != "trade":
-            append_to_qual_batch(
-                (
-                    alert_id,
-                    details_json,
-                    trace_json,
-                    qualification_result.skip_reason,
-                    backtest_run_id,
-                )
-            )
+        if is_qual_batch_enabled() and action != "trade":
+            append_to_qual_batch((alert_id, details_json, trace_json, skip_reason, backtest_run_id))
             return alert_id  # Placeholder — real ID assigned during flush
 
         row = await self.fetchrow(
@@ -729,7 +746,7 @@ class AlertRepository(BaseRepository):
             alert_id,
             details_json,
             trace_json,
-            qualification_result.skip_reason,
+            skip_reason,
             backtest_run_id,
         )
         assert row is not None  # INSERT/UPSERT RETURNING always returns a row
@@ -793,6 +810,36 @@ class AlertRepository(BaseRepository):
         )
         assert row is not None  # INSERT/UPSERT RETURNING always returns a row
         return UUID(str(row["id"]))
+
+    async def has_recent_directional_alert(
+        self,
+        *,
+        source: str,
+        ticker: str,
+        bias: str,
+        window_start: datetime,
+        window_end: datetime,
+    ) -> bool:
+        """True if a same-source same-direction alert fired in
+        [window_start, window_end). Used by the HTFMR FVG-overlap gate."""
+        row = await self.fetchrow(
+            """
+            SELECT 1
+            FROM trade_alerts
+            WHERE source = $1
+              AND ticker = $2
+              AND bias = $3
+              AND created_at >= $4
+              AND created_at < $5
+            LIMIT 1
+            """,
+            source,
+            ticker,
+            bias,
+            window_start,
+            window_end,
+        )
+        return row is not None
 
     async def get_qualification_stats_for_run(
         self, run_id: UUID, day_start, day_end

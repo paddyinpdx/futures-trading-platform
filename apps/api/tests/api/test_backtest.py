@@ -103,8 +103,11 @@ class TestBacktestRunAPI:
         assert response.status_code == 200
 
     @pytest.mark.asyncio
-    async def test_backtest_validator_accepts_bbrev_only_profile(self, client):
-        """Validator must accept profiles with BBREV enabled and other types disabled."""
+    async def test_backtest_validator_rejects_bbrev_only_profile(self, client):
+        """BBREV was removed as a trade-opening pathway. A bbrev-only profile
+        (fvgrev off, no htfmr) therefore has no enabled pathway and must be
+        rejected by the pathway validator — same contract as the all-disabled
+        case (NOT 200; surfaces as a 4xx/5xx wrapped ValidationError)."""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post(
             "backtest",
@@ -119,16 +122,11 @@ class TestBacktestRunAPI:
             },
         )
 
-        # Validator must NOT reject this. Body might still be 200 with
-        # backtest-internal errors (no BBREV alerts in test data, etc.) — what
-        # matters is we don't get the 422 "at least one alert type" error.
-        assert response.status_code in (200, 400), response.text
-        if response.status_code == 422:
-            errors = response.json().get("detail", {}).get("errors", [])
-            for err in errors:
-                assert "at least one alert type" not in err.lower(), (
-                    f"Validator rejected bbrev-only profile: {err}"
-                )
+        assert response.status_code != 200, response.text
+        body = response.text.lower()
+        assert "trade-opening pathway" in body or "at least one" in body, (
+            f"Expected pathway validator rejection, got: {response.text[:200]}"
+        )
 
     @pytest.mark.asyncio
     async def test_backtest_validator_rejects_all_alert_types_disabled(self, client):

@@ -455,7 +455,12 @@ class TestBuildUsableAlertPairs:
         assert ("FVGREV", "SPX") in pairs
 
     def test_all_types_use_position_ticker(self):
-        """All enabled alert types should use the position ticker."""
+        """All enabled alert types should use the position ticker.
+
+        Post-HTFMR work, BBREV is no longer a trade-opening pathway —
+        only FVGREV remains in the alert_types pathway set. Legacy
+        `bbrev` blocks in stored JSONB are silently stripped on load.
+        """
         from services.data_availability import _build_usable_alert_pairs
 
         profile = _make_profile(
@@ -463,7 +468,6 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "fvgrev": {"enabled": True},
-                        "bbrev": {"enabled": True},
                     },
                 },
             }
@@ -471,7 +475,10 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(profile, "MES")
 
         assert ("FVGREV", "MES") in pairs
-        assert ("BBREV_CROSS", "MES") in pairs
+        # BBREV_CROSS is no longer a pathway → must not appear regardless
+        # of any legacy bbrev block. Defensive: if a later refactor
+        # re-introduces BBREV as a pathway, this assertion will catch it.
+        assert ("BBREV_CROSS", "MES") not in pairs
         assert ("FVGREV", "SPX") not in pairs
 
     def test_stale_trade_alert_ticker_ignored(self):
@@ -493,7 +500,12 @@ class TestBuildUsableAlertPairs:
         assert ("FVGREV", "SPX") not in pairs
 
     def test_disabled_alert_type_not_in_pairs(self):
-        """Disabled alert types should not appear in usable pairs."""
+        """Disabled alert types should not appear in usable pairs.
+
+        Disabling fvgrev requires another pathway to be enabled to
+        satisfy `at_least_one_pathway_enabled` — we use HTFMR for that.
+        BBREV is no longer a pathway, so it can't fill that role.
+        """
         from services.data_availability import _build_usable_alert_pairs
 
         profile = _make_profile(
@@ -501,18 +513,24 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "fvgrev": {"enabled": False},
-                        "bbrev": {"enabled": True},
                     },
                 },
+                "htfmr": {"enabled": True},  # satisfies the pathway validator
             }
         )
         pairs = _build_usable_alert_pairs(profile, "MES")
 
         assert ("FVGREV", "MES") not in pairs
-        assert ("BBREV_CROSS", "MES") in pairs
+        # BBREV_CROSS is no longer a pathway.
+        assert ("BBREV_CROSS", "MES") not in pairs
 
     def test_all_enabled_types_use_same_ticker(self):
-        """All enabled types use the position ticker — no per-type ticker config."""
+        """All enabled types use the position ticker — no per-type ticker config.
+
+        Only FVGREV remains in alert_types after BBREV's pathway removal,
+        so this test now verifies the single-pathway case is correctly
+        ticker-bound.
+        """
         from services.data_availability import _build_usable_alert_pairs
 
         profile = _make_profile(
@@ -520,7 +538,6 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "fvgrev": {"enabled": True},
-                        "bbrev": {"enabled": True},
                     },
                 },
             }
@@ -528,7 +545,8 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(profile, "MES")
 
         assert ("FVGREV", "MES") in pairs
-        assert ("BBREV_CROSS", "MES") in pairs
+        # Position ticker is exclusively used; no SPX/etc. leakage.
+        assert all(t == "MES" for _, t in pairs)
 
 
 class TestGetEnabledSourceTickerPairs:
@@ -557,7 +575,11 @@ class TestGetEnabledSourceTickerPairs:
         assert ("FVGREV", "MES") in pairs
 
     def test_all_enabled_types_use_position_ticker(self):
-        """All enabled alert types should use the position ticker."""
+        """All enabled alert types should use the position ticker.
+
+        BBREV-as-pathway removal: only FVGREV remains as a pathway in
+        alert_types, so the assertion set shrinks accordingly.
+        """
         from services.data_availability import get_enabled_source_ticker_pairs
 
         profile = _make_profile(
@@ -565,7 +587,6 @@ class TestGetEnabledSourceTickerPairs:
                 "qualification": {
                     "alert_types": {
                         "fvgrev": {"enabled": True},
-                        "bbrev": {"enabled": True},
                     },
                 },
             }
@@ -573,7 +594,8 @@ class TestGetEnabledSourceTickerPairs:
         pairs = get_enabled_source_ticker_pairs(profile)
 
         assert ("FVGREV", "MES") in pairs
-        assert ("BBREV_CROSS", "MES") in pairs
+        # BBREV_CROSS is no longer a pathway and must not appear.
+        assert ("BBREV_CROSS", "MES") not in pairs
 
     def test_disabled_types_excluded(self):
         """Disabled alert types should not appear in pairs."""

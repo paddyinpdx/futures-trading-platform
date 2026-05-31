@@ -926,6 +926,7 @@ async def _run_single_day_impl(
 ) -> dict[str, JsonValue]:
     """Run backtest for a single day."""
     from repositories.trades import has_open_or_pending_trades
+    from services.htfmr.pending_registry import has_pending_setups as _htfmr_has_pending_setups
 
     date_str = params.get("date", date.today().isoformat())
     try:
@@ -1207,6 +1208,12 @@ async def _run_single_day_impl(
             if has_open_carryover:
                 has_processed_alerts = True
 
+    # HTFMR setups cross day boundaries (24h window by default). If any are
+    # pending at day-start, we need price events to flow from the start so
+    # the state machine can advance. Mirrors `has_open_carryover` above.
+    if _htfmr_has_pending_setups():
+        has_processed_alerts = True
+
     # Batch trade logging is enabled/disabled in _run_backtest_impl (caller)
 
     try:
@@ -1245,9 +1252,12 @@ async def _run_single_day_impl(
                 if not has_processed_alerts:
                     continue
 
-                # OPTIMIZATION: Skip price events when no trades are open or pending
-                # Nothing to monitor — this skips 30-50% of price events in typical days
-                if not has_open_or_pending_trades():
+                # OPTIMIZATION: Skip price events when nothing needs to monitor
+                # them. Trades open/pending need ticks for exit checks; HTFMR
+                # pending setups need ticks to advance the state machine
+                # toward tag/trigger. Skip only when BOTH are empty —
+                # otherwise pure-HTFMR profiles (FVGREV disabled) starve.
+                if not has_open_or_pending_trades() and not _htfmr_has_pending_setups():
                     price_events_skipped += 1
                     last_price_ts = ts_tz  # Maintain downsampling grid alignment
                     continue
