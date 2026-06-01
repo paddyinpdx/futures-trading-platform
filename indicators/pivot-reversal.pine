@@ -28,8 +28,12 @@ sweepTfInput  = input.timeframe('60', 'Sweep Pivot Timeframe', options = ['60', 
 sweepLeftLen  = input.int(6, 'Sweep Pivot Lookback', group = 'Source', minval = 1)
 sweepRightLen = input.int(6, 'Sweep Pivot Lookahead', group = 'Source', minval = 1)
 
-// ---- Reversal (EMA-2/2 confirmation) ----
-revWidthInput     = input.float(20.0, 'Invalidation Distance (MES base pts)', minval = 5, maxval = 200, group = 'Reversal', tooltip = 'How far past the swept-pivot price the far edge (invalidation) sits, in MES base points (auto-scaled 2.5x for NQ → 20 MES = 50 NQ). If price runs this far beyond the swept pivot before the EMA-2/2 reversal confirms, the setup invalidates. The near edge = the swept pivot price itself; tracking begins at the sweep.')
+// ---- Reversal (sweep-and-reclaim / SFP — plans/htfmr-to-pine-reversal-mechanism.md §9) ----
+requireReclaimInput = input.bool(true, 'Require reclaim to arm', group = 'Reversal', tooltip = 'When on (default), a swept pivot only arms after a 1m close back through the swept level within the window — the failed-breakout / SFP confirmation. When off, the sweep arms the reversal immediately and EMA-2/2 confirms from there (no watch phase, no back-to-watch). Either way the Sweep Run Invalidation cap and the extreme-anchored stop still apply.')
+reclaimWindowInput  = input.int(60, 'Reclaim Window (minutes)', minval = 1, maxval = 1440, group = 'Reversal', tooltip = 'After a pivot sweep, how long price has to close back through the swept level before the candidate expires, in minutes (wall-clock, independent of chart TF). Default 60 ≈ one 1H pivot bar; raise it for 4H sweeps. During the window the sweep may run arbitrarily far past the pivot — only a reclaim (arms), the Sweep Run cap, or the window expiring ends the watch. (Require-reclaim on only.)')
+reclaimBufferInput  = input.float(0.0, 'Reclaim Buffer (MES base pts)', minval = 0, group = 'Reversal', tooltip = 'How far back through the swept pivot the 1m close must be to count as a reclaim (auto-scaled 2.5× for NQ). 0 = a bare close through the level arms. Raise to ignore marginal reclaims sitting right on the pivot. (Require-reclaim on only.)')
+maxRunInput         = input.float(40.0, 'Sweep Run Invalidation (MES base pts)', minval = 10, group = 'Reversal', tooltip = 'If price runs this far past the swept pivot at ANY pre-confirm point, the candidate is invalidated permanently — a genuine breakout, not a failed sweep — regardless of any later reclaim. 40 MES = 100 NQ. Doubles as the max risk bound (the stop sits at the sweep extreme, which can never exceed this).')
+slBufferInput       = input.float(10.0, 'Stop Buffer past sweep extreme (MES base pts)', minval = 1, group = 'Reversal', tooltip = 'Protective-stop distance beyond the sweep EXTREME — the high of the look-above (low of the look-below), auto-scaled 2.5× for NQ. Sets the payload far edge Keryx resolves the SL from, and the post-confirm invalidation.')
 confirmSidesInput = input.string('both', 'Confirm Sides', options = ['bullish', 'bearish', 'both'], group = 'Reversal', tooltip = 'Which sweeps can produce a confirmed reversal. both (default) = either; bullish = pivot-low sweeps (long setups); bearish = pivot-high sweeps (short setups).')
 alertOnPending    = input.bool(true, 'Fire pending alert on setup', group = 'Reversal')
 showTable         = input.bool(true, 'Show Status Table', group = 'Reversal')
@@ -54,10 +58,14 @@ use_csv_logging = input.bool(false, 'Generate CSV for Backfill', group = 'Loggin
 var TIMEZONE = 'America/Los_Angeles'
 isNQ = str.contains(syminfo.ticker, 'NQ')
 pointScale = isNQ ? 2.5 : 1.0
-// MES-base invalidation/MFE inputs, auto-scaled 2.5x for NQ (NQ moves ~2.5x the
-// points for the same % move). Same scaling as LRC's reversal.
-revWidthPts  = revWidthInput * pointScale
-mfeThreshPts = mfeThreshInput * pointScale
+// MES-base inputs, auto-scaled 2.5x for NQ (NQ moves ~2.5x the points for the
+// same % move). Same scaling as LRC's reversal.
+maxRunPts        = maxRunInput * pointScale
+reclaimBufferPts = reclaimBufferInput * pointScale
+slBufferPts      = slBufferInput * pointScale
+mfeThreshPts     = mfeThreshInput * pointScale
+// Reclaim watch duration in ms (input is wall-clock minutes).
+sweepWindowMs = reclaimWindowInput * 60 * 1000
 
 allowBull = confirmSidesInput == 'bullish' or confirmSidesInput == 'both'
 allowBear = confirmSidesInput == 'bearish' or confirmSidesInput == 'both'
@@ -185,6 +193,23 @@ var float bullOmEntry   = na
 var float bullOmFarEdge = na
 var bool  bullOmMfeHit  = false
 
+// ---- §9 sweep-and-reclaim (SFP) watch state ----
+// A sweep opens a WATCH (not an arm); the reclaim arms. `*WatchActive` gates the
+// watch; `*WatchPivot`/`*WatchExtreme`/`*WatchDeadline` survive the arm so
+// back-to-watch (a pre-confirm retake of the pivot) can resume the same window.
+// `*SetupLookExtreme` carries the look-above/below extreme into the confirm so
+// the stop is extreme-anchored even though the kernel re-tracks from the reclaim.
+var bool  bearWatchActive    = false
+var float bearWatchPivot     = na
+var int   bearWatchDeadline  = na
+var int   bearWatchPivotTime = na
+var float bearSetupLookExtreme = na
+var bool  bullWatchActive    = false
+var float bullWatchPivot     = na
+var int   bullWatchDeadline  = na
+var int   bullWatchPivotTime = na
+var float bullSetupLookExtreme = na
+
 revZoneEntry = -1.0  // tolerance: allow tagging 1pt outside the near edge (matches fvg/LRC)
 
 // ============================================================================
@@ -240,11 +265,23 @@ if barstate.isconfirmed
             bTime  = array.get(ltfTime, li)
             prevClose = na(prevLtfClose) ? bClose : prevLtfClose
 
+            // §9 deferred-arm signal (loop-local). Set by an immediate-arm sweep
+            // (require-reclaim off) OR a reclaim in the watch block below; consumed
+            // by the single ARM block before the kernels so the arm body lives once.
+            bool  bearArmNow      = false
+            float bearArmPivot    = na
+            float bearArmExtreme  = na
+            int   bearArmPivotTime = na
+            bool  bullArmNow      = false
+            float bullArmPivot    = na
+            float bullArmExtreme  = na
+            int   bullArmPivotTime = na
+
             // ---- 1m-granular breach detection over the HTF pool ----
             // Each unswept pivot fires its raw sweep exactly once (first 1m bar
-            // that reaches it) and, if its direction is enabled and idle, arms a
-            // reversal episode around the swept price. bullish = pivot-LOW swept
-            // → long; bearish = pivot-HIGH swept → short.
+            // that reaches it) and opens a reclaim WATCH on the swept level (§9) —
+            // or arms immediately when require-reclaim is off. bullish = pivot-LOW
+            // swept → long; bearish = pivot-HIGH swept → short.
             poolSize = array.size(htfPivots)
             if poolSize > 0
                 for pj = 0 to poolSize - 1
@@ -271,67 +308,186 @@ if barstate.isconfirmed
                             if not na(p.htf_label)
                                 label.set_text(p.htf_label, '🧹 ' + htfLabel + ' ' + str.tostring(p.price, format.mintick))
                             rlog('>>> HTF SWEEP dir=' + (p.is_high ? 'BEAR' : 'BULL') + ' level=' + str.tostring(p.price, '#.##') + ' time=' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
-                            // -- ARM reversal episode around the swept pivot --
-                            // One setup per episode (same gate as LRC): suppress a
-                            // new arm while a same-direction setup is live (tracking
-                            // OR OmPhase 1/2). Do NOT use alertActive — it never
-                            // clears, which would permanently lock the direction.
-                            // Arm when the direction is free OR RE-ANCHOR when a setup is still
-                            // pending (OmPhase == 1) — a rally sweeps pivot highs in ascending
-                            // order, and we want the pending short to ride up to the most recent
-                            // swept pivot rather than lock onto the first (lowest) one. Confirmed
-                            // (OmPhase == 2) is locked.
-                            if not p.is_high and allowBull and bullOmPhase != 2
-                                bullReanchor = bullOmPhase == 1
-                                bullNear = p.price
-                                bullFar  = p.price - revWidthPts
-                                array.clear(revBullZones)
-                                array.push(revBullZones, utils.new_zone(bullFar, bullNear, bTime, utils.generate_tvid_seeded(float(bTime)), false))
-                                bullState.reset_tracking()
-                                bullState.reset_confirm()
-                                bullSetupSwept     := p.price
-                                bullSetupNearEdge  := bullNear
-                                bullSetupFarEdge   := bullFar
-                                bullSetupDetectTime := bTime
-                                bullSweptPivotTime := p.detect_time
-                                bullSetupArmBar    := bar_index
-                                bullOmPhase   := 1
-                                bullOmEntry   := na
-                                bullOmFarEdge := bullFar
-                                bullOmMfeHit  := false
-                                if showOutcomeMarkers
-                                    // Re-anchor supersedes the prior PENDING marker (an intermediate
-                                    // pivot in the rally, never a real setup) — delete it. A fresh arm
-                                    // leaves prior RESOLVED markers intact as on-chart history.
-                                    if bullReanchor
-                                        bullOmLabel := f_del_label(bullOmLabel)
-                                    bullOmLabel := label.new(bar_index, low, '△', color = na, textcolor = color.new(upcol, 50), style = label.style_label_up, size = size.large)
-                                rlog('>>> ' + (bullReanchor ? 'RE-ANCHOR' : 'ARM') + ' bull (pivot-low sweep) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' price=' + str.tostring(p.price, '#.##') + ' far=' + str.tostring(bullFar, '#.##'))
-                            // Arm when free OR RE-ANCHOR while pending (see bull block) — ride a
-                            // rally's successive pivot-high sweeps up to the most recent one.
-                            if p.is_high and allowBear and bearOmPhase != 2
-                                bearReanchor = bearOmPhase == 1
-                                bearNear = p.price
-                                bearFar  = p.price + revWidthPts
-                                array.clear(revBearZones)
-                                array.push(revBearZones, utils.new_zone(bearNear, bearFar, bTime, utils.generate_tvid_seeded(float(bTime)), true))
-                                bearState.reset_tracking()
-                                bearState.reset_confirm()
-                                bearSetupSwept     := p.price
-                                bearSetupNearEdge  := bearNear
-                                bearSetupFarEdge   := bearFar
-                                bearSetupDetectTime := bTime
-                                bearSweptPivotTime := p.detect_time
-                                bearSetupArmBar    := bar_index
-                                bearOmPhase   := 1
-                                bearOmEntry   := na
-                                bearOmFarEdge := bearFar
-                                bearOmMfeHit  := false
-                                if showOutcomeMarkers
-                                    if bearReanchor
-                                        bearOmLabel := f_del_label(bearOmLabel)
-                                    bearOmLabel := label.new(bar_index, high, '▽', color = na, textcolor = color.new(dncol, 50), style = label.style_label_down, size = size.large)
-                                rlog('>>> ' + (bearReanchor ? 'RE-ANCHOR' : 'ARM') + ' bear (pivot-high sweep) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' price=' + str.tostring(p.price, '#.##') + ' far=' + str.tostring(bearFar, '#.##'))
+                            // -- §9: open a WATCH (require-reclaim) or arm immediately (off) --
+                            // A sweep no longer arms directly. With requireReclaim ON it opens a
+                            // watch that arms only on a reclaim (the watch block below); OFF arms
+                            // immediately (old behavior, now under the wide cap). Re-anchor the
+                            // watch up/down to a more-extreme pivot during a rally.
+                            if p.is_high and allowBear
+                                if requireReclaimInput
+                                    if not bearWatchActive or p.price > bearWatchPivot
+                                        bearSetupLookExtreme := bearWatchActive and not na(bearSetupLookExtreme) ? math.max(bearSetupLookExtreme, bHigh) : bHigh
+                                        bearWatchActive    := true
+                                        bearWatchPivot     := p.price
+                                        bearWatchDeadline  := bTime + sweepWindowMs
+                                        bearWatchPivotTime := p.detect_time
+                                        rlog('>>> WATCH bear open level=' + str.tostring(p.price, '#.##') + ' deadline=' + str.format_time(bearWatchDeadline, 'MM/dd HH:mm', TIMEZONE))
+                                else
+                                    bearArmNow       := true
+                                    bearArmPivot     := p.price
+                                    bearArmExtreme   := bHigh
+                                    bearArmPivotTime := p.detect_time
+                            if not p.is_high and allowBull
+                                if requireReclaimInput
+                                    if not bullWatchActive or p.price < bullWatchPivot
+                                        bullSetupLookExtreme := bullWatchActive and not na(bullSetupLookExtreme) ? math.min(bullSetupLookExtreme, bLow) : bLow
+                                        bullWatchActive    := true
+                                        bullWatchPivot     := p.price
+                                        bullWatchDeadline  := bTime + sweepWindowMs
+                                        bullWatchPivotTime := p.detect_time
+                                        rlog('>>> WATCH bull open level=' + str.tostring(p.price, '#.##') + ' deadline=' + str.format_time(bullWatchDeadline, 'MM/dd HH:mm', TIMEZONE))
+                                else
+                                    bullArmNow       := true
+                                    bullArmPivot     := p.price
+                                    bullArmExtreme   := bLow
+                                    bullArmPivotTime := p.detect_time
+
+            // ---- §9 WATCH processing: reclaim (arms), hard cap, or window expiry ----
+            // Reclaim is checked FIRST so a single wide reversal bar that closes back
+            // through the pivot still arms even if its wick ran past the cap.
+            if requireReclaimInput
+                if bearWatchActive
+                    if na(bearSetupLookExtreme) or bHigh > bearSetupLookExtreme
+                        bearSetupLookExtreme := bHigh
+                    if bClose <= bearWatchPivot - reclaimBufferPts
+                        bearArmNow       := true
+                        bearArmPivot     := bearWatchPivot
+                        bearArmExtreme   := bearSetupLookExtreme
+                        bearArmPivotTime := bearWatchPivotTime
+                        bearWatchActive  := false
+                        rlog('>>> RECLAIM bear (close ' + str.tostring(bClose, '#.##') + ' < pivot ' + str.tostring(bearWatchPivot, '#.##') + ') → arm at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                    else if bHigh >= bearWatchPivot + maxRunPts
+                        bearWatchActive := false
+                        rlog('>>> WATCH bear DEAD (ran ' + str.tostring(maxRunPts, '#.##') + ' past pivot — real breakout) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                    else if bTime > bearWatchDeadline
+                        bearWatchActive := false
+                        rlog('>>> WATCH bear EXPIRED (no reclaim in window) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                if bullWatchActive
+                    if na(bullSetupLookExtreme) or bLow < bullSetupLookExtreme
+                        bullSetupLookExtreme := bLow
+                    if bClose >= bullWatchPivot + reclaimBufferPts
+                        bullArmNow       := true
+                        bullArmPivot     := bullWatchPivot
+                        bullArmExtreme   := bullSetupLookExtreme
+                        bullArmPivotTime := bullWatchPivotTime
+                        bullWatchActive  := false
+                        rlog('>>> RECLAIM bull (close ' + str.tostring(bClose, '#.##') + ' > pivot ' + str.tostring(bullWatchPivot, '#.##') + ') → arm at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                    else if bLow <= bullWatchPivot - maxRunPts
+                        bullWatchActive := false
+                        rlog('>>> WATCH bull DEAD (ran ' + str.tostring(maxRunPts, '#.##') + ' past pivot — real breakout) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                    else if bTime > bullWatchDeadline
+                        bullWatchActive := false
+                        rlog('>>> WATCH bull EXPIRED (no reclaim in window) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+
+            // ---- §9 ARM (deferred): build the episode from a reclaim or immediate-arm ----
+            // Kernel far edge = pivot ± maxRun (the wide hard cap); the stop is
+            // resolved extreme-anchored at confirm. A fresh arm supersedes a prior
+            // episode (free re-arm) — the prior CONFIRMED marker stays as history.
+            if bearArmNow
+                bearArmReanchor = bearOmPhase == 1
+                bearNear = bearArmPivot
+                bearFar  = bearArmPivot + maxRunPts
+                array.clear(revBearZones)
+                array.push(revBearZones, utils.new_zone(bearNear, bearFar, bTime, utils.generate_tvid_seeded(float(bTime)), true))
+                bearState.reset_tracking()
+                bearState.reset_confirm()
+                // Force-enter tracking: the reclaim IS the entry trigger. Post-reclaim
+                // price is falling away from the supply zone, so try_enter_bear (which
+                // waits for price to rise into the zone) would never fire. Setting the
+                // fields directly replicates try_enter_bear; the kernel's try_enter call
+                // below then no-ops (dir != 0) and update_tracking drives the confirm.
+                bearState.dir     := -1
+                bearState.zoneLow := bearNear
+                bearState.zoneHigh := bearFar
+                bearState.extreme := bHigh
+                bearSetupSwept       := bearArmPivot
+                bearSetupNearEdge    := bearNear
+                bearSetupFarEdge     := bearFar
+                bearSetupLookExtreme := na(bearArmExtreme) ? bHigh : bearArmExtreme
+                bearSetupDetectTime  := bTime
+                bearSweptPivotTime   := bearArmPivotTime
+                bearSetupArmBar      := bar_index
+                bearOmPhase   := 1
+                bearOmEntry   := na
+                bearOmFarEdge := bearFar
+                bearOmMfeHit  := false
+                if showOutcomeMarkers
+                    if bearArmReanchor
+                        bearOmLabel := f_del_label(bearOmLabel)
+                    bearOmLabel := label.new(bar_index, high, '▽', color = na, textcolor = color.new(dncol, 50), style = label.style_label_down, size = size.large)
+                rlog('>>> ARM bear at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' pivot=' + str.tostring(bearArmPivot, '#.##') + ' cap=' + str.tostring(bearFar, '#.##') + ' lookExtreme=' + str.tostring(bearSetupLookExtreme, '#.##'))
+            if bullArmNow
+                bullArmReanchor = bullOmPhase == 1
+                bullNear = bullArmPivot
+                bullFar  = bullArmPivot - maxRunPts
+                array.clear(revBullZones)
+                array.push(revBullZones, utils.new_zone(bullFar, bullNear, bTime, utils.generate_tvid_seeded(float(bTime)), false))
+                bullState.reset_tracking()
+                bullState.reset_confirm()
+                // Force-enter tracking (see bear block): the reclaim is the entry trigger.
+                bullState.dir     := 1
+                bullState.zoneLow := bullFar
+                bullState.zoneHigh := bullNear
+                bullState.extreme := bLow
+                bullSetupSwept       := bullArmPivot
+                bullSetupNearEdge    := bullNear
+                bullSetupFarEdge     := bullFar
+                bullSetupLookExtreme := na(bullArmExtreme) ? bLow : bullArmExtreme
+                bullSetupDetectTime  := bTime
+                bullSweptPivotTime   := bullArmPivotTime
+                bullSetupArmBar      := bar_index
+                bullOmPhase   := 1
+                bullOmEntry   := na
+                bullOmFarEdge := bullFar
+                bullOmMfeHit  := false
+                if showOutcomeMarkers
+                    if bullArmReanchor
+                        bullOmLabel := f_del_label(bullOmLabel)
+                    bullOmLabel := label.new(bar_index, low, '△', color = na, textcolor = color.new(upcol, 50), style = label.style_label_up, size = size.large)
+                rlog('>>> ARM bull at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' pivot=' + str.tostring(bullArmPivot, '#.##') + ' cap=' + str.tostring(bullFar, '#.##') + ' lookExtreme=' + str.tostring(bullSetupLookExtreme, '#.##'))
+
+            // ---- §9 armed-phase upkeep: extend the look-extreme + back-to-watch ----
+            // While armed pre-confirm the look-above/below can still extend (feeds the
+            // stop), and a RETAKE of the swept pivot means the reclaim failed → drop the
+            // arm and resume watching if the window is still open, else invalidate.
+            if requireReclaimInput and bearOmPhase == 1 and not bearArmNow
+                if na(bearSetupLookExtreme) or bHigh > bearSetupLookExtreme
+                    bearSetupLookExtreme := bHigh
+                if not na(bearSetupSwept) and bClose >= bearSetupSwept
+                    bearState.reset_tracking()
+                    bearState.reset_confirm()
+                    array.clear(revBearZones)
+                    bearEntryLine := f_del_line(bearEntryLine)
+                    bearExtremeLine := f_del_line(bearExtremeLine)
+                    bearOmPhase := 0
+                    if bTime <= bearWatchDeadline
+                        bearOmLabel := f_del_label(bearOmLabel)
+                        bearWatchActive    := true
+                        bearWatchPivot     := bearSetupSwept
+                        bearWatchPivotTime := bearSweptPivotTime
+                        rlog('>>> BACK-TO-WATCH bear (retook pivot ' + str.tostring(bearSetupSwept, '#.##') + ' pre-confirm; window open) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                    else
+                        f_om_set(bearOmLabel, '▽', OM_BLUE)
+                        rlog('>>> INVALIDATE bear (retook pivot, window closed) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+            if requireReclaimInput and bullOmPhase == 1 and not bullArmNow
+                if na(bullSetupLookExtreme) or bLow < bullSetupLookExtreme
+                    bullSetupLookExtreme := bLow
+                if not na(bullSetupSwept) and bClose <= bullSetupSwept
+                    bullState.reset_tracking()
+                    bullState.reset_confirm()
+                    array.clear(revBullZones)
+                    bullEntryLine := f_del_line(bullEntryLine)
+                    bullExtremeLine := f_del_line(bullExtremeLine)
+                    bullOmPhase := 0
+                    if bTime <= bullWatchDeadline
+                        bullOmLabel := f_del_label(bullOmLabel)
+                        bullWatchActive    := true
+                        bullWatchPivot     := bullSetupSwept
+                        bullWatchPivotTime := bullSweptPivotTime
+                        rlog('>>> BACK-TO-WATCH bull (retook pivot ' + str.tostring(bullSetupSwept, '#.##') + ' pre-confirm; window open) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                    else
+                        f_om_set(bullOmLabel, '△', OM_BLUE)
+                        rlog('>>> INVALIDATE bull (retook pivot, window closed) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
 
             // ---- BULL kernel (pivot-low sweep → long) ----
             bullDirPre = bullState.dir
@@ -354,8 +510,15 @@ if barstate.isconfirmed
                 bullState.commit_alert()
                 bullAlertId := utils.generate_tvid()
                 bullAlertCommitTime := bTime
+                // §9 extreme-anchored stop: deepest of the look-below low and the
+                // kernel's tracked extreme, padded by slBuffer. Becomes the payload
+                // far edge (Keryx resolves SL from it) + the post-confirm invalidation.
+                bullStopExtreme = math.min(na(bullSetupLookExtreme) ? bullState.alertExtreme : bullSetupLookExtreme, bullState.alertExtreme)
+                bullStop = bullStopExtreme - slBufferPts
+                bullSetupFarEdge := bullStop
+                bullOmFarEdge := bullStop
                 bullRevTs = str.format_time(bTime, 'HH:mm', TIMEZONE)
-                bullRevPayload = 'HTFPVTSWP|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullState.alertExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullSetupFarEdge, '#.##') + '|' + bullRevTs + '|' + str.tostring(bullSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel + '|' + runStartIso
+                bullRevPayload = 'HTFPVTSWP|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullStopExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullStop, '#.##') + '|' + bullRevTs + '|' + str.tostring(bullSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel + '|' + runStartIso
                 alert(bullRevPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bullRevPayload, bTime)
                 bullEntryLine := f_del_line(bullEntryLine)
@@ -368,16 +531,15 @@ if barstate.isconfirmed
                 bullOmMfeHit := false
                 rlog('>>> CONFIRM-FIRE bull entry=' + str.tostring(bullState.alertEntry, '#.##') + ' extreme=' + str.tostring(bullState.alertExtreme, '#.##') + ' id=' + bullAlertId)
                 array.clear(revBullZones)
-            // Post-confirm MFE watch: episode ENDS on MFE-hit (worked, stays ▲) or
-            // a close back through the far edge (dud if MFE never hit). Resolving
-            // (OmPhase := 0) frees the direction for the next arm.
+            // Post-confirm MFE watch. MFE is COSMETIC ONLY — it records that the
+            // alert "worked" (so a later far-edge invalidation stays bright ▲ rather
+            // than orange) but no longer ends the episode. The active alert persists
+            // until SUPERSEDED by a fresh pivot sweep (see the arm block) or
+            // INVALIDATED by a close back through the far edge.
             if bullOmPhase == 2
                 if not bullOmMfeHit and (bHigh - bullOmEntry) >= mfeThreshPts
                     bullOmMfeHit := true
-                    bullOmPhase := 0
-                    bullEntryLine := f_del_line(bullEntryLine)
-                    bullExtremeLine := f_del_line(bullExtremeLine)
-                    rlog('>>> RESOLVE bull MFE-hit (worked, stays ▲) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                    rlog('>>> MFE-HIT bull (cosmetic; alert stays active) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
                 else if bClose <= bullOmFarEdge
                     if not bullOmMfeHit
                         f_om_set(bullOmLabel, '▲', color.orange)
@@ -407,8 +569,15 @@ if barstate.isconfirmed
                 bearState.commit_alert()
                 bearAlertId := utils.generate_tvid()
                 bearAlertCommitTime := bTime
+                // §9 extreme-anchored stop: highest of the look-above high and the
+                // kernel's tracked extreme, padded by slBuffer. Becomes the payload
+                // far edge (Keryx resolves SL from it) + the post-confirm invalidation.
+                bearStopExtreme = math.max(na(bearSetupLookExtreme) ? bearState.alertExtreme : bearSetupLookExtreme, bearState.alertExtreme)
+                bearStop = bearStopExtreme + slBufferPts
+                bearSetupFarEdge := bearStop
+                bearOmFarEdge := bearStop
                 bearRevTs = str.format_time(bTime, 'HH:mm', TIMEZONE)
-                bearRevPayload = 'HTFPVTSWP|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearState.alertExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearSetupFarEdge, '#.##') + '|' + bearRevTs + '|' + str.tostring(bearSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel + '|' + runStartIso
+                bearRevPayload = 'HTFPVTSWP|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearStopExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearStop, '#.##') + '|' + bearRevTs + '|' + str.tostring(bearSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel + '|' + runStartIso
                 alert(bearRevPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bearRevPayload, bTime)
                 bearEntryLine := f_del_line(bearEntryLine)
@@ -421,13 +590,13 @@ if barstate.isconfirmed
                 bearOmMfeHit := false
                 rlog('>>> CONFIRM-FIRE bear entry=' + str.tostring(bearState.alertEntry, '#.##') + ' extreme=' + str.tostring(bearState.alertExtreme, '#.##') + ' id=' + bearAlertId)
                 array.clear(revBearZones)
+            // MFE is COSMETIC ONLY (see bull block) — records "worked" for marker
+            // color but does not end the episode; the active alert persists until
+            // SUPERSEDED by a fresh pivot sweep or INVALIDATED by a far-edge close.
             if bearOmPhase == 2
                 if not bearOmMfeHit and (bearOmEntry - bLow) >= mfeThreshPts
                     bearOmMfeHit := true
-                    bearOmPhase := 0
-                    bearEntryLine := f_del_line(bearEntryLine)
-                    bearExtremeLine := f_del_line(bearExtremeLine)
-                    rlog('>>> RESOLVE bear MFE-hit (worked, stays ▼) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                    rlog('>>> MFE-HIT bear (cosmetic; alert stays active) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
                 else if bClose >= bearOmFarEdge
                     if not bearOmMfeHit
                         f_om_set(bearOmLabel, '▼', color.orange)
@@ -517,13 +686,25 @@ if showTable and barstate.islast
     bullEff = na(bullState.setupLevel) ? (isBullPending and above2 == 2 ? high : float(na)) : bullState.setupLevel
     bearEff = na(bearState.setupLevel) ? (isBearPending and below2 == 2 ? low : float(na)) : bearState.setupLevel
 
-    headerText = anyActivity ? 'ACTIVE' : 'Idle'
-    headerBg = anyActivity ? color.new(color.green, 60) : color.new(color.gray, 60)
+    anyWatch = bearWatchActive or bullWatchActive
+    headerText = anyActivity ? 'ACTIVE' : anyWatch ? 'WATCHING' : 'Idle'
+    headerBg = anyActivity ? color.new(color.green, 60) : anyWatch ? color.new(color.orange, 60) : color.new(color.gray, 60)
     table.cell(monitorTable, 0, 0, 'Pivot Reversal', text_size = size.small)
     table.cell(monitorTable, 1, 0, headerText, text_color = color.black, bgcolor = headerBg, text_size = size.small)
 
     int rc = 1
     dividerBg = color.new(color.gray, 50)
+
+    // §9 watch rows — a sweep awaiting its reclaim (shown only when not already
+    // armed/confirmed in that direction; the arm flips it to a PENDING block below).
+    if bearWatchActive and not (isBearPending or isBearActive)
+        table.cell(monitorTable, 0, rc, 'Bear watch', text_size = size.small)
+        table.cell(monitorTable, 1, rc, 'Swept ' + str.tostring(bearWatchPivot, '#.##') + ' — reclaim below to arm', text_color = dncol, text_size = size.small)
+        rc := rc + 1
+    if bullWatchActive and not (isBullPending or isBullActive)
+        table.cell(monitorTable, 0, rc, 'Bull watch', text_size = size.small)
+        table.cell(monitorTable, 1, rc, 'Swept ' + str.tostring(bullWatchPivot, '#.##') + ' — reclaim above to arm', text_color = upcol, text_size = size.small)
+        rc := rc + 1
 
     if isBearPending or isBearActive
         statusTxt = isBearActive ? 'ACTIVE' : 'PENDING'

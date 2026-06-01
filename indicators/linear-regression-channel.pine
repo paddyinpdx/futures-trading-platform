@@ -206,6 +206,14 @@ var float prevLtfClose = na
 // 2026-05-27 via NO-ENTER logs). Raw LRCTAG alert stays 1H-close (parity).
 var bool prevBearTag1m = false
 var bool prevBullTag1m = false
+// One re-arm per source bar per side. A confirmed alert can be superseded by a
+// fresh band re-tag (FVG-style replacement), but at most once per 1H source bar
+// — without this, a 1m saw across the band would re-stack setups within the
+// hour. FVG caps the same chop per-zone; LRC's continuously-moving band has no
+// zone identity, so we cap per source bar (mirrors the raw LRCTAG's
+// prevTaggedUpper once-per-source-bar dedup).
+var int bearLastArmSrcTime = na
+var int bullLastArmSrcTime = na
 
 var float  bearSetupAlertPrice = na
 var float  bearSetupNearEdge   = na
@@ -326,19 +334,18 @@ if barstate.isconfirmed
             prevClose = na(prevLtfClose) ? bClose : prevLtfClose
 
             // ---- 1m-granular ARM: upper tag → bear setup ----
-            // One setup per episode (mirrors fvg's per-zone gating): suppress a
-            // new arm while a same-direction setup is still live — tracking
-            // (dir != 0), an active alert, or in post-confirm MFE watch
-            // (OmPhase == 2). Without this, price chopping at the band re-crosses
-            // repeatedly and stacks overlapping σ markers. A fresh tag arms again
-            // only after the prior setup resolves (invalidates or completes).
-            // Episode state = `*OmPhase` (0 free, 1 armed/tracking, 2 confirmed-
-            // watching) PLUS dir!=0 for the tracking sub-state. Do NOT use
-            // alertActive here — LRC never clears it, so it would permanently
-            // lock the direction after the first confirm.
-            bearLive1m = bearState.dir != 0 or bearOmPhase == 1 or bearOmPhase == 2
+            // FVG-style free re-arm. A fresh upper tag arms when the direction is
+            // FREE (OmPhase 0, dir 0) or SUPERSEDES a CONFIRMED alert (OmPhase 2)
+            // — a return to the band after a confirm becomes a new pending setup
+            // (both fire; Keryx dedups if already in a trade). The supersede is
+            // gated to once per source bar (bearLastArmSrcTime) so a 1m saw across
+            // the band can't re-stack within the hour. While still PENDING
+            // (OmPhase 1, dir != 0) a re-tag is suppressed — that's the chop guard
+            // during tracking. Do NOT use alertActive — LRC never clears it.
+            bearArmFree = bearState.dir == 0 and bearOmPhase == 0
+            bearArmSupersede = bearOmPhase == 2 and srcTime != bearLastArmSrcTime
             bearTag1m = bHigh >= dev_upper_live
-            if bearTag1m and not prevBearTag1m and allowUpper and not bearLive1m
+            if bearTag1m and not prevBearTag1m and allowUpper and (bearArmFree or bearArmSupersede)
                 nearEdge = dev_upper_live
                 farEdge  = dev_upper_live + revWidthPts
                 array.clear(revBearZones)
@@ -354,6 +361,7 @@ if barstate.isconfirmed
                 bearSetupSlopeDir   := slope_dir_live
                 bearSetupDetectTime := bTime
                 bearSetupArmBar     := bar_index
+                bearLastArmSrcTime  := srcTime
                 // Episode state tracked unconditionally (it gates arming); only
                 // the label is gated by showOutcomeMarkers.
                 bearOmPhase   := 1
@@ -368,10 +376,12 @@ if barstate.isconfirmed
             prevBearTag1m := bearTag1m
 
             // ---- 1m-granular ARM: lower tag → bull setup ----
-            // One setup per episode (see bear block).
-            bullLive1m = bullState.dir != 0 or bullOmPhase == 1 or bullOmPhase == 2
+            // FVG-style free re-arm (see bear block): arm when free, or supersede
+            // a confirmed alert once per source bar; suppress re-tags while pending.
+            bullArmFree = bullState.dir == 0 and bullOmPhase == 0
+            bullArmSupersede = bullOmPhase == 2 and srcTime != bullLastArmSrcTime
             bullTag1m = bLow <= dev_lower_live
-            if bullTag1m and not prevBullTag1m and allowLower and not bullLive1m
+            if bullTag1m and not prevBullTag1m and allowLower and (bullArmFree or bullArmSupersede)
                 nearEdge = dev_lower_live
                 farEdge  = dev_lower_live - revWidthPts
                 array.clear(revBullZones)
@@ -384,6 +394,7 @@ if barstate.isconfirmed
                 bullSetupSlopeDir   := slope_dir_live
                 bullSetupDetectTime := bTime
                 bullSetupArmBar     := bar_index
+                bullLastArmSrcTime  := srcTime
                 bullOmPhase   := 1
                 bullOmEntry   := na
                 bullOmFarEdge := farEdge
@@ -442,20 +453,18 @@ if barstate.isconfirmed
                     bullOmPhase := 0
                 array.clear(revBullZones)
 
-            // Post-confirm MFE watch (bull/long). The episode ENDS when either:
-            //  - MFE reaches threshold → setup "worked"; resolve (stays bright Σ), or
-            //  - price closes back through the far edge → invalidated; if MFE was
-            //    never hit, it's a dud (orange Σ).
-            // Resolving (OmPhase := 0) is REQUIRED to free the direction for the
-            // next arm — a winner that trends away and never revisits the far edge
-            // would otherwise lock the direction forever.
+            // Post-confirm MFE watch (bull/long). MFE is COSMETIC ONLY — hitting
+            // the threshold no longer ends the episode; it just records that the
+            // alert "worked" so a later far-edge invalidation stays bright Σ rather
+            // than orange (dud). The active alert persists (table + lines) until it
+            // is either SUPERSEDED by a fresh band re-tag (see the arm block) or
+            // INVALIDATED by a close back through the far edge. The old
+            // "resolve-on-MFE to free the direction" was only needed because re-arm
+            // was blocked while confirmed; free re-arm makes it unnecessary.
             if bullOmPhase == 2
                 if not bullOmMfeHit and (bHigh - bullOmEntry) >= mfeThreshPts
                     bullOmMfeHit := true
-                    bullOmPhase := 0
-                    bullEntryLine := f_del_line(bullEntryLine)
-                    bullExtremeLine := f_del_line(bullExtremeLine)
-                    rlog('>>> RESOLVE bull MFE-hit (worked, stays Σ) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' entry=' + str.tostring(bullOmEntry, '#.##') + ' high=' + str.tostring(bHigh, '#.##') + ' mfe>=' + str.tostring(mfeThreshPts, '#.##'))
+                    rlog('>>> MFE-HIT bull (cosmetic; alert stays active) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' entry=' + str.tostring(bullOmEntry, '#.##') + ' high=' + str.tostring(bHigh, '#.##') + ' mfe>=' + str.tostring(mfeThreshPts, '#.##'))
                 else if bClose <= bullOmFarEdge
                     if not bullOmMfeHit
                         f_om_set(bullOmLabel, 'Σ', color.orange)
@@ -507,16 +516,14 @@ if barstate.isconfirmed
                     bearOmPhase := 0
                 array.clear(revBearZones)
 
-            // Post-confirm MFE watch (bear/short): favorable = price falling.
-            // Episode ends on MFE-hit (resolve, stays Σ) or far-edge close (dud
-            // if MFE never hit). Resolving frees the direction for the next arm.
+            // Post-confirm MFE watch (bear/short): favorable = price falling. MFE
+            // is COSMETIC ONLY (see bull block) — it records "worked" for marker
+            // color but does not end the episode. The active alert persists until
+            // SUPERSEDED by a fresh band re-tag or INVALIDATED by a far-edge close.
             if bearOmPhase == 2
                 if not bearOmMfeHit and (bearOmEntry - bLow) >= mfeThreshPts
                     bearOmMfeHit := true
-                    bearOmPhase := 0
-                    bearEntryLine := f_del_line(bearEntryLine)
-                    bearExtremeLine := f_del_line(bearExtremeLine)
-                    rlog('>>> RESOLVE bear MFE-hit (worked, stays Σ) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' entry=' + str.tostring(bearOmEntry, '#.##') + ' low=' + str.tostring(bLow, '#.##') + ' mfe>=' + str.tostring(mfeThreshPts, '#.##'))
+                    rlog('>>> MFE-HIT bear (cosmetic; alert stays active) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' entry=' + str.tostring(bearOmEntry, '#.##') + ' low=' + str.tostring(bLow, '#.##') + ' mfe>=' + str.tostring(mfeThreshPts, '#.##'))
                 else if bClose >= bearOmFarEdge
                     if not bearOmMfeHit
                         f_om_set(bearOmLabel, 'Σ', color.orange)
