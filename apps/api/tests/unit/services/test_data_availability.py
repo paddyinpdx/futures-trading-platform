@@ -331,27 +331,27 @@ class TestWompWompMessage:
     """Tests for the failure message when data is unavailable."""
 
     def test_womp_womp_shown_when_cannot_proceed(self):
-        """Should show womp womp message when price data is missing."""
+        """Should show the failure message when trade alerts are missing."""
         report = BacktestAvailabilityReport(
             profile_name="test",
             date_range=(date(2025, 1, 15), date(2025, 1, 15)),
             results=[
                 AvailabilityResult(
                     requirement=DataRequirement(
-                        data_type=DataType.PRICES,
+                        data_type=DataType.TRADE_ALERTS,
                         ticker="BADTICKER",
-                        priority=Priority.POSITION,
+                        priority=Priority.TRADE_ALERTS,
                     ),
                     status=AvailabilityStatus.MISSING,
                     available=0,
-                    expected=4680,
+                    expected=1,
                 )
             ],
         )
 
         summary = report.summary
 
-        assert "Missing required price data" in summary
+        assert "No trade alerts found" in summary
         assert "BADTICKER" in summary
         assert "CANNOT PROCEED" in summary
 

@@ -793,24 +793,19 @@ class BacktestAvailabilityReport:
 
     @property
     def can_proceed(self) -> bool:
-        """True if enough data exists to run the backtest."""
-        # Must have trade alerts
+        """True if enough data exists to run the backtest.
+
+        Trade alerts are the only hard requirement: without them there is
+        nothing to replay. Price coverage is no longer checked here (removed
+        2026-02-08 — gaps are detected during event replay and reported
+        post-run), so it does not gate proceeding.
+        """
         alert_results = [
             r for r in self.results if r.requirement.data_type == DataType.TRADE_ALERTS
         ]
         if not alert_results:
             return False
         for r in alert_results:
-            if r.status == AvailabilityStatus.MISSING:
-                return False
-
-        # Must have at least partial price data
-        price_results = [r for r in self.results if r.requirement.data_type == DataType.PRICES]
-        if not price_results:
-            return False
-
-        # All price requirements must be at least partial
-        for r in price_results:
             if r.status == AvailabilityStatus.MISSING:
                 return False
 
@@ -872,19 +867,19 @@ class BacktestAvailabilityReport:
             lines.append("Status: CANNOT PROCEED")
             lines.append("")
             lines.append(
-                "Missing required price data for this backtest. "
-                "Ensure prices are loaded via IBKR or Databento."
+                "No trade alerts found for this backtest. "
+                "Without trade alerts there is nothing to replay."
             )
-            # Show which tickers are missing
+            # Show which tickers are missing alerts
             missing = [
                 r
                 for r in self.results
                 if r.status == AvailabilityStatus.MISSING
-                and r.requirement.data_type == DataType.PRICES
+                and r.requirement.data_type == DataType.TRADE_ALERTS
             ]
             if missing:
                 lines.append("")
-                lines.append("Missing price data for:")
+                lines.append("Missing trade alerts for:")
                 for r in missing:
                     lines.append(f"  - {r.requirement.ticker}")
 

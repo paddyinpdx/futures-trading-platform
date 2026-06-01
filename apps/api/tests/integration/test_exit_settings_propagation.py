@@ -118,8 +118,8 @@ class TestStopLossPriceResolution:
                 """
                 INSERT INTO keryx_trades (
                     id, trade_alert_qualification_id, ticker, trading_account, direction,
-                    entry_price, exit_settings, status, quantity, price_source
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                    entry_price, exit_settings, status, initial_quantity
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                 """,
                 trade_id,
                 qualification_id,
@@ -130,7 +130,6 @@ class TestStopLossPriceResolution:
                 json.dumps(resolved),
                 "open",
                 1,
-                "test",
             )
 
             # 6. Verify DATABASE state - this is the critical check
@@ -209,6 +208,7 @@ class TestAllExitTypesPropagate:
         Exit types:
         - stop_loss.initial (float, positive = points against trade)
         - take_profit (TakeProfitSettings - key level TP, remainder)
+        - time_based (TimeBasedExitSettings - early adverse exit)
         """
         profile_name = f"test_all_exits_{uuid4().hex[:8]}"
         trade_id = uuid4()
@@ -229,6 +229,14 @@ class TestAllExitTypesPropagate:
                 "remainder": {
                     "enabled": True,
                     "points": 15.0,
+                },
+            },
+            "time_based": {
+                "enabled": True,
+                "early_adverse_exit": {
+                    "enabled": True,
+                    "minutes": 5.0,
+                    "adverse_points": 10.0,
                 },
             },
         }
@@ -297,12 +305,14 @@ class TestAllExitTypesPropagate:
             assert resolved["take_profit"]["min_level_distance_points"] == 20.0
             assert resolved["take_profit"]["remainder"]["points"] == 15.0
             assert resolved["stop_loss"]["tighter"]["trigger_points"] == 10.0
+            assert "time_based" in resolved, "time_based missing"
+            assert resolved["time_based"]["early_adverse_exit"]["adverse_points"] == 10.0
             # 6. Create trade and verify DB state
             await db_pool.execute(
                 """
                 INSERT INTO keryx_trades (
                     id, trade_alert_qualification_id, ticker, trading_account, direction,
-                    entry_price, exit_settings, status, quantity, price_source
+                    entry_price, exit_settings, status, initial_quantity, remaining_quantity
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 """,
                 trade_id,
@@ -314,7 +324,7 @@ class TestAllExitTypesPropagate:
                 json.dumps(resolved),
                 "open",
                 10,
-                "test",
+                10,
             )
 
             row = await db_pool.fetchrow(
@@ -333,6 +343,7 @@ class TestAllExitTypesPropagate:
             assert db_exit_settings["take_profit"]["min_level_distance_points"] == 20.0
             assert db_exit_settings["take_profit"]["remainder"]["points"] == 15.0
             assert db_exit_settings["stop_loss"]["tighter"]["trigger_points"] == 10.0
+            assert db_exit_settings["time_based"]["early_adverse_exit"]["adverse_points"] == 10.0
 
         finally:
             await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
@@ -362,6 +373,7 @@ class TestExitSettingsSchemaValidation:
         tested_fields = {
             "stop_loss",
             "take_profit",
+            "time_based",
             # Cross-family direction-change closure. On/off behavior is
             # covered end-to-end in
             # tests/integration/test_cross_family_direction_change.py
@@ -423,7 +435,9 @@ class TestProfileToTradeFlow:
             )
 
             assert resolved is not None
-            assert resolved["stop_loss"]["initial"] == 12.0
+            # The resolver converts initial points to an absolute price:
+            # bullish entry 6050 - initial 12 = 6038.0 (no raw `initial` key remains).
+            assert resolved["stop_loss"]["price"] == 6038.0
 
         finally:
             await db_pool.execute("DELETE FROM trading_profiles WHERE name = $1", profile_name)

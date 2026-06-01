@@ -240,9 +240,10 @@ if [ "$RUN_INTEGRATION" = true ]; then
     # Run only the FakeIB-driven integration suites — these use Python
     # testcontainers for their DB needs and do NOT require the
     # docker-compose test stack (which is what --api covers). The
-    # pre-existing files in tests/integration/ (test_cb_direction_change,
-    # test_exit_settings_propagation, etc.) hit the test stack via the
-    # global db_pool fixture and run under --api.
+    # DB-backed files in tests/integration/ (test_cb_direction_change,
+    # test_cross_family_direction_change, test_data_availability,
+    # test_exit_settings_propagation, test_historical_prices) run under
+    # --api via directory collection — see the --api block.
     #
     # Note: ``test_pending_trade_deletion_race.py`` ALSO drives FakeIB
     # but is deliberately omitted here — running two module-scoped
@@ -315,6 +316,12 @@ if [ "$RUN_API" = true ]; then
         API_HTML="--html=tests/report-api.html --self-contained-html"
     fi
 
+    # Collect tests/integration/ by directory so new DB-backed integration
+    # tests run by default instead of being silently ignored. Only the FakeIB
+    # harness suites are excluded here — they use process-local testcontainers
+    # + a FakeIB substitute and run under --integration (some can't even share
+    # a pytest session; see that block). Everything else in tests/integration/
+    # is db_pool/testcontainer-backed and belongs with the --api stack.
     set +e
     API_OUTPUT=$(KERYX_API_URL="$TEST_API_URL" \
     KERYX_DB_HOST="localhost" \
@@ -322,9 +329,12 @@ if [ "$RUN_API" = true ]; then
     KERYX_DB_NAME="keryx_test" \
     KERYX_DB_USER="keryx" \
     KERYX_DB_PASSWORD="keryx_test" \
-    python3 -m pytest tests/api \
-        tests/integration/test_cb_direction_change.py \
-        tests/integration/test_cross_family_direction_change.py \
+    python3 -m pytest tests/api tests/integration \
+        --ignore=tests/integration/test_fake_ib_smoke.py \
+        --ignore=tests/integration/test_fake_ib_ibkr_client.py \
+        --ignore=tests/integration/test_trade_mgmt_suite.py \
+        --ignore=tests/integration/test_pending_trade_deletion_race.py \
+        --ignore=tests/integration/test_htfmr_e2e.py \
         $PYTEST_OUTPUT $API_HTML "${PYTEST_ARGS[@]}" 2>&1)
     API_EXIT_CODE=$?
     set -e
