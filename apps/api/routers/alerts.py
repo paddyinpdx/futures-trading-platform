@@ -11,6 +11,7 @@ import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from constants.market import MARKET_CLOSE, MARKET_OPEN, PT_TZ
+from constants.indicators import EXPECTED_INDICATORS
 from handlers.alerts import handle_trade_alert
 from repositories import Repositories
 from schemas.alerts import ManualAlertRequest
@@ -136,36 +137,12 @@ async def get_alerts_qual_data_availability(
     return await check_live_data_health(repos)
 
 
-# Indicators we expect to be heartbeating each session. Each entry is a
-# (indicator_name, ticker, expected_tf) triple matching what the indicator
-# emits in its HEARTBEAT alert payload. Scope is intentionally narrow: only
-# indicators that produce *trade* alerts (PWR/FVGREV/BBREV_*/POCHVNTAG/SMCREV/
-# VMVTREV/U5/U15/U30/VIX_SMT). Context-only indicators (KDL/RVW/2DVW/MA) are
-# covered by the separate Levels Data health check. Keep this in sync
-# with the emit_heartbeat() calls in the indicator .pine files.
-#
-# expected_tf is TradingView's raw resolution string ("1", "5", "15", "30",
-# "60", "240", "D", ...). When set, /check-indicators-health downgrades to
-# `warning` if the reported TF differs — catches a chart accidentally
-# switched to the wrong period. None = display-only (no enforcement).
-#
-# expected_fire_time_pt is "HH:MM" of the daily heartbeat arrival in PT.
-# Observed in indicator_heartbeats: 1m charts arrive ~06:01, 5m ETH charts
-# ~06:05, 5m RTH charts ~06:35, 1H charts ~07:00. Staleness is computed
-# relative to the most-recent expected fire time (plus a small grace
-# window) — so between yesterday's beat and today's expected fire time,
-# the indicator is NOT considered stale.
+# Staleness is computed relative to the most-recent expected fire time (plus
+# this grace window) — so between yesterday's beat and today's expected fire
+# time, the indicator is NOT considered stale. The registry (which indicators,
+# their ticker/TF/fire-time) lives in constants/indicators.py, shared with the
+# alert handlers' any-alert liveness path.
 _HEARTBEAT_GRACE_MINUTES = 10
-_EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
-    ("PB_POWER_MOVE", "MNQ", "5", "06:05"),
-    ("PB_FVG", "MNQ", "1", "06:01"),
-    ("PB_VPL", "MNQ", "5", "06:35"),
-    ("PB_VMVT", "MNQ", "5", "06:05"),
-    ("PB_SMC", "MNQ", "5", "06:35"),
-    ("PB_LRC", "MNQ", "60", "07:00"),
-    ("PB_PIVOT_TRACKER", "MNQ", "60", "07:00"),
-    ("PB_DAYTRADER", "SPX", "5", "06:35"),
-]
 
 
 def _most_recent_expected_fire_pt(
@@ -217,7 +194,7 @@ async def get_indicators_health(
     Each indicator fires a HEARTBEAT alert daily, Mon-Fri. The arrival
     time depends on the chart timeframe: 1m chart fires ~06:01 PT, 5m ETH
     chart ~06:05 PT, 5m RTH-only chart ~06:35 PT, 1H chart ~07:00 PT.
-    See `_EXPECTED_INDICATORS` for the per-indicator schedule.
+    See `EXPECTED_INDICATORS` in constants/indicators.py for the schedule.
 
     Status:
     - "ok" if last_seen >= most-recent expected fire time (-grace)
@@ -257,7 +234,7 @@ async def get_indicators_health(
     now = now_pt()
     indicators: list[dict[str, object]] = []
     worst = "ok"
-    for name, ticker, expected_tf, fire_time_pt in _EXPECTED_INDICATORS:
+    for name, ticker, expected_tf, fire_time_pt in EXPECTED_INDICATORS:
         entry = seen_by_key.get((name, ticker))
         actual_ticker: str = ticker
         timeframe: str | None = None

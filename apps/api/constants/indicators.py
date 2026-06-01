@@ -1,0 +1,103 @@
+"""Indicator heartbeat registry — single source of truth for the Alerts Data
+health widget, shared by the alert handlers (any-alert liveness) and the
+/check-indicators-health endpoint.
+
+Two facts per indicator:
+  - which (ticker, chart TF) it is expected to run on, and when its daily
+    HEARTBEAT ping arrives (EXPECTED_INDICATORS), and
+  - which alert sources attribute to it (SOURCE_TO_INDICATOR).
+
+Any alert from a mapped source counts as a liveness ping for its indicator —
+not just the daily HEARTBEAT — but only when it arrives on the registered
+chart TF (the handler enforces the gate). This catches a paused/expired daily
+ping while the indicator is plainly still firing, without letting an alert on
+the wrong chart TF mask a dead indicator.
+
+Keep in sync with the emit_heartbeat() calls and alert() source strings in the
+indicator .pine files. Scope is the indicators surfaced on the Alerts Data
+widget; context-only level indicators (KDL/MA/RVW/2DVW) are tracked by the
+separate Levels Data check and intentionally excluded here.
+"""
+
+# (indicator_name, ticker, expected_tf, expected_fire_time_pt)
+#
+# expected_tf is TradingView's raw resolution string ("1", "5", "15", "30",
+# "60", "240", "D", ...). expected_fire_time_pt is "HH:MM" of the daily
+# heartbeat arrival in PT (observed: 1m charts ~06:01, 5m ETH ~06:05, 5m RTH
+# ~06:35, 1H ~07:00).
+EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
+    ("PB_POWER_MOVE", "MNQ", "5", "06:05"),
+    ("PB_FVG", "MNQ", "1", "06:01"),
+    ("PB_VPL", "MNQ", "5", "06:35"),
+    ("PB_VMVT", "MNQ", "5", "06:05"),
+    ("PB_SMC", "MNQ", "5", "06:35"),
+    # LRC deploys on a 1m chart (rewrite paradigm — channel computed at the
+    # source TF via request.security, alerts/heartbeat fire on the 1m chart).
+    # Its heartbeat emits timeframe.period = "1"; fire time matches FVG (1m).
+    ("PB_LRC", "MNQ", "1", "06:01"),
+    # pivot-tracker is still the v10/inlined-heartbeat build reporting its
+    # current chart TF (1H). Flip to "1" only when its Phase-2 1m migration
+    # ships — until then "60" matches the live heartbeat.
+    ("PB_PIVOT_TRACKER", "MNQ", "60", "07:00"),
+    ("PB_DAYTRADER", "SPX", "5", "06:35"),
+]
+
+# Alert source -> heartbeat indicator. Derived from each .pine file's alert()
+# source strings paired with its emit_heartbeat("PB_…") name.
+SOURCE_TO_INDICATOR: dict[str, str] = {
+    "PWR": "PB_POWER_MOVE",
+    "PIN": "PB_POWER_MOVE",
+    "VREV": "PB_POWER_MOVE",
+    "E": "PB_POWER_MOVE",
+    "RCLM": "PB_POWER_MOVE",
+    "CMB": "PB_POWER_MOVE",
+    "U5": "PB_POWER_MOVE",
+    "U15": "PB_POWER_MOVE",
+    "U30": "PB_POWER_MOVE",
+    "VIX_SMT": "PB_POWER_MOVE",
+    "FVGNEW": "PB_FVG",
+    "FVGFILL": "PB_FVG",
+    "FVGREV": "PB_FVG",
+    "VPL": "PB_VPL",
+    "POCHVNTAG": "PB_VPL",
+    "VMVTREV": "PB_VMVT",
+    "VMVTREG": "PB_VMVT",
+    "SMCREV": "PB_SMC",
+    "LRCTAG": "PB_LRC",
+    "HTFPVTSWP": "PB_PIVOT_TRACKER",
+    "BBREV_CROSS_SPX": "PB_DAYTRADER",
+    "BBREV_DIV_SPX": "PB_DAYTRADER",
+}
+
+# indicator_name -> (expected_ticker, expected_tf)
+INDICATOR_REGISTRY: dict[str, tuple[str, str | None]] = {
+    name: (ticker, expected_tf) for name, ticker, expected_tf, _ in EXPECTED_INDICATORS
+}
+
+# chartTfLabel form (emitted by fvg/lrc/pivot) -> timeframe.period form (emitted
+# by the daily heartbeat and the rest). The registry stores the period form.
+_TF_LABEL_TO_PERIOD: dict[str, str] = {
+    "1m": "1",
+    "3m": "3",
+    "5m": "5",
+    "15m": "15",
+    "30m": "30",
+    "1H": "60",
+    "2H": "120",
+    "4H": "240",
+    "1D": "D",
+}
+
+
+def normalize_chart_tf(raw: str | None) -> str | None:
+    """Normalize a chart-TF token to TradingView's resolution string.
+
+    Accepts both the bare ``timeframe.period`` form ("1"/"5"/"60") and the
+    ``chartTfLabel`` form ("1m"/"1H"); passes unknown values through unchanged.
+    """
+    if not raw:
+        return None
+    token = raw.strip()
+    if not token:
+        return None
+    return _TF_LABEL_TO_PERIOD.get(token, token)

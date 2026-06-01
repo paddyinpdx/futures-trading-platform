@@ -601,6 +601,7 @@ class ParsedZoneNewAlertDict(TypedDict):
     bottom_price: float
     source: str  # "FVGNEW", "SUP", or "RES"
     tvid: NotRequired[str]  # 6-digit TVID for chart correlation
+    chart_tf: NotRequired[str]  # chart timeframe the alert fired on (liveness)
 
 
 class ParsedZoneFillAlertDict(TypedDict):
@@ -618,6 +619,7 @@ class ParsedZoneFillAlertDict(TypedDict):
     bottom_price: float
     source: str  # "FVGFILL", "SUPFILL", or "RESFILL"
     tvid: NotRequired[str]  # 6-digit TVID for chart correlation
+    chart_tf: NotRequired[str]  # chart timeframe the alert fired on (liveness)
 
 
 class ParsedSingleLevelAlertDict(TypedDict):

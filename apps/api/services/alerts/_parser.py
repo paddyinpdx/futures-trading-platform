@@ -46,8 +46,11 @@ _POWER_MOVE_PAYLOAD_SOURCES = frozenset({"PWR", "PIN", "VREV", "E", "U5", "U15",
 
 # TVID detection regex: exactly 6 digits
 _TVID_RE = re.compile(r"^\d{6}$")
-# TF labels emitted by FVG indicators: "1m", "5m", "15m", "30m", "1H", "4H".
-_TF_RE = re.compile(r"^\d+[mH]$")
+# TF tokens in alert payloads. Two forms coexist: the chartTfLabel form
+# ("1m"/"5m"/"1H"/"4H") and the bare timeframe.period form ("1"/"5"/"60"/"240",
+# plus "D"/"W"/"M") that fvg/lrc/pivot-tracker are standardizing on. Accept both
+# so _opt_tf doesn't drop chart_tf when an indicator emits the raw period.
+_TF_RE = re.compile(r"^(\d+[smhHdDwW]?|[DWM])$")
 
 
 def _opt_tf(p: list[str], idx: int) -> str | None:
@@ -407,7 +410,7 @@ def _parse_fvg_new_alert(
         top_price = float(parts[1])
         bottom_price = float(parts[2])
 
-        return ParsedZoneNewAlertDict(
+        result = ParsedZoneNewAlertDict(
             type="zone_new",
             ticker=ticker,
             zone_type=zone_type,
@@ -415,6 +418,10 @@ def _parse_fvg_new_alert(
             bottom_price=bottom_price,
             source="FVGNEW",
         )
+        # parts: [zone_type, top, bottom, htfLabel, chartTfLabel, runStartIso]
+        if chart_tf := _opt_tf(parts, 4):
+            result["chart_tf"] = chart_tf
+        return result
     except (ValueError, IndexError) as e:
         log_warning(f"Skipping invalid FVGNEW alert values: {e}. Message: {message}")
         return None
@@ -437,7 +444,7 @@ def _parse_fvg_fill_alert(
         top_price = float(parts[1])
         bottom_price = float(parts[2])
 
-        return ParsedZoneFillAlertDict(
+        result = ParsedZoneFillAlertDict(
             type="zone_fill",
             ticker=ticker,
             zone_type=zone_type,
@@ -446,6 +453,10 @@ def _parse_fvg_fill_alert(
             bottom_price=bottom_price,
             source="FVGFILL",
         )
+        # parts: [zone_type, top, bottom, htfLabel, chartTfLabel, runStartIso]
+        if chart_tf := _opt_tf(parts, 4):
+            result["chart_tf"] = chart_tf
+        return result
     except (ValueError, IndexError) as e:
         log_warning(f"Skipping invalid FVGFILL alert values: {e}. Message: {message}")
         return None
