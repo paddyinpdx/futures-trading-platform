@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", overlay=true, max_boxes_count=500, max_lines_count=50, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/50 as utils
+import paddyinpdx/PBUtilsLib/51 as utils
 
 // ============================================================================
 // PURPOSE
@@ -26,242 +26,18 @@ import paddyinpdx/PBUtilsLib/50 as utils
 // published as PBFVGLib (TradingView library) when this logic was shared
 // between fvg-detector.pine (HTF batch search) and fvgrev-monitor.pine (1m
 // bar-by-bar). Both legacy indicators are archived in indicators/archived/.
-// With one consumer, the lib was inlined here for simplicity.
+// Re-extracted into libs/utils.pine so this indicator, linear-regression-channel.pine
+// and pivot-tracker.pine share one reversal kernel (plans/htfmr-to-pine-reversal-mechanism.md).
 
 // ============================================================================
-// FVG TYPES + STATE MACHINE (inlined from former PBFVGLib v5)
+// FVG ZONE + REVERSAL STATE MACHINE — now in PBUtilsLib (imported as `utils`)
 // ============================================================================
-type FvgZone
-    float  low
-    float  high
-    bool   filled
-    float  deepest
-    string tvid
-    int    detectTime
-    bool   isSupply
-
-type RevState
-    int    dir              // 0 = none, 1 = long (demand), -1 = short (supply)
-    float  zoneLow
-    float  zoneHigh
-    string zoneTvid
-    float  extreme
-    float  setupLevel
-    int    setupBar
-    bool   confirmPending
-    float  confirmEntry
-    int    confirmBar
-    bool   alertActive
-    float  alertEntry
-    float  alertExtreme
-    float  alertZoneLow
-    float  alertZoneHigh
-    int    alertDir
-    int    alertBar
-    string alertTvid
-
-new_zone(float zLow, float zHigh, int detectTime, string tvid, bool isSupply) =>
-    FvgZone.new(zLow, zHigh, false, na, tvid, detectTime, isSupply)
-
-new_state() =>
-    RevState.new(0, na, na, na, na, na, -1, false, na, -1, false, na, na, na, na, 0, -1, na)
-
-// Detect a bullish (demand) FVG from a 3-bar pattern: low > high[2].
-detect_bullish(float high2, float low0, int detectTime, string tvid, float minZoneSize) =>
-    FvgZone result = na
-    if low0 > high2 and (low0 - high2) >= minZoneSize
-        result := new_zone(high2, low0, detectTime, tvid, false)
-    result
-
-// Detect a bearish (supply) FVG: high < low[2].
-detect_bearish(float high0, float low2, int detectTime, string tvid, float minZoneSize) =>
-    FvgZone result = na
-    if high0 < low2 and (low2 - high0) >= minZoneSize
-        result := new_zone(high0, low2, detectTime, tvid, true)
-    result
-
-// Penetration tracking + fill detection. Returns true if zone just became filled.
-method update(FvgZone this, float currLow, float currHigh, float fillPct) =>
-    bool justFilled = false
-    if not this.filled
-        if this.isSupply
-            if currHigh >= this.low and currLow <= this.high
-                pen = math.min(currHigh, this.high)
-                if na(this.deepest) or pen > this.deepest
-                    this.deepest := pen
-            fillLevel = this.low + (this.high - this.low) * (fillPct / 100)
-            if currHigh >= fillLevel
-                this.filled := true
-                justFilled := true
-        else
-            if currLow <= this.high and currHigh >= this.low
-                pen = math.max(currLow, this.low)
-                if na(this.deepest) or pen < this.deepest
-                    this.deepest := pen
-            fillLevel = this.high - (this.high - this.low) * (fillPct / 100)
-            if currLow <= fillLevel
-                this.filled := true
-                justFilled := true
-    justFilled
-
-// Entry requires a true tag of the zone boundary (optionally penetrating by
-// zoneEntry points).
-method entry_threshold(FvgZone this, float zoneEntry) =>
-    this.isSupply ? this.low + zoneEntry : this.high - zoneEntry
-
-// Find first unfilled zone meeting its entry threshold for the current bar.
-find_entry_zone(array<FvgZone> zones, float currLow, float currHigh, float zoneEntry, float minZoneSize) =>
-    FvgZone result = na
-    if array.size(zones) > 0
-        for i = 0 to array.size(zones) - 1
-            z = array.get(zones, i)
-            if z.filled
-                continue
-            if (z.high - z.low) >= minZoneSize
-                threshold = z.entry_threshold(zoneEntry)
-                hit = z.isSupply ? (currHigh >= threshold) : (currLow <= threshold)
-                if hit
-                    result := z
-                    break
-    result
-
-method reset_tracking(RevState this) =>
-    this.dir := 0
-    this.zoneLow := na
-    this.zoneHigh := na
-    this.zoneTvid := na
-    this.extreme := na
-    this.setupLevel := na
-    this.setupBar := -1
-
-method reset_confirm(RevState this) =>
-    this.confirmPending := false
-    this.confirmEntry := na
-    this.confirmBar := -1
-
-method reset_alert(RevState this) =>
-    this.alertActive := false
-    this.alertEntry := na
-    this.alertExtreme := na
-    this.alertZoneLow := na
-    this.alertZoneHigh := na
-    this.alertDir := 0
-    this.alertBar := -1
-    this.alertTvid := na
-
-// Try to enter a bullish tracking state. Returns true if newly entered.
-// Direction-scoped: only checks bullishZones. Paired with try_enter_bear so
-// demand and supply tracking proceed independently — restores the parallel
-// trackers the archived fvg-detector.pine had before the unified RevState
-// model collapsed them. See plans/fvg-parallel-trackers.md.
-// NOTE: this.alertActive is intentionally NOT a precondition — a new tracking
-// can begin alongside an active alert. If the new tracking confirms,
-// commit_alert() will overwrite the previous alert (replacement semantics).
-method try_enter_bull(RevState this, array<FvgZone> bullishZones, float currLow, float currHigh, float zoneEntry, float minZoneSize) =>
-    bool entered = false
-    if this.dir == 0 and not this.confirmPending
-        bullZone = find_entry_zone(bullishZones, currLow, currHigh, zoneEntry, minZoneSize)
-        if not na(bullZone)
-            this.dir := 1
-            this.zoneLow := bullZone.low
-            this.zoneHigh := bullZone.high
-            this.zoneTvid := bullZone.tvid
-            this.extreme := currLow
-            this.setupLevel := na
-            this.setupBar := -1
-            entered := true
-    entered
-
-method try_enter_bear(RevState this, array<FvgZone> bearishZones, float currLow, float currHigh, float zoneEntry, float minZoneSize) =>
-    bool entered = false
-    if this.dir == 0 and not this.confirmPending
-        bearZone = find_entry_zone(bearishZones, currLow, currHigh, zoneEntry, minZoneSize)
-        if not na(bearZone)
-            this.dir := -1
-            this.zoneLow := bearZone.low
-            this.zoneHigh := bearZone.high
-            this.zoneTvid := bearZone.tvid
-            this.extreme := currHigh
-            this.setupLevel := na
-            this.setupBar := -1
-            entered := true
-    entered
-
-// Update tracking state. Returns event code:
-//   0 = no event
-//   1 = invalidated  (state reset; caller clears visuals)
-//   2 = setup detected
-//   3 = confirm detected (state.confirmPending = true; caller validates,
-//       then calls commit_alert OR reset_tracking + reset_confirm to suppress)
-method update_tracking(RevState this, float currLow, float currHigh, float currClose, float prevClose, float ema8, int currBar) =>
-    int result = 0
-    if this.dir != 0 and not this.confirmPending
-        if this.dir == 1
-            if currLow <= this.zoneLow
-                this.reset_tracking()
-                result := 1
-            else
-                if currLow < this.extreme
-                    this.extreme := currLow
-                // setupLevel is anchored at the high of the bar where 2/2
-                // first confirmed. It only resets when the EMA streak breaks
-                // (close back below 8 EMA) — not on new extremes. This keeps
-                // the "Confirms long with close above X" target stable while
-                // the 2/2 holds, instead of drifting up each new bar.
-                if not na(this.setupLevel) and currClose <= ema8
-                    this.setupLevel := na
-                    this.setupBar := -1
-                if na(this.setupLevel)
-                    if currClose > ema8 and prevClose > ema8
-                        this.setupLevel := currHigh
-                        this.setupBar := currBar
-                        result := 2
-                else if currClose > this.setupLevel
-                    this.confirmPending := true
-                    this.confirmEntry := this.setupLevel
-                    this.confirmBar := currBar
-                    result := 3
-        else
-            if currHigh >= this.zoneHigh
-                this.reset_tracking()
-                result := 1
-            else
-                if currHigh > this.extreme
-                    this.extreme := currHigh
-                if not na(this.setupLevel) and currClose >= ema8
-                    this.setupLevel := na
-                    this.setupBar := -1
-                if na(this.setupLevel)
-                    if currClose < ema8 and prevClose < ema8
-                        this.setupLevel := currLow
-                        this.setupBar := currBar
-                        result := 2
-                else if currClose < this.setupLevel
-                    this.confirmPending := true
-                    this.confirmEntry := this.setupLevel
-                    this.confirmBar := currBar
-                    result := 3
-    result
-
-// Copies confirm fields to alert fields, marks alertActive, clears tracking
-// so the next try_enter can begin fresh (replacement semantics).
-method commit_alert(RevState this) =>
-    if this.confirmPending
-        this.alertActive := true
-        this.alertEntry := this.confirmEntry
-        this.alertExtreme := this.extreme
-        this.alertZoneLow := this.zoneLow
-        this.alertZoneHigh := this.zoneHigh
-        this.alertDir := this.dir
-        this.alertBar := this.confirmBar
-        this.alertTvid := this.zoneTvid
-        this.reset_confirm()
-        this.reset_tracking()
-
-method cancel(RevState this) =>
-    this.reset_tracking()
-    this.reset_confirm()
-    this.reset_alert()
+// The FvgZone/RevState types, zone detection/fill, and the EMA-2/2 reversal
+// trackers live in libs/utils.pine. Referenced below as utils.FvgZone /
+// utils.RevState / utils.detect_bullish / utils.new_state; the RevState and
+// FvgZone methods (try_enter_bull, update_tracking, commit_alert, cancel,
+// .update(), ...) are called with ordinary method syntax on instances of the
+// imported types.
 
 // ============================================================================
 // LOCAL UDT — pairs zone visuals with library FvgZone
@@ -293,13 +69,11 @@ htfLabel = htfInput == "60" ? "1H" : htfInput == "240" ? "4H" : htfInput + "m"
 // Chart TF label — appended to every alert payload as the LAST field so we
 // can distinguish CSVs generated from different chart resolutions (1m for
 // live, 5m for backfill, etc.) when ingesting into Keryx.
-chartTfLabel = timeframe.period == "1"   ? "1m" :
-               timeframe.period == "3"   ? "3m" :
-               timeframe.period == "5"   ? "5m" :
-               timeframe.period == "15"  ? "15m" :
-               timeframe.period == "30"  ? "30m" :
-               timeframe.period == "60"  ? "1H" :
-               timeframe.period == "240" ? "4H" : timeframe.period
+// Chart TF in payloads is the raw timeframe.period ("1", "5", "60", ...) —
+// standardized across FVG / LRC / Pivot Tracker so Keryx receives one format.
+// (Parser-side: the chart_tf TF-regex must accept bare numerics — owned by the
+// API session.)
+chartTfLabel = timeframe.period
 
 // Hide zone DT/DB/ST/SB labels on 1H+ chart TFs — at those resolutions the
 // labels stack into a wall on the right edge and obscure the zones themselves.
@@ -406,19 +180,19 @@ isNew15mBar = not na(m15Time0) and m15Time0 != m15Time0[1]
 // ============================================================================
 // STATE
 // ============================================================================
-var array<FvgZone> bullishZones = array.new<FvgZone>()
+var array<utils.FvgZone> bullishZones = array.new<utils.FvgZone>()
 var array<ZoneVis>     bullVis      = array.new<ZoneVis>()
-var array<FvgZone> bearishZones = array.new<FvgZone>()
+var array<utils.FvgZone> bearishZones = array.new<utils.FvgZone>()
 var array<ZoneVis>     bearVis      = array.new<ZoneVis>()
 
-var array<FvgZone> bull5mZones = array.new<FvgZone>()
+var array<utils.FvgZone> bull5mZones = array.new<utils.FvgZone>()
 var array<ZoneVis>     bull5mVis   = array.new<ZoneVis>()
-var array<FvgZone> bear5mZones = array.new<FvgZone>()
+var array<utils.FvgZone> bear5mZones = array.new<utils.FvgZone>()
 var array<ZoneVis>     bear5mVis   = array.new<ZoneVis>()
 
-var array<FvgZone> bull15mZones = array.new<FvgZone>()
+var array<utils.FvgZone> bull15mZones = array.new<utils.FvgZone>()
 var array<ZoneVis>     bull15mVis   = array.new<ZoneVis>()
-var array<FvgZone> bear15mZones = array.new<FvgZone>()
+var array<utils.FvgZone> bear15mZones = array.new<utils.FvgZone>()
 var array<ZoneVis>     bear15mVis   = array.new<ZoneVis>()
 
 // Retained filled-zone boxes (visual only, decoupled from the logic arrays
@@ -431,8 +205,8 @@ var int        tradingDayCount = 0
 // Parallel direction trackers. Each handles its own direction's zones; they
 // share only day-level dedup state (alertedZones, todayDirection) and the
 // previous LTF close. See plans/fvg-parallel-trackers.md for the rationale.
-var RevState bullState = new_state()
-var RevState bearState = new_state()
+var utils.RevState bullState = utils.new_state()
+var utils.RevState bearState = utils.new_state()
 // Carry the prior LTF 1m close across chart-bar boundaries. update_tracking()
 // needs prevClose for the "2 consecutive 1m closes above/below EMA" rule.
 // Direction-agnostic — both states use the same prev close.
@@ -639,7 +413,7 @@ if isNewHtfBar and barstate.isconfirmed
     isSessionGap = (htfTime0 - htfTime2) > expectedSpanMs * 2
     if not isSessionGap
         tvid = utils.generate_tvid_seeded(float(htfTime0))
-        bull = detect_bullish(htfHigh2, htfLow0, htfTime0, tvid, minZoneSize)
+        bull = utils.detect_bullish(htfHigh2, htfLow0, htfTime0, tvid, minZoneSize)
         if not na(bull)
             // Anchor at the saved 1m gap-detection bar (the impulse) when
             // available; otherwise fall back to htfTime0[1] (start of Candle
@@ -662,7 +436,7 @@ if isNewHtfBar and barstate.isconfirmed
             fvgNewBullPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(bull.high, "#.##") + "|" + str.tostring(bull.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
             alert(fvgNewBullPayload, alert.freq_once_per_bar)
             utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBullPayload, htfTime0)
-        bear = detect_bearish(htfHigh0, htfLow2, htfTime0, tvid, minZoneSize)
+        bear = utils.detect_bearish(htfHigh0, htfLow2, htfTime0, tvid, minZoneSize)
         if not na(bear)
             bearAnchor = na(pendingHtfBearDetectTime) ? htfTime0[1] : pendingHtfBearDetectTime
             bearLeft   = math.min(bearAnchor, time - minBoxWidthMs)
@@ -688,7 +462,7 @@ if show5mZones and htfInput != "5" and isNew5mBar and barstate.isconfirmed
     isSession5mGap = (m5Time0 - m5Time2) > expected5mSpanMs * 2
     if not isSession5mGap
         tvid5 = utils.generate_tvid_seeded(float(m5Time0))
-        bull5 = detect_bullish(m5High2, m5Low0, m5Time0, tvid5, minZoneSize)
+        bull5 = utils.detect_bullish(m5High2, m5Low0, m5Time0, tvid5, minZoneSize)
         if not na(bull5)
             bull5Anchor = na(pending5mBullDetectTime) ? m5Time0[1] : pending5mBullDetectTime
             bull5Left   = math.min(bull5Anchor, time - minBoxWidthMs)
@@ -703,7 +477,7 @@ if show5mZones and htfInput != "5" and isNew5mBar and barstate.isconfirmed
             array.push(bull5mVis, ZoneVis.new(bx, lblT, lblB, na))
             if enableLogging
                 log.info(">>> ZONE DETECT bullish 5m tvid=" + tvid5 + " low=" + str.tostring(bull5.low, "#.##") + " high=" + str.tostring(bull5.high, "#.##") + " bull5Count=" + str.tostring(array.size(bull5mZones)))
-        bear5 = detect_bearish(m5High0, m5Low2, m5Time0, tvid5, minZoneSize)
+        bear5 = utils.detect_bearish(m5High0, m5Low2, m5Time0, tvid5, minZoneSize)
         if not na(bear5)
             bear5Anchor = na(pending5mBearDetectTime) ? m5Time0[1] : pending5mBearDetectTime
             bear5Left   = math.min(bear5Anchor, time - minBoxWidthMs)
@@ -726,7 +500,7 @@ if show15mZones and htfInput != "15" and isNew15mBar and barstate.isconfirmed
     isSession15mGap = (m15Time0 - m15Time2) > expected15mSpanMs * 2
     if not isSession15mGap
         tvid15 = utils.generate_tvid_seeded(float(m15Time0))
-        bull15 = detect_bullish(m15High2, m15Low0, m15Time0, tvid15, minZoneSize)
+        bull15 = utils.detect_bullish(m15High2, m15Low0, m15Time0, tvid15, minZoneSize)
         if not na(bull15)
             bull15Anchor = na(pending15mBullDetectTime) ? m15Time0[1] : pending15mBullDetectTime
             bull15Left   = math.min(bull15Anchor, time - minBoxWidthMs)
@@ -741,7 +515,7 @@ if show15mZones and htfInput != "15" and isNew15mBar and barstate.isconfirmed
             array.push(bull15mVis, ZoneVis.new(bx, lblT, lblB, na))
             if enableLogging
                 log.info(">>> ZONE DETECT bullish 15m tvid=" + tvid15 + " low=" + str.tostring(bull15.low, "#.##") + " high=" + str.tostring(bull15.high, "#.##") + " bull15Count=" + str.tostring(array.size(bull15mZones)))
-        bear15 = detect_bearish(m15High0, m15Low2, m15Time0, tvid15, minZoneSize)
+        bear15 = utils.detect_bearish(m15High0, m15Low2, m15Time0, tvid15, minZoneSize)
         if not na(bear15)
             bear15Anchor = na(pending15mBearDetectTime) ? m15Time0[1] : pending15mBearDetectTime
             bear15Left   = math.min(bear15Anchor, time - minBoxWidthMs)
@@ -1583,9 +1357,9 @@ if barstate.islast
             label.delete(bullEntryLbl)
         if not na(bullExtremeLbl)
             label.delete(bullExtremeLbl)
-        bullEntryLbl := label.new(rightEdge, bullState.alertEntry, "Confirmed long with close above " + str.tostring(bullState.alertEntry, "#.##"),
+        bullEntryLbl := label.new(rightEdge, bullState.alertEntry, "FVGREV confirmed long with close above " + str.tostring(bullState.alertEntry, "#.##"),
              color=na, textcolor=longEntryColor, style=label.style_label_lower_left, size=size.small)
-        bullExtremeLbl := label.new(rightEdge, bullState.alertExtreme, "Extreme " + str.tostring(bullState.alertExtreme, "#.##") + " for current long",
+        bullExtremeLbl := label.new(rightEdge, bullState.alertExtreme, "FVGREV extreme " + str.tostring(bullState.alertExtreme, "#.##") + " for current long",
              color=na, textcolor=extremeColor, style=label.style_label_upper_left, size=size.small)
     else
         if not na(bullEntryLine)
@@ -1611,9 +1385,9 @@ if barstate.islast
             label.delete(bearEntryLbl)
         if not na(bearExtremeLbl)
             label.delete(bearExtremeLbl)
-        bearEntryLbl := label.new(rightEdgeBe, bearState.alertEntry, "Confirmed short with close below " + str.tostring(bearState.alertEntry, "#.##"),
+        bearEntryLbl := label.new(rightEdgeBe, bearState.alertEntry, "FVGREV confirmed short with close below " + str.tostring(bearState.alertEntry, "#.##"),
              color=na, textcolor=shortEntryColor, style=label.style_label_lower_left, size=size.small)
-        bearExtremeLbl := label.new(rightEdgeBe, bearState.alertExtreme, "Extreme " + str.tostring(bearState.alertExtreme, "#.##") + " for current short",
+        bearExtremeLbl := label.new(rightEdgeBe, bearState.alertExtreme, "FVGREV extreme " + str.tostring(bearState.alertExtreme, "#.##") + " for current short",
              color=na, textcolor=extremeColor, style=label.style_label_upper_left, size=size.small)
     else
         if not na(bearEntryLine)
@@ -1643,7 +1417,7 @@ if barstate.islast
                  color=color.new(color.blue, 40), width=2, extend=extend.right)
         if not na(bullPendingEntryLbl)
             label.delete(bullPendingEntryLbl)
-        bullPendingEntryLbl := label.new(rightEdgeBP, bullEffectiveSetupLevel, "Confirms long with close above " + str.tostring(bullEffectiveSetupLevel, "#.##") + ". Resets if close back below 8 EMA.",
+        bullPendingEntryLbl := label.new(rightEdgeBP, bullEffectiveSetupLevel, "FVGREV confirms long with close above " + str.tostring(bullEffectiveSetupLevel, "#.##") + ". Resets if close back below 8 EMA.",
              color=na, textcolor=color.new(color.blue, 40), style=label.style_label_lower_left, size=size.small)
     else
         if not na(bullPendingEntryLine)
@@ -1664,7 +1438,7 @@ if barstate.islast
                  color=color.new(color.blue, 40), width=2, extend=extend.right)
         if not na(bearPendingEntryLbl)
             label.delete(bearPendingEntryLbl)
-        bearPendingEntryLbl := label.new(rightEdgeBeP, bearEffectiveSetupLevel, "Confirms short with close below " + str.tostring(bearEffectiveSetupLevel, "#.##") + ". Resets if close back above 8 EMA.",
+        bearPendingEntryLbl := label.new(rightEdgeBeP, bearEffectiveSetupLevel, "FVGREV confirms short with close below " + str.tostring(bearEffectiveSetupLevel, "#.##") + ". Resets if close back above 8 EMA.",
              color=na, textcolor=color.new(color.blue, 40), style=label.style_label_lower_left, size=size.small)
     else
         if not na(bearPendingEntryLine)
@@ -1679,7 +1453,7 @@ if barstate.islast
         rightEdgeBE = bar_index + 5
         if not na(bullPendingExtremeLbl)
             label.delete(bullPendingExtremeLbl)
-        bullPendingExtremeLbl := label.new(rightEdgeBE, bullState.extreme, "Pending extreme " + str.tostring(bullState.extreme, "#.##") + " for long",
+        bullPendingExtremeLbl := label.new(rightEdgeBE, bullState.extreme, "FVGREV pending extreme " + str.tostring(bullState.extreme, "#.##") + " for long",
              color=na, textcolor=color.new(extremeColor, 40), style=label.style_label_upper_left, size=size.small)
     else
         if not na(bullPendingExtremeLbl)
@@ -1691,7 +1465,7 @@ if barstate.islast
         rightEdgeBeE = bar_index + 5
         if not na(bearPendingExtremeLbl)
             label.delete(bearPendingExtremeLbl)
-        bearPendingExtremeLbl := label.new(rightEdgeBeE, bearState.extreme, "Pending extreme " + str.tostring(bearState.extreme, "#.##") + " for short",
+        bearPendingExtremeLbl := label.new(rightEdgeBeE, bearState.extreme, "FVGREV pending extreme " + str.tostring(bearState.extreme, "#.##") + " for short",
              color=na, textcolor=color.new(extremeColor, 40), style=label.style_label_upper_left, size=size.small)
     else
         if not na(bearPendingExtremeLbl)

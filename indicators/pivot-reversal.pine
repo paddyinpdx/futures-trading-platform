@@ -1,0 +1,618 @@
+//@version=6
+import paddyinpdx/PBUtilsLib/51 as utils
+indicator('PB Pivot Reversal', overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500)
+
+// ============================================================================
+// PARADIGM (mirrors fvg.pine / linear-regression-channel.pine)
+// ============================================================================
+// Bespoke 1m trade-alert sibling, split out of pivot-tracker.pine. A trade-alert
+// indicator MUST deploy on 1m: the reversal kernel loop is gated by
+// barstate.isconfirmed, so on a 1H chart a confirmed reversal would alert up to
+// an hour late (and intra-hour multiples collapse into one freq_once_per_bar
+// fire). pivot-tracker.pine keeps the higher-TF structural visuals (pivots,
+// weekly, fib, AVWAP) — they'd be noise on 1m. See
+// plans/htfmr-to-pine-reversal-mechanism.md §Phase 2.
+//
+// Deploy on 1m for live; 5m for deep CSV backfill, then 1m to stitch the recent
+// window. HTF pivots come from request.security at the Sweep Timeframe; the raw
+// HTFPVTSWP sweep fires the instant a 1m bar breaches an unswept HTF pivot, and
+// the reversal arms around the swept pivot price right there. Confirmation runs
+// on 1m sub-bars via the shared PBUtilsLib EMA-2/2 kernel (same machine FVGREV /
+// LRCTAG use), emitting a SEPARATE confirmed alert (dual-fire). No slope filter
+// (HTFPVTSWP carries direction, not a band side).
+
+// ============================================================================
+// INPUTS
+// ============================================================================
+sweepTfInput  = input.timeframe('60', 'Sweep Pivot Timeframe', options = ['60', '240'], group = 'Source', tooltip = 'HTF to source pivots for sweep detection (default 1H). The raw HTFPVTSWP sweep AND the reversal arming both trigger when a 1m bar breaches one of these pivots.')
+sweepLeftLen  = input.int(6, 'Sweep Pivot Lookback', group = 'Source', minval = 1)
+sweepRightLen = input.int(6, 'Sweep Pivot Lookahead', group = 'Source', minval = 1)
+
+// ---- Reversal (EMA-2/2 confirmation) ----
+revWidthInput     = input.float(20.0, 'Invalidation Distance (MES base pts)', minval = 5, maxval = 200, group = 'Reversal', tooltip = 'How far past the swept-pivot price the far edge (invalidation) sits, in MES base points (auto-scaled 2.5x for NQ → 20 MES = 50 NQ). If price runs this far beyond the swept pivot before the EMA-2/2 reversal confirms, the setup invalidates. The near edge = the swept pivot price itself; tracking begins at the sweep.')
+confirmSidesInput = input.string('both', 'Confirm Sides', options = ['bullish', 'bearish', 'both'], group = 'Reversal', tooltip = 'Which sweeps can produce a confirmed reversal. both (default) = either; bullish = pivot-low sweeps (long setups); bearish = pivot-high sweeps (short setups).')
+alertOnPending    = input.bool(true, 'Fire pending alert on setup', group = 'Reversal')
+showTable         = input.bool(true, 'Show Status Table', group = 'Reversal')
+tablePosInput     = input.string('Bottom Left', 'Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Reversal')
+showOutcomeMarkers = input.bool(true, 'Show Outcome Markers', group = 'Reversal', tooltip = 'Per-trigger triangle markers that evolve as the setup resolves, for scanning historical outcomes. Hollow △/▽ = triggered (not yet confirmed); filled ▲/▼ = confirmed trade alert. Color: dim dir-color = triggered; bright dir-color = confirmed; light-blue = invalidated before confirm; orange = confirmed but invalidated without ever reaching the MFE threshold (a dud). Up glyph below bar = long (pivot-low sweep); down glyph above bar = short (pivot-high sweep).')
+mfeThreshInput    = input.float(20.0, 'Outcome MFE Threshold (MES base pts)', minval = 1, group = 'Reversal', tooltip = 'Max-favorable-excursion a confirmed alert must reach (auto-scaled 2.5x for NQ) to NOT be flagged orange when later invalidated. 20 MES = 50 NQ.')
+
+upcol = input.color(color.green, 'Long/Short Colors', inline = 'cols', group = 'Reversal')
+dncol = input.color(color.red, '', inline = 'cols', group = 'Reversal')
+
+// ---- Raw sweep alert + HTF pivot visuals ----
+alertOnHtfPivotSweep = input.bool(true, 'Fire HTFPVTSWP webhook on sweep', group = 'Sweep', tooltip = 'On the first breach of each HTF pivot, fire the raw HTFPVTSWP webhook (context/TTS). bullish = pivot LOW taken, bearish = pivot HIGH taken. One alert per pivot.')
+showHtfPivotLines  = input.bool(false, 'Draw HTF Pivot Lines', group = 'Sweep')
+showHtfPivotLabels = input.bool(true, 'Draw HTF Pivot Labels', group = 'Sweep')
+htfPivotColor      = input.color(color.purple, 'HTF Pivot Line/Label Color', group = 'Sweep')
+htfPivotWidth      = input.int(3, 'HTF Pivot Line Width', group = 'Sweep', minval = 1, maxval = 5)
+
+// ---- Logging ----
+enableLogging   = input.bool(false, 'Debug Logging', group = 'Logging', tooltip = 'log.info on every state transition — HTF pivot create, raw sweep, and the reversal machine (arm/re-anchor/setup/confirm/invalidate/resolve). Read it in the Pine Logs panel.')
+use_csv_logging = input.bool(false, 'Generate CSV for Backfill', group = 'Logging', tooltip = 'When on, every HTFPVTSWP fire (raw sweep AND confirmed reversal) is also written to Pine Logs in the Keryx CSV backfill format.')
+
+var TIMEZONE = 'America/Los_Angeles'
+isNQ = str.contains(syminfo.ticker, 'NQ')
+pointScale = isNQ ? 2.5 : 1.0
+// MES-base invalidation/MFE inputs, auto-scaled 2.5x for NQ (NQ moves ~2.5x the
+// points for the same % move). Same scaling as LRC's reversal.
+revWidthPts  = revWidthInput * pointScale
+mfeThreshPts = mfeThreshInput * pointScale
+
+allowBull = confirmSidesInput == 'bullish' or confirmSidesInput == 'both'
+allowBear = confirmSidesInput == 'bearish' or confirmSidesInput == 'both'
+
+chartTfLabel = timeframe.period
+htfLabel = sweepTfInput == '60' ? '1H' : sweepTfInput == '240' ? '4H' : sweepTfInput + 'm'
+
+OM_BLUE = color.new(#29b6f6, 0)
+
+rlog(string msg) =>
+    if enableLogging
+        log.info(msg)
+
+// Visual helpers (local copies of the LRC pattern; DRY-into-utils deferred — see
+// plan §Phase 2). The helper deletes the passed object and returns na; the CALL
+// SITE does the `x := f_del_*(x)` assignment (Pine forbids reassigning script
+// globals inside a function).
+f_del_line(line l) =>
+    if not na(l)
+        line.delete(l)
+    line(na)
+
+f_del_label(label lb) =>
+    if not na(lb)
+        label.delete(lb)
+    label(na)
+
+// Outcome-marker mutation (reassigning the global label var is illegal in a
+// function; creation stays at the call site). Triangle glyphs are PVT identity:
+// hollow △/▽ = not yet confirmed, filled ▲/▼ = confirmed; color carries outcome.
+f_om_set(label lb, string txt, color txtcol) =>
+    if not na(lb)
+        label.set_text(lb, txt)
+        label.set_textcolor(lb, txtcol)
+
+// ============================================================================
+// HTF SWEEP-PIVOT POOL — sourced at the Sweep Timeframe via request.security
+// ============================================================================
+type HtfSweepPivot
+    float price
+    bool  is_high
+    bool  is_swept   = false
+    int   detect_time = na
+    line  htf_line   = na
+    label htf_label  = na
+
+var array<HtfSweepPivot> htfPivots = array.new<HtfSweepPivot>()
+
+// time[sweepRightLen] = the source-TF bar the pivot formed on (ta.pivothigh/low
+// confirm sweepRightLen bars later), so the swept-pivot label can show WHEN the
+// swing actually occurred — matching where it sits on the higher-TF chart.
+[htfPivotHighVal, htfPivotLowVal, htfPivotTime] = request.security(syminfo.tickerid, sweepTfInput, [ta.pivothigh(high, sweepLeftLen, sweepRightLen), ta.pivotlow(low, sweepLeftLen, sweepRightLen), time[sweepRightLen]], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off)
+
+// LTF 1m feed (mirror fvg/LRC). On a 1m chart the array has 1 element per bar;
+// on a 5m backfill chart, 5. Drives 1m-granular breach + reversal confirmation.
+[ltfClose, ltfHigh, ltfLow, ltfEma, ltfTime] = request.security_lower_tf(syminfo.tickerid, '1', [close, high, low, ta.ema(close, 8), time])
+
+// ============================================================================
+// RUN-START CAPTURE (mirrors fvg.pine)
+// ============================================================================
+varip int _runStartedAt = na
+varip string _runStartIso = na
+if barstate.isfirst
+    _runStartedAt := timenow
+    _runStartIso := str.format_time(_runStartedAt, "yyyy-MM-dd'T'HH:mm:ss", TIMEZONE)
+runStartIso = na(_runStartIso) ? '—' : _runStartIso
+
+// ============================================================================
+// REVERSAL STATE (mirrors linear-regression-channel.pine)
+// ============================================================================
+var array<utils.FvgZone> revBullZones = array.new<utils.FvgZone>()
+var array<utils.FvgZone> revBearZones = array.new<utils.FvgZone>()
+var utils.RevState bullState = utils.new_state()
+var utils.RevState bearState = utils.new_state()
+var float prevLtfClose = na
+
+var float bearSetupSwept     = na
+var float bearSetupNearEdge  = na
+var float bearSetupFarEdge   = na
+var int   bearSetupDetectTime = na
+var int   bearSweptPivotTime = na
+var int   bearSetupArmBar    = na
+var string bearAlertId       = na
+var int   bearAlertCommitTime = na
+
+var float bullSetupSwept     = na
+var float bullSetupNearEdge  = na
+var float bullSetupFarEdge   = na
+var int   bullSetupDetectTime = na
+var int   bullSweptPivotTime = na
+var int   bullSetupArmBar    = na
+var string bullAlertId       = na
+var int   bullAlertCommitTime = na
+
+var line bearEntryLine   = na
+var line bearExtremeLine = na
+var line bullEntryLine   = na
+var line bullExtremeLine = na
+var line bearInvalLine   = na
+var line bullInvalLine   = na
+var line bearSweptLine   = na
+var line bullSweptLine   = na
+var label bearInvalLbl   = na
+var label bearEntryLbl   = na
+var label bearExtremeLbl = na
+var label bearSweptLbl   = na
+var label bullInvalLbl   = na
+var label bullEntryLbl   = na
+var label bullExtremeLbl = na
+var label bullSweptLbl   = na
+
+// Outcome markers — one per direction, born at ARM, mutated in place as the
+// setup resolves. `*OmPhase`: 0 = none/resolved, 1 = triggered (armed, pre-
+// confirm), 2 = confirmed/MFE-watch. Tracked INDEPENDENT of showOutcomeMarkers
+// because it gates arming (one setup per episode). See
+// feedback_reversal_outcome_markers.
+var label bearOmLabel   = na
+var int   bearOmPhase   = 0
+var float bearOmEntry   = na
+var float bearOmFarEdge = na
+var bool  bearOmMfeHit  = false
+var label bullOmLabel   = na
+var int   bullOmPhase   = 0
+var float bullOmEntry   = na
+var float bullOmFarEdge = na
+var bool  bullOmMfeHit  = false
+
+revZoneEntry = -1.0  // tolerance: allow tagging 1pt outside the near edge (matches fvg/LRC)
+
+// ============================================================================
+// HTF PIVOT CREATION + EVICTION (chart-bar level)
+// ============================================================================
+if barstate.isconfirmed
+    if not na(htfPivotHighVal)
+        // Freshness guard: a pivot that confirms while price is ALREADY above it
+        // (ta.pivothigh confirms sweepRightLen bars after the high forms, so in a
+        // rally the level can be hundreds of pts below market by the time it lands)
+        // is a level price already left behind — mark it swept at birth so it fires
+        // no raw sweep and arms no reversal. Only pivots price rises to meet AFTER
+        // they enter the pool count as fresh sweeps.
+        bornSweptH = high >= htfPivotHighVal
+        newHigh = HtfSweepPivot.new(price = htfPivotHighVal, is_high = true, is_swept = bornSweptH, detect_time = htfPivotTime)
+        if showHtfPivotLines
+            newHigh.htf_line := line.new(bar_index, htfPivotHighVal, bar_index + 1, htfPivotHighVal, color = bornSweptH ? color.new(htfPivotColor, 30) : htfPivotColor, width = htfPivotWidth, style = bornSweptH ? line.style_dotted : line.style_solid, extend = bornSweptH ? extend.none : extend.right)
+        if showHtfPivotLabels
+            newHigh.htf_label := label.new(bar_index, htfPivotHighVal, (bornSweptH ? '🧹 ' : '') + htfLabel + ' ' + str.tostring(htfPivotHighVal, format.mintick), style = label.style_none, textcolor = dncol, size = size.small)
+        array.push(htfPivots, newHigh)
+        rlog('>>> HTF PIVOT NEW dir=H price=' + str.tostring(htfPivotHighVal, '#.##') + (bornSweptH ? ' (born-swept: price already past, no arm)' : '') + ' poolCount=' + str.tostring(array.size(htfPivots)))
+    if not na(htfPivotLowVal)
+        // Freshness guard (mirror of the high block): a low pivot that confirms with
+        // price already below it is a stale level — swept at birth, no arm/alert.
+        bornSweptL = low <= htfPivotLowVal
+        newLow = HtfSweepPivot.new(price = htfPivotLowVal, is_high = false, is_swept = bornSweptL, detect_time = htfPivotTime)
+        if showHtfPivotLines
+            newLow.htf_line := line.new(bar_index, htfPivotLowVal, bar_index + 1, htfPivotLowVal, color = bornSweptL ? color.new(htfPivotColor, 30) : htfPivotColor, width = htfPivotWidth, style = bornSweptL ? line.style_dotted : line.style_solid, extend = bornSweptL ? extend.none : extend.right)
+        if showHtfPivotLabels
+            newLow.htf_label := label.new(bar_index, htfPivotLowVal, (bornSweptL ? '🧹 ' : '') + htfLabel + ' ' + str.tostring(htfPivotLowVal, format.mintick), style = label.style_none, textcolor = upcol, size = size.small)
+        array.push(htfPivots, newLow)
+        rlog('>>> HTF PIVOT NEW dir=L price=' + str.tostring(htfPivotLowVal, '#.##') + (bornSweptL ? ' (born-swept: price already past, no arm)' : '') + ' poolCount=' + str.tostring(array.size(htfPivots)))
+    while array.size(htfPivots) > 30
+        evicted = array.shift(htfPivots)
+        if not na(evicted.htf_line)
+            line.delete(evicted.htf_line)
+        if not na(evicted.htf_label)
+            label.delete(evicted.htf_label)
+
+// ============================================================================
+// 1m LOOP — breach detection (raw sweep + arm) + reversal kernel
+// ============================================================================
+float sweepBullPrice = na
+float sweepBearPrice = na
+if barstate.isconfirmed
+    ltfSize = array.size(ltfClose)
+    if ltfSize > 0
+        for li = 0 to ltfSize - 1
+            bClose = array.get(ltfClose, li)
+            bHigh  = array.get(ltfHigh, li)
+            bLow   = array.get(ltfLow, li)
+            bEma   = array.get(ltfEma, li)
+            bTime  = array.get(ltfTime, li)
+            prevClose = na(prevLtfClose) ? bClose : prevLtfClose
+
+            // ---- 1m-granular breach detection over the HTF pool ----
+            // Each unswept pivot fires its raw sweep exactly once (first 1m bar
+            // that reaches it) and, if its direction is enabled and idle, arms a
+            // reversal episode around the swept price. bullish = pivot-LOW swept
+            // → long; bearish = pivot-HIGH swept → short.
+            poolSize = array.size(htfPivots)
+            if poolSize > 0
+                for pj = 0 to poolSize - 1
+                    p = array.get(htfPivots, pj)
+                    if not p.is_swept
+                        sweptNow = (p.is_high and bHigh >= p.price) or (not p.is_high and bLow <= p.price)
+                        if sweptNow
+                            p.is_swept := true
+                            sweepDir = p.is_high ? 'bearish' : 'bullish'
+                            sweepTvid = utils.generate_tvid_seeded(float(bTime))
+                            sweepPayload = 'HTFPVTSWP|' + sweepTvid + '|' + syminfo.ticker + '|' + sweepDir + '|' + str.tostring(p.price) + '|' + htfLabel
+                            if alertOnHtfPivotSweep
+                                alert(sweepPayload, alert.freq_once_per_bar)
+                                utils.log_trade_alert(use_csv_logging, 'All', 0, 0, sweepPayload, bTime)
+                            if p.is_high
+                                sweepBearPrice := na(sweepBearPrice) ? p.price : math.max(sweepBearPrice, p.price)
+                            else
+                                sweepBullPrice := na(sweepBullPrice) ? p.price : math.min(sweepBullPrice, p.price)
+                            if not na(p.htf_line)
+                                line.set_extend(p.htf_line, extend.none)
+                                line.set_x2(p.htf_line, bar_index)
+                                line.set_style(p.htf_line, line.style_dotted)
+                                line.set_color(p.htf_line, color.new(htfPivotColor, 30))
+                            if not na(p.htf_label)
+                                label.set_text(p.htf_label, '🧹 ' + htfLabel + ' ' + str.tostring(p.price, format.mintick))
+                            rlog('>>> HTF SWEEP dir=' + (p.is_high ? 'BEAR' : 'BULL') + ' level=' + str.tostring(p.price, '#.##') + ' time=' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                            // -- ARM reversal episode around the swept pivot --
+                            // One setup per episode (same gate as LRC): suppress a
+                            // new arm while a same-direction setup is live (tracking
+                            // OR OmPhase 1/2). Do NOT use alertActive — it never
+                            // clears, which would permanently lock the direction.
+                            // Arm when the direction is free OR RE-ANCHOR when a setup is still
+                            // pending (OmPhase == 1) — a rally sweeps pivot highs in ascending
+                            // order, and we want the pending short to ride up to the most recent
+                            // swept pivot rather than lock onto the first (lowest) one. Confirmed
+                            // (OmPhase == 2) is locked.
+                            if not p.is_high and allowBull and bullOmPhase != 2
+                                bullReanchor = bullOmPhase == 1
+                                bullNear = p.price
+                                bullFar  = p.price - revWidthPts
+                                array.clear(revBullZones)
+                                array.push(revBullZones, utils.new_zone(bullFar, bullNear, bTime, utils.generate_tvid_seeded(float(bTime)), false))
+                                bullState.reset_tracking()
+                                bullState.reset_confirm()
+                                bullSetupSwept     := p.price
+                                bullSetupNearEdge  := bullNear
+                                bullSetupFarEdge   := bullFar
+                                bullSetupDetectTime := bTime
+                                bullSweptPivotTime := p.detect_time
+                                bullSetupArmBar    := bar_index
+                                bullOmPhase   := 1
+                                bullOmEntry   := na
+                                bullOmFarEdge := bullFar
+                                bullOmMfeHit  := false
+                                if showOutcomeMarkers
+                                    // Re-anchor supersedes the prior PENDING marker (an intermediate
+                                    // pivot in the rally, never a real setup) — delete it. A fresh arm
+                                    // leaves prior RESOLVED markers intact as on-chart history.
+                                    if bullReanchor
+                                        bullOmLabel := f_del_label(bullOmLabel)
+                                    bullOmLabel := label.new(bar_index, low, '△', color = na, textcolor = color.new(upcol, 50), style = label.style_label_up, size = size.large)
+                                rlog('>>> ' + (bullReanchor ? 'RE-ANCHOR' : 'ARM') + ' bull (pivot-low sweep) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' price=' + str.tostring(p.price, '#.##') + ' far=' + str.tostring(bullFar, '#.##'))
+                            // Arm when free OR RE-ANCHOR while pending (see bull block) — ride a
+                            // rally's successive pivot-high sweeps up to the most recent one.
+                            if p.is_high and allowBear and bearOmPhase != 2
+                                bearReanchor = bearOmPhase == 1
+                                bearNear = p.price
+                                bearFar  = p.price + revWidthPts
+                                array.clear(revBearZones)
+                                array.push(revBearZones, utils.new_zone(bearNear, bearFar, bTime, utils.generate_tvid_seeded(float(bTime)), true))
+                                bearState.reset_tracking()
+                                bearState.reset_confirm()
+                                bearSetupSwept     := p.price
+                                bearSetupNearEdge  := bearNear
+                                bearSetupFarEdge   := bearFar
+                                bearSetupDetectTime := bTime
+                                bearSweptPivotTime := p.detect_time
+                                bearSetupArmBar    := bar_index
+                                bearOmPhase   := 1
+                                bearOmEntry   := na
+                                bearOmFarEdge := bearFar
+                                bearOmMfeHit  := false
+                                if showOutcomeMarkers
+                                    if bearReanchor
+                                        bearOmLabel := f_del_label(bearOmLabel)
+                                    bearOmLabel := label.new(bar_index, high, '▽', color = na, textcolor = color.new(dncol, 50), style = label.style_label_down, size = size.large)
+                                rlog('>>> ' + (bearReanchor ? 'RE-ANCHOR' : 'ARM') + ' bear (pivot-high sweep) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' price=' + str.tostring(p.price, '#.##') + ' far=' + str.tostring(bearFar, '#.##'))
+
+            // ---- BULL kernel (pivot-low sweep → long) ----
+            bullDirPre = bullState.dir
+            bullState.try_enter_bull(revBullZones, bLow, bHigh, revZoneEntry, 0.01)
+            if bullDirPre == 0 and bullState.dir != 0
+                rlog('>>> ENTER bull tracking at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' bLow=' + str.tostring(bLow, '#.##') + ' near=' + str.tostring(bullSetupNearEdge, '#.##'))
+            bullEvent = bullState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
+            if bullEvent != 0
+                rlog('>>> EVENT bull=' + (bullEvent == 1 ? 'INVALIDATED' : bullEvent == 2 ? 'SETUP' : 'CONFIRM') + ' setupLevel=' + (na(bullState.setupLevel) ? 'na' : str.tostring(bullState.setupLevel, '#.##')) + ' at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+            if bullEvent == 2 and alertOnPending
+                alert('Pending ' + syminfo.ticker + ' HTFPVTSWP long, confirms above ' + str.tostring(bullState.setupLevel, '#.##') + ' from ' + htfLabel + ' pivot-low sweep.', alert.freq_once_per_bar)
+            if bullEvent == 1
+                array.clear(revBullZones)
+                bullEntryLine := f_del_line(bullEntryLine)
+                bullExtremeLine := f_del_line(bullExtremeLine)
+                if bullOmPhase == 1
+                    f_om_set(bullOmLabel, '△', OM_BLUE)
+                    bullOmPhase := 0
+            if bullEvent == 3
+                bullState.commit_alert()
+                bullAlertId := utils.generate_tvid()
+                bullAlertCommitTime := bTime
+                bullRevTs = str.format_time(bTime, 'HH:mm', TIMEZONE)
+                bullRevPayload = 'HTFPVTSWP|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullState.alertExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullSetupFarEdge, '#.##') + '|' + bullRevTs + '|' + str.tostring(bullSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel + '|' + runStartIso
+                alert(bullRevPayload, alert.freq_once_per_bar)
+                utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bullRevPayload, bTime)
+                bullEntryLine := f_del_line(bullEntryLine)
+                bullExtremeLine := f_del_line(bullExtremeLine)
+                bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry, color = upcol, width = 2, extend = extend.right)
+                bullExtremeLine := line.new(bar_index, bullState.alertExtreme, bar_index + 1, bullState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
+                f_om_set(bullOmLabel, '▲', upcol)
+                bullOmPhase := 2
+                bullOmEntry := bullState.alertEntry
+                bullOmMfeHit := false
+                rlog('>>> CONFIRM-FIRE bull entry=' + str.tostring(bullState.alertEntry, '#.##') + ' extreme=' + str.tostring(bullState.alertExtreme, '#.##') + ' id=' + bullAlertId)
+                array.clear(revBullZones)
+            // Post-confirm MFE watch: episode ENDS on MFE-hit (worked, stays ▲) or
+            // a close back through the far edge (dud if MFE never hit). Resolving
+            // (OmPhase := 0) frees the direction for the next arm.
+            if bullOmPhase == 2
+                if not bullOmMfeHit and (bHigh - bullOmEntry) >= mfeThreshPts
+                    bullOmMfeHit := true
+                    bullOmPhase := 0
+                    bullEntryLine := f_del_line(bullEntryLine)
+                    bullExtremeLine := f_del_line(bullExtremeLine)
+                    rlog('>>> RESOLVE bull MFE-hit (worked, stays ▲) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                else if bClose <= bullOmFarEdge
+                    if not bullOmMfeHit
+                        f_om_set(bullOmLabel, '▲', color.orange)
+                    bullOmPhase := 0
+                    bullEntryLine := f_del_line(bullEntryLine)
+                    bullExtremeLine := f_del_line(bullExtremeLine)
+                    rlog('>>> RESOLVE bull ' + (bullOmMfeHit ? 'invalidated-after-MFE (stays ▲)' : 'DUD (orange ▲)') + ' at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+
+            // ---- BEAR kernel (pivot-high sweep → short) ----
+            bearDirPre = bearState.dir
+            bearState.try_enter_bear(revBearZones, bLow, bHigh, revZoneEntry, 0.01)
+            if bearDirPre == 0 and bearState.dir != 0
+                rlog('>>> ENTER bear tracking at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' bHigh=' + str.tostring(bHigh, '#.##') + ' near=' + str.tostring(bearSetupNearEdge, '#.##'))
+            bearEvent = bearState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
+            if bearEvent != 0
+                rlog('>>> EVENT bear=' + (bearEvent == 1 ? 'INVALIDATED' : bearEvent == 2 ? 'SETUP' : 'CONFIRM') + ' setupLevel=' + (na(bearState.setupLevel) ? 'na' : str.tostring(bearState.setupLevel, '#.##')) + ' at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+            if bearEvent == 2 and alertOnPending
+                alert('Pending ' + syminfo.ticker + ' HTFPVTSWP short, confirms below ' + str.tostring(bearState.setupLevel, '#.##') + ' from ' + htfLabel + ' pivot-high sweep.', alert.freq_once_per_bar)
+            if bearEvent == 1
+                array.clear(revBearZones)
+                bearEntryLine := f_del_line(bearEntryLine)
+                bearExtremeLine := f_del_line(bearExtremeLine)
+                if bearOmPhase == 1
+                    f_om_set(bearOmLabel, '▽', OM_BLUE)
+                    bearOmPhase := 0
+            if bearEvent == 3
+                bearState.commit_alert()
+                bearAlertId := utils.generate_tvid()
+                bearAlertCommitTime := bTime
+                bearRevTs = str.format_time(bTime, 'HH:mm', TIMEZONE)
+                bearRevPayload = 'HTFPVTSWP|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearState.alertExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearSetupFarEdge, '#.##') + '|' + bearRevTs + '|' + str.tostring(bearSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel + '|' + runStartIso
+                alert(bearRevPayload, alert.freq_once_per_bar)
+                utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bearRevPayload, bTime)
+                bearEntryLine := f_del_line(bearEntryLine)
+                bearExtremeLine := f_del_line(bearExtremeLine)
+                bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry, color = dncol, width = 2, extend = extend.right)
+                bearExtremeLine := line.new(bar_index, bearState.alertExtreme, bar_index + 1, bearState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
+                f_om_set(bearOmLabel, '▼', dncol)
+                bearOmPhase := 2
+                bearOmEntry := bearState.alertEntry
+                bearOmMfeHit := false
+                rlog('>>> CONFIRM-FIRE bear entry=' + str.tostring(bearState.alertEntry, '#.##') + ' extreme=' + str.tostring(bearState.alertExtreme, '#.##') + ' id=' + bearAlertId)
+                array.clear(revBearZones)
+            if bearOmPhase == 2
+                if not bearOmMfeHit and (bearOmEntry - bLow) >= mfeThreshPts
+                    bearOmMfeHit := true
+                    bearOmPhase := 0
+                    bearEntryLine := f_del_line(bearEntryLine)
+                    bearExtremeLine := f_del_line(bearExtremeLine)
+                    rlog('>>> RESOLVE bear MFE-hit (worked, stays ▼) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                else if bClose >= bearOmFarEdge
+                    if not bearOmMfeHit
+                        f_om_set(bearOmLabel, '▼', color.orange)
+                    bearOmPhase := 0
+                    bearEntryLine := f_del_line(bearEntryLine)
+                    bearExtremeLine := f_del_line(bearExtremeLine)
+                    rlog('>>> RESOLVE bear ' + (bearOmMfeHit ? 'invalidated-after-MFE (stays ▼)' : 'DUD (orange ▼)') + ' at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+
+            prevLtfClose := bClose
+
+// ============================================================================
+// INVALIDATION LINES — yellow far-edge line while a setup is live (episode-gated)
+// ============================================================================
+// "Live" follows the EPISODE (armed/tracking or post-confirm MFE watch), not
+// alertActive — alertActive never clears, so testing it would redraw the line
+// forever after the first confirm, anchored at an ever-receding bar (which on a
+// 1m chart eventually exceeds line.new's bar-index distance cap and throws). The
+// anchor is also clamped for long tracking episodes; the line is horizontal +
+// extend.right so a clamped start is cosmetically harmless.
+if barstate.islast
+    bearLive = bearState.dir != 0 or bearOmPhase == 1 or bearOmPhase == 2
+    bearInvalLine := f_del_line(bearInvalLine)
+    bearInvalLbl := f_del_label(bearInvalLbl)
+    bearEntryLbl := f_del_label(bearEntryLbl)
+    bearExtremeLbl := f_del_label(bearExtremeLbl)
+    bearSweptLine := f_del_line(bearSweptLine)
+    bearSweptLbl := f_del_label(bearSweptLbl)
+    if bearLive and not na(bearSetupFarEdge)
+        bearAnchorRaw = bearOmPhase == 2 ? bearState.alertBar : bearSetupArmBar
+        bearAnchor = na(bearAnchorRaw) ? bar_index : int(math.max(bearAnchorRaw, bar_index - 5000))
+        bearInvalLine := line.new(bearAnchor, bearSetupFarEdge, bar_index, bearSetupFarEdge, color = color.yellow, width = 2, extend = extend.right)
+        bearInvalLbl := label.new(bar_index, bearSetupFarEdge, 'HTFPVTSWP invalidated above ' + str.tostring(bearSetupFarEdge, '#.##'), color = na, textcolor = color.yellow, style = label.style_label_lower_left, size = size.small)
+        bearSweptLine := line.new(bearAnchor, bearSetupSwept, bar_index, bearSetupSwept, color = color.gray, width = 1, extend = extend.right)
+        bearSweptLbl := label.new(bar_index, bearSetupSwept, 'HTFPVTSWP swept ' + htfLabel + ' pivot ' + str.tostring(bearSetupSwept, '#.##') + ' (' + (na(bearSweptPivotTime) ? '—' : str.format_time(bearSweptPivotTime, 'MM/dd HH:mm', TIMEZONE)) + ')', color = na, textcolor = color.gray, style = label.style_label_lower_left, size = size.small)
+        if bearOmPhase == 2
+            bearEntryLbl := label.new(bar_index, bearState.alertEntry, 'HTFPVTSWP confirmed short with close below ' + str.tostring(bearState.alertEntry, '#.##'), color = na, textcolor = dncol, style = label.style_label_lower_left, size = size.small)
+            bearExtremeLbl := label.new(bar_index, bearState.alertExtreme, 'HTFPVTSWP extreme ' + str.tostring(bearState.alertExtreme, '#.##') + ' for current short', color = na, textcolor = color.orange, style = label.style_label_upper_left, size = size.small)
+
+    bullLive = bullState.dir != 0 or bullOmPhase == 1 or bullOmPhase == 2
+    bullInvalLine := f_del_line(bullInvalLine)
+    bullInvalLbl := f_del_label(bullInvalLbl)
+    bullEntryLbl := f_del_label(bullEntryLbl)
+    bullExtremeLbl := f_del_label(bullExtremeLbl)
+    bullSweptLine := f_del_line(bullSweptLine)
+    bullSweptLbl := f_del_label(bullSweptLbl)
+    if bullLive and not na(bullSetupFarEdge)
+        bullAnchorRaw = bullOmPhase == 2 ? bullState.alertBar : bullSetupArmBar
+        bullAnchor = na(bullAnchorRaw) ? bar_index : int(math.max(bullAnchorRaw, bar_index - 5000))
+        bullInvalLine := line.new(bullAnchor, bullSetupFarEdge, bar_index, bullSetupFarEdge, color = color.yellow, width = 2, extend = extend.right)
+        bullInvalLbl := label.new(bar_index, bullSetupFarEdge, 'HTFPVTSWP invalidated below ' + str.tostring(bullSetupFarEdge, '#.##'), color = na, textcolor = color.yellow, style = label.style_label_upper_left, size = size.small)
+        bullSweptLine := line.new(bullAnchor, bullSetupSwept, bar_index, bullSetupSwept, color = color.gray, width = 1, extend = extend.right)
+        bullSweptLbl := label.new(bar_index, bullSetupSwept, 'HTFPVTSWP swept ' + htfLabel + ' pivot ' + str.tostring(bullSetupSwept, '#.##') + ' (' + (na(bullSweptPivotTime) ? '—' : str.format_time(bullSweptPivotTime, 'MM/dd HH:mm', TIMEZONE)) + ')', color = na, textcolor = color.gray, style = label.style_label_upper_left, size = size.small)
+        if bullOmPhase == 2
+            bullEntryLbl := label.new(bar_index, bullState.alertEntry, 'HTFPVTSWP confirmed long with close above ' + str.tostring(bullState.alertEntry, '#.##'), color = na, textcolor = upcol, style = label.style_label_lower_left, size = size.small)
+            bullExtremeLbl := label.new(bar_index, bullState.alertExtreme, 'HTFPVTSWP extreme ' + str.tostring(bullState.alertExtreme, '#.##') + ' for current long', color = na, textcolor = color.orange, style = label.style_label_upper_left, size = size.small)
+
+// ============================================================================
+// STATUS TABLE (trigger-centric)
+// ============================================================================
+f_fmt_time(int t) => na(t) ? '—' : str.format_time(t, 'yy/MM/dd HH:mm', TIMEZONE)
+
+f_table_pos(string s) =>
+    s == 'Top Left' ? position.top_left : s == 'Top Center' ? position.top_center : s == 'Top Right' ? position.top_right : s == 'Middle Left' ? position.middle_left : s == 'Middle Center' ? position.middle_center : s == 'Middle Right' ? position.middle_right : s == 'Bottom Center' ? position.bottom_center : s == 'Bottom Right' ? position.bottom_right : position.bottom_left
+
+// Chart-level 8-EMA + EMA-streak/risk math, shared shape with fvg.pine's table
+// (same 2/2 confirm machine). On the 1m deployment chartEma8 = the 1m 8-EMA.
+chartEma8 = ta.ema(close, 8)
+f_risk_clr(float r) => na(r) ? color.new(color.black, 30) : r > 24 * pointScale ? color.red : r > 16 * pointScale ? color.blue : color.green
+
+var table monitorTable = na
+if showTable and barstate.islast
+    monitorTable := table.new(f_table_pos(tablePosInput), 2, 30, bgcolor = color.white, frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
+    table.clear(monitorTable, 0, 0, 1, 29)
+
+    // Liveness reads the episode (OmPhase), not alertActive (never clears).
+    isBullActive = bullOmPhase == 2
+    isBullPending = bullOmPhase == 1
+    isBearActive = bearOmPhase == 2
+    isBearPending = bearOmPhase == 1
+    anyActivity = isBullActive or isBullPending or isBearActive or isBearPending
+
+    // EMA-streak count toward the 2/2 confirm + previewed setupLevel (fvg.pine parity).
+    bullBars = na(bullSetupArmBar) ? 0 : bar_index - bullSetupArmBar
+    bearBars = na(bearSetupArmBar) ? 0 : bar_index - bearSetupArmBar
+    above2 = close > chartEma8 ? (bullBars >= 1 and close[1] > chartEma8[1] ? 2 : 1) : 0
+    below2 = close < chartEma8 ? (bearBars >= 1 and close[1] < chartEma8[1] ? 2 : 1) : 0
+    bullEff = na(bullState.setupLevel) ? (isBullPending and above2 == 2 ? high : float(na)) : bullState.setupLevel
+    bearEff = na(bearState.setupLevel) ? (isBearPending and below2 == 2 ? low : float(na)) : bearState.setupLevel
+
+    headerText = anyActivity ? 'ACTIVE' : 'Idle'
+    headerBg = anyActivity ? color.new(color.green, 60) : color.new(color.gray, 60)
+    table.cell(monitorTable, 0, 0, 'Pivot Reversal', text_size = size.small)
+    table.cell(monitorTable, 1, 0, headerText, text_color = color.black, bgcolor = headerBg, text_size = size.small)
+
+    int rc = 1
+    dividerBg = color.new(color.gray, 50)
+
+    if isBearPending or isBearActive
+        statusTxt = isBearActive ? 'ACTIVE' : 'PENDING'
+        statusBg = isBearActive ? color.new(color.green, 60) : color.new(color.blue, 60)
+        table.cell(monitorTable, 0, rc,     'Short trigger', text_size = size.small)
+        table.cell(monitorTable, 1, rc,     'Pivot-high sweep @ ' + str.tostring(bearSetupSwept, '#.##'), text_color = dncol, text_size = size.small)
+        table.cell(monitorTable, 0, rc + 1, 'Swept at', text_size = size.small)
+        table.cell(monitorTable, 1, rc + 1, f_fmt_time(bearSetupDetectTime), text_size = size.small)
+        table.cell(monitorTable, 0, rc + 2, 'Invalidated above', text_size = size.small)
+        table.cell(monitorTable, 1, rc + 2, str.tostring(bearSetupFarEdge, '#.##'), text_color = color.yellow, text_size = size.small)
+        table.cell(monitorTable, 0, rc + 3, 'Alert Status', text_size = size.small)
+        table.cell(monitorTable, 1, rc + 3, statusTxt, text_color = color.black, bgcolor = statusBg, text_size = size.small)
+        table.cell(monitorTable, 0, rc + 4, 'Alert TVID', text_size = size.small)
+        table.cell(monitorTable, 1, rc + 4, na(bearAlertId) ? '—' : bearAlertId, bgcolor = color.new(dncol, 60), text_size = size.small)
+        table.cell(monitorTable, 0, rc + 5, 'Confirmed at', text_size = size.small)
+        table.cell(monitorTable, 1, rc + 5, isBearActive ? f_fmt_time(bearAlertCommitTime) : '—', text_size = size.small)
+        int br = rc + 6
+        if isBearActive
+            bearRisk = bearState.alertExtreme - bearState.alertEntry
+            table.cell(monitorTable, 0, br, 'Closed below', text_size = size.small)
+            table.cell(monitorTable, 1, br, str.tostring(bearState.alertEntry, '#.##'), text_color = dncol, text_size = size.small)
+            table.cell(monitorTable, 0, br + 1, 'Extreme', text_size = size.small)
+            table.cell(monitorTable, 1, br + 1, str.tostring(bearState.alertExtreme, '#.##'), text_color = color.orange, text_size = size.small)
+            table.cell(monitorTable, 0, br + 2, 'Risk Points', text_size = size.small)
+            table.cell(monitorTable, 1, br + 2, str.tostring(bearRisk, '#.##'), text_color = f_risk_clr(bearRisk), text_size = size.small)
+            br := br + 3
+        else
+            bearRisk = na(bearEff) or na(bearState.extreme) ? na : bearState.extreme - bearEff
+            table.cell(monitorTable, 0, br, 'Close < 8 EMA', text_size = size.small)
+            table.cell(monitorTable, 1, br, str.tostring(below2) + '/2', text_color = below2 == 2 ? color.green : color.new(color.black, 30), text_size = size.small)
+            table.cell(monitorTable, 0, br + 1, 'Close below', text_size = size.small)
+            table.cell(monitorTable, 1, br + 1, na(bearEff) ? '—' : str.tostring(bearEff, '#.##') + ' confirms', text_color = dncol, text_size = size.small)
+            table.cell(monitorTable, 0, br + 2, 'Extreme', text_size = size.small)
+            table.cell(monitorTable, 1, br + 2, na(bearState.extreme) ? '—' : str.tostring(bearState.extreme, '#.##'), text_color = color.orange, text_size = size.small)
+            table.cell(monitorTable, 0, br + 3, 'Risk Points', text_size = size.small)
+            table.cell(monitorTable, 1, br + 3, na(bearRisk) ? '—' : str.tostring(bearRisk, '#.##'), text_color = f_risk_clr(bearRisk), text_size = size.small)
+            br := br + 4
+        rc := br
+        table.cell(monitorTable, 0, rc, '', bgcolor = dividerBg, text_size = size.small)
+        table.cell(monitorTable, 1, rc, '', bgcolor = dividerBg, text_size = size.small)
+        rc := rc + 1
+
+    if isBullPending or isBullActive
+        statusTxt = isBullActive ? 'ACTIVE' : 'PENDING'
+        statusBg = isBullActive ? color.new(color.green, 60) : color.new(color.blue, 60)
+        table.cell(monitorTable, 0, rc,     'Long trigger', text_size = size.small)
+        table.cell(monitorTable, 1, rc,     'Pivot-low sweep @ ' + str.tostring(bullSetupSwept, '#.##'), text_color = upcol, text_size = size.small)
+        table.cell(monitorTable, 0, rc + 1, 'Swept at', text_size = size.small)
+        table.cell(monitorTable, 1, rc + 1, f_fmt_time(bullSetupDetectTime), text_size = size.small)
+        table.cell(monitorTable, 0, rc + 2, 'Invalidated below', text_size = size.small)
+        table.cell(monitorTable, 1, rc + 2, str.tostring(bullSetupFarEdge, '#.##'), text_color = color.yellow, text_size = size.small)
+        table.cell(monitorTable, 0, rc + 3, 'Alert Status', text_size = size.small)
+        table.cell(monitorTable, 1, rc + 3, statusTxt, text_color = color.black, bgcolor = statusBg, text_size = size.small)
+        table.cell(monitorTable, 0, rc + 4, 'Alert TVID', text_size = size.small)
+        table.cell(monitorTable, 1, rc + 4, na(bullAlertId) ? '—' : bullAlertId, bgcolor = color.new(upcol, 60), text_size = size.small)
+        table.cell(monitorTable, 0, rc + 5, 'Confirmed at', text_size = size.small)
+        table.cell(monitorTable, 1, rc + 5, isBullActive ? f_fmt_time(bullAlertCommitTime) : '—', text_size = size.small)
+        int lr = rc + 6
+        if isBullActive
+            bullRisk = bullState.alertEntry - bullState.alertExtreme
+            table.cell(monitorTable, 0, lr, 'Closed above', text_size = size.small)
+            table.cell(monitorTable, 1, lr, str.tostring(bullState.alertEntry, '#.##'), text_color = upcol, text_size = size.small)
+            table.cell(monitorTable, 0, lr + 1, 'Extreme', text_size = size.small)
+            table.cell(monitorTable, 1, lr + 1, str.tostring(bullState.alertExtreme, '#.##'), text_color = color.orange, text_size = size.small)
+            table.cell(monitorTable, 0, lr + 2, 'Risk Points', text_size = size.small)
+            table.cell(monitorTable, 1, lr + 2, str.tostring(bullRisk, '#.##'), text_color = f_risk_clr(bullRisk), text_size = size.small)
+            lr := lr + 3
+        else
+            bullRisk = na(bullEff) or na(bullState.extreme) ? na : bullEff - bullState.extreme
+            table.cell(monitorTable, 0, lr, 'Close > 8 EMA', text_size = size.small)
+            table.cell(monitorTable, 1, lr, str.tostring(above2) + '/2', text_color = above2 == 2 ? color.green : color.new(color.black, 30), text_size = size.small)
+            table.cell(monitorTable, 0, lr + 1, 'Close above', text_size = size.small)
+            table.cell(monitorTable, 1, lr + 1, na(bullEff) ? '—' : str.tostring(bullEff, '#.##') + ' confirms', text_color = upcol, text_size = size.small)
+            table.cell(monitorTable, 0, lr + 2, 'Extreme', text_size = size.small)
+            table.cell(monitorTable, 1, lr + 2, na(bullState.extreme) ? '—' : str.tostring(bullState.extreme, '#.##'), text_color = color.orange, text_size = size.small)
+            table.cell(monitorTable, 0, lr + 3, 'Risk Points', text_size = size.small)
+            table.cell(monitorTable, 1, lr + 3, na(bullRisk) ? '—' : str.tostring(bullRisk, '#.##'), text_color = f_risk_clr(bullRisk), text_size = size.small)
+            lr := lr + 4
+
+// ============================================================================
+// SWEEP-PRICE EXPORTS (data window; consumable via input.source)
+// ============================================================================
+// Raw sweep plotshape markers were dropped — they doubled up with the evolving
+// outcome triangle on the arm bar (sweep == arm in PVT). The outcome marker
+// covers armed sweeps; the 🧹 pivot label covers all sweeps (armed or gated).
+plot(sweepBullPrice, 'Pivot Sweep Bull', color.lime, display = display.data_window)
+plot(sweepBearPrice, 'Pivot Sweep Bear', color.red, display = display.data_window)
+
+// ============================================================================
+// HEARTBEAT — once-daily liveness ping (now from the 1m deployment → emits "1")
+// ============================================================================
+utils.emit_heartbeat('PB_PIVOT_REVERSAL')

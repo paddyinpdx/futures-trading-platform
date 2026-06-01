@@ -296,7 +296,7 @@ function WebhookHealthTooltip({ health }: { health: WebhookHealth | null }) {
 
 // Maps the stable indicator id emitted by emit_heartbeat() (e.g. PB_FVG)
 // to the .pine filename so the operator can find the source script at a
-// glance. Keep in sync with _EXPECTED_INDICATORS in routers/alerts.py.
+// glance. Keep in sync with EXPECTED_INDICATORS in constants/indicators.py.
 const INDICATOR_FILENAMES: Record<string, string> = {
   PB_POWER_MOVE: 'power-move',
   PB_FVG: 'fvg',
@@ -304,7 +304,7 @@ const INDICATOR_FILENAMES: Record<string, string> = {
   PB_VMVT: 'volatility-momentum-volume-trend',
   PB_SMC: 'smc-etf-combo',
   PB_LRC: 'linear-regression-channel',
-  PB_PIVOT_TRACKER: 'pivot-tracker',
+  PB_PIVOT_REVERSAL: 'pivot-reversal',
   PB_DAYTRADER: 'daytrader',
 }
 

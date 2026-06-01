@@ -35,10 +35,11 @@ EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
     # source TF via request.security, alerts/heartbeat fire on the 1m chart).
     # Its heartbeat emits timeframe.period = "1"; fire time matches FVG (1m).
     ("PB_LRC", "MNQ", "1", "06:01"),
-    # pivot-tracker is still the v10/inlined-heartbeat build reporting its
-    # current chart TF (1H). Flip to "1" only when its Phase-2 1m migration
-    # ships — until then "60" matches the live heartbeat.
-    ("PB_PIVOT_TRACKER", "MNQ", "60", "07:00"),
+    # HTFPVTSWP reversals now confirm in pivot-reversal.pine (the 1m trade-alert
+    # split-out); its heartbeat emits timeframe.period = "1", fire time matches
+    # the other 1m indicators. pivot-tracker.pine kept the structural visuals but
+    # is alert-less, so it is intentionally not tracked here.
+    ("PB_PIVOT_REVERSAL", "MNQ", "1", "06:01"),
     ("PB_DAYTRADER", "SPX", "5", "06:35"),
 ]
 
@@ -64,7 +65,7 @@ SOURCE_TO_INDICATOR: dict[str, str] = {
     "VMVTREG": "PB_VMVT",
     "SMCREV": "PB_SMC",
     "LRCTAG": "PB_LRC",
-    "HTFPVTSWP": "PB_PIVOT_TRACKER",
+    "HTFPVTSWP": "PB_PIVOT_REVERSAL",
     "BBREV_CROSS_SPX": "PB_DAYTRADER",
     "BBREV_DIV_SPX": "PB_DAYTRADER",
 }

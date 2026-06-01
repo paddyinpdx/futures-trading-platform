@@ -60,10 +60,9 @@ htf_pivot_color      = input.color(color.purple, title="HTF Pivot Line/Label Col
 htf_pivot_width      = input.int(3,        title="HTF Pivot Line Width",       group="Sweep Markers", minval=1, maxval=5)
 enable_htf_logging   = input.bool(false,   title="Enable HTF Sweep Logging",   group="Sweep Markers",
      tooltip="Pine logs (Data Window → Logs tab) for each HTF pivot created, breach event, and eviction. Mirrors fvg.pine's debug pattern. Off by default to keep the log clean.")
-alertOnHtfPivotSweep = input.bool(true,    title="Fire HTFPVTSWP webhook on sweep", group="Sweep Markers",
-     tooltip="On the first breach of each HTF pivot, fire an HTFPVTSWP webhook alert to Keryx. Bull = HTF pivot LOW taken (potential bullish reversal setup). Bear = HTF pivot HIGH taken. One alert per pivot, mirrors the chevron + export plots.")
-use_csv_logging      = input.bool(false,   title="Generate CSV for Backfill",       group="Sweep Markers",
-     tooltip="When on, every HTFPVTSWP fire is also written to Pine Logs in the format consumed by the Keryx CSV backfill tool — used to replay alerts into a backtest. Same payload as the webhook alert, prefixed with the bar-close timestamp.")
+// The HTFPVTSWP webhook + CSV moved to pivot-reversal.pine (the 1m trade-alert
+// indicator). This indicator keeps the sweep DETECTION + triangle markers purely
+// as a higher-TF visual heads-up — it fires no webhook. See pivot-reversal-README.md.
 
 // === VARIABLES ===
 var array<Pivot> pivots = array.new<Pivot>()
@@ -484,19 +483,8 @@ if barstate.isconfirmed and array.size(htf_sweep_pivots) > 0
                     line.set_color(p.htf_line, color.new(htf_pivot_color, 30))
                 if not na(p.htf_label)
                     label.set_text(p.htf_label, "🧹 " + tf_label + " " + str.tostring(p.price, format.mintick))
-                if alertOnHtfPivotSweep
-                    // Inline TVID (PBUtilsLib v10 doesn't export generate_tvid;
-                    // matches v50's intraday-seconds shape).
-                    int sweep_secs = hour(time, TIMEZONE) * 3600 + minute(time, TIMEZONE) * 60 + second(time, TIMEZONE)
-                    string sweep_tvid = str.format("{0,number,000000}", sweep_secs)
-                    string sweep_dir = p.is_high ? "bearish" : "bullish"
-                    string sweep_payload = "HTFPVTSWP|" + sweep_tvid + "|" + syminfo.ticker + "|" + sweep_dir + "|" + str.tostring(p.price) + "|" + tf_label
-                    alert(sweep_payload, alert.freq_once_per_bar)
-                    // CSV backfill: PBUtilsLib v10 doesn't export log_trade_alert (v50 does), so
-                    // emit the same "<bar_close_ts>,<payload>" shape directly. Inner ts has no TZ
-                    // marker — Keryx's CSV parser interprets it as PT (matches LRC/VPL inner format).
-                    if use_csv_logging
-                        log.info(str.format_time(time + timeframe.in_seconds() * 1000, "yyyy-MM-dd'T'HH:mm:ss", TIMEZONE) + "," + sweep_payload)
+                // No HTFPVTSWP webhook here — pivot-reversal.pine owns that. The
+                // marking + triangle below are the visual heads-up only.
                 if enable_htf_logging
                     log.info(">>> HTF SWEEP dir=" + (p.is_high ? "BEAR" : "BULL") + " level=" + str.tostring(p.price, "#.##") + " breach_bar_extreme=" + str.tostring(p.is_high ? high : low, "#.##") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles"))
 
@@ -619,19 +607,6 @@ else if not na(avwap_low_label)
     label.delete(avwap_low_label)
     avwap_low_label := na
 
-// ALERTS 
-[_hour_tz, _minute_tz] = utils.current_hour_and_minute()
-
-var map<string, int>map_alert_tracker = map.new<string, int>()
-CLEAR_MAP_EVERY_N_MIN = 15
-if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
-    map.clear(map_alert_tracker)
-
-if barstate.isconfirmed
-    utils.maybe_trigger_level_alert(low, prev_weekly_high_price, "Prev Weekly High", map_alert_tracker)
-    utils.maybe_trigger_level_alert(high, prev_weekly_high_price, "Prev Weekly High", map_alert_tracker)
-    utils.maybe_trigger_level_alert(low, prev_weekly_low_price, "Prev Weekly Low", map_alert_tracker)
-    utils.maybe_trigger_level_alert(high, prev_weekly_low_price, "Prev Weekly Low", map_alert_tracker)
 
 // ============================================
 // SWEEP MARKERS + EXPORTS (M2 — ERLIRL backbone)
@@ -651,15 +626,7 @@ plotshape(sweep_bear_marker, title="Sweep Bear Marker", style=shape.triangledown
 
 plot(sweep_bull_price, "Pivot Sweep Bull", color.lime, display=display.data_window)
 plot(sweep_bear_price, "Pivot Sweep Bear", color.red,  display=display.data_window)
-
-// Heartbeat — once-daily liveness ping at 06:30 PT (Mon-Fri). Inlined because
-// PBUtilsLib v10 (pinned above for maybe_trigger_level_alert/is_1500_reset
-// compatibility) doesn't export emit_heartbeat. Matches v50's payload shape.
-if barstate.isconfirmed and hour(time, TIMEZONE) == 6 and minute(time, TIMEZONE) == 30
-    int _hb_dow = dayofweek(time, TIMEZONE)
-    if _hb_dow >= 2 and _hb_dow <= 6
-        int _hb_secs = 6 * 3600 + 30 * 60 + second(time, TIMEZONE)
-        string _hb_tvid = str.format("{0,number,000000}", _hb_secs)
-        alert("HEARTBEAT|" + _hb_tvid + "|" + syminfo.ticker + "|PB_PIVOT_TRACKER|" + timeframe.period, alert.freq_once_per_bar)
+// No heartbeat here — PB_PIVOT_REVERSAL liveness now comes from pivot-reversal.pine
+// (the 1m deployment). This indicator feeds Keryx no data, so it needs none.
 
 
