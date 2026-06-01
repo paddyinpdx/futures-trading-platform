@@ -322,7 +322,10 @@ if [ "$RUN_API" = true ]; then
     KERYX_DB_NAME="keryx_test" \
     KERYX_DB_USER="keryx" \
     KERYX_DB_PASSWORD="keryx_test" \
-    python3 -m pytest tests/api $PYTEST_OUTPUT $API_HTML "${PYTEST_ARGS[@]}" 2>&1)
+    python3 -m pytest tests/api \
+        tests/integration/test_cb_direction_change.py \
+        tests/integration/test_cross_family_direction_change.py \
+        $PYTEST_OUTPUT $API_HTML "${PYTEST_ARGS[@]}" 2>&1)
     API_EXIT_CODE=$?
     set -e
     echo "$API_OUTPUT"

@@ -298,6 +298,39 @@ class TestProfileSettingsIntegration:
         assert not hasattr(settings.qualification.alert_types, "bbrev")
 
 
+class TestCloseOppositeDirTradesBeforeOpening:
+    """exit_settings.close_opposite_dir_trades_before_opening defaults ON and
+    survives a legacy profile that omits the key entirely."""
+
+    @staticmethod
+    def _minimal(exit_extra: dict | None = None) -> ProfileSettings:
+        exit_settings: dict[str, object] = {"stop_loss": {"initial": 10.0}}
+        if exit_extra:
+            exit_settings.update(exit_extra)
+        return ProfileSettings(
+            position={"ticker": "MES", "quantity": 2},
+            qualification={"alert_types": {"fvgrev": {"enabled": True}}},
+            management={
+                "max_open_contracts_rth": 3,
+                "exit_settings": exit_settings,
+            },
+        )
+
+    def test_default_is_on(self):
+        """Omitting the key (legacy profile) defaults to True."""
+        settings = self._minimal()
+        assert settings.management.exit_settings.close_opposite_dir_trades_before_opening is True
+
+    def test_explicit_off(self):
+        settings = self._minimal({"close_opposite_dir_trades_before_opening": False})
+        assert settings.management.exit_settings.close_opposite_dir_trades_before_opening is False
+
+    def test_roundtrip(self):
+        original = self._minimal({"close_opposite_dir_trades_before_opening": False})
+        restored = ProfileSettings(**original.model_dump())
+        assert restored.management.exit_settings.close_opposite_dir_trades_before_opening is False
+
+
 class TestRemainderSettings:
     """Tests for RemainderSettings schema."""
 

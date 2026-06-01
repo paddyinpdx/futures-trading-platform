@@ -362,6 +362,12 @@ class TestExitSettingsSchemaValidation:
         tested_fields = {
             "stop_loss",
             "take_profit",
+            # Cross-family direction-change closure. On/off behavior is
+            # covered end-to-end in
+            # tests/integration/test_cross_family_direction_change.py
+            # rather than TestAllExitTypesPropagate (it's a closure-scope
+            # toggle, not exit geometry that propagates onto the trade row).
+            "close_opposite_dir_trades_before_opening",
         }
 
         missing = schema_fields - tested_fields

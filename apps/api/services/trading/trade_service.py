@@ -3090,15 +3090,28 @@ class TradeService:
                         f"Overnight cap exhausted for {ticker}: {_open_qty}/{_max_on} already open"
                     )
 
-        # Close opposite direction trades before opening new one.
-        # Same-family only: only the new trade's own source closes its own
-        # prior opposing trades. PWR/U-variants are TTS-only and don't reach
-        # this path.
-        # BBREV is no longer a trade-opening pathway so its dir-change branch
-        # was removed; the resolver below covers HTFMR + FVGREV + fallback.
+        # Close opposite direction trades before opening new one. Scope is
+        # set by exit_settings.close_opposite_dir_trades_before_opening:
+        # on (default) → close opposing trades across all trade-opening
+        # families (FVGREV + HTFMR); off → legacy same-family only. Read off
+        # the resolved exit_settings_config so it honors the backtest
+        # override. PWR/U variants are TTS-only and never reach this path.
         from ._dir_change_filter import resolve_close_opposing_source_filter
 
-        create_source_filter, create_reason = resolve_close_opposing_source_filter(alert)
+        if isinstance(exit_settings_config, dict):
+            _close_opp = bool(
+                exit_settings_config.get("close_opposite_dir_trades_before_opening", True)
+            )
+        elif exit_settings_config is not None:
+            _close_opp = bool(
+                getattr(exit_settings_config, "close_opposite_dir_trades_before_opening", True)
+            )
+        else:
+            _close_opp = True
+
+        create_source_filter, create_reason = resolve_close_opposing_source_filter(
+            alert, cross_family_close=_close_opp
+        )
 
         direction_change_ids = await self._close_opposing_trades(
             ticker,

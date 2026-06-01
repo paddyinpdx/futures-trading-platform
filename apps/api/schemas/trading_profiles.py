@@ -676,6 +676,15 @@ class ExitSettings(BaseModel):
         None, description="Time-based early exit rules (close/tighten based on post-entry behavior)"
     )
 
+    close_opposite_dir_trades_before_opening: bool = Field(
+        True,
+        description="Before opening a new trade, close opposing-direction trades "
+        "on the same ticker from any trade-opening family (FVGREV + HTFMR), not "
+        "just the new trade's own source family. Prevents holding a simultaneous "
+        "long and short on one ticker (meaningless on a netting futures account). "
+        "When false, only same-family opposing trades are closed.",
+    )
+
 
 class ManagementSettings(BaseModel):
     """Trade management configuration."""

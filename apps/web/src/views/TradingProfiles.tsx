@@ -1214,6 +1214,32 @@ export function TradingProfiles() {
                       tighter-stop and move-to-BE behaviors.
                     </div>
                   )}
+
+                <div
+                  className='flex items-center gap-2 mt-3'
+                  title='Before opening a new trade, close opposing-direction trades on the same ticker from any trade-opening family (FVGREV + HTFMR), not just the new trade’s own source. Prevents holding a simultaneous long and short on one ticker.'
+                >
+                  <input
+                    type='checkbox'
+                    id='close_opposite_dir_trades_before_opening'
+                    checked={editedSettings.management.exit_settings
+                      ?.close_opposite_dir_trades_before_opening ?? true}
+                    onChange={(e) =>
+                      updateManagement({
+                        exit_settings: {
+                          ...editedSettings.management.exit_settings,
+                          close_opposite_dir_trades_before_opening: e.target.checked,
+                        },
+                      })}
+                    className='h-4 w-4'
+                  />
+                  <Label
+                    htmlFor='close_opposite_dir_trades_before_opening'
+                    path='management.exit_settings.close_opposite_dir_trades_before_opening'
+                  >
+                    Close opposite-direction trades before opening
+                  </Label>
+                </div>
               </Section>
 
               {/* Exit Settings — FVGREV geometry: stop distance + take profit. */}

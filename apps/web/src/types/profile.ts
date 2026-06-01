@@ -52,6 +52,9 @@ export interface ExitSettings {
   stop_loss?: StopLossSettings
   // Unified take profit
   take_profit?: TakeProfitSettings
+  // When true (default), close opposing-direction trades on the same ticker
+  // from any trade-opening family (FVGREV + HTFMR) before opening a new trade.
+  close_opposite_dir_trades_before_opening?: boolean
 }
 
 export interface TimeWindow {

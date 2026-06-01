@@ -231,3 +231,60 @@ class TestReasonStability:
     def test_reason_strings(self, alert: dict, expected_reason: str) -> None:
         _, reason = resolve_close_opposing_source_filter(alert)
         assert reason == expected_reason
+
+
+class TestCrossFamilyClose:
+    """`cross_family_close=True` (the profile default) widens trade-opening
+    alerts to close opposing trades across ALL trade-opening families
+    (FVGREV + both HTFMR origins), so a long HTFPVTSWP is closed by an
+    opposing FVGREV and vice versa. The fallback (manual/unknown) stays
+    close-all. Reason labels are unchanged — they attribute to the closer.
+    """
+
+    UNIFIED = frozenset({"FVGREV", "LRCTAG", "HTFPVTSWP"})
+
+    def test_fvgrev_closes_all_trade_opening_families(self) -> None:
+        filt, reason = resolve_close_opposing_source_filter(
+            {"source": "FVGREV", "metadata": None}, cross_family_close=True
+        )
+        assert filt == self.UNIFIED
+        assert reason == "fvgrev_direction_change"
+
+    def test_htfmr_lrctag_closes_all_trade_opening_families(self) -> None:
+        filt, reason = resolve_close_opposing_source_filter(
+            {"source": "LRCTAG", "metadata": {"htfmr": {"origin_source": "LRCTAG"}}},
+            cross_family_close=True,
+        )
+        assert filt == self.UNIFIED
+        assert reason == "htfmr_direction_change"
+
+    def test_htfmr_htfpvtswp_closes_all_trade_opening_families(self) -> None:
+        filt, reason = resolve_close_opposing_source_filter(
+            {"source": "HTFPVTSWP", "metadata": {"htfmr": {"origin_source": "HTFPVTSWP"}}},
+            cross_family_close=True,
+        )
+        assert filt == self.UNIFIED
+        assert reason == "htfmr_direction_change"
+
+    def test_fallback_stays_close_all_when_cross_family_on(self) -> None:
+        """Manual / unknown sources already close all opposing trades —
+        the toggle doesn't change that (None means close-all)."""
+        filt, reason = resolve_close_opposing_source_filter(
+            {"source": "MANUAL", "metadata": None}, cross_family_close=True
+        )
+        assert filt is None
+        assert reason == "direction_change"
+
+    def test_unified_set_is_exactly_the_trade_opening_sources(self) -> None:
+        """Guard the unified set against accidental drift — it must be
+        exactly FVGREV + the HTFMR origins, nothing more."""
+        from services.trading._dir_change_filter import UNIFIED_TRADE_SOURCES
+
+        assert UNIFIED_TRADE_SOURCES == self.UNIFIED
+
+    def test_default_is_same_family(self) -> None:
+        """The pure function defaults to same-family (False) so direct
+        callers opt into cross-family explicitly; the profile field is
+        what defaults to on in production."""
+        filt, _ = resolve_close_opposing_source_filter({"source": "FVGREV", "metadata": None})
+        assert filt == frozenset({"FVGREV"})
