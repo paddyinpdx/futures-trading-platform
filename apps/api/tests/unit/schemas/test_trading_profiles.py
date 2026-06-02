@@ -235,6 +235,53 @@ class TestFvgrevLegacyKeyStripping:
         assert not hasattr(cfg, "power_dc_exit_enabled")
 
 
+class TestManagementLegacyKeyStripping:
+    """ManagementSettings has extra='forbid', so removed keys present in stored
+    prod JSONB must be stripped in migrate_legacy_fields or the profile 422s on
+    load/save. The direction-change globals were replaced by the per-source
+    close-matrix (alert_types.<src>.closes_*)."""
+
+    def test_legacy_close_opposite_dir_trades_before_opening_dropped(self):
+        from schemas.trading_profiles import ManagementSettings
+
+        mgmt = ManagementSettings.model_validate(
+            {"max_open_contracts_rth": 2, "close_opposite_dir_trades_before_opening": True}
+        )
+        assert not hasattr(mgmt, "close_opposite_dir_trades_before_opening")
+
+    def test_legacy_cross_family_close_dropped(self):
+        from schemas.trading_profiles import ManagementSettings
+
+        mgmt = ManagementSettings.model_validate(
+            {"max_open_contracts_rth": 2, "cross_family_close": True}
+        )
+        assert not hasattr(mgmt, "cross_family_close")
+
+    def test_old_shape_prod_profile_loads(self):
+        """An existing prod profile (htfmr + management.exit_settings +
+        close_opposite_dir_trades_before_opening) must coerce into the new shape
+        without error — the exact payload that 422'd before the strip fix."""
+        settings = ProfileSettings.model_validate(
+            {
+                "position": {"ticker": "MNQ", "quantity": 2},
+                "htfmr": {"enabled": False, "sources": {"lrctag": {"enabled": True}}},
+                "qualification": {"alert_types": {"fvgrev": {"enabled": True}}},
+                "management": {
+                    "max_open_contracts_rth": 2,
+                    "exit_settings": {"stop_loss": {"initial": 130}},
+                    "close_opposite_dir_trades_before_opening": True,
+                },
+            }
+        )
+        assert not hasattr(settings, "htfmr")
+        assert not hasattr(settings.management, "exit_settings")
+        assert not hasattr(settings.management, "close_opposite_dir_trades_before_opening")
+        # FVGREV gets its own factory-default exits (no migration from the old
+        # global exit_settings — greenfield re-save).
+        assert settings.qualification.alert_types.fvgrev.exit_settings.stop_loss.initial == 50.0
+        assert settings.qualification.alert_types.lrctag.closes_fvgrev is True
+
+
 class TestQualificationSettings:
     """Tests for QualificationSettings with alert_types."""
 
@@ -298,39 +345,6 @@ class TestProfileSettingsIntegration:
         assert not hasattr(settings.qualification.alert_types, "bbrev")
 
 
-class TestCloseOppositeDirTradesBeforeOpening:
-    """exit_settings.close_opposite_dir_trades_before_opening defaults ON and
-    survives a legacy profile that omits the key entirely."""
-
-    @staticmethod
-    def _minimal(exit_extra: dict | None = None) -> ProfileSettings:
-        exit_settings: dict[str, object] = {"stop_loss": {"initial": 10.0}}
-        if exit_extra:
-            exit_settings.update(exit_extra)
-        return ProfileSettings(
-            position={"ticker": "MES", "quantity": 2},
-            qualification={"alert_types": {"fvgrev": {"enabled": True}}},
-            management={
-                "max_open_contracts_rth": 3,
-                "exit_settings": exit_settings,
-            },
-        )
-
-    def test_default_is_on(self):
-        """Omitting the key (legacy profile) defaults to True."""
-        settings = self._minimal()
-        assert settings.management.exit_settings.close_opposite_dir_trades_before_opening is True
-
-    def test_explicit_off(self):
-        settings = self._minimal({"close_opposite_dir_trades_before_opening": False})
-        assert settings.management.exit_settings.close_opposite_dir_trades_before_opening is False
-
-    def test_roundtrip(self):
-        original = self._minimal({"close_opposite_dir_trades_before_opening": False})
-        restored = ProfileSettings(**original.model_dump())
-        assert restored.management.exit_settings.close_opposite_dir_trades_before_opening is False
-
-
 class TestRemainderSettings:
     """Tests for RemainderSettings schema."""
 
@@ -338,22 +352,3 @@ class TestRemainderSettings:
         """quantity=None should mean 'close all remaining contracts'."""
         r = RemainderSettings(enabled=True, points=100.0, quantity=None)
         assert r.quantity is None
-
-    def test_remainder_quantity_exceeding_position_coerced_to_none(self):
-        """remainder.quantity > position.quantity should be silently coerced to None."""
-        profile = ProfileSettings.model_validate(
-            {
-                "position": {"ticker": "MNQ", "quantity": 8},
-                "qualification": {},
-                "management": {
-                    "max_open_contracts_rth": 10,
-                    "exit_settings": {
-                        "stop_loss": {"initial": 20.0},
-                        "take_profit": {
-                            "remainder": {"enabled": True, "points": 100.0, "quantity": 20},
-                        },
-                    },
-                },
-            }
-        )
-        assert profile.management.exit_settings.take_profit.remainder.quantity is None

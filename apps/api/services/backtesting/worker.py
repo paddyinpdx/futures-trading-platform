@@ -130,16 +130,6 @@ async def _async_worker(run_config_json: str) -> str:
             get_price_provider=lambda: price_provider,
         )
 
-        # HTFMR mechanism — turns replayed LRCTAG / HTFPVTSWP alerts into
-        # trades via the synthetic-zone state machine on replayed prices.
-        from subscribers.htfmr_subscriber import register_htfmr_subscriber
-
-        register_htfmr_subscriber(
-            event_bus=event_bus,
-            get_db_pool=lambda: pool,
-            get_profile_config_service=lambda: pcs,
-        )
-
         # 7. Deserialize run config
         run_config = BacktestRunConfig.model_validate_json(run_config_json)
 

@@ -358,20 +358,18 @@ def _validate_backtest_request(
     if not run_config.position.ticker:
         errors.append("Profile is missing 'position.ticker' configuration")
 
-    # At least one trade-opening pathway must be enabled: FVGREV (under
-    # qualification.alert_types) or HTFMR (peer-level, drives trades from
-    # LRCTAG / HTFPVTSWP origin alerts).
+    # At least one trade-opening source must be enabled — the three peers under
+    # qualification.alert_types: fvgrev, lrctag, htfpvtswp.
     alert_types = run_config.qualification.alert_types
     enabled_alert_types = [
         name
-        for name in ("fvgrev",)
+        for name in ("fvgrev", "lrctag", "htfpvtswp")
         if getattr(alert_types, name, None) and getattr(alert_types, name).enabled
     ]
-    htfmr_enabled = bool(getattr(run_config, "htfmr", None) and run_config.htfmr.enabled)
-    if not enabled_alert_types and not htfmr_enabled:
+    if not enabled_alert_types:
         errors.append(
-            "Profile must have at least one trade-opening pathway enabled "
-            "(qualification.alert_types.fvgrev or htfmr)"
+            "Profile must have at least one trade-opening source enabled "
+            "(qualification.alert_types.fvgrev / .lrctag / .htfpvtswp)"
         )
 
     if errors:

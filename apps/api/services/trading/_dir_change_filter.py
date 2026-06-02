@@ -1,90 +1,102 @@
-"""Direction-change closure source-filter resolution.
+"""Direction-change closure resolution (asymmetric, per-source).
 
-When a new trade opens, `TradeService._create_trade` closes any prior
-opposing-direction trades that share the same "family" of alert sources.
-This module owns the resolution from `(alert dict)` → `(source_filter,
-reason)`.
+When a new trade-opening alert fires, `TradeService._create_trade` may close
+prior opposing-direction trades on the same ticker before opening. Each of the
+three trade-opening sources owns its own "close row" on its alert-type config
+(`closes_<other>` booleans); a source ALWAYS closes its own opposing trades
+(hardcoded here, not configurable).
 
-Family policy (when `cross_family_close=False`, the legacy same-family scope):
-  - HTFMR mechanism (signaled by `alert.metadata.htfmr`): closes opposing
-    trades from either origin source (LRCTAG OR HTFPVTSWP). The HTFMR
-    plan treats both origins as one category for direction-change.
-  - FVGREV: closes opposing FVGREV trades only.
-  - Everything else: returns `None` (close-all). Used for manual /
-    operator-initiated trades where the closure scope can't be inferred.
+Resolution:
+  - `closeable_opposing_sources(source, alert_types)` → the set of opposing
+    sources this opener may close (own source + checked others), or `None` for
+    a manual/unknown opener meaning "close ALL opposing trades".
+  - If the opener faces an opposing open trade whose source it may NOT close
+    (`find_blocking_source` returns non-None), the open is SKIPPED — the
+    higher-precedence position wins. The caller raises
+    `DirectionChangeBlockedError`, recorded as `yielded_to_<source>`.
 
-When `cross_family_close=True` (the profile default), a trade-opening
-alert (FVGREV or HTFMR) instead closes opposing trades from ALL
-trade-opening families (`UNIFIED_TRADE_SOURCES`). Holding simultaneous
-opposing same-ticker trades is never desirable on a netting futures
-account. The fallback (manual / unknown source) stays close-all
-regardless. See `plans/cross-family-direction-change.md`.
-
-`source_filter=None` means "close all opposing-direction trades regardless
-of source". This is the legacy default and is what
-`TradeRepository.close_opposing_trades` interprets when passed None.
-
-Kept as a small module-level helper rather than inlined in
-`_create_trade` because:
-  1. It's pure — testable without TradeService initialization.
-  2. The HTFMR branch is the most recently-added closure family and the
-     `metadata.htfmr` signal is non-obvious from `alert_source` alone, so
-     making the resolution explicit prevents regression.
+Defaults encode the signal-quality precedence LRCTAG > HTFPVTSWP > FVGREV (see
+the alert-type configs in `schemas/trading_profiles.py`), but every flag is
+independently backtest-sweepable.
 """
 
 from __future__ import annotations
 
-from typing import Mapping, Optional
+from typing import TYPE_CHECKING, Iterable, Optional
 
-# Direction-change closure spans both HTFMR origins — the same set the
-# state machine uses for source-dedup. Single source of truth in the htfmr
-# package so the two gates can't drift.
-from services.htfmr.config import HTFMR_SOURCES
+if TYPE_CHECKING:
+    from schemas.trading_profiles import AlertTypesSettings
 
-# Every trade-opening source: FVGREV plus both HTFMR origins. When
-# cross-family closing is on, any of these closes opposing trades from
-# all of them. Behaviorally close-all today (these are the only
-# trade-opening sources), but explicit so a future trade-opening source
-# isn't swept until deliberately added here.
-UNIFIED_TRADE_SOURCES: frozenset[str] = HTFMR_SOURCES | frozenset({"FVGREV"})
+# The three trade-opening sources. Used to decide whether an opposing open
+# trade participates in the close-matrix at all (manual/unknown opposing trades
+# neither block nor get closed by the matrix — they coexist, as before).
+TRADE_OPENING_SOURCES: frozenset[str] = frozenset({"FVGREV", "LRCTAG", "HTFPVTSWP"})
+
+# The HTF mean-reversion pair — grouped for source-dedup and (historically) the
+# close-matrix. A descriptive grouping list, NOT a shared settings namespace.
+HTF_MEAN_REVERSION_SOURCES: frozenset[str] = frozenset({"LRCTAG", "HTFPVTSWP"})
+
+# Per-source exit_reason written to the closed trade when an opener closes it.
+_DIR_CHANGE_REASON: dict[str, str] = {
+    "FVGREV": "fvgrev_direction_change",
+    "LRCTAG": "lrctag_direction_change",
+    "HTFPVTSWP": "htfpvtswp_direction_change",
+}
 
 
-def resolve_close_opposing_source_filter(
-    alert: Mapping[str, object],
-    cross_family_close: bool = False,
-) -> tuple[Optional[frozenset[str]], str]:
-    """Decide which prior opposing trades to close for this new alert.
+def closeable_opposing_sources(
+    opening_source: Optional[str], alert_types: "AlertTypesSettings"
+) -> Optional[frozenset[str]]:
+    """Opposing-direction sources `opening_source` is permitted to close.
 
-    Args:
-        alert: The parsed alert dict. Inspects `source` and `metadata.htfmr`.
-        cross_family_close: When True, trade-opening alerts close opposing
-            trades from all trade-opening families (`UNIFIED_TRADE_SOURCES`)
-            rather than their own family only. The profile field defaults
-            to True; this parameter defaults to False so direct callers /
-            tests opt in explicitly.
-
-    Returns:
-        (source_filter, reason).
-          - source_filter: frozenset of source codes to scope the closure
-            to, or None meaning "close all".
-          - reason: stable label written to `trade_exits.exit_reason` /
-            trade logs so the closure can be attributed in downstream
-            analysis. Keep values lowercase + underscore-separated for
-            consistency with other exit_reason labels.
+    Returns `None` for an unknown/manual opener → close ALL opposing trades
+    (the legacy fallback, unaffected by the matrix). Otherwise returns the
+    opener's own source plus whichever of the other two its close-row enables.
     """
-    alert_metadata = alert.get("metadata")
-    is_htfmr = isinstance(alert_metadata, dict) and alert_metadata.get("htfmr") is not None
-    if is_htfmr:
-        # HTFMR mechanism — a long-side trigger should close prior
-        # short-side HTFMR trades regardless of which origin source
-        # spawned each one.
-        filt = UNIFIED_TRADE_SOURCES if cross_family_close else HTFMR_SOURCES
-        return filt, "htfmr_direction_change"
+    if opening_source == "FVGREV":
+        fvgrev = alert_types.fvgrev
+        out = {"FVGREV"}
+        if fvgrev.closes_lrctag:
+            out.add("LRCTAG")
+        if fvgrev.closes_htfpvtswp:
+            out.add("HTFPVTSWP")
+        return frozenset(out)
+    if opening_source == "LRCTAG":
+        lrctag = alert_types.lrctag
+        out = {"LRCTAG"}
+        if lrctag.closes_fvgrev:
+            out.add("FVGREV")
+        if lrctag.closes_htfpvtswp:
+            out.add("HTFPVTSWP")
+        return frozenset(out)
+    if opening_source == "HTFPVTSWP":
+        htfpvtswp = alert_types.htfpvtswp
+        out = {"HTFPVTSWP"}
+        if htfpvtswp.closes_fvgrev:
+            out.add("FVGREV")
+        if htfpvtswp.closes_lrctag:
+            out.add("LRCTAG")
+        return frozenset(out)
+    return None
 
-    alert_source = alert.get("source", "")
-    if alert_source == "FVGREV":
-        filt = UNIFIED_TRADE_SOURCES if cross_family_close else frozenset({"FVGREV"})
-        return filt, "fvgrev_direction_change"
 
-    # Unknown / manual: close all opposing-direction trades.
-    return None, "direction_change"
+def dir_change_exit_reason(opening_source: Optional[str]) -> str:
+    """Exit-reason label stamped on a trade closed by this opener."""
+    return _DIR_CHANGE_REASON.get(opening_source or "", "direction_change")
+
+
+def find_blocking_source(
+    closeable: Optional[frozenset[str]], opposing_sources: Iterable[Optional[str]]
+) -> Optional[str]:
+    """Return a trade-opening source the opener may NOT close (so the open must
+    be skipped), or None if every opposing open trade is closeable.
+
+    `closeable=None` (manual/unknown opener) never blocks. Opposing trades from
+    non-trade-opening sources (manual entries) are ignored — they coexist.
+    """
+    if closeable is None:
+        return None
+    for src in opposing_sources:
+        if src in TRADE_OPENING_SOURCES and src not in closeable:
+            return src
+    return None

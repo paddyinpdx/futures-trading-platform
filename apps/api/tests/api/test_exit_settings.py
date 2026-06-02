@@ -23,17 +23,24 @@ def make_profile_with_exits(
     max_open_contracts_rth: int = 3,
     exit_settings: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
-    """Create valid profile data with exit_settings."""
+    """Create valid profile data with FVGREV's per-source exit_settings.
+
+    Exit settings are per trade-opening source now (no global template), so
+    they live under qualification.alert_types.fvgrev.exit_settings.
+    """
     return {
         "name": name,
         "settings": {
             "position": {"ticker": "MES", "quantity": 1},
-            "qualification": {},
-            "management": {
-                "max_open_contracts_rth": max_open_contracts_rth,
-                "exit_settings": exit_settings
-                or {"stop_loss": {"initial": 10}},  # Points against trade
+            "qualification": {
+                "alert_types": {
+                    "fvgrev": {
+                        "enabled": True,
+                        "exit_settings": exit_settings or {"stop_loss": {"initial": 10}},
+                    }
+                }
             },
+            "management": {"max_open_contracts_rth": max_open_contracts_rth},
         },
     }
 
@@ -65,9 +72,9 @@ class TestProfileWithExitSettings:
 
         data = response.json()
         assert data["name"] == "test_simple_stop"
-        assert "exit_settings" in data["settings"]["management"]
+        assert "exit_settings" in data["settings"]["qualification"]["alert_types"]["fvgrev"]
 
-        exit_settings = data["settings"]["management"]["exit_settings"]
+        exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
         assert exit_settings["stop_loss"]["initial"] == 10.0
 
         # Cleanup
@@ -102,7 +109,7 @@ class TestProfileWithExitSettings:
         assert response.status_code in [200, 201], f"Failed: {response.text}"
 
         data = response.json()
-        exit_settings = data["settings"]["management"]["exit_settings"]
+        exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
 
         assert exit_settings["stop_loss"]["initial"] == 15.0
         assert exit_settings["take_profit"]["min_level_distance_points"] == 20.0
@@ -134,21 +141,25 @@ class TestProfileWithExitSettings:
         response = await client.post("/trading-profiles", json=create_data)
         assert response.status_code in [200, 201], f"Failed: {response.text}"
 
-        # Update with new exit_settings
+        # Update with new exit_settings (per-source under fvgrev)
         update_data = {
             "settings": {
                 "position": {"ticker": "MES", "quantity": 1},
-                "qualification": {},
-                "management": {
-                    "max_open_contracts_rth": 3,
-                    "exit_settings": {
-                        "stop_loss": {"initial": 20.0},  # Changed
-                        "take_profit": {
-                            "min_level_distance_points": 25.0,  # Changed
-                            "remainder": {"enabled": True, "points": 50.0},  # Changed
-                        },
-                    },
+                "qualification": {
+                    "alert_types": {
+                        "fvgrev": {
+                            "enabled": True,
+                            "exit_settings": {
+                                "stop_loss": {"initial": 20.0},  # Changed
+                                "take_profit": {
+                                    "min_level_distance_points": 25.0,  # Changed
+                                    "remainder": {"enabled": True, "points": 50.0},  # Changed
+                                },
+                            },
+                        }
+                    }
                 },
+                "management": {"max_open_contracts_rth": 3},
             },
         }
 
@@ -156,7 +167,7 @@ class TestProfileWithExitSettings:
         assert response.status_code in [200, 201], f"Failed: {response.text}"
 
         data = response.json()
-        exit_settings = data["settings"]["management"]["exit_settings"]
+        exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
 
         assert exit_settings["stop_loss"]["initial"] == 20.0
         assert exit_settings["take_profit"]["min_level_distance_points"] == 25.0
@@ -215,17 +226,18 @@ class TestExitSettingsSchema:
 
     @pytest.mark.asyncio
     async def test_profile_schema_includes_exit_settings(self, client):
-        """Profile schema includes exit_settings in management."""
+        """Profile schema includes exit_settings on the per-source alert config."""
         response = await client.get("/openapi.json")
         assert response.status_code == 200
 
         openapi = response.json()
         schemas = openapi.get("components", {}).get("schemas", {})
 
-        # ManagementSettings should have exit_settings
-        if "ManagementSettings" in schemas:
-            props = schemas["ManagementSettings"].get("properties", {})
+        # exit_settings now lives on each trade-opening source config, not management.
+        if "FVGREVAlertTypeConfig" in schemas:
+            props = schemas["FVGREVAlertTypeConfig"].get("properties", {})
             assert "exit_settings" in props
+        assert "exit_settings" not in schemas.get("ManagementSettings", {}).get("properties", {})
 
 
 # =============================================================================
@@ -275,9 +287,11 @@ class TestExitSettingsIntegration:
 
         data = response.json()
         assert data["name"] == "test_workflow_exits"
-        assert data["settings"]["management"]["exit_settings"] is not None
+        assert (
+            data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"] is not None
+        )
 
-        exit_settings = data["settings"]["management"]["exit_settings"]
+        exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
         assert exit_settings["stop_loss"]["initial"] == 12.0
         assert exit_settings["take_profit"]["key_level"]["enabled"] is True
 
@@ -317,7 +331,7 @@ class TestExitSettingsIntegration:
         data = response.json()
         assert data["name"] == "test_duplicated_exits"
 
-        exit_settings = data["settings"]["management"]["exit_settings"]
+        exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
         assert exit_settings["stop_loss"]["initial"] == 10.0
         assert exit_settings["take_profit"]["remainder"]["enabled"] is True
         assert exit_settings["take_profit"]["remainder"]["points"] == 40.0
@@ -371,7 +385,7 @@ class TestShortPositionExitSettings:
         assert response.status_code in [200, 201], f"Failed: {response.text}"
 
         data = response.json()
-        exit_settings = data["settings"]["management"]["exit_settings"]
+        exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
 
         # Verify settings are stored correctly
         assert exit_settings["stop_loss"]["initial"] == 10.0
@@ -404,25 +418,33 @@ class TestShortPositionExitSettings:
         update_data = {
             "settings": {
                 "position": {"ticker": "MES", "quantity": 1},
-                "qualification": {},
-                "management": {
-                    "max_open_contracts_rth": 3,
-                    "exit_settings": {
-                        "stop_loss": {
-                            "initial": 8.0,  # Tighter stop for shorts
-                            "tighter": {
-                                "enabled": True,
-                                "trigger_points": 10.0,
-                                "stop_points": 3.0,
+                "qualification": {
+                    "alert_types": {
+                        "fvgrev": {
+                            "enabled": True,
+                            "exit_settings": {
+                                "stop_loss": {
+                                    "initial": 8.0,  # Tighter stop for shorts
+                                    "tighter": {
+                                        "enabled": True,
+                                        "trigger_points": 10.0,
+                                        "stop_points": 3.0,
+                                    },
+                                },
+                                "take_profit": {
+                                    "min_level_distance_points": 15.0,
+                                    "key_level": {
+                                        "enabled": True,
+                                        "max_targets": 1,
+                                        "distribution": [100],
+                                    },
+                                    "remainder": {"enabled": True, "points": 25.0},
+                                },
                             },
-                        },
-                        "take_profit": {
-                            "min_level_distance_points": 15.0,
-                            "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
-                            "remainder": {"enabled": True, "points": 25.0},
-                        },
-                    },
+                        }
+                    }
                 },
+                "management": {"max_open_contracts_rth": 3},
             },
         }
 
@@ -430,7 +452,7 @@ class TestShortPositionExitSettings:
         assert response.status_code in [200, 201]
 
         data = response.json()
-        exit_settings = data["settings"]["management"]["exit_settings"]
+        exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
 
         # Verify updated settings
         assert exit_settings["stop_loss"]["initial"] == 8.0

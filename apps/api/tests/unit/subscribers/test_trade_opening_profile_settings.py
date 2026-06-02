@@ -26,8 +26,8 @@ def _make_event(alert_id: str, qual_id: str, **overrides) -> TradeAlertQualified
     defaults = {
         "alert_id": alert_id,
         "ticker": "MES",
-        "source": "REV",
-        "message": "REV|MES|long|6000",
+        "source": "FVGREV",
+        "message": "FVGREV|MES|long|6000",
         "direction": "long",
         "price": 6000.0,
         "icons": "",
@@ -138,9 +138,9 @@ class TestTradeOpeningProfileSettings:
         alert_id, qual_id = await insert_alert_and_qualification(db)
 
         settings = make_profile_settings(stop_loss_initial=20.0)
-        # Add tighter stop to the profile settings
-        settings.management.exit_settings.stop_loss.tighter = TighterStopSettings(
-            enabled=True, trigger_points=20.0, stop_points=5.0
+        # Add tighter stop to FVGREV's own exit settings (per-source now).
+        settings.qualification.alert_types.fvgrev.exit_settings.stop_loss.tighter = (
+            TighterStopSettings(enabled=True, trigger_points=20.0, stop_points=5.0)
         )
         profile_svc = make_profile_config_service(settings)
 

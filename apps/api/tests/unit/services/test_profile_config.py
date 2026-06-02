@@ -316,8 +316,7 @@ class TestProfileSettingsCache:
 
         await service.get_management_settings()
         await service.get_position_settings()
-        await service.get_exit_settings()
         await service.get_qualification_settings()
 
-        # All four calls should result in only one DB lookup
+        # All calls should result in only one DB lookup (shared cache).
         service._get_active_profile.assert_called_once()

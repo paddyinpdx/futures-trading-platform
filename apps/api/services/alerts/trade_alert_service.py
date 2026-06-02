@@ -37,6 +37,7 @@ from events import TradeAlertStoredEvent, get_event_bus
 from repositories import Repositories
 from schemas.alerts import TradeAlertRequest
 from utils.logger import log_debug
+from utils.transformers import safe_jsonb
 
 
 @dataclass
@@ -187,6 +188,12 @@ class TradeAlertService:
         message = str(alert.get("tv_alert_message", ""))
         source = str(alert.get("source", ""))
 
+        # Backtest replay loads metadata straight from JSONB, which asyncpg
+        # surfaces as a JSON string. safe_jsonb decodes it so the event carries a
+        # dict like the live path — otherwise dict-keyed reads (confirmed-reversal
+        # discriminator) fail and HTF reversals never open trades in backtests.
+        raw_md = safe_jsonb(alert.get("metadata"))
+
         event = TradeAlertStoredEvent(
             alert_id=str(alert_id),
             ticker=str(alert.get("ticker", "")),
@@ -202,7 +209,7 @@ class TradeAlertService:
             time_context=time_context,
             backtest_run_id=backtest_run_id,
             skip_qualification=skip_qualification,
-            metadata=alert.get("metadata"),  # type: ignore[arg-type]  # Optional metadata dict
+            metadata=cast(Optional[TradeAlertMetadataDict], raw_md),
         )
         await get_event_bus().publish("TradeAlertStoredEvent", event)
         log_debug(f"Published historical TradeAlertStoredEvent for alert {alert_id}")

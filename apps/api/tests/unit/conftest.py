@@ -530,11 +530,21 @@ def make_profile_settings(**overrides) -> ProfileSettings:
     daily_loss_limit = overrides.pop("daily_loss_limit", None)
     last_entry_time_during_rth = overrides.pop("last_entry_time_during_rth", "12:50")
 
+    from schemas.trading_profiles import AlertTypesSettings, FVGREVAlertTypeConfig
+
     return ProfileSettings(
         position=PositionSettings(ticker=ticker, quantity=quantity),
-        qualification=QualificationSettings(),
+        qualification=QualificationSettings(
+            alert_types=AlertTypesSettings(
+                fvgrev=FVGREVAlertTypeConfig(
+                    enabled=True,
+                    exit_settings=ExitSettings(
+                        stop_loss=StopLossSettings(initial=stop_loss_initial)
+                    ),
+                )
+            )
+        ),
         management=ManagementSettings(
-            exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=stop_loss_initial)),
             max_open_contracts_rth=max_open_contracts_rth,
             daily_loss_limit=daily_loss_limit,
             last_entry_time_during_rth=last_entry_time_during_rth,

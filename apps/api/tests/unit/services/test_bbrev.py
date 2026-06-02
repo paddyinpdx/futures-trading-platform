@@ -230,12 +230,10 @@ class TestBuildUsableAlertPairs:
         from schemas.trading_profiles import (
             AlertTypeConfig,
             AlertTypesSettings,
-            ExitSettings,
             ManagementSettings,
             PositionSettings,
             ProfileSettings,
             QualificationSettings,
-            StopLossSettings,
         )
         from services.data_availability import _build_usable_alert_pairs
 
@@ -246,10 +244,7 @@ class TestBuildUsableAlertPairs:
                     fvgrev=AlertTypeConfig(enabled=True),
                 ),
             ),
-            management=ManagementSettings(
-                exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
-                max_open_contracts_rth=3,
-            ),
+            management=ManagementSettings(max_open_contracts_rth=3),
         )
         pairs = _build_usable_alert_pairs(settings, "MES")
         assert ("FVGREV", "MES") in pairs
@@ -290,34 +285,29 @@ class TestBuildUsableAlertPairs:
         assert ("BBREV_CROSS", "MNQ") not in pairs
 
     def test_fvgrev_disabled_not_in_pairs(self):
-        """Disabling fvgrev requires htfmr to be enabled (the
+        """Disabling fvgrev requires another source enabled (the
         at-least-one-pathway validator) — but the resulting usable_pairs
         must NOT include FVGREV."""
         from schemas.trading_profiles import (
-            AlertTypeConfig,
             AlertTypesSettings,
-            ExitSettings,
-            HTFMRSettings,
             ManagementSettings,
             PositionSettings,
             ProfileSettings,
             QualificationSettings,
-            StopLossSettings,
         )
         from services.data_availability import _build_usable_alert_pairs
 
         settings = ProfileSettings(
             position=PositionSettings(ticker="MNQ", quantity=1),
             qualification=QualificationSettings(
-                alert_types=AlertTypesSettings(
-                    fvgrev=AlertTypeConfig(enabled=False),
+                alert_types=AlertTypesSettings.model_validate(
+                    {
+                        "fvgrev": {"enabled": False},
+                        "lrctag": {"enabled": True},  # satisfies pathway validator
+                    }
                 ),
             ),
-            management=ManagementSettings(
-                exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
-                max_open_contracts_rth=3,
-            ),
-            htfmr=HTFMRSettings(enabled=True),  # satisfies pathway validator
+            management=ManagementSettings(max_open_contracts_rth=3),
         )
         pairs = _build_usable_alert_pairs(settings, "MNQ")
         assert ("FVGREV", "MNQ") not in pairs

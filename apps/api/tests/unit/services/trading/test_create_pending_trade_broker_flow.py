@@ -317,11 +317,10 @@ async def test_live_success_places_parent_and_publishes_second_event(db, mock_ib
 
 
 @pytest.mark.asyncio
-async def test_manual_trade_preserves_profile_risk_mgmt_config(db, mock_ibkr):
-    """When the operator supplies price_stop_loss / targets, the profile's
-    tighter / stop_on_tp / time_based / atr_scale must survive into the
-    trade's exit_settings — the override is on `price`, not the whole stop
-    block. The seeded DEFAULT profile carries tighter.enabled=true."""
+async def test_manual_trade_uses_only_operator_supplied_exits(db, mock_ibkr):
+    """Manual trades have NO profile exit default — there is no global exit
+    template. The operator's price_stop_loss is honored, and nothing
+    (tighter/time_based/etc.) is merged in from any profile."""
     service = TradeService(db, _CONFIG, ibkr_client=mock_ibkr)
 
     config_svc = MagicMock()
@@ -358,11 +357,5 @@ async def test_manual_trade_preserves_profile_risk_mgmt_config(db, mock_ibkr):
 
     stop_loss = exit_settings.get("stop_loss") or {}
     assert stop_loss.get("price") == 5990.0, "operator price_stop_loss must win"
-    tighter = stop_loss.get("tighter")
-    assert tighter is not None, (
-        "profile.stop_loss.tighter must merge into exit_settings.stop_loss "
-        "when operator supplies price_stop_loss"
-    )
-    assert tighter.get("enabled") is True
-    assert tighter.get("trigger_points") == 15.0
-    assert tighter.get("stop_points") == 5.0
+    # No profile merge — tighter is absent because the operator didn't supply it.
+    assert stop_loss.get("tighter") is None

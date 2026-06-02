@@ -70,8 +70,10 @@ from services.data_availability import (
     TTS_ONLY_SOURCES,
     _build_usable_alert_pairs,
 )
+from services.trading._dir_change_filter import HTF_MEAN_REVERSION_SOURCES
 from services.profile_config import ProfileValidationError
 from utils.logger import log_debug, log_info, log_error, log_warning
+from utils.transformers import safe_jsonb
 
 # Reverse mapping: source code → alert type config key (e.g., "PWR" → "pwr")
 _SOURCE_TO_ALERT_TYPE: dict[str, str] = {
@@ -89,6 +91,20 @@ def _get_alert_type_key(source: str) -> str | None:
     if result is None and is_bbrev_source(source):
         return "bbrev"
     return result
+
+
+def _is_confirmed_reversal(event: TradeAlertStoredEvent) -> bool:
+    """True for a confirmed HTF mean-reversion alert (LRCTAG/HTFPVTSWP `rev`).
+
+    The `metadata.htf_mean_reversion` payload (built by the parser) is the
+    discriminator between a confirmed reversal (trade-opening) and the raw
+    tag/sweep (TTS-only). The two share a source string.
+
+    `safe_jsonb` coerces the JSON-string form that backtest replay surfaces
+    (asyncpg doesn't auto-decode JSONB) — without it, confirmed reversals are
+    misread as raw tags and HTF sources never open trades in backtests."""
+    md = safe_jsonb(event.metadata)
+    return bool(md and md.get("htf_mean_reversion"))
 
 
 def _extract_bbrev_bbr(message: str) -> float | None:
@@ -219,9 +235,13 @@ class AlertQualifierSubscriber:
                 else event.backtest_run_id
             )
 
-        # VREV/RCLM are stored for TTS only — record skip and stop before any
-        # profile lookup or gate runs.
-        if event.source in TTS_ONLY_SOURCES:
+        # TTS-only sources (incl. raw LRCTAG/HTFPVTSWP tags) are stored for TTS
+        # only — record skip and stop before any gate runs. A CONFIRMED HTF
+        # mean-reversion alert shares the LRCTAG/HTFPVTSWP source but carries
+        # `metadata.htf_mean_reversion`; it bypasses this short-circuit and flows
+        # through the normal qualifier (so it inherits last-entry/window/CB gates
+        # like FVGREV — the FVGREV-only gates no-op by source).
+        if event.source in TTS_ONLY_SOURCES and not _is_confirmed_reversal(event):
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
             await AlertRepository(db_pool).store_early_disqualification(
                 alert_id, "tts_only", effective_backtest_run_id
@@ -392,6 +412,61 @@ class AlertQualifierSubscriber:
                             "qualification_tags": [],
                             "trade_alert_qualification_id": str(qual_id),
                         }
+
+        # =======================================================================
+        # HTF MEAN-REVERSION ENTRY GATES (confirmed reversals only)
+        # FVG-overlap + source-dedup need DB access (the indicator can't see
+        # Keryx's alert/trade history). Only confirmed LRCTAG/HTFPVTSWP reach
+        # here — raw tags short-circuited above as tts_only.
+        # =======================================================================
+        if _is_confirmed_reversal(event) and event.source in HTF_MEAN_REVERSION_SOURCES:
+            from services.alerts._htf_reversion_gates import (
+                fvg_overlap_blocks,
+                source_dedup_blocks,
+            )
+
+            _src_key = _get_alert_type_key(event.source)
+            _src_cfg = (
+                getattr(settings.qualification.alert_types, _src_key, None) if _src_key else None
+            )
+            alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+            backtest_run_uuid = (
+                UUID(effective_backtest_run_id)
+                if isinstance(effective_backtest_run_id, str)
+                else effective_backtest_run_id
+            )
+            _htf_skip: Optional[str] = None
+            if _src_cfg is not None and event.direction:
+                if await fvg_overlap_blocks(
+                    db_pool,
+                    ticker=event.ticker,
+                    direction=event.direction,
+                    alert_ts=event.timestamp,
+                    lookback_hr=_src_cfg.fvg_overlap_lookback_hr,
+                ):
+                    _htf_skip = "fvg_overlap"
+                elif await source_dedup_blocks(
+                    db_pool,
+                    ticker=event.ticker,
+                    direction=event.direction,
+                    alert_ts=event.timestamp,
+                    window_min=_src_cfg.source_dedup_window_min,
+                    backtest_run_id=backtest_run_uuid,
+                ):
+                    _htf_skip = "source_dedup"
+            if _htf_skip is not None:
+                qual_id = await alert_repo.store_early_disqualification(
+                    alert_id, _htf_skip, backtest_run_uuid
+                )
+                await self._publish_disqualified(event, reason=_htf_skip, result=None)
+                _record_outcome("skip", _htf_skip)
+                log_info(f"HTF reversion gate blocked: {_htf_skip} | {event.message}", "🚫")
+                return {
+                    "action": "disqualified",
+                    "reason": _htf_skip,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": str(qual_id),
+                }
 
         # =======================================================================
         # BBREV MIDLINE FILTER
@@ -1091,16 +1166,15 @@ class TradeOpeningSubscriber:
         ticker = event.ticker
         alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
 
-        # HTFMR mechanism rides on TTS-only sources (LRCTAG / HTFPVTSWP) and
-        # promotes them to trade-opening when the state machine triggers. The
-        # presence of `metadata.htfmr` is the signal that the HTFMRTriggerMonitor
-        # produced this event — let it through the TTS-only gate.
-        _is_htfmr_event = bool(
-            event.metadata and isinstance(event.metadata, dict) and event.metadata.get("htfmr")
-        )
+        # A confirmed HTF mean-reversion alert shares the TTS-only LRCTAG /
+        # HTFPVTSWP source but carries `metadata.htf_mean_reversion`; that signal
+        # lets it through the TTS-only gate (raw tags never reach here — the
+        # qualifier only publishes a qualified event for confirmed reversals).
+        _md = safe_jsonb(event.metadata)
+        _is_confirmed_rev = bool(_md and _md.get("htf_mean_reversion"))
 
         # Defense-in-depth: qualifier should have short-circuited TTS-only sources.
-        if event.source in TTS_ONLY_SOURCES and not _is_htfmr_event:
+        if event.source in TTS_ONLY_SOURCES and not _is_confirmed_rev:
             log_warning(
                 f"TradeOpeningSubscriber received TTS-only source {event.source}; refusing to open."
             )
@@ -1166,110 +1240,24 @@ class TradeOpeningSubscriber:
             effective_account = account_name or ("Backtest" if is_backtest else None)
             effective_position_config = position_config
             effective_exit_settings: ExitSettings | None = None
+            # No per-source exit override injection: each trade-opening source
+            # owns its full exit_settings (TP/stop/stale). extra_exit_settings
+            # stays None — kept only for the BBREV-style API shape.
             extra_exit_override: dict[str, object] | None = None
             if settings:
                 if effective_position_config is None:
                     effective_position_config = settings.position
-                if settings.management.exit_settings:
-                    effective_exit_settings = settings.management.exit_settings
-
-            # FVGREV: inject stale_trade_be via extra_exit_settings
-            if event.source == "FVGREV" and settings:
-                from schemas.trading_profiles import FVGREVAlertTypeConfig
-
-                fvgrev_cfg = settings.qualification.alert_types.fvgrev
-                if isinstance(fvgrev_cfg, FVGREVAlertTypeConfig) and fvgrev_cfg.stale_trade_be:
-                    stb = fvgrev_cfg.stale_trade_be
-                    if stb.enabled:
-                        if extra_exit_override is None:
-                            extra_exit_override = {}
-                        extra_exit_override["stale_trade_be"] = stb.model_dump()
-
-            # BBREV (futures) is no longer a trade-opening pathway — the
-            # qualifier short-circuits BBREV_CROSS as `tts_only` (see
-            # TTS_ONLY_SOURCES), so this branch can no longer be reached.
-            # The full BBREV pathway code was removed; SPX BBREV detection
-            # remains intact in services/detection/spx_bb_detector.py.
-
-            # HTFMR mechanism: triggered when the metadata carries an `htfmr`
-            # payload (set by HTFMRTriggerMonitor). The `event.source` is the
-            # origin alert source (LRCTAG / HTFPVTSWP) — HTFMR itself isn't a
-            # source.
-            #
-            # Override policy: all profile exit settings apply to HTFMR
-            # trades unless an HTFMR-specific knob overrides them. Concretely
-            # we override:
-            #   - stop_loss.initial  → synthetic-zone-anchored distance
-            #                           (far_edge ± sl_pad_pts, expressed
-            #                           as entry-relative pts in metadata)
-            #   - stop_loss.atr_scale → None (zone anchoring supersedes ATR)
-            #   - take_profit.fixed_twotp → HTFMR's own tp1_pts/tp2_pts from
-            #                                metadata (per-source, independent
-            #                                of FVGREV's take_profit)
-            #   - take_profit.key_level / .remainder → None (fixed_twotp is
-            #                                                mutex with KL)
-            #
-            # Everything else (stop_loss.tighter, stop_on_tp_points,
-            # take_profit.fallback_pts/min_level_distance_points,
-            # time_based.early_adverse_exit / stale_trade_be, any future
-            # fields) carries through from the profile unchanged.
-            _htfmr_meta_raw = (
-                event.metadata.get("htfmr")
-                if event.metadata and isinstance(event.metadata, dict)
-                else None
-            )
-            if _htfmr_meta_raw is not None and settings is not None:
-                from schemas.trading_profiles import (
-                    FixedTwoTpSettings,
-                    StopLossSettings,
-                    TakeProfitSettings,
-                )
-
-                htfmr_meta = _htfmr_meta_raw if isinstance(_htfmr_meta_raw, dict) else {}
-                sl_initial_pts = float(htfmr_meta.get("sl_initial_pts") or 60.0)
-                htfmr_tp1 = float(htfmr_meta.get("tp1_pts") or 120.0)
-                htfmr_tp2 = float(htfmr_meta.get("tp2_pts") or htfmr_tp1)
-
-                profile_exit = settings.management.exit_settings
-                profile_sl = profile_exit.stop_loss
-                profile_tp = profile_exit.take_profit
-
-                # HTFMR owns its TP geometry outright — per-source tp1/tp2 carried
-                # in the trigger metadata, independent of FVGREV's take_profit.
-                # TP1 lot banks (stop → BE); TP2 lot rides the reversion.
-                htfmr_fixed_twotp = FixedTwoTpSettings(
-                    enabled=True,
-                    tp1_pts=htfmr_tp1,
-                    tp1_qty=1,
-                    tp2_pts=htfmr_tp2,
-                    tp2_qty=1,
-                )
-
-                # model_copy preserves every other field (tighter,
-                # stop_on_tp_points, time_based, etc.) verbatim. Override
-                # only the HTFMR-specific sub-fields.
-                if profile_sl is not None:
-                    new_sl = profile_sl.model_copy(
-                        update={"initial": sl_initial_pts, "atr_scale": None}
-                    )
-                else:
-                    new_sl = StopLossSettings(initial=sl_initial_pts)
-
-                if profile_tp is not None:
-                    new_tp = profile_tp.model_copy(
-                        update={
-                            "fixed_twotp": htfmr_fixed_twotp,
-                            "key_level": None,
-                            "remainder": None,
-                        }
-                    )
-                else:
-                    new_tp = TakeProfitSettings(fixed_twotp=htfmr_fixed_twotp)
-
-                effective_exit_settings = profile_exit.model_copy(
-                    update={"stop_loss": new_sl, "take_profit": new_tp}
-                )
-                extra_exit_override = None
+                # Resolve the firing source's own exit settings directly. The
+                # three trade-opening sources (FVGREV, LRCTAG, HTFPVTSWP) are
+                # peers under qualification.alert_types; each carries its own
+                # ExitSettings. No global template, no override merge.
+                _alert_types = settings.qualification.alert_types
+                if event.source == "FVGREV":
+                    effective_exit_settings = _alert_types.fvgrev.exit_settings
+                elif event.source == "LRCTAG":
+                    effective_exit_settings = _alert_types.lrctag.exit_settings
+                elif event.source == "HTFPVTSWP":
+                    effective_exit_settings = _alert_types.htfpvtswp.exit_settings
 
             from utils.time import is_inside_window
 

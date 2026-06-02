@@ -296,7 +296,8 @@ async def _check_cancelled_in_db(db_pool: "asyncpg.Pool[asyncpg.Record]", run_id
 def _format_settings_summary(settings: "ProfileSettings") -> str:
     """Format key profile settings as a compact one-liner for log output."""
     mgmt = settings.management
-    sl = mgmt.exit_settings.stop_loss.initial if mgmt.exit_settings.stop_loss else None
+    _fvgrev_sl = settings.qualification.alert_types.fvgrev.exit_settings.stop_loss
+    sl = _fvgrev_sl.initial if _fvgrev_sl else None
     sl_str = f"{sl:.0f}pts" if sl is not None else "off"
     if mgmt.allow_opening_trades_during_extended_hours:
         eth = "post_1500" if mgmt.extended_hours_start == "post_1500" else "yes"
@@ -926,7 +927,6 @@ async def _run_single_day_impl(
 ) -> dict[str, JsonValue]:
     """Run backtest for a single day."""
     from repositories.trades import has_open_or_pending_trades
-    from services.htfmr.pending_registry import has_pending_setups as _htfmr_has_pending_setups
 
     date_str = params.get("date", date.today().isoformat())
     try:
@@ -1208,12 +1208,6 @@ async def _run_single_day_impl(
             if has_open_carryover:
                 has_processed_alerts = True
 
-    # HTFMR setups cross day boundaries (24h window by default). If any are
-    # pending at day-start, we need price events to flow from the start so
-    # the state machine can advance. Mirrors `has_open_carryover` above.
-    if _htfmr_has_pending_setups():
-        has_processed_alerts = True
-
     # Batch trade logging is enabled/disabled in _run_backtest_impl (caller)
 
     try:
@@ -1252,12 +1246,10 @@ async def _run_single_day_impl(
                 if not has_processed_alerts:
                     continue
 
-                # OPTIMIZATION: Skip price events when nothing needs to monitor
-                # them. Trades open/pending need ticks for exit checks; HTFMR
-                # pending setups need ticks to advance the state machine
-                # toward tag/trigger. Skip only when BOTH are empty —
-                # otherwise pure-HTFMR profiles (FVGREV disabled) starve.
-                if not has_open_or_pending_trades() and not _htfmr_has_pending_setups():
+                # OPTIMIZATION: Skip price events when no trades need monitoring.
+                # (Confirmed reversals now arrive as ordinary qualified alerts —
+                # there is no pending state machine to keep fed.)
+                if not has_open_or_pending_trades():
                     price_events_skipped += 1
                     last_price_ts = ts_tz  # Maintain downsampling grid alignment
                     continue

@@ -374,12 +374,6 @@ class TestExitSettingsSchemaValidation:
             "stop_loss",
             "take_profit",
             "time_based",
-            # Cross-family direction-change closure. On/off behavior is
-            # covered end-to-end in
-            # tests/integration/test_cross_family_direction_change.py
-            # rather than TestAllExitTypesPropagate (it's a closure-scope
-            # toggle, not exit geometry that propagates onto the trade row).
-            "close_opposite_dir_trades_before_opening",
         }
 
         missing = schema_fields - tested_fields
@@ -412,13 +406,15 @@ class TestProfileToTradeFlow:
                 json.dumps(
                     {
                         "position": {"ticker": "MES", "quantity": 1},
-                        "qualification": {},
-                        "management": {
-                            "max_open_contracts_rth": 3,
-                            "exit_settings": {
-                                "stop_loss": {"initial": 12.0},
-                            },
+                        "qualification": {
+                            "alert_types": {
+                                "fvgrev": {
+                                    "enabled": True,
+                                    "exit_settings": {"stop_loss": {"initial": 12.0}},
+                                }
+                            }
                         },
+                        "management": {"max_open_contracts_rth": 3},
                     }
                 ),
             )
@@ -432,6 +428,7 @@ class TestProfileToTradeFlow:
                 entry_price=6050.0,
                 direction="bullish",
                 profile_name=profile_name,
+                alert_source="FVGREV",
             )
 
             assert resolved is not None
@@ -456,4 +453,5 @@ class TestProfileToTradeFlow:
                 entry_price=6050.0,
                 direction="bullish",
                 profile_name="nonexistent_profile_xyz",
+                alert_source="FVGREV",
             )

@@ -502,9 +502,8 @@ class TestBuildUsableAlertPairs:
     def test_disabled_alert_type_not_in_pairs(self):
         """Disabled alert types should not appear in usable pairs.
 
-        Disabling fvgrev requires another pathway to be enabled to
-        satisfy `at_least_one_pathway_enabled` — we use HTFMR for that.
-        BBREV is no longer a pathway, so it can't fill that role.
+        Disabling fvgrev requires another source enabled to satisfy
+        `at_least_one_pathway_enabled` — we enable lrctag for that.
         """
         from services.data_availability import _build_usable_alert_pairs
 
@@ -513,15 +512,16 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "fvgrev": {"enabled": False},
+                        "lrctag": {"enabled": True},  # satisfies the pathway validator
                     },
                 },
-                "htfmr": {"enabled": True},  # satisfies the pathway validator
             }
         )
         pairs = _build_usable_alert_pairs(profile, "MES")
 
         assert ("FVGREV", "MES") not in pairs
-        # BBREV_CROSS is no longer a pathway.
+        # LRCTAG is enabled, so its pair IS present.
+        assert ("LRCTAG", "MES") in pairs
         assert ("BBREV_CROSS", "MES") not in pairs
 
     def test_all_enabled_types_use_same_ticker(self):

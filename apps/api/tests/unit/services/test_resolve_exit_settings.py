@@ -236,13 +236,15 @@ class TestResolveExitSettings:
             "name": "test-profile",
             "settings": {
                 "position": {"ticker": "MES", "quantity": 1},
-                "qualification": {},
-                "management": {
-                    "max_open_contracts_rth": 3,
-                    "exit_settings": {
-                        "stop_loss": {"initial": 10.0},
-                    },
+                "qualification": {
+                    "alert_types": {
+                        "fvgrev": {
+                            "enabled": True,
+                            "exit_settings": {"stop_loss": {"initial": 10.0}},
+                        }
+                    }
                 },
+                "management": {"max_open_contracts_rth": 3},
             },
         }
         mock_repos.trading_profiles.get_by_name = AsyncMock(return_value=profile_data)
@@ -255,6 +257,7 @@ class TestResolveExitSettings:
             entry_price=100.0,
             direction="bullish",
             profile_name="test-profile",
+            alert_source="FVGREV",
         )
 
         assert result is not None
@@ -277,6 +280,7 @@ class TestResolveExitSettings:
                 entry_price=100.0,
                 direction="bullish",
                 profile_name="missing",
+                alert_source="FVGREV",
             )
 
     @pytest.mark.asyncio
@@ -288,13 +292,15 @@ class TestResolveExitSettings:
             "name": "test-profile",
             "settings": {
                 "position": {"ticker": "MES", "quantity": 1},
-                "qualification": {},
-                "management": {
-                    "max_open_contracts_rth": 3,
-                    "exit_settings": {
-                        "stop_loss": {"initial": 10.0},
-                    },
+                "qualification": {
+                    "alert_types": {
+                        "fvgrev": {
+                            "enabled": True,
+                            "exit_settings": {"stop_loss": {"initial": 10.0}},
+                        }
+                    }
                 },
+                "management": {"max_open_contracts_rth": 3},
             },
         }
         mock_repos.trading_profiles.get_by_name = AsyncMock(return_value=profile_data)
@@ -306,6 +312,7 @@ class TestResolveExitSettings:
             entry_price=100.0,
             direction="bearish",
             profile_name="test-profile",
+            alert_source="FVGREV",
         )
 
         # bearish: price = entry_price + initial = 100.0 + 10.0 = 110.0
@@ -320,29 +327,33 @@ class TestResolveExitSettings:
             "name": "full-profile",
             "settings": {
                 "position": {"ticker": "MES", "quantity": 1},
-                "qualification": {},
-                "management": {
-                    "max_open_contracts_rth": 3,
-                    "exit_settings": {
-                        "stop_loss": {
-                            "initial": 10.0,
-                            "tighter": {
-                                "enabled": True,
-                                "trigger_points": 15.0,
-                                "stop_points": 5.0,
+                "qualification": {
+                    "alert_types": {
+                        "fvgrev": {
+                            "enabled": True,
+                            "exit_settings": {
+                                "stop_loss": {
+                                    "initial": 10.0,
+                                    "tighter": {
+                                        "enabled": True,
+                                        "trigger_points": 15.0,
+                                        "stop_points": 5.0,
+                                    },
+                                },
+                                "take_profit": {
+                                    "min_level_distance_points": 20.0,
+                                    "key_level": {
+                                        "enabled": True,
+                                        "max_targets": 3,
+                                        "distribution": [30, 60, 10],
+                                    },
+                                    "remainder": {"enabled": True, "points": 40.0},
+                                },
                             },
-                        },
-                        "take_profit": {
-                            "min_level_distance_points": 20.0,
-                            "key_level": {
-                                "enabled": True,
-                                "max_targets": 3,
-                                "distribution": [30, 60, 10],
-                            },
-                            "remainder": {"enabled": True, "points": 40.0},
-                        },
-                    },
+                        }
+                    }
                 },
+                "management": {"max_open_contracts_rth": 3},
             },
         }
         mock_repos.trading_profiles.get_by_name = AsyncMock(return_value=profile_data)
@@ -354,6 +365,7 @@ class TestResolveExitSettings:
             entry_price=100.0,
             direction="bullish",
             profile_name="full-profile",
+            alert_source="FVGREV",
         )
 
         assert "stop_loss" in result
@@ -441,6 +453,7 @@ class TestProfileNameRequired:
                 entry_price=6000.0,
                 direction="bullish",
                 profile_name="nonexistent",
+                alert_source="FVGREV",
             )
 
     @pytest.mark.asyncio
@@ -513,86 +526,3 @@ class TestProfileNameRequired:
         assert call_kwargs.get("profile_name") is None
         # get_active should NOT have been called
         mock_repos.trading_profiles.get_active.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_create_limit_order_for_manual_trade_uses_active_profile(
-        self, mock_trade_service, mock_repos
-    ):
-        """create_limit_order_for_manual_trade looks up active profile when no explicit exit settings given."""
-        from uuid import uuid4
-
-        from services.trading.trade_service import TradeService
-
-        active_profile = {
-            "name": "MY-PROFILE",
-            "settings": {
-                "position": {"ticker": "MES", "quantity": 1},
-                "qualification": {},
-                "management": {
-                    "max_open_contracts_rth": 3,
-                    "exit_settings": {"stop_loss": {"initial": 20.0}},
-                },
-            },
-        }
-        mock_repos.trading_profiles.get_active = AsyncMock(return_value=active_profile)
-        mock_repos.trading_profiles.get_by_name = AsyncMock(return_value=active_profile)
-
-        # Mock system_config and internal attributes
-        mock_trade_service.system_config = MagicMock()
-        mock_trade_service.system_config.live_trading = False
-        mock_trade_service.db = MagicMock()
-        mock_trade_service._ibkr = None
-        mock_trade_service._ibkr_mode = False
-
-        # Mock _resolve_exit_settings to capture profile_name
-        captured_profile_name = {}
-
-        async def tracking_resolve(entry_price, direction, profile_name):
-            captured_profile_name["value"] = profile_name
-            return {"stop_loss": {"price": 5980.0, "initial": 20.0}}
-
-        mock_trade_service._resolve_exit_settings = tracking_resolve
-
-        # Mock trade_repo for the insert
-        trade_id = uuid4()
-        trade_dict = {"id": trade_id, "ticker": "MES", "direction": "long"}
-        mock_trade_service.trade_repo = AsyncMock()
-        mock_trade_service.trade_repo.create_pending_trade = AsyncMock(return_value=trade_dict)
-        # Second event publish in create_limit_order_for_manual_trade re-fetches the row.
-        mock_trade_service.trade_repo.get_trade_by_id = AsyncMock(return_value=trade_dict)
-        # The broker-submission helper was extracted in the AR refactor.
-        # Stub it to return a real dict so the post-broker publish has a
-        # serializable trade payload (auto-mock would yield a MagicMock).
-        mock_trade_service._submit_limit_bracket_for_trade = AsyncMock(return_value=trade_dict)
-
-        from unittest.mock import patch
-
-        from schemas.trading_profiles import PositionSettings
-
-        mock_config_svc = MagicMock()
-        mock_config_svc.get_position_settings = AsyncMock(
-            return_value=PositionSettings(ticker="MES", quantity=1)
-        )
-
-        mock_trade_service._trade_logger = AsyncMock()
-        real_method = TradeService.create_limit_order_for_manual_trade
-
-        with (
-            patch(
-                "services.trading.trade_service.get_profile_config_service",
-                return_value=mock_config_svc,
-            ),
-            patch("services.trading.trade_service.get_trading_account_label", return_value="Paper"),
-        ):
-            await real_method(
-                mock_trade_service,
-                alert_id=uuid4(),
-                alert={"ticker": "MES", "direction": "long", "price": 6000.0},
-                limit_price=6000.0,
-                # No targets, no price_stop_loss → should resolve from active profile
-            )
-
-        # Verify get_active was called (active profile lookup happened)
-        mock_repos.trading_profiles.get_active.assert_called_once()
-        # Verify _resolve_exit_settings received the active profile name
-        assert captured_profile_name.get("value") == "MY-PROFILE"

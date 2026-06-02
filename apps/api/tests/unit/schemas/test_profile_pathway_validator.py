@@ -1,20 +1,13 @@
-"""Unit tests for ProfileSettings pathway validators related to HTFMR.
+"""Unit tests for ProfileSettings pathway validators + legacy JSONB stripping.
 
 Covers:
-  - `ProfileSettings.at_least_one_pathway_enabled`: at least one of
-    `qualification.alert_types.fvgrev.enabled` OR `htfmr.enabled` must be
-    true; otherwise validation fails. Replaces an older
-    `AlertTypesSettings.at_least_one_enabled` validator that only knew
-    about fvgrev/bbrev — that one was decommissioned because HTFMR is a
-    peer pathway outside `alert_types` and would have been invisible to a
-    local check.
-  - `AlertTypesSettings.strip_removed_alert_types`: silently drops legacy
-    `bbrev` blocks from stored JSONB so old profiles still load now that
-    BBREV has been removed as a trade-opening pathway.
-
-These rules are enforced at multiple layers (Pydantic + router-side
-`_validate_backtest_request`), so the schema-layer test guards the
-deepest layer.
+  - `ProfileSettings.at_least_one_pathway_enabled`: at least one of the three
+    trade-opening sources (`qualification.alert_types.{fvgrev,lrctag,htfpvtswp}`)
+    must be enabled; otherwise validation fails.
+  - `AlertTypesSettings.strip_removed_alert_types` + `ProfileSettings`/`FVGREV`
+    strip-passes: silently drop legacy keys (`bbrev`, top-level `htfmr`,
+    `fvgrev.stale_trade_be` — now under `exit_settings.time_based`) so old
+    JSONB profiles still load under `extra="forbid"`.
 """
 
 from __future__ import annotations
@@ -25,8 +18,6 @@ from pydantic import ValidationError
 from schemas.trading_profiles import (
     AlertTypesSettings,
     ExitSettings,
-    FVGREVAlertTypeConfig,
-    HTFMRSettings,
     ManagementSettings,
     PositionSettings,
     ProfileSettings,
@@ -35,149 +26,92 @@ from schemas.trading_profiles import (
 )
 
 
-def _minimal_profile(
-    *,
-    fvgrev_enabled: bool,
-    htfmr_enabled: bool,
-) -> ProfileSettings:
+def _minimal_profile(*, fvgrev_enabled: bool, lrctag_enabled: bool) -> ProfileSettings:
     """Construct a minimally-valid ProfileSettings with the requested toggles."""
     return ProfileSettings(
         position=PositionSettings(ticker="MNQ", quantity=2),
         qualification=QualificationSettings(
-            alert_types=AlertTypesSettings(
-                fvgrev=FVGREVAlertTypeConfig(enabled=fvgrev_enabled),
+            alert_types=AlertTypesSettings.model_validate(
+                {
+                    "fvgrev": {
+                        "enabled": fvgrev_enabled,
+                        "exit_settings": ExitSettings(
+                            stop_loss=StopLossSettings(initial=50)
+                        ).model_dump(),
+                    },
+                    "lrctag": {"enabled": lrctag_enabled},
+                }
             )
         ),
-        management=ManagementSettings(
-            exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=50)),
-            max_open_contracts_rth=2,
-        ),
-        htfmr=HTFMRSettings(enabled=htfmr_enabled),
+        management=ManagementSettings(max_open_contracts_rth=2),
     )
 
 
 class TestAtLeastOnePathwayEnabled:
-    """ProfileSettings.at_least_one_pathway_enabled validator."""
-
     def test_only_fvgrev_enabled_validates(self) -> None:
-        """The legacy FVGREV-only profile shape must still validate."""
-        ps = _minimal_profile(fvgrev_enabled=True, htfmr_enabled=False)
+        ps = _minimal_profile(fvgrev_enabled=True, lrctag_enabled=False)
         assert ps.qualification.alert_types.fvgrev.enabled is True
-        assert ps.htfmr.enabled is False
+        assert ps.qualification.alert_types.lrctag.enabled is False
 
-    def test_only_htfmr_enabled_validates(self) -> None:
-        """A profile with FVGREV off but HTFMR on must validate — this is
-        the configuration that broke before the validator was moved up to
-        ProfileSettings (the old AlertTypesSettings-local check didn't
-        know about HTFMR)."""
-        ps = _minimal_profile(fvgrev_enabled=False, htfmr_enabled=True)
+    def test_only_lrctag_enabled_validates(self) -> None:
+        ps = _minimal_profile(fvgrev_enabled=False, lrctag_enabled=True)
         assert ps.qualification.alert_types.fvgrev.enabled is False
-        assert ps.htfmr.enabled is True
+        assert ps.qualification.alert_types.lrctag.enabled is True
 
     def test_both_enabled_validates(self) -> None:
-        """FVGREV and HTFMR can run in parallel — the validator should
-        not require mutual exclusion."""
-        ps = _minimal_profile(fvgrev_enabled=True, htfmr_enabled=True)
+        ps = _minimal_profile(fvgrev_enabled=True, lrctag_enabled=True)
         assert ps.qualification.alert_types.fvgrev.enabled is True
-        assert ps.htfmr.enabled is True
+        assert ps.qualification.alert_types.lrctag.enabled is True
 
     def test_nothing_enabled_raises(self) -> None:
-        """Profile with no trade-opening pathway must be rejected with
-        the specific error message — the router validator key-matches
-        the message text to produce the user-facing 422 detail."""
         with pytest.raises(ValidationError) as exc_info:
-            _minimal_profile(fvgrev_enabled=False, htfmr_enabled=False)
-        err_str = str(exc_info.value)
-        assert "at least one trade-opening pathway" in err_str.lower()
-        assert "fvgrev" in err_str.lower()
-        assert "htfmr" in err_str.lower()
+            _minimal_profile(fvgrev_enabled=False, lrctag_enabled=False)
+        err = str(exc_info.value).lower()
+        assert "at least one trade-opening source" in err
+        assert "fvgrev" in err
 
-    def test_default_profile_validates_with_just_fvgrev(self) -> None:
-        """The HTFMRSettings() default has enabled=False, so a profile
-        that simply omits the htfmr block from JSONB still validates as
-        long as FVGREV is enabled. Guards against accidentally requiring
-        htfmr in the JSON payload."""
-        # Same as above but build without explicitly setting htfmr — exercise
-        # the default_factory path.
+    def test_htfpvtswp_only_validates(self) -> None:
         ps = ProfileSettings(
             position=PositionSettings(ticker="MNQ", quantity=2),
             qualification=QualificationSettings(
-                alert_types=AlertTypesSettings(
-                    fvgrev=FVGREVAlertTypeConfig(enabled=True),
-                )
+                alert_types=AlertTypesSettings.model_validate({"htfpvtswp": {"enabled": True}})
             ),
-            management=ManagementSettings(
-                exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=50)),
-                max_open_contracts_rth=2,
-            ),
-            # htfmr omitted — Pydantic default_factory builds HTFMRSettings(enabled=False)
+            management=ManagementSettings(max_open_contracts_rth=2),
         )
-        assert ps.htfmr.enabled is False  # default
-        assert ps.qualification.alert_types.fvgrev.enabled is True
+        assert ps.qualification.alert_types.htfpvtswp.enabled is True
+        assert ps.qualification.alert_types.fvgrev.enabled is True  # default on
 
 
-class TestStripRemovedAlertTypes:
-    """AlertTypesSettings.strip_removed_alert_types silently drops legacy
-    keys that are no longer fields on the schema. Without this, old JSONB
-    profiles carrying e.g. a `bbrev` block would fail validation due to
-    `extra="forbid"`.
-    """
-
+class TestStripLegacyKeys:
     def test_legacy_bbrev_block_is_dropped(self) -> None:
-        """A profile JSONB shaped like the pre-removal default (with bbrev
-        config) must load cleanly. This was the steady-state shape stored
-        in trading_profiles.settings before BBREV was retired as a
-        pathway — failing to strip would break every saved profile."""
-        legacy_payload = {
-            "fvgrev": {"enabled": True},
-            "bbrev": {
-                "source": "BBREV_CROSS",
-                "enabled": False,
-                "stop_initial": 30.0,
-                "tp_points": None,
-            },
-        }
-        at = AlertTypesSettings.model_validate(legacy_payload)
+        at = AlertTypesSettings.model_validate(
+            {"fvgrev": {"enabled": True}, "bbrev": {"enabled": False, "source": "BBREV_CROSS"}}
+        )
         assert at.fvgrev.enabled is True
-        # bbrev is no longer a field — the dropped key shouldn't end up
-        # anywhere in the validated model.
         assert "bbrev" not in at.model_dump()
 
-    def test_preserves_fvgrev_when_stripping_bbrev(self) -> None:
-        """The strip-pass operates on the input dict before field
-        validation, so its presence MUST NOT affect surviving fields."""
-        payload = {
-            "fvgrev": {
-                "enabled": True,
-                "stale_trade_be": {
-                    "enabled": True,
-                    "minutes": 30,
-                    "session": "rth",
-                    "min_profit_points": 25.0,
-                },
-            },
-            "bbrev": {"enabled": False},
-        }
-        at = AlertTypesSettings.model_validate(payload)
+    def test_legacy_fvgrev_stale_trade_be_key_is_dropped(self) -> None:
+        """`stale_trade_be` moved into `exit_settings.time_based`; the old
+        top-level key on the fvgrev config must be stripped, not error."""
+        at = AlertTypesSettings.model_validate(
+            {"fvgrev": {"enabled": True, "stale_trade_be": {"enabled": True, "minutes": 30}}}
+        )
         assert at.fvgrev.enabled is True
-        assert at.fvgrev.stale_trade_be is not None
-        assert at.fvgrev.stale_trade_be.enabled is True
-        assert at.fvgrev.stale_trade_be.minutes == 30
-        assert at.fvgrev.stale_trade_be.session == "rth"
-        assert at.fvgrev.stale_trade_be.min_profit_points == 25.0
+        assert "stale_trade_be" not in at.fvgrev.model_dump()
 
-    def test_unknown_keys_still_fail_when_not_in_strip_list(self) -> None:
-        """Strip-list is intentional, not blanket. Unknown keys that
-        aren't in the legacy strip list must still error out so we don't
-        silently swallow typos like `fvgrec` (typo of fvgrev)."""
-        with pytest.raises(ValidationError) as exc_info:
+    def test_legacy_top_level_htfmr_block_is_dropped(self) -> None:
+        ps = ProfileSettings.model_validate(
+            {
+                "position": {"ticker": "MNQ", "quantity": 2},
+                "qualification": {"alert_types": {"fvgrev": {"enabled": True}}},
+                "management": {"max_open_contracts_rth": 2},
+                "htfmr": {"enabled": True, "sources": {}},
+            }
+        )
+        assert "htfmr" not in ps.model_dump()
+
+    def test_unknown_keys_still_fail(self) -> None:
+        with pytest.raises(ValidationError):
             AlertTypesSettings.model_validate(
                 {"fvgrev": {"enabled": True}, "fvgrec": {"enabled": True}}
             )
-        # extra="forbid" rejects unknown keys
-        assert "fvgrec" in str(exc_info.value).lower() or "extra" in str(exc_info.value).lower()
-
-    def test_strip_idempotent_when_legacy_key_absent(self) -> None:
-        """A modern profile (no bbrev key at all) loads identically."""
-        at = AlertTypesSettings.model_validate({"fvgrev": {"enabled": True}})
-        assert at.fvgrev.enabled is True

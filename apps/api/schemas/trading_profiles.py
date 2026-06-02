@@ -73,13 +73,31 @@ class AlertTypeConfig(BaseModel):
 
 
 class FVGREVAlertTypeConfig(AlertTypeConfig):
-    """Configuration for FVGREV (FVG zone reversal) alert type."""
+    """Configuration for FVGREV (FVG zone reversal) alert type.
 
-    stale_trade_be: Optional["StaleTradeBESettings"] = Field(
-        None,
-        description="Move stop to BE if trade stalls. "
-        "Research: ON 60min/+35pts nets +$4,331 for FVGREV.",
+    Carries its own `exit_settings` — TP/stop/stale all FVGREV-specific and
+    independent of the other trade-opening sources. `stale_trade_be` lives in
+    `exit_settings.time_based` (default ON for FVGREV: 60min/+35pts/ON session,
+    research nets +$4,331)."""
+
+    exit_settings: "ExitSettings" = Field(
+        default_factory=lambda: ExitSettings(
+            stop_loss=StopLossSettings(initial=50.0),
+            take_profit=TakeProfitSettings(fixed_twotp=FixedTwoTpSettings(enabled=True)),
+            time_based=TimeBasedExitSettings(
+                enabled=True,
+                stale_trade_be=StaleTradeBESettings(
+                    enabled=True, minutes=60.0, min_profit_points=35.0, session="on"
+                ),
+            ),
+        ),
+        description="FVGREV's own exit settings (TP/stop/stale).",
     )
+    # Direction-change close row: which opposing sources an opening FVGREV may
+    # close (own FVGREV always closes — hardcoded). Defaults: closes neither HTF
+    # source (FVGREV is lowest precedence; it yields to both).
+    closes_lrctag: bool = Field(False, description="FVGREV may close opposing LRCTAG trades.")
+    closes_htfpvtswp: bool = Field(False, description="FVGREV may close opposing HTFPVTSWP trades.")
 
     @model_validator(mode="before")
     @classmethod
@@ -88,6 +106,7 @@ class FVGREVAlertTypeConfig(AlertTypeConfig):
         if isinstance(data, dict):
             data.pop("rev_dc_exit_enabled", None)
             data.pop("power_dc_exit_enabled", None)
+            data.pop("stale_trade_be", None)  # moved into exit_settings.time_based
         return data
 
 
@@ -181,6 +200,14 @@ class AlertTypesSettings(BaseModel):
         default_factory=lambda: FVGREVAlertTypeConfig(enabled=True),
         description="FVG zone reversal alerts (FVGREV)",
     )
+    lrctag: "LRCTAGAlertConfig" = Field(
+        default_factory=lambda: _lrctag_default(),
+        description="LRCTAG (linreg σ-band) HTF mean-reversion alerts.",
+    )
+    htfpvtswp: "HTFPVTSWPAlertConfig" = Field(
+        default_factory=lambda: _htfpvtswp_default(),
+        description="HTFPVTSWP (HTF pivot sweep) HTF mean-reversion alerts.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -271,165 +298,85 @@ class QualificationSettings(BaseModel):
     gates: TradeGatesSettings = Field(default_factory=TradeGatesSettings)
 
 
-# === HTFMR (HTF Mean Reversion) Settings ===
-#
-# HTFMR fires off two existing 1H alert sources (LRCTAG, HTFPVTSWP). A state
-# machine watches live 1m bars after the alert: it arms the setup, waits for
-# price to wick the far edge of a synthetic zone wrapped around the alert
-# price, and then triggers a counter-trend bracket when price closes back
-# through the near edge. Distinct from qualification.alert_types because the
-# state machine is alert-time → trigger-time deferred work, not a
-# qualification gate.
+class HTFMeanReversionAlertConfig(AlertTypeConfig):
+    """Per-source config for an HTF mean-reversion trade-opening source
+    (LRCTAG or HTFPVTSWP).
 
+    The reversal is confirmed in-Pine — the indicator emits a `rev` payload
+    once its EMA-2/2 reversal confirms — so Keryx keeps only the DB-bound
+    entry gates (FVG-overlap, source-dedup) plus this source's own exit
+    settings. `lrctag` and `htfpvtswp` are independent instances of this class:
+    same field shape, separate values, separately backtest-sweepable. Nothing
+    is shared at the instance level.
 
-def _default_htfmr_sides() -> list[Literal["upper", "lower"]]:
-    return ["upper", "lower"]
-
-
-class HTFMRSourceSettings(BaseModel):
-    """Per-source HTFMR config (one of: LRCTAG, HTFPVTSWP).
-
-    `tp1_pts` / `tp2_pts` are the HTFMR take-profit targets in entry-relative
-    points, fully independent of FVGREV's `take_profit`. The first lot banks at
-    tp1 (stop → break-even), the runner rides to tp2. Backtest (MNQ, IS+OOS):
-    HTFPVTSWP wants wide targets (150/300), LRCTAG moderate (120/260).
-
-    SL stays anchored to the synthetic zone's far edge (zone-relative, not
-    entry-relative), so it carries its own `sl_pad_pts` rather than scaling
-    the profile's stop.
+    Default OFF — enable per source after forward-testing the indicator.
+    Exit TP geometry rides `exit_settings.take_profit.fixed_twotp`; the stop is
+    an ordinary `exit_settings.stop_loss` (the old far-edge-anchored `sl_pad`
+    is gone — the far edge was Keryx-side synthetic-zone bookkeeping that now
+    lives entirely in Pine as the pre-confirmation invalidation boundary).
     """
 
-    enabled: bool = Field(True, description="Enable this source as an HTFMR origin.")
-    sides: list[Literal["upper", "lower"]] = Field(
-        default_factory=_default_htfmr_sides,
-        description="Which alert sides spawn setups. LRCTAG: ['upper'] only "
-        "(lower had no edge); HTFPVTSWP: both.",
-    )
-    require_slope_with_trend: bool = Field(
-        False,
-        description="LRCTAG-only: require slope_dir matches trade direction "
-        "(upper→bull slope, lower→bear slope). Ignored for HTFPVTSWP.",
-    )
-    tp1_pts: float = Field(
-        120.0,
-        ge=10,
-        le=600,
-        description="HTFMR TP1 distance in points (entry-relative). The first "
-        "lot banks here and the stop moves to break-even. Independent of "
-        "FVGREV's `take_profit` — HTFMR owns its TP geometry per source.",
-    )
-    tp2_pts: float = Field(
-        240.0,
-        ge=10,
-        le=600,
-        description="HTFMR TP2 (runner) distance in points (entry-relative). "
-        "The second lot rides to here. Must be >= tp1_pts.",
-    )
-    sl_pad_pts: float = Field(
-        60.0,
-        ge=5,
-        le=200,
-        description="Stop distance in points past the far edge of the synthetic "
-        "zone (absolute SL = far_edge ± sl_pad).",
-    )
-
-    @model_validator(mode="after")
-    def _validate_tp_order(self) -> "HTFMRSourceSettings":
-        if self.tp2_pts < self.tp1_pts:
-            raise ValueError(f"tp2_pts ({self.tp2_pts}) must be >= tp1_pts ({self.tp1_pts})")
-        return self
-
-
-class HTFMRZoneSettings(BaseModel):
-    """Synthetic-zone geometry shared across sources.
-
-    `width_pts` and `near_offset_pts` define a box wrapped around the alert
-    price. The alert price sits `near_offset_pts` inside the near (entry-side)
-    edge; the far edge sits `width_pts - near_offset_pts` away on the deep
-    side.
-    """
-
-    width_pts: float = Field(50.0, ge=10, le=200, description="Total zone width.")
-    near_offset_pts: float = Field(
-        5.0,
-        ge=0,
-        le=50,
-        description="How far inside the near edge the alert price sits.",
-    )
-
-    @model_validator(mode="after")
-    def validate_offset_lt_width(self) -> "HTFMRZoneSettings":
-        if self.near_offset_pts >= self.width_pts:
-            raise ValueError(
-                f"near_offset_pts ({self.near_offset_pts}) must be less than "
-                f"width_pts ({self.width_pts})"
-            )
-        return self
-
-
-class HTFMRSourcesSettings(BaseModel):
-    """Container for per-source HTFMR config."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    lrctag: HTFMRSourceSettings = Field(
-        default_factory=lambda: HTFMRSourceSettings(
-            enabled=True,
-            sides=["upper"],
-            require_slope_with_trend=True,
-            tp1_pts=120.0,
-            tp2_pts=260.0,
-            sl_pad_pts=60.0,
-        ),
-        description="LRCTAG (linreg σ-band tag) config. Moderate TP "
-        "(120/260) — wide targets hurt LRCTAG's win rate in BT.",
-    )
-    htfpvtswp: HTFMRSourceSettings = Field(
-        default_factory=lambda: HTFMRSourceSettings(
-            enabled=True,
-            sides=["upper", "lower"],
-            require_slope_with_trend=False,
-            tp1_pts=150.0,
-            tp2_pts=300.0,
-            sl_pad_pts=60.0,
-        ),
-        description="HTFPVTSWP (HTF pivot sweep) config. Wide runner TP "
-        "(150/300) — deep reversion that runs far; biggest BT profit source.",
-    )
-
-
-class HTFMRSettings(BaseModel):
-    """HTF Mean Reversion subsystem configuration.
-
-    Default disabled (master toggle off). Per-source toggles let one origin
-    run while the other is paused. See `plans/htfmr-implementation.md`.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    enabled: bool = Field(False, description="Master toggle for HTFMR.")
-    sources: HTFMRSourcesSettings = Field(default_factory=HTFMRSourcesSettings)
-    zone: HTFMRZoneSettings = Field(default_factory=HTFMRZoneSettings)
-    window_hr: float = Field(
-        24.0,
-        ge=1,
-        le=72,
-        description="Drop pending setup if neither tag nor trigger fires within "
-        "this many hours of the alert.",
-    )
+    enabled: bool = Field(False, description="Enable this HTF reversion source for trading.")
     fvg_overlap_lookback_hr: float = Field(
         2.0,
         ge=0,
         le=12,
-        description="Skip setup registration if a same-direction FVGREV alert "
-        "fired in the trailing N hours.",
+        description="Skip a confirmed reversal if a same-direction FVGREV alert "
+        "fired in the trailing N hours (0 = gate off).",
     )
     source_dedup_window_min: float = Field(
         180.0,
         ge=0,
         le=720,
-        description="At trigger time, skip if a same-direction HTFMR trade was "
-        "opened in the last N minutes (opened_at).",
+        description="Skip a confirmed reversal if a same-direction LRCTAG/HTFPVTSWP "
+        "trade opened in the last N minutes (0 = gate off).",
+    )
+    exit_settings: "ExitSettings" = Field(
+        default_factory=lambda: ExitSettings(),
+        description="This source's own exit settings (TP/stop/stale), independent "
+        "of the other sources.",
+    )
+
+
+class LRCTAGAlertConfig(HTFMeanReversionAlertConfig):
+    """LRCTAG (linreg σ-band) HTF mean-reversion source config.
+
+    Direction-change close row: an opening LRCTAG closes both other sources'
+    opposing trades by default (highest signal-quality precedence)."""
+
+    closes_fvgrev: bool = Field(True, description="LRCTAG may close opposing FVGREV trades.")
+    closes_htfpvtswp: bool = Field(True, description="LRCTAG may close opposing HTFPVTSWP trades.")
+
+
+class HTFPVTSWPAlertConfig(HTFMeanReversionAlertConfig):
+    """HTFPVTSWP (HTF pivot sweep) HTF mean-reversion source config.
+
+    Direction-change close row: an opening HTFPVTSWP closes opposing FVGREV but
+    yields to LRCTAG (mid precedence) by default."""
+
+    closes_fvgrev: bool = Field(True, description="HTFPVTSWP may close opposing FVGREV trades.")
+    closes_lrctag: bool = Field(False, description="HTFPVTSWP may close opposing LRCTAG trades.")
+
+
+def _lrctag_default() -> "LRCTAGAlertConfig":
+    return LRCTAGAlertConfig(
+        exit_settings=ExitSettings(
+            stop_loss=StopLossSettings(initial=80.0),
+            take_profit=TakeProfitSettings(
+                fixed_twotp=FixedTwoTpSettings(enabled=True, tp1_pts=120.0, tp2_pts=260.0)
+            ),
+        )
+    )
+
+
+def _htfpvtswp_default() -> "HTFPVTSWPAlertConfig":
+    return HTFPVTSWPAlertConfig(
+        exit_settings=ExitSettings(
+            stop_loss=StopLossSettings(initial=80.0),
+            take_profit=TakeProfitSettings(
+                fixed_twotp=FixedTwoTpSettings(enabled=True, tp1_pts=150.0, tp2_pts=300.0)
+            ),
+        )
     )
 
 
@@ -676,15 +623,6 @@ class ExitSettings(BaseModel):
         None, description="Time-based early exit rules (close/tighten based on post-entry behavior)"
     )
 
-    close_opposite_dir_trades_before_opening: bool = Field(
-        True,
-        description="Before opening a new trade, close opposing-direction trades "
-        "on the same ticker from any trade-opening family (FVGREV + HTFMR), not "
-        "just the new trade's own source family. Prevents holding a simultaneous "
-        "long and short on one ticker (meaningless on a netting futures account). "
-        "When false, only same-family opposing trades are closed.",
-    )
-
 
 class ManagementSettings(BaseModel):
     """Trade management configuration."""
@@ -701,12 +639,6 @@ class ManagementSettings(BaseModel):
             else:
                 data.pop("max_open_trades")
         return data
-
-    # All exit settings consolidated into single field
-    exit_settings: ExitSettings = Field(
-        ...,
-        description="Exit configuration (stop loss required, others optional) - REQUIRED",
-    )
 
     # Contract limits
     max_open_contracts_rth: int = Field(
@@ -775,12 +707,17 @@ class ManagementSettings(BaseModel):
         """Migrate/strip legacy fields from stored profiles."""
         if isinstance(data, dict):
             # Strip removed fields
+            data.pop("exit_settings", None)  # exits are now per-source under alert_types
             data.pop("eod_risk_close", None)
             data.pop("only_close_rev_on_dir_change", None)
             data.pop("rev_as_exit", None)
             data.pop("rev_as_exit_skip_gates", None)
             data.pop("rev_exit_outside_windows", None)
             data.pop("restrictions", None)
+            # Direction-change closure is now the per-source close-matrix
+            # (alert_types.<src>.closes_*); the old global toggles are gone.
+            data.pop("close_opposite_dir_trades_before_opening", None)
+            data.pop("cross_family_close", None)
             # Migrate close_trades_at_end_of_rth → close_trades_before_on_session
             # (runs before the older allow_extended_hours shim so the more-recent
             # explicit key wins if both somehow coexist).
@@ -833,10 +770,6 @@ class ProfileSettings(BaseModel):
         ..., description="Qualification settings - REQUIRED"
     )
     management: ManagementSettings = Field(..., description="Management settings - REQUIRED")
-    htfmr: HTFMRSettings = Field(
-        default_factory=HTFMRSettings,
-        description="HTF Mean Reversion subsystem (default disabled).",
-    )
 
     @model_validator(mode="before")
     @classmethod
@@ -844,33 +777,26 @@ class ProfileSettings(BaseModel):
         """Silently drop removed top-level settings from stored JSONB."""
         if isinstance(data, dict):
             data.pop("hls_strategy", None)
+            data.pop("htfmr", None)  # HTFMR subsystem dissolved into per-source alert_types
         return data
 
     @model_validator(mode="after")
     def at_least_one_pathway_enabled(self) -> "ProfileSettings":
-        """At least one trade-opening pathway must be enabled.
+        """At least one trade-opening source must be enabled.
 
-        Pathways: FVGREV (under qualification.alert_types) or HTFMR
-        (peer-level, opens trades from LRCTAG / HTFPVTSWP origin alerts).
+        The three trade-opening sources are peers under
+        qualification.alert_types: fvgrev, lrctag, htfpvtswp.
         """
-        if not self.qualification.alert_types.fvgrev.enabled and not self.htfmr.enabled:
+        alert_types = self.qualification.alert_types
+        if not (
+            alert_types.fvgrev.enabled
+            or alert_types.lrctag.enabled
+            or alert_types.htfpvtswp.enabled
+        ):
             raise ValueError(
-                "At least one trade-opening pathway must be enabled "
-                "(qualification.alert_types.fvgrev or htfmr)"
+                "At least one trade-opening source must be enabled "
+                "(qualification.alert_types.fvgrev / .lrctag / .htfpvtswp)"
             )
-        return self
-
-    @model_validator(mode="after")
-    def coerce_remainder_quantity(self) -> "ProfileSettings":
-        """Coerce remainder.quantity to None when it exceeds position.quantity.
-
-        remainder.quantity is not exposed in the UI and the trade engine
-        hardcodes quantity=0 (all remaining), so silently fix rather than reject.
-        """
-        tp = self.management.exit_settings.take_profit
-        if tp and tp.remainder and tp.remainder.quantity is not None:
-            if tp.remainder.quantity > self.position.quantity:
-                tp.remainder.quantity = None
         return self
 
 

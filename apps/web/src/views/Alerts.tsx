@@ -11,7 +11,9 @@ import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { Upload, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+
+const TRADE_OPENING_SOURCES = new Set(['FVGREV', 'LRCTAG', 'HTFPVTSWP'])
 
 export function Alerts() {
   const { alerts, loading, fetchAlerts, sourceFilter } = useAlertsStore()
@@ -25,8 +27,8 @@ export function Alerts() {
     setSelectedProfile,
     hoursFilter,
     setHoursFilter,
-    showDisabledTypes,
-    setShowDisabledTypes,
+    showTradeAlertsOnly,
+    setShowTradeAlertsOnly,
   } = useAlertsFiltersStore()
 
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
@@ -67,31 +69,8 @@ export function Alerts() {
 
   const tradeableAlerts = alerts.filter((alert) => alert.alert_type === 'trade')
 
-  // Determine disabled alert sources from the effective profile
-  const disabledSources = useMemo(() => {
-    const profileName = selectedProfile || profiles.find((p) => p.is_active)?.name
-    const profile = profiles.find((p) => p.name === profileName)
-    if (!profile) return new Set<string>()
-
-    const SOURCE_TO_CONFIG_KEY: Record<string, string> = {
-      FVGREV: 'fvgrev',
-      BBREV_CROSS: 'bbrev',
-    }
-
-    const disabled = new Set<string>()
-    const alertTypes = profile.settings.qualification?.alert_types
-    if (!alertTypes) return disabled
-
-    for (const [source, configKey] of Object.entries(SOURCE_TO_CONFIG_KEY)) {
-      const config = alertTypes[configKey as keyof typeof alertTypes]
-      const isEnabled = typeof config === 'boolean' ? config : config?.enabled
-      if (!isEnabled) disabled.add(source)
-    }
-    return disabled
-  }, [profiles, selectedProfile])
-
   const filteredTradeableAlerts = tradeableAlerts.filter((alert) => {
-    if (!showDisabledTypes && disabledSources.has(alert.source ?? '')) return false
+    if (showTradeAlertsOnly && !TRADE_OPENING_SOURCES.has(alert.source ?? '')) return false
 
     if (tradeableSearchText) {
       const searchLower = tradeableSearchText.toLowerCase()
@@ -160,12 +139,12 @@ export function Alerts() {
           <label className='flex items-center gap-1.5 cursor-pointer'>
             <input
               type='checkbox'
-              checked={showDisabledTypes}
-              onChange={(e) => setShowDisabledTypes(e.target.checked)}
+              checked={showTradeAlertsOnly}
+              onChange={(e) => setShowTradeAlertsOnly(e.target.checked)}
               className='w-3.5 h-3.5 rounded'
             />
             <span className='text-sm text-muted-foreground whitespace-nowrap'>
-              Show Disabled Alert Types
+              Show Trade Alerts Only
             </span>
           </label>
 

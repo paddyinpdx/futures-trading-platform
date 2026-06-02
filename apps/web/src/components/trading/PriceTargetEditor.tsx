@@ -389,8 +389,12 @@ export function PriceTargetEditor({
       }
 
       // Extract profile distribution and remainder defaults
-      const klSettings = profileData?.settings?.management?.exit_settings?.take_profit?.key_level
-      const remSettings = profileData?.settings?.management?.exit_settings?.take_profit?.remainder
+      const fvgrev = profileData?.settings?.qualification?.alert_types?.fvgrev
+      const fvgrevExit = typeof fvgrev === 'object' && fvgrev !== null
+        ? fvgrev.exit_settings
+        : undefined
+      const klSettings = fvgrevExit?.take_profit?.key_level
+      const remSettings = fvgrevExit?.take_profit?.remainder
       const dist = klSettings?.distribution ?? [100]
       setDistribution(dist)
       if (remSettings?.points) {

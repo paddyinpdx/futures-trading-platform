@@ -46,15 +46,33 @@ export interface TakeProfitSettings {
   fixed_twotp?: FixedTwoTpSettings // Mutually exclusive with key_level
 }
 
-// Consolidated exit settings - 1:1 with UI controls
+// Move stop to break-even if the trade stalls (per-source, lives in time_based)
+export interface StaleTradeBESettings {
+  enabled: boolean
+  minutes: number
+  min_profit_points: number
+  session: 'on' | 'rth' | 'both'
+}
+
+export interface EarlyAdverseExitSettings {
+  enabled: boolean
+  minutes: number
+  adverse_points: number
+}
+
+export interface TimeBasedExitSettings {
+  enabled: boolean
+  early_adverse_exit?: EarlyAdverseExitSettings | null
+  stale_trade_be?: StaleTradeBESettings | null
+}
+
+// Consolidated exit settings - 1:1 with UI controls. Owned PER SOURCE now
+// (qualification.alert_types.<source>.exit_settings) — there is no global
+// management.exit_settings.
 export interface ExitSettings {
-  // Stop loss (initial + optional tighter stop)
   stop_loss?: StopLossSettings
-  // Unified take profit
   take_profit?: TakeProfitSettings
-  // When true (default), close opposing-direction trades on the same ticker
-  // from any trade-opening family (FVGREV + HTFMR) before opening a new trade.
-  close_opposite_dir_trades_before_opening?: boolean
+  time_based?: TimeBasedExitSettings | null
 }
 
 export interface TimeWindow {
@@ -70,57 +88,42 @@ export interface AlertTypeConfig {
   allowed_windows?: TimeWindow[]
 }
 
-// FVGREV alert type config
-export type FVGREVAlertTypeConfig = AlertTypeConfig
-
-// BBREV alert type config
-export interface BBREVAlertTypeConfig extends AlertTypeConfig {
-  source?: string
-  stop_initial?: number
-  tighter_trigger?: number | null
-  sma_exit_enabled?: boolean
+// FVGREV alert type config — owns its exits + its direction-change close row.
+export interface FVGREVAlertTypeConfig extends AlertTypeConfig {
+  exit_settings?: ExitSettings
+  closes_lrctag?: boolean
+  closes_htfpvtswp?: boolean
 }
 
-// HTF Mean Reversion subsystem — counter-trend trades off LRCTAG / HTFPVTSWP
-// alerts. See plans/htfmr-implementation.md for the design.
-export interface HTFMRSourceSettings {
-  enabled: boolean
-  sides: Array<'upper' | 'lower'>
-  require_slope_with_trend?: boolean
-  tp1_pts: number
-  tp2_pts: number
-  sl_pad_pts: number
+// Shared shape for the two HTF mean-reversion sources (LRCTAG, HTFPVTSWP). The
+// reversal is confirmed in-Pine; Keryx keeps the DB-bound entry gates + each
+// source's own exits. lrctag/htfpvtswp are independent instances.
+export interface HTFMeanReversionAlertConfig extends AlertTypeConfig {
+  fvg_overlap_lookback_hr?: number
+  source_dedup_window_min?: number
+  exit_settings?: ExitSettings
 }
 
-export interface HTFMRZoneSettings {
-  width_pts: number
-  near_offset_pts: number
+export interface LRCTAGAlertConfig extends HTFMeanReversionAlertConfig {
+  closes_fvgrev?: boolean
+  closes_htfpvtswp?: boolean
 }
 
-export interface HTFMRSourcesSettings {
-  lrctag: HTFMRSourceSettings
-  htfpvtswp: HTFMRSourceSettings
-}
-
-export interface HTFMRSettings {
-  enabled: boolean
-  sources: HTFMRSourcesSettings
-  zone: HTFMRZoneSettings
-  window_hr: number
-  fvg_overlap_lookback_hr: number
-  source_dedup_window_min: number
+export interface HTFPVTSWPAlertConfig extends HTFMeanReversionAlertConfig {
+  closes_fvgrev?: boolean
+  closes_lrctag?: boolean
 }
 
 export interface TradingProfileSettings {
   position?: PositionSettings
   qualification: {
     alert_types?: {
-      fvgrev?: FVGREVAlertTypeConfig | boolean // FVG zone reversal alerts
-      bbrev?: BBREVAlertTypeConfig | boolean // BB %B crossover alerts
+      fvgrev?: FVGREVAlertTypeConfig | boolean // FVG zone reversal
+      lrctag?: LRCTAGAlertConfig // linreg σ-band HTF mean-reversion
+      htfpvtswp?: HTFPVTSWPAlertConfig // HTF pivot-sweep mean-reversion
     }
   }
   management: {
-    exit_settings?: ExitSettings
     max_open_contracts_rth?: number
     max_open_contracts_overnight?: number | null
     daily_loss_limit?: number | null
@@ -131,7 +134,6 @@ export interface TradingProfileSettings {
     last_entry_time_during_rth?: string | null
     approval_window?: TimeWindow | null
   }
-  htfmr?: HTFMRSettings
 }
 
 export interface TradingProfile {

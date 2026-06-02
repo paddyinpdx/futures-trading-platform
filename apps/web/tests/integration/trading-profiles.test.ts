@@ -60,18 +60,18 @@ describeIntegration('Trading Profiles API', () => {
     }
   })
 
-  it('should have correct profile structure when profile exists', async () => {
+  it('should have correct per-source exit structure for DEFAULT', async () => {
+    // DEFAULT is always seeded (tests/fixtures/seed_data.sql), so this must not
+    // silently skip — assert the 200 unconditionally.
     const response = await fetch(`${TEST_API_BASE}/trading-profiles/DEFAULT`)
+    expect(response.status).toBe(200)
 
-    if (response.ok) {
-      const data = await response.json()
-      // Settings are nested under the settings property
-      // Check qualification settings
-      expect(data.settings.qualification).toHaveProperty('alert_types')
-      // Check management settings - stop_loss is now inside exit_settings
-      expect(data.settings.management).toHaveProperty('exit_settings')
-    }
-    // Test passes - just checking structure when data exists
+    const data = await response.json()
+    expect(data.settings.qualification).toHaveProperty('alert_types')
+    // Exits are owned per-source under qualification.alert_types.<source>.exit_settings
+    // (the global management.exit_settings template was removed in the HTFMR→Pine cutover).
+    expect(data.settings.qualification.alert_types.fvgrev).toHaveProperty('exit_settings')
+    expect(data.settings.management).not.toHaveProperty('exit_settings')
   })
 
   it('should reject deleting non-existent profile with 404', async () => {

@@ -12,14 +12,26 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import {
+  DEFAULT_FVGREV_EXIT,
+  DEFAULT_HTFPVTSWP_EXIT,
+  DEFAULT_LRCTAG_EXIT,
+  DEFAULT_STALE_BE,
+  hasEnabledTradeSource,
+  normalizeProfileExits,
+} from '@/lib/profileExits'
 import { useSystemStore } from '@/stores/useSystemStore'
 import type {
+  ExitSettings,
   FVGREVAlertTypeConfig,
-  HTFMRSettings,
-  HTFMRSourceSettings,
+  HTFPVTSWPAlertConfig,
+  LRCTAGAlertConfig,
+  StaleTradeBESettings,
+  StopLossSettings,
+  TakeProfitSettings,
   TimeWindow,
 } from '@/types/profile'
-import { Check, Copy, Info, Play, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, Copy, Info, Play, Plus, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -69,25 +81,17 @@ export function TradingProfiles() {
     let migrated = false
 
     if (settings.position?.ticker && !ALLOWED_TICKERS.includes(settings.position.ticker)) {
-      settings.position.ticker = 'SPX'
+      settings.position.ticker = 'MES'
       migrated = true
     }
 
-    if (!settings.management?.exit_settings?.take_profit) {
-      settings.management = {
-        ...settings.management,
-        exit_settings: {
-          ...settings.management?.exit_settings,
-          take_profit: {
-            min_level_distance_points: 20,
-          },
-        },
-      }
-      migrated = true
-    }
+    // Materialize the always-required per-source SL/TP defaults so a profile
+    // last saved without them (or with only an optional add-on touched) doesn't
+    // silently persist a null stop/take-profit.
+    if (normalizeProfileExits(settings)) migrated = true
 
     setEditedSettings(settings)
-    setHasChanges(migrated) // Mark dirty if settings were migrated
+    setHasChanges(migrated) // Mark dirty if settings were migrated/normalized
   }
 
   const handleActivate = async (name: string) => {
@@ -105,6 +109,14 @@ export function TradingProfiles() {
   const handleSave = async () => {
     if (!selectedProfile || !editedSettings) return
 
+    // Mirror the backend invariant (ProfileSettings.at_least_one_pathway_enabled)
+    // so the operator gets a clear message instead of a raw HTTP 422 dump when
+    // every trade-opening source is unchecked.
+    if (!hasEnabledTradeSource(editedSettings)) {
+      toast.error('Enable at least one trade source (FVGREV, LRCTAG, or HTFPVTSWP) before saving.')
+      return
+    }
+
     try {
       // Strip instrument_type from position - it's derived from ticker on the backend
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -116,10 +128,6 @@ export function TradingProfiles() {
       const settingsToSave: TradingProfileSettings = {
         ...editedSettings,
         position: positionWithoutType as unknown as TradingProfileSettings['position'],
-        management: {
-          ...editedSettings.management,
-          exit_settings: editedSettings.management?.exit_settings,
-        },
       }
       const updated = await api.updateTradingProfile(selectedProfile.name, {
         settings: settingsToSave,
@@ -214,143 +222,32 @@ export function TradingProfiles() {
   }
 
   const currentTicker = editedSettings.position?.ticker ?? 'MES' // Profiles always have a ticker; fallback is for new profiles only
+  const positionQty = editedSettings.position?.quantity ?? 0
+  const alertTypes = editedSettings.qualification.alert_types
 
-  // Helper to get alert type enabled state (handles both old bool and new object format)
-  const getAlertTypeEnabled = (alertType: string): boolean => {
-    const config = editedSettings.qualification.alert_types
-      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
+  const getAlertTypeEnabled = (alertType: 'fvgrev' | 'lrctag' | 'htfpvtswp'): boolean => {
+    const config = alertTypes?.[alertType]
     if (config === undefined) return false
     if (typeof config === 'boolean') return config
     return config?.enabled ?? false
   }
 
-  // FVGREV helpers
-  const getFvgrevConfig = (): FVGREVAlertTypeConfig => {
-    const cfg = editedSettings.qualification.alert_types?.fvgrev
-    return typeof cfg === 'object' && cfg !== null ? cfg : { enabled: false }
+  // Per-source config getters/updaters. Each trade-opening source fully owns its
+  // entry windows, exit_settings, and direction-change close row under
+  // qualification.alert_types.<source>.
+  const getFvgrev = (): FVGREVAlertTypeConfig => {
+    const c = alertTypes?.fvgrev
+    return typeof c === 'object' && c !== null ? c : { enabled: false }
   }
+  const getLrctag = (): LRCTAGAlertConfig => alertTypes?.lrctag ?? { enabled: false }
+  const getHtfpvtswp = (): HTFPVTSWPAlertConfig => alertTypes?.htfpvtswp ?? { enabled: false }
 
-  const updateFvgrevConfig = (updates: Record<string, unknown>) => {
-    updateQualification({
-      alert_types: {
-        ...editedSettings.qualification.alert_types,
-        fvgrev: { ...getFvgrevConfig(), ...updates },
-      },
-    })
-  }
-
-  // HTFMR helpers
-  const DEFAULT_HTFMR: HTFMRSettings = {
-    enabled: false,
-    sources: {
-      lrctag: {
-        enabled: true,
-        sides: ['upper'],
-        require_slope_with_trend: true,
-        tp1_pts: 120,
-        tp2_pts: 260,
-        sl_pad_pts: 60,
-      },
-      htfpvtswp: {
-        enabled: true,
-        sides: ['upper', 'lower'],
-        require_slope_with_trend: false,
-        tp1_pts: 150,
-        tp2_pts: 300,
-        sl_pad_pts: 60,
-      },
-    },
-    zone: { width_pts: 50, near_offset_pts: 5 },
-    window_hr: 24,
-    fvg_overlap_lookback_hr: 2,
-    source_dedup_window_min: 180,
-  }
-
-  const getHtfmr = (): HTFMRSettings => editedSettings.htfmr ?? DEFAULT_HTFMR
-
-  const updateHtfmr = (updates: Partial<HTFMRSettings>) => {
-    if (!editedSettings) return
-    setEditedSettings({
-      ...editedSettings,
-      htfmr: { ...getHtfmr(), ...updates },
-    })
-    setHasChanges(true)
-  }
-
-  const updateHtfmrSource = (
-    which: 'lrctag' | 'htfpvtswp',
-    updates: Partial<HTFMRSourceSettings>,
-  ) => {
-    const current = getHtfmr()
-    updateHtfmr({
-      sources: {
-        ...current.sources,
-        [which]: { ...current.sources[which], ...updates },
-      },
-    })
-  }
-
-  // One HTFMR source's exit geometry (zone-anchored SL + its own TP1/TP2). LRCTAG
-  // and HTFPVTSWP render identically; only the label, paths, and BT note differ.
-  const renderHtfmrSourceExit = (
-    src: 'lrctag' | 'htfpvtswp',
-    label: string,
-    btNote: string,
-  ) => {
-    const cfg = getHtfmr().sources[src]
-    return (
-      <div className='border-l-2 border-muted pl-3 space-y-2'>
-        <div className='text-sm font-medium'>{label}</div>
-        {cfg.enabled
-          ? (
-            <div className='flex flex-col gap-2 text-sm pl-3'>
-              <div className='flex items-center gap-2'>
-                <Label path={`htfmr.sources.${src}.tp1_pts`}>TP1:</Label>
-                <input
-                  type='number'
-                  value={cfg.tp1_pts}
-                  onChange={(e) => updateHtfmrSource(src, { tp1_pts: Number(e.target.value) })}
-                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                  min={10}
-                  max={600}
-                />
-                <Label path={`htfmr.sources.${src}.tp2_pts`}>TP2:</Label>
-                <input
-                  type='number'
-                  value={cfg.tp2_pts}
-                  onChange={(e) => updateHtfmrSource(src, { tp2_pts: Number(e.target.value) })}
-                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                  min={10}
-                  max={600}
-                />
-                <span className='text-sm text-muted-foreground'>
-                  pts — TP1 banks 1 lot → BE; TP2 runs (BT {btNote})
-                </span>
-              </div>
-              <div className='flex items-center gap-2'>
-                <Label path={`htfmr.sources.${src}.sl_pad_pts`}>SL buffer:</Label>
-                <input
-                  type='number'
-                  value={cfg.sl_pad_pts}
-                  onChange={(e) => updateHtfmrSource(src, { sl_pad_pts: Number(e.target.value) })}
-                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                  min={5}
-                  max={200}
-                />
-                <span className='text-sm text-muted-foreground'>
-                  pts past the far (opposite) zone boundary
-                </span>
-              </div>
-            </div>
-          )
-          : (
-            <div className='text-sm text-muted-foreground pl-3'>
-              Source disabled — enable it under Entry Settings.
-            </div>
-          )}
-      </div>
-    )
-  }
+  const updateFvgrev = (u: Partial<FVGREVAlertTypeConfig>) =>
+    updateQualification({ alert_types: { ...alertTypes, fvgrev: { ...getFvgrev(), ...u } } })
+  const updateLrctag = (u: Partial<LRCTAGAlertConfig>) =>
+    updateQualification({ alert_types: { ...alertTypes, lrctag: { ...getLrctag(), ...u } } })
+  const updateHtfpvtswp = (u: Partial<HTFPVTSWPAlertConfig>) =>
+    updateQualification({ alert_types: { ...alertTypes, htfpvtswp: { ...getHtfpvtswp(), ...u } } })
 
   return (
     <div className='flex gap-6 h-full'>
@@ -461,36 +358,40 @@ export function TradingProfiles() {
               {/* Position Settings */}
               <Section title='Position'>
                 <div className='flex items-end gap-3'>
-                  <select
-                    value={currentTicker}
-                    onChange={(e) => {
-                      const ticker = e.target.value
-                      updateSettings({
-                        position: {
-                          ticker,
-                          quantity: editedSettings.position?.quantity || 1,
-                        },
-                      })
-                    }}
-                    className='w-24 px-2 py-1 border rounded-md bg-background text-sm'
-                  >
-                    {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
-                  </select>
+                  <PathTip path='position.ticker'>
+                    <select
+                      value={currentTicker}
+                      onChange={(e) => {
+                        const ticker = e.target.value
+                        updateSettings({
+                          position: {
+                            ticker,
+                            quantity: editedSettings.position?.quantity || 1,
+                          },
+                        })
+                      }}
+                      className='w-24 px-2 py-1 border rounded-md bg-background text-sm'
+                    >
+                      {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                  </PathTip>
                   <span className='text-muted-foreground self-center'>up to</span>
-                  <input
-                    type='number'
-                    value={editedSettings.position?.quantity || 1}
-                    onChange={(e) =>
-                      updateSettings({
-                        position: {
-                          ticker: currentTicker,
-                          quantity: parseInt(e.target.value) || 1,
-                        },
-                      })}
-                    className='w-16 px-1 py-1 border rounded-md bg-background text-sm text-center'
-                    min={1}
-                    max={100}
-                  />
+                  <PathTip path='position.quantity'>
+                    <input
+                      type='number'
+                      value={editedSettings.position?.quantity || 1}
+                      onChange={(e) =>
+                        updateSettings({
+                          position: {
+                            ticker: currentTicker,
+                            quantity: parseInt(e.target.value) || 1,
+                          },
+                        })}
+                      className='w-16 px-1 py-1 border rounded-md bg-background text-sm text-center'
+                      min={1}
+                      max={100}
+                    />
+                  </PathTip>
                   <div className='flex items-center gap-2'>
                     <Label path='management.daily_loss_limit'>Daily Loss Limit ($):</Label>
                     <input
@@ -756,1021 +657,158 @@ export function TradingProfiles() {
                 </div>
               </Section>
 
-              {/* Entry Settings */}
-              <Section title='Entry Settings'>
+              {
+                /* Trade-opening sources. Three peer panels (FVGREV, LRCTAG,
+                  HTFPVTSWP), each fully owning its entry windows, exit settings,
+                  gates, and direction-change close row. Own-source opposing
+                  closure is hardcoded; the checkboxes name the OTHER sources this
+                  one may also close. Precedence default: LRCTAG > HTFPVTSWP >
+                  FVGREV. */
+              }
+              <Section title='Trade Sources'>
+                <p className='text-sm text-muted-foreground'>
+                  Each source owns its entry windows, exit settings, and which opposing trades it
+                  closes. At least one source must be enabled.
+                </p>
                 <div className='space-y-4'>
-                  {/* Alert type checkboxes with inline window editors */}
-                  <div className='space-y-[21px]'>
-                    {/* HTFMR — HTF Mean Reversion */}
-                    <div className='space-y-2'>
-                      <div className='flex items-center gap-3 text-sm'>
-                        <input
-                          type='checkbox'
-                          checked={getHtfmr().enabled}
-                          onChange={(e) => updateHtfmr({ enabled: e.target.checked })}
-                          className='h-4 w-4'
-                        />
-                        <Label path='htfmr.enabled' className='text-sm'>
-                          HTF Mean Reversion (HTFMR)
-                        </Label>
-                        <TooltipProvider delayDuration={200}>
-                          <Tooltip>
-                            <TooltipTrigger>
-                              <Info size={14} className='text-muted-foreground' />
-                            </TooltipTrigger>
-                            <TooltipContent
-                              side='right'
-                              className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                            >
-                              <p className='font-semibold mb-1'>HTFMR</p>
-                              <p>
-                                Synthetic-zone reversal trades fired off LRCTAG / HTFPVTSWP alerts.
-                                Backtest peak: PF 1.47, $25,955 net over 18 months MNQ (Dec 2024–May
-                                2026). Default OFF until paper-validated.
-                              </p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      </div>
-                      {getHtfmr().enabled && (
-                        <div className='space-y-4 pl-7'>
-                          {/* LRCTAG */}
-                          <div className='border-l-2 border-muted pl-3 space-y-2'>
-                            <div className='flex items-center gap-3 text-sm'>
-                              <input
-                                type='checkbox'
-                                checked={getHtfmr().sources.lrctag.enabled}
-                                onChange={(e) =>
-                                  updateHtfmrSource('lrctag', { enabled: e.target.checked })}
-                                className='h-4 w-4'
-                              />
-                              <Label
-                                path='htfmr.sources.lrctag.enabled'
-                                className='text-sm font-medium'
-                              >
-                                LRCTAG (linreg σ-band tag)
-                              </Label>
-                            </div>
-                            {/* TP1/TP2 + SL buffer moved to "Exit Settings — HTFMR". */}
-                          </div>
-
-                          {/* HTFPVTSWP */}
-                          <div className='border-l-2 border-muted pl-3 space-y-2'>
-                            <div className='flex items-center gap-3 text-sm'>
-                              <input
-                                type='checkbox'
-                                checked={getHtfmr().sources.htfpvtswp.enabled}
-                                onChange={(e) =>
-                                  updateHtfmrSource('htfpvtswp', { enabled: e.target.checked })}
-                                className='h-4 w-4'
-                              />
-                              <Label
-                                path='htfmr.sources.htfpvtswp.enabled'
-                                className='text-sm font-medium'
-                              >
-                                HTFPVTSWP (HTF pivot sweep)
-                              </Label>
-                            </div>
-                            {/* TP1/TP2 + SL buffer moved to "Exit Settings — HTFMR". */}
-                          </div>
-
-                          {/* Shared (zone + lifecycle + gating) */}
-                          <div className='border-l-2 border-muted pl-3 space-y-2'>
-                            <div className='text-sm font-medium'>Shared</div>
-                            <div className='flex flex-col gap-2 text-sm pl-3'>
-                              <div className='flex items-center gap-2'>
-                                <Label path='htfmr.zone.width_pts'>Zone width:</Label>
-                                <input
-                                  type='number'
-                                  value={getHtfmr().zone.width_pts}
-                                  onChange={(e) =>
-                                    updateHtfmr({
-                                      zone: {
-                                        ...getHtfmr().zone,
-                                        width_pts: Number(e.target.value),
-                                      },
-                                    })}
-                                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                                  min={10}
-                                  max={200}
-                                />
-                                <span className='text-sm text-muted-foreground'>pts</span>
-                                <TooltipProvider delayDuration={200}>
-                                  <Tooltip>
-                                    <TooltipTrigger>
-                                      <Info size={14} className='text-muted-foreground' />
-                                    </TooltipTrigger>
-                                    <TooltipContent
-                                      side='right'
-                                      className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                                    >
-                                      Total width of the synthetic reversal zone wrapped around the
-                                      alert price. Backtest peak: 50 pts on MNQ. Wider zones catch
-                                      more setups but at worse entries; narrower zones miss lots of
-                                      triggers.
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              </div>
-                              <div className='flex items-center gap-2'>
-                                <Label path='htfmr.zone.near_offset_pts'>Near offset:</Label>
-                                <input
-                                  type='number'
-                                  value={getHtfmr().zone.near_offset_pts}
-                                  onChange={(e) =>
-                                    updateHtfmr({
-                                      zone: {
-                                        ...getHtfmr().zone,
-                                        near_offset_pts: Number(e.target.value),
-                                      },
-                                    })}
-                                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                                  min={0}
-                                  max={50}
-                                />
-                                <span className='text-sm text-muted-foreground'>pts</span>
-                                <TooltipProvider delayDuration={200}>
-                                  <Tooltip>
-                                    <TooltipTrigger>
-                                      <Info size={14} className='text-muted-foreground' />
-                                    </TooltipTrigger>
-                                    <TooltipContent
-                                      side='right'
-                                      className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                                    >
-                                      How far inside the near (entry-side) edge of the zone the
-                                      alert price sits. 5pt default means the alert is 5pt past the
-                                      entry boundary into the zone; far edge sits at (width -
-                                      offset) on the deep side.
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              </div>
-                              <div className='flex items-center gap-2'>
-                                <Label path='htfmr.window_hr'>Setup window:</Label>
-                                <input
-                                  type='number'
-                                  value={getHtfmr().window_hr}
-                                  onChange={(e) =>
-                                    updateHtfmr({ window_hr: Number(e.target.value) })}
-                                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                                  min={1}
-                                  max={72}
-                                />
-                                <span className='text-sm text-muted-foreground'>hr</span>
-                                <TooltipProvider delayDuration={200}>
-                                  <Tooltip>
-                                    <TooltipTrigger>
-                                      <Info size={14} className='text-muted-foreground' />
-                                    </TooltipTrigger>
-                                    <TooltipContent
-                                      side='right'
-                                      className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                                    >
-                                      Lifetime of a pending setup. After the LRCTAG / HTFPVTSWP
-                                      alert fires, the state machine watches 1m bars for the
-                                      tag-then-trigger pattern. If it doesn't happen inside this
-                                      window the setup is dropped — no trade.
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              </div>
-                              <div className='flex items-center gap-2'>
-                                <Label path='htfmr.fvg_overlap_lookback_hr'>FVG overlap:</Label>
-                                <input
-                                  type='number'
-                                  step='0.5'
-                                  value={getHtfmr().fvg_overlap_lookback_hr}
-                                  onChange={(e) =>
-                                    updateHtfmr({
-                                      fvg_overlap_lookback_hr: Number(e.target.value),
-                                    })}
-                                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                                  min={0}
-                                  max={12}
-                                />
-                                <span className='text-sm text-muted-foreground'>hr</span>
-                                <TooltipProvider delayDuration={200}>
-                                  <Tooltip>
-                                    <TooltipTrigger>
-                                      <Info size={14} className='text-muted-foreground' />
-                                    </TooltipTrigger>
-                                    <TooltipContent
-                                      side='right'
-                                      className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                                    >
-                                      Skip the HTFMR setup if a same-direction FVGREV alert fired in
-                                      the trailing N hours. Prevents layering HTFMR on top of an
-                                      active FVGREV trade in the same direction — the BT showed this
-                                      combination systematically loses.
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              </div>
-                              <div className='flex items-center gap-2'>
-                                <Label path='htfmr.source_dedup_window_min'>Source dedup:</Label>
-                                <input
-                                  type='number'
-                                  value={getHtfmr().source_dedup_window_min}
-                                  onChange={(e) =>
-                                    updateHtfmr({
-                                      source_dedup_window_min: Number(e.target.value),
-                                    })}
-                                  className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
-                                  min={0}
-                                  max={720}
-                                />
-                                <span className='text-sm text-muted-foreground'>min</span>
-                                <TooltipProvider delayDuration={200}>
-                                  <Tooltip>
-                                    <TooltipTrigger>
-                                      <Info size={14} className='text-muted-foreground' />
-                                    </TooltipTrigger>
-                                    <TooltipContent
-                                      side='right'
-                                      className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                                    >
-                                      At trigger time, skip opening a new HTFMR trade if a
-                                      same-direction HTFMR trade was already opened in the last N
-                                      minutes. Backtest peak: 180min. Wider window = fewer trades
-                                      but higher PF; narrower window risks late-fire duplicates on
-                                      the same underlying move.
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* FVGREV - FVG Zone Reversals */}
-                    <div className='space-y-2'>
-                      <div className='flex items-center gap-3 text-sm'>
-                        <input
-                          type='checkbox'
-                          checked={getAlertTypeEnabled('fvgrev')}
-                          onChange={(e) => updateFvgrevConfig({ enabled: e.target.checked })}
-                          className='h-4 w-4'
-                        />
-                        <Label path='qualification.alert_types.fvgrev' className='text-sm'>
-                          FVG Reversal (FVGREV)
-                        </Label>
-                        <TooltipProvider delayDuration={200}>
-                          <Tooltip>
-                            <TooltipTrigger>
-                              <Info size={14} className='text-muted-foreground' />
-                            </TooltipTrigger>
-                            <TooltipContent
-                              side='right'
-                              className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                            >
-                              <p className='font-semibold mb-1'>FVGREV Baked-in Exit Rules</p>
-                              <p>
-                                Stale Trade BE (ON only): If a trade hasn't reached +35 pts within
-                                60 minutes during the overnight session, the stop moves to
-                                breakeven. ON trades that stall below +35 pts are likely losers.
-                              </p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      </div>
-                      {getAlertTypeEnabled('fvgrev') && (
-                        <FvgrevWindowsEditor
-                          windows={getFvgrevConfig().allowed_windows ?? []}
-                          onChange={(allowed_windows) => updateFvgrevConfig({ allowed_windows })}
-                        />
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </Section>
-
-              {
-                /* Shared Exit Settings — behaviors applied to every trade type
-                  (FVGREV + HTFMR): tighter stop + move-stop-on-TP1 (→ BE). Stored
-                  under exit_settings.stop_loss, so a stop loss must be configured
-                  in "Exit Settings — FVGREV" below. */
-              }
-              <Section title='Shared Exit Settings'>
-                {editedSettings.management.exit_settings?.stop_loss
-                  ? (
-                    <div className='space-y-3'>
-                      {/* Tighter stop */}
-                      <div className='flex items-center gap-2'>
-                        <input
-                          type='checkbox'
-                          checked={editedSettings.management.exit_settings.stop_loss.tighter
-                            ?.enabled ?? false}
-                          onChange={(e) => {
-                            const sl = editedSettings.management.exit_settings!.stop_loss!
-                            updateManagement({
-                              exit_settings: {
-                                ...editedSettings.management.exit_settings,
-                                stop_loss: {
-                                  ...sl,
-                                  tighter: {
-                                    enabled: e.target.checked,
-                                    stop_points: sl.tighter?.stop_points ?? 5,
-                                    trigger_points: sl.tighter?.trigger_points ?? 15,
-                                  },
-                                },
-                              },
-                            })
-                          }}
-                          className='h-4 w-4'
-                        />
-                        {editedSettings.management.exit_settings.stop_loss.tighter?.enabled
-                          ? (
-                            <>
-                              <Label path='management.exit_settings.stop_loss.tighter'>
-                                Move stop to
-                              </Label>
-                              <input
-                                type='number'
-                                min='0'
-                                step='1'
-                                value={editedSettings.management.exit_settings.stop_loss.tighter
-                                  ?.stop_points ?? 5}
-                                onChange={(e) => {
-                                  const val = Math.max(0, parseFloat(e.target.value) || 5)
-                                  const sl = editedSettings.management.exit_settings!.stop_loss!
-                                  updateManagement({
-                                    exit_settings: {
-                                      ...editedSettings.management.exit_settings,
-                                      stop_loss: {
-                                        ...sl,
-                                        tighter: { ...sl.tighter!, stop_points: val },
-                                      },
-                                    },
-                                  })
-                                }}
-                                className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                              />
-                              <span className='text-sm text-muted-foreground'>pts at</span>
-                              <input
-                                type='number'
-                                min='1'
-                                step='1'
-                                value={editedSettings.management.exit_settings.stop_loss.tighter
-                                  ?.trigger_points ?? 15}
-                                onChange={(e) => {
-                                  const val = Math.max(1, parseFloat(e.target.value) || 15)
-                                  const sl = editedSettings.management.exit_settings!.stop_loss!
-                                  updateManagement({
-                                    exit_settings: {
-                                      ...editedSettings.management.exit_settings,
-                                      stop_loss: {
-                                        ...sl,
-                                        tighter: { ...sl.tighter!, trigger_points: val },
-                                      },
-                                    },
-                                  })
-                                }}
-                                className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                              />
-                              <span className='text-sm text-muted-foreground'>pts profit</span>
-                            </>
-                          )
-                          : (
-                            <Label
-                              path='management.exit_settings.stop_loss.tighter'
-                              className='text-sm text-muted-foreground/50'
-                            >
-                              Tighten stop loss after reaching profit threshold
-                            </Label>
-                          )}
-                      </div>
-
-                      {/* Move stop on first TP (→ BE) */}
-                      <div className='flex items-center gap-2'>
-                        <input
-                          type='checkbox'
-                          checked={editedSettings.management.exit_settings.stop_loss
-                            .stop_on_tp_points != null}
-                          onChange={(e) => {
-                            const sl = editedSettings.management.exit_settings!.stop_loss!
-                            updateManagement({
-                              exit_settings: {
-                                ...editedSettings.management.exit_settings,
-                                stop_loss: {
-                                  ...sl,
-                                  stop_on_tp_points: e.target.checked
-                                    ? (sl.stop_on_tp_points ?? 0)
-                                    : undefined,
-                                },
-                              },
-                            })
-                          }}
-                          className='h-4 w-4'
-                        />
-                        {editedSettings.management.exit_settings.stop_loss.stop_on_tp_points != null
-                          ? (
-                            <>
-                              <Label path='management.exit_settings.stop_loss.stop_on_tp_points'>
-                                Move stop to
-                              </Label>
-                              <input
-                                type='number'
-                                min='0'
-                                step='1'
-                                value={editedSettings.management.exit_settings.stop_loss
-                                  .stop_on_tp_points ?? 0}
-                                onChange={(e) => {
-                                  const val = Math.max(0, parseFloat(e.target.value) || 0)
-                                  const sl = editedSettings.management.exit_settings!.stop_loss!
-                                  updateManagement({
-                                    exit_settings: {
-                                      ...editedSettings.management.exit_settings,
-                                      stop_loss: { ...sl, stop_on_tp_points: val },
-                                    },
-                                  })
-                                }}
-                                className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                              />
-                              <span className='text-sm text-muted-foreground'>pts at TP1</span>
-                            </>
-                          )
-                          : (
-                            <Label
-                              path='management.exit_settings.stop_loss.stop_on_tp_points'
-                              className='text-sm text-muted-foreground/50'
-                            >
-                              Move stop when first take profit target is hit
-                            </Label>
-                          )}
-                      </div>
-
-                      <p className='text-xs text-muted-foreground'>
-                        Applies to every trade type (FVGREV + HTFMR). Stored under the stop loss, so
-                        a stop loss must be configured in "Exit Settings — FVGREV".
-                      </p>
-                    </div>
-                  )
-                  : (
-                    <div className='text-sm text-muted-foreground'>
-                      Configure a stop loss in "Exit Settings — FVGREV" to enable the shared
-                      tighter-stop and move-to-BE behaviors.
-                    </div>
-                  )}
-
-                <div
-                  className='flex items-center gap-2 mt-3'
-                  title='Before opening a new trade, close opposing-direction trades on the same ticker from any trade-opening family (FVGREV + HTFMR), not just the new trade’s own source. Prevents holding a simultaneous long and short on one ticker.'
-                >
-                  <input
-                    type='checkbox'
-                    id='close_opposite_dir_trades_before_opening'
-                    checked={editedSettings.management.exit_settings
-                      ?.close_opposite_dir_trades_before_opening ?? true}
-                    onChange={(e) =>
-                      updateManagement({
-                        exit_settings: {
-                          ...editedSettings.management.exit_settings,
-                          close_opposite_dir_trades_before_opening: e.target.checked,
-                        },
-                      })}
-                    className='h-4 w-4'
-                  />
-                  <Label
-                    htmlFor='close_opposite_dir_trades_before_opening'
-                    path='management.exit_settings.close_opposite_dir_trades_before_opening'
+                  {/* FVGREV */}
+                  <SourcePanel
+                    title='FVGREV'
+                    subtitle='FVG zone reversal'
+                    enabled={getAlertTypeEnabled('fvgrev')}
+                    onToggle={(v) => updateFvgrev({ enabled: v })}
+                    enablePath='qualification.alert_types.fvgrev.enabled'
+                    info='Stale-Trade BE defaults ON for FVGREV (ON session: stop → BE if not +35 pts within 60 min).'
                   >
-                    Close opposite-direction trades before opening
-                  </Label>
-                </div>
-              </Section>
-
-              {/* Exit Settings — FVGREV geometry: stop distance + take profit. */}
-              <Section title='Exit Settings — FVGREV'>
-                <div className='space-y-2'>
-                  {/* Stop Loss - points against trade (always positive) */}
-                  <div>
-                    <div className='flex items-center gap-3 min-h-[32px]'>
-                      <input
-                        type='checkbox'
-                        checked={editedSettings.management.exit_settings?.stop_loss?.initial
-                          != null}
-                        onChange={(e) =>
-                          updateManagement({
-                            exit_settings: {
-                              ...editedSettings.management.exit_settings,
-                              stop_loss: e.target.checked
-                                ? {
-                                  ...editedSettings.management.exit_settings?.stop_loss,
-                                  initial:
-                                    editedSettings.management.exit_settings?.stop_loss?.initial
-                                      ?? 10,
-                                }
-                                : editedSettings.management.exit_settings?.stop_loss?.tighter
-                                ? {
-                                  tighter:
-                                    editedSettings.management.exit_settings.stop_loss.tighter,
-                                }
-                                : undefined,
-                            },
-                          })}
-                        className='h-4 w-4'
-                      />
-                      <Label
-                        path='management.exit_settings.stop_loss.initial'
-                        className='text-sm font-medium text-muted-foreground'
-                      >
-                        Stop Loss:
-                      </Label>
-
-                      {editedSettings.management.exit_settings?.stop_loss?.initial != null && (
-                        <>
-                          <input
-                            type='number'
-                            value={editedSettings.management.exit_settings?.stop_loss?.initial
-                              ?? 10}
-                            onChange={(e) =>
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  stop_loss: {
-                                    ...editedSettings.management.exit_settings?.stop_loss,
-                                    initial: parseFloat(e.target.value) || 10,
-                                  },
-                                },
-                              })}
-                            className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
-                            step='1'
-                            min='0'
-                          />
-                          <span className='text-sm text-muted-foreground'>pts against trade</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Take Profit (unified: key level + remainder + tighter stop) */}
-                  <div>
-                    <div className='flex items-center gap-3 mb-2'>
-                      <input
-                        type='checkbox'
-                        checked={editedSettings.management.exit_settings?.take_profit != null}
-                        onChange={(e) =>
-                          updateManagement({
-                            exit_settings: {
-                              ...editedSettings.management.exit_settings,
-                              take_profit: e.target.checked
-                                ? {
-                                  min_level_distance_points: editedSettings.management.exit_settings
-                                    ?.take_profit?.min_level_distance_points ?? 20,
-                                  key_level: editedSettings.management.exit_settings?.take_profit
-                                    ?.key_level
-                                    ?? {
-                                      enabled: true,
-                                      max_targets: 1,
-                                      distribution: [100],
-                                      min_target_spacing: 15,
-                                    },
-                                  remainder: editedSettings.management.exit_settings?.take_profit
-                                    ?.remainder ?? { enabled: true, points: 40 },
-                                  fallback_pts: editedSettings.management.exit_settings?.take_profit
-                                    ?.fallback_pts ?? 100,
-                                }
-                                : undefined,
-                            },
-                          })}
-                        className='h-4 w-4'
-                      />
-                      <Label
-                        path='management.exit_settings.take_profit'
-                        className='text-sm font-medium text-muted-foreground'
-                      >
-                        Take Profit:
-                      </Label>
-                    </div>
-
-                    {editedSettings.management.exit_settings?.take_profit != null && (
-                      <div className='ml-7 space-y-2'>
+                    <WindowsEditor
+                      windows={getFvgrev().allowed_windows ?? []}
+                      onChange={(allowed_windows) => updateFvgrev({ allowed_windows })}
+                      pathPrefix='qualification.alert_types.fvgrev.allowed_windows'
+                    />
+                    <CloseMatrix
+                      sourceLabel='FVGREV'
+                      options={[
                         {
-                          /* TP strategy: Key Level vs Fixed two-target.
-                            Mutually exclusive — Pydantic validator rejects both-on. */
-                        }
-                        {(() => {
-                          const tp = editedSettings.management.exit_settings!.take_profit!
-                          const ftpOn = tp.fixed_twotp?.enabled === true
-                          // Default to key_level when neither is on (legacy profiles)
-                          const mode: 'key_level' | 'fixed_twotp' = ftpOn
-                            ? 'fixed_twotp'
-                            : 'key_level'
-                          return (
-                            <div className='flex items-center gap-4 pb-1 border-b border-muted'>
-                              <span className='text-sm font-medium text-muted-foreground'>
-                                TP target source:
-                              </span>
-                              <label className='flex items-center gap-1.5 text-sm'>
-                                <input
-                                  type='radio'
-                                  name='tp-strategy'
-                                  checked={mode === 'key_level'}
-                                  onChange={() =>
-                                    updateManagement({
-                                      exit_settings: {
-                                        ...editedSettings.management.exit_settings,
-                                        take_profit: {
-                                          ...tp,
-                                          key_level: tp.key_level
-                                            ? { ...tp.key_level, enabled: true }
-                                            : {
-                                              enabled: true,
-                                              max_targets: 1,
-                                              distribution: [100],
-                                              min_target_spacing: 15,
-                                            },
-                                          fixed_twotp: tp.fixed_twotp
-                                            ? { ...tp.fixed_twotp, enabled: false }
-                                            : undefined,
-                                        },
-                                      },
-                                    })}
-                                  className='h-4 w-4'
-                                />
-                                Key Level
-                              </label>
-                              <label className='flex items-center gap-1.5 text-sm'>
-                                <input
-                                  type='radio'
-                                  name='tp-strategy'
-                                  checked={mode === 'fixed_twotp'}
-                                  onChange={() =>
-                                    updateManagement({
-                                      exit_settings: {
-                                        ...editedSettings.management.exit_settings,
-                                        take_profit: {
-                                          ...tp,
-                                          key_level: tp.key_level
-                                            ? { ...tp.key_level, enabled: false }
-                                            : undefined,
-                                          remainder: tp.remainder
-                                            ? { ...tp.remainder, enabled: false }
-                                            : undefined,
-                                          fixed_twotp: tp.fixed_twotp ?? {
-                                            enabled: true,
-                                            tp1_pts: 100,
-                                            tp1_qty: 1,
-                                            tp2_pts: 100,
-                                            tp2_qty: 1,
-                                          },
-                                        },
-                                      },
-                                    })}
-                                  className='h-4 w-4'
-                                />
-                                Fixed two-target
-                              </label>
-                            </div>
-                          )
-                        })()}
+                          id: 'fvgrev_closes_lrctag',
+                          label: 'LRCTAG',
+                          path: 'qualification.alert_types.fvgrev.closes_lrctag',
+                          checked: getFvgrev().closes_lrctag ?? false,
+                          onChange: (v) => updateFvgrev({ closes_lrctag: v }),
+                        },
+                        {
+                          id: 'fvgrev_closes_htfpvtswp',
+                          label: 'HTFPVTSWP',
+                          path: 'qualification.alert_types.fvgrev.closes_htfpvtswp',
+                          checked: getFvgrev().closes_htfpvtswp ?? false,
+                          onChange: (v) => updateFvgrev({ closes_htfpvtswp: v }),
+                        },
+                      ]}
+                    />
+                    <ExitSettingsEditor
+                      value={getFvgrev().exit_settings ?? {}}
+                      onChange={(exit_settings) => updateFvgrev({ exit_settings })}
+                      pathPrefix='qualification.alert_types.fvgrev.exit_settings'
+                      positionQty={positionQty}
+                      defaults={DEFAULT_FVGREV_EXIT}
+                    />
+                  </SourcePanel>
 
-                        {/* Min level distance (Key Level only) */}
-                        {!editedSettings.management.exit_settings.take_profit.fixed_twotp?.enabled
-                          && (
-                            <div className='flex items-center gap-2'>
-                              <Label path='management.exit_settings.take_profit.min_level_distance_points'>
-                                Consider levels at least
-                              </Label>
-                              <input
-                                type='number'
-                                min='1'
-                                step='1'
-                                value={editedSettings.management.exit_settings.take_profit
-                                  .min_level_distance_points ?? 20}
-                                onChange={(e) => {
-                                  const val = Math.max(1, parseFloat(e.target.value) || 20)
-                                  const tp = editedSettings.management.exit_settings!.take_profit!
-                                  updateManagement({
-                                    exit_settings: {
-                                      ...editedSettings.management.exit_settings,
-                                      take_profit: {
-                                        ...tp,
-                                        min_level_distance_points: val,
-                                      },
-                                    },
-                                  })
-                                }}
-                                className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                              />
-                              <span className='text-sm text-muted-foreground'>pts away</span>
-                            </div>
-                          )}
+                  {/* LRCTAG */}
+                  <SourcePanel
+                    title='LRCTAG'
+                    subtitle='linreg σ-band mean-reversion'
+                    enabled={getAlertTypeEnabled('lrctag')}
+                    onToggle={(v) => updateLrctag({ enabled: v })}
+                    enablePath='qualification.alert_types.lrctag.enabled'
+                    info='Confirmed in-Pine. Default OFF until forward-tested.'
+                  >
+                    <WindowsEditor
+                      windows={getLrctag().allowed_windows ?? []}
+                      onChange={(allowed_windows) => updateLrctag({ allowed_windows })}
+                      pathPrefix='qualification.alert_types.lrctag.allowed_windows'
+                    />
+                    <HtfGates
+                      fvgOverlapHr={getLrctag().fvg_overlap_lookback_hr ?? 2}
+                      dedupMin={getLrctag().source_dedup_window_min ?? 180}
+                      onChange={(u) => updateLrctag(u)}
+                      pathPrefix='qualification.alert_types.lrctag'
+                    />
+                    <CloseMatrix
+                      sourceLabel='LRCTAG'
+                      options={[
+                        {
+                          id: 'lrctag_closes_fvgrev',
+                          label: 'FVGREV',
+                          path: 'qualification.alert_types.lrctag.closes_fvgrev',
+                          checked: getLrctag().closes_fvgrev ?? true,
+                          onChange: (v) => updateLrctag({ closes_fvgrev: v }),
+                        },
+                        {
+                          id: 'lrctag_closes_htfpvtswp',
+                          label: 'HTFPVTSWP',
+                          path: 'qualification.alert_types.lrctag.closes_htfpvtswp',
+                          checked: getLrctag().closes_htfpvtswp ?? true,
+                          onChange: (v) => updateLrctag({ closes_htfpvtswp: v }),
+                        },
+                      ]}
+                    />
+                    <ExitSettingsEditor
+                      value={getLrctag().exit_settings ?? {}}
+                      onChange={(exit_settings) => updateLrctag({ exit_settings })}
+                      pathPrefix='qualification.alert_types.lrctag.exit_settings'
+                      positionQty={positionQty}
+                      defaults={DEFAULT_LRCTAG_EXIT}
+                    />
+                  </SourcePanel>
 
-                        {/* Key Level settings (shown only when Key Level mode is selected) */}
-                        {editedSettings.management.exit_settings.take_profit.key_level?.enabled && (
-                          <div className='space-y-2'>
-                            <div className='flex items-center gap-2'>
-                              <Label path='management.exit_settings.take_profit.key_level.max_targets'>
-                                <span className='text-sm text-muted-foreground'>Targets:</span>
-                              </Label>
-                              <input
-                                type='number'
-                                min='1'
-                                max='2'
-                                value={editedSettings.management.exit_settings.take_profit
-                                  .key_level?.max_targets ?? 1}
-                                onChange={(e) => {
-                                  const n = Math.max(1, Math.min(2, parseInt(e.target.value) || 1))
-                                  const tp = editedSettings.management.exit_settings!.take_profit!
-                                  const oldDist = tp.key_level?.distribution ?? [100]
-                                  // Build new distribution: keep existing entries, pad or trim
-                                  let newDist: number[]
-                                  if (n === 1) {
-                                    newDist = [100]
-                                  } else {
-                                    newDist = [70, 30]
-                                  }
-                                  // Preserve existing distribution if length matches
-                                  if (oldDist.length === n) newDist = oldDist
-                                  updateManagement({
-                                    exit_settings: {
-                                      ...editedSettings.management.exit_settings,
-                                      take_profit: {
-                                        ...tp,
-                                        key_level: {
-                                          ...tp.key_level!,
-                                          max_targets: n,
-                                          distribution: newDist,
-                                        },
-                                      },
-                                    },
-                                  })
-                                }}
-                                className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                              />
-                              {(editedSettings.management.exit_settings.take_profit
-                                  .key_level?.max_targets ?? 1) >= 2
-                                ? (
-                                  <>
-                                    <span className='text-sm text-muted-foreground'>
-                                      Distribution:
-                                    </span>
-                                    <button
-                                      type='button'
-                                      onClick={() => {
-                                        const tp = editedSettings.management.exit_settings!
-                                          .take_profit!
-                                        const dist = tp.key_level?.distribution ?? [30, 70]
-                                        const newFirst = Math.max(5, dist[0] - 5)
-                                        updateManagement({
-                                          exit_settings: {
-                                            ...editedSettings.management.exit_settings,
-                                            take_profit: {
-                                              ...tp,
-                                              key_level: {
-                                                ...tp.key_level!,
-                                                distribution: [newFirst, 100 - newFirst],
-                                              },
-                                            },
-                                          },
-                                        })
-                                      }}
-                                      disabled={(editedSettings.management.exit_settings.take_profit
-                                        .key_level?.distribution?.[0] ?? 30) <= 5}
-                                      className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
-                                    >
-                                      −
-                                    </button>
-                                    <span className='text-sm font-mono min-w-[4rem] text-center'>
-                                      {(editedSettings.management.exit_settings.take_profit
-                                        .key_level?.distribution ?? [30, 70]).join('/')}%
-                                    </span>
-                                    <button
-                                      type='button'
-                                      onClick={() => {
-                                        const tp = editedSettings.management.exit_settings!
-                                          .take_profit!
-                                        const dist = tp.key_level?.distribution ?? [30, 70]
-                                        const newFirst = Math.min(95, dist[0] + 5)
-                                        updateManagement({
-                                          exit_settings: {
-                                            ...editedSettings.management.exit_settings,
-                                            take_profit: {
-                                              ...tp,
-                                              key_level: {
-                                                ...tp.key_level!,
-                                                distribution: [newFirst, 100 - newFirst],
-                                              },
-                                            },
-                                          },
-                                        })
-                                      }}
-                                      disabled={(editedSettings.management.exit_settings.take_profit
-                                        .key_level?.distribution?.[0] ?? 30) >= 95}
-                                      className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
-                                    >
-                                      +
-                                    </button>
-                                  </>
-                                )
-                                : (
-                                  <span className='text-sm text-muted-foreground'>
-                                    Distribution: 100%
-                                  </span>
-                                )}
-                            </div>
-                            <div className='flex items-center gap-2'>
-                              <Label path='management.exit_settings.take_profit.key_level.min_target_spacing'>
-                                <span className='text-sm text-muted-foreground'>Min spacing:</span>
-                              </Label>
-                              <input
-                                type='number'
-                                min='5'
-                                step='5'
-                                value={editedSettings.management.exit_settings.take_profit
-                                  .key_level?.min_target_spacing ?? 15}
-                                onChange={(e) => {
-                                  const v = Math.max(5, parseFloat(e.target.value) || 15)
-                                  const tp = editedSettings.management.exit_settings!.take_profit!
-                                  updateManagement({
-                                    exit_settings: {
-                                      ...editedSettings.management.exit_settings,
-                                      take_profit: {
-                                        ...tp,
-                                        key_level: {
-                                          ...tp.key_level!,
-                                          min_target_spacing: v,
-                                        },
-                                      },
-                                    },
-                                  })
-                                }}
-                                className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                              />
-                              <span className='text-sm text-muted-foreground'>
-                                pts between targets
-                              </span>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Remainder TP hidden — dead config with 2 TPs at 100% distribution */}
-
-                        {/* Fallback TP (Key Level only — fixed_twotp doesn't scan for KL) */}
-                        {!editedSettings.management.exit_settings.take_profit.fixed_twotp?.enabled
-                          && (
-                            <div className='mt-2 flex items-center gap-2'>
-                              <Label
-                                path='management.exit_settings.take_profit.fallback_pts'
-                                className='text-sm text-muted-foreground'
-                              >
-                                TP1 fallback if no key levels within:
-                              </Label>
-                              <input
-                                type='number'
-                                value={editedSettings.management.exit_settings?.take_profit
-                                  ?.fallback_pts ?? ''}
-                                onChange={(e) => {
-                                  const tp = editedSettings.management.exit_settings!.take_profit!
-                                  const val = e.target.value ? parseFloat(e.target.value) : null
-                                  updateManagement({
-                                    exit_settings: {
-                                      ...editedSettings.management.exit_settings,
-                                      take_profit: {
-                                        ...tp,
-                                        fallback_pts: val,
-                                      },
-                                    },
-                                  })
-                                }}
-                                placeholder='off'
-                                className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
-                                step='5'
-                                min='0'
-                              />
-                              <span className='text-sm text-muted-foreground'>
-                                pts (TP2 auto-sets to 1.4x based on backtesting)
-                              </span>
-                            </div>
-                          )}
-
-                        {/* Fixed two-target TP (when fixed_twotp mode is selected) */}
-                        {editedSettings.management.exit_settings.take_profit.fixed_twotp?.enabled
-                          && (() => {
-                            const tp = editedSettings.management.exit_settings!.take_profit!
-                            const ftp = tp.fixed_twotp!
-                            const posQty = editedSettings.position?.quantity ?? 0
-                            const qtySum = ftp.tp1_qty + ftp.tp2_qty
-                            const qtyMismatch = posQty > 0 && qtySum !== posQty
-                            const update = (patch: Partial<typeof ftp>) =>
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  take_profit: {
-                                    ...tp,
-                                    fixed_twotp: { ...ftp, ...patch },
-                                  },
-                                },
-                              })
-                            return (
-                              <div className='space-y-2'>
-                                <div className='flex items-center gap-2'>
-                                  <Label path='management.exit_settings.take_profit.fixed_twotp.tp1_pts'>
-                                    <span className='text-sm text-muted-foreground'>TP1:</span>
-                                  </Label>
-                                  <input
-                                    type='number'
-                                    min='1'
-                                    step='1'
-                                    value={ftp.tp1_pts}
-                                    onChange={(e) =>
-                                      update({
-                                        tp1_pts: Math.max(1, parseFloat(e.target.value) || 60),
-                                      })}
-                                    className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                                  />
-                                  <span className='text-sm text-muted-foreground'>pts ×</span>
-                                  <input
-                                    type='number'
-                                    min='1'
-                                    step='1'
-                                    value={ftp.tp1_qty}
-                                    onChange={(e) =>
-                                      update({
-                                        tp1_qty: Math.max(1, parseInt(e.target.value) || 1),
-                                      })}
-                                    className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                                  />
-                                  <span className='text-sm text-muted-foreground'>contracts</span>
-                                </div>
-                                <div className='flex items-center gap-2'>
-                                  <Label path='management.exit_settings.take_profit.fixed_twotp.tp2_pts'>
-                                    <span className='text-sm text-muted-foreground'>TP2:</span>
-                                  </Label>
-                                  <input
-                                    type='number'
-                                    min='1'
-                                    step='1'
-                                    value={ftp.tp2_pts}
-                                    onChange={(e) =>
-                                      update({
-                                        tp2_pts: Math.max(1, parseFloat(e.target.value) || 100),
-                                      })}
-                                    className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                                  />
-                                  <span className='text-sm text-muted-foreground'>pts ×</span>
-                                  <input
-                                    type='number'
-                                    min='1'
-                                    step='1'
-                                    value={ftp.tp2_qty}
-                                    onChange={(e) =>
-                                      update({
-                                        tp2_qty: Math.max(1, parseInt(e.target.value) || 1),
-                                      })}
-                                    className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                                  />
-                                  <span className='text-sm text-muted-foreground'>contracts</span>
-                                </div>
-                                {qtyMismatch && (
-                                  <div className='text-xs text-amber-600 dark:text-amber-400'>
-                                    TP1 qty + TP2 qty = {qtySum} but position quantity is {posQty}.
-                                    {qtySum < posQty
-                                      && " Remaining contracts won't have a take-profit target."}
-                                    {qtySum > posQty
-                                      && ' Targets exceed position size — extras will be ignored.'}
-                                  </div>
-                                )}
-                                <div className='text-xs text-muted-foreground'>
-                                  Bypasses key-level scanning. SL falls back to{' '}
-                                  <code>stop_loss.initial</code>.
-                                </div>
-                              </div>
-                            )
-                          })()}
-                      </div>
-                    )}
-                  </div>
+                  {/* HTFPVTSWP */}
+                  <SourcePanel
+                    title='HTFPVTSWP'
+                    subtitle='HTF pivot-sweep mean-reversion'
+                    enabled={getAlertTypeEnabled('htfpvtswp')}
+                    onToggle={(v) => updateHtfpvtswp({ enabled: v })}
+                    enablePath='qualification.alert_types.htfpvtswp.enabled'
+                    info='Confirmed in-Pine. Default OFF until forward-tested.'
+                  >
+                    <WindowsEditor
+                      windows={getHtfpvtswp().allowed_windows ?? []}
+                      onChange={(allowed_windows) => updateHtfpvtswp({ allowed_windows })}
+                      pathPrefix='qualification.alert_types.htfpvtswp.allowed_windows'
+                    />
+                    <HtfGates
+                      fvgOverlapHr={getHtfpvtswp().fvg_overlap_lookback_hr ?? 2}
+                      dedupMin={getHtfpvtswp().source_dedup_window_min ?? 180}
+                      onChange={(u) => updateHtfpvtswp(u)}
+                      pathPrefix='qualification.alert_types.htfpvtswp'
+                    />
+                    <CloseMatrix
+                      sourceLabel='HTFPVTSWP'
+                      options={[
+                        {
+                          id: 'htfpvtswp_closes_fvgrev',
+                          label: 'FVGREV',
+                          path: 'qualification.alert_types.htfpvtswp.closes_fvgrev',
+                          checked: getHtfpvtswp().closes_fvgrev ?? true,
+                          onChange: (v) => updateHtfpvtswp({ closes_fvgrev: v }),
+                        },
+                        {
+                          id: 'htfpvtswp_closes_lrctag',
+                          label: 'LRCTAG',
+                          path: 'qualification.alert_types.htfpvtswp.closes_lrctag',
+                          checked: getHtfpvtswp().closes_lrctag ?? false,
+                          onChange: (v) => updateHtfpvtswp({ closes_lrctag: v }),
+                        },
+                      ]}
+                    />
+                    <ExitSettingsEditor
+                      value={getHtfpvtswp().exit_settings ?? {}}
+                      onChange={(exit_settings) => updateHtfpvtswp({ exit_settings })}
+                      pathPrefix='qualification.alert_types.htfpvtswp.exit_settings'
+                      positionQty={positionQty}
+                      defaults={DEFAULT_HTFPVTSWP_EXIT}
+                    />
+                  </SourcePanel>
                 </div>
-              </Section>
-
-              {
-                /* Exit Settings — HTFMR. Per-source exit geometry (zone-anchored SL +
-                  HTFMR's own TP1/TP2), independent of FVGREV. Entry triggers (zone,
-                  window, dedup) stay under Entry Settings. Shared behaviors (tighter
-                  stop, TP1→BE) live in "Exit Settings — FVGREV & Shared". */
-              }
-              <Section title='Exit Settings — HTFMR'>
-                {getHtfmr().enabled
-                  ? (
-                    <div className='space-y-4'>
-                      {renderHtfmrSourceExit('lrctag', 'LRCTAG (linreg σ-band tag)', '120 / 260')}
-                      {renderHtfmrSourceExit(
-                        'htfpvtswp',
-                        'HTFPVTSWP (HTF pivot sweep)',
-                        '150 / 300',
-                      )}
-                    </div>
-                  )
-                  : (
-                    <div className='text-sm text-muted-foreground'>
-                      Enable HTF Mean Reversion under Entry Settings to configure its exits.
-                    </div>
-                  )}
               </Section>
             </div>
           )
@@ -1834,8 +872,662 @@ export function TradingProfiles() {
   )
 }
 
-function FvgrevWindowsEditor(
-  { windows, onChange }: { windows: TimeWindow[]; onChange: (next: TimeWindow[]) => void },
+// One trade-opening source: a collapsible panel with its own enable toggle.
+function SourcePanel(
+  { title, subtitle, enabled, onToggle, enablePath, info, children }: {
+    title: string
+    subtitle?: string
+    enabled: boolean
+    onToggle: (v: boolean) => void
+    enablePath: string
+    info?: string
+    children: React.ReactNode
+  },
+) {
+  const [open, setOpen] = useState(true)
+  return (
+    <div className='border rounded-lg overflow-hidden'>
+      <div className='flex items-center gap-3 p-3 bg-muted/30'>
+        <button
+          type='button'
+          onClick={() => setOpen((o) => !o)}
+          className='text-muted-foreground hover:text-foreground'
+          title={open ? 'Collapse' : 'Expand'}
+        >
+          <ChevronDown size={16} className={open ? '' : '-rotate-90'} />
+        </button>
+        <input
+          type='checkbox'
+          checked={enabled}
+          onChange={(e) => onToggle(e.target.checked)}
+          className='h-4 w-4'
+        />
+        <Label path={enablePath} className='font-semibold text-base'>{title}</Label>
+        {subtitle && <span className='text-xs text-muted-foreground'>{subtitle}</span>}
+        {info && (
+          <TooltipProvider delayDuration={200}>
+            <Tooltip>
+              <TooltipTrigger>
+                <Info size={14} className='text-muted-foreground' />
+              </TooltipTrigger>
+              <TooltipContent
+                side='right'
+                className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+              >
+                {info}
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
+      </div>
+      {open && <div className='p-4 space-y-4'>{children}</div>}
+    </div>
+  )
+}
+
+// Inline direction-change close matrix. Own-source opposing closure is hardcoded
+// (not shown); these checkboxes name the OTHER sources this one may also close.
+function CloseMatrix(
+  { sourceLabel, options }: {
+    sourceLabel: string
+    options: Array<
+      { id: string; label: string; path: string; checked: boolean; onChange: (v: boolean) => void }
+    >
+  },
+) {
+  return (
+    <div className='space-y-1'>
+      <div className='text-sm text-muted-foreground'>
+        {sourceLabel} may also close opposing:
+      </div>
+      <div className='flex items-center gap-5 pl-3'>
+        {options.map((o) => (
+          <div key={o.id} className='flex items-center gap-1.5'>
+            <input
+              type='checkbox'
+              id={o.id}
+              checked={o.checked}
+              onChange={(e) => o.onChange(e.target.checked)}
+              className='h-4 w-4'
+            />
+            <Label htmlFor={o.id} path={o.path} className='text-sm'>{o.label}</Label>
+          </div>
+        ))}
+      </div>
+      <div className='text-xs text-muted-foreground/70 pl-3'>
+        Always closes its own opposing trades.
+      </div>
+    </div>
+  )
+}
+
+// The two DB-bound entry gates kept in Keryx for HTF mean-reversion sources.
+function HtfGates(
+  { fvgOverlapHr, dedupMin, onChange, pathPrefix }: {
+    fvgOverlapHr: number
+    dedupMin: number
+    onChange: (u: { fvg_overlap_lookback_hr?: number; source_dedup_window_min?: number }) => void
+    pathPrefix: string
+  },
+) {
+  return (
+    <div className='flex flex-col gap-2'>
+      <div className='flex items-center gap-2'>
+        <Label path={`${pathPrefix}.fvg_overlap_lookback_hr`}>FVG overlap:</Label>
+        <input
+          type='number'
+          step='0.5'
+          min={0}
+          max={12}
+          value={fvgOverlapHr}
+          onChange={(e) => onChange({ fvg_overlap_lookback_hr: Number(e.target.value) })}
+          className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+        />
+        <span className='text-sm text-muted-foreground'>
+          hr — skip if a same-direction FVGREV fired in the trailing window
+        </span>
+      </div>
+      <div className='flex items-center gap-2'>
+        <Label path={`${pathPrefix}.source_dedup_window_min`}>Source dedup:</Label>
+        <input
+          type='number'
+          min={0}
+          max={720}
+          value={dedupMin}
+          onChange={(e) => onChange({ source_dedup_window_min: Number(e.target.value) })}
+          className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
+        />
+        <span className='text-sm text-muted-foreground'>
+          min — skip if a same-direction LRCTAG/HTFPVTSWP trade opened recently
+        </span>
+      </div>
+    </div>
+  )
+}
+
+// Reusable per-source exit editor: stop loss (+ tighter, + move-to on TP1),
+// take profit (key-level scan vs fixed two-target), and stale-trade BE.
+function ExitSettingsEditor(
+  { value, onChange, pathPrefix, positionQty, defaults }: {
+    value: ExitSettings
+    onChange: (next: ExitSettings) => void
+    pathPrefix: string
+    positionQty: number
+    defaults: ExitSettings
+  },
+) {
+  const sl = value.stop_loss
+  // SL and TP are always present — every IBKR bracket requires a protective stop
+  // and a take-profit. Fall back to this source's smart defaults so the controls
+  // render with sensible values even on a freshly-built config.
+  const slInitial = sl?.initial ?? defaults.stop_loss?.initial ?? 50
+  const tp: TakeProfitSettings = value.take_profit ?? defaults.take_profit
+    ?? { min_level_distance_points: 20 }
+  const defaultFixedTwoTp = defaults.take_profit?.fixed_twotp
+    ?? { enabled: true, tp1_pts: 100, tp1_qty: 1, tp2_pts: 100, tp2_qty: 1 }
+  const stale = value.time_based?.stale_trade_be
+
+  const patchSL = (patch: Partial<StopLossSettings>) =>
+    onChange({ ...value, stop_loss: { ...sl, ...patch } })
+  const patchTP = (patch: Partial<TakeProfitSettings>) =>
+    onChange({ ...value, take_profit: { ...tp, ...patch } })
+  const setStale = (next: StaleTradeBESettings | null) =>
+    onChange({
+      ...value,
+      time_based: {
+        ...(value.time_based ?? { enabled: true }),
+        enabled: true,
+        stale_trade_be: next,
+      },
+    })
+  const patchStale = (patch: Partial<StaleTradeBESettings>) =>
+    setStale({ ...(stale ?? DEFAULT_STALE_BE), ...patch })
+
+  return (
+    <div className='space-y-3 border-t pt-3'>
+      <div className='text-sm font-semibold text-muted-foreground'>Exit Settings</div>
+
+      {/* Stop Loss — always present (every IBKR bracket requires a protective stop). */}
+      <div className='flex items-center gap-3 min-h-[32px]'>
+        <Label
+          path={`${pathPrefix}.stop_loss.initial`}
+          className='text-sm font-medium text-muted-foreground'
+        >
+          Stop Loss:
+        </Label>
+        <input
+          type='number'
+          value={slInitial}
+          onChange={(e) => patchSL({ initial: parseFloat(e.target.value) || slInitial })}
+          className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
+          step='1'
+          min='0'
+        />
+        <span className='text-sm text-muted-foreground'>pts against trade</span>
+      </div>
+
+      {/* Tighter stop */}
+      <div className='flex items-center gap-2'>
+        <input
+          type='checkbox'
+          checked={sl?.tighter?.enabled ?? false}
+          onChange={(e) =>
+            patchSL({
+              tighter: {
+                enabled: e.target.checked,
+                stop_points: sl?.tighter?.stop_points ?? 5,
+                trigger_points: sl?.tighter?.trigger_points ?? 15,
+              },
+            })}
+          className='h-4 w-4'
+        />
+        {sl?.tighter?.enabled
+          ? (
+            <>
+              <Label path={`${pathPrefix}.stop_loss.tighter`}>Move stop to</Label>
+              <PathTip path={`${pathPrefix}.stop_loss.tighter.stop_points`}>
+                <input
+                  type='number'
+                  min='0'
+                  step='1'
+                  value={sl.tighter?.stop_points ?? 5}
+                  onChange={(e) =>
+                    patchSL({
+                      tighter: {
+                        ...sl.tighter!,
+                        stop_points: Math.max(0, parseFloat(e.target.value) || 5),
+                      },
+                    })}
+                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                />
+              </PathTip>
+              <span className='text-sm text-muted-foreground'>pts at</span>
+              <PathTip path={`${pathPrefix}.stop_loss.tighter.trigger_points`}>
+                <input
+                  type='number'
+                  min='1'
+                  step='1'
+                  value={sl.tighter?.trigger_points ?? 15}
+                  onChange={(e) =>
+                    patchSL({
+                      tighter: {
+                        ...sl.tighter!,
+                        trigger_points: Math.max(1, parseFloat(e.target.value) || 15),
+                      },
+                    })}
+                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                />
+              </PathTip>
+              <span className='text-sm text-muted-foreground'>pts profit</span>
+            </>
+          )
+          : (
+            <Label
+              path={`${pathPrefix}.stop_loss.tighter`}
+              className='text-sm text-muted-foreground/50'
+            >
+              Tighten stop loss after reaching profit threshold
+            </Label>
+          )}
+      </div>
+
+      {/* Move stop on first TP (→ BE) */}
+      <div className='flex items-center gap-2'>
+        <input
+          type='checkbox'
+          checked={sl?.stop_on_tp_points != null}
+          onChange={(e) =>
+            patchSL({
+              stop_on_tp_points: e.target.checked ? (sl?.stop_on_tp_points ?? 0) : undefined,
+            })}
+          className='h-4 w-4'
+        />
+        {sl?.stop_on_tp_points != null
+          ? (
+            <>
+              <Label path={`${pathPrefix}.stop_loss.stop_on_tp_points`}>Move stop to</Label>
+              <input
+                type='number'
+                min='0'
+                step='1'
+                value={sl.stop_on_tp_points ?? 0}
+                onChange={(e) =>
+                  patchSL({ stop_on_tp_points: Math.max(0, parseFloat(e.target.value) || 0) })}
+                className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+              />
+              <span className='text-sm text-muted-foreground'>pts at TP1</span>
+            </>
+          )
+          : (
+            <Label
+              path={`${pathPrefix}.stop_loss.stop_on_tp_points`}
+              className='text-sm text-muted-foreground/50'
+            >
+              Move stop when first take profit target is hit
+            </Label>
+          )}
+      </div>
+
+      {/* Take Profit — always present (every IBKR bracket requires a TP). */}
+      <div>
+        <div className='flex items-center gap-3 mb-2'>
+          <Label
+            path={`${pathPrefix}.take_profit`}
+            className='text-sm font-medium text-muted-foreground'
+          >
+            Take Profit
+          </Label>
+        </div>
+
+        <div className='ml-7 space-y-2'>
+          {/* TP strategy: Key Level vs Fixed two-target (mutually exclusive). */}
+          {(() => {
+            const ftpOn = tp.fixed_twotp?.enabled === true
+            const mode: 'key_level' | 'fixed_twotp' = ftpOn ? 'fixed_twotp' : 'key_level'
+            return (
+              <div className='flex items-center gap-4 pb-1 border-b border-muted'>
+                <span className='text-sm font-medium text-muted-foreground'>
+                  TP target source
+                </span>
+                <PathTip path={`${pathPrefix}.take_profit.key_level.enabled`}>
+                  <label className='flex items-center gap-1.5 text-sm'>
+                    <input
+                      type='radio'
+                      name={`tp-strategy-${pathPrefix}`}
+                      checked={mode === 'key_level'}
+                      onChange={() =>
+                        patchTP({
+                          key_level: tp.key_level
+                            ? { ...tp.key_level, enabled: true }
+                            : {
+                              enabled: true,
+                              max_targets: 1,
+                              distribution: [100],
+                              min_target_spacing: 15,
+                            },
+                          fixed_twotp: tp.fixed_twotp
+                            ? { ...tp.fixed_twotp, enabled: false }
+                            : undefined,
+                        })}
+                      className='h-4 w-4'
+                    />
+                    Key Level
+                  </label>
+                </PathTip>
+                <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.enabled`}>
+                  <label className='flex items-center gap-1.5 text-sm'>
+                    <input
+                      type='radio'
+                      name={`tp-strategy-${pathPrefix}`}
+                      checked={mode === 'fixed_twotp'}
+                      onChange={() =>
+                        patchTP({
+                          key_level: tp.key_level ? { ...tp.key_level, enabled: false } : undefined,
+                          remainder: tp.remainder ? { ...tp.remainder, enabled: false } : undefined,
+                          fixed_twotp: tp.fixed_twotp
+                            ? { ...tp.fixed_twotp, enabled: true }
+                            : { ...defaultFixedTwoTp, enabled: true },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    Fixed two-target
+                  </label>
+                </PathTip>
+              </div>
+            )
+          })()}
+
+          {/* Min level distance (Key Level only) */}
+          {!tp.fixed_twotp?.enabled && (
+            <div className='flex items-center gap-2'>
+              <Label path={`${pathPrefix}.take_profit.min_level_distance_points`}>
+                Consider levels at least
+              </Label>
+              <input
+                type='number'
+                min='1'
+                step='1'
+                value={tp.min_level_distance_points ?? 20}
+                onChange={(e) =>
+                  patchTP({
+                    min_level_distance_points: Math.max(1, parseFloat(e.target.value) || 20),
+                  })}
+                className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+              />
+              <span className='text-sm text-muted-foreground'>pts away</span>
+            </div>
+          )}
+
+          {/* Key Level settings */}
+          {tp.key_level?.enabled && (
+            <div className='space-y-2'>
+              <div className='flex items-center gap-2'>
+                <Label path={`${pathPrefix}.take_profit.key_level.max_targets`}>
+                  <span className='text-sm text-muted-foreground'>Targets:</span>
+                </Label>
+                <input
+                  type='number'
+                  min='1'
+                  max='2'
+                  value={tp.key_level.max_targets ?? 1}
+                  onChange={(e) => {
+                    const n = Math.max(1, Math.min(2, parseInt(e.target.value) || 1))
+                    const oldDist = tp.key_level?.distribution ?? [100]
+                    let newDist = n === 1 ? [100] : [70, 30]
+                    if (oldDist.length === n) newDist = oldDist
+                    patchTP({
+                      key_level: { ...tp.key_level!, max_targets: n, distribution: newDist },
+                    })
+                  }}
+                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                />
+                {(tp.key_level.max_targets ?? 1) >= 2
+                  ? (
+                    <>
+                      <span className='text-sm text-muted-foreground'>Distribution:</span>
+                      <button
+                        type='button'
+                        onClick={() => {
+                          const dist = tp.key_level?.distribution ?? [30, 70]
+                          const newFirst = Math.max(5, dist[0] - 5)
+                          patchTP({
+                            key_level: {
+                              ...tp.key_level!,
+                              distribution: [newFirst, 100 - newFirst],
+                            },
+                          })
+                        }}
+                        disabled={(tp.key_level.distribution?.[0] ?? 30) <= 5}
+                        className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
+                      >
+                        −
+                      </button>
+                      <PathTip path={`${pathPrefix}.take_profit.key_level.distribution`}>
+                        <span className='text-sm font-mono min-w-[4rem] text-center'>
+                          {(tp.key_level.distribution ?? [30, 70]).join('/')}%
+                        </span>
+                      </PathTip>
+                      <button
+                        type='button'
+                        onClick={() => {
+                          const dist = tp.key_level?.distribution ?? [30, 70]
+                          const newFirst = Math.min(95, dist[0] + 5)
+                          patchTP({
+                            key_level: {
+                              ...tp.key_level!,
+                              distribution: [newFirst, 100 - newFirst],
+                            },
+                          })
+                        }}
+                        disabled={(tp.key_level.distribution?.[0] ?? 30) >= 95}
+                        className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
+                      >
+                        +
+                      </button>
+                    </>
+                  )
+                  : <span className='text-sm text-muted-foreground'>Distribution: 100%</span>}
+              </div>
+              <div className='flex items-center gap-2'>
+                <Label path={`${pathPrefix}.take_profit.key_level.min_target_spacing`}>
+                  <span className='text-sm text-muted-foreground'>Min spacing:</span>
+                </Label>
+                <input
+                  type='number'
+                  min='5'
+                  step='5'
+                  value={tp.key_level.min_target_spacing ?? 15}
+                  onChange={(e) =>
+                    patchTP({
+                      key_level: {
+                        ...tp.key_level!,
+                        min_target_spacing: Math.max(5, parseFloat(e.target.value) || 15),
+                      },
+                    })}
+                  className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                />
+                <span className='text-sm text-muted-foreground'>pts between targets</span>
+              </div>
+            </div>
+          )}
+
+          {/* Fallback TP (Key Level only) */}
+          {!tp.fixed_twotp?.enabled && (
+            <div className='mt-2 flex items-center gap-2'>
+              <Label
+                path={`${pathPrefix}.take_profit.fallback_pts`}
+                className='text-sm text-muted-foreground'
+              >
+                TP1 fallback if no key levels within:
+              </Label>
+              <input
+                type='number'
+                value={tp.fallback_pts ?? ''}
+                onChange={(e) =>
+                  patchTP({ fallback_pts: e.target.value ? parseFloat(e.target.value) : null })}
+                placeholder='off'
+                className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
+                step='5'
+                min='0'
+              />
+              <span className='text-sm text-muted-foreground'>
+                pts (TP2 auto-sets to 1.4x based on backtesting)
+              </span>
+            </div>
+          )}
+
+          {/* Fixed two-target TP */}
+          {tp.fixed_twotp?.enabled && (() => {
+            const ftp = tp.fixed_twotp!
+            const qtySum = ftp.tp1_qty + ftp.tp2_qty
+            const qtyMismatch = positionQty > 0 && qtySum !== positionQty
+            const update = (patch: Partial<typeof ftp>) =>
+              patchTP({ fixed_twotp: { ...ftp, ...patch } })
+            return (
+              <div className='space-y-2'>
+                <div className='flex items-center gap-2'>
+                  <Label path={`${pathPrefix}.take_profit.fixed_twotp.tp1_pts`}>
+                    <span className='text-sm text-muted-foreground'>TP1:</span>
+                  </Label>
+                  <input
+                    type='number'
+                    min='1'
+                    step='1'
+                    value={ftp.tp1_pts}
+                    onChange={(e) =>
+                      update({ tp1_pts: Math.max(1, parseFloat(e.target.value) || 60) })}
+                    className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                  />
+                  <span className='text-sm text-muted-foreground'>pts ×</span>
+                  <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.tp1_qty`}>
+                    <input
+                      type='number'
+                      min='1'
+                      step='1'
+                      value={ftp.tp1_qty}
+                      onChange={(e) =>
+                        update({ tp1_qty: Math.max(1, parseInt(e.target.value) || 1) })}
+                      className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                    />
+                  </PathTip>
+                  <span className='text-sm text-muted-foreground'>contracts</span>
+                </div>
+                <div className='flex items-center gap-2'>
+                  <Label path={`${pathPrefix}.take_profit.fixed_twotp.tp2_pts`}>
+                    <span className='text-sm text-muted-foreground'>TP2:</span>
+                  </Label>
+                  <input
+                    type='number'
+                    min='1'
+                    step='1'
+                    value={ftp.tp2_pts}
+                    onChange={(e) =>
+                      update({ tp2_pts: Math.max(1, parseFloat(e.target.value) || 100) })}
+                    className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                  />
+                  <span className='text-sm text-muted-foreground'>pts ×</span>
+                  <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.tp2_qty`}>
+                    <input
+                      type='number'
+                      min='1'
+                      step='1'
+                      value={ftp.tp2_qty}
+                      onChange={(e) =>
+                        update({ tp2_qty: Math.max(1, parseInt(e.target.value) || 1) })}
+                      className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                    />
+                  </PathTip>
+                  <span className='text-sm text-muted-foreground'>contracts</span>
+                </div>
+                {qtyMismatch && (
+                  <div className='text-xs text-amber-600 dark:text-amber-400'>
+                    TP1 qty + TP2 qty = {qtySum} but position quantity is {positionQty}.
+                    {qtySum < positionQty
+                      && " Remaining contracts won't have a take-profit target."}
+                    {qtySum > positionQty
+                      && ' Targets exceed position size — extras will be ignored.'}
+                  </div>
+                )}
+                <div className='text-xs text-muted-foreground'>
+                  Bypasses key-level scanning. SL falls back to <code>stop_loss.initial</code>.
+                </div>
+              </div>
+            )
+          })()}
+        </div>
+      </div>
+
+      {/* Stale-Trade BE */}
+      <div className='space-y-2'>
+        <div className='flex items-center gap-2'>
+          <input
+            type='checkbox'
+            checked={stale?.enabled ?? false}
+            onChange={(e) =>
+              e.target.checked
+                ? patchStale({ enabled: true })
+                : setStale(stale ? { ...stale, enabled: false } : null)}
+            className='h-4 w-4'
+          />
+          <Label
+            path={`${pathPrefix}.time_based.stale_trade_be`}
+            className='text-sm font-medium text-muted-foreground'
+          >
+            Stale-Trade Break-Even
+          </Label>
+        </div>
+        {stale?.enabled && (
+          <div className='ml-7 flex items-center gap-2 flex-wrap'>
+            <span className='text-sm text-muted-foreground'>If not</span>
+            <PathTip path={`${pathPrefix}.time_based.stale_trade_be.min_profit_points`}>
+              <input
+                type='number'
+                min='1'
+                step='5'
+                value={stale.min_profit_points ?? 35}
+                onChange={(e) =>
+                  patchStale({ min_profit_points: Math.max(1, parseFloat(e.target.value) || 35) })}
+                className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+              />
+            </PathTip>
+            <span className='text-sm text-muted-foreground'>pts within</span>
+            <PathTip path={`${pathPrefix}.time_based.stale_trade_be.minutes`}>
+              <input
+                type='number'
+                min='5'
+                step='5'
+                value={stale.minutes ?? 60}
+                onChange={(e) =>
+                  patchStale({ minutes: Math.max(5, parseFloat(e.target.value) || 60) })}
+                className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+              />
+            </PathTip>
+            <span className='text-sm text-muted-foreground'>min, move stop → BE during</span>
+            <PathTip path={`${pathPrefix}.time_based.stale_trade_be.session`}>
+              <select
+                value={stale.session ?? 'on'}
+                onChange={(e) =>
+                  patchStale({ session: e.target.value as StaleTradeBESettings['session'] })}
+                className='px-2 py-1.5 border rounded bg-background text-sm'
+              >
+                <option value='on'>ON only</option>
+                <option value='rth'>RTH only</option>
+                <option value='both'>both</option>
+              </select>
+            </PathTip>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function WindowsEditor(
+  { windows, onChange, pathPrefix }: {
+    windows: TimeWindow[]
+    onChange: (next: TimeWindow[]) => void
+    pathPrefix: string
+  },
 ) {
   const update = (idx: number, patch: Partial<TimeWindow>) => {
     const next = windows.map((w, i) => (i === idx ? { ...w, ...patch } : w))
@@ -1845,9 +1537,11 @@ function FvgrevWindowsEditor(
   const add = () => onChange([...windows, { enabled: true, start: '07:30', end: '13:00' }])
 
   return (
-    <div className='ml-7 space-y-2'>
+    <div className='space-y-2'>
       <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-        <span>Allowed windows (PT). Start &gt; End wraps past midnight. Empty = all hours.</span>
+        <PathTip path={pathPrefix}>
+          <span>Allowed windows (PT). Start &gt; End wraps past midnight. Empty = all hours.</span>
+        </PathTip>
         <TooltipProvider delayDuration={200}>
           <Tooltip>
             <TooltipTrigger>
@@ -1858,7 +1552,7 @@ function FvgrevWindowsEditor(
               className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
             >
               <p>
-                FVGREV alerts firing outside any enabled window are skipped (badge: "Outside Allowed
+                Alerts firing outside any enabled window are skipped (badge: "Outside Allowed
                 Window"). Bounds are inclusive HH:MM. If Start &gt; End the window wraps past
                 midnight (e.g. 06:30 → 04:59 blocks only 05:00-06:29 PT).
               </p>
@@ -1868,33 +1562,41 @@ function FvgrevWindowsEditor(
       </div>
       {windows.map((w, idx) => (
         <div key={idx} className='flex items-center gap-2 flex-wrap'>
-          <input
-            type='checkbox'
-            checked={w.enabled ?? true}
-            onChange={(e) => update(idx, { enabled: e.target.checked })}
-            className='h-4 w-4'
-            title={w.enabled === false ? 'Disabled (persists but ignored)' : 'Enabled'}
-          />
-          <input
-            type='time'
-            value={w.start}
-            onChange={(e) => update(idx, { start: e.target.value })}
-            className='w-24 px-1 py-1 border rounded-md bg-background text-sm'
-          />
+          <PathTip path={`${pathPrefix}.${idx}.enabled`}>
+            <input
+              type='checkbox'
+              checked={w.enabled ?? true}
+              onChange={(e) => update(idx, { enabled: e.target.checked })}
+              className='h-4 w-4'
+              title={w.enabled === false ? 'Disabled (persists but ignored)' : 'Enabled'}
+            />
+          </PathTip>
+          <PathTip path={`${pathPrefix}.${idx}.start`}>
+            <input
+              type='time'
+              value={w.start}
+              onChange={(e) => update(idx, { start: e.target.value })}
+              className='w-24 px-1 py-1 border rounded-md bg-background text-sm'
+            />
+          </PathTip>
           <span className='text-xs text-muted-foreground'>to</span>
-          <input
-            type='time'
-            value={w.end}
-            onChange={(e) => update(idx, { end: e.target.value })}
-            className='w-24 px-1 py-1 border rounded-md bg-background text-sm'
-          />
-          <input
-            type='text'
-            value={w.label ?? ''}
-            placeholder='label (optional)'
-            onChange={(e) => update(idx, { label: e.target.value || undefined })}
-            className='flex-1 min-w-[120px] px-2 py-1 border rounded-md bg-background text-xs'
-          />
+          <PathTip path={`${pathPrefix}.${idx}.end`}>
+            <input
+              type='time'
+              value={w.end}
+              onChange={(e) => update(idx, { end: e.target.value })}
+              className='w-24 px-1 py-1 border rounded-md bg-background text-sm'
+            />
+          </PathTip>
+          <PathTip path={`${pathPrefix}.${idx}.label`}>
+            <input
+              type='text'
+              value={w.label ?? ''}
+              placeholder='label (optional)'
+              onChange={(e) => update(idx, { label: e.target.value || undefined })}
+              className='flex-1 min-w-[120px] px-2 py-1 border rounded-md bg-background text-xs'
+            />
+          </PathTip>
           <Button
             size='sm'
             variant='ghost'
@@ -1947,10 +1649,17 @@ function Label(
     </label>
   )
   if (!path) return label
+  return <PathTip path={path}>{label}</PathTip>
+}
+
+// Wraps any control (input/select/radio/span) in the copy-the-json-field hovertip.
+// Use directly on value inputs that don't have an adjacent path-bearing <Label>,
+// so every setting exposes its JSON path.
+function PathTip({ path, children }: { path: string; children: React.ReactNode }) {
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>{label}</TooltipTrigger>
+        <TooltipTrigger asChild>{children}</TooltipTrigger>
         <TooltipContent
           side='top'
           className='bg-blue-600 text-white border-blue-600 font-mono text-xs'

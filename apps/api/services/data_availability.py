@@ -674,6 +674,8 @@ CHECK_SECONDS_PER_DAY = 1
 # Only sources here participate in profile-driven trade qualification.
 ALERT_TYPE_TO_SOURCES = {
     "fvgrev": ["FVGREV"],
+    "lrctag": ["LRCTAG"],
+    "htfpvtswp": ["HTFPVTSWP"],
 }
 
 # Sources stored in trade_alerts for TTS + Alerts-page visibility only.
@@ -910,7 +912,6 @@ def extract_requirements_from_profile(
     requirements: dict[tuple[DataType, str, str | None], DataRequirement] = {}
 
     position_ticker = profile_settings.position.ticker
-    exit_settings = profile_settings.management.exit_settings
 
     # --- Priority 0: Trade alerts (most critical - can't backtest without alerts) ---
     req = DataRequirement(
@@ -921,15 +922,9 @@ def extract_requirements_from_profile(
     )
     requirements[(req.data_type, req.ticker, req.name)] = req
 
-    # --- Priority 2: Exit conditions (levels/zones only, not prices) ---
-    # NOTE: Prices removed from DA check (2026-02-08). Price gap detection is now
-    # done during backtest event replay and reported post-run.
-    # Note: Current ExitSettings (stop_loss, take_profit)
-    # don't have level/zone-based requirements. This call is a no-op but kept for
-    # future extensibility if level-based exits are added.
-    _extract_from_exit_settings(
-        exit_settings, requirements, "exit_settings", default_ticker=position_ticker
-    )
+    # Exit settings are per-source under qualification.alert_types now; current
+    # ExitSettings carry no level/zone data requirements, so there is nothing to
+    # extract (the old _extract_from_exit_settings call was a documented no-op).
 
     # --- Qualification data: levels by source, conditions, and zones ---
     # Levels by source (KDL, POC, MA) are required for qualification proximity checks

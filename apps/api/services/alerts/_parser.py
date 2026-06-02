@@ -25,6 +25,7 @@ from typing import Optional
 
 from domain.types import (
     GapMetadataDict,
+    HTFMeanReversionMetadataDict,
     LevelPriceEntryDict,
     ParsedContextAlertResult,
     ParsedLevelsAlertDict,
@@ -55,6 +56,66 @@ _TF_RE = re.compile(r"^(\d+[smhHdDwW]?|[DWM])$")
 
 def _opt_tf(p: list[str], idx: int) -> str | None:
     return p[idx] if len(p) > idx and _TF_RE.match(p[idx]) else None
+
+
+# Index of the optional chart-TF field in the confirmed reversal payload, by
+# source. Both shapes share p[0..7]; LRCTAG then carries
+# (slope_dir, side, htf, chart_tf, run), HTFPVTSWP carries (swept, htf, chart_tf, run).
+_CONFIRMED_CHART_TF_IDX = {"LRCTAG": 11, "HTFPVTSWP": 10}
+
+
+def _is_confirmed_reversal(p: list[str]) -> bool:
+    """The `rev` literal at p[3] discriminates a confirmed in-Pine reversal
+    payload from the raw tag/sweep. Shared by LRCTAG and HTFPVTSWP."""
+    return len(p) > 3 and p[3] == "rev"
+
+
+def _parse_confirmed_reversal(
+    result: ParsedTradeAlertDict, p: list[str], tvid: str, source: str
+) -> ParsedTradeAlertDict:
+    """Parse a confirmed reversal payload (the `rev` discriminator at p[3]).
+
+    Shared by LRCTAG and HTFPVTSWP — both indicators confirm the reversal
+    in-Pine (EMA-2/2) and emit the same leading shape, differing only in the
+    tail: LRCTAG carries (slope_dir, side); HTFPVTSWP carries (swept_price).
+
+        <SRC>|<tvid>|<ticker>|<dir>|<entry>|rev|<extreme>|<near>|<far>|<ts>|...
+
+    The confirmed reversal is the trade-opening payload (the raw tag/sweep
+    stays TTS-only). It carries the synthetic-zone geometry Keryx needs to
+    resolve the bracket — near/far edges (SL = far ∓ sl_pad, sl_pad a Keryx
+    per-source exit setting), entry, extreme — under `metadata.htfmr`.
+    """
+    result["direction"] = p[1].lower()
+    result["pattern_type"] = "reversal"
+    try:
+        result["price"] = float(p[2])
+    except (ValueError, TypeError):
+        pass
+    try:
+        meta: HTFMeanReversionMetadataDict = {
+            "origin_source": source,
+            "confirmed_reversal": True,
+            "alert_price": float(p[2]),
+            "extreme": float(p[4]),
+            "near_edge": float(p[5]),
+            "far_edge": float(p[6]),
+            "confirm_time": p[7],
+        }
+        if source == "LRCTAG":
+            meta["slope_dir"] = p[8]
+            meta["side"] = p[9]
+        else:
+            meta["swept_price"] = float(p[8])
+            meta["side"] = "upper" if result["direction"] == "bearish" else "lower"
+        if chart_tf := _opt_tf(p, _CONFIRMED_CHART_TF_IDX[source]):
+            meta["chart_tf"] = chart_tf
+        if tvid != "000000":
+            meta["tvid"] = tvid
+        result["metadata"] = {"htf_mean_reversion": meta}
+    except (ValueError, TypeError, IndexError):
+        log_warning(f"{source} confirmed-reversal parse error from {p}")
+    return result
 
 
 def _detect_tvid(parts: list[str]) -> tuple[str, list[str]]:
@@ -840,6 +901,11 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 return result
 
+            elif result["source"] == "LRCTAG" and _is_confirmed_reversal(p):
+                # Confirmed reversal (linear-regression-channel.pine EMA-2/2):
+                #   p[3]="rev", p[8]=SLOPE_DIR, p[9]=SIDE. Trade-opening payload.
+                return _parse_confirmed_reversal(result, p, tvid, "LRCTAG")
+
             elif result["source"] == "LRCTAG" and len(p) >= 12:
                 # LRCTAG format (after TVID extraction):
                 #   p[0]=TICKER, p[1]=DIR (bullish/bearish), p[2]=TRIGGER_PRICE,
@@ -875,6 +941,11 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 except (ValueError, TypeError):
                     log_warning(f"LRCTAG parse error: could not parse payload from {parts}")
                 return result
+
+            elif result["source"] == "HTFPVTSWP" and _is_confirmed_reversal(p):
+                # Confirmed reversal (pivot-reversal.pine EMA-2/2):
+                #   p[3]="rev", p[8]=SWEPT_PRICE. Trade-opening payload.
+                return _parse_confirmed_reversal(result, p, tvid, "HTFPVTSWP")
 
             elif result["source"] == "HTFPVTSWP" and len(p) >= 4:
                 # HTFPVTSWP format (after TVID extraction):

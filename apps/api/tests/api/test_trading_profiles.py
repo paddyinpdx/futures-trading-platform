@@ -199,29 +199,37 @@ class TestTPPreview:
         return "TEST_TP_PREVIEW"
 
     def _make_tp_profile_settings(self, kl_enabled: bool = True) -> dict:
-        """Profile settings with KL TP configured."""
+        """Profile settings with KL TP configured on FVGREV's per-source exits.
+
+        The tp-preview endpoint reflects FVGREV's exits, which live under
+        qualification.alert_types.fvgrev.exit_settings now.
+        """
         return {
             "position": {"ticker": "MES", "quantity": 10},
-            "qualification": {},
-            "management": {
-                "max_open_contracts_rth": 3,
-                "exit_settings": {
-                    "stop_loss": {"initial": 10.0},
-                    "take_profit": {
-                        "min_level_distance_points": 5.0,
-                        "key_level": {
-                            "enabled": kl_enabled,
-                            "max_targets": 3,
-                            "distribution": [30, 60, 10],
-                            "min_target_spacing": 15.0,
+            "qualification": {
+                "alert_types": {
+                    "fvgrev": {
+                        "enabled": True,
+                        "exit_settings": {
+                            "stop_loss": {"initial": 10.0},
+                            "take_profit": {
+                                "min_level_distance_points": 5.0,
+                                "key_level": {
+                                    "enabled": kl_enabled,
+                                    "max_targets": 3,
+                                    "distribution": [30, 60, 10],
+                                    "min_target_spacing": 15.0,
+                                },
+                                "remainder": {
+                                    "enabled": True,
+                                    "points": 40.0,
+                                },
+                            },
                         },
-                        "remainder": {
-                            "enabled": True,
-                            "points": 40.0,
-                        },
-                    },
-                },
+                    }
+                }
             },
+            "management": {"max_open_contracts_rth": 3},
         }
 
     @pytest.mark.asyncio

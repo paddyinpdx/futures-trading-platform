@@ -69,7 +69,11 @@ from schemas.trading_profiles import (
 )
 from services.profile_config import get_profile_config_service
 from utils.config import get_trading_account_label
-from utils.exceptions import CircuitBreakerBlockedError, PartialCloseRaceLostError
+from utils.exceptions import (
+    CircuitBreakerBlockedError,
+    DirectionChangeBlockedError,
+    PartialCloseRaceLostError,
+)
 
 from utils.instruments import compute_open_trade_pnl, get_contract_multiplier, is_market_open
 from utils.tvid import lookup_zone_tvid
@@ -366,7 +370,7 @@ class TradeService:
                     position_config=position_config,
                     profile_name=profile_name,
                 )
-            except CircuitBreakerBlockedError as e:
+            except (CircuitBreakerBlockedError, DirectionChangeBlockedError) as e:
                 log_info(f"Trade skipped: {e}")
                 return {
                     "action": "skip",
@@ -447,7 +451,7 @@ class TradeService:
                 exit_settings_config=exit_settings_config,
                 extra_exit_settings=extra_exit_settings,
             )
-        except CircuitBreakerBlockedError as e:
+        except (CircuitBreakerBlockedError, DirectionChangeBlockedError) as e:
             return {
                 "action": "skip",
                 "alert_id": str(alert_id),
@@ -600,7 +604,7 @@ class TradeService:
                     "profile_name is required when exit_settings_config is not provided"
                 )
             resolved = await self._resolve_exit_settings(
-                proposed_limit_price, direction, profile_name
+                proposed_limit_price, direction, profile_name, alert.get("source")
             )
         exit_settings: ExitSettingsDict = resolved or {}
 
@@ -850,14 +854,14 @@ class TradeService:
         if exit_settings_override is not None:
             exit_settings = exit_settings_override
         else:
+            # Manual trades have NO profile exit default — there is no global
+            # exit template. The operator supplies exits explicitly via the
+            # price_stop_loss / targets overlay below; a trade with no stop is
+            # rejected by the bracket invariant downstream.
             if not profile_name:
                 active_profile = await self.repos.trading_profiles.get_active()
-                if not active_profile:
-                    raise ValueError("No active trading profile configured")
-                profile_name = active_profile["name"]
-            resolved = await self._resolve_exit_settings(limit_price, direction, profile_name)
-            if resolved:
-                exit_settings = resolved
+                if active_profile:
+                    profile_name = active_profile["name"]
 
             if price_stop_loss is not None:
                 sl = exit_settings.get("stop_loss") or StopLossSettingsDict()
@@ -3053,7 +3057,7 @@ class TradeService:
                     "profile_name is required when exit_settings_config is not provided"
                 )
             exit_settings_resolved = await self._resolve_exit_settings(
-                float(entry_price), direction, profile_name
+                float(entry_price), direction, profile_name, alert.get("source")
             )
             log_debug(
                 f"_create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
@@ -3090,40 +3094,54 @@ class TradeService:
                         f"Overnight cap exhausted for {ticker}: {_open_qty}/{_max_on} already open"
                     )
 
-        # Close opposite direction trades before opening new one. Scope is
-        # set by exit_settings.close_opposite_dir_trades_before_opening:
-        # on (default) → close opposing trades across all trade-opening
-        # families (FVGREV + HTFMR); off → legacy same-family only. Read off
-        # the resolved exit_settings_config so it honors the backtest
-        # override. PWR/U variants are TTS-only and never reach this path.
-        from ._dir_change_filter import resolve_close_opposing_source_filter
+        backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
 
-        if isinstance(exit_settings_config, dict):
-            _close_opp = bool(
-                exit_settings_config.get("close_opposite_dir_trades_before_opening", True)
-            )
-        elif exit_settings_config is not None:
-            _close_opp = bool(
-                getattr(exit_settings_config, "close_opposite_dir_trades_before_opening", True)
-            )
-        else:
-            _close_opp = True
-
-        create_source_filter, create_reason = resolve_close_opposing_source_filter(
-            alert, cross_family_close=_close_opp
+        # Asymmetric direction-change closure (per-source close-rows). Resolve
+        # which opposing sources this opener may close; if it faces an opposing
+        # open trade it may NOT close, SKIP the open (the higher-precedence
+        # position wins) → DirectionChangeBlockedError → yielded_to_<source>.
+        # Manual/unknown opener → close-all fallback (closeable=None).
+        from ._dir_change_filter import (
+            closeable_opposing_sources,
+            dir_change_exit_reason,
+            find_blocking_source,
         )
+
+        opposite_direction = "short" if direction == "bullish" else "long"
+        _open_for_dir_change = await self.get_open_trades(ticker, backtest_run_id=backtest_run_uuid)
+        _opposing_sources = [
+            t.get("alert_source")
+            for t in _open_for_dir_change
+            if t.get("direction") == opposite_direction
+        ]
+
+        # Only resolve the close-matrix when there is actually an opposing trade
+        # to decide about — avoids a profile fetch on the common no-opposing path.
+        closeable: Optional[frozenset[str]] = None
+        if _opposing_sources:
+            alert_types = None
+            _cfg_svc = get_profile_config_service()
+            if _cfg_svc is not None:
+                _profile_settings = await _cfg_svc.get_profile_settings()
+                alert_types = _profile_settings.qualification.alert_types
+            closeable = (
+                closeable_opposing_sources(alert.get("source"), alert_types)
+                if alert_types is not None
+                else None
+            )
+            blocker = find_blocking_source(closeable, _opposing_sources)
+            if blocker is not None:
+                raise DirectionChangeBlockedError(blocker)
 
         direction_change_ids = await self._close_opposing_trades(
             ticker,
             direction,
             time_context,
             backtest_run_id,
-            source_filter=create_source_filter,
-            reason=create_reason,
+            source_filter=closeable,
+            reason=dir_change_exit_reason(alert.get("source")),
         )
         direction_change_count = len(direction_change_ids)
-
-        backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
 
         # Re-check circuit breaker after direction_change closures.
         # The initial CB check in AlertQualifierSubscriber uses pre-closure P&L,
@@ -3916,28 +3934,32 @@ class TradeService:
     # =========================================================================
 
     async def _resolve_exit_settings(
-        self, entry_price: float, direction: str, profile_name: str
+        self, entry_price: float, direction: str, profile_name: str, alert_source: Optional[str]
     ) -> ExitSettingsDict | None:
         """
-        Get exit settings from profile, resolving stop_loss.initial (points)
-        to stop_loss.price (absolute) using entry_price and direction.
+        Resolve the firing source's own exit settings from the profile,
+        converting stop_loss.initial (points) to stop_loss.price (absolute)
+        using entry_price and direction.
 
-        Args:
-            entry_price: Trade entry price for stop price resolution
-            direction: Trade direction for stop price resolution
-            profile_name: Profile name to use (required).
-
-        Returns:
-            Exit settings dict, or None if not configured
+        Each trade-opening source (FVGREV, LRCTAG, HTFPVTSWP) owns its exit
+        settings under qualification.alert_types — there is no global template.
+        Returns None for an unknown/manual source (caller must supply exits).
         """
         profile = await self.repos.trading_profiles.get_by_name(profile_name)
         if not profile:
             raise ValueError(f"Profile '{profile_name}' not found")
 
         validated = ProfileSettings.model_validate(profile["settings"])
-        return self._resolve_exit_settings_from_config(
-            validated.management.exit_settings, entry_price, direction
-        )
+        alert_types = validated.qualification.alert_types
+        if alert_source == "FVGREV":
+            exit_settings = alert_types.fvgrev.exit_settings
+        elif alert_source == "LRCTAG":
+            exit_settings = alert_types.lrctag.exit_settings
+        elif alert_source == "HTFPVTSWP":
+            exit_settings = alert_types.htfpvtswp.exit_settings
+        else:
+            return None
+        return self._resolve_exit_settings_from_config(exit_settings, entry_price, direction)
 
     def _resolve_exit_settings_from_config(
         self,

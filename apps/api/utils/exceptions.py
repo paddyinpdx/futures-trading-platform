@@ -286,6 +286,32 @@ class CircuitBreakerBlockedError(TradeError):
         )
 
 
+class DirectionChangeBlockedError(TradeError):
+    """New trade skipped: an opposing open trade outranks the opener.
+
+    Raised when a trade-opening alert faces an opposing-direction open trade
+    whose source it is not permitted to close (per the per-source close-row).
+    The opener yields to the higher-precedence position. The skip is recorded
+    as `yielded_to_<blocking_source>` for backtest analysis.
+    """
+
+    def __init__(self, blocking_source: str, **kwargs: Any) -> None:
+        super().__init__(
+            message=(
+                f"Trade skipped: opposing open {blocking_source} trade outranks this "
+                f"opener and may not be closed"
+            ),
+            code=f"YIELDED_TO_{blocking_source.upper()}",
+            details={"blocking_source": blocking_source},
+            **kwargs,
+        )
+
+    @property
+    def skip_reason(self) -> str:
+        """BT-queryable skip reason label, e.g. `yielded_to_lrctag`."""
+        return self.code.lower()
+
+
 class ConfigurationError(KeryxError):
     """
     Configuration error.

@@ -40,9 +40,13 @@ def _mock_mgmt(max_overnight: int | None) -> MagicMock:
 
 
 def _mock_profile_service(max_overnight: int | None) -> MagicMock:
+    from tests.unit.conftest import make_profile_settings
+
     svc = MagicMock()
     svc.get_management_settings = AsyncMock(return_value=_mock_mgmt(max_overnight))
     svc.get_position_settings = AsyncMock(return_value=MagicMock(ticker="MES", quantity=4))
+    # The direction-change close-matrix reads qualification.alert_types from here.
+    svc.get_profile_settings = AsyncMock(return_value=make_profile_settings(ticker="MES"))
     svc.system_config = _CONFIG
     return svc
 

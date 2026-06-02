@@ -83,7 +83,8 @@ async def preview_tp_targets(
     ticker = settings.position.ticker
     quantity = settings.position.quantity
 
-    tp_settings = settings.management.exit_settings.take_profit
+    # KL-TP preview reflects FVGREV's exits (the key-level TP user).
+    tp_settings = settings.qualification.alert_types.fvgrev.exit_settings.take_profit
     kl = tp_settings.key_level if tp_settings else None
 
     if not tp_settings or not kl or not kl.enabled:

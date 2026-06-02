@@ -447,33 +447,36 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     chan_top: float  # Channel top boundary (mid + dev*devlen)
     chan_bottom: float  # Channel bottom boundary (mid - dev*devlen)
 
-    # HTFMR (HTF Mean Reversion) — synthetic-zone geometry resolved at
-    # trigger time by HTFMRTriggerMonitor. Present only on trade alerts
-    # that the HTFMR mechanism turned into trades (origin LRCTAG/HTFPVTSWP).
-    htfmr: "HTFMRMetadataDict"
+    # HTF mean-reversion — synthetic-zone geometry from a confirmed LRCTAG /
+    # HTFPVTSWP `rev` payload (parsed in services/alerts/_parser.py). Present
+    # only on confirmed reversal trade alerts; its presence is the discriminator
+    # the qualifier uses to route a confirmed reversal (vs the raw tag/sweep).
+    htf_mean_reversion: "HTFMeanReversionMetadataDict"
 
 
-class HTFMRMetadataDict(TypedDict, total=False):
-    """`metadata.htfmr` payload — synthetic-zone geometry + sizing for a
-    trade derived from an LRCTAG/HTFPVTSWP alert. See
-    services/htfmr/monitor.py:_fire_trigger."""
+class HTFMeanReversionMetadataDict(TypedDict, total=False):
+    """`metadata.htfmr` payload — synthetic-zone geometry for a trade derived
+    from a confirmed LRCTAG/HTFPVTSWP reversal alert.
+
+    As of the Pine-confirmation cutover, the indicator confirms the reversal
+    in-Pine and emits the geometry (near/far edges, extreme) in the payload
+    (`services/alerts/_parser.py:_parse_confirmed_reversal`). Keryx resolves
+    the bracket at open time: SL = far_edge ∓ sl_pad and TP1/TP2 from the
+    per-source profile config (`alert_subscriber`), so the sizing fields below
+    are no longer carried in the payload — they're computed downstream."""
 
     origin_source: str  # "LRCTAG" | "HTFPVTSWP"
-    origin_alert_id: str  # trade_alerts.id of the alert that armed the setup
-    alert_price: float
-    alert_ts: str  # ISO timestamp of the origin alert
+    confirmed_reversal: bool  # True for the in-Pine EMA-2/2 confirmed payload
+    alert_price: float  # confirm-bar close (entry reference)
+    extreme: float  # tracked extreme through the reversal (stop-ref display)
+    confirm_time: str  # confirm-bar timestamp from the indicator
     side: str  # "upper" | "lower"
-    slope_dir: Optional[str]  # LRCTAG slope sign; None for HTFPVTSWP
+    slope_dir: Optional[str]  # LRCTAG slope sign; absent for HTFPVTSWP
+    swept_price: float  # HTFPVTSWP only — the swept HTF pivot price
     near_edge: float
     far_edge: float
-    zone_width: float
-    near_offset: float
-    sl_price: float  # absolute stop price (far edge ± sl_pad)
-    sl_initial_pts: float  # entry-relative stop distance
-    sl_pad_pts: float
-    tp1_pts: float  # HTFMR TP1 distance (entry-relative pts); first lot banks here
-    tp2_pts: float  # HTFMR TP2 (runner) distance (entry-relative pts)
-    trigger_bar_ts: str  # ISO timestamp of the 1m bar that triggered
+    chart_tf: str  # raw timeframe.period of the confirming chart (e.g. "1")
+    tvid: str  # 6-digit TradingView alert id, when present
 
 
 class ParsedTradeAlertDict(TypedDict, total=False):
