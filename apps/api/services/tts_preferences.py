@@ -33,6 +33,8 @@ TTS_DEFAULTS: dict[str, bool] = {
     "tts_trade_alerts_smcrev": True,
     "tts_trade_alerts_lrctag": True,
     "tts_trade_alerts_htfpvtswp": True,
+    # PB Weighted AD zero-line cross (informational tone-change context)
+    "tts_trade_alerts_adzx": True,
     # Manual TV alerts (user-set price alerts, not from indicators)
     "tts_manual_alerts": True,
     # Trade lifecycle

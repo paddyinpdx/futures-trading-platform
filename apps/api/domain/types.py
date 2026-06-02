@@ -447,6 +447,11 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     chan_top: float  # Channel top boundary (mid + dev*devlen)
     chan_bottom: float  # Channel bottom boundary (mid - dev*devlen)
 
+    # ADZX fields — PB Weighted AD zero-line cross (informational, TTS-only).
+    line: str  # "weighted" | "unweighted" | "both" — which AD line(s) crossed
+    weighted_ad: float  # weighted (histogram) AD value at the cross
+    unweighted_ad: float  # unweighted (blue line) AD value at the cross
+
     # HTF mean-reversion — synthetic-zone geometry from a confirmed LRCTAG /
     # HTFPVTSWP `rev` payload (parsed in services/alerts/_parser.py). Present
     # only on confirmed reversal trade alerts; its presence is the discriminator

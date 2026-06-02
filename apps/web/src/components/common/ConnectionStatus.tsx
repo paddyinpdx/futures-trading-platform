@@ -306,6 +306,7 @@ const INDICATOR_FILENAMES: Record<string, string> = {
   PB_LRC: 'linear-regression-channel',
   PB_PIVOT_REVERSAL: 'pivot-reversal',
   PB_DAYTRADER: 'daytrader',
+  PB_WEIGHTED_AD: 'weighted-ad',
 }
 
 // Pine reports timeframe.period as a raw resolution string ("1", "5",

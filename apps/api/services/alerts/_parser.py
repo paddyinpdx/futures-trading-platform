@@ -876,6 +876,30 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 return result
 
+            elif result["source"] == "ADZX" and len(p) >= 4:
+                # ADZX format (after TVID extraction):
+                #   p[0]=TICKER, p[1]=DIR (bullish/bearish), p[2]=PRICE (chart
+                #   close), p[3]=LINE ("weighted"/"unweighted"/"both"),
+                #   p[4]=WEIGHTED_AD, p[5]=UNWEIGHTED_AD, p[6]=CHART_TF.
+                # PB Weighted AD zero-line cross — informational only. On a
+                # composite ("both"), DIR is the weighted (histogram) line's
+                # cross direction; the two AD values carry the divergence read.
+                result["direction"] = p[1].lower()
+                try:
+                    result["price"] = float(p[2])
+                except (ValueError, TypeError):
+                    pass
+                adzx_meta: TradeAlertMetadataDict = {"line": p[3]}
+                try:
+                    adzx_meta["weighted_ad"] = float(p[4])
+                    adzx_meta["unweighted_ad"] = float(p[5])
+                except (ValueError, IndexError):
+                    pass
+                if chart_tf := _opt_tf(p, 6):
+                    adzx_meta["chart_tf"] = chart_tf
+                result["metadata"] = adzx_meta
+                return result
+
             elif result["source"] == "POCHVNTAG" and len(p) >= 6:
                 # POCHVNTAG format (after TVID extraction):
                 #   p[0]=TICKER, p[1]=DIR, p[2]=TOUCH_PRICE, p[3]=POC,

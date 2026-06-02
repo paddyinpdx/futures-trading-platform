@@ -399,6 +399,7 @@ async def handle_trade_alert(
             "SMCREV",
             "LRCTAG",
             "HTFPVTSWP",
+            "ADZX",
         ):
             direction = parsed.get("direction")
             price = parsed.get("price")

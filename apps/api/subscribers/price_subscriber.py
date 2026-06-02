@@ -868,6 +868,62 @@ class TradeAlertDisqualifiedSubscriber:
             log_error(f"Error broadcasting disqualified alert: {e}")
 
 
+def _adzx_lines(event: TradeAlertStoredEvent) -> tuple[str, str, str, str]:
+    """Resolve (line, weighted_dir, unweighted_dir, weighted_dir_or_unwtd) for an
+    ADZX cross. On a composite ("both") the two AD values' signs at the cross
+    give each line's fresh direction; otherwise event.direction is the crossing
+    line's direction.
+    """
+    meta = event.metadata or {}
+    line = str(meta.get("line", "weighted"))
+    primary = "bullish" if event.direction == "bullish" else "bearish"
+    w = meta.get("weighted_ad")
+    uw = meta.get("unweighted_ad")
+    w_dir = ("bullish" if w >= 0 else "bearish") if isinstance(w, (int, float)) else primary
+    uw_dir = ("bullish" if uw >= 0 else "bearish") if isinstance(uw, (int, float)) else primary
+    return line, w_dir, uw_dir, primary
+
+
+def _adzx_tts(event: TradeAlertStoredEvent) -> str:
+    """Spoken text for an ADZX zero-line cross. 'A.D.' is dotted so Polly says
+    'ay-dee'; the line that crossed is named (weighted = histogram, unweighted =
+    blue line) — never a bare 'A.D.'."""
+    line, w_dir, uw_dir, primary = _adzx_lines(event)
+    if line == "weighted":
+        return f"Weighted A.D. {primary} zero cross on {event.ticker}."
+    if line == "unweighted":
+        return f"Unweighted A.D. {primary} zero cross on {event.ticker}."
+    if w_dir == uw_dir:
+        return f"Weighted and unweighted A.D. {w_dir} zero cross on {event.ticker}."
+    return (
+        f"Weighted and unweighted A.D. divergent zero cross on {event.ticker} — "
+        f"weighted {w_dir}, unweighted {uw_dir}."
+    )
+
+
+def _adzx_push(event: TradeAlertStoredEvent) -> tuple[str, str]:
+    """(title, body) for the ADZX P1 push. Body carries both signed AD values."""
+    line, w_dir, uw_dir, primary = _adzx_lines(event)
+    meta = event.metadata or {}
+    w = meta.get("weighted_ad")
+    uw = meta.get("unweighted_ad")
+    w_str = f"{w:+.1f}" if isinstance(w, (int, float)) else "?"
+    uw_str = f"{uw:+.1f}" if isinstance(uw, (int, float)) else "?"
+    if line == "weighted":
+        title = f"{event.ticker} — Weighted AD {primary} zero cross @ {event.price:.2f}"
+        body = f"wtd {w_str} · unwtd {uw_str}"
+    elif line == "unweighted":
+        title = f"{event.ticker} — Unweighted AD {primary} zero cross @ {event.price:.2f}"
+        body = f"wtd {w_str} · unwtd {uw_str}"
+    elif w_dir == uw_dir:
+        title = f"{event.ticker} — Weighted + unweighted AD {w_dir} zero cross @ {event.price:.2f}"
+        body = f"wtd {w_str} · unwtd {uw_str}"
+    else:
+        title = f"{event.ticker} — Divergent AD zero cross @ {event.price:.2f}"
+        body = f"wtd {w_dir} {w_str} · unwtd {uw_dir} {uw_str}"
+    return title, body
+
+
 class TradeAlertTTSSubscriber:
     """Announces trade alerts via TTS + dispatches per-source push notifications."""
 
@@ -900,6 +956,8 @@ class TradeAlertTTSSubscriber:
                     )
                 elif event.source == "POCHVNTAG":
                     msg = f"{direction_label} POC tag on {event.ticker} at {event.price:.2f}"
+                elif event.source == "ADZX":
+                    msg = _adzx_tts(event)
                 else:
                     msg = format_trade_alert_for_tts(
                         source=event.source,
@@ -1006,6 +1064,13 @@ class TradeAlertTTSSubscriber:
                         else title
                     )
                     await send_push(title, body, channel="alerts", priority=1)
+
+            # Push for ADZX — PB Weighted AD zero-line cross. P1 (Apple Watch
+            # buzz). Title names the line(s) that crossed; body carries both AD
+            # values so the divergence is readable without expanding.
+            if event.source == "ADZX":
+                title, body = _adzx_push(event)
+                await send_push(title, body, channel="alerts", priority=1)
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeAlertTTSSubscriber: {e}")

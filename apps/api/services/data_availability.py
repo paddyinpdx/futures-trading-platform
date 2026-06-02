@@ -709,6 +709,8 @@ TTS_ONLY_SOURCES: frozenset[str] = frozenset(
         "SMCREV",
         "LRCTAG",
         "HTFPVTSWP",
+        # PB Weighted AD zero-line cross — informational market-tone context.
+        "ADZX",
     }
 )
 
