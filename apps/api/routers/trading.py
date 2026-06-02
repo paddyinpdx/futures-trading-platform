@@ -1083,7 +1083,9 @@ async def update_trade_price_profit_target(
 
     if engine and engine.bracket is not None and await repos.trades.trade_has_brackets(trade_uuid):
         new_prices = [target_abs_price(t, entry_price, is_long) for t in padded_real]
-        ok, err = await engine.bracket.request_modify(trade_uuid, new_tp_prices=new_prices)
+        ok, err = await engine.bracket.request_modify(
+            trade_uuid, new_tp_prices=new_prices, log_label="manual edit"
+        )
         if not ok:
             log_warning(
                 f"Trade {trade_uuid}: bracket modify failed for new TP prices {new_prices}: {err}"
@@ -1177,14 +1179,10 @@ async def update_trade_price_stop_loss(
         and updated
         and await repos.trades.trade_has_brackets(trade_uuid)
     ):
-        ok, err = await engine.bracket.request_modify(trade_uuid, new_stop_price=new_price)
-        if ok:
-            await logger.log(
-                trade_uuid,
-                f"BROKER STOP ADJUSTED (manual edit): → ${new_price:.2f}",
-                context_time=now,
-            )
-        else:
+        ok, err = await engine.bracket.request_modify(
+            trade_uuid, new_stop_price=new_price, log_label="manual edit"
+        )
+        if not ok:
             await logger.log_broker_error(
                 trade_uuid, "modify stop (manual edit)", f"target=${new_price:.2f}"
             )

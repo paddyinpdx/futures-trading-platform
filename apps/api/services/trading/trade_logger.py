@@ -414,20 +414,6 @@ class TradeLogger:
             context_time,
         )
 
-    async def log_broker_stop_modified(
-        self,
-        trade_id: UUID,
-        order_id: int,
-        new_stop_price: float,
-        new_quantity: Optional[int] = None,
-        context_time: Optional[datetime] = None,
-    ) -> Optional[UUID]:
-        """Log successful stop order modification."""
-        msg = f"BROKER STOP ADJUSTED: orderId={order_id} → ${new_stop_price:.2f}"
-        if new_quantity is not None:
-            msg += f", qty={new_quantity}"
-        return await self.log(trade_id, msg, context_time)
-
     async def log_broker_stop_cancelled(
         self,
         trade_id: UUID,

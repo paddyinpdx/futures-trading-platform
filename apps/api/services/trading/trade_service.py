@@ -2333,12 +2333,9 @@ class TradeService:
                     trade_id,
                     new_stop_price=stop_price,
                     stop_modify_reason=level,
+                    log_label="tighter",
                 )
-                if ok:
-                    await self._trade_logger.log(
-                        trade_id, f"BROKER STOP ADJUSTED (tighter): → ${stop_price:.2f}"
-                    )
-                else:
+                if not ok:
                     await self._trade_logger.log_broker_error(
                         trade_id, "modify stop (tighter)", f"target=${stop_price:.2f}"
                     )

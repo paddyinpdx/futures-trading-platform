@@ -407,11 +407,47 @@ async def _legs_by_oid(main: Any, trade_id: str) -> dict[int, str | None]:
     return {int(r["ibkr_order_id"]): r["exit_reason"] for r in rows}
 
 
+async def _stop_leg_state(main: Any, trade_id: str) -> list[dict[str, Any]]:
+    """Intent + ack-state for a trade's stop_loss legs (keryx_orders)."""
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT ibkr_order_id, intended_price, pending_since, last_confirmed_at "
+            "FROM keryx_orders WHERE trade_id = $1 AND order_role = 'stop_loss' "
+            "ORDER BY ibkr_order_id",
+            UUID(trade_id),
+        )
+    return [dict(r) for r in rows]
+
+
+async def _mirror_aux(main: Any, oids: list[int]) -> list[float]:
+    """The broker mirror's aux_price (ibkr_orders) for the given orderIds."""
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT aux_price FROM ibkr_orders WHERE ibkr_order_id = ANY($1::bigint[])",
+            oids,
+        )
+    return sorted(float(r["aux_price"]) for r in rows if r["aux_price"] is not None)
+
+
+async def _trade_logs(main: Any, trade_id: str) -> list[str]:
+    """The trade_logs lines for a trade, oldest first."""
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT log FROM trade_logs WHERE trade_id = $1 ORDER BY context_time_at, created_at",
+            UUID(trade_id),
+        )
+    return [r["log"] for r in rows]
+
+
 async def _open_and_fill(
     client: httpx.AsyncClient,
     fake: Any,
     main: Any,
     *,
+    direction: str = "long",
     price: float = 28937.00,
     quantity: int = 2,
     stop: float = 28900.00,
@@ -425,7 +461,9 @@ async def _open_and_fill(
     becomes 'open' once we drive the entry fills here.
     """
     await _seed_price(client, "MNQ", price)
-    r = await _open_market_trade(client, price=price, quantity=quantity, stop=stop, targets=targets)
+    r = await _open_market_trade(
+        client, direction=direction, price=price, quantity=quantity, stop=stop, targets=targets
+    )
     assert r.status_code in (200, 201), r.text
     trade_id: str = r.json()["trade_id"]
     entry_oids = await _order_ids(main, trade_id, "entry")
@@ -769,6 +807,15 @@ class TestModifyStopLoss:
         assert fake.calls["modify"] >= 2, fake.calls
         assert _fake_prices(fake, sl_oids, "auxPrice") == [28910.00, 28910.00]
 
+        # Honest log: the broker confirmed the new price, so the result line
+        # reads CONFIRMED — never the old optimistic "BROKER STOP ADJUSTED",
+        # and never a false UNCONFIRMED when the openOrder event clears the
+        # pending flag before the synchronous confirm runs.
+        logs = await _trade_logs(main, trade_id)
+        assert any(line.startswith("BROKER MODIFY CONFIRMED") for line in logs), logs
+        assert not any("UNCONFIRMED" in line for line in logs), logs
+        assert not any("BROKER STOP ADJUSTED" in line for line in logs), logs
+
     async def test_modify_stop_not_found_never_reaches_broker(self, app):
         client, fake, _ = app
         fake.reset_call_counts()
@@ -827,6 +874,71 @@ class TestModifyStopLoss:
         assert r.status_code == 200, r.text
         assert fake.calls["modify"] >= 2, fake.calls
         assert _fake_prices(fake, sl_oids, "auxPrice") == [28910.00, 28910.00]
+
+    async def test_silent_dropped_stop_modify_is_not_falsely_confirmed(self, app):
+        """Regression for trade b45775ca (2026-06-01): the operator tightened a
+        short's stop, IBKR silently dropped the modify, but Keryx confirmed it
+        anyway — clearing pending_since and stamping last_confirmed_at against
+        its own optimistic local-cache echo. The stop stayed 52pts looser than
+        the UI showed and never fired; the operator had to close by hand.
+
+        Confirmation must read AUTHORITATIVE broker state (get_open_orders). When
+        the broker silently drops the modify, the leg MUST stay pending
+        (unconfirmed) and the broker mirror MUST keep the old price — so the
+        stuck-pending reconciler can surface the divergence instead of it hiding
+        behind a false confirmation.
+        """
+        client, fake, main = app
+        # SHORT: the protective stop is a BUY STP above entry (28937).
+        trade_id = await _open_and_fill(
+            client, fake, main, direction="short", price=28937.00, stop=28950.00
+        )
+        sl_oids = await _order_ids(main, trade_id, "stop_loss")
+        assert len(sl_oids) == 2
+        assert _fake_prices(fake, sl_oids, "auxPrice") == [28950.00, 28950.00]
+        assert await _mirror_aux(main, sl_oids) == [28950.00, 28950.00]
+
+        # IBKR silently drops every SL modify (transmit=False carryover).
+        for oid in sl_oids:
+            fake.drop_modify_silently(oid)
+        fake.reset_call_counts()
+
+        new_stop = 28944.00
+        r = await client.patch(
+            f"/trades/{trade_id}/price-stop-loss",
+            json={"price_stop_loss": new_stop},
+        )
+        assert r.status_code == 200, r.text
+        assert fake.calls["modify"] >= 2, fake.calls
+
+        legs = await _stop_leg_state(main, trade_id)
+        assert len(legs) == 2
+        for leg in legs:
+            # Intent records what the operator asked for...
+            assert float(leg["intended_price"]) == new_stop
+            # ...but the broker never accepted it, so the leg MUST stay pending.
+            # Against the bug, the local-cache read echoed 28944 and
+            # confirm_pending_if_matches cleared pending_since here.
+            assert leg["pending_since"] is not None, (
+                "stop modify falsely confirmed despite IBKR silently dropping it"
+            )
+            assert (
+                leg["last_confirmed_at"] is None or leg["last_confirmed_at"] < leg["pending_since"]
+            ), "last_confirmed_at advanced on an unconfirmed modify"
+
+        # Broker truth — both the persisted mirror and the live order book —
+        # still holds the OLD stop. The modify never moved it.
+        assert await _mirror_aux(main, sl_oids) == [28950.00, 28950.00]
+        broker_now = await main._get_ibkr_client().get_open_orders()
+        sl_now = sorted(o["aux_price"] for o in broker_now if o["order_id"] in sl_oids)
+        assert sl_now == [28950.00, 28950.00]
+
+        # Honest log: the result line says UNCONFIRMED, and nothing claims the
+        # broker adjusted the stop (the b45775ca deception).
+        logs = await _trade_logs(main, trade_id)
+        assert any(line.startswith("BROKER MODIFY UNCONFIRMED") for line in logs), logs
+        assert not any(line.startswith("BROKER MODIFY CONFIRMED") for line in logs), logs
+        assert not any("BROKER STOP ADJUSTED" in line for line in logs), logs
 
 
 # =====================================================================

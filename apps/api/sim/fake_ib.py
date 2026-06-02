@@ -203,6 +203,18 @@ class FakeIB:
         self._drop_modify_silently_set: set[int] = set()
         self._fail_cancel_set: set[int] = set()
 
+        # Broker-side price truth, decoupled from the client-mutated Order
+        # object. IBKRClient.modify_order mutates the SAME Order instance
+        # FakeIB holds in ``_trades`` (ib_async identity semantics), so the
+        # cached order always reflects what Keryx *asked for*, not what the
+        # broker accepted. These dicts are the broker's actual order book:
+        # updated on a real (accepted) modify, left stale on a silent drop.
+        # reqOpenOrdersAsync projects from here — that's what makes it
+        # authoritative, mirroring real ib_async refreshing local Order
+        # fields from IBKR's openOrder wire response on a re-request.
+        self._broker_aux: dict[int, float] = {}
+        self._broker_lmt: dict[int, float] = {}
+
         # Bracket relationships: parentId -> set of child orderIds.
         # IBKR's native bracket primitive auto-cancels the sibling on fill;
         # FakeIB models this in _on_fill.
@@ -378,6 +390,7 @@ class FakeIB:
                 log=[],
             )
             self._trades[oid] = ib_trade
+            self._record_broker_price(oid, order)
             # Track bracket relationships for auto-sibling-cancel.
             parent_id = int(getattr(order, "parentId", 0) or 0)
             if parent_id > 0:
@@ -391,19 +404,20 @@ class FakeIB:
         # Modify path. The caller passes the SAME Order object (already
         # mutated). Compare against drop_modify_silently knob.
         if oid in self._drop_modify_silently_set:
-            # Real IBKR (with transmit=False quirk) acks the openOrder
-            # event but never applies the modify at the broker. We emit
-            # openOrder with the new values (the ack) but the cached
-            # IBTrade.order stays at the OLD values from before the
-            # modify call. ib_async's wrapper reflects this divergence.
-            # NOTE: existing.order is the SAME instance the caller mutated,
-            # so we can't "undo" — we just emit openOrder with the
-            # post-modify object (the ack) but skip orderStatus to keep
-            # the cached status stale (mimicking the silent drop).
-            self.openOrderEvent.emit(existing)
+            # Real IBKR (transmit=False carryover, trade 884fc701) silently
+            # drops the modify: the order never moves at the broker, and IBKR
+            # emits no status event for the no-op. We model that exactly —
+            # broker truth (_broker_aux/_broker_lmt) is left STALE and no
+            # event fires, so the ibkr_orders mirror keeps the old price.
+            # The cached IBTrade.order still carries the caller's mutation
+            # (we can't and shouldn't undo it — ib_async holds the same
+            # instance), which is precisely the read-your-own-write trap: a
+            # local-cache read echoes the new price even though the broker
+            # never accepted it (trade b45775ca, 2026-06-01).
             return existing
 
-        # Real modify accepted. Update orderStatus and emit both events.
+        # Real modify accepted. Broker truth advances; emit both events.
+        self._record_broker_price(oid, order)
         self.openOrderEvent.emit(existing)
         self.orderStatusEvent.emit(existing)
         return existing
@@ -438,11 +452,22 @@ class FakeIB:
             self.orderStatusEvent.emit(child)
 
     async def reqOpenOrdersAsync(self) -> list[IBTrade]:
-        return [
-            t
-            for oid, t in self._trades.items()
-            if oid not in self._aged_out and t.orderStatus.status in _ALIVE_STATUSES
-        ]
+        out: list[IBTrade] = []
+        for oid, t in self._trades.items():
+            if oid in self._aged_out or t.orderStatus.status not in _ALIVE_STATUSES:
+                continue
+            # Real ib_async refreshes the local Order's fields from IBKR's
+            # openOrder wire response on a re-request. Mirror that: overlay
+            # broker truth onto the returned order so callers see what the
+            # broker actually holds, not a stale client-side mutation. No-op
+            # for accepted modifies (truth == cache); corrects a silently
+            # dropped modify back to the broker's real price.
+            if oid in self._broker_aux:
+                t.order.auxPrice = self._broker_aux[oid]
+            if oid in self._broker_lmt:
+                t.order.lmtPrice = self._broker_lmt[oid]
+            out.append(t)
+        return out
 
     async def reqAllOpenOrdersAsync(self) -> list[IBTrade]:
         return await self.reqOpenOrdersAsync()
@@ -671,6 +696,8 @@ class FakeIB:
         self._aged_out.clear()
         self._drop_modify_silently_set.clear()
         self._fail_cancel_set.clear()
+        self._broker_aux.clear()
+        self._broker_lmt.clear()
         # Clear price state so each test starts price-less — the "no price
         # available" sad path needs a clean slate, and price-needing tests
         # re-seed via push_price/set_price.
@@ -752,6 +779,16 @@ class FakeIB:
         oid = self._next_oid
         self._next_oid += 1
         return oid
+
+    def _record_broker_price(self, oid: int, order: Order) -> None:
+        """Snapshot the broker's accepted aux/limit price for an order.
+
+        Called on placement and on an accepted modify. NOT called on a
+        silently-dropped modify — that's what leaves broker truth stale
+        while the cached Order carries the caller's mutation.
+        """
+        self._broker_aux[oid] = float(getattr(order, "auxPrice", 0.0) or 0.0)
+        self._broker_lmt[oid] = float(getattr(order, "lmtPrice", 0.0) or 0.0)
 
     @staticmethod
     def _order_status(

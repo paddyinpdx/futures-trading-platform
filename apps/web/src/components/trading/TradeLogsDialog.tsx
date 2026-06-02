@@ -113,6 +113,10 @@ function getLogStyle(message: string): string {
     return 'text-blue-400/70'
   }
 
+  // Broker modify that IBKR has NOT applied — needs attention (the stop/target
+  // is still at its old price; the reconciler will retry).
+  if (message.startsWith('BROKER MODIFY UNCONFIRMED')) return 'text-yellow-400'
+
   // Execution — broker events (white/gray default)
   return 'text-foreground'
 }
@@ -149,12 +153,6 @@ function getLogPriority(message: string): number {
   if (message.startsWith('BROKER EXIT:')) return 22
   if (message.startsWith('BROKER STOP:')) return 23
 
-  // Stop adjustments come AFTER fills — they're reactions to fill corrections
-  // Check longer prefixes before shorter (BROKER STOP ADJUSTED before BROKER STOP)
-  if (message.startsWith('BROKER STOP ADJUSTED:') || message.startsWith('BROKER STOP MODIFIED:')) {
-    return 27
-  }
-
   // Fills — results of the broker orders above
   if (message.startsWith('FILLED:') || message.startsWith('FILL:')) return 25
   if (
@@ -171,6 +169,11 @@ function getLogPriority(message: string): number {
 
   // Monitoring
   if (message.startsWith('TIGHTER STOP')) return 50
+
+  // Broker modify result — the single honest record of a stop/TP modify,
+  // emitted after Keryx re-reads authoritative broker state. Always follows
+  // the edit / tighter / fill-correction trigger that caused it.
+  if (message.startsWith('BROKER MODIFY ')) return 51
 
   // Reconciliation
   if (message.startsWith('EXIT RECONCILED:')) return 60

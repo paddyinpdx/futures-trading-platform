@@ -1013,34 +1013,6 @@ class IBKRClient:
             log_warning(f"Failed to query IBKR open orders: {e}")
             return []
 
-    async def find_broker_order(self, order_id: int) -> Optional[BrokerOpenOrderDict]:
-        """Return a projection of a single order from the local ``_ibkr_trades_cache``
-        cache by ID, or None if no order with that id is tracked.
-
-        **This reads the LOCAL CACHE, not the broker.** The name is a
-        historical misnomer — the method does not query IBKR. Callers
-        who need authoritative broker-side state must use
-        :meth:`get_open_orders` (round-trips IBKR via
-        ``reqOpenOrdersAsync``).
-
-        The cache is updated asynchronously by ib_async's wrapper.openOrder
-        when IBKR pushes events; between Keryx-initiated mutations and the
-        broker's response, the cached values reflect our own writes (the
-        "read-your-own-write" hazard that produced the trade 884fc701
-        silent-revert false confirmation). Do not use this method to confirm
-        that a Keryx-side modify has been applied at IBKR.
-        """
-        if not self.is_connected():
-            return None
-        ib_trade = self._ibkr_trades_cache.get(int(order_id))
-        if ib_trade is None:
-            return None
-        try:
-            return self._project_open_order(ib_trade)
-        except Exception as e:  # noqa: BLE001 — projection must not crash callers
-            log_warning(f"find_broker_order({order_id}): projection failed: {e}")
-            return None
-
     async def find_orders_by_ref(self, order_ref: str) -> list[BrokerOpenOrderDict]:
         """Return any IBKR orders carrying this orderRef (open or recently completed).
 

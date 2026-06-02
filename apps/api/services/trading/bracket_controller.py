@@ -144,6 +144,7 @@ class _ModifyRequest:
         new_stop_price: Optional[float],
         new_tp_prices: Optional[list[float]],
         stop_modify_reason: Optional[str] = None,
+        log_label: Optional[str] = None,
     ) -> None:
         self.new_stop_price = new_stop_price
         self.new_tp_prices = new_tp_prices
@@ -152,6 +153,11 @@ class _ModifyRequest:
         # leaves the column unchanged (e.g. router "move stop to X" is just
         # a price change, not a reason change).
         self.stop_modify_reason = stop_modify_reason
+        # Human phrase for the trade-log result line ("manual edit",
+        # "tighter", "fill correction"). The result line is the single
+        # honest record of what happened at the broker, emitted by
+        # _perform_modify once confirmation is known.
+        self.log_label = log_label
         self.done: asyncio.Event = asyncio.Event()
         self.success: bool = False
         self.error: Optional[str] = None
@@ -772,13 +778,10 @@ class BracketController:
             await self._trade_repo.update_trade_stop_price(
                 trade_id, new_stop, stop_level=existing_level
             )
-            ok, _err = await self.request_modify(trade_id, new_stop_price=new_stop)
-            if ok:
-                await self._trade_logger.log(
-                    trade_id,
-                    f"BROKER STOP ADJUSTED (fill correction): → ${new_stop:.2f}",
-                )
-            else:
+            ok, _err = await self.request_modify(
+                trade_id, new_stop_price=new_stop, log_label="fill correction"
+            )
+            if not ok:
                 await self._trade_logger.log_broker_error(
                     trade_id,
                     "modify stop (fill correction)",
@@ -860,18 +863,22 @@ class BracketController:
         new_stop_price: Optional[float] = None,
         new_tp_prices: Optional[list[float]] = None,
         stop_modify_reason: Optional[str] = None,
+        log_label: Optional[str] = None,
     ) -> tuple[bool, Optional[str]]:
         """Modify SL price (all brackets) and/or TP prices (per bracket).
 
         Modifications serialize per-trade via a queue + worker. Concurrent
         callers see their requests run one after another.
 
-        Returns `(success, error)`. `error` is the reason on failure (e.g.
-        ``"no live brackets to modify"``, ``"cannot modify in trade
-        status='closing'"``, ``"3 of 4 modifies failed"``,
-        ``"timeout waiting for IBKR modify (5000ms)"``). Callers map this
-        to user-facing copy / HTTP status — never swallow it without
-        logging or surfacing, or the cause of a silent rejection
+        Returns `(success, error)`. `success` means the modify was *submitted*
+        to IBKR, NOT that IBKR applied it — the result line in the trade log
+        (emitted by `_perform_modify` once it has re-read authoritative broker
+        state) is the source of truth for whether the broker actually moved
+        the order. `error` is the reason on failure (e.g. ``"no live brackets
+        to modify"``, ``"cannot modify in trade status='closing'"``, ``"3 of 4
+        modifies failed"``, ``"timeout waiting for IBKR modify (5000ms)"``).
+        Callers map this to user-facing copy / HTTP status — never swallow it
+        without logging or surfacing, or the cause of a silent rejection
         becomes invisible (see 2026-05-19 incident).
 
         `stop_modify_reason` retags `keryx_orders.exit_reason` on every SL
@@ -879,11 +886,16 @@ class BracketController:
         `'tighten_on_tp'`, `'stale_trade_be'`). None means "price-only modify"
         and leaves exit_reason unchanged — used by router-driven manual
         stop edits where the reason stays `'stop_loss'`.
+
+        `log_label` is the human phrase ("manual edit", "tighter", "fill
+        correction") for the broker-result trade-log line. Callers no longer
+        log their own "broker adjusted" line — `_perform_modify` owns it, so
+        the log can only ever claim what broker state actually confirms.
         """
         if new_stop_price is None and new_tp_prices is None:
             raise ValueError("request_modify: must provide new_stop_price or new_tp_prices")
 
-        request = _ModifyRequest(new_stop_price, new_tp_prices, stop_modify_reason)
+        request = _ModifyRequest(new_stop_price, new_tp_prices, stop_modify_reason, log_label)
         queue = self._modify_queues.setdefault(trade_id, asyncio.Queue())
         await queue.put(request)
         self._ensure_modify_worker(trade_id)
@@ -923,6 +935,7 @@ class BracketController:
                         request.new_stop_price,
                         request.new_tp_prices,
                         stop_modify_reason=request.stop_modify_reason,
+                        log_label=request.log_label,
                     )
                     request.success = success
                     request.error = err
@@ -943,6 +956,7 @@ class BracketController:
         new_tp_prices: Optional[list[float]],
         *,
         stop_modify_reason: Optional[str] = None,
+        log_label: Optional[str] = None,
     ) -> tuple[bool, Optional[str]]:
         """Modify each bracket's SL (and/or TP) atomically via IBKR's modify path.
 
@@ -1068,38 +1082,58 @@ class BracketController:
             )
             return False, f"{failed_count} of {len(results)} modifies failed"
 
-        await self._confirm_modify_against_broker(pending_legs)
+        confirmed = await self._confirm_modify_against_broker(pending_legs)
 
         elapsed_ms = int((datetime.now(pytz.UTC) - start).total_seconds() * 1000)
-        await self._trade_logger.log(
-            trade_id,
-            f"BRACKETS MODIFY REQUESTED in {elapsed_ms}ms: {', '.join(descriptions)}",
+        label = f" [{log_label}]" if log_label else ""
+        all_confirmed = bool(pending_legs) and all(
+            leg["leg_id"] in confirmed for leg in pending_legs
         )
+        # UNCONFIRMED ⇒ submitted but authoritative broker state doesn't (yet)
+        # reflect the new price; the leg stays pending so the reconciler retries.
+        # Never claim the broker moved an order it didn't (trade b45775ca).
+        status = "CONFIRMED" if all_confirmed else "UNCONFIRMED"
+        msg = f"BROKER MODIFY {status}{label} in {elapsed_ms}ms: {', '.join(descriptions)}"
+        if not all_confirmed:
+            msg += " — IBKR has not applied this; reconciler will retry"
+        await self._trade_logger.log(trade_id, msg)
         return True, None
 
-    async def _confirm_modify_against_broker(self, pending_legs: list[PendingLeg]) -> None:
+    async def _confirm_modify_against_broker(self, pending_legs: list[PendingLeg]) -> set[UUID]:
         """Poll IBKR for each just-modified order; clear pending_since iff
-        broker price matches intent within DRIFT_TOLERANCE.
+        broker price matches intent within DRIFT_TOLERANCE. Returns the set of
+        leg_ids the broker confirmed — the caller logs an honest result line
+        from it (confirmed vs awaiting-IBKR).
 
         IBKR does not always emit orderStatus on a status-unchanged
         modify, so without this synchronous confirmation a successful
         modify can leave the bracket stuck in 'modifying' until the next
         reconciler tick (~30s).
+
+        Confirms against ``get_open_orders`` (authoritative — round-trips
+        ``reqOpenOrdersAsync``), NOT ib_async's local order cache.
+        ``modify_order`` has already mutated ib_async's cached Order to the
+        requested price, so the cache always "matches" intent regardless of
+        whether IBKR accepted the modify. Confirming against that local echo
+        is a read-your-own-write that clears pending_since and stamps
+        last_confirmed_at on a stop the broker silently dropped — exactly the
+        false confirmation that left trade b45775ca (2026-06-01) with a stop
+        52pts looser than the UI showed (same class as 884fc701).
         """
+        confirmed: set[UUID] = set()
         if not pending_legs:
-            return
+            return confirmed
         await asyncio.sleep(MODIFY_SETTLE_DELAY_S)
 
+        try:
+            broker_orders = await self._ibkr.get_open_orders()
+        except Exception as e:  # noqa: BLE001 — broker poll must not break modify
+            log_warning(f"_confirm_modify_against_broker: get_open_orders failed: {e}")
+            return confirmed
+        by_oid = {int(o["order_id"]): o for o in broker_orders if o.get("order_id") is not None}
+
         for leg in pending_legs:
-            ibkr_order_id = leg["ibkr_order_id"]
-            try:
-                broker = await self._ibkr.find_broker_order(ibkr_order_id)
-            except Exception as e:  # noqa: BLE001 — broker poll must not break modify
-                log_warning(
-                    f"_confirm_modify_against_broker: find_broker_order({ibkr_order_id}) "
-                    f"failed: {e}"
-                )
-                continue
+            broker = by_oid.get(int(leg["ibkr_order_id"]))
             if broker is None:
                 continue
 
@@ -1109,11 +1143,18 @@ class BracketController:
             if broker_price is None:
                 continue
             if abs(broker_price - leg["target_price"]) > DRIFT_TOLERANCE:
-                # Broker still reports the old price (likely bracket-child
-                # activation override). Leave pending set; next orderStatus
-                # event or the reconciler will resolve.
+                # Broker still reports the old price (silent drop, or
+                # bracket-child activation override). Leave pending set; the
+                # next orderStatus event or the reconciler will resolve it.
                 continue
 
+            # Broker truth matches intent — confirmed, regardless of who clears
+            # the pending flag. The async openOrder event path
+            # (_maybe_clear_pending_on_confirmation) may have already cleared it
+            # legitimately; confirm_pending_if_matches is then a no-op. Basing
+            # the result on the price match (not on who cleared) avoids a
+            # false UNCONFIRMED when the event path won the race.
+            confirmed.add(leg["leg_id"])
             try:
                 await self._keryx_orders_repo.confirm_pending_if_matches(
                     leg["leg_id"], broker_price, DRIFT_TOLERANCE
@@ -1123,6 +1164,7 @@ class BracketController:
                     f"_confirm_modify_against_broker: confirm_pending_if_matches "
                     f"({leg['leg_id']}) failed: {e}"
                 )
+        return confirmed
 
     # ------------------------------------------------------------------
     # Close: shape (a) — combined market exit + explicit child cancels

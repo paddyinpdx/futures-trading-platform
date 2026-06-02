@@ -158,7 +158,10 @@ class DynamicLevelSubscriber:
             if new_stop is not None or new_tp_prices is not None:
                 try:
                     await bracket.request_modify(
-                        trade_id, new_stop_price=new_stop, new_tp_prices=new_tp_prices
+                        trade_id,
+                        new_stop_price=new_stop,
+                        new_tp_prices=new_tp_prices,
+                        log_label="dynamic level",
                     )
                 except Exception as e:  # noqa: BLE001
                     log_error(f"DynamicLevel: bracket modify failed for trade {trade_id}: {e}")

@@ -165,13 +165,14 @@ async def test_modify_with_silent_drop_acks_but_leaves_price_unchanged(ibkr_clie
     modifies issued with transmit=False are acked at the openOrder event
     but never applied at the broker. We pinned transmit=True in
     IBKRClient.modify_order to fix it; this test guards against
-    regression by configuring FakeIB to silently drop the modify and
-    asserting that IBKRClient's wrapper would have detected it via the
-    pending-modification path.
+    regression by configuring FakeIB to silently drop the modify.
 
-    Currently asserts: silent-drop scenario does NOT update the cached
-    order. (When reconciler detection is added, the test will extend to
-    assert reconciler-driven divergence detection.)
+    Pins the read-your-own-write divergence that any modify-confirmation
+    must respect: the in-place-mutated local cache echoes the operator's
+    intent, but authoritative broker state (get_open_orders, which
+    round-trips reqOpenOrdersAsync) still holds the OLD price. Confirming
+    against the cache instead of broker truth produces a false
+    confirmation (trade b45775ca).
     """
     result = await ibkr_client.place_native_bracket(
         ticker="MNQ",
@@ -188,20 +189,24 @@ async def test_modify_with_silent_drop_acks_but_leaves_price_unchanged(ibkr_clie
 
     # modify_order returns True (ib_async's local placeOrder succeeded),
     # but the broker-side price didn't change. IBKRClient has no way to
-    # know this synchronously — detection lives in the reconciler.
+    # know this synchronously from the cache — detection requires an
+    # authoritative round-trip.
     ok = await ibkr_client.modify_order(tp_oid, new_limit_price=28950.00)
     assert ok is True
-    # The cached Order object was mutated in-place by IBKRClient.modify_order
-    # BEFORE the silent drop on the FakeIB side. So the cache reflects
-    # the operator's intent. The broker (FakeIB) doesn't.
-    # For now the test pins this divergence; the reconciler-driven
-    # detection will extend it.
-    assert float(fake_ib._trades[tp_oid].order.lmtPrice) == 28950.00, (
-        "IBKRClient.modify_order mutates the Order in-place, so FakeIB sees "
-        "the new price. The silent-drop quirk lives at a layer below FakeIB's "
-        "current scope: real IBKR accepts the modify into its workspace but "
-        "never propagates to the live order book. Modeling that requires "
-        "FakeIB to separate 'workspace order' from 'live broker order'."
+
+    # Local cache reflects the operator's intent (modify_order mutated the
+    # Order in place before FakeIB silently dropped it).
+    assert float(fake_ib._trades[tp_oid].order.lmtPrice) == 28950.00
+
+    # Broker truth still holds the OLD price — the modify never landed.
+    # This is the divergence a local-cache read hides and get_open_orders
+    # (authoritative) exposes.
+    broker_orders = await ibkr_client.get_open_orders()
+    tp_broker = next((o for o in broker_orders if o["order_id"] == tp_oid), None)
+    assert tp_broker is not None
+    assert tp_broker["limit_price"] == 29000.00, (
+        "broker must still report the pre-modify limit — the silent drop "
+        "never moved it; only the locally-mutated cache shows 28950"
     )
 
 
