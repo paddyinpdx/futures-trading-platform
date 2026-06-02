@@ -1315,24 +1315,34 @@ class TradeService:
 
         return result
 
-    async def _resolve_path_3_exit_reason(self, trade_id: UUID) -> str:
-        """Return the close-trigger reason from the trade's exit-leg keryx_orders row.
+    async def _resolve_close_reason(self, trade_id: UUID) -> str:
+        """Return the aggregate close-trigger reason for the trade-level log + event.
 
-        Path-3 closes (`_send_market_exit`) insert a single
-        `order_role='exit'` keryx_orders row whose `exit_reason` carries
-        the trigger (`eod_close`, `operator_close`, etc.). Returns
-        `"unknown"` only when no exit leg exists or its column is NULL —
-        both indicate a finalize that bypassed the labelled close path
-        and should be investigated.
+        Resolution order:
+        1. **Path-3** Keryx-initiated closes (`_send_market_exit`) insert a
+           single `order_role='exit'` keryx_orders row whose `exit_reason`
+           carries the trigger (`eod_close`, `operator_close`, ...). Prefer it.
+        2. **Path-1/2** native bracket closes have no exit leg — the reason
+           lives on the per-slice `trade_exits` rows (sourced from the filled
+           bracket leg's `keryx_orders.exit_reason`). If every booked slice
+           shares one reason, use it (paired stop-out → `tighten_on_in_profit`);
+           if they diverge (one TP + one SL on opposite brackets), `"mixed"`.
+        3. `"unknown"` only when there is neither an exit leg nor any booked
+           slice — a finalize that genuinely bypassed every labelled path.
+
+        Mirrors `_aggregate_close_exit_reason` on the TTS side (price_subscriber).
         """
         legs = await self._keryx_orders_repo.get_for_trade(trade_id)
         for leg in legs:
-            if leg.get("order_role") != "exit":
-                continue
-            reason = leg.get("exit_reason")
-            if reason:
-                return str(reason)
-        return "unknown"
+            if leg.get("order_role") == "exit" and leg.get("exit_reason"):
+                return str(leg["exit_reason"])
+
+        reasons = await self.trade_repo.get_distinct_exit_reasons(trade_id)
+        if not reasons:
+            return "unknown"
+        if len(reasons) == 1:
+            return reasons[0]
+        return "mixed"
 
     async def _finalize_if_ready(
         self,
@@ -1482,7 +1492,7 @@ class TradeService:
                     )
                 return None
 
-        reason = await self._resolve_path_3_exit_reason(trade_id)
+        reason = await self._resolve_close_reason(trade_id)
         result = await self._execute_close(trade, fill_price, reason)
 
         if result:

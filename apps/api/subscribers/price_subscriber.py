@@ -592,8 +592,10 @@ def _aggregate_close_exit_reason(bundle: Optional[_PendingExitBundle], fallback:
 
     If every buffered partial shares one exit_reason, use it (e.g. both
     brackets hit stop → "stop_loss"). Otherwise fall back to the close
-    event's own reason. Until B3.5 lands, finalize_close passes "unknown"
-    for Path 1/2 closes — so the buffered partials are the only signal.
+    event's own reason. The close event's reason is now meaningful for
+    Path 1/2 closes too (`_resolve_close_reason` derives it from the
+    trade_exits rows), so this buffer-derived path is a redundant cross-check
+    rather than the only signal.
     """
     if bundle is None or not bundle.partials:
         return fallback

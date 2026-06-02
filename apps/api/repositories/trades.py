@@ -2983,6 +2983,24 @@ class TradeRepository(BaseRepository):
         )
         return float(result or 0)
 
+    async def get_distinct_exit_reasons(self, trade_id: UUID) -> List[str]:
+        """Distinct non-NULL exit_reason values across a trade's booked slices.
+
+        Used by the close-reason resolver to derive a trade-level reason for
+        native bracket (Path 1/2) closes, which have no order_role='exit' leg —
+        the reason lives only on the per-slice trade_exits rows.
+        """
+        if _bt_exits is not None:
+            exits = _bt_exits.get(str(trade_id), [])
+            return sorted({str(e["exit_reason"]) for e in exits if e.get("exit_reason")})
+
+        rows = await self.fetch(
+            "SELECT DISTINCT exit_reason FROM trade_exits "
+            "WHERE trade_id = $1 AND exit_reason IS NOT NULL",
+            trade_id,
+        )
+        return [r["exit_reason"] for r in rows]
+
     async def get_exits_for_trades(self, trade_ids: List[UUID]) -> Dict[UUID, List[TradeExitRow]]:
         """
         Get all partial exits for multiple trades in one query.

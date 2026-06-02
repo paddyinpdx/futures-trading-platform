@@ -188,7 +188,22 @@ class TestLegacyComputeExitReason:
         assert _legacy_compute_exit_reason("tp", bracket, trade) == "tp:unknown"
 
 
-class TestResolvePath3ExitReason:
+async def _insert_exit_slice(pool, trade_id: UUID, *, exit_sequence: int, exit_reason: str) -> None:
+    """Book a trade_exits slice carrying a per-leg exit_reason (Path 1/2)."""
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price,
+                exit_reason, pnl_points, closed_at)
+            VALUES ($1, $2, 1, 6060.0, $3, 10.0, NOW())
+            """,
+            trade_id,
+            exit_sequence,
+            exit_reason,
+        )
+
+
+class TestResolveCloseReason:
     @pytest.mark.asyncio
     async def test_returns_column_value_when_exit_leg_present(self, unit_db_pool):
         trade_id, _ = await _insert_trade_with_sl_bracket(unit_db_pool, sl_exit_reason=None)
@@ -196,27 +211,63 @@ class TestResolvePath3ExitReason:
             await _insert_path_3_exit_leg(unit_db_pool, trade_id, exit_reason="eod_close")
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=_make_ibkr())
 
-            assert await svc._resolve_path_3_exit_reason(trade_id) == "eod_close"
+            assert await svc._resolve_close_reason(trade_id) == "eod_close"
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)
 
     @pytest.mark.asyncio
-    async def test_returns_unknown_when_no_exit_leg(self, unit_db_pool):
+    async def test_returns_unknown_when_no_exit_leg_and_no_slices(self, unit_db_pool):
         trade_id, _ = await _insert_trade_with_sl_bracket(unit_db_pool, sl_exit_reason=None)
         try:
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=_make_ibkr())
-            assert await svc._resolve_path_3_exit_reason(trade_id) == "unknown"
+            assert await svc._resolve_close_reason(trade_id) == "unknown"
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)
 
     @pytest.mark.asyncio
-    async def test_returns_unknown_when_exit_leg_exit_reason_null(self, unit_db_pool):
-        # Pre-Chunk-2 legacy: exit leg exists but exit_reason column is NULL.
+    async def test_bracket_close_uses_shared_slice_reason(self, unit_db_pool):
+        # Path 1/2: no exit leg, both booked slices share a reason — the
+        # paired stop-out case that previously logged "CLOSED: unknown".
+        trade_id, _ = await _insert_trade_with_sl_bracket(unit_db_pool, sl_exit_reason=None)
+        try:
+            await _insert_exit_slice(
+                unit_db_pool, trade_id, exit_sequence=1, exit_reason="tighten_on_in_profit"
+            )
+            await _insert_exit_slice(
+                unit_db_pool, trade_id, exit_sequence=2, exit_reason="tighten_on_in_profit"
+            )
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=_make_ibkr())
+            assert await svc._resolve_close_reason(trade_id) == "tighten_on_in_profit"
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_bracket_close_with_divergent_slices_returns_mixed(self, unit_db_pool):
+        trade_id, _ = await _insert_trade_with_sl_bracket(unit_db_pool, sl_exit_reason=None)
+        try:
+            await _insert_exit_slice(
+                unit_db_pool, trade_id, exit_sequence=1, exit_reason="tp:D8EMA"
+            )
+            await _insert_exit_slice(
+                unit_db_pool, trade_id, exit_sequence=2, exit_reason="stop_loss"
+            )
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=_make_ibkr())
+            assert await svc._resolve_close_reason(trade_id) == "mixed"
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_exit_leg_null_falls_back_to_slice_reason(self, unit_db_pool):
+        # Exit leg exists but its exit_reason is NULL; the booked slices still
+        # carry the real reason and win over a bare "unknown".
         trade_id, _ = await _insert_trade_with_sl_bracket(unit_db_pool, sl_exit_reason=None)
         try:
             await _insert_path_3_exit_leg(unit_db_pool, trade_id, exit_reason=None)
+            await _insert_exit_slice(
+                unit_db_pool, trade_id, exit_sequence=1, exit_reason="stop_loss"
+            )
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=_make_ibkr())
-            assert await svc._resolve_path_3_exit_reason(trade_id) == "unknown"
+            assert await svc._resolve_close_reason(trade_id) == "stop_loss"
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)
 
