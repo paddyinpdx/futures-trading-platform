@@ -972,6 +972,18 @@ class IbkrExecutionRow(TypedDict, total=False):
     created_at: Optional[datetime]
 
 
+class MissingBrokerPnlRow(TypedDict):
+    """A closed trade whose IBKR fills exist but realized_pnl sums to 0 — the
+    dropped-CommissionReport fingerprint detected by MissingBrokerPnlDetector."""
+
+    id: UUID
+    ticker: str
+    direction: str
+    pnl_points: Decimal
+    closed_at: datetime
+    fill_count: int
+
+
 class OpenPositionFillDict(TypedDict):
     """An IBKR fill linked to an open/closing Keryx trade, enriched with trade context."""
 

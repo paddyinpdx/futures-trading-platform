@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from services.ibkr_event_service import IBKREventService
     from services.ibkr_orders_reconciliation_service import IBKROrdersReconciliationService
     from services.ibkr_positions_reconciliation_service import IBKRPositionsReconciliationService
+    from services.missing_broker_pnl_detector import MissingBrokerPnlDetector
 
 import asyncpg
 import uvicorn
@@ -57,6 +58,7 @@ price_provider: Optional[DbPriceProvider] = None
 ibkr_event_service: Optional["IBKREventService"] = None
 ibkr_positions_reconciliation_service: Optional["IBKRPositionsReconciliationService"] = None
 ibkr_orders_reconciliation_service: Optional["IBKROrdersReconciliationService"] = None
+missing_broker_pnl_detector: Optional["MissingBrokerPnlDetector"] = None
 
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
@@ -297,6 +299,15 @@ async def get_db_pool():
                         _KeryxOrdersRepo(db_pool),
                         _IbkrOrdersRepo(db_pool),
                         _IbkrErrorsRepo(db_pool),
+                    )
+
+                    from services.missing_broker_pnl_detector import (
+                        MissingBrokerPnlDetector as _MissingBrokerPnlDetector,
+                    )
+
+                    global missing_broker_pnl_detector
+                    missing_broker_pnl_detector = _MissingBrokerPnlDetector(
+                        _TradeExecsIBKR(db_pool)
                     )
 
                     _te = trading_engine  # Capture for closure
@@ -662,6 +673,12 @@ async def startup_event():
                         ibkr_orders_reconciliation_service.start()
                     except Exception as e:  # noqa: BLE001 - poller start is best-effort
                         log_warning(f"Failed to start orders reconciliation poller: {e}")
+
+                if missing_broker_pnl_detector is not None:
+                    try:
+                        missing_broker_pnl_detector.start()
+                    except Exception as e:  # noqa: BLE001 - poller start is best-effort
+                        log_warning(f"Failed to start missing-broker-pnl detector: {e}")
             else:
                 log_info("Reconcilers skipped (fake-broker mode)")
 
@@ -734,6 +751,9 @@ async def startup_event():
 async def shutdown_event():
     """Cleanup on shutdown."""
     log_info("Shutdown initiated...")
+
+    if missing_broker_pnl_detector is not None:
+        await missing_broker_pnl_detector.stop()
 
     if ibkr_client is not None:
         await ibkr_client.disconnect()

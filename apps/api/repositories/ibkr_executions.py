@@ -9,7 +9,12 @@ from datetime import date, datetime
 from typing import Optional, cast
 from uuid import UUID
 
-from domain.types import OpenPositionFillDict, IbkrExecutionInput, IbkrExecutionRow
+from domain.types import (
+    IbkrExecutionInput,
+    IbkrExecutionRow,
+    MissingBrokerPnlRow,
+    OpenPositionFillDict,
+)
 from utils.time import session_range_utc
 
 from .base import BaseRepository
@@ -419,6 +424,47 @@ class IbkrExecutionsRepository(BaseRepository):
         return (
             float(realized) if realized is not None else None,
             int(row["fill_count"] or 0),
+        )
+
+    async def find_closed_trades_missing_broker_pnl(
+        self,
+        *,
+        grace_minutes: int,
+        lookback_hours: int,
+        min_abs_points: float,
+    ) -> list[MissingBrokerPnlRow]:
+        """Find closed live trades that look like a dropped CommissionReport.
+
+        Fingerprint: the trade has IBKR fills, but their realized_pnl sums to
+        exactly 0 while the price actually moved (|pnl_points| >= threshold).
+        A genuine scratch trade has near-zero pnl_points and a small *negative*
+        realized_pnl from commission, so it won't match. The grace window
+        excludes trades whose reports are merely delayed (they land seconds-to-
+        minutes after the fill); only trades closed longer ago than that are
+        treated as dropped. See trade baf60349 (2026-06-02) for the case this
+        detects.
+        """
+        return cast(
+            list[MissingBrokerPnlRow],
+            await self.fetch(
+                """
+                SELECT t.id, t.ticker, t.direction, t.pnl_points, t.closed_at,
+                       COUNT(e.id) AS fill_count
+                FROM keryx_trades t
+                JOIN ibkr_executions e ON e.keryx_trade_id = t.id
+                WHERE t.status = 'closed'
+                  AND t.backtest_run_id IS NULL
+                  AND t.closed_at >= NOW() - make_interval(hours => $1)
+                  AND t.closed_at <= NOW() - make_interval(mins => $2)
+                  AND ABS(t.pnl_points) >= $3
+                GROUP BY t.id, t.ticker, t.direction, t.pnl_points, t.closed_at
+                HAVING COALESCE(SUM(e.realized_pnl), 0) = 0
+                ORDER BY t.closed_at DESC
+                """,
+                lookback_hours,
+                grace_minutes,
+                min_abs_points,
+            ),
         )
 
     async def get_daily_pnl(self, target_date: date) -> BrokerDailyPnlResult:
