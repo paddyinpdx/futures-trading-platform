@@ -123,6 +123,16 @@ if TYPE_CHECKING:
 _closing_alerted: set[UUID] = set()
 
 
+# Direction-change close → new-entry handoff. The opposing close is a Path-3 MKT
+# exit whose fill (and the resulting flat IBKR position) lands a few seconds
+# after placement; the new entry must wait for that confirmation or the
+# open-position guard aborts it against the not-yet-closed opposite position
+# (the 2026-06-02 HTFPVTSWP-short-after-FVGREV-long incident). Prod closes fill
+# within ~5s; 12s leaves margin. See _await_ibkr_flat_for_direction_change.
+DIRECTION_CHANGE_FLAT_TIMEOUT_S = 12.0
+DIRECTION_CHANGE_FLAT_POLL_S = 0.25
+
+
 # Per-trade finalize serialization. A single Path-3 exit fill triggers
 # finalize from several concurrent asyncio tasks: the execDetails fill
 # callback, plus the reactive closure hook fired once per leg transitioning
@@ -3194,6 +3204,14 @@ class TradeService:
                     )
                     raise CircuitBreakerBlockedError(combined_pnl, dll)
 
+        # Direction-change closes are async at the broker (Path-3 MKT exit;
+        # the flat position lands a few seconds later via execDetails). Wait
+        # for IBKR to confirm the opposing position flat before placing the new
+        # entry, so the open-position guard doesn't abort against a position
+        # that is already on its way out.
+        if direction_change_count > 0 and not backtest_run_id:
+            await self._await_ibkr_flat_for_direction_change(ticker, direction)
+
         # Build unified targets[] list from take_profit settings
         unified_targets: list[TargetDict] = []
         tp_settings = exit_settings_resolved.get("take_profit") if exit_settings_resolved else None
@@ -3748,21 +3766,11 @@ class TradeService:
         if not self._ibkr or not self._ibkr.is_connected():
             return True
 
-        try:
-            positions = await self._ibkr.get_positions()
-        except Exception as e:  # noqa: BLE001 - guard must not block on query failure
-            log_warning(f"Open-position guard: failed to query IBKR positions ({e}) — proceeding")
-            return True
+        ibkr_qty = await self._ibkr_position_qty(ticker)
+        if ibkr_qty is None:
+            return True  # query failed — reconciler is the long-running net
 
-        ibkr_qty = 0
-        for pos in positions:
-            if pos.get("ticker") == ticker:
-                ibkr_qty = int(pos.get("quantity", 0))
-                break
-
-        is_long = direction in ("bullish", "long")
-        opposite = (is_long and ibkr_qty < 0) or (not is_long and ibkr_qty > 0)
-        if not opposite:
+        if not self._holds_opposing(direction, ibkr_qty):
             return True
 
         msg = (
@@ -3777,7 +3785,69 @@ class TradeService:
             f"IBKR holds {ibkr_qty:+d} (opposite of {direction}). "
             f"Investigate before retrying."
         )
+        # The trade row was created 'pending' before this broker placement, and
+        # the guard aborts before any IBKR order is sent. Cancel the row so it
+        # doesn't linger as a phantom 'pending' with no brackets behind it.
+        await self.trade_repo.cancel_trade(trade_id, status="cancelled")
         return False
+
+    async def _ibkr_position_qty(self, ticker: str) -> Optional[int]:
+        """Net IBKR position for ``ticker`` (signed); 0 if flat.
+
+        Returns None when the broker query fails — callers treat that as
+        "proceed", deferring to the reconciler rather than blocking on a
+        transient query error.
+        """
+        if self._ibkr is None:
+            return None
+        try:
+            positions = await self._ibkr.get_positions()
+        except Exception as e:  # noqa: BLE001 - must not block on query failure
+            log_warning(f"IBKR position query failed for {ticker} ({e})")
+            return None
+        for pos in positions:
+            if pos.get("ticker") == ticker:
+                return int(pos.get("quantity", 0))
+        return 0
+
+    @staticmethod
+    def _holds_opposing(direction: str, ibkr_qty: int) -> bool:
+        """True when IBKR's net position is opposite the requested direction."""
+        is_long = direction in ("bullish", "long")
+        return (is_long and ibkr_qty < 0) or (not is_long and ibkr_qty > 0)
+
+    async def _await_ibkr_flat_for_direction_change(self, ticker: str, direction: str) -> None:
+        """Block until IBKR no longer holds an opposing-direction position.
+
+        Direction-change closure places a Path-3 MKT exit on the opposing trade
+        and returns immediately — the fill (and the resulting flat position at
+        IBKR) lands a few seconds later via the execDetails handler. Opening the
+        new entry before that confirmation trips ``_guard_open_against_ibkr_position``
+        (which sees the not-yet-closed opposite position) and aborts the entry:
+        the long closes but the short never opens, leaving the account flat
+        instead of short (2026-06-02 HTFPVTSWP-after-FVGREV incident).
+
+        Poll until the opposing side clears or the timeout elapses. On timeout we
+        fall through; the guard inside ``_place_broker_orders_for_trade`` is the
+        backstop that refuses (and cleans up) a genuinely-stuck open.
+        """
+        if not self._ibkr or not self._ibkr.is_connected():
+            return
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + DIRECTION_CHANGE_FLAT_TIMEOUT_S
+        while True:
+            ibkr_qty = await self._ibkr_position_qty(ticker)
+            if ibkr_qty is None or not self._holds_opposing(direction, ibkr_qty):
+                return
+            if loop.time() >= deadline:
+                log_warning(
+                    f"Direction-change close for {ticker} not confirmed flat at IBKR "
+                    f"within {DIRECTION_CHANGE_FLAT_TIMEOUT_S:.0f}s (still holds "
+                    f"{ibkr_qty:+d}) — proceeding to open guard."
+                )
+                return
+            await asyncio.sleep(DIRECTION_CHANGE_FLAT_POLL_S)
 
     async def _cancel_broker_orders_for_trade(
         self,

@@ -372,6 +372,12 @@ def _fake_prices(fake: Any, oids: list[int], attr: str) -> list[float]:
     return sorted(round(float(getattr(fake._trades[o].order, attr)), 2) for o in oids)
 
 
+def _fake_position(fake: Any, symbol: str = "MNQ") -> int:
+    """Net position FakeIB currently holds for ``symbol`` (signed; 0 if flat)."""
+    pos = fake._positions.get(symbol)
+    return int(pos["qty"]) if pos else 0
+
+
 def _spy_pushes(monkeypatch: Any) -> list[dict[str, Any]]:
     """Capture send_push calls. finalize_close imports send_push locally, so
     patching the module attribute intercepts it at call time."""
@@ -440,6 +446,17 @@ async def _trade_logs(main: Any, trade_id: str) -> list[str]:
             UUID(trade_id),
         )
     return [r["log"] for r in rows]
+
+
+async def _trades_by_direction(main: Any, direction: str) -> list[dict[str, Any]]:
+    """All trade rows for ``direction`` ('long'/'short'), with id + status."""
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT id, status FROM keryx_trades WHERE direction = $1 ORDER BY opened_at",
+            direction,
+        )
+    return [dict(r) for r in rows]
 
 
 async def _open_and_fill(
@@ -1756,3 +1773,139 @@ class TestStuckClosingRecovery:
         assert await _trade_status(main, trade_id) == "closed"
         assert await _trade_exit_count(main, trade_id) == 2, "no phantom/duplicate exit row"
         assert await _trade_pnl_points(main, trade_id) is not None
+
+
+# =====================================================================
+# DIRECTION-CHANGE CLOSE-THEN-OPEN — sequential at the broker
+# =====================================================================
+
+
+class TestDirectionChangeOpenRace:
+    """A direction-change open must close the opposing trade AND open the new
+    one — not just close.
+
+    The opposing close is a Path-3 MKT exit: async at the broker, with the flat
+    position landing seconds later via execDetails. Before the wait-for-flat fix
+    the new entry raced ahead, the open-position guard saw the not-yet-closed
+    opposite position, and the entry was aborted — the opposing trade closed but
+    the new one never opened, leaving the account flat. This is the 2026-06-02
+    HTFPVTSWP-short-after-FVGREV-long incident, reproduced over the manual path
+    (which shares ``_create_trade``'s close-then-open code with the alert path).
+
+    qty=1 per leg keeps the pair (1+1=2) at the account margin cap so the
+    router's pre-open margin gate doesn't reject the second open before the race
+    can be exercised.
+    """
+
+    async def test_opposing_open_waits_for_close_then_opens(self, app):
+        """GREEN behavior: the short parks until the long flattens at IBKR, then
+        opens cleanly to a -1 net. RED before the fix (short aborts → flat)."""
+        client, fake, main = app
+        price = 28937.00
+        single = [{"points": 10, "quantity": 1}]
+        long_id = await _open_and_fill(
+            client,
+            fake,
+            main,
+            direction="long",
+            price=price,
+            quantity=1,
+            stop=price - 50,
+            targets=single,
+        )
+        assert _fake_position(fake) == 1
+
+        # _create_trade closes the long (Path-3 MKT exit, async) then blocks in
+        # wait-for-flat. Drive it as a task so we can fill the close mid-flight.
+        short_task = asyncio.create_task(
+            _open_market_trade(
+                client,
+                direction="short",
+                price=price,
+                quantity=1,
+                stop=price + 50,
+                targets=single,
+            )
+        )
+
+        # The DC close placed a MKT exit on the long. Until we fill it FakeIB
+        # still holds +1, so the short open must stay parked.
+        exit_oids = await _poll(
+            lambda: _order_ids(main, long_id, "exit"), lambda x: len(x) == 1, timeout=10
+        )
+        assert exit_oids, "direction-change close never placed an exit order"
+        assert not short_task.done(), (
+            "short open must park in wait-for-flat until the long flattens at IBKR"
+        )
+
+        for oid in exit_oids:
+            fake.fill_order(oid, price=price)
+
+        r = await short_task
+        assert r.status_code in (200, 201), r.text
+        short_id = r.json()["trade_id"]
+        assert short_id != long_id
+
+        short_entry = await _poll(
+            lambda: _order_ids(main, short_id, "entry"), lambda x: len(x) == 1
+        )
+        assert short_entry, "short never placed an entry order after the long flattened"
+        for oid in short_entry:
+            fake.fill_order(oid, price=price)
+
+        assert await _poll(lambda: _trade_status(main, short_id), lambda s: s == "open") == "open"
+        assert (
+            await _poll(lambda: _trade_status(main, long_id), lambda s: s == "closed") == "closed"
+        )
+        assert _fake_position(fake) == -1, "net should be the new short, not flat"
+
+    async def test_stuck_close_cancels_orphan_entry(self, app, monkeypatch):
+        """When the close never confirms flat, wait-for-flat times out and the
+        open guard aborts — and must clean up the phantom 'pending' entry row it
+        would otherwise leave behind. RED before the fix (row left 'pending')."""
+        import services.trading.trade_service as ts
+
+        monkeypatch.setattr(ts, "DIRECTION_CHANGE_FLAT_TIMEOUT_S", 0.5)
+        monkeypatch.setattr(ts, "DIRECTION_CHANGE_FLAT_POLL_S", 0.1)
+
+        client, fake, main = app
+        price = 28937.00
+        single = [{"points": 10, "quantity": 1}]
+        long_id = await _open_and_fill(
+            client,
+            fake,
+            main,
+            direction="long",
+            price=price,
+            quantity=1,
+            stop=price - 50,
+            targets=single,
+        )
+        assert _fake_position(fake) == 1
+
+        # Fire the opposing short but NEVER fill the long's close → IBKR stays
+        # +1. wait-for-flat times out; the guard then sees the opposing +1.
+        r = await _open_market_trade(
+            client,
+            direction="short",
+            price=price,
+            quantity=1,
+            stop=price + 50,
+            targets=single,
+        )
+        assert r.status_code >= 400, r.text
+        assert "broker entry order failed" in r.text.lower() or "TRADE_OPEN_FAILED" in r.text, (
+            r.text
+        )
+
+        assert await _trade_status(main, long_id) == "closing", (
+            "the DC close should have placed the (unfilled) exit, leaving the long closing"
+        )
+
+        shorts = await _trades_by_direction(main, "short")
+        assert shorts, "the aborted short row should exist (cancelled), proving cleanup ran"
+        assert all(s["status"] == "cancelled" for s in shorts), (
+            f"orphan: aborted short must be 'cancelled', not left dangling — {shorts}"
+        )
+
+        assert _fake_position(fake) == 1, "no short entry should have reached the broker"

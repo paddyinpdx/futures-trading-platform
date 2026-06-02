@@ -1255,8 +1255,9 @@ class TestOpenPositionGuard:
     def _make_service(self, mock_db_pool, mock_system_config, ibkr_qty: int):
         """Build a minimal TradeService with a mocked IBKR client + trade_logger.
 
-        The guard only touches ``_ibkr.{is_connected,get_positions}`` and
-        ``_trade_logger.log_broker_error``; everything else can stay default.
+        The guard touches ``_ibkr.{is_connected,get_positions}``,
+        ``_trade_logger.log_broker_error``, and — on the block path — cancels
+        the phantom 'pending' trade row via ``trade_repo.cancel_trade``.
         """
         ibkr = MagicMock()
         ibkr.is_connected = MagicMock(return_value=True)
@@ -1268,17 +1269,25 @@ class TestOpenPositionGuard:
         service._ibkr = ibkr
         service._trade_logger = MagicMock()
         service._trade_logger.log_broker_error = AsyncMock()
+        service.trade_repo = MagicMock()
+        service.trade_repo.cancel_trade = AsyncMock()
         return service, ibkr
 
     @pytest.mark.asyncio
     async def test_blocks_long_when_ibkr_holds_short(self, mock_db_pool, mock_system_config):
         """Long entry against IBKR -2 short → blocked (would net out to 0/-)."""
         service, _ = self._make_service(mock_db_pool, mock_system_config, ibkr_qty=-2)
+        trade_id = uuid4()
         with patch("services.trading.trade_service.notify"):
-            ok = await service._guard_open_against_ibkr_position(uuid4(), "MNQ", "long", quantity=2)
+            ok = await service._guard_open_against_ibkr_position(
+                trade_id, "MNQ", "long", quantity=2
+            )
         assert ok is False
         # Trade-log entry created (matches close-guard pattern).
         service._trade_logger.log_broker_error.assert_awaited_once()
+        # Orphan cleanup: the 'pending' row created before placement is cancelled
+        # so it doesn't linger with no brackets behind it.
+        service.trade_repo.cancel_trade.assert_awaited_once_with(trade_id, status="cancelled")
 
     @pytest.mark.asyncio
     async def test_blocks_short_when_ibkr_holds_long(self, mock_db_pool, mock_system_config):
