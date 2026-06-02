@@ -40,7 +40,7 @@ debug = input.bool(defval = true, title = 'Debug: show trigger dots', group = 'A
 // ---- Reversal (EMA-2/2 confirmation) ----
 revWidthInput = input.float(20.0, 'Invalidation Distance (MES base pts)', minval = 5, maxval = 200, group = 'Reversal', tooltip = 'How far past the band-tag price the far edge sits, in MES base points (auto-scaled 2.5x for NQ → 20 MES = 50 NQ). If price runs this far beyond the tag before the EMA-2/2 reversal confirms, the setup invalidates. (The near edge = the tag price itself; tracking begins immediately, EMA-2/2 does the confirming.)')
 confirmSidesInput = input.string('both', 'Confirm Sides', options = ['upper', 'lower', 'both'], group = 'Reversal', tooltip = 'Which band tags can produce a confirmed reversal. both (default) = either side; upper = short setups on overextension into trend; lower = long setups.')
-slopeWithTrend = input.bool(true, 'Require slope-with-trend', group = 'Reversal', tooltip = 'When on, an upper-band confirm requires a bull slope and a lower-band confirm a bear slope (the canonical LRC overextension setup). Matches shipped HTFMR LRCTAG filter.')
+slopeWithTrend = input.bool(false, 'Require slope-with-trend', group = 'Reversal', tooltip = 'When on, an upper-band confirm requires a bull slope and a lower-band confirm a bear slope (the canonical LRC overextension setup). Matches shipped HTFMR LRCTAG filter.')
 alertOnPending = input.bool(true, 'Fire pending alert on setup', group = 'Reversal')
 showTable = input.bool(true, 'Show Status Table', group = 'Reversal')
 tablePosInput = input.string('Bottom Left', 'Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Reversal')
@@ -305,10 +305,31 @@ f_del_label(label lb) =>
 //     dud (invalid post-confirm, MFE never hit) = Σ, orange
 // Mutation-only helper (reassigning the global label var is illegal in a
 // function; creation stays at the call site).
-f_om_set(label lb, string txt, color txtcol) =>
+f_om_set(label lb, string txt, color txtcol, string tip) =>
     if not na(lb)
         label.set_text(lb, txt)
         label.set_textcolor(lb, txtcol)
+        label.set_tooltip(lb, tip)
+
+// Compact PT timestamp for the glyph tooltips (f_fmt_time is defined later, after
+// the kernel loop, so it isn't in scope here).
+f_om_time(int t) => na(t) ? '—' : str.format_time(t, 'MM/dd HH:mm', 'America/Los_Angeles')
+
+// Single builder for every σ/Σ glyph tooltip — each lifecycle call site passes the
+// resolved state it has; optional sections drop out via na/'' sentinels (slope only
+// at arm/confirm, entry/extreme/risk/TVID only post-confirm, Closed only at
+// resolution). 'short' vs 'long' flips the invalidation word and the risk sign.
+f_om_tip(string dir, string state, int tagTime, float tagPx, float farEdge, string slope, float entry, float extreme, string tvid, int closeTime, float closePx) =>
+    invWord = dir == 'short' ? 'above' : 'below'
+    risk = na(entry) ? float(na) : (dir == 'short' ? extreme - entry : entry - extreme)
+    s = 'LRCTAG ' + dir + ' — ' + state
+    s := s + '\nTagged: ' + f_om_time(tagTime) + ' @ ' + str.tostring(tagPx, '#.##')
+    s := s + '\nInvalidates ' + invWord + ': ' + str.tostring(farEdge, '#.##')
+    s := slope == '' ? s : s + '\nSlope at tag: ' + slope
+    s := na(entry) ? s : s + '\nEntry: ' + str.tostring(entry, '#.##') + '  Extreme: ' + str.tostring(extreme, '#.##') + '  Risk: ' + str.tostring(risk, '#.##') + ' pts'
+    s := tvid == '' ? s : s + '\nTVID: ' + tvid
+    s := na(closeTime) ? s : s + '\nClosed: ' + f_om_time(closeTime) + ' @ ' + str.tostring(closePx, '#.##')
+    s
 
 f_slope_ok(string side, string slopeDir) =>
     not slopeWithTrend ? true : side == 'upper' ? slopeDir == 'bull' : slopeDir == 'bear'
@@ -379,7 +400,8 @@ if barstate.isconfirmed
                 bearOmFarEdge := farEdge
                 bearOmMfeHit  := false
                 if showOutcomeMarkers
-                    bearOmLabel   := label.new(bar_index, high, 'σ', color = na, textcolor = color.new(dncol, 50), style = label.style_label_down, size = size.large)
+                    bearArmTip = f_om_tip('short', 'TRIGGERED — awaiting EMA-2/2 confirm', bTime, dev_upper_live, farEdge, slope_dir_live, na, na, '', na, na)
+                    bearOmLabel   := label.new(bar_index, high, 'σ', color = na, textcolor = color.new(dncol, 50), style = label.style_label_down, size = size.large, tooltip = bearArmTip)
                 rlog('>>> ARM bear (1m upper tag) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' price=' + str.tostring(dev_upper_live, '#.##') + ' near=' + str.tostring(nearEdge, '#.##') + ' far=' + str.tostring(farEdge, '#.##') + ' slope=' + slope_dir_live)
             else if bearTag1m and not prevBearTag1m and not allowUpper
                 rlog('>>> SKIP-ARM bear: confirmSides=' + confirmSidesInput + ' (upper disabled)')
@@ -410,7 +432,8 @@ if barstate.isconfirmed
                 bullOmFarEdge := farEdge
                 bullOmMfeHit  := false
                 if showOutcomeMarkers
-                    bullOmLabel   := label.new(bar_index, low, 'σ', color = na, textcolor = color.new(upcol, 50), style = label.style_label_up, size = size.large)
+                    bullArmTip = f_om_tip('long', 'TRIGGERED — awaiting EMA-2/2 confirm', bTime, dev_lower_live, farEdge, slope_dir_live, na, na, '', na, na)
+                    bullOmLabel   := label.new(bar_index, low, 'σ', color = na, textcolor = color.new(upcol, 50), style = label.style_label_up, size = size.large, tooltip = bullArmTip)
                 rlog('>>> ARM bull (1m lower tag) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' price=' + str.tostring(dev_lower_live, '#.##') + ' near=' + str.tostring(nearEdge, '#.##') + ' far=' + str.tostring(farEdge, '#.##') + ' slope=' + slope_dir_live)
             else if bullTag1m and not prevBullTag1m and not allowLower
                 rlog('>>> SKIP-ARM bull: confirmSides=' + confirmSidesInput + ' (lower disabled)')
@@ -432,7 +455,7 @@ if barstate.isconfirmed
                 bullExtremeLine := f_del_line(bullExtremeLine)
                 // Outcome marker: invalidated BEFORE confirm → σ light blue.
                 if bullOmPhase == 1
-                    f_om_set(bullOmLabel, 'σ', OM_BLUE)
+                    f_om_set(bullOmLabel, 'σ', OM_BLUE, f_om_tip('long', 'INVALIDATED before confirm', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, '', na, na, '', bTime, bClose))
                     bullOmPhase := 0
             if bullEvent == 3
                 if f_slope_ok('lower', bullSetupSlopeDir)
@@ -448,10 +471,22 @@ if barstate.isconfirmed
                     bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry, color = upcol, width = 2, extend = extend.right)
                     bullExtremeLine := line.new(bar_index, bullState.alertExtreme, bar_index + 1, bullState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
                     // Outcome marker → confirmed: Σ, full (bright) dir color.
-                    f_om_set(bullOmLabel, 'Σ', upcol)
+                    f_om_set(bullOmLabel, 'Σ', upcol, f_om_tip('long', 'CONFIRMED Σ', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, bullSetupSlopeDir, bullState.alertEntry, bullState.alertExtreme, bullAlertId, na, na))
                     bullOmPhase := 2
                     bullOmEntry := bullState.alertEntry
                     bullOmMfeHit := false
+                    // A confirmed long reversal supersedes any live short setup/alert
+                    // (the opposing thesis is dead) — resolve its episode and strip its
+                    // table rows + right-edge visuals so only the live direction shows.
+                    if bearOmPhase != 0
+                        bearWasConfirmed = bearOmPhase == 2
+                        f_om_set(bearOmLabel, bearWasConfirmed ? 'Σ' : 'σ', bearWasConfirmed ? (bearOmMfeHit ? dncol : color.orange) : OM_BLUE, f_om_tip('short', 'closed by opposite (long) confirm', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, '', bearWasConfirmed ? bearOmEntry : na, bearWasConfirmed ? bearState.alertExtreme : na, bearWasConfirmed ? bearAlertId : '', bTime, bClose))
+                        bearOmPhase := 0
+                        bearState.reset_tracking()
+                        bearState.reset_confirm()
+                        array.clear(revBearZones)
+                        bearEntryLine := f_del_line(bearEntryLine)
+                        bearExtremeLine := f_del_line(bearExtremeLine)
                     rlog('>>> CONFIRM-FIRE bull entry=' + str.tostring(bullState.alertEntry, '#.##') + ' extreme=' + str.tostring(bullState.alertExtreme, '#.##') + ' id=' + bullAlertId)
                 else
                     rlog('>>> CONFIRM-REJECT bull: slope-with-trend (lower tag needs bear slope, had ' + bullSetupSlopeDir + ')')
@@ -459,7 +494,7 @@ if barstate.isconfirmed
                     bullState.reset_tracking()
                     // Slope-rejected: episode over (no trade). Mark light blue
                     // (didn't become a trade alert) and free the direction.
-                    f_om_set(bullOmLabel, 'σ', OM_BLUE)
+                    f_om_set(bullOmLabel, 'σ', OM_BLUE, f_om_tip('long', 'REJECTED (slope-with-trend: lower tag needs bear, had ' + bullSetupSlopeDir + ')', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, '', na, na, '', na, na))
                     bullOmPhase := 0
                 array.clear(revBullZones)
 
@@ -476,8 +511,7 @@ if barstate.isconfirmed
                     bullOmMfeHit := true
                     rlog('>>> MFE-HIT bull (cosmetic; alert stays active) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' entry=' + str.tostring(bullOmEntry, '#.##') + ' high=' + str.tostring(bHigh, '#.##') + ' mfe>=' + str.tostring(mfeThreshPts, '#.##'))
                 else if bClose <= bullOmFarEdge
-                    if not bullOmMfeHit
-                        f_om_set(bullOmLabel, 'Σ', color.orange)
+                    f_om_set(bullOmLabel, 'Σ', bullOmMfeHit ? upcol : color.orange, f_om_tip('long', bullOmMfeHit ? 'invalidated after MFE (worked)' : 'DUD (never hit MFE)', bullSetupDetectTime, bullSetupAlertPrice, bullOmFarEdge, '', bullOmEntry, bullState.alertExtreme, bullAlertId, bTime, bClose))
                     bullOmPhase := 0
                     bullEntryLine := f_del_line(bullEntryLine)
                     bullExtremeLine := f_del_line(bullExtremeLine)
@@ -498,7 +532,7 @@ if barstate.isconfirmed
                 bearEntryLine := f_del_line(bearEntryLine)
                 bearExtremeLine := f_del_line(bearExtremeLine)
                 if bearOmPhase == 1
-                    f_om_set(bearOmLabel, 'σ', OM_BLUE)
+                    f_om_set(bearOmLabel, 'σ', OM_BLUE, f_om_tip('short', 'INVALIDATED before confirm', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, '', na, na, '', bTime, bClose))
                     bearOmPhase := 0
             if bearEvent == 3
                 if f_slope_ok('upper', bearSetupSlopeDir)
@@ -513,16 +547,28 @@ if barstate.isconfirmed
                     bearExtremeLine := f_del_line(bearExtremeLine)
                     bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry, color = dncol, width = 2, extend = extend.right)
                     bearExtremeLine := line.new(bar_index, bearState.alertExtreme, bar_index + 1, bearState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
-                    f_om_set(bearOmLabel, 'Σ', dncol)
+                    f_om_set(bearOmLabel, 'Σ', dncol, f_om_tip('short', 'CONFIRMED Σ', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, bearSetupSlopeDir, bearState.alertEntry, bearState.alertExtreme, bearAlertId, na, na))
                     bearOmPhase := 2
                     bearOmEntry := bearState.alertEntry
                     bearOmMfeHit := false
+                    // A confirmed short reversal supersedes any live long setup/alert
+                    // (the opposing thesis is dead) — resolve its episode and strip its
+                    // table rows + right-edge visuals so only the live direction shows.
+                    if bullOmPhase != 0
+                        bullWasConfirmed = bullOmPhase == 2
+                        f_om_set(bullOmLabel, bullWasConfirmed ? 'Σ' : 'σ', bullWasConfirmed ? (bullOmMfeHit ? upcol : color.orange) : OM_BLUE, f_om_tip('long', 'closed by opposite (short) confirm', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, '', bullWasConfirmed ? bullOmEntry : na, bullWasConfirmed ? bullState.alertExtreme : na, bullWasConfirmed ? bullAlertId : '', bTime, bClose))
+                        bullOmPhase := 0
+                        bullState.reset_tracking()
+                        bullState.reset_confirm()
+                        array.clear(revBullZones)
+                        bullEntryLine := f_del_line(bullEntryLine)
+                        bullExtremeLine := f_del_line(bullExtremeLine)
                     rlog('>>> CONFIRM-FIRE bear entry=' + str.tostring(bearState.alertEntry, '#.##') + ' extreme=' + str.tostring(bearState.alertExtreme, '#.##') + ' id=' + bearAlertId)
                 else
                     rlog('>>> CONFIRM-REJECT bear: slope-with-trend (upper tag needs bull slope, had ' + bearSetupSlopeDir + ')')
                     bearState.reset_confirm()
                     bearState.reset_tracking()
-                    f_om_set(bearOmLabel, 'σ', OM_BLUE)
+                    f_om_set(bearOmLabel, 'σ', OM_BLUE, f_om_tip('short', 'REJECTED (slope-with-trend: upper tag needs bull, had ' + bearSetupSlopeDir + ')', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, '', na, na, '', na, na))
                     bearOmPhase := 0
                 array.clear(revBearZones)
 
@@ -535,8 +581,7 @@ if barstate.isconfirmed
                     bearOmMfeHit := true
                     rlog('>>> MFE-HIT bear (cosmetic; alert stays active) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' entry=' + str.tostring(bearOmEntry, '#.##') + ' low=' + str.tostring(bLow, '#.##') + ' mfe>=' + str.tostring(mfeThreshPts, '#.##'))
                 else if bClose >= bearOmFarEdge
-                    if not bearOmMfeHit
-                        f_om_set(bearOmLabel, 'Σ', color.orange)
+                    f_om_set(bearOmLabel, 'Σ', bearOmMfeHit ? dncol : color.orange, f_om_tip('short', bearOmMfeHit ? 'invalidated after MFE (worked)' : 'DUD (never hit MFE)', bearSetupDetectTime, bearSetupAlertPrice, bearOmFarEdge, '', bearOmEntry, bearState.alertExtreme, bearAlertId, bTime, bClose))
                     bearOmPhase := 0
                     bearEntryLine := f_del_line(bearEntryLine)
                     bearExtremeLine := f_del_line(bearExtremeLine)
