@@ -80,26 +80,28 @@ zone height.
 ### FVGREV (trade alert)
 
 ```
-FVGREV|{alert_tvid}|{ticker}|{direction}|{entry_price}|{reason}|{extreme}|{zone_low}|{zone_high}|{confirm_time}|{zone_tvid}|{source_tf}|final|{chart_tf}|{run_started_at}
+FVGREV|{alert_tvid}|{ticker}|{direction}|{entry_price}|{reason}|{extreme}|{zone_low}|{zone_high}|{confirm_time}|{zone_tvid}|{source_tf}|final|{chart_tf}|{zone_age_min}|{run_started_at}
 ```
 
 | Field | Description |
 |---|---|
-| `alert_tvid` | Unique 6-digit ID derived from `generate_tvid()` at the chart bar's `time`. Minute-precise on 1m charts, hour-precise on 1H charts. |
+| `alert_tvid` | 6-digit ID from `generate_tvid()` at the chart bar's `time`. Minute-precise on 1m, hour-precise on 1H. **Not globally unique** — see [TVID collision](#tvid-collision-correlate-by-bounds). |
 | `entry_price` | Setup candle's high (long) or low (short) |
 | `reason` | Literal `"Demand zone reversal"` or `"Supply zone reversal"` |
 | `extreme` | Deepest price reached in the zone before reversal |
 | `confirm_time` | HH:MM PT when the 1m reversal confirmed (sub-bar precision, independent of chart TF) |
-| `zone_tvid` | Links to the FVGNEW zone via the `zones` table |
+| `zone_tvid` | Links to the FVGNEW zone (hour-of-day id — **not unique**, correlate by bounds) |
 | `source_tf` | Source TF label (`15m`, `30m`, `1H`, `4H`) — selected via `htfInput` |
 | `final` | Literal — every commit is final (state machine fires once per detection) |
 | `chart_tf` | Chart resolution the indicator was running on (`1m`, `5m`, `15m`, `1H`, ...) |
-| `run_started_at` | ISO PT timestamp of the moment the firing script run reached the latest bar. Lets you cluster alerts by run and detect reload-related state divergence. |
+| `zone_age_min` | **Zone age at confirm, in minutes** = `confirm − formTime` (the gap's first-seen/"Started at" time). `-1` if formTime couldn't be resolved. Lets backtests bucket trade outcome by how mature the zone was when it fired. See [Zone Lifecycle](#zone-lifecycle-started--forming--formed). |
+| `run_started_at` | ISO PT timestamp of the moment the firing script run reached the latest bar. Lets you cluster alerts by run and detect reload-related state divergence. Always the **last** field. |
 
 The backend parser (`apps/api/services/alerts/_parser.py`) extracts `chart_tf`
-into alert metadata; `run_started_at` is currently kept only in the raw
-payload (queryable via `trade_alerts.tv_alert_message` with
-`split_part(tv_alert_message, '|', N)` or `LIKE`-grep).
+**and `zone_age_min`** into alert metadata (`metadata.chart_tf`,
+`metadata.zone_age_min`); older payloads (no `zone_age_min`, `run_started_at` at
+that position) are skipped gracefully via an `int()` guard. `run_started_at`
+is kept only in the raw payload (queryable via `trade_alerts.tv_alert_message`).
 
 ### Pending Alerts (TTS Heads-Up)
 
@@ -133,6 +135,7 @@ midnight PT.
 | **Direction lock** (opt-in) | When `enableDirectionLock` is ON, one direction per calendar day: a long blocks subsequent shorts and vice versa. **Default OFF** as of commit `97b3cebe` — backtest 2026-01-20→2026-04-30 on MNQ showed lock-off netted +$811 / +202 pts vs lock-on with comparable WR and identical drawdown. |
 | **Max attempts per zone per day** | A zone can fire at most `maxAttemptsPerZonePerDay` times (default 2). Validated empirically: attempt 1 PF 4.18, attempt 2 PF 2.51, attempt 3 PF 1.51 — cap=2 captures all real value while killing low-quality 3rd+ retries. |
 | **Opposing zone proximity** | If entry price is within `revOppZoneBuffer` points of an unfilled opposing FVG zone, suppress. Default `0` (disabled). |
+| **Zone maturity** (opt-in) | When `minZoneMaturityMin > 0`, a confirm is **HELD** (not sent) until the zone is at least that many minutes old, measured from its first-seen formation (`formTime`), not the hour-open detection. Unlike the other gates this is **"not yet", not "never"**: it calls `reset_confirm()` only (never `reset_tracking()`), so the zone keeps tracking and the **first re-confirm at/after the threshold fires normally**. Default `0` (off). **Study verdict (2026-06-02): NO-GO — leave at 0.** No zone-age→win-rate correlation within direction (see [Zone-maturity study](#zone-maturity-zone_age_min--no-correlation-gate-stays-off)). |
 
 **Extreme-breach behavior** differs from the legacy detector. When `enableDirectionLock`
 is ON, extreme breach resets `todayDirection` (allowing the opposite
@@ -153,6 +156,8 @@ shifting `lowestIdx` anchor.
 | `revOppZoneBuffer` | `0.0` (disabled) | Suppress entries within N base pts of an opposing unfilled FVG zone. Scaled by `pointScale`. |
 | `maxAttemptsPerZonePerDay` | `2` | Hard cap on FVGREV alerts per (zone, day). 0 = unlimited (legacy). 1 = no re-entries. |
 | `enableDirectionLock` | `false` | When ON: once a long fires, no further longs can fire today until price breaches that alert's extreme low (and vice versa). Default OFF per validation backtest. |
+| `minZoneMaturityMin` | `0` (off) | Min zone age (minutes, from `formTime`) before a confirm may fire. Confirms before this are held, not killed — the first re-confirm once mature fires. **Maturity study done (2026-06-02): no age→outcome signal — keep at 0.** See [Validation Status](#zone-maturity-zone_age_min--no-correlation-gate-stays-off). |
+| `showZoneList` | `true` | On 1H+ charts (visual-only mode), show the compact zone list (TVID + Low–High + Formed) in the corner table for cross-referencing zones on the 1m chart. No effect below 1H. |
 | `alertOnPending` | `true` | Fire a "Pending FVGREV" TTS heads-up at the 2/2-EMA setup boundary. |
 | `pendingAlertPerSetup` | `true` | When ON, every fresh 2/2-EMA setup re-fires the pending alert. When OFF, fires once per tracking session. |
 | `enableLogging` | `false` | Verbose debug logging — emits `>>> EVENT`, `>>> CONFIRM_GATE`, `>>> COMMIT_ALERT`, `>>> ENTRY MISS`, etc. to Pine Logs. Use for forensics; toggling causes a script reload. |
@@ -163,6 +168,88 @@ shifting `lowestIdx` anchor.
 **Note on `enableLogging` vs `use_csv_logging`**: as of the current code,
 both can be on simultaneously. CSV log lines have no `>>>` prefix; debug log
 lines do. Filter Pine Logs by prefix to separate them.
+
+## Zone Lifecycle: Started → Forming → Formed
+
+A zone moves through three states, surfaced in the status table:
+
+- **Started at** (`formTime`) — when the gap *first* reached `minZoneSize` (the
+  impulse displacement). This is a **first-seen latch**: set once, **persists
+  through SHRANK** (gap dips below `minZoneSize` without price fully filling it —
+  same zone wobbling), and resets only on a **full fill** (`close` trades back
+  through the reference level) or a new HTF bar. So a gap flickering at the size
+  threshold keeps one stable formation time, and a genuine fill-then-reform
+  starts fresh.
+- **Forming** — the gap exists but its defining bar hasn't closed yet (dashed
+  preview box / "forming" row).
+- **Formed at** (`detectTime`) — the HTF bar boundary where the 3-candle pattern
+  completes and the zone commits; equivalently, the close of the impulse candle.
+
+`zone_age_min` in the FVGREV payload = `confirm − formTime` (age from **Started
+at**) — the maturity regressor for the backtest study.
+
+**Why the latch matters (the bug it fixed):** the old code derived "forming
+since" from an ephemeral per-tick variable that the gap flicker nulled, so the
+table fell back to the *HTF bar open* (e.g. "10:00") even when the real impulse
+was at 10:55. And a committed zone's `formTime` could inherit a **stale** value
+via a TVID-collision lookup (grabbing an old same-TVID zone), producing absurd
+ages (a 5-minute zone reading 13 days). Both fixed: the latch is stable through
+flicker, and the formTime/detectTime lookup matches the entered zone by
+**bounds**, not TVID.
+
+## Chart-TF Modes: tracking (<1H) vs visual-only (≥1H)
+
+The full pipeline runs only when the **chart TF is below the source TF** (e.g.
+1m chart, 1H zones). At **chart TF ≥ 1H** (`timeframe.in_seconds() >= 3600`) the
+indicator switches to **visual-only**:
+
+| | < 1H (e.g. 1m) — canonical | ≥ 1H — visual-only |
+|---|---|---|
+| Zone boxes | ✅ | ✅ |
+| 1m reversal tracking | ✅ | ❌ skipped |
+| Alerts (FVGNEW/FILL/REV/pending) + CSV | ✅ | ❌ suppressed |
+| Status table | ✅ detail (active/pending/suppressed) | ❌ |
+| Zone list table | ❌ | ✅ (`showZoneList`) |
+
+**Why:** the tracking's time references (`request.security_lower_tf` 1m +
+same-TF HTF reads) are unreliable at ≥1H (zones dated to 2023). The **canonical
+alerting instance is the 1m chart**; the 1H chart is a visual aid only.
+
+**Zone list (≥1H):** merged demand+supply, newest-first by formed time, capped
+at 20 rows, columns `TVID | Low–High | Formed`. **Forming rows** list first
+(orange "forming") with a dashed preview box, so a zone appears up to an hour
+before it would otherwise show on the 1H bar close. The forming gap is derived
+**directly** from the developing bar (the pending-preview boxes don't exist when
+chart TF == HTF TF, since `isNewHtfBar` is always true there).
+
+The forming-row gap test mirrors `detect_bullish/detect_bearish` exactly — demand
+`htfLow0 − htfHigh2 ≥ minZoneSize` (bounds `htfHigh2 – htfLow0`), supply
+`htfLow2 − htfHigh0 ≥ minZoneSize` (bounds `htfHigh0 – htfLow2`) — and is
+suppressed on the confirm tick (`barstate.isconfirmed`) so it hands off cleanly
+to the committed row/box. (Earlier it used the bar[1] `htfHigh1/htfLow1`
+reference, which on the 1H chart tracked a *different* gap than the one that
+commits, causing a "committed but still says forming" mismatch.)
+
+> ⚠️ **Verify next session:** confirm on a live 1H chart (not the 14:00
+> maintenance window) that a forming row/box matches the zone that subsequently
+> commits, with no lingering "forming" duplicate after commit.
+
+## TVID collision: correlate by bounds
+
+`generate_tvid_seeded(seed)` reduces the seed to **seconds-into-day**:
+`tvid = 100000 + (seconds_of_day % 900000)`. The seed is `htfTime0` (HTF bar
+open), so for 1H zones `tvid = 100000 + hour×3600` — **purely the hour of day**:
+
+- Every 13:00 zone on every day is `146800`; the just-detected zone and the
+  same-hour forming zone share it; it doesn't distinguish bull vs bear.
+- A 3-week export had 66 zones but only 21 distinct TVIDs.
+
+**The trade pipeline is robust to this** — the formTime/detectTime lookup matches
+by zone **bounds**, not TVID, so trades and `zone_age_min` are correct. But the
+TVID is **not a reliable correlation key**: to match a zone between the 1m and 1H
+charts, use the **Low–High bounds** (unique, identical across charts). A proper
+unique-TVID redesign is a separate task (touches the shared library + Keryx
+parser/storage).
 
 ## Chart-State Divergence (Lookahead Bias and Script Reloads)
 
@@ -291,6 +378,44 @@ a matching COMMIT_ALERT log line in the same run, then you have a real
 bug. Until then, suspect chart-state divergence first.
 
 ## Validation Status
+
+### Zone maturity (`zone_age_min`) → no correlation, gate stays off
+
+**Question:** does the zone's age at confirm (`zone_age_min` = confirm − `formTime`)
+predict trade outcome? If older (or younger) zones won more, `minZoneMaturityMin`
+could gate on it.
+
+**Method:** backtest MNQ 2026-02-19→06-02 with the gate OFF (all 541 confirmed
+FVGREV carrying `zone_age_min`), then bucket trade win-rate/PnL by age **within
+direction** (demand vs supply) — because in a directional regime the early-age
+taps skew one way, so age and direction must not be conflated.
+(`plans/fvg-maturity-study.md`, run `141fbc9d`.)
+
+**Result — no meaningful relationship.** Point-biserial r(win, age): demand
+**+0.07**, supply **−0.09**, both |r| < 0.1. The tidy "fresh zones win" gradient
+in the combined view (0-15min 67% WR → 120-240min 34%) is a **direction/regime
+composition artifact** — it dissolves once split by direction. Old zones are not
+worse: demand 240+min is among the best buckets (49% WR, PF 16), which actively
+contradicts a *minimum*-maturity gate.
+
+| age bin | demand n / WR% | supply n / WR% |
+|---|---|---|
+| 0-15 | 7 / 57 | 2 / 100 |
+| 15-30 | 16 / 56 | 8 / 50 |
+| 30-60 | 35 / 49 | 31 / 52 |
+| 60-120 | 54 / 37 | 47 / 43 |
+| 120-240 | 22 / 46 | 16 / 19 |
+| 240+ | 45 / 49 | 32 / 31 |
+
+**Verdict: NO-GO on `minZoneMaturityMin` — leave at 0 (dormant, harmless).**
+
+> ⚠️ Data caveat (resolved): the first pass looked like the backtester was
+> fabricating winners (133 trades "held" for months). That was a **`closed_at`
+> timestamp bug** — backtest TP-exhaustion closes were stamped with wall-clock
+> `now()` instead of the simulation close time (regression in commit `1bead8c6`,
+> 2026-05-18; fixed 2026-06-02). The trades closed correctly at the right sim
+> time; only the recorded `closed_at` was wrong, so P&L was always valid and
+> unchanged after the fix. The table above is on corrected data.
 
 ### ✅ Validated
 

@@ -753,6 +753,80 @@ class TestBacktestFuturesInstrumentType:
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
 
+class TestBacktestCloseTimestamp:
+    """Integration guard for the 2026-05-18 .. 2026-06-02 close-time regression.
+
+    A backtest trade that closed via TP exhaustion got `closed_at` stamped with
+    wall-clock `now()` (the run time) instead of the simulation time, because
+    the finalize chain stopped threading the TimeContext. On historical seed
+    data this makes `closed_at` land ~hundreds of days after the sim window —
+    so asserting every closed trade's `closed_at` falls inside the run window
+    catches the whole class at the integration level (any close path, not just
+    the unit-tested finalize path).
+    """
+
+    TEST_DATE = "2025-01-15"  # seeded in seed_data.sql
+
+    @pytest.mark.asyncio
+    async def test_closed_at_within_simulation_window(self, client, db_pool):
+        profile_name = f"test_close_ts_{datetime.now().timestamp()}"
+        run_id = None
+        try:
+            create_response = await client.post(
+                "trading-profiles",
+                json={
+                    "name": profile_name,
+                    "settings": {
+                        "position": {"ticker": "MES", "quantity": 1},
+                        "qualification": {},
+                        "management": {
+                            "max_open_contracts_rth": 3,
+                            "exit_settings": {"stop_loss": {"initial": 10.0}},
+                        },
+                    },
+                },
+            )
+            assert create_response.status_code == 201
+
+            response = await client.post(
+                "backtest",
+                json={"date": self.TEST_DATE, "profile_name": profile_name, "alert_origin": "live"},
+            )
+            assert response.status_code == 200
+            data = response.json()
+            assert not data.get("error"), f"Backtest failed: {data.get('error')}"
+            run_id = data.get("run_id")
+            assert run_id
+
+            trades = await db_pool.fetch(
+                "SELECT id, opened_at, closed_at FROM keryx_trades "
+                "WHERE backtest_run_id = $1::uuid AND closed_at IS NOT NULL",
+                run_id,
+            )
+            assert len(trades) > 0, "Expected closed trades — check seed data"
+
+            sim_date = datetime.strptime(self.TEST_DATE, "%Y-%m-%d").date()
+            for t in trades:
+                closed_date = t["closed_at"].date()
+                # Sim window is one day; allow generous slack for overnight
+                # carry. A now()-stamped close would be hundreds of days out.
+                assert closed_date <= sim_date + timedelta(days=5), (
+                    f"trade {t['id']} closed_at {t['closed_at']} is outside the "
+                    f"simulation window (sim date {sim_date}) — wall-clock now() leak?"
+                )
+                if t["opened_at"]:
+                    assert t["closed_at"] >= t["opened_at"], (
+                        f"trade {t['id']} closed before it opened"
+                    )
+        finally:
+            await client.delete(f"trading-profiles/{profile_name}")
+            if run_id:
+                await db_pool.execute(
+                    "DELETE FROM keryx_trades WHERE backtest_run_id = $1::uuid", run_id
+                )
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
+
+
 class TestBacktestBearishDirection:
     """
     Tests for backtest with BEARISH/SHORT direction trades.

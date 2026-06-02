@@ -124,7 +124,13 @@ def _check_contract_limits(
         if closed_at:
             events.append((closed_at, "close", qty))
 
-    events.sort(key=lambda e: e[0])
+    # Order closes before opens at a tied timestamp. A direction-change
+    # close-then-open books the close and the new open at the SAME simulation
+    # instant; processing the open first would momentarily count both
+    # positions (e.g. 2→4→2) and flag a phantom max_contracts breach that
+    # never actually existed (no overlapping interval). Netting the close
+    # first reflects reality: the seat is vacated before it is refilled.
+    events.sort(key=lambda e: (e[0], 0 if e[1] == "close" else 1))
 
     open_contracts = 0
     max_seen = 0

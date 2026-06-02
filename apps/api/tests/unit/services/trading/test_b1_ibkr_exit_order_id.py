@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import secrets
+from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -227,7 +228,11 @@ class TestFinalizeCloseFailsLoudOnMissingExitLeg:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-            result = await svc.finalize_close(trade_id, 6055.0)
+            # Backtest closes carry the simulation clock (real callers thread it
+            # via _finalize_if_ready); _execute_close asserts it's present for
+            # backtest trades so a wall-clock now() can't leak into closed_at.
+            sim_close = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+            result = await svc.finalize_close(trade_id, 6055.0, closed_at=sim_close)
             assert result is not None
             assert result["status"] == "closed"
 

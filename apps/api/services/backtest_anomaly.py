@@ -17,7 +17,11 @@ from uuid import UUID
 from domain.types import TradeExitRow, TradeRowWithContext
 
 _ANOMALY_THRESHOLD = 1.25
-_MAX_DURATION_HOURS = 24.0
+# 3 days. Legit overnight / multi-session holds (the strategy carries trades on
+# weeknights, flat by Friday) routinely exceed 24h, so 24h flagged real winners
+# as anomalies. A genuinely stuck trade — e.g. the 2026-06-02 close-time bug
+# that left trades "open" for 50-100 days — is what this is meant to catch.
+_MAX_DURATION_HOURS = 72.0
 _PNL_MISMATCH_TOLERANCE = 1.0
 
 
@@ -110,7 +114,7 @@ def check_duration(trade: TradeRowWithContext) -> Optional[TradeAnomaly]:
         return TradeAnomaly(
             trade_id=trade["id"],
             anomaly_type=AnomalyType.DURATION,
-            message=f"duration {hours:.1f}h exceeds {_MAX_DURATION_HOURS}h max",
+            message=f"held {hours / 24:.1f} days exceeds {_MAX_DURATION_HOURS / 24:.0f}d max",
         )
     return None
 

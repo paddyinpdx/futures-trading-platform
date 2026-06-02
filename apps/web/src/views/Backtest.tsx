@@ -82,6 +82,8 @@ function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): Bac
       end: run.date_range_end,
       days: summary.daily_results?.length ?? 0
     } : undefined,
+    anomaly_total: summary.anomaly_total,
+    anomaly_counts: summary.anomaly_counts,
   }
 
   if (run.data_availability?.price_coverage) {
@@ -583,6 +585,8 @@ export function Backtest() {
       max_drawdown_points: (s.max_drawdown_points as number) ?? null,
       circuit_breaker_count: s.circuit_breaker_count as number | undefined,
       circuit_breaker_days: s.circuit_breaker_days as string[] | undefined,
+      anomaly_total: s.anomaly_total,
+      anomaly_counts: s.anomaly_counts,
       date_range: dateStart !== dateEnd ? {
         start: dateStart,
         end: dateEnd,

@@ -819,21 +819,44 @@ async def _run_backtest_impl(
 
         # Run anomaly detection (uses in-memory cache, must run before flush)
         if run_config.config_settings and summary and backtest_run_id:
+            from collections import Counter
+
             from repositories.trades import _bt_exits
+            from services.backtest_anomaly import detect_anomalies as detect_trade_anomalies
             from services.backtesting.anomaly_detection import detect_anomalies
 
-            all_exits_flat: list[TradeExitRow] = []
-            if _bt_exits:
-                for exit_list in _bt_exits.values():
-                    all_exits_flat.extend(exit_list)
+            trades_for_anomaly = all_trades or []
+            exits_by_trade = (
+                {t["id"]: _bt_exits.get(str(t["id"]), []) for t in trades_for_anomaly}
+                if _bt_exits
+                else {}
+            )
+            all_exits_flat = [ex for exits in exits_by_trade.values() for ex in exits]
 
             anomaly_results = await detect_anomalies(
                 run_config.config_settings,
-                all_trades if all_trades else [],
+                trades_for_anomaly,
                 all_exits_flat,
             )
             if anomaly_results:
                 summary["anomalies"] = cast(JsonValue, anomaly_results)
+
+            # {type: count} rollup so a single number tells whether the run
+            # warrants a closer look — surfaced in the UI and to Claude after
+            # every run, not buried in the Excel export. Merges the per-trade
+            # checks (duration / drawdown / peak / pnl_mismatch / timestamp /
+            # duplicate) with the run-level config checks above. The 2026-06-02
+            # close-time bug would have shown here as duration=<count>.
+            report = detect_trade_anomalies(trades_for_anomaly, exits_by_trade)
+            counts = Counter(
+                a.anomaly_type.value
+                for anomaly_list in report.anomalies_by_trade.values()
+                for a in anomaly_list
+            )
+            counts.update(str(r.get("check", "unknown")) for r in anomaly_results)
+            if counts:
+                summary["anomaly_counts"] = cast(JsonValue, dict(counts))
+                summary["anomaly_total"] = cast(JsonValue, sum(counts.values()))
 
         # Return results with inline summary stats (computed from cache before flush)
         final: dict[str, JsonValue] = {

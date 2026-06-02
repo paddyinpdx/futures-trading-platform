@@ -143,6 +143,8 @@ export interface BacktestSummary {
       }>
     }
   >
+  anomaly_total?: number
+  anomaly_counts?: Record<string, number>
 }
 
 export interface CircuitBreakerInfo {
@@ -276,6 +278,8 @@ export interface BacktestResult {
   max_drawdown_pct?: number
   circuit_breaker_count?: number
   circuit_breaker_days?: string[]
+  anomaly_total?: number
+  anomaly_counts?: Record<string, number>
   tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
   source_performance?: Record<
     string,

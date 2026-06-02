@@ -25,6 +25,10 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
   const [daySortField, setDaySortField] = useState<DaySortField>('pnl')
   const [daySortAsc, setDaySortAsc] = useState(true)
 
+  // Prefer the server-computed total (works for any loaded run); fall back to
+  // the export-derived prop for paths that don't carry it.
+  const anomalyTotal = result.anomaly_total ?? anomalyCount
+
   // Computed stats based on day selection
   const displayedStats = useMemo(() => {
     if (!result) return null
@@ -226,6 +230,25 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         )
       })()}
 
+      {/* Anomaly warning — shown for any loaded run with anomalies, not just fresh exports */}
+      {(() => {
+        const total = anomalyTotal
+        if (!total || total <= 0) return null
+        const breakdown = result.anomaly_counts
+          ? Object.entries(result.anomaly_counts).map(([k, v]) => `${k}: ${v}`).join(', ')
+          : null
+        return (
+          <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-400 mt-0.5 shrink-0" />
+            <div className="text-xs">
+              <span className="text-red-400 font-semibold">{total} {total === 1 ? 'anomaly' : 'anomalies'} detected</span>
+              <span className="text-muted-foreground"> — review before trusting these results.</span>
+              {breakdown && <span className="text-muted-foreground/80"> ({breakdown})</span>}
+            </div>
+          </div>
+        )
+      })()}
+
       {/* Stats Grid */}
       <StatsGrid
         totalTrades={displayedStats.trades + displayedStats.openCount}
@@ -251,10 +274,10 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
             onClick={() => onExport(result.run_id!)}
           >
             <Download className="w-4 h-4 mr-2" /> Download Full Analysis (Excel)
-            {anomalyCount > 0 && (
+            {anomalyTotal > 0 && (
               <span className="ml-2 inline-flex items-center">
                 <AlertTriangle className="w-4 h-4 text-red-400" />
-                <span className="text-red-400 text-xs ml-1">{anomalyCount} anomalies</span>
+                <span className="text-red-400 text-xs ml-1">{anomalyTotal} anomalies</span>
               </span>
             )}
           </Button>

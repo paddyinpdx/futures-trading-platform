@@ -1358,6 +1358,7 @@ class TradeService:
         self,
         trade_id: UUID,
         fallback_exit_price: float,
+        closed_at: Optional[datetime] = None,
     ) -> Optional[TradeRow]:
         """Gate finalize on closure_ready; delegate to finalize_close when true.
 
@@ -1366,6 +1367,11 @@ class TradeService:
         is no broker side to wait for). VWAP comes from trade_exits so the
         trade-level exit_price reflects all bracket fills, not just the
         last one; fallback_exit_price covers the no-exits-yet edge case.
+
+        ``closed_at`` carries the simulation clock when this finalize is
+        driven by a backtest/SIM partial close (no broker fill). Live IBKR
+        fill handlers leave it None — there the fill just happened, so
+        ``now()`` is the correct close time.
         """
         trade = await self.trade_repo.get_trade_by_id(trade_id)
         if trade is None or trade.get("status") in ("closed", "cancelled"):
@@ -1403,9 +1409,14 @@ class TradeService:
             )
             return None
 
-        return await self.finalize_close(trade_id, exit_price)
+        return await self.finalize_close(trade_id, exit_price, closed_at=closed_at)
 
-    async def finalize_close(self, trade_id: UUID, fill_price: float) -> Optional[TradeRow]:
+    async def finalize_close(
+        self,
+        trade_id: UUID,
+        fill_price: float,
+        closed_at: Optional[datetime] = None,
+    ) -> Optional[TradeRow]:
         """
         Complete a trade close after IBKR fill confirmation.
 
@@ -1428,9 +1439,14 @@ class TradeService:
             Closed trade dict, or None if trade not in closing state
         """
         async with _get_finalize_lock(trade_id):
-            return await self._finalize_close_impl(trade_id, fill_price)
+            return await self._finalize_close_impl(trade_id, fill_price, closed_at=closed_at)
 
-    async def _finalize_close_impl(self, trade_id: UUID, fill_price: float) -> Optional[TradeRow]:
+    async def _finalize_close_impl(
+        self,
+        trade_id: UUID,
+        fill_price: float,
+        closed_at: Optional[datetime] = None,
+    ) -> Optional[TradeRow]:
         trade = await self.trade_repo.get_trade_by_id(trade_id)
         if not trade:
             log_warning(f"finalize_close: trade {trade_id} not found")
@@ -1503,7 +1519,7 @@ class TradeService:
                 return None
 
         reason = await self._resolve_close_reason(trade_id)
-        result = await self._execute_close(trade, fill_price, reason)
+        result = await self._execute_close(trade, fill_price, reason, closed_at=closed_at)
 
         if result:
             # Publish TradeClosedEvent (deferred from close_trade)
@@ -1910,6 +1926,24 @@ class TradeService:
         trade_id = trade["id"]
         simulation_timestamp = time_context.current_time if time_context else closed_at
 
+        # Fail loud instead of silently stamping wall-clock now() during a
+        # simulation replay. A backtest-replay close MUST carry the simulation
+        # clock (via time_context or closed_at); if neither is threaded, the
+        # resulting closed_at would be the run's wall-clock time — the
+        # 2026-05-18 regression. Scope to an ACTIVE replay (the bt trade cache
+        # is only enabled while a backtest runs): an operator real-time close
+        # of a leftover backtest trade (e.g. close-all) legitimately reaches
+        # here with neither, and now() is the correct close time there.
+        if trade.get("backtest_run_id") and simulation_timestamp is None:
+            from repositories.trades import _bt_cache
+
+            if _bt_cache is not None:
+                raise ValueError(
+                    f"_execute_close: backtest trade {trade_id} closed during replay "
+                    f"with no simulation timestamp (time_context and closed_at both "
+                    f"None) — would stamp wall-clock now(). A caller dropped the sim clock."
+                )
+
         # Derive contract multiplier from ticker
         ticker = trade.get("ticker")
         if not ticker:
@@ -2233,7 +2267,9 @@ class TradeService:
             ):
                 await self._cancel_broker_orders_for_trade(fresh, reason=exit_reason)
 
-            result = await self._finalize_if_ready(trade_id, exit_price)
+            result = await self._finalize_if_ready(
+                trade_id, exit_price, closed_at=simulation_timestamp
+            )
             if result:
                 trade_closed = True
 

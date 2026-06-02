@@ -81,13 +81,17 @@ class TestCheckTimestamp:
 class TestCheckDuration:
     def test_exceeds_max(self):
         now = datetime.now(pytz.UTC)
-        t = _trade(opened_at=now - timedelta(hours=30), closed_at=now)
+        t = _trade(opened_at=now - timedelta(days=5), closed_at=now)
         result = check_duration(t)
         assert result is not None
         assert result.anomaly_type == AnomalyType.DURATION
-        assert "30.0h" in result.message
+        assert "5.0 days" in result.message
 
     def test_within_max(self):
+        # A legit overnight / multi-session hold (< 3 days) is NOT an anomaly.
+        now = datetime.now(pytz.UTC)
+        t = _trade(opened_at=now - timedelta(hours=30), closed_at=now)
+        assert check_duration(t) is None
         assert check_duration(_trade()) is None
 
 
