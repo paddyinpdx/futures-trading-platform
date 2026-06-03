@@ -8,7 +8,28 @@ This module is a pure formatter - no database access.
 from datetime import datetime
 
 from domain.types import TradeRow
+from utils.indicators import WickAlert
 from utils.instruments import get_trade_pnl_dollars
+
+
+def format_wick_alert_for_tts(a: WickAlert) -> str:
+    """Spoken phrasing for an hourly wick alert."""
+    rejection = "rejection of lows" if a.side == "lower" else "rejection of highs"
+    return (
+        f"MNQ one hour candle closed with a {a.wick_points:.0f} point "
+        f"{a.side} wick — {rejection}, {a.bias}."
+    )
+
+
+def format_wick_alert_for_push(a: WickAlert) -> tuple[str, str]:
+    """(title, body) for the Pushover notification."""
+    title = f"MNQ {a.side} wick {a.wick_points:.0f} pts ({a.bias})"
+    body = (
+        f"1H candle: O {a.open:.0f}  H {a.high:.0f}  L {a.low:.0f}  C {a.close:.0f}\n"
+        f"{a.side.capitalize()} wick {a.wick_points:.0f} pts"
+    )
+    return title, body
+
 
 _SOURCE_NAMES: dict[str, str] = {
     "FVGREV": "FVG reversal",

@@ -22,6 +22,7 @@ from utils.indicators import (
     compute_vwap,
     compute_vwap_2d,
     compute_vwap_bands,
+    evaluate_wick,
     get_vwap_anchor_resets,
     parse_timeframe_minutes,
 )
@@ -889,3 +890,46 @@ class TestComputeAtr:
         candles = [(base + timedelta(minutes=i * 5), 100.0, 105.0, 95.0, 100.0) for i in range(30)]
         result = compute_atr(candles, 14)
         assert len(result) == 30
+
+
+class TestEvaluateWick:
+    """Tests for evaluate_wick — pure wick-threshold logic."""
+
+    def test_lower_wick_fires_bullish(self):
+        # Bullish candle, long lower wick: O 100, H 110, L 0, C 108
+        a = evaluate_wick(100.0, 110.0, 0.0, 108.0, threshold=100.0)
+        assert a is not None
+        assert a.side == "lower"
+        assert a.bias == "bullish"
+        assert a.wick_points == 100.0  # min(O,C)=100 - L=0
+
+    def test_upper_wick_fires_bearish(self):
+        # Bearish candle, long upper wick: O 50, H 200, L 40, C 45
+        a = evaluate_wick(50.0, 200.0, 40.0, 45.0, threshold=100.0)
+        assert a is not None
+        assert a.side == "upper"
+        assert a.bias == "bearish"
+        assert a.wick_points == 150.0  # H=200 - max(O,C)=50
+
+    def test_both_below_threshold_returns_none(self):
+        assert evaluate_wick(100.0, 130.0, 70.0, 105.0, threshold=100.0) is None
+
+    def test_both_above_returns_dominant(self):
+        # lower wick 120, upper wick 110 → report the larger (lower)
+        a = evaluate_wick(200.0, 310.0, 80.0, 200.0, threshold=100.0)
+        assert a is not None
+        assert a.side == "lower"
+        assert a.wick_points == 120.0
+
+    def test_exact_threshold_fires(self):
+        a = evaluate_wick(100.0, 100.0, 0.0, 100.0, threshold=100.0)
+        assert a is not None
+        assert a.wick_points == 100.0
+
+    def test_real_0600_candle_example(self):
+        # MNQ 2026-06-02 06:00 PT 1H candle: O 30533, H 30603, L 30426.25, C 30596.75
+        a = evaluate_wick(30533.0, 30603.0, 30426.25, 30596.75, threshold=100.0)
+        assert a is not None
+        assert a.side == "lower"
+        assert a.bias == "bullish"
+        assert a.wick_points == 106.75

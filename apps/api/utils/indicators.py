@@ -12,9 +12,45 @@ Usage:
     sma_values = compute_sma([c for _, c in candles], period=50)
 """
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 import pytz
+
+
+@dataclass(frozen=True)
+class WickAlert:
+    """A 1H candle whose dominant wick met the alert threshold."""
+
+    side: str  # "lower" | "upper"
+    wick_points: float
+    open: float
+    high: float
+    low: float
+    close: float
+
+    @property
+    def bias(self) -> str:
+        """Lower wick = rejection of lows (bullish); upper = bearish."""
+        return "bullish" if self.side == "lower" else "bearish"
+
+
+def evaluate_wick(
+    open_p: float, high: float, low: float, close: float, threshold: float
+) -> WickAlert | None:
+    """Return a WickAlert if either wick is >= threshold, else None.
+
+    When both wicks qualify, the larger (dominant) one is reported. A long
+    lower wick is a rejection of lows (bullish); a long upper wick is a
+    rejection of highs (bearish).
+    """
+    upper = high - max(open_p, close)
+    lower = min(open_p, close) - low
+    if lower >= threshold and lower >= upper:
+        return WickAlert("lower", round(lower, 2), open_p, high, low, close)
+    if upper >= threshold:
+        return WickAlert("upper", round(upper, 2), open_p, high, low, close)
+    return None
 
 
 def parse_timeframe_minutes(timeframe: str) -> int:

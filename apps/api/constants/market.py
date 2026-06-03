@@ -58,6 +58,11 @@ PRE_ON_BE_BUFFER_POINTS: dict[str, float] = {
 # CB on the first adverse tick (production incident 2026-04-07)
 CB_ENTRY_BUFFER_FACTOR: float = 0.90
 
+# Hourly wick alert (TTS + Pri-1 push, no DB row). Fires when a just-closed
+# 1H candle has an upper or lower wick at/above the threshold. MNQ only.
+WICK_ALERT_TICKER = "MNQ"
+WICK_ALERT_THRESHOLD_POINTS: float = 100.0
+
 
 def is_bbrev_source(source: str | None) -> bool:
     """Check if a source is BBREV_CROSS."""

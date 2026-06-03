@@ -32,7 +32,7 @@ from routers.health import router as health_router
 from routers.trading import router as trading_router
 from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
-from schedulers import announcement_scheduler, candle_close_scheduler
+from schedulers import announcement_scheduler, candle_close_scheduler, wick_alert_scheduler
 from services.price_service import get_ibkr_ingest_service
 from schemas.webhook import (
     PushNotificationRequest,
@@ -743,6 +743,10 @@ async def startup_event():
         asyncio.create_task(announcement_scheduler(voice_config))
         # Candle-close narrative TTS — gated by tts_candle_close_narrative pref.
         asyncio.create_task(candle_close_scheduler())
+
+    # Always-on: announce + Pri-1 push when a 1H MNQ candle prints a >=100pt
+    # wick. Self-no-ops if TTS/push are disabled, so it's safe outside the gate.
+    asyncio.create_task(wick_alert_scheduler())
 
     log_debug("startup_event complete")
 
