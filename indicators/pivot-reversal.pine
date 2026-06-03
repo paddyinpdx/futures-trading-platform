@@ -45,7 +45,7 @@ upcol = input.color(color.green, 'Long/Short Colors', inline = 'cols', group = '
 dncol = input.color(color.red, '', inline = 'cols', group = 'Reversal')
 
 // ---- Raw sweep alert + HTF pivot visuals ----
-alertOnHtfPivotSweep = input.bool(true, 'Fire HTFPVTSWP webhook on sweep', group = 'Sweep', tooltip = 'On the first breach of each HTF pivot, fire the raw HTFPVTSWP webhook (context/TTS). bullish = pivot LOW taken, bearish = pivot HIGH taken. One alert per pivot.')
+alertOnHtfPivotSweep = input.bool(false, 'Fire HTFPVTSWP webhook on sweep', group = 'Sweep', tooltip = 'On the first breach of each HTF pivot, fire the raw HTFPVTSWP webhook (context/TTS). bullish = pivot LOW taken, bearish = pivot HIGH taken. One alert per pivot. Off by default: it fired at the breach instant — minutes before the pending heads-up and confirmed reversal — and showed as a redundant tts_only row on the Alerts page. The pending + confirmed alerts now carry the full HTFPVTSWP lifecycle (matching FVGREV cadence).')
 showHtfPivotLines  = input.bool(false, 'Draw HTF Pivot Lines', group = 'Sweep')
 showHtfPivotLabels = input.bool(true, 'Draw HTF Pivot Labels', group = 'Sweep')
 htfPivotColor      = input.color(color.purple, 'HTF Pivot Line/Label Color', group = 'Sweep')
@@ -168,14 +168,18 @@ var line bearInvalLine   = na
 var line bullInvalLine   = na
 var line bearSweptLine   = na
 var line bullSweptLine   = na
+var line bearPendingLine = na
+var line bullPendingLine = na
 var label bearInvalLbl   = na
 var label bearEntryLbl   = na
 var label bearExtremeLbl = na
 var label bearSweptLbl   = na
+var label bearPendingLbl = na
 var label bullInvalLbl   = na
 var label bullEntryLbl   = na
 var label bullExtremeLbl = na
 var label bullSweptLbl   = na
+var label bullPendingLbl = na
 
 // Outcome markers — one per direction, born at ARM, mutated in place as the
 // setup resolves. `*OmPhase`: 0 = none/resolved, 1 = triggered (armed, pre-
@@ -301,10 +305,8 @@ if barstate.isconfirmed
                             else
                                 sweepBullPrice := na(sweepBullPrice) ? p.price : math.min(sweepBullPrice, p.price)
                             if not na(p.htf_line)
-                                line.set_extend(p.htf_line, extend.none)
-                                line.set_x2(p.htf_line, bar_index)
-                                line.set_style(p.htf_line, line.style_dotted)
-                                line.set_color(p.htf_line, color.new(htfPivotColor, 30))
+                                line.delete(p.htf_line)
+                                p.htf_line := na
                             if not na(p.htf_label)
                                 label.set_text(p.htf_label, '🧹 ' + htfLabel + ' ' + str.tostring(p.price, format.mintick))
                             rlog('>>> HTF SWEEP dir=' + (p.is_high ? 'BEAR' : 'BULL') + ' level=' + str.tostring(p.price, '#.##') + ' time=' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
@@ -608,6 +610,20 @@ if barstate.isconfirmed
             prevLtfClose := bClose
 
 // ============================================================================
+// SHARED CONFIRM-LEVEL + EMA STREAK (pending confirm visuals + status table)
+// ============================================================================
+// chartEma8 + the 2/2 streak drive both the pending confirm line/label and the
+// table; ta.ema must run every bar. bullEff/bearEff = the locked setupLevel, or
+// a previewed level once the streak hits 2/2 before the bar-close lock.
+chartEma8 = ta.ema(close, 8)
+bullBars = na(bullSetupArmBar) ? 0 : bar_index - bullSetupArmBar
+bearBars = na(bearSetupArmBar) ? 0 : bar_index - bearSetupArmBar
+above2 = close > chartEma8 ? (bullBars >= 1 and close[1] > chartEma8[1] ? 2 : 1) : 0
+below2 = close < chartEma8 ? (bearBars >= 1 and close[1] < chartEma8[1] ? 2 : 1) : 0
+bullEff = na(bullState.setupLevel) ? (bullOmPhase == 1 and above2 == 2 ? high : float(na)) : bullState.setupLevel
+bearEff = na(bearState.setupLevel) ? (bearOmPhase == 1 and below2 == 2 ? low : float(na)) : bearState.setupLevel
+
+// ============================================================================
 // INVALIDATION LINES — yellow far-edge line while a setup is live (episode-gated)
 // ============================================================================
 // "Live" follows the EPISODE (armed/tracking or post-confirm MFE watch), not
@@ -624,6 +640,8 @@ if barstate.islast
     bearExtremeLbl := f_del_label(bearExtremeLbl)
     bearSweptLine := f_del_line(bearSweptLine)
     bearSweptLbl := f_del_label(bearSweptLbl)
+    bearPendingLine := f_del_line(bearPendingLine)
+    bearPendingLbl := f_del_label(bearPendingLbl)
     if bearLive and not na(bearSetupFarEdge)
         bearAnchorRaw = bearOmPhase == 2 ? bearState.alertBar : bearSetupArmBar
         bearAnchor = na(bearAnchorRaw) ? bar_index : int(math.max(bearAnchorRaw, bar_index - 5000))
@@ -631,6 +649,9 @@ if barstate.islast
         bearInvalLbl := label.new(bar_index, bearSetupFarEdge, 'HTFPVTSWP invalidated above ' + str.tostring(bearSetupFarEdge, '#.##'), color = na, textcolor = color.yellow, style = label.style_label_lower_left, size = size.small)
         bearSweptLine := line.new(bearAnchor, bearSetupSwept, bar_index, bearSetupSwept, color = color.gray, width = 1, extend = extend.right)
         bearSweptLbl := label.new(bar_index, bearSetupSwept, 'HTFPVTSWP swept ' + htfLabel + ' pivot ' + str.tostring(bearSetupSwept, '#.##') + ' (' + (na(bearSweptPivotTime) ? '—' : str.format_time(bearSweptPivotTime, 'MM/dd HH:mm', TIMEZONE)) + ')', color = na, textcolor = color.gray, style = label.style_label_lower_left, size = size.small)
+        if bearOmPhase == 1 and not na(bearEff)
+            bearPendingLine := line.new(bearAnchor, bearEff, bar_index, bearEff, color = color.new(color.blue, 40), width = 2, extend = extend.right)
+            bearPendingLbl := label.new(bar_index, bearEff, 'HTFPVTSWP confirms short with close below ' + str.tostring(bearEff, '#.##') + '. Resets if close back above 8 EMA.', color = na, textcolor = color.new(color.blue, 40), style = label.style_label_lower_left, size = size.small)
         if bearOmPhase == 2
             bearEntryLbl := label.new(bar_index, bearState.alertEntry, 'HTFPVTSWP confirmed short with close below ' + str.tostring(bearState.alertEntry, '#.##'), color = na, textcolor = dncol, style = label.style_label_lower_left, size = size.small)
             bearExtremeLbl := label.new(bar_index, bearState.alertExtreme, 'HTFPVTSWP extreme ' + str.tostring(bearState.alertExtreme, '#.##') + ' for current short', color = na, textcolor = color.orange, style = label.style_label_upper_left, size = size.small)
@@ -642,6 +663,8 @@ if barstate.islast
     bullExtremeLbl := f_del_label(bullExtremeLbl)
     bullSweptLine := f_del_line(bullSweptLine)
     bullSweptLbl := f_del_label(bullSweptLbl)
+    bullPendingLine := f_del_line(bullPendingLine)
+    bullPendingLbl := f_del_label(bullPendingLbl)
     if bullLive and not na(bullSetupFarEdge)
         bullAnchorRaw = bullOmPhase == 2 ? bullState.alertBar : bullSetupArmBar
         bullAnchor = na(bullAnchorRaw) ? bar_index : int(math.max(bullAnchorRaw, bar_index - 5000))
@@ -649,6 +672,9 @@ if barstate.islast
         bullInvalLbl := label.new(bar_index, bullSetupFarEdge, 'HTFPVTSWP invalidated below ' + str.tostring(bullSetupFarEdge, '#.##'), color = na, textcolor = color.yellow, style = label.style_label_upper_left, size = size.small)
         bullSweptLine := line.new(bullAnchor, bullSetupSwept, bar_index, bullSetupSwept, color = color.gray, width = 1, extend = extend.right)
         bullSweptLbl := label.new(bar_index, bullSetupSwept, 'HTFPVTSWP swept ' + htfLabel + ' pivot ' + str.tostring(bullSetupSwept, '#.##') + ' (' + (na(bullSweptPivotTime) ? '—' : str.format_time(bullSweptPivotTime, 'MM/dd HH:mm', TIMEZONE)) + ')', color = na, textcolor = color.gray, style = label.style_label_upper_left, size = size.small)
+        if bullOmPhase == 1 and not na(bullEff)
+            bullPendingLine := line.new(bullAnchor, bullEff, bar_index, bullEff, color = color.new(color.blue, 40), width = 2, extend = extend.right)
+            bullPendingLbl := label.new(bar_index, bullEff, 'HTFPVTSWP confirms long with close above ' + str.tostring(bullEff, '#.##') + '. Resets if close back below 8 EMA.', color = na, textcolor = color.new(color.blue, 40), style = label.style_label_lower_left, size = size.small)
         if bullOmPhase == 2
             bullEntryLbl := label.new(bar_index, bullState.alertEntry, 'HTFPVTSWP confirmed long with close above ' + str.tostring(bullState.alertEntry, '#.##'), color = na, textcolor = upcol, style = label.style_label_lower_left, size = size.small)
             bullExtremeLbl := label.new(bar_index, bullState.alertExtreme, 'HTFPVTSWP extreme ' + str.tostring(bullState.alertExtreme, '#.##') + ' for current long', color = na, textcolor = color.orange, style = label.style_label_upper_left, size = size.small)
@@ -661,9 +687,8 @@ f_fmt_time(int t) => na(t) ? '—' : str.format_time(t, 'yy/MM/dd HH:mm', TIMEZO
 f_table_pos(string s) =>
     s == 'Top Left' ? position.top_left : s == 'Top Center' ? position.top_center : s == 'Top Right' ? position.top_right : s == 'Middle Left' ? position.middle_left : s == 'Middle Center' ? position.middle_center : s == 'Middle Right' ? position.middle_right : s == 'Bottom Center' ? position.bottom_center : s == 'Bottom Right' ? position.bottom_right : position.bottom_left
 
-// Chart-level 8-EMA + EMA-streak/risk math, shared shape with fvg.pine's table
-// (same 2/2 confirm machine). On the 1m deployment chartEma8 = the 1m 8-EMA.
-chartEma8 = ta.ema(close, 8)
+// Risk-points color band, shared shape with fvg.pine's table (same 2/2 confirm
+// machine). chartEma8 + the EMA streak are computed in the shared block above.
 f_risk_clr(float r) => na(r) ? color.new(color.black, 30) : r > 24 * pointScale ? color.red : r > 16 * pointScale ? color.blue : color.green
 
 var table monitorTable = na
@@ -677,14 +702,6 @@ if showTable and barstate.islast
     isBearActive = bearOmPhase == 2
     isBearPending = bearOmPhase == 1
     anyActivity = isBullActive or isBullPending or isBearActive or isBearPending
-
-    // EMA-streak count toward the 2/2 confirm + previewed setupLevel (fvg.pine parity).
-    bullBars = na(bullSetupArmBar) ? 0 : bar_index - bullSetupArmBar
-    bearBars = na(bearSetupArmBar) ? 0 : bar_index - bearSetupArmBar
-    above2 = close > chartEma8 ? (bullBars >= 1 and close[1] > chartEma8[1] ? 2 : 1) : 0
-    below2 = close < chartEma8 ? (bearBars >= 1 and close[1] < chartEma8[1] ? 2 : 1) : 0
-    bullEff = na(bullState.setupLevel) ? (isBullPending and above2 == 2 ? high : float(na)) : bullState.setupLevel
-    bearEff = na(bearState.setupLevel) ? (isBearPending and below2 == 2 ? low : float(na)) : bearState.setupLevel
 
     anyWatch = bearWatchActive or bullWatchActive
     headerText = anyActivity ? 'ACTIVE' : anyWatch ? 'WATCHING' : 'Idle'

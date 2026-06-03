@@ -36,6 +36,7 @@ trigger_dot_width = input.int(defval = 2, title = 'Trigger Dot Size', minval = 1
 withMultInput = input.float(defval = 0., title = 'With-trend σ (overextension)', minval = 0., step = 0.1, group = 'Alerts', tooltip = '0 = ticker default (NQ 1.5, ES 1.6). Set >0 to override. ES grinds its with-trend band more than NQ, so it needs a wider σ to calm the overextension flood.')
 againstMultInput = input.float(defval = 0., title = 'Counter-trend σ (pullback)', minval = 0., step = 0.1, group = 'Alerts', tooltip = '0 = ticker default (NQ 3.0, ES 2.5). Set >0 to override.')
 debug = input.bool(defval = true, title = 'Debug: show trigger dots', group = 'Alerts')
+alertOnRawTag = input.bool(defval = false, title = 'Fire raw LRCTAG webhook on band tag', group = 'Alerts', tooltip = 'On the source-TF bar close where price tags a σ-band, fire the raw LRCTAG webhook (context/TTS). Off by default: it fires before the pending heads-up and confirmed reversal and shows as a redundant tts_only row on the Alerts page. The pending + confirmed alerts carry the full LRCTAG lifecycle (matching FVGREV cadence). Turn on if you want the band-tag heads-up before confirmation.')
 
 // ---- Reversal (EMA-2/2 confirmation) ----
 revWidthInput = input.float(20.0, 'Invalidation Distance (MES base pts)', minval = 5, maxval = 200, group = 'Reversal', tooltip = 'How far past the band-tag price the far edge sits, in MES base points (auto-scaled 2.5x for NQ → 20 MES = 50 NQ). If price runs this far beyond the tag before the EMA-2/2 reversal confirms, the setup invalidates. (The near edge = the tag price itself; tracking begins immediately, EMA-2/2 does the confirming.)')
@@ -173,11 +174,11 @@ channel_bottom_c = cY2 - cDev * devlen
 ctx = '|' + syminfo.ticker + '|'
 tail = '|' + srcTfInput + '|' + str.tostring(cClose, '#.##') + '|' + slope_dir_c + '|' + str.tostring(trend_strength_c, '#.###') + '|' + str.tostring(cY2, '#.##') + '|' + str.tostring(cDev, '#.##') + '|' + str.tostring(channel_top_c, '#.##') + '|' + str.tostring(channel_bottom_c, '#.##')
 
-if fire_upper
+if fire_upper and alertOnRawTag
     string upperPayload = 'LRCTAG' + ctx + 'bearish|' + str.tostring(dev_upper_c, '#.##') + '|upper|' + str.tostring(upper_mult_c, '#.##') + tail
     alert(upperPayload, alert.freq_once_per_bar)
     utils.log_trade_alert(use_csv_logging, 'All', 0, 0, upperPayload, srcTime)
-if fire_lower
+if fire_lower and alertOnRawTag
     string lowerPayload = 'LRCTAG' + ctx + 'bullish|' + str.tostring(dev_lower_c, '#.##') + '|lower|' + str.tostring(lower_mult_c, '#.##') + tail
     alert(lowerPayload, alert.freq_once_per_bar)
     utils.log_trade_alert(use_csv_logging, 'All', 0, 0, lowerPayload, srcTime)
@@ -271,6 +272,8 @@ var bool  bullOmMfeHit   = false
 // where the setup dies. Cleared when no setup in that direction.
 var line bearInvalLine = na
 var line bullInvalLine = na
+var line bearPendingLine = na
+var line bullPendingLine = na
 
 // Text labels on the lines (entry / extreme / invalidation), all prefixed with
 // the LRCTAG acronym so they're visually distinct when this indicator shares a
@@ -281,6 +284,8 @@ var label bearExtremeLbl = na
 var label bullInvalLbl   = na
 var label bullEntryLbl   = na
 var label bullExtremeLbl = na
+var label bearPendingLbl = na
+var label bullPendingLbl = na
 
 // Pine forbids reassigning script globals inside a function. Mirror fvg.pine's
 // f_clear_box/f_clear_label pattern: the helper deletes the passed object and
@@ -590,6 +595,20 @@ if barstate.isconfirmed
             prevLtfClose := bClose
 
 // ============================================================================
+// SHARED CONFIRM-LEVEL + EMA STREAK (pending confirm visuals + status table)
+// ============================================================================
+// chartEma8 + the 2/2 streak drive both the pending confirm line/label and the
+// table; ta.ema must run every bar. bullEff/bearEff = the locked setupLevel, or
+// a previewed level once the streak hits 2/2 before the bar-close lock.
+chartEma8 = ta.ema(close, 8)
+bullBars = na(bullSetupArmBar) ? 0 : bar_index - bullSetupArmBar
+bearBars = na(bearSetupArmBar) ? 0 : bar_index - bearSetupArmBar
+above2 = close > chartEma8 ? (bullBars >= 1 and close[1] > chartEma8[1] ? 2 : 1) : 0
+below2 = close < chartEma8 ? (bearBars >= 1 and close[1] < chartEma8[1] ? 2 : 1) : 0
+bullEff = na(bullState.setupLevel) ? (bullOmPhase == 1 and above2 == 2 ? high : float(na)) : bullState.setupLevel
+bearEff = na(bearState.setupLevel) ? (bearOmPhase == 1 and below2 == 2 ? low : float(na)) : bearState.setupLevel
+
+// ============================================================================
 // INVALIDATION LINES — yellow line at the far edge while a setup is live.
 // Drawn on the last bar (like the channel), redrawn each tick. A setup is
 // "live" in a direction when tracking (dir != 0) or an alert is active; the
@@ -607,6 +626,8 @@ if barstate.islast
     bearInvalLbl := f_del_label(bearInvalLbl)
     bearEntryLbl := f_del_label(bearEntryLbl)
     bearExtremeLbl := f_del_label(bearExtremeLbl)
+    bearPendingLine := f_del_line(bearPendingLine)
+    bearPendingLbl := f_del_label(bearPendingLbl)
     if bearLive and not na(bearSetupFarEdge)
         // Clamp the left anchor: a long tracking episode can still arm thousands
         // of 1m bars back, past line.new's distance cap. The line is horizontal +
@@ -615,6 +636,9 @@ if barstate.islast
         bearInvalAnchor = na(bearInvalAnchorRaw) ? bar_index : int(math.max(bearInvalAnchorRaw, bar_index - 5000))
         bearInvalLine := line.new(bearInvalAnchor, bearSetupFarEdge, bar_index, bearSetupFarEdge, color = color.yellow, width = 2, extend = extend.right)
         bearInvalLbl := label.new(bar_index, bearSetupFarEdge, 'LRCTAG invalidated above ' + str.tostring(bearSetupFarEdge, '#.##'), color = na, textcolor = color.yellow, style = label.style_label_lower_left, size = size.small)
+        if bearOmPhase == 1 and not na(bearEff)
+            bearPendingLine := line.new(bearInvalAnchor, bearEff, bar_index, bearEff, color = color.new(color.blue, 40), width = 2, extend = extend.right)
+            bearPendingLbl := label.new(bar_index, bearEff, 'LRCTAG confirms short with close below ' + str.tostring(bearEff, '#.##') + '. Resets if close back above 8 EMA.', color = na, textcolor = color.new(color.blue, 40), style = label.style_label_lower_left, size = size.small)
         if bearOmPhase == 2
             bearEntryLbl := label.new(bar_index, bearState.alertEntry, 'LRCTAG confirmed short with close below ' + str.tostring(bearState.alertEntry, '#.##'), color = na, textcolor = dncol, style = label.style_label_lower_left, size = size.small)
             bearExtremeLbl := label.new(bar_index, bearState.alertExtreme, 'LRCTAG extreme ' + str.tostring(bearState.alertExtreme, '#.##') + ' for current short', color = na, textcolor = color.orange, style = label.style_label_upper_left, size = size.small)
@@ -624,11 +648,16 @@ if barstate.islast
     bullInvalLbl := f_del_label(bullInvalLbl)
     bullEntryLbl := f_del_label(bullEntryLbl)
     bullExtremeLbl := f_del_label(bullExtremeLbl)
+    bullPendingLine := f_del_line(bullPendingLine)
+    bullPendingLbl := f_del_label(bullPendingLbl)
     if bullLive and not na(bullSetupFarEdge)
         bullInvalAnchorRaw = bullOmPhase == 2 ? bullState.alertBar : bullSetupArmBar
         bullInvalAnchor = na(bullInvalAnchorRaw) ? bar_index : int(math.max(bullInvalAnchorRaw, bar_index - 5000))
         bullInvalLine := line.new(bullInvalAnchor, bullSetupFarEdge, bar_index, bullSetupFarEdge, color = color.yellow, width = 2, extend = extend.right)
         bullInvalLbl := label.new(bar_index, bullSetupFarEdge, 'LRCTAG invalidated below ' + str.tostring(bullSetupFarEdge, '#.##'), color = na, textcolor = color.yellow, style = label.style_label_upper_left, size = size.small)
+        if bullOmPhase == 1 and not na(bullEff)
+            bullPendingLine := line.new(bullInvalAnchor, bullEff, bar_index, bullEff, color = color.new(color.blue, 40), width = 2, extend = extend.right)
+            bullPendingLbl := label.new(bar_index, bullEff, 'LRCTAG confirms long with close above ' + str.tostring(bullEff, '#.##') + '. Resets if close back below 8 EMA.', color = na, textcolor = color.new(color.blue, 40), style = label.style_label_lower_left, size = size.small)
         if bullOmPhase == 2
             bullEntryLbl := label.new(bar_index, bullState.alertEntry, 'LRCTAG confirmed long with close above ' + str.tostring(bullState.alertEntry, '#.##'), color = na, textcolor = upcol, style = label.style_label_lower_left, size = size.small)
             bullExtremeLbl := label.new(bar_index, bullState.alertExtreme, 'LRCTAG extreme ' + str.tostring(bullState.alertExtreme, '#.##') + ' for current long', color = na, textcolor = color.orange, style = label.style_label_upper_left, size = size.small)
@@ -641,9 +670,8 @@ f_fmt_time(int t) => na(t) ? '—' : str.format_time(t, 'yy/MM/dd HH:mm', 'Ameri
 f_table_pos(string s) =>
     s == 'Top Left' ? position.top_left : s == 'Top Center' ? position.top_center : s == 'Top Right' ? position.top_right : s == 'Middle Left' ? position.middle_left : s == 'Middle Center' ? position.middle_center : s == 'Middle Right' ? position.middle_right : s == 'Bottom Center' ? position.bottom_center : s == 'Bottom Right' ? position.bottom_right : position.bottom_left
 
-// Chart-level 8-EMA + EMA-streak/risk math, shared shape with fvg.pine's table
-// (same 2/2 confirm machine). On the 1m deployment chartEma8 = the 1m 8-EMA.
-chartEma8 = ta.ema(close, 8)
+// Risk-points color band, shared shape with fvg.pine's table (same 2/2 confirm
+// machine). chartEma8 + the EMA streak are computed in the shared block above.
 f_risk_clr(float r) => na(r) ? color.new(color.black, 30) : r > 24 * pointScale ? color.red : r > 16 * pointScale ? color.blue : color.green
 
 var table monitorTable = na
@@ -660,16 +688,6 @@ if showTable and barstate.islast
     isBearActive = bearOmPhase == 2
     isBearPending = bearOmPhase == 1
     anyActivity = isBullActive or isBullPending or isBearActive or isBearPending
-
-    // EMA-streak count toward the 2/2 confirm + previewed setupLevel (fvg.pine
-    // parity — preview because update_tracking only locks setupLevel at bar close
-    // while the streak flips 2/2 on the live tick).
-    bullBars = na(bullSetupArmBar) ? 0 : bar_index - bullSetupArmBar
-    bearBars = na(bearSetupArmBar) ? 0 : bar_index - bearSetupArmBar
-    above2 = close > chartEma8 ? (bullBars >= 1 and close[1] > chartEma8[1] ? 2 : 1) : 0
-    below2 = close < chartEma8 ? (bearBars >= 1 and close[1] < chartEma8[1] ? 2 : 1) : 0
-    bullEff = na(bullState.setupLevel) ? (isBullPending and above2 == 2 ? high : float(na)) : bullState.setupLevel
-    bearEff = na(bearState.setupLevel) ? (isBearPending and below2 == 2 ? low : float(na)) : bearState.setupLevel
 
     headerText = anyActivity ? 'ACTIVE' : 'Idle'
     headerBg = anyActivity ? color.new(color.green, 60) : color.new(color.gray, 60)
