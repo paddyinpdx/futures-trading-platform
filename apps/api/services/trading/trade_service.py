@@ -4004,7 +4004,7 @@ class TradeService:
             )
             return False
         if unreflected:
-            order_ids = sorted({str(f.get("order_id")) for f in unreflected})
+            order_ids = sorted({str(f.get("ibkr_order_id")) for f in unreflected})
             msg = (
                 f"Position guard ABORTED {context} for trade {trade_id}: "
                 f"{len(unreflected)} bracket fill(s) on order_ids={order_ids} are "

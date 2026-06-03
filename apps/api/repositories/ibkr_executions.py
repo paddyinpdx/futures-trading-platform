@@ -228,17 +228,23 @@ class IbkrExecutionsRepository(BaseRepository):
         clauses: list[str] = []
         args: list[object] = []
         # Bracket-not-terminal predicate: there exists a still-alive leg
-        # (SL or TP) at broker for the bracket the fill belongs to.
+        # (SL or TP) at broker for the SAME bracket the fill belongs to (the
+        # `ko_match` bracket `b`, bound in `joins` below). Scoping this to the
+        # fill's own bracket — not the whole trade — is load-bearing: on a
+        # partially-closed trade the closed bracket's already-reconciled TP fill
+        # would otherwise match the SURVIVING bracket's live legs and read as
+        # mid-flight forever, blocking every manual close (prod trade 89194921,
+        # 2026-06-03). A fill on a fully-terminal bracket is reflected; only a
+        # fill whose own bracket still has a live sibling (the cancel event not
+        # yet processed) is genuinely unreflected.
         clauses.append(
             """
             EXISTS (
                 SELECT 1
-                FROM keryx_brackets b
-                JOIN keryx_orders ko_alive
-                  ON ko_alive.bracket_id = b.id
-                  AND ko_alive.order_role IN ('stop_loss', 'take_profit')
+                FROM keryx_orders ko_alive
                 JOIN ibkr_orders o ON o.ibkr_order_id = ko_alive.ibkr_order_id
-                WHERE b.trade_id = e.keryx_trade_id
+                WHERE ko_alive.bracket_id = b.id
+                  AND ko_alive.order_role IN ('stop_loss', 'take_profit')
                   AND o.status IN ('Submitted', 'PreSubmitted', 'PendingSubmit', 'ApiPending')
             )
             """.strip()

@@ -281,9 +281,14 @@ class TradeRepository(BaseRepository):
     # The sl_display/tp1/tp2 LATERALs COALESCE the broker mirror (ibkr_orders)
     # over Keryx intent (keryx_orders) so operator IBKR-mobile edits — which
     # land in ibkr_orders only — reach the trade card. The transformer overlays
-    # these onto exit_settings.targets[] by tp_rank (i+1). The identical overlay
-    # also lives in get_open_trades_by_ticker (the monitoring hot path); keep
-    # the two in sync.
+    # these onto exit_settings.targets[] by tp_rank (i+1). sl_display prefers
+    # broker-alive SL legs (a partial close cancels the filled bracket's SL,
+    # leaving only the surviving bracket's stop armed — and operator edits hit
+    # that live leg) and falls back to oldest only when none are alive. The
+    # identical overlay + alive-preference also lives in get_open_trades_by_ticker
+    # (the monitoring hot path); keep the two in sync. Repro for the SL drift:
+    # prod trade 89194921 (2026-06-03) — the dashboard showed the closed
+    # bracket's stale stop while the operator's edit armed the surviving one.
     _TRADE_SELECT = """
         SELECT
             t.*,
@@ -326,7 +331,15 @@ class TradeRepository(BaseRepository):
             FROM keryx_orders ko
             LEFT JOIN ibkr_orders io ON io.ibkr_order_id = ko.ibkr_order_id
             WHERE ko.trade_id = t.id AND ko.order_role = 'stop_loss'
-            ORDER BY ko.created_at ASC
+            ORDER BY
+                CASE
+                    WHEN io.status IN (
+                        'Submitted', 'PreSubmitted',
+                        'PendingSubmit', 'ApiPending'
+                    ) THEN 0
+                    ELSE 1
+                END,
+                ko.created_at ASC
             LIMIT 1
         ) sl_display ON true
         LEFT JOIN LATERAL (

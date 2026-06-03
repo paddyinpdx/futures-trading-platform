@@ -1963,3 +1963,104 @@ class TestDirectionChangeOpenRace:
         )
 
         assert _fake_position(fake) == 1, "no short entry should have reached the broker"
+
+
+# =====================================================================
+# PARTIAL-CLOSED TRADE MANAGEMENT — regression for prod trade 89194921
+# (2026-06-03). A 2-bracket trade where one bracket TP-filled (its sibling
+# SL auto-cancelled) and the OTHER bracket stayed open. Two distinct bugs
+# bit the surviving bracket:
+#
+#   1. The dashboard SL panel kept showing the closed bracket's stale,
+#      now-cancelled stop instead of the surviving bracket's edited one.
+#      The monitoring read (get_open_trades_by_ticker) was already fixed
+#      to prefer broker-alive SL legs (trade bf2452b0), but the dashboard
+#      _TRADE_SELECT LATERAL still did `ORDER BY ko.created_at ASC LIMIT 1`,
+#      so the two read paths disagreed and the card stayed stale.
+#   2. Every manual close 409'd. The unreflected-fills position guard's
+#      "bracket not terminal" EXISTS was scoped to the whole trade, so the
+#      closed bracket's already-reconciled TP fill perpetually matched the
+#      surviving bracket's still-live legs — the guard read it as a
+#      mid-flight fill and aborted the close.
+# =====================================================================
+
+
+async def _partial_close_via_tp(
+    client: httpx.AsyncClient, fake: Any, main: Any, *, stop: float = 28900.00
+) -> str:
+    """Open+fill a 2-contract long, then fill the OLDEST bracket's TP so its
+    sibling SL auto-cancels. Leaves the trade open with remaining=1 living
+    entirely on the surviving (younger) bracket. Returns the trade_id."""
+    trade_id = await _open_and_fill(
+        client,
+        fake,
+        main,
+        price=28937.00,
+        quantity=2,
+        stop=stop,
+        targets=[{"points": 10, "quantity": 1}, {"points": 25, "quantity": 1}],
+    )
+    tp_oids = await _order_ids(main, trade_id, "take_profit")
+    assert len(tp_oids) == 2, tp_oids
+    # tp_oids is sorted by orderId; [0] is the first-created bracket — the one
+    # the buggy `ORDER BY created_at ASC` dashboard LATERAL latches onto.
+    fake.fill_order(tp_oids[0], price=28947.00)
+    remaining = await _poll(lambda: _trade_remaining(main, trade_id), lambda r: r == 1)
+    assert remaining == 1, remaining
+    assert await _trade_status(main, trade_id) == "open"
+    return trade_id
+
+
+class TestPartialClosedTradeManagement:
+    async def test_stop_edit_after_partial_close_shows_on_dashboard(self, app):
+        """RED before fix: after one bracket TP-closes, editing the stop moves
+        only the surviving bracket's SL, but the dashboard card keeps showing
+        the closed bracket's stale stop. GREEN once the _TRADE_SELECT sl_display
+        LATERAL prefers broker-alive SL legs (matching the monitoring path)."""
+        client, fake, main = app
+        trade_id = await _partial_close_via_tp(client, fake, main, stop=28900.00)
+
+        new_stop = 28925.00
+        r = await client.patch(
+            f"/trades/{trade_id}/price-stop-loss",
+            json={"price_stop_loss": new_stop},
+        )
+        assert r.status_code == 200, r.text
+
+        # The surviving bracket's SL is the only live one; the closed bracket's
+        # SL keeps its stale 28900 intent. The dashboard read must surface the
+        # armed stop the operator is actually protected by.
+        got = await client.get("/trades/open", params={"exclude_backtest": True})
+        assert got.status_code == 200, got.text
+        card = next(t for t in got.json()["trades"] if t["id"] == trade_id)
+        assert card["stop"]["price"] == pytest.approx(new_stop), (
+            "dashboard SL panel shows the closed bracket's stale stop, not the "
+            "surviving bracket's edited one",
+            card["stop"],
+        )
+
+    async def test_manual_close_after_partial_close_succeeds(self, app):
+        """RED before fix: the closed bracket's already-reflected TP fill trips
+        the unreflected-fills guard (its 'not terminal' EXISTS is trade-scoped),
+        so the manual close 409s. GREEN once the EXISTS is scoped to the fill's
+        OWN bracket — a fully-terminal bracket no longer blocks the close."""
+        client, fake, main = app
+        trade_id = await _partial_close_via_tp(client, fake, main)
+        await _seed_db_price(main, "MNQ", 28945.00)
+        fake.reset_call_counts()
+
+        r = await client.post(f"/trades/{trade_id}/close")
+        assert r.status_code == 202, ("partial-closed trade must be closeable", r.text)
+        assert r.json()["status"] == "closing"
+        assert fake.calls["place"] == 1, ("exactly one MKT exit for the remainder", fake.calls)
+
+        # The guard never logged an abort — the close went through cleanly.
+        logs = await _trade_logs(main, trade_id)
+        assert not any("Position guard ABORTED" in line for line in logs), logs
+
+        exit_oids = await _order_ids(main, trade_id, "exit")
+        assert exit_oids, "no exit orderId recorded"
+        for oid in exit_oids:
+            fake.fill_order(oid, price=28945.00)
+        status = await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "closed")
+        assert status == "closed", status
