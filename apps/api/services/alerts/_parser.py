@@ -258,6 +258,7 @@ def is_context_alert(message: str) -> bool:
         "SMCREV",
         "LRCTAG",
         "HTFPVTSWP",
+        "ADZX",
         "HEARTBEAT",
     }
 

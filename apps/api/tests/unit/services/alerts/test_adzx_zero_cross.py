@@ -132,3 +132,18 @@ def test_adzx_is_registered_informational_only():
     # Attributed to the PB_WEIGHTED_AD heartbeat, registered on SPX 5m.
     assert SOURCE_TO_INDICATOR["ADZX"] == "PB_WEIGHTED_AD"
     assert INDICATOR_REGISTRY["PB_WEIGHTED_AD"] == ("SPX", "5")
+
+
+def test_adzx_routes_to_trade_stream():
+    # TTS-only sources still ride the TRADE stream (handle_trade_alert routes
+    # them); they're only "TTS-only" in the qualifier short-circuit sense.
+    # Both routing whitelists must include ADZX or the webhook publishes it to
+    # the level/context stream and the context parser warns "unknown context
+    # alert type" (the 2026-06-03 prod regression).
+    from shared.alert_constants import TRADE_ALERT_SOURCES, get_alert_type
+
+    from services.alerts._parser import is_context_alert
+
+    assert "ADZX" in TRADE_ALERT_SOURCES
+    assert get_alert_type("ADZX|044400|SPX|bearish|7562.85|unweighted|-127.32|-11|5|x") == "trade"
+    assert is_context_alert("ADZX|044400|SPX|bearish|7562.85|unweighted|-127.32|-11|5|x") is False
