@@ -61,9 +61,30 @@ class TestPadTwoReal:
         out = pad_targets_with_placeholders([_real(60.0, 1), _real(30.0, 1)], 2)
         assert [t["points"] for t in out] == [30.0, 60.0]
 
-    def test_two_real_qty_sum_mismatch_raises(self):
-        with pytest.raises(ValueError, match="partition mismatch"):
-            pad_targets_with_placeholders([_real(30.0, 1), _real(60.0, 2)], 2)
+    def test_two_real_qty_sum_matches_preserves_user_split(self):
+        # A configured split that already partitions position_qty is kept as-is.
+        out = pad_targets_with_placeholders([_real(30.0, 1), _real(60.0, 2)], 3)
+        assert [t["points"] for t in out] == [30.0, 60.0]
+        assert [t["quantity"] for t in out] == [1, 2]
+
+    def test_two_real_qty_under_position_auto_distributes(self):
+        # THE qty>2 BUG: a 3-contract trade with the default 2-TP config (1+1=2)
+        # under-covers. Must distribute 3 across the two existing legs (nearer
+        # leg gets the ceil) → 2 + 1, with NO naked/uncovered contract.
+        out = pad_targets_with_placeholders([_real(30.0, 1), _real(60.0, 1)], 3)
+        assert [t["points"] for t in out] == [30.0, 60.0]
+        assert [t["quantity"] for t in out] == [2, 1]
+        assert sum(int(t["quantity"]) for t in out) == 3
+
+    def test_two_real_qty4_distributes_two_two(self):
+        out = pad_targets_with_placeholders([_real(30.0, 1), _real(60.0, 1)], 4)
+        assert [t["quantity"] for t in out] == [2, 2]
+
+    def test_two_real_qty_over_position_auto_distributes(self):
+        # Over-provisioned (sum 3 > position 2) caps to a 2-contract partition.
+        out = pad_targets_with_placeholders([_real(30.0, 1), _real(60.0, 2)], 2)
+        assert [t["quantity"] for t in out] == [1, 1]
+        assert sum(int(t["quantity"]) for t in out) == 2
 
     def test_two_real_with_remainder_dropped(self):
         # The qty=0 'remainder' sentinel is vestigial in the native-bracket model

@@ -61,6 +61,7 @@ from repositories.trades import PartialExitInput
 from schemas.system_config import SystemConfig
 from services.trading._placeholder_tp import (
     enforce_bracket_invariant,
+    pad_targets_with_placeholders,
 )
 from schemas.trading_profiles import (
     ExitSettings,
@@ -3489,6 +3490,18 @@ class TradeService:
                     cast(dict[str, object], exit_settings_resolved), trade_quantity
                 ),
             )
+        elif backtest_run_id is not None and exit_settings_resolved is not None:
+            # Backtest parity: distribute trade_quantity across the resolved TP legs
+            # so every contract is covered, matching the live bracket. Without this,
+            # an N>2 trade whose TP qtys sum to < N left the surplus contracts with
+            # no target — they rode to forced-flat, inflating backtest P&L (the qty>2
+            # bug). Stop handling is the monitor's job in backtest, so we skip the
+            # full invariant's stop-price requirement and only normalize targets.
+            _bt_targets = exit_settings_resolved.get("targets")
+            if isinstance(_bt_targets, list) and _bt_targets:
+                exit_settings_resolved["targets"] = pad_targets_with_placeholders(
+                    _bt_targets, trade_quantity
+                )
 
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 

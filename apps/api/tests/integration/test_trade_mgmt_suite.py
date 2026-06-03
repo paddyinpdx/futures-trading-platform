@@ -300,6 +300,33 @@ async def _order_ids(main: Any, trade_id: str, role: str) -> list[int]:
     return [int(r["ibkr_order_id"]) for r in rows]
 
 
+async def _set_capacity(client: httpx.AsyncClient, n: int) -> None:
+    """Raise the DEFAULT profile's per-trade quantity AND the RTH/overnight
+    contract caps to ``n`` so an n-contract open clears both the per-trade and
+    margin guards. Applied via PATCH (takes effect immediately)."""
+    got = await client.get("/trading-profiles/DEFAULT")
+    assert got.status_code == 200, got.text
+    settings = got.json()["settings"]
+    settings["position"]["quantity"] = n
+    settings["management"]["max_open_contracts_rth"] = n
+    settings["management"]["max_open_contracts_overnight"] = n
+    r = await client.patch("/trading-profiles/DEFAULT", json={"settings": settings})
+    assert r.status_code == 200, r.text
+
+
+async def _role_qty_sum(main: Any, trade_id: str, role: str) -> int:
+    """Sum of intended_quantity across a trade's keryx_orders legs for ``role``
+    — i.e. how many contracts the broker bracket covers for that role."""
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT intended_quantity FROM keryx_orders WHERE trade_id = $1 AND order_role = $2",
+            UUID(trade_id),
+            role,
+        )
+    return sum(int(r["intended_quantity"]) for r in rows)
+
+
 async def _trade_status(main: Any, trade_id: str) -> str | None:
     pool = main._get_db_pool()
     async with pool.acquire() as conn:
@@ -511,6 +538,33 @@ class TestOpenTrade:
         assert body.get("status") in ("opened", "pending")
         # 2 brackets × 3 legs = 6 placeOrder calls.
         assert fake.calls["place"] == 6, fake.calls
+
+    async def test_market_open_qty3_covers_all_three_contracts(self, app):
+        """qty>2 bug regression: a 3-contract open whose two TP legs sum to only
+        2 must still bracket all 3 contracts at the broker — the surplus contract
+        is distributed across the two existing legs, never left naked.
+
+        Pre-fix, enforce_bracket_invariant raised "partition mismatch" on the
+        qty=3 / tp(1+1) combo, so the open failed outright; the silent-naked
+        variant showed up in backtests (the qty=4 mirage). Both legs (TP and SL)
+        must cover exactly 3 contracts."""
+        client, fake, main = app
+        await _seed_price(client, "MNQ", 28937.00)
+        await _set_capacity(client, 3)
+        try:
+            trade_id = await _open_and_fill(
+                client,
+                fake,
+                main,
+                quantity=3,
+                targets=[{"points": 10, "quantity": 1}, {"points": 25, "quantity": 1}],
+            )
+            tp_qty = await _role_qty_sum(main, trade_id, "take_profit")
+            sl_qty = await _role_qty_sum(main, trade_id, "stop_loss")
+            assert tp_qty == 3, f"TP coverage {tp_qty} != 3 — a contract is naked"
+            assert sl_qty == 3, f"stop coverage {sl_qty} != 3 — a contract is unprotected"
+        finally:
+            await _set_capacity(client, 2)
 
     async def test_open_with_no_price_never_reaches_broker(self, app):
         """Sad: no market price → rejected, ZERO broker calls.

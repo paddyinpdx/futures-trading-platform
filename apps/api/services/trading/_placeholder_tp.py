@@ -91,13 +91,17 @@ def pad_targets_with_placeholders(
         )
 
     if len(real) == 2:
+        real.sort(key=lambda t: float(t.get("points", 0.0)))
         total = sum(int(t.get("quantity", 0)) for t in real)
         if total != position_qty:
-            raise ValueError(
-                f"TP qty partition mismatch: sum(real_targets.qty)={total}, "
-                f"position_qty={position_qty}. Real targets must partition the position."
-            )
-        real.sort(key=lambda t: float(t.get("points", 0.0)))
+            # Auto-distribute position_qty across the two existing TP legs (nearer
+            # leg gets the ceil) instead of rejecting. Lets an N>2 trade — or any
+            # position_qty that doesn't match the configured tp1_qty/tp2_qty split
+            # — bracket cleanly: the two TP price levels are preserved, only the
+            # per-leg quantities are reassigned so they partition position_qty.
+            # A split that already partitions position_qty is left untouched above.
+            real[0]["quantity"] = (position_qty + 1) // 2
+            real[1]["quantity"] = position_qty // 2
         return real
 
     if len(real) == 1:
