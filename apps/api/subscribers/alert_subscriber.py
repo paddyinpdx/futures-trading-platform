@@ -421,6 +421,7 @@ class AlertQualifierSubscriber:
         # =======================================================================
         if _is_confirmed_reversal(event) and event.source in HTF_MEAN_REVERSION_SOURCES:
             from services.alerts._htf_reversion_gates import (
+                direction_blocks,
                 fvg_overlap_blocks,
                 source_dedup_blocks,
             )
@@ -437,7 +438,9 @@ class AlertQualifierSubscriber:
             )
             _htf_skip: Optional[str] = None
             if _src_cfg is not None and event.direction:
-                if await fvg_overlap_blocks(
+                if direction_blocks(_src_cfg.enabled_directions, event.direction):
+                    _htf_skip = "direction_filtered"
+                elif await fvg_overlap_blocks(
                     db_pool,
                     ticker=event.ticker,
                     direction=event.direction,

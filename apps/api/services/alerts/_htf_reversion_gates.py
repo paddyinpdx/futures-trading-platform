@@ -25,6 +25,15 @@ from repositories.trades import TradeRepository
 from services.trading._dir_change_filter import HTF_MEAN_REVERSION_SOURCES
 
 
+def direction_blocks(enabled_directions: list[str], direction: str) -> bool:
+    """True if this source may not open in the alert's direction.
+
+    Exploits the HTF directional skew — e.g. LRCTAG longs are near-dead-weight
+    while shorts carry the edge, so a bear-only config blocks bullish reversals.
+    """
+    return direction not in enabled_directions
+
+
 async def fvg_overlap_blocks(
     db_pool: asyncpg.Pool,
     *,

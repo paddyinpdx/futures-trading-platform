@@ -298,6 +298,10 @@ class QualificationSettings(BaseModel):
     gates: TradeGatesSettings = Field(default_factory=TradeGatesSettings)
 
 
+def _both_directions() -> list[Literal["bullish", "bearish"]]:
+    return ["bullish", "bearish"]
+
+
 class HTFMeanReversionAlertConfig(AlertTypeConfig):
     """Per-source config for an HTF mean-reversion trade-opening source
     (LRCTAG or HTFPVTSWP).
@@ -317,6 +321,12 @@ class HTFMeanReversionAlertConfig(AlertTypeConfig):
     """
 
     enabled: bool = Field(False, description="Enable this HTF reversion source for trading.")
+    enabled_directions: list[Literal["bullish", "bearish"]] = Field(
+        default_factory=_both_directions,
+        description="Which reversal directions this source may open. Default both. "
+        "Use to exploit the HTF directional skew (e.g. bear-only when bull "
+        "reversals are near-dead-weight). Empty list disables both directions.",
+    )
     fvg_overlap_lookback_hr: float = Field(
         2.0,
         ge=0,
