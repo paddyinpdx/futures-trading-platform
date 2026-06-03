@@ -71,6 +71,8 @@ ACRONYM_SPEECH = {
     "LOD": "Low of Day",
     "ATH": "All-Time High",
     "ATL": "All-Time Low",
+    "HTFPVTSWP": "High Time Frame Pivot Sweep",
+    "LRCTAG": "Linear Regression Channel Tag",
 }
 
 # Icons configuration

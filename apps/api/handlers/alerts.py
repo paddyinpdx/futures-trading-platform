@@ -366,10 +366,13 @@ async def handle_trade_alert(
 
             if await tts_enabled("tts_manual_alerts"):
                 announce(clean_message, icons="📌")
-            # Pending alerts get a pushover heads-up too — except FVGREV,
-            # which is TTS-only by operator preference (the desk-time pending
-            # FVGREV cadence is high enough that phone buzzes become noise).
-            if message.startswith("Pending ") and "FVGREV" not in message:
+            # Pending alerts get a pushover heads-up too — except the reversal
+            # sources (FVGREV, HTFPVTSWP, LRCTAG), which are TTS-only by operator
+            # preference (their pending cadence is high enough that phone buzzes
+            # become noise).
+            if message.startswith("Pending ") and not any(
+                s in message for s in ("FVGREV", "HTFPVTSWP", "LRCTAG")
+            ):
                 await send_push(title="Pending Alert", message=clean_message, channel="alerts")
             if is_p1:
                 await send_push(
