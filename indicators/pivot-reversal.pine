@@ -1,5 +1,5 @@
 //@version=6
-import paddyinpdx/PBUtilsLib/51 as utils
+import paddyinpdx/PBUtilsLib/53 as utils
 indicator('PB Pivot Reversal', overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500)
 
 // ============================================================================
@@ -38,6 +38,8 @@ confirmSidesInput = input.string('both', 'Confirm Sides', options = ['bullish', 
 alertOnPending    = input.bool(true, 'Fire pending alert on setup', group = 'Reversal')
 showTable         = input.bool(true, 'Show Status Table', group = 'Reversal')
 tablePosInput     = input.string('Bottom Left', 'Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Reversal')
+showHistAlerts = input.bool(false, 'Show Historical Alerts', group = 'Reversal', tooltip = 'Add a second table listing the last 20 confirmed HTFPVTSWP reversals (time · direction@entry · TVID), newest first. Meant for the 1m chart, where the reversal feed is complete — the history is incomplete/unreliable on 1H+ charts for the same reason the outcome markers are (the 1m sub-bar feed is truncated above 1m).')
+histTablePosInput = input.string('Bottom Right', 'History Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Reversal')
 showOutcomeMarkers = input.bool(true, 'Show Outcome Markers', group = 'Reversal', tooltip = 'Per-trigger triangle markers that evolve as the setup resolves, for scanning historical outcomes. Hollow △/▽ = triggered (not yet confirmed); filled ▲/▼ = confirmed trade alert. Color: dim dir-color = triggered; bright dir-color = confirmed; light-blue = invalidated before confirm; orange = confirmed but invalidated without ever reaching the MFE threshold (a dud). Up glyph below bar = long (pivot-low sweep); down glyph above bar = short (pivot-high sweep).')
 mfeThreshInput    = input.float(20.0, 'Outcome MFE Threshold (MES base pts)', minval = 1, group = 'Reversal', tooltip = 'Max-favorable-excursion a confirmed alert must reach (auto-scaled 2.5x for NQ) to NOT be flagged orange when later invalidated. 20 MES = 50 NQ.')
 
@@ -72,6 +74,14 @@ allowBear = confirmSidesInput == 'bearish' or confirmSidesInput == 'both'
 
 chartTfLabel = timeframe.period
 htfLabel = sweepTfInput == '60' ? '1H' : sweepTfInput == '240' ? '4H' : sweepTfInput + 'm'
+
+// On 1H+ chart TFs the indicator is visual-only: keep the HTF pivot lines/labels,
+// but skip the 1m breach/reversal kernel, its outcome markers, all alerts, the
+// status table, and the history table. The 1m sub-bar feed
+// (request.security_lower_tf) is truncated above 1m, so anything derived from it
+// is unreliable — the canonical alerting instance runs on the 1m chart. Mirrors
+// fvg.pine / linear-regression-channel.pine's visualOnly.
+visualOnly = timeframe.in_seconds() >= 3600
 
 OM_BLUE = color.new(#29b6f6, 0)
 
@@ -159,6 +169,15 @@ var int   bullSweptPivotTime = na
 var int   bullSetupArmBar    = na
 var string bullAlertId       = na
 var int   bullAlertCommitTime = na
+
+// ---- Historical-alert ring buffer (last 20 confirmed reversals) ----
+// Caller-owned arrays; pushed at each confirm, rendered newest-first by
+// utils.render_hist_table. Accurate only on a 1m chart (complete sub-bar feed).
+var array<int>    histTime  = array.new<int>()
+var array<bool>   histLong  = array.new<bool>()
+var array<float>  histEntry = array.new<float>()
+var array<string> histId    = array.new<string>()
+HIST_MAX = 20
 
 var line bearEntryLine   = na
 var line bearExtremeLine = na
@@ -258,7 +277,7 @@ if barstate.isconfirmed
 // ============================================================================
 float sweepBullPrice = na
 float sweepBearPrice = na
-if barstate.isconfirmed
+if barstate.isconfirmed and not visualOnly
     ltfSize = array.size(ltfClose)
     if ltfSize > 0
         for li = 0 to ltfSize - 1
@@ -523,6 +542,7 @@ if barstate.isconfirmed
                 bullRevPayload = 'HTFPVTSWP|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullStopExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullStop, '#.##') + '|' + bullRevTs + '|' + str.tostring(bullSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel + '|' + runStartIso
                 alert(bullRevPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bullRevPayload, bTime)
+                utils.hist_push(histTime, histLong, histEntry, histId, bTime, true, bullState.alertEntry, bullAlertId, HIST_MAX)
                 bullEntryLine := f_del_line(bullEntryLine)
                 bullExtremeLine := f_del_line(bullExtremeLine)
                 bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry, color = upcol, width = 2, extend = extend.right)
@@ -582,6 +602,7 @@ if barstate.isconfirmed
                 bearRevPayload = 'HTFPVTSWP|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearStopExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearStop, '#.##') + '|' + bearRevTs + '|' + str.tostring(bearSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel + '|' + runStartIso
                 alert(bearRevPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bearRevPayload, bTime)
+                utils.hist_push(histTime, histLong, histEntry, histId, bTime, false, bearState.alertEntry, bearAlertId, HIST_MAX)
                 bearEntryLine := f_del_line(bearEntryLine)
                 bearExtremeLine := f_del_line(bearExtremeLine)
                 bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry, color = dncol, width = 2, extend = extend.right)
@@ -632,7 +653,7 @@ bearEff = na(bearState.setupLevel) ? (bearOmPhase == 1 and below2 == 2 ? low : f
 // 1m chart eventually exceeds line.new's bar-index distance cap and throws). The
 // anchor is also clamped for long tracking episodes; the line is horizontal +
 // extend.right so a clamped start is cosmetically harmless.
-if barstate.islast
+if barstate.islast and not visualOnly
     bearLive = bearState.dir != 0 or bearOmPhase == 1 or bearOmPhase == 2
     bearInvalLine := f_del_line(bearInvalLine)
     bearInvalLbl := f_del_label(bearInvalLbl)
@@ -692,7 +713,7 @@ f_table_pos(string s) =>
 f_risk_clr(float r) => na(r) ? color.new(color.black, 30) : r > 24 * pointScale ? color.red : r > 16 * pointScale ? color.blue : color.green
 
 var table monitorTable = na
-if showTable and barstate.islast
+if showTable and barstate.islast and not visualOnly
     monitorTable := table.new(f_table_pos(tablePosInput), 2, 30, bgcolor = color.white, frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
     table.clear(monitorTable, 0, 0, 1, 29)
 
@@ -809,6 +830,22 @@ if showTable and barstate.islast
 // covers armed sweeps; the 🧹 pivot label covers all sweeps (armed or gated).
 plot(sweepBullPrice, 'Pivot Sweep Bull', color.lime, display = display.data_window)
 plot(sweepBearPrice, 'Pivot Sweep Bear', color.red, display = display.data_window)
+
+// ============================================================================
+// HISTORICAL ALERTS — optional second table, newest-first, last 20 confirms.
+// ============================================================================
+var table histTable = na
+if showHistAlerts and barstate.islast and not visualOnly
+    histTable := utils.render_hist_table(f_table_pos(histTablePosInput), 'Recent HTFPVTSWP', histTime, histLong, histEntry, histId, upcol, dncol, HIST_MAX)
+
+// ============================================================================
+// HTF NOTICE — on 1H+ charts the reversal markers/alerts are suppressed; point
+// the operator at the 1m chart where the kernel actually runs.
+// ============================================================================
+var table htfNoticeTable = na
+if visualOnly and barstate.islast
+    htfNoticeTable := table.new(position.bottom_left, 1, 1, bgcolor = color.new(color.gray, 10), frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
+    table.cell(htfNoticeTable, 0, 0, 'Pivot reversals run on the 1m chart.\nHTF pivot lines only at this resolution.\nSwitch to 1m for live ▲/▼ markers + history.', text_color = color.white, text_size = size.normal)
 
 // ============================================================================
 // HEARTBEAT — once-daily liveness ping (now from the 1m deployment → emits "1")

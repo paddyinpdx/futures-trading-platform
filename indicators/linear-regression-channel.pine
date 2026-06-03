@@ -2,7 +2,7 @@
 // © LonesomeTheBlue (linreg channel base) — reversal kernel + restructure by PB
 
 //@version=6
-import paddyinpdx/PBUtilsLib/51 as utils
+import paddyinpdx/PBUtilsLib/53 as utils
 indicator('PB Linear Regression Channel', overlay = true, max_bars_back = 5000, max_lines_count = 300, max_labels_count = 300)
 
 // ============================================================================
@@ -45,6 +45,8 @@ slopeWithTrend = input.bool(false, 'Require slope-with-trend', group = 'Reversal
 alertOnPending = input.bool(true, 'Fire pending alert on setup', group = 'Reversal')
 showTable = input.bool(true, 'Show Status Table', group = 'Reversal')
 tablePosInput = input.string('Bottom Left', 'Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Reversal')
+showHistAlerts = input.bool(false, 'Show Historical Alerts', group = 'Reversal', tooltip = 'Add a second table listing the last 20 confirmed LRCTAG reversals (time · direction@entry · TVID), newest first. Meant for the 1m chart, where the reversal feed is complete — the history is incomplete/unreliable on 1H+ charts for the same reason the σ/Σ markers are (the 1m sub-bar feed is truncated above 1m).')
+histTablePosInput = input.string('Bottom Right', 'History Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Reversal')
 showOutcomeMarkers = input.bool(true, 'Show Outcome Markers', group = 'Reversal', tooltip = 'Per-trigger markers that evolve as the setup resolves, for scanning historical outcomes. Position = direction (above bar = short, below = long). Case = lifecycle: lowercase σ = not yet confirmed, uppercase Σ = confirmed trade alert. Color = state: dim dir-color σ = triggered; bright dir-color Σ = confirmed; light-blue σ = invalidated before confirm; orange Σ = invalidated after confirm without ever reaching the MFE threshold (a dud).')
 mfeThreshInput = input.float(20.0, 'Outcome MFE Threshold (MES base pts)', minval = 1, group = 'Reversal', tooltip = 'Max-favorable-excursion a confirmed alert must reach (auto-scaled 2.5x for NQ) to NOT be flagged orange when later invalidated. 20 MES = 50 NQ.')
 // ---- Logging ----
@@ -81,6 +83,13 @@ srcTfLabel = srcTfInput == '60' ? '1H' : srcTfInput == '240' ? '4H' : srcTfInput
 // Chart TF in payloads is the raw timeframe.period ("1", "5", "60", ...) —
 // standardized across FVG / LRC / Pivot Tracker so Keryx receives one format.
 chartTfLabel = timeframe.period
+
+// On 1H+ chart TFs the indicator is visual-only: keep the channel + σ-bands, but
+// skip the 1m reversal kernel, its outcome markers, all alerts, the status table,
+// and the history table. The 1m sub-bar feed (request.security_lower_tf) is
+// truncated above 1m, so anything derived from it is unreliable — the canonical
+// alerting instance runs on the 1m chart. Mirrors fvg.pine's visualOnly.
+visualOnly = timeframe.in_seconds() >= 3600
 
 var fibo_ratios = array.new_float(0)
 var colors = array.new_color(2)
@@ -174,11 +183,11 @@ channel_bottom_c = cY2 - cDev * devlen
 ctx = '|' + syminfo.ticker + '|'
 tail = '|' + srcTfInput + '|' + str.tostring(cClose, '#.##') + '|' + slope_dir_c + '|' + str.tostring(trend_strength_c, '#.###') + '|' + str.tostring(cY2, '#.##') + '|' + str.tostring(cDev, '#.##') + '|' + str.tostring(channel_top_c, '#.##') + '|' + str.tostring(channel_bottom_c, '#.##')
 
-if fire_upper and alertOnRawTag
+if fire_upper and alertOnRawTag and not visualOnly
     string upperPayload = 'LRCTAG' + ctx + 'bearish|' + str.tostring(dev_upper_c, '#.##') + '|upper|' + str.tostring(upper_mult_c, '#.##') + tail
     alert(upperPayload, alert.freq_once_per_bar)
     utils.log_trade_alert(use_csv_logging, 'All', 0, 0, upperPayload, srcTime)
-if fire_lower and alertOnRawTag
+if fire_lower and alertOnRawTag and not visualOnly
     string lowerPayload = 'LRCTAG' + ctx + 'bullish|' + str.tostring(dev_lower_c, '#.##') + '|lower|' + str.tostring(lower_mult_c, '#.##') + tail
     alert(lowerPayload, alert.freq_once_per_bar)
     utils.log_trade_alert(use_csv_logging, 'All', 0, 0, lowerPayload, srcTime)
@@ -243,6 +252,15 @@ var int    bullSetupDetectTime = na
 var int    bullSetupArmBar     = na
 var string bullAlertId         = na
 var int    bullAlertCommitTime = na
+
+// ---- Historical-alert ring buffer (last 20 confirmed reversals) ----
+// Caller-owned arrays; pushed at each confirm, rendered newest-first by
+// utils.render_hist_table. Accurate only on a 1m chart (complete sub-bar feed).
+var array<int>    histTime  = array.new<int>()
+var array<bool>   histLong  = array.new<bool>()
+var array<float>  histEntry = array.new<float>()
+var array<string> histId    = array.new<string>()
+HIST_MAX = 20
 
 var line  bearEntryLine   = na
 var line  bearExtremeLine = na
@@ -358,7 +376,7 @@ dev_upper_live = y2_ + dev * (slope > 0 ? withMult : againstMult)
 dev_lower_live = y2_ - dev * (slope < 0 ? withMult : againstMult)
 slope_dir_live = slope > 0 ? 'bull' : slope < 0 ? 'bear' : 'flat'
 
-if barstate.isconfirmed
+if barstate.isconfirmed and not visualOnly
     ltfSize = array.size(ltfClose)
     if ltfSize > 0
         for li = 0 to ltfSize - 1
@@ -471,6 +489,7 @@ if barstate.isconfirmed
                     bullRevPayload = 'LRCTAG|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullState.alertExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullSetupFarEdge, '#.##') + '|' + bullRevTs + '|' + bullSetupSlopeDir + '|lower|' + srcTfLabel + '|' + chartTfLabel + '|' + runStartIso
                     alert(bullRevPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bullRevPayload, bTime)
+                    utils.hist_push(histTime, histLong, histEntry, histId, bTime, true, bullState.alertEntry, bullAlertId, HIST_MAX)
                     bullEntryLine := f_del_line(bullEntryLine)
                     bullExtremeLine := f_del_line(bullExtremeLine)
                     bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry, color = upcol, width = 2, extend = extend.right)
@@ -548,6 +567,7 @@ if barstate.isconfirmed
                     bearRevPayload = 'LRCTAG|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearState.alertExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearSetupFarEdge, '#.##') + '|' + bearRevTs + '|' + bearSetupSlopeDir + '|upper|' + srcTfLabel + '|' + chartTfLabel + '|' + runStartIso
                     alert(bearRevPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bearRevPayload, bTime)
+                    utils.hist_push(histTime, histLong, histEntry, histId, bTime, false, bearState.alertEntry, bearAlertId, HIST_MAX)
                     bearEntryLine := f_del_line(bearEntryLine)
                     bearExtremeLine := f_del_line(bearExtremeLine)
                     bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry, color = dncol, width = 2, extend = extend.right)
@@ -614,7 +634,7 @@ bearEff = na(bearState.setupLevel) ? (bearOmPhase == 1 and below2 == 2 ? low : f
 // "live" in a direction when tracking (dir != 0) or an alert is active; the
 // far edge is held in *SetupFarEdge.
 // ============================================================================
-if barstate.islast
+if barstate.islast and not visualOnly
     // --- BEAR (short) ---
     // "Live" follows the EPISODE (armed/tracking or post-confirm MFE watch), not
     // alertActive — LRC never clears alertActive, so testing it would redraw this
@@ -675,7 +695,7 @@ f_table_pos(string s) =>
 f_risk_clr(float r) => na(r) ? color.new(color.black, 30) : r > 24 * pointScale ? color.red : r > 16 * pointScale ? color.blue : color.green
 
 var table monitorTable = na
-if showTable and barstate.islast
+if showTable and barstate.islast and not visualOnly
     monitorTable := table.new(f_table_pos(tablePosInput), 2, 30, bgcolor = color.white, frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
     table.clear(monitorTable, 0, 0, 1, 29)
 
@@ -774,6 +794,22 @@ if showTable and barstate.islast
             table.cell(monitorTable, 0, lr + 3, 'Risk Points', text_size = size.small)
             table.cell(monitorTable, 1, lr + 3, na(bullRisk) ? '—' : str.tostring(bullRisk, '#.##'), text_color = f_risk_clr(bullRisk), text_size = size.small)
             lr := lr + 4
+
+// ============================================================================
+// HISTORICAL ALERTS — optional second table, newest-first, last 20 confirms.
+// ============================================================================
+var table histTable = na
+if showHistAlerts and barstate.islast and not visualOnly
+    histTable := utils.render_hist_table(f_table_pos(histTablePosInput), 'Recent LRCTAG', histTime, histLong, histEntry, histId, upcol, dncol, HIST_MAX)
+
+// ============================================================================
+// HTF NOTICE — on 1H+ charts the reversal markers/alerts are suppressed; point
+// the operator at the 1m chart where the kernel actually runs.
+// ============================================================================
+var table htfNoticeTable = na
+if visualOnly and barstate.islast
+    htfNoticeTable := table.new(position.bottom_left, 1, 1, bgcolor = color.new(color.gray, 10), frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
+    table.cell(htfNoticeTable, 0, 0, 'LRC reversals run on the 1m chart.\nChannel + σ-bands only at this resolution.\nSwitch to 1m for live σ/Σ markers + history.', text_color = color.white, text_size = size.normal)
 
 // ============================================================================
 // HEARTBEAT — 1m-compatible (06:30 PT bar close, Mon-Fri).
