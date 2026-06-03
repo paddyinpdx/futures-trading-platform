@@ -805,7 +805,8 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 #   p[5]=ZONE_LOW, p[6]=ZONE_HIGH, p[7]=CONFIRM_TIME,
                 #   p[8]=ZONE_TVID (optional), p[9]=SOURCE_TF (optional),
                 #   p[10]=phase suffix ("initial"/"final"),
-                #   p[11]=CHART_TF (optional, fvg.pine only).
+                #   p[11]=CHART_TF (optional, fvg.pine only),
+                #   p[12]=ZONE_AGE_MIN (optional, fvg.pine only; -1 if unknown).
                 result["direction"] = p[1].lower()
                 result["pattern_type"] = p[3]
                 try:
@@ -824,6 +825,14 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                         fvg_meta["source_tf"] = source_tf
                     if chart_tf := _opt_tf(p, 11):
                         fvg_meta["chart_tf"] = chart_tf
+                    # p[12]=ZONE_AGE_MIN (fvg.pine, inserted before runStartIso).
+                    # Older payloads have runStartIso at p[12] (an ISO string),
+                    # so int() guards against mis-reading those.
+                    if len(p) > 12:
+                        try:
+                            fvg_meta["zone_age_min"] = int(p[12])
+                        except (ValueError, TypeError):
+                            pass
                     result["metadata"] = fvg_meta
                 except (ValueError, TypeError):
                     log_warning(f"FVGREV parse error: could not parse zone data from {parts}")

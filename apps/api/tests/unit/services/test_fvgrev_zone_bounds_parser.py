@@ -34,3 +34,39 @@ def test_fvgrev_parser_zone_bounds_short():
     meta = parsed["metadata"]
     assert meta["zone_low"] == 30263.50
     assert meta["zone_high"] == 30295.25
+
+
+def test_fvgrev_parser_extracts_zone_age_min():
+    """fvg.pine payload with ageMin (p[12], before runStartIso) → metadata.zone_age_min."""
+    from services.alerts._parser import parse_trade_alert
+
+    # FVGREV|alertId|ticker|dir|entry|reason|extreme|zoneLow|zoneHigh|confirmTs|zoneTvid|htf|final|chartTf|ageMin|runStartIso
+    message = "FVGREV|038760|MNQ1!|bullish|30640|Demand zone reversal|30609|30604|30612|10:46|128800|1H|final|1|13|2026-06-02T13:01:31"
+    parsed = parse_trade_alert(message)
+
+    meta = parsed["metadata"]
+    assert meta["zone_age_min"] == 13
+    # Existing fields unaffected by the inserted field.
+    assert meta["zone_low"] == 30604.0
+    assert meta["source_tf"] == "1H"
+    assert parsed["zone_tvid"] == "128800"
+
+
+def test_fvgrev_parser_zone_age_min_unknown_sentinel():
+    """-1 sentinel (indicator couldn't resolve formTime) round-trips as -1."""
+    from services.alerts._parser import parse_trade_alert
+
+    message = "FVGREV|038760|MNQ1!|bearish|30001|Supply zone reversal|30031|30031|30113|08:01|128800|1H|final|1|-1|2026-06-02T13:01:31"
+    parsed = parse_trade_alert(message)
+
+    assert parsed["metadata"]["zone_age_min"] == -1
+
+
+def test_fvgrev_parser_pre_age_payload_has_no_zone_age():
+    """Older payload (runStartIso at p[12], no ageMin) parses without zone_age_min."""
+    from services.alerts._parser import parse_trade_alert
+
+    message = "FVGREV|038760|MNQ1!|bullish|30640|Demand zone reversal|30609|30604|30612|10:46|128800|1H|final|1|2026-06-02T13:01:31"
+    parsed = parse_trade_alert(message)
+
+    assert "zone_age_min" not in parsed["metadata"]

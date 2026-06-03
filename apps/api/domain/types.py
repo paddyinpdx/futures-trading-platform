@@ -420,6 +420,10 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     chart_tf: str
     # TVID for chart-to-Keryx correlation
     tvid: str  # 6-digit zero-padded ID from TradingView indicator
+    # FVGREV zone age at confirm: minutes from the gap's first-seen formation
+    # (impulse) to this confirm. -1 when the indicator couldn't resolve formTime.
+    # Lets backtests bucket trade outcome by how mature the zone was when it fired.
+    zone_age_min: int
 
     # power-move.pine (PWR / VREV / RCLM) fields
     range_multiple: float  # Signal bar range vs prior-N median

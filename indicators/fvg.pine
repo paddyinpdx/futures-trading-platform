@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", overlay=true, max_boxes_count=500, max_lines_count=50, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/51 as utils
+import paddyinpdx/PBUtilsLib/52 as utils
 
 // ============================================================================
 // PURPOSE
@@ -78,6 +78,13 @@ chartTfLabel = timeframe.period
 // Hide zone DT/DB/ST/SB labels on 1H+ chart TFs — at those resolutions the
 // labels stack into a wall on the right edge and obscure the zones themselves.
 hideZoneLabels = timeframe.in_seconds() >= 3600
+
+// On 1H+ chart TFs the indicator is visual-only: draw the zone boxes, but skip
+// the 1m reversal tracking, all alerts (FVGNEW/FVGFILL/FVGREV/pending), CSV
+// logging, and the status table. The time references those rely on
+// (request.security_lower_tf 1m + same-TF HTF reads) are unreliable at >=1H, and
+// the canonical alerting instance runs on the 1m chart anyway.
+visualOnly = timeframe.in_seconds() >= 3600
 zoneLabelTextColor        = hideZoneLabels ? color.new(color.black,  100) : color.black
 zoneLabelPendingTextColor = hideZoneLabels ? color.new(color.orange, 100) : color.orange
 enableLogging = input.bool(false, "Debug Logging", group="Detection",
@@ -111,6 +118,9 @@ maxAttemptsPerZonePerDay = input.int(2, "Max FVGREV attempts per zone per day", 
 enableDirectionLock = input.bool(false, "Enable Direction Lock (one direction per day)", group="Reversal",
     tooltip="When ON, once a long fires no further longs can fire today until price breaches that alert's extreme low (and vice versa for shorts). When OFF (default), both directions can alert freely. Default is OFF — backtest 2026-01-20→2026-04-30 on MNQ showed lock-off netted +$811 / +202 pts vs lock-on, with comparable WR and identical drawdown.")
 
+minZoneMaturityMin = input.int(0, "Min zone maturity (min)", group="Reversal", minval=0,
+    tooltip="A confirm is HELD (not sent) until the zone has existed at least this many minutes, measured from the gap's true formation (impulse) time — not the hour-open registration. The zone keeps tracking: the first re-confirm at/after the threshold fires normally. 0 = gate off. Sweep this for CSV backfills to test maturity sensitivity.")
+
 show5mZones = input.bool(false, "Show 5m Zones Overlay", group="Detection",
     tooltip="Detect and render 5m FVG zones for additional context. Visual only — not used for trade detection.")
 
@@ -121,6 +131,8 @@ showFilledZones = input.bool(false, "Show Filled Zones", group="Detection",
     tooltip="When on, a zone that fills isn't deleted — its box is restyled (dotted border, extra-faded fill) and frozen at the fill bar so you can see where prior FVGs were consumed. Trade logic is unaffected (the zone is still excluded from tracking). Visual only.")
 filledZoneDays = input.int(5, "Filled Zone History (trading days)", group="Detection", minval=1,
     tooltip="How many trading days a filled zone box is retained before being pruned. Bounds the box count so retained fills don't accumulate indefinitely.")
+showZoneList = input.bool(true, "Show Zone List (1H+ chart)", group="Detection",
+    tooltip="On 1H+ chart TFs (visual-only mode), show a compact list of the current HTF zones — TVID + Low–High per zone — in the corner table, so you can cross-reference the same zones on your 1m chart by TVID. No effect below 1H (the live tracking table shows there instead).")
 
 bullColor = input.color(color.new(color.green, 85), "Demand FVG", group="Colors")
 bullBorder = input.color(color.new(color.green, 60), "Demand Border", group="Colors")
@@ -280,12 +292,16 @@ var label  bearPendingExtremeLbl   = na
 // Detection-time tracking — captured when entering a zone so we can show
 // "Zone detected at HH:mm" in the table for the active alert. Per direction.
 var int bullTrackingDetectTime = na
+var int bullTrackingFormTime   = na
 var int bullAlertDetectTime    = na
+var int bullAlertFormTime      = na
 var int bullAlertCommitTime    = na
 var int bullTrackingStartBar   = na
 
 var int bearTrackingDetectTime = na
+var int bearTrackingFormTime   = na
 var int bearAlertDetectTime    = na
+var int bearAlertFormTime      = na
 var int bearAlertCommitTime    = na
 var int bearTrackingStartBar   = na
 
@@ -319,10 +335,15 @@ var int    bearSuppressedCommitTime = na
 var int    bearSuppressedDetectTime = na
 var string bearSuppressedReason     = na
 
-// Gap-detection timestamps — the chart bar where each pending zone was first
-// detected (the impulse 1m candle). Used as the confirmed box's left-edge
-// anchor when the htf bar closes, instead of htfTime0[1] which would put the
-// anchor on the htf grid (often well before the actual impulse).
+// Gap-formation timestamps — the chart bar where each pending zone first
+// reached minZoneSize (the impulse candle). Used as the box's left-edge anchor,
+// and for the HTF zone also the "Forming since" readout and the confirmed
+// zone's formTime (instead of htfTime0[1], which sits on the htf grid well
+// before the actual impulse). The HTF latch persists through SHRANK (gap dips
+// below minZoneSize without filling) and resets only on a full fill or new HTF
+// bar — so a zone wobbling at the size threshold keeps one stable formation
+// time, and a genuine fill-then-reform starts fresh. (5m/15m are visual-only
+// and keep the simpler set-on-create / clear-on-shrink behavior.)
 var int pendingHtfBullDetectTime  = na
 var int pendingHtfBearDetectTime  = na
 var int pending5mBullDetectTime   = na
@@ -420,6 +441,7 @@ if isNewHtfBar and barstate.isconfirmed
             // 2's htf bar). Apply 5-bar minimum width so late-forming zones
             // still render visibly.
             bullAnchor = na(pendingHtfBullDetectTime) ? htfTime0[1] : pendingHtfBullDetectTime
+            bull.formTime := bullAnchor
             bullLeft   = math.min(bullAnchor, time - minBoxWidthMs)
             bx = box.new(bullLeft, bull.high, time, bull.low,
                  border_color=bullBorder, bgcolor=bullColor, border_width=1,
@@ -433,12 +455,14 @@ if isNewHtfBar and barstate.isconfirmed
             if enableLogging
                 log.info(">>> ZONE DETECT bullish HTF tvid=" + tvid + " low=" + str.tostring(bull.low, "#.##") + " high=" + str.tostring(bull.high, "#.##") + " bullCount=" + str.tostring(array.size(bullishZones)))
             // FVGNEW alert + CSV log (replaces detector's emission)
-            fvgNewBullPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(bull.high, "#.##") + "|" + str.tostring(bull.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
-            alert(fvgNewBullPayload, alert.freq_once_per_bar)
-            utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBullPayload, htfTime0)
+            if not visualOnly
+                fvgNewBullPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(bull.high, "#.##") + "|" + str.tostring(bull.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
+                alert(fvgNewBullPayload, alert.freq_once_per_bar)
+                utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBullPayload, htfTime0)
         bear = utils.detect_bearish(htfHigh0, htfLow2, htfTime0, tvid, minZoneSize)
         if not na(bear)
             bearAnchor = na(pendingHtfBearDetectTime) ? htfTime0[1] : pendingHtfBearDetectTime
+            bear.formTime := bearAnchor
             bearLeft   = math.min(bearAnchor, time - minBoxWidthMs)
             bx = box.new(bearLeft, bear.high, time, bear.low,
                  border_color=bearBorder, bgcolor=bearColor, border_width=1,
@@ -451,9 +475,10 @@ if isNewHtfBar and barstate.isconfirmed
             array.push(bearVis, ZoneVis.new(bx, lblT, lblB, na))
             if enableLogging
                 log.info(">>> ZONE DETECT bearish HTF tvid=" + tvid + " low=" + str.tostring(bear.low, "#.##") + " high=" + str.tostring(bear.high, "#.##") + " bearCount=" + str.tostring(array.size(bearishZones)))
-            fvgNewBearPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(bear.high, "#.##") + "|" + str.tostring(bear.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
-            alert(fvgNewBearPayload, alert.freq_once_per_bar)
-            utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBearPayload, htfTime0)
+            if not visualOnly
+                fvgNewBearPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(bear.high, "#.##") + "|" + str.tostring(bear.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
+                alert(fvgNewBearPayload, alert.freq_once_per_bar)
+                utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBearPayload, htfTime0)
 
 // 5m zones — visual context only, not used for trade detection.
 // Suppressed when source TF == 5m (would duplicate the main HTF zones).
@@ -546,6 +571,11 @@ var box pending5mBullBx    = na
 var box pending5mBearBx    = na
 var box pending15mBullBx   = na
 var box pending15mBearBx   = na
+// 1H+ visual-only forming boxes. The pending-preview boxes above only exist when
+// chart TF < HTF TF; on a 1H chart we draw the developing-gap box directly in the
+// zone-list block (delete-and-recreate each tick on the last bar).
+var box formingBullBx      = na
+var box formingBearBx      = na
 
 // Pending zone boundary labels (mirror confirmed-zone labels with " - Pending"
 // suffix). One pair (top/bottom) per pending box.
@@ -604,8 +634,10 @@ if barstate.isconfirmed or barstate.islast
             pendingHtfTvid := utils.generate_tvid_seeded(float(htfTime0))
         bullGapH = close - htfHigh1
         if not na(htfHigh1) and bullGapH >= minZoneSize
+            if na(pendingHtfBullDetectTime)
+                pendingHtfBullDetectTime := time
             if na(pendingHtfBullBx)
-                pendingHtfBullBx := box.new(time, close, time, htfHigh1,
+                pendingHtfBullBx := box.new(pendingHtfBullDetectTime, close, time, htfHigh1,
                      border_color=bullBorder, bgcolor=color.new(color.green, 92),
                      border_width=1, border_style=line.style_dashed,
                      extend=extend.right, xloc=xloc.bar_time)
@@ -613,21 +645,28 @@ if barstate.isconfirmed or barstate.islast
                      style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
                 pendingHtfBullLblB := label.new(time, htfHigh1, htfLabel + " - " + pendingHtfTvid + " - DB", color=na, textcolor=zoneLabelPendingTextColor,
                      style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
-                pendingHtfBullDetectTime := time
             else
                 box.set_top(pendingHtfBullBx, close)
                 box.set_right(pendingHtfBullBx, time)
                 label.set_xy(pendingHtfBullLblT, time, close)
                 label.set_xy(pendingHtfBullLblB, time, htfHigh1)
         else
+            bullFilled = not na(htfHigh1) and close <= htfHigh1
             pendingHtfBullBx := f_clear_box(pendingHtfBullBx)
             pendingHtfBullLblT := f_clear_label(pendingHtfBullLblT)
             pendingHtfBullLblB := f_clear_label(pendingHtfBullLblB)
-            pendingHtfBullDetectTime := na
+            if bullFilled
+                pendingHtfBullDetectTime := na
         bearGapH = htfLow1 - close
         if not na(htfLow1) and bearGapH >= minZoneSize
+            // Latch first qualifying appearance; persists through SHRANK (gap dips
+            // below minZoneSize but close stays below htfLow1 — same zone wobbling)
+            // so the formation time is stable. Reset only on full fill (below) or
+            // new HTF bar. The box anchors its left edge to this latched time.
+            if na(pendingHtfBearDetectTime)
+                pendingHtfBearDetectTime := time
             if na(pendingHtfBearBx)
-                pendingHtfBearBx := box.new(time, htfLow1, time, close,
+                pendingHtfBearBx := box.new(pendingHtfBearDetectTime, htfLow1, time, close,
                      border_color=bearBorder, bgcolor=color.new(color.red, 92),
                      border_width=1, border_style=line.style_dashed,
                      extend=extend.right, xloc=xloc.bar_time)
@@ -635,17 +674,18 @@ if barstate.isconfirmed or barstate.islast
                      style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
                 pendingHtfBearLblB := label.new(time, close, htfLabel + " - " + pendingHtfTvid + " - SB", color=na, textcolor=zoneLabelPendingTextColor,
                      style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
-                pendingHtfBearDetectTime := time
             else
                 box.set_bottom(pendingHtfBearBx, close)
                 box.set_right(pendingHtfBearBx, time)
                 label.set_xy(pendingHtfBearLblT, time, htfLow1)
                 label.set_xy(pendingHtfBearLblB, time, close)
         else
+            bearFilled = not na(htfLow1) and close >= htfLow1
             pendingHtfBearBx := f_clear_box(pendingHtfBearBx)
             pendingHtfBearLblT := f_clear_label(pendingHtfBearLblT)
             pendingHtfBearLblB := f_clear_label(pendingHtfBearLblB)
-            pendingHtfBearDetectTime := na
+            if bearFilled
+                pendingHtfBearDetectTime := na
 
     // ---- 5m overlay ----
     if show5mZones and htfInput != "5"
@@ -767,9 +807,10 @@ if barstate.isconfirmed or barstate.islast
                     box.set_bottom(v.penBox, z.deepest)
             if justFilled
                 // FVGFILL alert + CSV log (replaces detector's emission)
-                fvgFillBullPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
-                alert(fvgFillBullPayload, alert.freq_once_per_bar)
-                utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgFillBullPayload)
+                if not visualOnly
+                    fvgFillBullPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
+                    alert(fvgFillBullPayload, alert.freq_once_per_bar)
+                    utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgFillBullPayload)
                 f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
                 array.remove(bullishZones, i)
                 array.remove(bullVis, i)
@@ -807,9 +848,10 @@ if barstate.isconfirmed or barstate.islast
                 else
                     box.set_top(v.penBox, z.deepest)
             if justFilled
-                fvgFillBearPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
-                alert(fvgFillBearPayload, alert.freq_once_per_bar)
-                utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgFillBearPayload)
+                if not visualOnly
+                    fvgFillBearPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
+                    alert(fvgFillBearPayload, alert.freq_once_per_bar)
+                    utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgFillBearPayload)
                 f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
                 array.remove(bearishZones, i)
                 array.remove(bearVis, i)
@@ -932,7 +974,7 @@ if barstate.islast and not _runInitLogged
     log.info(">>> SCRIPT RUN INIT runStartedAt=" + runStartIso + " latestBarTime=" + str.format_time(time, "yyyy-MM-dd HH:mm:ss", "America/Los_Angeles") + " barIndex=" + str.tostring(bar_index) + " ticker=" + syminfo.ticker + " chartTf=" + chartTfLabel + " htfInput=" + htfInput + " minZoneSize=" + str.tostring(minZoneSize, "#.##") + " fvgFillPct=" + str.tostring(fvgFillPct, "#.##") + " revZoneEntry=" + str.tostring(revZoneEntry, "#.##") + " maxAttemptsPerZonePerDay=" + str.tostring(maxAttemptsPerZonePerDay) + " enableDirectionLock=" + str.tostring(enableDirectionLock) + " revOppZoneBuffer=" + str.tostring(revOppZoneBuffer, "#.##") + " alertOnPending=" + str.tostring(alertOnPending) + " pendingAlertPerSetup=" + str.tostring(pendingAlertPerSetup) + " pointScale=" + str.tostring(pointScale, "#.##"))
     _runInitLogged := true
 
-if barstate.isconfirmed
+if barstate.isconfirmed and not visualOnly
     ltfSize = array.size(ltfClose)
     if ltfSize > 0
         for li = 0 to ltfSize - 1
@@ -953,8 +995,13 @@ if barstate.isconfirmed
                 if array.size(bullishZones) > 0
                     for zi = 0 to array.size(bullishZones) - 1
                         z = array.get(bullishZones, zi)
-                        if z.tvid == bullState.zoneTvid
+                        // Match on bounds, not tvid: generate_tvid_seeded(htfTime0)
+                        // collides for same-time-of-day zones, so an old lingering
+                        // same-tvid zone would hand back a stale formTime/detectTime.
+                        // The entered zone's bounds (on bullState) uniquely identify it.
+                        if z.low == bullState.zoneLow and z.high == bullState.zoneHigh
                             bullTrackingDetectTime := z.detectTime
+                            bullTrackingFormTime := z.formTime
                             break
                 bullTrackingStartBar := bar_index
                 bullPendingSetupAlerted := false
@@ -970,6 +1017,11 @@ if barstate.isconfirmed
                             break
 
             bullEvent = bullState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
+            if bullEvent == 3 and minZoneMaturityMin > 0 and not na(bullTrackingFormTime) and (bTime - bullTrackingFormTime) < minZoneMaturityMin * 60000
+                if enableLogging
+                    log.info(">>> CONFIRM HELD dir=1 (zone_too_young) ageMin=" + str.tostring(math.floor((bTime - bullTrackingFormTime) / 60000)) + " gateMin=" + str.tostring(minZoneMaturityMin))
+                bullState.reset_confirm()
+                bullEvent := 0
             if bullEvent != 0 and enableLogging
                 evLbl = bullEvent == 1 ? "INVALIDATED" : bullEvent == 2 ? "SETUP" : "CONFIRM"
                 log.info(">>> EVENT " + evLbl + " dir=1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " rawEvent=" + str.tostring(bullEvent) + " setupLevel=" + (na(bullState.setupLevel) ? "na" : str.tostring(bullState.setupLevel, "#.##")) + " confirmEntry=" + (na(bullState.confirmEntry) ? "na" : str.tostring(bullState.confirmEntry, "#.##")) + " extreme=" + (na(bullState.extreme) ? "na" : str.tostring(bullState.extreme, "#.##")))
@@ -1059,12 +1111,17 @@ if barstate.isconfirmed
                     bullState.commit_alert()
                     bullAlertId := utils.generate_tvid()
                     bullAlertDetectTime := bullTrackingDetectTime
+                    bullAlertFormTime := bullTrackingFormTime
                     bullAlertCommitTime := bTime
                     bullTrackingDetectTime := na
+                    bullTrackingFormTime := na
                     if enableLogging
                         log.info(">>> COMMIT_ALERT new tvid=" + bullState.alertTvid + " alertId=" + (na(bullAlertId) ? "na" : bullAlertId) + " prevTvid=" + (na(bullPrevAlertTvid) ? "na" : bullPrevAlertTvid) + " alertDir=1 alertEntry=" + str.tostring(bullState.alertEntry, "#.##") + " alertExtreme=" + str.tostring(bullState.alertExtreme, "#.##") + " chartBarTime=" + str.format_time(time, "HH:mm:ss", "America/Los_Angeles") + " ltfTime=" + str.format_time(bTime, "HH:mm:ss", "America/Los_Angeles") + " chartTf=" + chartTfLabel)
                     bullRevConfirmTs = str.format_time(bTime, "HH:mm", "America/Los_Angeles")
-                    bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + str.tostring(bullState.alertZoneLow, "#.##") + "|" + str.tostring(bullState.alertZoneHigh, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + runStartIso
+                    // Zone age at confirm (minutes from the gap's first-seen
+                    // formation to this confirm). -1 when formTime is unknown.
+                    bullRevAgeMin = na(bullAlertFormTime) ? -1 : math.floor((bTime - bullAlertFormTime) / 60000)
+                    bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + str.tostring(bullState.alertZoneLow, "#.##") + "|" + str.tostring(bullState.alertZoneHigh, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + str.tostring(bullRevAgeMin) + "|" + runStartIso
                     alert(bullRevPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bTime)
                     f_register_alert(alertedDemandZones, bullState.alertZoneLow, bullState.alertZoneHigh, bullState.alertExtreme)
@@ -1089,8 +1146,12 @@ if barstate.isconfirmed
                 if array.size(bearishZones) > 0
                     for zi = 0 to array.size(bearishZones) - 1
                         z = array.get(bearishZones, zi)
-                        if z.tvid == bearState.zoneTvid
+                        // Match on bounds, not tvid (see bull side): tvid collides
+                        // for same-time-of-day zones; bounds uniquely identify the
+                        // entered zone and avoid grabbing a stale same-tvid zone.
+                        if z.low == bearState.zoneLow and z.high == bearState.zoneHigh
                             bearTrackingDetectTime := z.detectTime
+                            bearTrackingFormTime := z.formTime
                             break
                 bearTrackingStartBar := bar_index
                 bearPendingSetupAlerted := false
@@ -1106,6 +1167,11 @@ if barstate.isconfirmed
                             break
 
             bearEvent = bearState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
+            if bearEvent == 3 and minZoneMaturityMin > 0 and not na(bearTrackingFormTime) and (bTime - bearTrackingFormTime) < minZoneMaturityMin * 60000
+                if enableLogging
+                    log.info(">>> CONFIRM HELD dir=-1 (zone_too_young) ageMin=" + str.tostring(math.floor((bTime - bearTrackingFormTime) / 60000)) + " gateMin=" + str.tostring(minZoneMaturityMin))
+                bearState.reset_confirm()
+                bearEvent := 0
             if bearEvent != 0 and enableLogging
                 evLblBear = bearEvent == 1 ? "INVALIDATED" : bearEvent == 2 ? "SETUP" : "CONFIRM"
                 log.info(">>> EVENT " + evLblBear + " dir=-1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " rawEvent=" + str.tostring(bearEvent) + " setupLevel=" + (na(bearState.setupLevel) ? "na" : str.tostring(bearState.setupLevel, "#.##")) + " confirmEntry=" + (na(bearState.confirmEntry) ? "na" : str.tostring(bearState.confirmEntry, "#.##")) + " extreme=" + (na(bearState.extreme) ? "na" : str.tostring(bearState.extreme, "#.##")))
@@ -1195,12 +1261,17 @@ if barstate.isconfirmed
                     bearState.commit_alert()
                     bearAlertId := utils.generate_tvid()
                     bearAlertDetectTime := bearTrackingDetectTime
+                    bearAlertFormTime := bearTrackingFormTime
                     bearAlertCommitTime := bTime
                     bearTrackingDetectTime := na
+                    bearTrackingFormTime := na
                     if enableLogging
                         log.info(">>> COMMIT_ALERT new tvid=" + bearState.alertTvid + " alertId=" + (na(bearAlertId) ? "na" : bearAlertId) + " prevTvid=" + (na(bearPrevAlertTvid) ? "na" : bearPrevAlertTvid) + " alertDir=-1 alertEntry=" + str.tostring(bearState.alertEntry, "#.##") + " alertExtreme=" + str.tostring(bearState.alertExtreme, "#.##") + " chartBarTime=" + str.format_time(time, "HH:mm:ss", "America/Los_Angeles") + " ltfTime=" + str.format_time(bTime, "HH:mm:ss", "America/Los_Angeles") + " chartTf=" + chartTfLabel)
                     bearRevConfirmTs = str.format_time(bTime, "HH:mm", "America/Los_Angeles")
-                    bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + str.tostring(bearState.alertZoneLow, "#.##") + "|" + str.tostring(bearState.alertZoneHigh, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + runStartIso
+                    // Zone age at confirm (minutes from the gap's first-seen
+                    // formation to this confirm). -1 when formTime is unknown.
+                    bearRevAgeMin = na(bearAlertFormTime) ? -1 : math.floor((bTime - bearAlertFormTime) / 60000)
+                    bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + str.tostring(bearState.alertZoneLow, "#.##") + "|" + str.tostring(bearState.alertZoneHigh, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + str.tostring(bearRevAgeMin) + "|" + runStartIso
                     alert(bearRevPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bTime)
                     f_register_alert(alertedSupplyZones, bearState.alertZoneLow, bearState.alertZoneHigh, bearState.alertExtreme)
@@ -1477,13 +1548,28 @@ if barstate.islast
 // ============================================================================
 var table monitorTable = na
 if barstate.isfirst
-    monitorTable := table.new(position.top_right, 2, 80, bgcolor=color.white,
+    monitorTable := table.new(position.top_right, 3, 80, bgcolor=color.white,
          border_width=1, border_color=color.new(color.gray, 60),
          frame_width=1, frame_color=color.new(color.gray, 60))
 
 
 f_fmt_time(int t) =>
     na(t) ? "—" : str.format_time(t, "yy/MM/dd HH:mm", "America/Los_Angeles")
+
+f_fmt_age(int ms) =>
+    if na(ms) or ms < 0
+        "—"
+    else
+        totalMin = math.floor(ms / 60000)
+        d = math.floor(totalMin / 1440)
+        h = math.floor((totalMin % 1440) / 60)
+        m = totalMin % 60
+        d > 0 ? str.tostring(d) + "d " + str.tostring(h) + "h" : (h > 0 ? str.tostring(h) + "h " + str.tostring(m) + "m" : str.tostring(m) + "m")
+
+// Green once the zone clears the maturity gate, red while too young, neutral
+// when the gate is off (minZoneMaturityMin = 0).
+f_age_clr(int ageMs) =>
+    minZoneMaturityMin <= 0 or na(ageMs) ? color.new(color.black, 30) : (ageMs >= minZoneMaturityMin * 60000 ? color.green : color.red)
 
 f_suppress_reason_human(string r) =>
     switch r
@@ -1496,7 +1582,107 @@ f_suppress_reason_human(string r) =>
 dividerBg = color.new(color.gray, 80)
 suppressBg = color.new(color.yellow, 30)
 
-if barstate.islast and not na(monitorTable)
+// Zone-identity rows (TVID, Started at, Formed at, Zone age, Upper, Lower,
+// Height) shared by every active/pending/summary block, bull and bear. Returns
+// the next free row. Height is derived; age colors via the maturity gate.
+// "Started at" = formT (first-seen impulse); "Formed at" = detectT (the HTF bar
+// boundary where the 3-candle pattern completes). A zone starts → forms → formed.
+f_render_zone(table t, int r, color dirBg, string tvid, int formT, int detectT, float upper, float lower) =>
+    age = time - formT
+    table.cell(t, 0, r,     htfLabel + " Zone TVID", text_size=size.small)
+    table.cell(t, 1, r,     tvid, bgcolor=dirBg, text_size=size.small)
+    table.cell(t, 0, r + 1, "Started at", text_size=size.small)
+    table.cell(t, 1, r + 1, f_fmt_time(formT), text_size=size.small)
+    table.cell(t, 0, r + 2, "Formed at", text_size=size.small)
+    table.cell(t, 1, r + 2, f_fmt_time(detectT), text_size=size.small)
+    table.cell(t, 0, r + 3, "Zone age", text_size=size.small)
+    table.cell(t, 1, r + 3, f_fmt_age(age), text_color=f_age_clr(age), text_size=size.small)
+    table.cell(t, 0, r + 4, htfLabel + " Zone Upper", text_size=size.small)
+    table.cell(t, 1, r + 4, str.tostring(upper, "#.##"), text_size=size.small)
+    table.cell(t, 0, r + 5, htfLabel + " Zone Lower", text_size=size.small)
+    table.cell(t, 1, r + 5, str.tostring(lower, "#.##"), text_size=size.small)
+    table.cell(t, 0, r + 6, htfLabel + " Zone Height", text_size=size.small)
+    table.cell(t, 1, r + 6, str.tostring(upper - lower, "#.##"), text_size=size.small)
+    r + 7
+
+// Divider + active-alert rows (Status, TVID, Confirmed at, Zone age @ conf,
+// entry, Extreme, Risk). entryLabel is "Closed above"/"Closed below".
+f_render_alert_active(table t, int r, color dirBg, string alertId, int commitT, int formT, string entryLabel, float entry, color entryColor, float extreme, float risk, color riskClr) =>
+    confAge = commitT - formT
+    table.cell(t, 0, r,     "", bgcolor=dividerBg, text_size=size.small)
+    table.cell(t, 1, r,     "", bgcolor=dividerBg, text_size=size.small)
+    table.cell(t, 0, r + 1, "Alert Status", text_size=size.small)
+    table.cell(t, 1, r + 1, "ACTIVE", text_color=color.black, bgcolor=color.new(color.green, 60), text_size=size.small)
+    table.cell(t, 0, r + 2, "Alert TVID", text_size=size.small)
+    table.cell(t, 1, r + 2, na(alertId) ? "—" : alertId, bgcolor=dirBg, text_size=size.small)
+    table.cell(t, 0, r + 3, "Confirmed at", text_size=size.small)
+    table.cell(t, 1, r + 3, f_fmt_time(commitT), text_size=size.small)
+    table.cell(t, 0, r + 4, "Zone age @ conf", text_size=size.small)
+    table.cell(t, 1, r + 4, f_fmt_age(confAge), text_color=f_age_clr(confAge), text_size=size.small)
+    table.cell(t, 0, r + 5, entryLabel, text_size=size.small)
+    table.cell(t, 1, r + 5, str.tostring(entry, "#.##"), text_color=entryColor, text_size=size.small)
+    table.cell(t, 0, r + 6, "Extreme", text_size=size.small)
+    table.cell(t, 1, r + 6, str.tostring(extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+    table.cell(t, 0, r + 7, "Risk Points", text_size=size.small)
+    table.cell(t, 1, r + 7, str.tostring(risk, "#.##"), text_color=riskClr, text_size=size.small)
+    r + 8
+
+// Divider + pending-alert rows. emaLabel is "Close > 8 EMA"/"Close < 8 EMA";
+// entryLabel "Close above"/"Close below". na setupLevel renders the dashes
+// variant (and omits Risk). Returns the next free row.
+f_render_alert_pending(table t, int r, color dirBg, string emaLabel, string emaCountStr, color emaClr, string entryLabel, color entryColor, float setupLevel, float extreme, float risk, color riskClr) =>
+    table.cell(t, 0, r,     "", bgcolor=dividerBg, text_size=size.small)
+    table.cell(t, 1, r,     "", bgcolor=dividerBg, text_size=size.small)
+    table.cell(t, 0, r + 1, "Alert Status", text_size=size.small)
+    table.cell(t, 1, r + 1, "PENDING", text_color=color.black, bgcolor=color.new(color.blue, 60), text_size=size.small)
+    table.cell(t, 0, r + 2, "Alert TVID", text_size=size.small)
+    table.cell(t, 1, r + 2, "—", bgcolor=dirBg, text_size=size.small)
+    table.cell(t, 0, r + 3, emaLabel, text_size=size.small)
+    table.cell(t, 1, r + 3, emaCountStr, text_color=emaClr, text_size=size.small)
+    int nextR = na
+    if not na(setupLevel)
+        table.cell(t, 0, r + 4, entryLabel, text_size=size.small)
+        table.cell(t, 1, r + 4, str.tostring(setupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
+        table.cell(t, 0, r + 5, "Extreme", text_size=size.small)
+        table.cell(t, 1, r + 5, str.tostring(extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+        table.cell(t, 0, r + 6, "Risk Points", text_size=size.small)
+        table.cell(t, 1, r + 6, str.tostring(risk, "#.##"), text_color=riskClr, text_size=size.small)
+        nextR := r + 7
+    else
+        table.cell(t, 0, r + 4, entryLabel, text_size=size.small)
+        table.cell(t, 1, r + 4, "—", text_color=entryColor, text_size=size.small)
+        table.cell(t, 0, r + 5, "Extreme", text_size=size.small)
+        table.cell(t, 1, r + 5, str.tostring(extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+        nextR := r + 6
+    nextR
+
+// Suppressed-confirm diagnostic block. entryLabel is "Would-be close
+// above"/"Would-be close below". leadDivider adds a separator when an
+// active/pending block precedes it. Returns the next free row.
+f_render_suppressed(table t, int r, bool leadDivider, string reason, string alertId, string zoneTvid, int commitT, string entryLabel, float entry, color entryColor, float extreme, float risk, color riskClr) =>
+    rr = r
+    if leadDivider
+        table.cell(t, 0, rr, "", bgcolor=dividerBg, text_size=size.small)
+        table.cell(t, 1, rr, "", bgcolor=dividerBg, text_size=size.small)
+        rr := rr + 1
+    tip = f_suppress_reason_human(reason)
+    table.cell(t, 0, rr,     "Alert Status", text_size=size.small)
+    table.cell(t, 1, rr,     "SUPPRESSED", text_color=color.black, bgcolor=suppressBg, text_size=size.small, tooltip=tip)
+    table.cell(t, 0, rr + 1, "Alert TVID", text_size=size.small)
+    table.cell(t, 1, rr + 1, alertId, bgcolor=suppressBg, text_size=size.small, tooltip=tip)
+    table.cell(t, 0, rr + 2, htfLabel + " Zone TVID", text_size=size.small)
+    table.cell(t, 1, rr + 2, na(zoneTvid) ? "—" : zoneTvid, bgcolor=suppressBg, text_size=size.small)
+    table.cell(t, 0, rr + 3, "Confirmed at", text_size=size.small)
+    table.cell(t, 1, rr + 3, f_fmt_time(commitT), text_size=size.small)
+    table.cell(t, 0, rr + 4, entryLabel, text_size=size.small)
+    table.cell(t, 1, rr + 4, str.tostring(entry, "#.##"), text_color=entryColor, text_size=size.small)
+    table.cell(t, 0, rr + 5, "Extreme", text_size=size.small)
+    table.cell(t, 1, rr + 5, str.tostring(extreme, "#.##"), text_color=extremeColor, text_size=size.small)
+    table.cell(t, 0, rr + 6, "Risk Points", text_size=size.small)
+    table.cell(t, 1, rr + 6, str.tostring(risk, "#.##"), text_color=riskClr, text_size=size.small)
+    rr + 7
+
+if barstate.islast and not na(monitorTable) and not visualOnly
     table.clear(monitorTable, 0, 0, 1, 79)
 
     // State summary flags. Bull and bear states are independent; either or
@@ -1545,109 +1731,26 @@ if barstate.islast and not na(monitorTable)
     // ---- BULL section ----
     if isBullActive
         riskPts = bullState.alertEntry - bullState.alertExtreme
-        zoneHeight = bullState.alertZoneHigh - bullState.alertZoneLow
         riskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
-        table.cell(monitorTable, 0, rowCursor,     htfLabel + " Zone TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor,     bullState.alertTvid, bgcolor=color.new(color.green, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 1, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 1, f_fmt_time(bullAlertDetectTime), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone Upper", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 2, str.tostring(bullState.alertZoneHigh, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Lower", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bullState.alertZoneLow, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Height", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(zoneHeight, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 6, "Alert Status", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 6, "ACTIVE", text_color=color.black, bgcolor=color.new(color.green, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 7, "Alert TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 7, na(bullAlertId) ? "—" : bullAlertId, bgcolor=color.new(color.green, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 8, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 8, f_fmt_time(bullAlertCommitTime), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 9, "Closed above", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bullState.alertEntry, "#.##"), text_color=longEntryColor, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullState.alertExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
-        rowCursor := rowCursor + 12
+        rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.green, 60), bullState.alertTvid, bullAlertFormTime, bullAlertDetectTime, bullState.alertZoneHigh, bullState.alertZoneLow)
+        rowCursor := f_render_alert_active(monitorTable, rowCursor, color.new(color.green, 60), bullAlertId, bullAlertCommitTime, bullAlertFormTime, "Closed above", bullState.alertEntry, longEntryColor, bullState.alertExtreme, riskPts, riskClr)
         if hasBullPendingSub
-            subZoneHeight = bullState.zoneHigh - bullState.zoneLow
             subRiskPts = na(bullEffectiveSetupLevel) or na(bullState.extreme) ? na : bullEffectiveSetupLevel - bullState.extreme
             subRiskClr = na(subRiskPts) ? color.new(color.black, 30) : (subRiskPts > 24 * pointScale ? color.red : (subRiskPts > 16 * pointScale ? color.blue : color.green))
             subEmaCountStr = str.tostring(above2) + "/2"
             subEmaCountClr = above2 == 2 ? color.green : color.new(color.black, 30)
-            table.cell(monitorTable, 0, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 1, htfLabel + " Zone TVID", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 1, bullState.zoneTvid, bgcolor=color.new(color.green, 60), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 2, "Confirmed at", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 2, f_fmt_time(bullTrackingDetectTime), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Upper", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bullState.zoneHigh, "#.##"), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Lower", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 4, str.tostring(bullState.zoneLow, "#.##"), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 5, htfLabel + " Zone Height", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 5, str.tostring(subZoneHeight, "#.##"), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 6, "", bgcolor=dividerBg, text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 6, "", bgcolor=dividerBg, text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 7, "Alert Status", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 7, "PENDING", text_color=color.black, bgcolor=color.new(color.blue, 60), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 8, "Alert TVID", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 8, "—", bgcolor=color.new(color.green, 60), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 9, "Close > 8 EMA", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 9, subEmaCountStr, text_color=subEmaCountClr, text_size=size.small)
-            if not na(bullEffectiveSetupLevel)
-                table.cell(monitorTable, 0, rowCursor + 10, "Close above", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullEffectiveSetupLevel, "#.##") + " confirms", text_color=longEntryColor, text_size=size.small)
-                table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-                table.cell(monitorTable, 0, rowCursor + 12, "Risk Points", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 12, str.tostring(subRiskPts, "#.##"), text_color=subRiskClr, text_size=size.small)
-            else
-                table.cell(monitorTable, 0, rowCursor + 10, "Close above", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 10, "—", text_color=longEntryColor, text_size=size.small)
-                table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-            rowCursor := rowCursor + 13
+            table.cell(monitorTable, 0, rowCursor, "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor, "", bgcolor=dividerBg, text_size=size.small)
+            rowCursor := rowCursor + 1
+            rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.green, 60), bullState.zoneTvid, bullTrackingFormTime, bullTrackingDetectTime, bullState.zoneHigh, bullState.zoneLow)
+            rowCursor := f_render_alert_pending(monitorTable, rowCursor, color.new(color.green, 60), "Close > 8 EMA", subEmaCountStr, subEmaCountClr, "Close above", longEntryColor, bullEffectiveSetupLevel, bullState.extreme, subRiskPts, subRiskClr)
     else if isBullPending
-        zoneHeight = bullState.zoneHigh - bullState.zoneLow
         riskPts = na(bullEffectiveSetupLevel) or na(bullState.extreme) ? na : bullEffectiveSetupLevel - bullState.extreme
         riskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
         emaCountStr = str.tostring(above2) + "/2"
         emaCountClr = above2 == 2 ? color.green : color.new(color.black, 30)
-        table.cell(monitorTable, 0, rowCursor,     htfLabel + " Zone TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor,     bullState.zoneTvid, bgcolor=color.new(color.green, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 1, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 1, f_fmt_time(bullTrackingDetectTime), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone Upper", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 2, str.tostring(bullState.zoneHigh, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Lower", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bullState.zoneLow, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Height", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(zoneHeight, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 6, "Alert Status", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 6, "PENDING", text_color=color.black, bgcolor=color.new(color.blue, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 7, "Alert TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 7, "—", bgcolor=color.new(color.green, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 8, "Close > 8 EMA", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 8, emaCountStr, text_color=emaCountClr, text_size=size.small)
-        if not na(bullEffectiveSetupLevel)
-            table.cell(monitorTable, 0, rowCursor + 9, "Close above", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bullEffectiveSetupLevel, "#.##") + " confirms", text_color=longEntryColor, text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
-        else
-            table.cell(monitorTable, 0, rowCursor + 9, "Close above", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 9, "—", text_color=longEntryColor, text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bullState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-        rowCursor := rowCursor + 12
+        rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.green, 60), bullState.zoneTvid, bullTrackingFormTime, bullTrackingDetectTime, bullState.zoneHigh, bullState.zoneLow)
+        rowCursor := f_render_alert_pending(monitorTable, rowCursor, color.new(color.green, 60), "Close > 8 EMA", emaCountStr, emaCountClr, "Close above", longEntryColor, bullEffectiveSetupLevel, bullState.extreme, riskPts, riskClr)
 
     // Bull SUPPRESSED block — the last CONFIRM the indicator dropped (direction
     // lock / max-attempts / opposing-zone). Surfaced so a missing Keryx alert
@@ -1655,26 +1758,7 @@ if barstate.islast and not na(monitorTable)
     if hasBullSuppressed
         bullSupRisk = bullSuppressedEntry - bullSuppressedExtreme
         bullSupRiskClr = na(bullSupRisk) ? color.new(color.black, 30) : (bullSupRisk > 24 * pointScale ? color.red : (bullSupRisk > 16 * pointScale ? color.blue : color.green))
-        if isBullActive or isBullPending
-            table.cell(monitorTable, 0, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
-            rowCursor := rowCursor + 1
-        bullSupTip = f_suppress_reason_human(bullSuppressedReason)
-        table.cell(monitorTable, 0, rowCursor,     "Alert Status", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor,     "SUPPRESSED", text_color=color.black, bgcolor=suppressBg, text_size=size.small, tooltip=bullSupTip)
-        table.cell(monitorTable, 0, rowCursor + 1, "Alert TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 1, bullSuppressedAlertId, bgcolor=suppressBg, text_size=size.small, tooltip=bullSupTip)
-        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 2, na(bullSuppressedZoneTvid) ? "—" : bullSuppressedZoneTvid, bgcolor=suppressBg, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 3, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 3, f_fmt_time(bullSuppressedCommitTime), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 4, "Would-be close above", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(bullSuppressedEntry, "#.##"), text_color=longEntryColor, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 5, "Extreme", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 5, str.tostring(bullSuppressedExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 6, "Risk Points", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 6, str.tostring(bullSupRisk, "#.##"), text_color=bullSupRiskClr, text_size=size.small)
-        rowCursor := rowCursor + 7
+        rowCursor := f_render_suppressed(monitorTable, rowCursor, isBullActive or isBullPending, bullSuppressedReason, bullSuppressedAlertId, bullSuppressedZoneTvid, bullSuppressedCommitTime, "Would-be close above", bullSuppressedEntry, longEntryColor, bullSuppressedExtreme, bullSupRisk, bullSupRiskClr)
 
     // Divider between bull and bear sections (only if both rendered).
     if bullSectionRows > 0 and bearSectionRows > 0
@@ -1685,134 +1769,32 @@ if barstate.islast and not na(monitorTable)
     // ---- BEAR section ----
     if isBearActive
         riskPts = bearState.alertExtreme - bearState.alertEntry
-        zoneHeight = bearState.alertZoneHigh - bearState.alertZoneLow
         riskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
-        table.cell(monitorTable, 0, rowCursor,     htfLabel + " Zone TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor,     bearState.alertTvid, bgcolor=color.new(color.red, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 1, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 1, f_fmt_time(bearAlertDetectTime), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone Upper", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 2, str.tostring(bearState.alertZoneHigh, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Lower", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bearState.alertZoneLow, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Height", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(zoneHeight, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 6, "Alert Status", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 6, "ACTIVE", text_color=color.black, bgcolor=color.new(color.green, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 7, "Alert TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 7, na(bearAlertId) ? "—" : bearAlertId, bgcolor=color.new(color.red, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 8, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 8, f_fmt_time(bearAlertCommitTime), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 9, "Closed below", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bearState.alertEntry, "#.##"), text_color=shortEntryColor, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearState.alertExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
-        rowCursor := rowCursor + 12
+        rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.red, 60), bearState.alertTvid, bearAlertFormTime, bearAlertDetectTime, bearState.alertZoneHigh, bearState.alertZoneLow)
+        rowCursor := f_render_alert_active(monitorTable, rowCursor, color.new(color.red, 60), bearAlertId, bearAlertCommitTime, bearAlertFormTime, "Closed below", bearState.alertEntry, shortEntryColor, bearState.alertExtreme, riskPts, riskClr)
         if hasBearPendingSub
-            subZoneHeight = bearState.zoneHigh - bearState.zoneLow
             subRiskPts = na(bearEffectiveSetupLevel) or na(bearState.extreme) ? na : bearState.extreme - bearEffectiveSetupLevel
             subRiskClr = na(subRiskPts) ? color.new(color.black, 30) : (subRiskPts > 24 * pointScale ? color.red : (subRiskPts > 16 * pointScale ? color.blue : color.green))
             subEmaCountStr = str.tostring(below2) + "/2"
             subEmaCountClr = below2 == 2 ? color.green : color.new(color.black, 30)
-            table.cell(monitorTable, 0, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 1, htfLabel + " Zone TVID", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 1, bearState.zoneTvid, bgcolor=color.new(color.red, 60), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 2, "Confirmed at", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 2, f_fmt_time(bearTrackingDetectTime), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Upper", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bearState.zoneHigh, "#.##"), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Lower", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 4, str.tostring(bearState.zoneLow, "#.##"), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 5, htfLabel + " Zone Height", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 5, str.tostring(subZoneHeight, "#.##"), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 6, "", bgcolor=dividerBg, text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 6, "", bgcolor=dividerBg, text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 7, "Alert Status", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 7, "PENDING", text_color=color.black, bgcolor=color.new(color.blue, 60), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 8, "Alert TVID", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 8, "—", bgcolor=color.new(color.red, 60), text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 9, "Close < 8 EMA", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 9, subEmaCountStr, text_color=subEmaCountClr, text_size=size.small)
-            if not na(bearEffectiveSetupLevel)
-                table.cell(monitorTable, 0, rowCursor + 10, "Close below", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearEffectiveSetupLevel, "#.##") + " confirms", text_color=shortEntryColor, text_size=size.small)
-                table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-                table.cell(monitorTable, 0, rowCursor + 12, "Risk Points", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 12, str.tostring(subRiskPts, "#.##"), text_color=subRiskClr, text_size=size.small)
-            else
-                table.cell(monitorTable, 0, rowCursor + 10, "Close below", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 10, "—", text_color=shortEntryColor, text_size=size.small)
-                table.cell(monitorTable, 0, rowCursor + 11, "Extreme", text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 11, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-            rowCursor := rowCursor + 13
+            table.cell(monitorTable, 0, rowCursor, "", bgcolor=dividerBg, text_size=size.small)
+            table.cell(monitorTable, 1, rowCursor, "", bgcolor=dividerBg, text_size=size.small)
+            rowCursor := rowCursor + 1
+            rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.red, 60), bearState.zoneTvid, bearTrackingFormTime, bearTrackingDetectTime, bearState.zoneHigh, bearState.zoneLow)
+            rowCursor := f_render_alert_pending(monitorTable, rowCursor, color.new(color.red, 60), "Close < 8 EMA", subEmaCountStr, subEmaCountClr, "Close below", shortEntryColor, bearEffectiveSetupLevel, bearState.extreme, subRiskPts, subRiskClr)
     else if isBearPending
-        zoneHeight = bearState.zoneHigh - bearState.zoneLow
         riskPts = na(bearEffectiveSetupLevel) or na(bearState.extreme) ? na : bearState.extreme - bearEffectiveSetupLevel
         riskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
         emaCountStr = str.tostring(below2) + "/2"
         emaCountClr = below2 == 2 ? color.green : color.new(color.black, 30)
-        table.cell(monitorTable, 0, rowCursor,     htfLabel + " Zone TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor,     bearState.zoneTvid, bgcolor=color.new(color.red, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 1, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 1, f_fmt_time(bearTrackingDetectTime), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone Upper", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 2, str.tostring(bearState.zoneHigh, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 3, htfLabel + " Zone Lower", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 3, str.tostring(bearState.zoneLow, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 4, htfLabel + " Zone Height", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(zoneHeight, "#.##"), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 5, "", bgcolor=dividerBg, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 6, "Alert Status", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 6, "PENDING", text_color=color.black, bgcolor=color.new(color.blue, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 7, "Alert TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 7, "—", bgcolor=color.new(color.red, 60), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 8, "Close < 8 EMA", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 8, emaCountStr, text_color=emaCountClr, text_size=size.small)
-        if not na(bearEffectiveSetupLevel)
-            table.cell(monitorTable, 0, rowCursor + 9, "Close below", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 9, str.tostring(bearEffectiveSetupLevel, "#.##") + " confirms", text_color=shortEntryColor, text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 11, "Risk Points", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 11, str.tostring(riskPts, "#.##"), text_color=riskClr, text_size=size.small)
-        else
-            table.cell(monitorTable, 0, rowCursor + 9, "Close below", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 9, "—", text_color=shortEntryColor, text_size=size.small)
-            table.cell(monitorTable, 0, rowCursor + 10, "Extreme", text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor + 10, str.tostring(bearState.extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-        rowCursor := rowCursor + 12
+        rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.red, 60), bearState.zoneTvid, bearTrackingFormTime, bearTrackingDetectTime, bearState.zoneHigh, bearState.zoneLow)
+        rowCursor := f_render_alert_pending(monitorTable, rowCursor, color.new(color.red, 60), "Close < 8 EMA", emaCountStr, emaCountClr, "Close below", shortEntryColor, bearEffectiveSetupLevel, bearState.extreme, riskPts, riskClr)
 
     // Bear SUPPRESSED block — symmetric with the bull SUPPRESSED block above.
     if hasBearSuppressed
         bearSupRisk = bearSuppressedExtreme - bearSuppressedEntry
         bearSupRiskClr = na(bearSupRisk) ? color.new(color.black, 30) : (bearSupRisk > 24 * pointScale ? color.red : (bearSupRisk > 16 * pointScale ? color.blue : color.green))
-        if isBearActive or isBearPending
-            table.cell(monitorTable, 0, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
-            table.cell(monitorTable, 1, rowCursor,     "", bgcolor=dividerBg, text_size=size.small)
-            rowCursor := rowCursor + 1
-        bearSupTip = f_suppress_reason_human(bearSuppressedReason)
-        table.cell(monitorTable, 0, rowCursor,     "Alert Status", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor,     "SUPPRESSED", text_color=color.black, bgcolor=suppressBg, text_size=size.small, tooltip=bearSupTip)
-        table.cell(monitorTable, 0, rowCursor + 1, "Alert TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 1, bearSuppressedAlertId, bgcolor=suppressBg, text_size=size.small, tooltip=bearSupTip)
-        table.cell(monitorTable, 0, rowCursor + 2, htfLabel + " Zone TVID", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 2, na(bearSuppressedZoneTvid) ? "—" : bearSuppressedZoneTvid, bgcolor=suppressBg, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 3, "Confirmed at", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 3, f_fmt_time(bearSuppressedCommitTime), text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 4, "Would-be close below", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(bearSuppressedEntry, "#.##"), text_color=shortEntryColor, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 5, "Extreme", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 5, str.tostring(bearSuppressedExtreme, "#.##"), text_color=extremeColor, text_size=size.small)
-        table.cell(monitorTable, 0, rowCursor + 6, "Risk Points", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 6, str.tostring(bearSupRisk, "#.##"), text_color=bearSupRiskClr, text_size=size.small)
-        rowCursor := rowCursor + 7
+        rowCursor := f_render_suppressed(monitorTable, rowCursor, isBearActive or isBearPending, bearSuppressedReason, bearSuppressedAlertId, bearSuppressedZoneTvid, bearSuppressedCommitTime, "Would-be close below", bearSuppressedEntry, shortEntryColor, bearSuppressedExtreme, bearSupRisk, bearSupRiskClr)
 
     // ---- IDLE fallback — no active/pending in either direction ----
     if not anyAlertActivity
@@ -1841,17 +1823,7 @@ if barstate.islast and not na(monitorTable)
             bearLastT = hasBearZone ? array.get(bearishZones, array.size(bearishZones) - 1).detectTime : 0
             useBull = hasBullZone and bullLastT >= bearLastT
             zd = useBull ? array.get(bullishZones, array.size(bullishZones) - 1) : array.get(bearishZones, array.size(bearishZones) - 1)
-            detectedHeight = zd.high - zd.low
-            table.cell(monitorTable, 0, 1, htfLabel + " Zone TVID", text_size=size.small)
-            table.cell(monitorTable, 1, 1, zd.tvid, bgcolor=zd.isSupply ? color.new(color.red, 60) : color.new(color.green, 60), text_size=size.small)
-            table.cell(monitorTable, 0, 2, "Confirmed at", text_size=size.small)
-            table.cell(monitorTable, 1, 2, f_fmt_time(zd.detectTime), text_size=size.small)
-            table.cell(monitorTable, 0, 3, htfLabel + " Zone Upper", text_size=size.small)
-            table.cell(monitorTable, 1, 3, str.tostring(zd.high, "#.##"), text_size=size.small)
-            table.cell(monitorTable, 0, 4, htfLabel + " Zone Lower", text_size=size.small)
-            table.cell(monitorTable, 1, 4, str.tostring(zd.low, "#.##"), text_size=size.small)
-            table.cell(monitorTable, 0, 5, htfLabel + " Zone Height", text_size=size.small)
-            table.cell(monitorTable, 1, 5, str.tostring(detectedHeight, "#.##"), text_size=size.small)
+            f_render_zone(monitorTable, 1, zd.isSupply ? color.new(color.red, 60) : color.new(color.green, 60), zd.tvid, zd.formTime, zd.detectTime, zd.high, zd.low)
 
     // ---- BOTTOM FORMING block — only when alerts active alongside a
     // developing HTF zone. (IDLE+FORMING is handled in the header path above.)
@@ -1859,6 +1831,7 @@ if barstate.islast and not na(monitorTable)
     if showBottomForming
         formingTopRow = rowCursor
         isBullForming = hasBullPendingHtf
+        fFormingSinceT = isBullForming ? (na(pendingHtfBullDetectTime) ? htfTime0 : pendingHtfBullDetectTime) : (na(pendingHtfBearDetectTime) ? htfTime0 : pendingHtfBearDetectTime)
         fZoneUpper    = isBullForming ? close : htfLow1
         fZoneLower    = isBullForming ? htfHigh1 : close
         fZoneHeight   = fZoneUpper - fZoneLower
@@ -1873,13 +1846,80 @@ if barstate.islast and not na(monitorTable)
         table.cell(monitorTable, 0, formingTopRow + 2, htfLabel + " Zone TVID", text_size=size.small)
         table.cell(monitorTable, 1, formingTopRow + 2, fZoneTvid, bgcolor=isBullForming ? color.new(color.green, 60) : color.new(color.red, 60), text_size=size.small)
         table.cell(monitorTable, 0, formingTopRow + 3, "Forming since", text_size=size.small)
-        table.cell(monitorTable, 1, formingTopRow + 3, f_fmt_time(htfTime0), text_size=size.small)
+        table.cell(monitorTable, 1, formingTopRow + 3, f_fmt_time(fFormingSinceT), text_size=size.small)
         table.cell(monitorTable, 0, formingTopRow + 4, htfLabel + " Zone Upper", text_size=size.small)
         table.cell(monitorTable, 1, formingTopRow + 4, str.tostring(fZoneUpper, "#.##"), text_size=size.small)
         table.cell(monitorTable, 0, formingTopRow + 5, htfLabel + " Zone Lower", text_size=size.small)
         table.cell(monitorTable, 1, formingTopRow + 5, str.tostring(fZoneLower, "#.##"), text_size=size.small)
         table.cell(monitorTable, 0, formingTopRow + 6, htfLabel + " Zone Height", text_size=size.small)
         table.cell(monitorTable, 1, formingTopRow + 6, str.tostring(fZoneHeight, "#.##"), text_size=size.small)
+
+// ============================================================================
+// ZONE LIST — 1H+ visual-only mode. The live tracking table is suppressed at
+// these TFs (time refs unreliable), so instead list the current HTF zones
+// (TVID + Low–High + Formed, colored by direction) for cross-referencing the
+// same zones on a 1m chart. Forming zones (current developing gap, not yet
+// committed) are listed first with a "forming" marker so the 1H view isn't an
+// hour behind the 1m chart; committed zones follow, newest-first by formed time,
+// capped at 20 rows. Correlate by Low–High bounds (TVID is hour-of-day, not
+// unique — see task to fix). Toggle via showZoneList.
+// ============================================================================
+if barstate.islast and not na(monitorTable) and visualOnly and showZoneList
+    table.clear(monitorTable, 0, 0, 2, 79)
+    table.cell(monitorTable, 0, 0, htfLabel + " Zones", text_color=color.black, bgcolor=color.new(color.gray, 60), text_size=size.small)
+    table.cell(monitorTable, 1, 0, "Low – High", text_color=color.black, bgcolor=color.new(color.gray, 60), text_size=size.small)
+    table.cell(monitorTable, 2, 0, "Formed", text_color=color.black, bgcolor=color.new(color.gray, 60), text_size=size.small)
+    int zoneListRow = 1
+    // Forming zones first — the current bar's developing gap vs the prior bar.
+    // On a 1H chart the pending-preview boxes never exist (chart TF == HTF TF, so
+    // isNewHtfBar is always true and the preview block is skipped), so derive the
+    // developing gap directly here. Provisional bounds (track close); the tvid is
+    // the hour-of-day seed it will commit with. Appears an hour before the zone
+    // would otherwise show on the 1H bar close.
+    formingTvid = utils.generate_tvid_seeded(float(htfTime0))
+    // Mirror detect_bullish/detect_bearish on the developing bar so the forming
+    // preview matches the zone that will actually commit at this bar's close —
+    // bar[2] reference (htfHigh2/htfLow2), not bar[1]. Suppressed on the confirm
+    // tick (isconfirmed) so it hands off cleanly to the committed row/box.
+    bullFormingNow = not barstate.isconfirmed and not na(htfHigh2) and not na(htfLow0) and (htfLow0 - htfHigh2) >= minZoneSize
+    bearFormingNow = not barstate.isconfirmed and not na(htfLow2) and not na(htfHigh0) and (htfLow2 - htfHigh0) >= minZoneSize
+    // Forming box: dashed, faded, redrawn each tick on the developing bar. The
+    // committed solid box (detection block) takes over once the bar commits.
+    formingBullBx := f_clear_box(formingBullBx)
+    formingBearBx := f_clear_box(formingBearBx)
+    if bullFormingNow
+        table.cell(monitorTable, 0, zoneListRow, formingTvid, bgcolor=color.new(color.green, 60), text_size=size.small)
+        table.cell(monitorTable, 1, zoneListRow, str.tostring(htfHigh2, "#.##") + " – " + str.tostring(htfLow0, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 2, zoneListRow, "forming", text_color=color.orange, text_size=size.small)
+        zoneListRow := zoneListRow + 1
+        formingBullBx := box.new(htfTime0, htfLow0, time, htfHigh2, border_color=bullBorder, bgcolor=color.new(color.green, 92), border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
+    if bearFormingNow
+        table.cell(monitorTable, 0, zoneListRow, formingTvid, bgcolor=color.new(color.red, 60), text_size=size.small)
+        table.cell(monitorTable, 1, zoneListRow, str.tostring(htfHigh0, "#.##") + " – " + str.tostring(htfLow2, "#.##"), text_size=size.small)
+        table.cell(monitorTable, 2, zoneListRow, "forming", text_color=color.orange, text_size=size.small)
+        zoneListRow := zoneListRow + 1
+        formingBearBx := box.new(htfTime0, htfLow2, time, htfHigh0, border_color=bearBorder, bgcolor=color.new(color.red, 92), border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
+    allZones = array.new<utils.FvgZone>()
+    if array.size(bullishZones) > 0
+        for zi = 0 to array.size(bullishZones) - 1
+            array.push(allZones, array.get(bullishZones, zi))
+    if array.size(bearishZones) > 0
+        for zi = 0 to array.size(bearishZones) - 1
+            array.push(allZones, array.get(bearishZones, zi))
+    if array.size(allZones) > 0
+        detectTimes = array.new<int>()
+        for zi = 0 to array.size(allZones) - 1
+            array.push(detectTimes, array.get(allZones, zi).detectTime)
+        orderIdx = array.sort_indices(detectTimes, order.descending)
+        for ii = 0 to array.size(orderIdx) - 1
+            if zoneListRow > 20
+                break
+            z = array.get(allZones, array.get(orderIdx, ii))
+            zbg = z.isSupply ? color.new(color.red, 60) : color.new(color.green, 60)
+            table.cell(monitorTable, 0, zoneListRow, z.tvid, bgcolor=zbg, text_size=size.small)
+            table.cell(monitorTable, 1, zoneListRow, str.tostring(z.low, "#.##") + " – " + str.tostring(z.high, "#.##"), text_size=size.small)
+            table.cell(monitorTable, 2, zoneListRow, f_fmt_time(z.detectTime), text_size=size.small)
+            zoneListRow := zoneListRow + 1
 
 // ============================================================================
 // FIRST AM FVG — the first 3-bar FVG that forms in the 06:31-07:30 PT window
