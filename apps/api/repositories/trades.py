@@ -2230,6 +2230,33 @@ class TradeRepository(BaseRepository):
             await self.fetch("SELECT * FROM keryx_trades WHERE status IN ('open', 'pending')"),
         )
 
+    async def get_pending_trades_older_than(self, seconds: float) -> List[TradeRow]:
+        """Live pending trades whose ``opened_at`` is older than ``seconds``,
+        with the entry leg's ``ibkr_order_id`` (LATERAL) attached.
+
+        Feeds the phantom-pending reconciler: a trade stuck in status='pending'
+        long past when its entry should have acked/filled. The entry oid lets
+        the reconciler verify against IBKR truth (working order vs phantom).
+        Excludes backtest rows and never returns 'pending_approval' (those have
+        no broker order yet, by design).
+        """
+        if _bt_cache is not None:
+            return []
+        query = """
+            SELECT t.*, eo.ibkr_order_id AS entry_ibkr_order_id
+            FROM keryx_trades t
+            LEFT JOIN LATERAL (
+                SELECT ibkr_order_id FROM keryx_orders
+                WHERE trade_id = t.id AND order_role = 'entry'
+                ORDER BY created_at
+                LIMIT 1
+            ) eo ON true
+            WHERE t.status = 'pending'
+              AND t.backtest_run_id IS NULL
+              AND t.opened_at < NOW() - make_interval(secs => $1)
+        """
+        return cast(List[TradeRow], await self.fetch(query, float(seconds)))
+
     async def create_trade(self, trade_data: TradeCreateInput) -> TradeRow:
         """Create a new trade.
 

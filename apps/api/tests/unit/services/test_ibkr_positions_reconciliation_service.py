@@ -155,6 +155,12 @@ def mock_trade_repo():
     # so the reconciler falls through to the existing fills-based path
     # unless a test sets it explicitly.
     repo.sum_exit_quantities = AsyncMock(return_value=0)
+
+    # Phantom-pending check: run_once calls these on every pass when a
+    # trade_service is wired. Default to "no stuck pending trades" / a
+    # successful cancel so existing run_once tests are unaffected.
+    repo.get_pending_trades_older_than = AsyncMock(return_value=[])
+    repo.cancel_trade = AsyncMock(return_value="UPDATE 1")
     return repo
 
 
@@ -1475,3 +1481,207 @@ class TestAutoCloseOnFlat:
         # Race-stuck branch must not even attempt — sum is below initial.
         mock_trade_service.close_from_existing_exits.assert_not_called()
         mock_trade_service.close_from_manual_fills.assert_awaited_once()
+
+
+# =============================================================================
+# Check: phantom pending entries
+#
+# A live trade stuck in status='pending' whose entry order was bound to an
+# ibkr_order_id but which the broker has NO record of — the 2026-06-04
+# e7798dc5 incident: a bracket placeOrder issued into a half-open ("zombie")
+# IBKR socket. The order id was consumed and bound, placeOrder returned with
+# no exception, but nothing reached IBKR — no openOrder, no fill, no error.
+# The pending→open promotion event never came, so the trade sat forever.
+#
+# Safety crux: a legitimately-resting pending entry (operator LMT below
+# market, or an unfilled MKT) is `status='pending'`, `manual=False`, and
+# bound to an oid — INDISTINGUISHABLE from a phantom by status/manual alone
+# (manual is vestigial, always False). The ONLY safe discriminator is IBKR
+# truth: a real resting entry appears in get_open_orders; a phantom has zero
+# broker footprint. And a trade with a live POSITION must never be cancelled.
+# =============================================================================
+
+
+def make_pending_candidate(
+    *,
+    trade_id=None,
+    ticker="MNQ",
+    direction="long",
+    entry_oid=950,
+    opened_at=None,
+):
+    """A row as returned by TradeRepository.get_pending_trades_older_than:
+    the trade columns plus the entry leg's ibkr_order_id (LATERAL)."""
+    return {
+        "id": trade_id or uuid4(),
+        "ticker": ticker,
+        "contract_ticker": "MNQM6",
+        "direction": direction,
+        "status": "pending",
+        "initial_quantity": 2,
+        "remaining_quantity": 2,
+        "entry_ibkr_order_id": entry_oid,
+        "backtest_run_id": None,
+        "opened_at": opened_at or datetime(2026, 6, 4, 4, 15, tzinfo=timezone.utc),
+    }
+
+
+def make_open_order(*, order_id, ticker="MNQ", action="BUY", order_type="LMT"):
+    return BrokerOpenOrderDict(
+        order_id=order_id,
+        status="PreSubmitted",
+        action=action,
+        quantity=2,
+        ticker=ticker,
+        contract_ticker="MNQM6",
+        order_type=order_type,
+        limit_price=28000.0,
+        aux_price=None,
+    )
+
+
+class TestPhantomPendingEntries:
+    @pytest.mark.asyncio
+    async def test_no_trade_service_is_noop(self, service, mock_trade_repo):
+        """Without a wired trade_service the check can't cancel, so it must
+        not even query candidates — the plain reconciler stays inert."""
+        await service.run_once()
+        mock_trade_repo.get_pending_trades_older_than.assert_not_called()
+        mock_trade_repo.cancel_trade.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_no_candidates_no_action(self, auto_close_service, mock_trade_repo):
+        mock_trade_repo.get_pending_trades_older_than.return_value = []
+        issues = await auto_close_service.run_once()
+        mock_trade_repo.cancel_trade.assert_not_called()
+        assert [i for i in issues if i.kind.startswith("phantom_pending")] == []
+
+    @pytest.mark.asyncio
+    async def test_phantom_first_sighting_does_not_cancel(
+        self, auto_close_service, mock_ibkr, mock_trade_repo
+    ):
+        """First poll of a phantom records the confirm-window tracker but does
+        NOT cancel — the 15s window guards against racing an in-flight fill."""
+        cand = make_pending_candidate(entry_oid=950)
+        mock_trade_repo.get_pending_trades_older_than.return_value = [cand]
+        mock_ibkr.get_open_orders.return_value = []  # entry not at broker
+        mock_ibkr.get_positions.return_value = []  # no position
+
+        await auto_close_service.run_once()
+
+        mock_trade_repo.cancel_trade.assert_not_called()
+        assert cand["id"] in auto_close_service._phantom_first_seen_at
+
+    @pytest.mark.asyncio
+    async def test_phantom_after_confirm_window_cancels(
+        self, auto_close_service, mock_ibkr, mock_trade_repo
+    ):
+        cand = make_pending_candidate(entry_oid=950)
+        mock_trade_repo.get_pending_trades_older_than.return_value = [cand]
+        mock_ibkr.get_open_orders.return_value = []
+        mock_ibkr.get_positions.return_value = []
+        # Backdate first-seen past the 15s confirm window.
+        auto_close_service._phantom_first_seen_at[cand["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=16)
+
+        with patch(
+            "services.ibkr_positions_reconciliation_service.send_push",
+            new_callable=AsyncMock,
+        ) as mock_push:
+            await auto_close_service.run_once()
+
+        mock_trade_repo.cancel_trade.assert_awaited_once_with(cand["id"])
+        # Priority-1 notify fired (operator should learn a placement was lost).
+        assert mock_push.call_count == 1
+        assert mock_push.call_args.kwargs["priority"] == 1
+        # Tracker cleared after the cancel.
+        assert cand["id"] not in auto_close_service._phantom_first_seen_at
+
+    @pytest.mark.asyncio
+    async def test_working_entry_at_ibkr_is_spared(
+        self, auto_close_service, mock_ibkr, mock_trade_repo
+    ):
+        """The operator-LMT-pending protection: a resting entry that is live at
+        IBKR is NEVER a phantom, even aged past the window. This is the case
+        that status/manual alone cannot distinguish from a phantom."""
+        cand = make_pending_candidate(entry_oid=950)
+        mock_trade_repo.get_pending_trades_older_than.return_value = [cand]
+        mock_ibkr.get_open_orders.return_value = [make_open_order(order_id=950)]
+        mock_ibkr.get_positions.return_value = []
+        # Even with a stale tracker entry past the window, a working entry
+        # must clear it and never cancel.
+        auto_close_service._phantom_first_seen_at[cand["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=60)
+
+        issues = await auto_close_service.run_once()
+
+        mock_trade_repo.cancel_trade.assert_not_called()
+        assert cand["id"] not in auto_close_service._phantom_first_seen_at
+        assert [i for i in issues if i.kind.startswith("phantom_pending")] == []
+
+    @pytest.mark.asyncio
+    async def test_position_exists_pages_and_never_cancels(
+        self, auto_close_service, mock_ibkr, mock_trade_repo
+    ):
+        """The no-naked-cancel invariant: if a position exists for the
+        contract, the entry may have filled with a lost promotion event — the
+        trade must be PAGED, never cancelled."""
+        cand = make_pending_candidate(entry_oid=950)
+        mock_trade_repo.get_pending_trades_older_than.return_value = [cand]
+        mock_ibkr.get_open_orders.return_value = []  # entry not working
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=28937.0, unrealized_pnl=0)
+        ]
+        # Past the window — must STILL not cancel, because there's a position.
+        auto_close_service._phantom_first_seen_at[cand["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=60)
+
+        issues = await auto_close_service.run_once()
+
+        mock_trade_repo.cancel_trade.assert_not_called()
+        has_pos = [i for i in issues if i.kind == "phantom_pending_has_position"]
+        assert len(has_pos) == 1
+        assert has_pos[0].signature == f"phantom_pending_has_position:{str(cand['id'])[:8]}"
+        assert cand["id"] not in auto_close_service._phantom_first_seen_at
+
+    @pytest.mark.asyncio
+    async def test_null_entry_oid_with_no_footprint_is_phantom(
+        self, auto_close_service, mock_ibkr, mock_trade_repo
+    ):
+        """Placement that died before binding the oid (NULL entry_ibkr_order_id)
+        with no position is a phantom too."""
+        cand = make_pending_candidate(entry_oid=None)
+        mock_trade_repo.get_pending_trades_older_than.return_value = [cand]
+        mock_ibkr.get_open_orders.return_value = []
+        mock_ibkr.get_positions.return_value = []
+        auto_close_service._phantom_first_seen_at[cand["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=16)
+
+        with patch(
+            "services.ibkr_positions_reconciliation_service.send_push",
+            new_callable=AsyncMock,
+        ):
+            await auto_close_service.run_once()
+
+        mock_trade_repo.cancel_trade.assert_awaited_once_with(cand["id"])
+
+    @pytest.mark.asyncio
+    async def test_tracker_pruned_when_trade_no_longer_candidate(
+        self, auto_close_service, mock_trade_repo
+    ):
+        """A tracked phantom that fills (drops out of the pending-candidate set)
+        must clear from the tracker so a future re-phantom restarts the
+        confirm window from scratch."""
+        stale_id = uuid4()
+        auto_close_service._phantom_first_seen_at[stale_id] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=5)
+        mock_trade_repo.get_pending_trades_older_than.return_value = []
+
+        await auto_close_service.run_once()
+
+        assert stale_id not in auto_close_service._phantom_first_seen_at

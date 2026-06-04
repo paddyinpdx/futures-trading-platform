@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from uuid import UUID, uuid4
@@ -2064,3 +2065,142 @@ class TestPartialClosedTradeManagement:
             fake.fill_order(oid, price=28945.00)
         status = await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "closed")
         assert status == "closed", status
+
+
+# =====================================================================
+# PHANTOM PENDING ENTRY RECONCILER — regression for trade e7798dc5
+# (2026-06-04). A bracket placeOrder was issued into a half-open
+# ("zombie") IBKR socket: order ids 950-955 were consumed and bound to
+# keryx_orders, placeOrder returned with no exception, but nothing
+# reached IBKR (no openOrder, no fill, no errorEvent). The pending→open
+# promotion never fired, so the trade sat in status='pending' for ~10h.
+# No existing reconciler watched for a never-acked ENTRY (the stuck-
+# pending check only covers pending MODIFICATIONS; the positions
+# reconciler skips status='pending').
+#
+# Safety crux verified by test_resting_limit_pending_is_not_cancelled:
+# a legit operator LMT resting below market is also status='pending',
+# manual=False, bound to an oid — INDISTINGUISHABLE from a phantom by
+# status/manual (manual is vestigial, always False). Only IBKR truth
+# separates them: the resting LMT appears in get_open_orders; the
+# phantom has zero broker footprint.
+# =====================================================================
+
+
+async def _backdate_pending(main: Any, trade_id: str, seconds: int = 150) -> None:
+    """Age a pending trade's opened_at into the past so it crosses the
+    phantom-pending detector's age threshold."""
+    pool = main._get_db_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE keryx_trades SET opened_at = NOW() - make_interval(secs => $2) WHERE id = $1",
+            UUID(trade_id),
+            float(seconds),
+        )
+
+
+class TestPhantomPendingReconciler:
+    async def test_phantom_pending_never_reached_broker_is_cancelled(self, app):
+        """RED before fix: a pending trade whose entry never reached IBKR sits
+        forever. GREEN after: the reconciler verifies IBKR has no order, no
+        fill, no position, then auto-cancels after the confirm window —
+        WITHOUT any broker cancel call (there's nothing at the broker)."""
+        client, fake, main = app
+        await _seed_price(client, "MNQ", 28937.00)
+        r = await _open_market_trade(client, price=28937.00, quantity=2)
+        assert r.status_code in (200, 201), r.text
+        trade_id = r.json()["trade_id"]
+
+        entry_oids = await _order_ids(main, trade_id, "entry")
+        assert entry_oids, "entry must be bound to an ibkr_order_id"
+        assert await _trade_status(main, trade_id) == "pending"
+
+        # Zombie socket: the broker has no record of these orders.
+        for oid in entry_oids:
+            fake.age_out_order(oid)
+        await _backdate_pending(main, trade_id, seconds=150)
+        fake.reset_call_counts()
+
+        recon = _build_stuck_closing_recon(main)
+
+        # First pass: detect + record confirm-window tracker, do NOT cancel.
+        await recon.run_once()
+        assert await _trade_status(main, trade_id) == "pending", "must not cancel on first sighting"
+        assert UUID(trade_id) in recon._phantom_first_seen_at
+
+        # Backdate the confirm tracker, then a second pass cancels it.
+        recon._phantom_first_seen_at[UUID(trade_id)] = recon._phantom_first_seen_at[
+            UUID(trade_id)
+        ] - timedelta(seconds=30)
+        await recon.run_once()
+
+        assert await _trade_status(main, trade_id) == "cancelled"
+        assert fake.calls["cancel"] == 0, ("no broker cancel — nothing was at IBKR", fake.calls)
+
+    async def test_resting_limit_pending_is_not_cancelled(self, app):
+        """The operator-LMT-pending safety repro: a non-marketable LMT resting
+        live at IBKR, aged past the threshold, must NEVER be cancelled — it is
+        spared by the working-at-IBKR classification, not by the age gate."""
+        client, fake, main = app
+        r = await _open_limit_trade(
+            client, direction="long", limit=28000.00, current=28937.00, stop=27950.00, quantity=2
+        )
+        assert r.status_code in (200, 201), r.text
+        trade_id = r.json()["trade_id"]
+
+        entry_oids = await _order_ids(main, trade_id, "entry")
+        assert entry_oids, "resting LMT entry must be bound to an ibkr_order_id"
+        assert await _trade_status(main, trade_id) == "pending"
+
+        # Age it into the candidate window — but the entry is still LIVE at the
+        # broker (not aged out), so it must be classified working, not phantom.
+        await _backdate_pending(main, trade_id, seconds=150)
+        fake.reset_call_counts()
+
+        recon = _build_stuck_closing_recon(main)
+        await recon.run_once()
+        # Force-backdate any tracker entry (there should be none) and re-run to
+        # prove even past the confirm window it is never cancelled.
+        recon._phantom_first_seen_at[UUID(trade_id)] = datetime.now(timezone.utc) - timedelta(
+            seconds=60
+        )
+        await recon.run_once()
+
+        assert await _trade_status(main, trade_id) == "pending", "resting LMT must stay pending"
+        assert fake.calls["cancel"] == 0
+
+    async def test_pending_with_broker_position_is_paged_not_cancelled(self, app):
+        """The no-naked-cancel invariant: a pending trade whose entry is gone
+        from the broker but a POSITION exists (entry filled, promotion event
+        lost) must be paged, never cancelled."""
+        from ib_async import Contract
+
+        client, fake, main = app
+        await _seed_price(client, "MNQ", 28937.00)
+        r = await _open_market_trade(client, price=28937.00, quantity=2)
+        assert r.status_code in (200, 201), r.text
+        trade_id = r.json()["trade_id"]
+        entry_oids = await _order_ids(main, trade_id, "entry")
+
+        # Entry vanished from the broker's order book, but a real position
+        # exists — the dangerous case.
+        for oid in entry_oids:
+            fake.age_out_order(oid)
+        fake._positions["MNQ"] = {
+            "qty": 2.0,
+            "avg_cost": 28937.0,
+            "contract": Contract(symbol="MNQ", exchange="CME", secType="FUT"),
+        }
+        await _backdate_pending(main, trade_id, seconds=150)
+        fake.reset_call_counts()
+
+        recon = _build_stuck_closing_recon(main)
+        recon._phantom_first_seen_at[UUID(trade_id)] = datetime.now(timezone.utc) - timedelta(
+            seconds=60
+        )
+        issues = await recon.run_once()
+
+        assert await _trade_status(main, trade_id) == "pending", "positioned trade must not cancel"
+        assert fake.calls["cancel"] == 0
+        has_pos = [i for i in issues if i.kind == "phantom_pending_has_position"]
+        assert len(has_pos) == 1, f"expected a has-position page: {[i.kind for i in issues]}"

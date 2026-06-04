@@ -14,11 +14,19 @@ Five classes of mismatch:
    AND no working TPs at IBKR (the bdb706db pattern: parent filled, exits
    never placed; the other 4 checks all stay silent because Keryx and IBKR
    agree on position size and there are no orders to flag)
+6. Phantom pending entry — Keryx stuck in status='pending' whose entry never
+   acked at IBKR (no working order, no fill, no position). Auto-cancelled
+   after a confirm window; a position-present variant is paged, never
+   cancelled. This is a pure DB status flip (no broker action), so it is NOT
+   on the "permitted Keryx-initiated closes" list in CLAUDE.md — there is
+   nothing at the broker to close.
 
 Motivated by the Apr 24 orphan-TP leak that left a phantom −2 short for ~50
 minutes without Keryx noticing. Check #3 (orphan order) is the specific signal
 that would have caught that within 5 minutes. Check #5 was added Apr 28 after
-trade bdb706db opened naked for ~50 minutes.
+trade bdb706db opened naked for ~50 minutes. Check #6 was added 2026-06-04
+after trade e7798dc5 sat pending ~10h from a placeOrder into a half-open
+("zombie") IBKR socket.
 """
 
 from __future__ import annotations
@@ -58,6 +66,7 @@ IssueKind = Literal[
     "auto_close_ambiguous",
     "auto_close_no_fills",
     "rth_only_during_on",
+    "phantom_pending_has_position",
 ]
 
 # IBKR statuses that mean "the order is currently working/protective at the broker."
@@ -108,6 +117,18 @@ MAX_ALERT_CADENCE_SECONDS = 14_400  # 4 hours
 STUCK_CLOSING_POLL_SECONDS = 5
 STUCK_CLOSING_AGE_SECONDS = 5
 
+# Phantom-pending reconciler. A live trade stuck in status='pending' whose
+# entry never acked at IBKR (the 2026-06-04 e7798dc5 zombie-socket incident:
+# placeOrder consumed an order id and bound it to keryx_orders but nothing
+# reached the broker — no openOrder, no fill, no errorEvent, so the
+# pending→open promotion never fired). Alert-triggered entries are MKT and
+# fill within ~1s; this age floor is far beyond any normal fill/event latency,
+# so a still-pending trade older than this with NO broker footprint is a
+# phantom. The confirm window guards against racing an in-flight fill before
+# the auto-cancel write.
+PHANTOM_PENDING_AGE_SECONDS = 120
+PHANTOM_PENDING_CONFIRM_SECONDS = 15
+
 
 class IBKRPositionsReconciliationService:
     def __init__(
@@ -130,6 +151,9 @@ class IBKRPositionsReconciliationService:
         self._executions_repo = executions_repo
         self._trade_service = trade_service
         self._flat_first_seen_at: dict[UUID, datetime] = {}
+        # Confirm-window tracker for phantom-pending auto-cancel (mirrors
+        # _flat_first_seen_at): trade_id → first time it was seen as a phantom.
+        self._phantom_first_seen_at: dict[UUID, datetime] = {}
         # Separate task for the stuck-closing fast loop.
         self._stuck_closing_task: Optional[asyncio.Task[None]] = None
 
@@ -180,6 +204,7 @@ class IBKRPositionsReconciliationService:
 
         if self._can_auto_close():
             issues = await self._maybe_auto_close(open_trades, ibkr_positions, issues)
+        issues.extend(await self._check_phantom_pending_entries(ibkr_positions, ibkr_orders))
         return issues
 
     def ack(self, signature: str, minutes: int) -> datetime:
@@ -1126,6 +1151,117 @@ class IBKRPositionsReconciliationService:
             f"reconciler self-healed after user manually flattened at IBKR"
         )
         return None
+
+    async def _check_phantom_pending_entries(
+        self,
+        ibkr_positions: list[BrokerPositionDict],
+        ibkr_orders: list[BrokerOpenOrderDict],
+    ) -> list[ReconciliationIssue]:
+        """Detect and clean up trades stuck in status='pending' whose entry
+        never acked at IBKR (zombie-socket placement).
+
+        Classification by IBKR truth — the only safe discriminator, since a
+        legit resting entry (operator LMT below market, unfilled MKT) is also
+        status='pending', manual=False, bound to an oid:
+          1. Entry oid live in get_open_orders → working, never a phantom.
+          2. A position exists for the contract → entry may have filled with a
+             lost promotion event. NEVER cancel; page (no-naked-cancel).
+          3. No working entry AND no position → phantom. After the confirm
+             window, auto-cancel + priority-1 notify.
+
+        Requires a wired trade_service (the cancel path); otherwise inert.
+        """
+        if self._trade_service is None:
+            return []
+
+        candidates = await self._trade_repo.get_pending_trades_older_than(
+            PHANTOM_PENDING_AGE_SECONDS
+        )
+        candidate_ids = {t["id"] for t in candidates if isinstance(t.get("id"), UUID)}
+        # Prune the confirm tracker so a trade that filled (no longer a
+        # candidate) restarts its window if it ever re-phantoms.
+        for stale_id in list(self._phantom_first_seen_at.keys()):
+            if stale_id not in candidate_ids:
+                del self._phantom_first_seen_at[stale_id]
+        if not candidates:
+            return []
+
+        working_oids = {int(o["order_id"]) for o in ibkr_orders}
+        pos_by_ticker = {p["ticker"]: int(p["quantity"]) for p in ibkr_positions}
+
+        now = datetime.now(timezone.utc)
+        issues: list[ReconciliationIssue] = []
+        for trade in candidates:
+            tid = trade.get("id")
+            if not isinstance(tid, UUID):
+                continue
+            tid_short = str(tid)[:8]
+            ticker = str(trade.get("ticker") or "")
+            entry_oid = trade.get("entry_ibkr_order_id")
+
+            if isinstance(entry_oid, int) and entry_oid in working_oids:
+                self._phantom_first_seen_at.pop(tid, None)
+                continue
+
+            if pos_by_ticker.get(ticker, 0) != 0:
+                self._phantom_first_seen_at.pop(tid, None)
+                issues.append(
+                    ReconciliationIssue(
+                        kind="phantom_pending_has_position",
+                        signature=f"phantom_pending_has_position:{tid_short}",
+                        summary=(
+                            f"Pending trade {tid_short} ({ticker}) has no working entry at "
+                            f"IBKR but a {ticker} position exists — possible lost fill"
+                        ),
+                        detail=(
+                            f"Trade {tid_short} is status=pending with entry "
+                            f"ibkr_order_id={entry_oid} not live at IBKR, yet IBKR holds a "
+                            f"{ticker} position ({pos_by_ticker.get(ticker)}). NOT cancelling: "
+                            f"the entry may have filled and the promotion event been lost. "
+                            f"Investigate and reconcile manually."
+                        ),
+                    )
+                )
+                continue
+
+            first_seen = self._phantom_first_seen_at.setdefault(tid, now)
+            if (now - first_seen).total_seconds() < PHANTOM_PENDING_CONFIRM_SECONDS:
+                continue
+            try:
+                await self._trade_repo.cancel_trade(tid)
+            except Exception as e:  # noqa: BLE001 — per-trade isolation
+                log_error(f"phantom-pending cancel failed for trade {tid_short}: {e}")
+                continue
+            self._phantom_first_seen_at.pop(tid, None)
+            await self._notify_phantom_cancelled(trade)
+        return issues
+
+    async def _notify_phantom_cancelled(self, trade: TradeRow) -> None:
+        """Priority-1 'Phantom pending auto-cancelled' push; never raises (a
+        push failure must not roll back a cancel that already committed)."""
+        tid_short = str(trade.get("id"))[:8]
+        ticker = trade.get("ticker") or "?"
+        direction = trade.get("direction") or ""
+        entry_oid = trade.get("entry_ibkr_order_id")
+        log_info(
+            f"Phantom pending trade {tid_short} ({ticker} {direction}) auto-cancelled — "
+            f"entry ibkr_order_id={entry_oid} never reached IBKR (no working order, no "
+            f"position). Likely a placeOrder into a half-open socket."
+        )
+        try:
+            await send_push(
+                title="Phantom pending auto-cancelled",
+                message=(
+                    f"Trade {tid_short} ({ticker} {direction}) was stuck pending with entry "
+                    f"order {entry_oid} that never reached IBKR (zombie socket). No position "
+                    f"existed; the trade has been cancelled. Check API logs around the "
+                    f"original placement."
+                ),
+                channel="trades",
+                priority=1,
+            )
+        except Exception as e:  # noqa: BLE001 — push must not block the loop
+            log_error(f"Pushover send failed during phantom-pending cancel: {e}")
 
     async def _collect_known_order_ids(
         self,
