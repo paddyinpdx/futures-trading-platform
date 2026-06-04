@@ -28,7 +28,7 @@ class TighterStopResult:
     """Result of checking tighter stop condition."""
 
     triggered: bool  # True if tighter stop was just triggered this tick
-    stop_points: float = 0.0  # Points against entry to set stop at
+    stop_points: float = 0.0  # Signed pts from entry (+profit/0=BE/-loss)
 
 
 @dataclass
@@ -206,6 +206,18 @@ def check_time_based_exit(
     return StopTargetResult(triggered=False)
 
 
+def signed_stop_price(entry_price: float, stop_points: float, is_long: bool) -> float:
+    """Resolve an absolute stop price from signed points-from-entry.
+
+    Convention: + = stop in profit, 0 = breakeven, - = stop in loss. A long's
+    profit side is above entry, a short's is below. (This is the single source
+    of truth for the ratchet sign convention — `stop_points` / `stop_on_tp_points`.
+    The `initial` stop uses the opposite, always-positive against-entry distance
+    and does NOT go through here.)
+    """
+    return entry_price + stop_points if is_long else entry_price - stop_points
+
+
 def check_tighter_stop(
     trigger_points: float,
     stop_points: float,
@@ -217,12 +229,15 @@ def check_tighter_stop(
     """
     Check if tighter stop should be triggered.
 
-    When profit reaches trigger_points, move the stop to stop_points against entry.
-    stop_points=0 is equivalent to old breakeven behavior (stop at entry).
+    When profit reaches trigger_points, move the stop to stop_points from entry.
+    Signed convention: + = stop in profit, 0 = breakeven, - = stop in loss. The
+    absolute price is computed by the caller (_exit_orchestration); this function
+    only decides whether the profit threshold has been reached and passes the
+    signed stop_points through unchanged.
 
     Args:
         trigger_points: Profit threshold in points to trigger
-        stop_points: Points against entry for the new stop (0 = entry)
+        stop_points: Signed points from entry for the new stop (+profit/0=BE/-loss)
         current_price: Current market price
         entry_price: Trade entry price
         direction: "long"/"bullish" or "short"/"bearish"
@@ -244,7 +259,7 @@ def check_tighter_stop(
     if profit_points >= trigger_points:
         log_debug(
             f"Tighter stop triggered: profit {profit_points:.2f} pts >= trigger {trigger_points} pts, "
-            f"stop moving to {stop_points} pts against entry"
+            f"stop moving to {stop_points:+g} pts from entry (+profit/-loss)"
         )
         return TighterStopResult(triggered=True, stop_points=stop_points)
 

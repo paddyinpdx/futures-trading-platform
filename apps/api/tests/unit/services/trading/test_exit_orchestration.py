@@ -819,7 +819,8 @@ class TestTighterStop:
         ev = evaluate_trade(trade, 6025.0, NOW, False, None)
         assert ev.tighter_stop is not None
         trade_id, new_stop, level = ev.tighter_stop
-        assert new_stop == 5995.0  # entry - stop_points = 6000 - 5
+        # Signed convention: +5 = stop in profit. Long profit side is above entry.
+        assert new_stop == 6005.0  # entry + stop_points = 6000 + 5
         assert level == "tighten_on_in_profit"
 
     def test_tighter_stop_short(self):
@@ -840,8 +841,49 @@ class TestTighterStop:
         ev = evaluate_trade(trade, 5975.0, NOW, False, None)
         assert ev.tighter_stop is not None
         _, new_stop, level = ev.tighter_stop
-        assert new_stop == 6005.0  # entry + stop_points = 6000 + 5
+        # Signed convention: +5 = stop in profit. Short profit side is below entry.
+        assert new_stop == 5995.0  # entry - stop_points = 6000 - 5
         assert level == "tighten_on_in_profit"
+
+    def test_tighter_stop_negative_is_loss_side_long(self):
+        # -40 = stop still in loss (the validated FVGREV config): 40 below entry.
+        trade = _trade(
+            entry_price=6000.0,
+            exit_settings={
+                "stop_loss": {
+                    "price": 5870.0,  # initial -130
+                    "tighter": {
+                        "enabled": True,
+                        "trigger_points": 50.0,
+                        "stop_points": -40.0,
+                    },
+                }
+            },
+        )
+        ev = evaluate_trade(trade, 6055.0, NOW, False, None)
+        assert ev.tighter_stop is not None
+        _, new_stop, _ = ev.tighter_stop
+        assert new_stop == 5960.0  # entry + (-40) = 6000 - 40, still below entry
+
+    def test_tighter_stop_negative_is_loss_side_short(self):
+        trade = _trade(
+            direction="short",
+            entry_price=6000.0,
+            exit_settings={
+                "stop_loss": {
+                    "price": 6130.0,  # initial -130
+                    "tighter": {
+                        "enabled": True,
+                        "trigger_points": 50.0,
+                        "stop_points": -40.0,
+                    },
+                }
+            },
+        )
+        ev = evaluate_trade(trade, 5945.0, NOW, False, None)
+        assert ev.tighter_stop is not None
+        _, new_stop, _ = ev.tighter_stop
+        assert new_stop == 6040.0  # entry - (-40) = 6000 + 40, still above entry
 
     def test_tighter_stop_not_triggered_below_threshold(self):
         trade = _trade(
@@ -901,11 +943,11 @@ class TestTighterStop:
             entry_price=6000.0,
             exit_settings={
                 "stop_loss": {
-                    "price": 6002.0,  # Manual breakeven+ (above entry)
+                    "price": 6010.0,  # Manual stop already in more profit than tighter
                     "tighter": {
                         "enabled": True,
                         "trigger_points": 20.0,
-                        "stop_points": 5.0,  # Would set stop to 5995
+                        "stop_points": 5.0,  # +5 profit → would set stop to 6005
                     },
                 }
             },
@@ -922,11 +964,11 @@ class TestTighterStop:
             entry_price=6000.0,
             exit_settings={
                 "stop_loss": {
-                    "price": 5998.0,  # Manual breakeven+ (below entry for short)
+                    "price": 5990.0,  # Manual stop already in more profit than tighter
                     "tighter": {
                         "enabled": True,
                         "trigger_points": 20.0,
-                        "stop_points": 5.0,  # Would set stop to 6005
+                        "stop_points": 5.0,  # +5 profit → would set stop to 5995 (short)
                     },
                 }
             },
@@ -945,7 +987,7 @@ class TestTighterStop:
                     "tighter": {
                         "enabled": True,
                         "trigger_points": 20.0,
-                        "stop_points": 5.0,  # Would set 5995 — better than 5950
+                        "stop_points": 5.0,  # +5 profit → 6005, better than 5950
                     },
                 }
             },
@@ -953,7 +995,7 @@ class TestTighterStop:
         ev = evaluate_trade(trade, 6025.0, NOW, False, None)
         assert ev.tighter_stop is not None
         _, new_stop, _ = ev.tighter_stop
-        assert new_stop == 5995.0
+        assert new_stop == 6005.0
         assert ev.tighter_stop_skip is None
 
     def test_long_exact_equal_stop_not_applied(self):
@@ -962,7 +1004,7 @@ class TestTighterStop:
             entry_price=6000.0,
             exit_settings={
                 "stop_loss": {
-                    "price": 5995.0,  # Exactly where tighter would set it
+                    "price": 6005.0,  # Exactly where tighter would set it (+5 profit)
                     "tighter": {
                         "enabled": True,
                         "trigger_points": 20.0,
@@ -1152,7 +1194,7 @@ class TestMissingKeyDefaults:
                     "tighter": {
                         "enabled": True,
                         "trigger_points": 20.0,
-                        "stop_points": 10.0,  # Specific value
+                        "stop_points": 10.0,  # Specific value (+10 profit)
                     },
                 }
             },
@@ -1160,7 +1202,7 @@ class TestMissingKeyDefaults:
         ev = evaluate_trade(trade, 6025.0, NOW, False, None)
         assert ev.tighter_stop is not None
         _, new_stop, _ = ev.tighter_stop
-        assert new_stop == 5990.0  # 6000 - 10 = 5990, confirms stop_points=10 is used
+        assert new_stop == 6010.0  # 6000 + 10 = 6010, confirms stop_points=10 is used
 
 
 # =============================================================================
@@ -1430,19 +1472,19 @@ class TestStopOnTp:
         assert new_stop == 6000.0
         assert level == "tighten_on_tp"
 
-    def test_long_points_against_entry(self):
-        """stop_on_tp_points=5 → stop moves to 5pts below entry for long."""
+    def test_long_in_profit(self):
+        """stop_on_tp_points=+5 → stop moves to 5pts in profit (above entry) for long."""
         trade = _tp_trade(entry_price=6000.0, stop_price=5940.0, stop_on_tp_points=5)
         ev = evaluate_trade(trade, 6025.0, NOW, False, None)
 
         assert len(ev.partial_closes) == 1
         assert ev.tighter_stop is not None
         _, new_stop, level = ev.tighter_stop
-        assert new_stop == 5995.0  # 6000 - 5
+        assert new_stop == 6005.0  # entry + 5 (profit side)
         assert level == "tighten_on_tp"
 
-    def test_short_points_against_entry(self):
-        """stop_on_tp_points=5 → stop moves to 5pts above entry for short."""
+    def test_short_in_profit(self):
+        """stop_on_tp_points=+5 → stop moves to 5pts in profit (below entry) for short."""
         trade = _tp_trade(
             direction="short", entry_price=6000.0, stop_price=6060.0, stop_on_tp_points=5
         )
@@ -1451,7 +1493,27 @@ class TestStopOnTp:
         assert len(ev.partial_closes) == 1
         assert ev.tighter_stop is not None
         _, new_stop, _ = ev.tighter_stop
-        assert new_stop == 6005.0  # 6000 + 5
+        assert new_stop == 5995.0  # entry - 5 (profit side)
+
+    def test_long_negative_is_loss_side(self):
+        """stop_on_tp_points=-10 → stop moves to 10pts in loss (below entry) for long."""
+        trade = _tp_trade(entry_price=6000.0, stop_price=5940.0, stop_on_tp_points=-10)
+        ev = evaluate_trade(trade, 6025.0, NOW, False, None)
+
+        assert ev.tighter_stop is not None
+        _, new_stop, _ = ev.tighter_stop
+        assert new_stop == 5990.0  # entry + (-10), still below entry
+
+    def test_short_negative_is_loss_side(self):
+        """stop_on_tp_points=-10 → stop moves to 10pts in loss (above entry) for short."""
+        trade = _tp_trade(
+            direction="short", entry_price=6000.0, stop_price=6060.0, stop_on_tp_points=-10
+        )
+        ev = evaluate_trade(trade, 5975.0, NOW, False, None)
+
+        assert ev.tighter_stop is not None
+        _, new_stop, _ = ev.tighter_stop
+        assert new_stop == 6010.0  # entry - (-10), still above entry
 
     def test_disabled_when_none(self):
         """stop_on_tp_points=None → no stop move even when TP fires."""

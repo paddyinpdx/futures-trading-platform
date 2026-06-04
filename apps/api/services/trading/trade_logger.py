@@ -246,7 +246,10 @@ class TradeLogger:
         context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log when tighter stop is triggered (stop moved closer to entry)."""
-        msg = f"TIGHTER STOP: at {trigger_points:.1f} pts profit, stop moved to {stop_points:.1f} pts against entry"
+        msg = (
+            f"TIGHTER STOP: at {trigger_points:.1f} pts profit, "
+            f"stop moved to {stop_points:+.1f} pts from entry (+profit/-loss)"
+        )
         return await self.log(trade_id, msg, context_time)
 
     async def log_ema_tracking(

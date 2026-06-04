@@ -4169,11 +4169,16 @@ class TradeService:
                             else exit_settings.stop_loss.tighter.stop_points
                         )
                         atr_tighter = tighter_atr.factor * session_atr
-                        tighter_dump["stop_points"] = max(floor, atr_tighter)
+                        # An ATR-scaled tighter stop is a loss-side protective
+                        # distance. Store it NEGATIVE so it matches the signed
+                        # stop_points convention (+ = profit, - = loss) the monitor
+                        # applies as entry + stop_points. floor is a positive
+                        # magnitude (validator enforces >= 0 when atr_scale is set).
+                        tighter_dump["stop_points"] = -max(floor, atr_tighter)
                         log_debug(
                             f"ATR-scaled tighter stop: factor={tighter_atr.factor} × "
                             f"session_ATR={session_atr:.1f} = {atr_tighter:.1f}pts, "
-                            f"resolved={tighter_dump['stop_points']:.1f}pts"
+                            f"resolved={tighter_dump['stop_points']:.1f}pts (loss-side)"
                         )
                 # Drop atr_scale from stored dict — it's config, not runtime state
                 tighter_dump.pop("atr_scale", None)

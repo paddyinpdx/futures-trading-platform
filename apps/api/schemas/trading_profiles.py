@@ -449,11 +449,26 @@ class TighterStopSettings(BaseModel):
     """Tighter stop — move stop closer when profit threshold reached."""
 
     enabled: bool = False
-    stop_points: float = Field(5.0, ge=0, description="Move stop to X pts against entry")
+    stop_points: float = Field(
+        5.0,
+        description="Where to move the stop when profit reaches trigger_points, in points "
+        "from entry. SIGNED: + = stop sits in profit (e.g. +40 → entry+40 for a long), "
+        "0 = breakeven, - = stop still in loss (e.g. -40 → entry-40). Mutually exclusive "
+        "with atr_scale (ATR-scaled stops are against-entry distances, always >= 0).",
+    )
     trigger_points: float = Field(15.0, ge=1, description="When profit reaches this, tighten stop")
     atr_scale: Optional[AtrScaleConfig] = Field(
         None, description="ATR-based scaling for stop_points. When set, stop_points becomes floor."
     )
+
+    @model_validator(mode="after")
+    def _atr_scale_requires_nonneg_stop(self) -> "TighterStopSettings":
+        if self.atr_scale is not None and self.stop_points < 0:
+            raise ValueError(
+                "tighter.stop_points must be >= 0 when atr_scale is set "
+                "(ATR-scaled stop is an against-entry distance, not a profit lock)"
+            )
+        return self
 
 
 class StopLossSettings(BaseModel):
@@ -491,9 +506,9 @@ class StopLossSettings(BaseModel):
     )
     stop_on_tp_points: Optional[float] = Field(
         0,
-        ge=0,
-        description="Move stop to this many points against entry when first TP target is hit. "
-        "0 = breakeven. None = disabled.",
+        description="Where to move the stop when the first TP target fills, in points from "
+        "entry. SIGNED, same convention as tighter.stop_points: + = stop in profit, "
+        "0 = breakeven, - = stop in loss. None = disabled.",
     )
     atr_scale: Optional[AtrScaleConfig] = Field(
         None, description="ATR-based scaling for initial stop. When set, initial becomes floor."

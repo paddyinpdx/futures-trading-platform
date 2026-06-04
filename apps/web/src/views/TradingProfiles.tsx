@@ -1007,6 +1007,18 @@ function HtfGates(
 
 // Reusable per-source exit editor: stop loss (+ tighter, + move-to on TP1),
 // take profit (key-level scan vs fixed two-target), and stale-trade BE.
+// Plain signed number field — native spinner hidden so it's a clean box you type
+// into. The stop ratchets accept +/- (+ = stop in profit, - = stop in loss).
+const NUM_FIELD_CLS = 'px-2 py-1.5 border rounded bg-background text-sm [appearance:textfield] '
+  + '[&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'
+
+// parseFloat that preserves a typed 0 and negatives — `parseFloat(s) || fb` turns
+// 0 into the fallback, which would break breakeven (0) and loss-side (-) entry.
+const numOr = (s: string, fb: number): number => {
+  const n = parseFloat(s)
+  return Number.isNaN(n) ? fb : n
+}
+
 function ExitSettingsEditor(
   { value, onChange, pathPrefix, positionQty, defaults }: {
     value: ExitSettings
@@ -1058,9 +1070,8 @@ function ExitSettingsEditor(
         <input
           type='number'
           value={slInitial}
-          onChange={(e) => patchSL({ initial: parseFloat(e.target.value) || slInitial })}
-          className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
-          step='1'
+          onChange={(e) => patchSL({ initial: Math.max(0, numOr(e.target.value, slInitial)) })}
+          className={`w-20 ${NUM_FIELD_CLS}`}
           min='0'
         />
         <span className='text-sm text-muted-foreground'>pts against trade</span>
@@ -1088,17 +1099,16 @@ function ExitSettingsEditor(
               <PathTip path={`${pathPrefix}.stop_loss.tighter.stop_points`}>
                 <input
                   type='number'
-                  min='0'
-                  step='1'
+                  title='+ = stop in profit · 0 = breakeven · − = stop in loss'
                   value={sl.tighter?.stop_points ?? 5}
                   onChange={(e) =>
                     patchSL({
                       tighter: {
                         ...sl.tighter!,
-                        stop_points: Math.max(0, parseFloat(e.target.value) || 5),
+                        stop_points: numOr(e.target.value, sl.tighter?.stop_points ?? 5),
                       },
                     })}
-                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                  className={`w-14 ${NUM_FIELD_CLS}`}
                 />
               </PathTip>
               <span className='text-sm text-muted-foreground'>pts at</span>
@@ -1106,19 +1116,22 @@ function ExitSettingsEditor(
                 <input
                   type='number'
                   min='1'
-                  step='1'
                   value={sl.tighter?.trigger_points ?? 15}
                   onChange={(e) =>
                     patchSL({
                       tighter: {
                         ...sl.tighter!,
-                        trigger_points: Math.max(1, parseFloat(e.target.value) || 15),
+                        trigger_points: Math.max(
+                          1,
+                          numOr(e.target.value, sl.tighter?.trigger_points ?? 15),
+                        ),
                       },
                     })}
-                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                  className={`w-14 ${NUM_FIELD_CLS}`}
                 />
               </PathTip>
               <span className='text-sm text-muted-foreground'>pts profit</span>
+              <span className='text-xs text-muted-foreground/60'>· stop: + profit / − loss</span>
             </>
           )
           : (
@@ -1148,14 +1161,14 @@ function ExitSettingsEditor(
               <Label path={`${pathPrefix}.stop_loss.stop_on_tp_points`}>Move stop to</Label>
               <input
                 type='number'
-                min='0'
-                step='1'
+                title='+ = stop in profit · 0 = breakeven · − = stop in loss'
                 value={sl.stop_on_tp_points ?? 0}
                 onChange={(e) =>
-                  patchSL({ stop_on_tp_points: Math.max(0, parseFloat(e.target.value) || 0) })}
-                className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                  patchSL({ stop_on_tp_points: numOr(e.target.value, sl.stop_on_tp_points ?? 0) })}
+                className={`w-14 ${NUM_FIELD_CLS}`}
               />
               <span className='text-sm text-muted-foreground'>pts at TP1</span>
+              <span className='text-xs text-muted-foreground/60'>· + profit / − loss</span>
             </>
           )
           : (
@@ -1246,13 +1259,12 @@ function ExitSettingsEditor(
               <input
                 type='number'
                 min='1'
-                step='1'
                 value={tp.min_level_distance_points ?? 20}
                 onChange={(e) =>
                   patchTP({
-                    min_level_distance_points: Math.max(1, parseFloat(e.target.value) || 20),
+                    min_level_distance_points: Math.max(1, numOr(e.target.value, 20)),
                   })}
-                className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                className={`w-16 ${NUM_FIELD_CLS}`}
               />
               <span className='text-sm text-muted-foreground'>pts away</span>
             </div>
@@ -1335,16 +1347,15 @@ function ExitSettingsEditor(
                 <input
                   type='number'
                   min='5'
-                  step='5'
                   value={tp.key_level.min_target_spacing ?? 15}
                   onChange={(e) =>
                     patchTP({
                       key_level: {
                         ...tp.key_level!,
-                        min_target_spacing: Math.max(5, parseFloat(e.target.value) || 15),
+                        min_target_spacing: Math.max(5, numOr(e.target.value, 15)),
                       },
                     })}
-                  className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                  className={`w-16 ${NUM_FIELD_CLS}`}
                 />
                 <span className='text-sm text-muted-foreground'>pts between targets</span>
               </div>
@@ -1366,8 +1377,7 @@ function ExitSettingsEditor(
                 onChange={(e) =>
                   patchTP({ fallback_pts: e.target.value ? parseFloat(e.target.value) : null })}
                 placeholder='off'
-                className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
-                step='5'
+                className={`w-20 ${NUM_FIELD_CLS}`}
                 min='0'
               />
               <span className='text-sm text-muted-foreground'>
@@ -1392,11 +1402,9 @@ function ExitSettingsEditor(
                   <input
                     type='number'
                     min='1'
-                    step='1'
                     value={ftp.tp1_pts}
-                    onChange={(e) =>
-                      update({ tp1_pts: Math.max(1, parseFloat(e.target.value) || 60) })}
-                    className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                    onChange={(e) => update({ tp1_pts: Math.max(1, numOr(e.target.value, 60)) })}
+                    className={`w-16 ${NUM_FIELD_CLS}`}
                   />
                   <span className='text-sm text-muted-foreground'>pts ×</span>
                   <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.tp1_qty`}>
@@ -1419,11 +1427,9 @@ function ExitSettingsEditor(
                   <input
                     type='number'
                     min='1'
-                    step='1'
                     value={ftp.tp2_pts}
-                    onChange={(e) =>
-                      update({ tp2_pts: Math.max(1, parseFloat(e.target.value) || 100) })}
-                    className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                    onChange={(e) => update({ tp2_pts: Math.max(1, numOr(e.target.value, 100)) })}
+                    className={`w-16 ${NUM_FIELD_CLS}`}
                   />
                   <span className='text-sm text-muted-foreground'>pts ×</span>
                   <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.tp2_qty`}>
@@ -1483,11 +1489,10 @@ function ExitSettingsEditor(
               <input
                 type='number'
                 min='1'
-                step='5'
                 value={stale.min_profit_points ?? 35}
                 onChange={(e) =>
-                  patchStale({ min_profit_points: Math.max(1, parseFloat(e.target.value) || 35) })}
-                className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                  patchStale({ min_profit_points: Math.max(1, numOr(e.target.value, 35)) })}
+                className={`w-16 ${NUM_FIELD_CLS}`}
               />
             </PathTip>
             <span className='text-sm text-muted-foreground'>pts within</span>

@@ -30,6 +30,7 @@ from ._exit_rules import (
     check_take_profit,
     check_tighter_stop,
     check_time_based_exit,
+    signed_stop_price,
 )
 from ._take_profit_targets import collect_targets
 from .bracket_controller import KERYX_PRICE_EXIT_BLOCKED_STATES
@@ -360,7 +361,7 @@ def evaluate_trade(
             stp_cfg = exit_settings.stop_loss.stop_on_tp_points
             if stp_cfg is not None:
                 is_long = direction in ("long", "bullish")
-                new_stop = entry_price - stp_cfg if is_long else entry_price + stp_cfg
+                new_stop = signed_stop_price(entry_price, stp_cfg, is_long)
                 stop_price_current = exit_settings.stop_loss.price
                 already_tighter = stop_price_current is not None and (
                     (is_long and stop_price_current >= new_stop)
@@ -489,9 +490,7 @@ def evaluate_trade(
                 )
                 if ts_result.triggered:
                     is_long = direction in ("long", "bullish")
-                    new_stop_price = (
-                        entry_price - ts.stop_points if is_long else entry_price + ts.stop_points
-                    )
+                    new_stop_price = signed_stop_price(entry_price, ts.stop_points, is_long)
                     # A manual edit may have already set a tighter stop (e.g., breakeven)
                     already_tighter = stop_price is not None and (
                         (is_long and stop_price >= new_stop_price)

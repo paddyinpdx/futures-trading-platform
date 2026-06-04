@@ -172,8 +172,8 @@ class TestAtrScaledTighterStop:
             svc, exit_settings, 6000.0, "long", tc
         )
         tighter = result["stop_loss"]["tighter"]
-        # factor=1.0 * ATR=20.0 = 20.0 > floor=13.0 → use 20.0
-        assert tighter["stop_points"] == pytest.approx(20.0)
+        # factor=1.0 * ATR=20.0 = 20.0 > floor=13.0 → use 20.0, stored loss-side (-)
+        assert tighter["stop_points"] == pytest.approx(-20.0)
         assert tighter["trigger_points"] == 35.0  # unchanged
         # atr_scale should NOT be in stored dict
         assert "atr_scale" not in tighter
@@ -198,8 +198,8 @@ class TestAtrScaledTighterStop:
         result = TradeService._resolve_exit_settings_from_config(
             svc, exit_settings, 6000.0, "long", tc
         )
-        # factor=1.0 * ATR=8.0 = 8.0 < floor=13.0 → use 13.0
-        assert result["stop_loss"]["tighter"]["stop_points"] == pytest.approx(13.0)
+        # factor=1.0 * ATR=8.0 = 8.0 < floor=13.0 → use 13.0, stored loss-side (-)
+        assert result["stop_loss"]["tighter"]["stop_points"] == pytest.approx(-13.0)
 
     def test_tighter_stop_no_atr_scale_unchanged(self):
         """Without atr_scale on tighter, stop_points stays fixed."""

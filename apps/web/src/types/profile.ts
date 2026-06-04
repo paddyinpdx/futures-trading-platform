@@ -19,15 +19,15 @@ export interface RemainderSettings {
 
 export interface TighterStopSettings {
   enabled: boolean
-  stop_points: number // Move stop to X pts against entry
+  stop_points: number // Signed pts from entry: + = stop in profit, 0 = breakeven, − = in loss
   trigger_points: number // When profit reaches this, tighten stop
 }
 
 // Stop loss settings (initial + optional tighter stop)
 export interface StopLossSettings {
-  initial?: number // Points against trade (always positive)
+  initial?: number // Points against trade (always positive — a risk distance)
   tighter?: TighterStopSettings
-  stop_on_tp_points?: number | null
+  stop_on_tp_points?: number | null // Signed pts from entry, same convention as tighter.stop_points
 }
 
 export interface FixedTwoTpSettings {
