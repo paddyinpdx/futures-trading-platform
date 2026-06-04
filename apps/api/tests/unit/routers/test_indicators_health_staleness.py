@@ -86,14 +86,14 @@ class TestMostRecentExpectedFire:
         )
 
     def test_one_minute_chart_fire_time(self):
-        """1m chart indicators fire at 06:01 PT (early-ETH bar close)."""
-        # Tuesday 05:59 (before today's 06:01)
-        assert _most_recent_expected_fire_pt(_pt(2026, 3, 3, 5, 59), "06:01") == _pt(
-            2026, 3, 2, 6, 1
+        """1m chart indicators fire at 06:31 PT (06:30 RTH-open bar confirms)."""
+        # Tuesday 06:29 (before today's 06:31)
+        assert _most_recent_expected_fire_pt(_pt(2026, 3, 3, 6, 29), "06:31") == _pt(
+            2026, 3, 2, 6, 31
         )
-        # Tuesday 06:12 (after fire + grace)
-        assert _most_recent_expected_fire_pt(_pt(2026, 3, 3, 6, 12), "06:01") == _pt(
-            2026, 3, 3, 6, 1
+        # Tuesday 06:42 (after fire + grace)
+        assert _most_recent_expected_fire_pt(_pt(2026, 3, 3, 6, 42), "06:31") == _pt(
+            2026, 3, 3, 6, 31
         )
 
 
@@ -118,9 +118,9 @@ class TestNoFlickerWindow:
             # 1H (07:00)
             ("07:00", 6, 59),
             ("07:00", 7, 9),  # within grace
-            # 1m (06:01)
-            ("06:01", 6, 0),
-            ("06:01", 6, 10),  # within grace
+            # 1m (06:31)
+            ("06:31", 6, 30),
+            ("06:31", 6, 40),  # within grace
         ],
     )
     def test_yesterdays_fire_is_not_stale_if_we_havent_reached_todays_grace(

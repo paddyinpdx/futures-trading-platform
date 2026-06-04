@@ -67,6 +67,25 @@ def _alert_seen_at(parsed: Mapping[str, object]) -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _chart_tf_from_meta(trade_meta: object) -> str | None:
+    """Pull the chart-TF token out of a trade alert's metadata for liveness.
+
+    FVGREV and friends stamp ``chart_tf`` at the top level. Confirmed HTF
+    reversals (LRCTAG/HTFPVTSWP) nest their whole payload under
+    ``htf_mean_reversion``, so the token lives one level deeper — without this
+    fallback their alerts never refresh liveness and the indicator reads stale
+    despite firing all night.
+    """
+    if not isinstance(trade_meta, dict):
+        return None
+    tf = trade_meta.get("chart_tf")
+    if tf is None:
+        htfmr = trade_meta.get("htf_mean_reversion")
+        if isinstance(htfmr, dict):
+            tf = htfmr.get("chart_tf")
+    return tf if isinstance(tf, str) else None
+
+
 async def _record_indicator_liveness(
     db_pool,
     source: str | None,
@@ -472,13 +491,11 @@ async def handle_trade_alert(
         result = {"action": "error", "reason": str(e)}
 
     try:
-        trade_meta = parsed.get("metadata")
-        chart_tf_raw = trade_meta.get("chart_tf") if isinstance(trade_meta, dict) else None
         await _record_indicator_liveness(
             db_pool,
             source,
             ticker,
-            chart_tf_raw if isinstance(chart_tf_raw, str) else None,
+            _chart_tf_from_meta(parsed.get("metadata")),
             _alert_seen_at(parsed),
         )
     except Exception as e:  # noqa: BLE001 - liveness is best-effort, never block storage

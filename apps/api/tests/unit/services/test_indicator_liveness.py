@@ -14,7 +14,7 @@ from constants.indicators import (
     SOURCE_TO_INDICATOR,
     normalize_chart_tf,
 )
-from handlers.alerts import _record_indicator_liveness
+from handlers.alerts import _chart_tf_from_meta, _record_indicator_liveness
 from services.alerts._parser import parse_context_alert
 
 
@@ -80,6 +80,30 @@ class TestFvgChartTfExtraction:
         result = parse_context_alert(msg)
         assert result is not None
         assert result.get("chart_tf") == "1"
+
+
+class TestChartTfFromMeta:
+    def test_top_level_chart_tf(self):
+        assert _chart_tf_from_meta({"chart_tf": "1", "zone_low": 30112.5}) == "1"
+
+    def test_nested_htf_mean_reversion_chart_tf(self):
+        # LRCTAG/HTFPVTSWP confirmed reversals nest the whole payload one level
+        # deeper — the regression that left PB_LRC / PB_PIVOT_REVERSAL stale.
+        meta = {"htf_mean_reversion": {"chart_tf": "1", "origin_source": "LRCTAG"}}
+        assert _chart_tf_from_meta(meta) == "1"
+
+    def test_top_level_wins_over_nested(self):
+        meta = {"chart_tf": "5", "htf_mean_reversion": {"chart_tf": "1"}}
+        assert _chart_tf_from_meta(meta) == "5"
+
+    def test_missing_everywhere(self):
+        assert _chart_tf_from_meta({"zone_low": 30112.5}) is None
+        assert _chart_tf_from_meta({"htf_mean_reversion": {"side": "lower"}}) is None
+
+    def test_non_dict_inputs(self):
+        assert _chart_tf_from_meta(None) is None
+        assert _chart_tf_from_meta("1") is None
+        assert _chart_tf_from_meta({"htf_mean_reversion": "not-a-dict"}) is None
 
 
 class TestRecordIndicatorLiveness:

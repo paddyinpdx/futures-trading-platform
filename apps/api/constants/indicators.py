@@ -23,23 +23,29 @@ separate Levels Data check and intentionally excluded here.
 #
 # expected_tf is TradingView's raw resolution string ("1", "5", "15", "30",
 # "60", "240", "D", ...). expected_fire_time_pt is "HH:MM" of the daily
-# heartbeat arrival in PT (observed: 1m charts ~06:01, 5m ETH ~06:05, 5m RTH
-# ~06:35, 1H ~07:00).
+# heartbeat arrival in PT — the staleness anchor, so it MUST be when the
+# heartbeat is actually due, not when an active indicator happens to first
+# refresh via an alert. utils.emit_heartbeat() fires on the confirmed bar that
+# opens at 06:30 PT (the first RTH bar), so wall-clock arrival is purely a
+# function of chart TF: 1m → 06:31, 5m → 06:35, 15m → 06:45, 1H → 07:00. An
+# anchor set earlier than this (the old 06:01/06:05 values, observed from the
+# first alert of quiet indicators) creates a false-stale window between
+# anchor+grace and the real 06:31/06:35 arrival.
 EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
-    ("PB_POWER_MOVE", "MNQ", "5", "06:05"),
-    ("PB_FVG", "MNQ", "1", "06:01"),
+    ("PB_POWER_MOVE", "MNQ", "5", "06:35"),
+    ("PB_FVG", "MNQ", "1", "06:31"),
     ("PB_VPL", "MNQ", "5", "06:35"),
-    ("PB_VMVT", "MNQ", "5", "06:05"),
+    ("PB_VMVT", "MNQ", "5", "06:35"),
     ("PB_SMC", "MNQ", "5", "06:35"),
     # LRC deploys on a 1m chart (rewrite paradigm — channel computed at the
     # source TF via request.security, alerts/heartbeat fire on the 1m chart).
     # Its heartbeat emits timeframe.period = "1"; fire time matches FVG (1m).
-    ("PB_LRC", "MNQ", "1", "06:01"),
+    ("PB_LRC", "MNQ", "1", "06:31"),
     # HTFPVTSWP reversals now confirm in pivot-reversal.pine (the 1m trade-alert
     # split-out); its heartbeat emits timeframe.period = "1", fire time matches
     # the other 1m indicators. pivot-tracker.pine kept the structural visuals but
     # is alert-less, so it is intentionally not tracked here.
-    ("PB_PIVOT_REVERSAL", "MNQ", "1", "06:01"),
+    ("PB_PIVOT_REVERSAL", "MNQ", "1", "06:31"),
     ("PB_DAYTRADER", "SPX", "5", "06:35"),
     # PB Weighted AD — zero-line cross alerts (informational). Ticker-agnostic
     # values (computed from sector ETFs), but pinned to SPX 5m (host chart) so

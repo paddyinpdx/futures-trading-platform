@@ -191,9 +191,9 @@ async def get_indicators_health(
 ) -> dict[str, object]:
     """Per-indicator liveness status based on HEARTBEAT webhooks.
 
-    Each indicator fires a HEARTBEAT alert daily, Mon-Fri. The arrival
-    time depends on the chart timeframe: 1m chart fires ~06:01 PT, 5m ETH
-    chart ~06:05 PT, 5m RTH-only chart ~06:35 PT, 1H chart ~07:00 PT.
+    Each indicator fires a HEARTBEAT alert daily, Mon-Fri, on the 06:30 PT
+    RTH-open bar. Wall-clock arrival depends only on the chart timeframe:
+    1m chart ~06:31 PT, 5m chart ~06:35 PT, 1H chart ~07:00 PT.
     See `EXPECTED_INDICATORS` in constants/indicators.py for the schedule.
 
     Status:
