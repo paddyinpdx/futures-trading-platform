@@ -83,10 +83,12 @@ grpClassify = 'Session: Classifier'
 sessAtrLen = input.int(14, 'Session ATR Length', minval=1, group=grpClassify,
      tooltip='ATR used only as the scale unit for the ATR-relative range/trend metrics.')
 minClassifyBars = input.int(6, 'Min Bars Before Verdict', minval=1, group=grpClassify,
-     tooltip='Show FORMING until this many bars into a segment.')
+     tooltip='Show WARMING n/N until this many bars into a segment, then commit RANGE/TREND (or BALANCED if dead-center).')
 tauHi = input.float(0.58, 'TREND Threshold', minval=0.5, maxval=1.0, step=0.01, group=grpClassify)
 tauLo = input.float(0.42, 'RANGE Threshold', minval=0.0, maxval=0.5, step=0.01, group=grpClassify,
      tooltip='Between the two thresholds the verdict holds (hysteresis).')
+balancedBand = input.float(0.03, 'BALANCED Half-Width (around 0.50)', minval=0.0, maxval=0.08, step=0.01, group=grpClassify,
+     tooltip='Pre-verdict only: within ±this of 0.50 the read stays BALANCED (genuine dead-center, no lean). Outside it — but still inside the hysteresis band — the first verdict commits to the nearer side. Set 0 to always commit.')
 changeConfirmBars = input.int(3, 'Session Change Confirm Bars', minval=1, group=grpClassify,
      tooltip='A value-area breakout must hold this many bars beyond the boundary (without re-entering value) before a session-character change commits. Filters transient false breakouts.')
 
@@ -466,6 +468,10 @@ f_session_char() =>
             verdictCur := 2
         else if trendiness <= tauLo
             verdictCur := 1
+        else if verdictCur == 0 and trendiness >= 0.5 + balancedBand
+            verdictCur := 2
+        else if verdictCur == 0 and trendiness <= 0.5 - balancedBand
+            verdictCur := 1
 
     if segIdx == 1 and not armed
         amCode := verdictCur
@@ -519,9 +525,9 @@ f_session_char() =>
     int structDir = itrend
     int breakF = breakLatch ? 1 : 0
 
-    [phaseCode, segIdx, amCode, pmCode, vCode, trendiness, biasInsideVa, acceptance, structDir, changeMs, er, pocDriftAtr, vwapSlopeAtr, sidePersistence, structVote, breakF]
+    [phaseCode, segIdx, amCode, pmCode, vCode, trendiness, biasInsideVa, acceptance, structDir, changeMs, er, pocDriftAtr, vwapSlopeAtr, sidePersistence, structVote, breakF, barCount]
 
-[sPhase, sSeg, sAm, sPm, sVerdict, sTrend, sBias, sAccept, sDir, sChangeMs, sEr, sPocDrift, sVwapSlope, sSide, sStructVote, sBreakF] = request.security(syminfo.tickerid, anchorTF, f_session_char(), barmerge.gaps_off, barmerge.lookahead_off)
+[sPhase, sSeg, sAm, sPm, sVerdict, sTrend, sBias, sAccept, sDir, sChangeMs, sEr, sPocDrift, sVwapSlope, sSide, sStructVote, sBreakF, sBarCount] = request.security(syminfo.tickerid, anchorTF, f_session_char(), barmerge.gaps_off, barmerge.lookahead_off)
 
 // =================================================================
 // Render — combined table
@@ -543,7 +549,7 @@ regimeBg(string r) =>
         => color.new(color.gray, 70)
 
 // Contrast rule: white text on the dark/saturated states, black on the light
-// (CALM and the gray FORMING/unknown fallback).
+// (CALM and the gray undecided/unknown fallback).
 regimeFg(string r) => r == 'EXTREME' or r == 'ELEVATED' or r == 'NORMAL' ? color.white : color.black
 
 // Hue = character/direction (blue range, green up-trend, red down-trend, gray
@@ -555,7 +561,34 @@ verdictBg(int c, int dir, float score) =>
     color hue = c == 2 ? (dir > 0 ? #2e7d32 : dir < 0 ? #d32f2f : color.gray) : c == 1 ? #1976d2 : color.gray
     color.new(hue, tp)
 
-codeVerdict(int c) => c == 2 ? 'TREND' : c == 1 ? 'RANGE' : c == 0 ? 'FORMING' : '—'
+codeVerdict(int c) => c == 2 ? 'TREND' : c == 1 ? 'RANGE' : c == 0 ? 'BALANCED' : '—'
+
+// Main Character cell label. Splits the old ambiguous "FORMING" into WARMING
+// (pre-verdict, still inside the min-bars warmup) and BALANCED (past warmup but the
+// composite is parked dead-center). RANGE/TREND once committed.
+charCellLabel(int c, int phase, int bars, int minBars) =>
+    phase < 1 ? '—' :
+     c == 2 ? 'TREND' :
+     c == 1 ? 'RANGE' :
+     bars < minBars ? 'WARMING ' + str.tostring(bars) + '/' + str.tostring(minBars) :
+     'BALANCED'
+
+// Char-cell background: committed verdicts reuse verdictBg (hue = direction); the two
+// undecided states get their own flat colors so they read as distinct at a glance —
+// neutral gray while WARMING, muted purple once BALANCED (decided-undecided).
+charCellBg(int c, int dir, float score, int phase, int bars, int minBars) =>
+    phase < 1 ? color.new(color.gray, 70) :
+     c == 2 or c == 1 ? verdictBg(c, dir, score) :
+     bars < minBars ? color.new(color.gray, 55) :
+     color.new(#7e57c2, 45)
+
+// Trend-bias cell text: raw composite, plus an arrow to the nearer commit threshold
+// and the gap to it while the score sits inside the hold band. Bare number once
+// clearly committed — the cell tint already encodes the side.
+trendBiasText(float s) =>
+    na(s) ? '—' :
+     s >= tauHi or s <= tauLo ? str.tostring(s, '0.00') :
+     (tauHi - s <= s - tauLo ? str.tostring(s, '0.00') + '→' + str.tostring(tauHi, '0.00') : str.tostring(s, '0.00') + '←' + str.tostring(tauLo, '0.00'))
 
 // Range/trend cell tint for a metric on a white row: blue = range-leaning,
 // green/red = trend-leaning (by direction); opacity ∝ that metric's conviction
@@ -644,19 +677,27 @@ if barstate.islast and showTable
     if volRegimeApplicable
         // Headlines: small label header over a big colored value, each spanning its half
         color rBg = regimeBg(regime)
-        color vBg = sPhase >= 1 ? verdictBg(sVerdict, sDir, sTrend) : color.new(color.gray, 70)
+        color vBg = charCellBg(sVerdict, sDir, sTrend, sPhase, sBarCount, minClassifyBars)
         string volTip = 'ATR ' + (na(atrVal) ? '—' : str.tostring(atrVal, '#.#') + 'pt') + '  ·  baseline ' + (na(baselineVal) ? '—' : str.tostring(baselineVal, '#.#') + 'pt') + '\nRatio ' + (na(ratio) ? '—' : str.tostring(ratio, '0.00') + '×') + '   (ELEV ≥ ' + str.tostring(ratioElevated, '0.00') + '×, EXT ≥ ' + str.tostring(ratioExtreme, '0.00') + '×)\nAbs ATR (' + (inOnNow ? 'ON' : 'RTH') + '): ELEV ≥ ' + str.tostring(inOnNow ? absElevatedPtsOn : absElevatedPts, '#') + ', EXT ≥ ' + str.tostring(inOnNow ? absExtremePtsOn : absExtremePts, '#') + '  (worst-of decides)'
-        string tradeHint = sVerdict == 1 ? ' → Trade Value Area mean reversions' : sVerdict == 2 ? ' → Trade via SMC concepts' : ''
-        string charTip = 'Trend bias: TREND ≥ ' + str.tostring(tauHi, '0.00') + ' · RANGE ≤ ' + str.tostring(tauLo, '0.00') + ' (else holds — italic verdict = held in deadband)' + tradeHint
-        charTip := charTip + '\nEfficiency ' + (na(sEr) ? '—' : str.tostring(sEr, '0.00')) + ' — net move ÷ path; ~1 trend, ~0 chop'
-        charTip := charTip + '\nPOC drift ' + (na(sPocDrift) ? '—' : str.tostring(sPocDrift, '0.0') + '×') + ' — volume POC drift (ATRs); larger = trend'
-        charTip := charTip + '\nVWAP slope ' + (na(sVwapSlope) ? '—' : str.tostring(sVwapSlope, '0.00')) + ' — VWAP slope (ATRs); steeper = trend'
-        charTip := charTip + '\nVWAP side ' + (na(sSide) ? '—' : str.tostring(sSide * 100, '#') + '%') + ' — percent of bars on dominant VWAP side; one-sided = trend'
-        charTip := charTip + '\nBOS-ratio ' + (na(sStructVote) ? '—' : str.tostring(sStructVote * 100, '#') + '%') + ' — internal BOS vs CHoCH; high = continuation'
-        charTip := charTip + '\nVA break ' + (sBreakF == 1 ? 'yes' : 'no') + ' — close pushed beyond developing value (±0.5 ATR)'
+        string tradeHint = sVerdict == 1 ? ' → Trade Value-Area mean reversions' : sVerdict == 2 ? ' → Trade via SMC concepts' : ''
+        string charTip = 'CHARACTER — range vs trend, anchored ' + anchorTF + 'm. A verdict needs ' + str.tostring(minClassifyBars) + ' bars of the segment first.'
+        charTip := charTip + '\n\nStates:'
+        charTip := charTip + '\n  WARMING n/' + str.tostring(minClassifyBars) + ' — still gathering the first bars; no read yet'
+        charTip := charTip + '\n  RANGE — rotational tape → Value-Area mean reversions'
+        charTip := charTip + '\n  TREND — directional tape → SMC concepts'
+        charTip := charTip + '\n  BALANCED — past warmup but the score is parked within ±' + str.tostring(balancedBand, '0.00') + ' of 0.50; genuinely two-sided, no edge either way'
+        charTip := charTip + '\n  italic RANGE/TREND — committed, but the score has drifted back into the ' + str.tostring(tauLo, '0.00') + '–' + str.tostring(tauHi, '0.00') + ' hold band (low conviction)'
+        charTip := charTip + '\n\nTrend bias = composite 0–1 (TREND ≥ ' + str.tostring(tauHi, '0.00') + ', RANGE ≤ ' + str.tostring(tauLo, '0.00') + '). Inside the band the →/← arrow points to the nearer threshold with the gap to it.' + tradeHint
+        charTip := charTip + '\n\nComponents:'
+        charTip := charTip + '\n  Efficiency ' + (na(sEr) ? '—' : str.tostring(sEr, '0.00')) + ' — net move ÷ path; ~1 trend, ~0 chop'
+        charTip := charTip + '\n  POC drift ' + (na(sPocDrift) ? '—' : str.tostring(sPocDrift, '0.0') + '×') + ' — volume POC drift (ATRs); larger = trend'
+        charTip := charTip + '\n  VWAP slope ' + (na(sVwapSlope) ? '—' : str.tostring(sVwapSlope, '0.00')) + ' — VWAP slope (ATRs); steeper = trend'
+        charTip := charTip + '\n  VWAP side ' + (na(sSide) ? '—' : str.tostring(sSide * 100, '#') + '%') + ' — bars on dominant VWAP side; one-sided = trend'
+        charTip := charTip + '\n  BOS-ratio ' + (na(sStructVote) ? '—' : str.tostring(sStructVote * 100, '#') + '%') + ' — internal BOS vs CHoCH; high = continuation'
+        charTip := charTip + '\n  VA break ' + (sBreakF == 1 ? 'yes' : 'no') + ' — close pushed beyond developing value (±0.5 ATR)'
         if sPhase == 1
-            charTip := charTip + '\n— Session arc —\nAM ' + codeVerdict(sAm) + (sSeg == 2 ? ' → PM ' + codeVerdict(sPm) + (na(sChangeMs) ? '' : ' @' + str.format_time(int(sChangeMs), 'HH:mm', PT)) : '')
-        string charVal = sPhase >= 1 ? codeVerdict(sVerdict) : '—'
+            charTip := charTip + '\n\nSession arc: AM ' + codeVerdict(sAm) + (sSeg == 2 ? ' → PM ' + codeVerdict(sPm) + (na(sChangeMs) ? '' : ' @' + str.format_time(int(sChangeMs), 'HH:mm', PT)) : '')
+        string charVal = charCellLabel(sVerdict, sPhase, sBarCount, minClassifyBars)
         bool charHeld = sVerdict >= 1 and not na(sTrend) and sTrend > tauLo and sTrend < tauHi
         table.cell(tbl, 0, curRow, 'Volatility', text_color=color.white, text_size=size.small, bgcolor=headerBg, text_halign=text.align_center)
         table.cell(tbl, 1, curRow, '', bgcolor=headerBg)
@@ -688,7 +729,7 @@ if barstate.islast and showTable
         table.cell(tbl, 0, curRow, 'ATR', text_color=color.black, text_size=size.small, bgcolor=color.white)
         table.cell(tbl, 1, curRow, atrValueText, text_color=color.black, text_size=size.small, bgcolor=color.white)
         table.cell(tbl, 2, curRow, 'Trend bias', text_color=color.black, text_size=size.small, bgcolor=color.white)
-        table.cell(tbl, 3, curRow, na(sTrend) ? '—' : str.tostring(sTrend, '0.00'), text_color=color.black, text_size=size.small, bgcolor=leanCellBg(sTrend, sDir))
+        table.cell(tbl, 3, curRow, trendBiasText(sTrend), text_color=color.black, text_size=size.small, bgcolor=leanCellBg(sTrend, sDir))
         curRow += 1
 
         // Ratio | VA Acceptance — ratio text green when < 1 (calmer than baseline), red when > 1 (hotter)
