@@ -242,23 +242,34 @@ function CompactStop(
   )
 }
 
-/** Color a derived bracket state for the small badge in BracketRows. */
+/** Color a derived bracket state for the small badge in BracketRows. One
+ * distinct color per lifecycle state (see bracket_state_derivation.py). */
 function bracketStateColor(state: string): string {
   switch (state) {
     case 'open':
       return 'text-green-500 border-green-500/30 bg-green-500/10'
     case 'awaiting_entry':
+      return 'text-amber-500 border-amber-500/30 bg-amber-500/10'
     case 'modifying':
-      return 'text-yellow-500 border-yellow-500/30 bg-yellow-500/10'
-    case 'closed':
-      return 'text-slate-400 border-slate-500/30 bg-slate-500/10'
-    case 'cancelled':
-      return 'text-slate-500 border-slate-600/30 bg-slate-700/20'
+      return 'text-violet-400 border-violet-500/30 bg-violet-500/10'
     case 'closing':
       return 'text-blue-400 border-blue-500/30 bg-blue-500/10'
+    case 'closed':
+      return 'text-slate-500 border-slate-600/30 bg-slate-700/20'
+    case 'cancelled':
+      return 'text-rose-400 border-rose-500/30 bg-rose-500/10'
+    case 'pending':
     default:
-      return 'text-muted-foreground border-slate-600/30 bg-slate-700/10'
+      return 'text-slate-400 border-slate-500/30 bg-slate-500/10'
   }
+}
+
+/** "awaiting_entry" → "Awaiting Entry" for the bracket-state badge. */
+function formatBracketState(state: string): string {
+  return state
+    .split('_')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
 }
 
 /** Sub-bracket rows under each open trade. One per IBKR native bracket
@@ -275,7 +286,7 @@ function BracketRows(
   },
 ) {
   return (
-    <div className='pt-1 pb-[5px] text-xs space-y-0.5'>
+    <div className='pt-1 pb-[5px] text-xs space-y-1.5'>
       <div className='text-muted-foreground'>Brackets:</div>
       {brackets.map((b, i) => {
         // tp_rank is 1-based; the targets[] list is 0-indexed.
@@ -283,36 +294,40 @@ function BracketRows(
         const tpPrice = tp?.price
         const derivedState = b.derived_state ?? 'pending'
         return (
-          <div key={b.id} className='flex items-center gap-2'>
-            <span className='text-muted-foreground w-6 shrink-0'>#{i + 1}</span>
-            <span
-              className={cn(
-                'px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap',
-                bracketStateColor(derivedState),
-              )}
-              title='Derived from keryx_orders + ibkr_orders'
-            >
-              {derivedState}
-            </span>
-            <span className='text-muted-foreground'>{b.quantity}×</span>
-            <span className='flex items-center gap-1'>
-              <span className='text-red-500'>SL</span>
-              <span className='font-medium'>
-                {stopPrice != null ? `$${formatPrice(stopPrice)}` : '—'}
+          <div key={b.id} className='space-y-0.5'>
+            <div className='flex items-center gap-2'>
+              <span className='text-muted-foreground w-6 shrink-0'>#{i + 1}</span>
+              <span className='text-muted-foreground'>{b.quantity}×</span>
+              <span className='flex items-center gap-1'>
+                <span className='text-red-500'>SL</span>
+                <span className='font-medium'>
+                  {stopPrice != null ? `$${formatPrice(stopPrice)}` : '—'}
+                </span>
+                <span className='text-muted-foreground font-mono'>
+                  {b.ibkr_stop_order_id ? `#${b.ibkr_stop_order_id}` : '—'}
+                </span>
               </span>
-              <span className='text-muted-foreground font-mono'>
-                {b.ibkr_stop_order_id ? `#${b.ibkr_stop_order_id}` : '—'}
+              <span className='flex items-center gap-1'>
+                <span className='text-green-600'>TP</span>
+                <span className='font-medium'>
+                  {tpPrice != null ? `$${formatPrice(tpPrice)}` : '—'}
+                </span>
+                <span className='text-muted-foreground font-mono'>
+                  {b.ibkr_tp_order_id ? `#${b.ibkr_tp_order_id}` : '—'}
+                </span>
               </span>
-            </span>
-            <span className='flex items-center gap-1'>
-              <span className='text-green-600'>TP</span>
-              <span className='font-medium'>
-                {tpPrice != null ? `$${formatPrice(tpPrice)}` : '—'}
+            </div>
+            <div className='pl-6'>
+              <span
+                className={cn(
+                  'inline-block px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap',
+                  bracketStateColor(derivedState),
+                )}
+                title='Derived from keryx_orders + ibkr_orders'
+              >
+                {formatBracketState(derivedState)}
               </span>
-              <span className='text-muted-foreground font-mono'>
-                {b.ibkr_tp_order_id ? `#${b.ibkr_tp_order_id}` : '—'}
-              </span>
-            </span>
+            </div>
           </div>
         )
       })}

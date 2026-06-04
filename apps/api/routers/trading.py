@@ -558,6 +558,19 @@ async def get_current_price(
     return {"ticker": ticker, "price": price}
 
 
+async def _derive_bracket_states(engine, brackets) -> dict[UUID, str] | None:
+    """Resolve per-bracket lifecycle state for the trade-card badge.
+
+    Returns {bracket_id: state} from BracketStateDerivation, or None when no
+    broker engine is wired (backtest / local dev) — the card then falls back
+    to 'pending'. Brackets are few per trade (one per TP slot), so the
+    per-bracket derive is cheap on the dashboard read path.
+    """
+    if engine.bracket is None or not brackets:
+        return None
+    return {b["id"]: await engine.bracket.derive_state_for_bracket(b) for b in brackets}
+
+
 @router.get("/open", response_model=OpenTradesResponse, summary="List Open Trades")
 async def get_open_trades(
     exclude_backtest: bool = Query(
@@ -635,7 +648,10 @@ async def get_open_trades(
 
         position.update(transform_partial_exit_fields(trade, partial_exits))
 
-        position["brackets"] = transform_brackets(brackets_by_trade.get(trade["id"], []))
+        bracket_rows = brackets_by_trade.get(trade["id"], [])
+        position["brackets"] = transform_brackets(
+            bracket_rows, await _derive_bracket_states(engine, bracket_rows)
+        )
 
         result_trades.append(position)
 
@@ -801,7 +817,10 @@ async def get_closed_trades(
         position.update(transform_target_fields(trade))
         partial_exits = exits_by_trade.get(trade["id"], [])
         position.update(transform_partial_exit_fields(trade, partial_exits))
-        position["brackets"] = transform_brackets(brackets_by_trade.get(trade["id"], []))
+        bracket_rows = brackets_by_trade.get(trade["id"], [])
+        position["brackets"] = transform_brackets(
+            bracket_rows, await _derive_bracket_states(engine, bracket_rows)
+        )
 
         ticker = trade.get("ticker", "")
         multiplier = get_contract_multiplier(ticker) if ticker else 1
@@ -844,7 +863,10 @@ async def get_closed_trades(
             position.update(transform_target_fields(trade))
             partial_exits = exits_by_trade.get(trade["id"], [])
             position.update(transform_partial_exit_fields(trade, partial_exits))
-            position["brackets"] = transform_brackets(stuck_brackets.get(trade["id"], []))
+            bracket_rows = stuck_brackets.get(trade["id"], [])
+            position["brackets"] = transform_brackets(
+                bracket_rows, await _derive_bracket_states(engine, bracket_rows)
+            )
             # Add P&L fields so PositionCard can render without crashing
             peak_pts = float(trade.get("peak_pnl_pts", 0) or 0)
             dd_pts = float(trade.get("max_drawdown_pts", 0) or 0)
@@ -886,7 +908,10 @@ async def get_pending_trades(
     pending = []
     for p in pending_raw:
         item = transform_pending_trade(p)
-        item["brackets"] = transform_brackets(brackets_by_trade.get(p["id"], []))
+        bracket_rows = brackets_by_trade.get(p["id"], [])
+        item["brackets"] = transform_brackets(
+            bracket_rows, await _derive_bracket_states(engine, bracket_rows)
+        )
         pending.append(item)
     return PendingTradesResponse(pending_trades=pending, count=len(pending))
 

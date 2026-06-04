@@ -449,14 +449,21 @@ def compute_points(entry_price: float, compare_price: float, direction: str) -> 
     return round(points, 2)
 
 
-def transform_brackets(brackets: list[BracketRow]) -> list[dict[str, Any]]:
+def transform_brackets(
+    brackets: list[BracketRow],
+    derived_states: dict[UUID, str] | None = None,
+) -> list[dict[str, Any]]:
     """Serialize keryx_brackets rows for the trade-card sub-bracket display.
 
     One row per IBKR native bracket (parent + SL + TP). The frontend joins
     tp_rank back to the trade's targets[] for the TP price and reads
-    stop.price for the SL price. Per-leg status is derived from
-    keryx_orders + ibkr_orders (not stored on keryx_brackets).
+    stop.price for the SL price. Per-bracket lifecycle status is not stored —
+    it's derived from keryx_orders + ibkr_orders (BracketStateDerivation) and
+    passed in via `derived_states` (keyed by bracket id). Callers that can't
+    derive (no broker engine) omit it; the frontend then falls back to
+    'pending'.
     """
+    states = derived_states or {}
     return [
         {
             "id": str(b["id"]),
@@ -465,6 +472,7 @@ def transform_brackets(brackets: list[BracketRow]) -> list[dict[str, Any]]:
             "ibkr_entry_order_id": b.get("ibkr_entry_order_id"),
             "ibkr_stop_order_id": b.get("ibkr_stop_order_id"),
             "ibkr_tp_order_id": b.get("ibkr_tp_order_id"),
+            "derived_state": states.get(b["id"]),
         }
         for b in brackets
     ]
