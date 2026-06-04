@@ -132,6 +132,14 @@ async def get_db_pool():
 
             system_config = await load_system_config(db_pool)
 
+            from services.pushover_service import configure_quiet_downgrade
+
+            configure_quiet_downgrade(
+                enabled=system_config.push_quiet_downgrade_enabled,
+                start=system_config.push_quiet_start,
+                end=system_config.push_quiet_end,
+            )
+
             # ProfileConfigService needs system config as dict
             from domain.types import SystemConfigDict
 

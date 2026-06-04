@@ -37,3 +37,12 @@ class SystemConfig(BaseModel):
     mock_rth_start_time: str | None = Field(
         default=None, description="Override RTH start for testing"
     )
+
+    # Night-time push downgrade: inside this PT window, priority-1 pushes are
+    # sent as priority-0 so they respect Pushover's per-app Quiet Hours instead
+    # of buzzing the operator's watch. Emergency (P2) pushes are never touched.
+    push_quiet_downgrade_enabled: bool = Field(
+        default=True, description="Downgrade P1 pushes to P0 inside the quiet window"
+    )
+    push_quiet_start: str = Field(default="22:00", description="Quiet window start (HH:MM PT)")
+    push_quiet_end: str = Field(default="05:30", description="Quiet window end (HH:MM PT)")

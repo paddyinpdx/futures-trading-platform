@@ -28,6 +28,7 @@ from typing import Literal
 import httpx
 
 from utils.logger import log_debug, log_error, log_info, log_warning
+from utils.time import now_pt
 
 PUSHOVER_API_URL = "https://api.pushover.net/1/messages.json"
 
@@ -37,6 +38,44 @@ _app_tokens: dict[str, str] = {}
 _user_key: str = ""
 _warned_channels: set[str] = set()
 _warned_unconfigured: bool = False
+
+_quiet_enabled: bool = False
+_quiet_start: str = ""
+_quiet_end: str = ""
+
+
+def configure_quiet_downgrade(*, enabled: bool, start: str, end: str) -> None:
+    """Configure the night-time P1→P0 downgrade window. Called once at startup.
+
+    Inside ``[start, end]`` PT (inclusive, wraps midnight when ``start > end``),
+    priority-1 pushes are sent as priority-0 so they respect Pushover's per-app
+    Quiet Hours instead of buzzing the operator. Emergency (P2) is never touched.
+    """
+    global _quiet_enabled, _quiet_start, _quiet_end
+    _quiet_enabled = enabled
+    _quiet_start = start
+    _quiet_end = end
+    if enabled:
+        log_info(f"Pushover quiet-window downgrade active: P1→P0 {start}-{end} PT")
+
+
+def _in_quiet_window(at_hhmm: str | None = None) -> bool:
+    """Is the given (or current) PT time inside the quiet window? Inclusive
+    bounds; wraps midnight when start > end (e.g. 22:00 → 05:30)."""
+    if not _quiet_enabled or not _quiet_start or not _quiet_end:
+        return False
+    hhmm = at_hhmm if at_hhmm is not None else now_pt().strftime("%H:%M")
+    if _quiet_start <= _quiet_end:
+        return _quiet_start <= hhmm <= _quiet_end
+    return hhmm >= _quiet_start or hhmm <= _quiet_end
+
+
+def _effective_priority(priority: int, at_hhmm: str | None = None) -> int:
+    """Resolve the priority actually sent, applying the quiet-window downgrade.
+    Only P1 is downgraded (to P0); P2 emergency and P0/P−1 pass through."""
+    if priority == 1 and _in_quiet_window(at_hhmm):
+        return 0
+    return priority
 
 
 def configure(*, alerts_token: str, trades_token: str, user_key: str) -> None:
@@ -123,6 +162,11 @@ async def send_push(
             )
             _warned_channels.add(channel)
         return
+
+    downgraded = _effective_priority(priority)
+    if downgraded != priority:
+        log_debug(f"Quiet window: downgrading P{priority}→P{downgraded} [{channel}]: {title}")
+        priority = downgraded
 
     payload: dict[str, str | int] = {
         "token": token,

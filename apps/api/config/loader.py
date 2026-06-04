@@ -66,6 +66,9 @@ async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemCo
                 "live_trading",
                 "require_approval_always",
                 "mock_rth_start_time",
+                "push_quiet_downgrade_enabled",
+                "push_quiet_start",
+                "push_quiet_end",
             ):
                 if key in db_settings:
                     config[key] = db_settings[key]

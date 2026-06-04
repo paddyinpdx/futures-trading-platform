@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Callable, Optional, cast
@@ -924,6 +925,17 @@ def _adzx_push(event: TradeAlertStoredEvent) -> tuple[str, str]:
     return title, body
 
 
+def _dual_shape_meta(event: TradeAlertStoredEvent) -> tuple[Mapping[str, object], bool]:
+    """Return (source_dict, is_confirmed) for LRCTAG/HTFPVTSWP pushes. The raw
+    tag/sweep carries flat metadata; the confirmed reversal nests it under
+    `htf_mean_reversion`. Callers read the returned dict regardless of shape."""
+    meta = event.metadata or {}
+    hmr = meta.get("htf_mean_reversion")
+    if isinstance(hmr, dict):
+        return hmr, True
+    return meta, False
+
+
 class TradeAlertTTSSubscriber:
     """Announces trade alerts via TTS + dispatches per-source push notifications."""
 
@@ -1014,30 +1026,34 @@ class TradeAlertTTSSubscriber:
                 )
                 await send_push(push_title, push_title, channel="alerts")
 
-            # Push for LRCTAG — linreg σ-band tag. P1 to buzz the Apple Watch.
-            # Title carries the tagged side + price; body shows the channel slope
-            # so the operator can tell with-trend overextension from counter-trend
-            # pullback at a glance.
+            # Push for LRCTAG — linreg band tag/reversal. P1 to buzz the Apple
+            # Watch. Title carries the tagged side (upper/lower) + price; body
+            # shows the channel slope so the operator can tell with-trend
+            # overextension from counter-trend pullback at a glance. The raw tag
+            # carries flat metadata; the confirmed reversal nests everything
+            # under `htf_mean_reversion` — read whichever shape is present.
             if event.source == "LRCTAG":
-                meta = event.metadata or {}
-                side = meta.get("side", "?")
-                slope_dir = meta.get("slope_dir", "?")
-                mult = meta.get("trigger_mult")
-                title = f"{event.ticker} LRC {side} band tag at {event.price:.2f}"
-                mult_str = f"{mult:.1f}σ" if isinstance(mult, (int, float)) else "?σ"
-                body = f"{slope_dir} channel · {mult_str}"
+                src, confirmed = _dual_shape_meta(event)
+                side = src.get("side") or ("upper" if event.direction == "bearish" else "lower")
+                slope_dir = src.get("slope_dir", "")
+                kind = "reversal" if confirmed else "tag"
+                title = f"{event.ticker} LRC {side} band {kind} at {event.price:.2f}"
+                body = f"{slope_dir} channel" if slope_dir else title
                 await send_push(title, body, channel="alerts", priority=1)
 
             # Push for HTFPVTSWP — HTF pivot sweep (External Range Liquidity).
             # P1 to buzz the Apple Watch. Title carries direction-friendly
-            # framing (low taken = bull setup, high taken = bear setup) so the
-            # operator can read it at a glance without expanding the body.
+            # framing (low taken = bull setup, high taken = bear setup). Same
+            # dual-shape metadata as LRCTAG: raw sweep is flat, confirmed
+            # reversal nests under `htf_mean_reversion`.
             if event.source == "HTFPVTSWP":
-                meta = event.metadata or {}
-                tf = meta.get("chart_tf", "?")
+                src, confirmed = _dual_shape_meta(event)
+                tf = src.get("chart_tf", "")
                 side = "low" if event.direction == "bullish" else "high"
                 setup = "Bull" if event.direction == "bullish" else "Bear"
-                title = f"{event.ticker} HTF pivot sweep — {tf} {side} at {event.price:.2f}"
+                kind = "reversal" if confirmed else "sweep"
+                tf_label = f"{tf} " if tf else ""
+                title = f"{event.ticker} HTF pivot {kind} — {tf_label}{side} at {event.price:.2f}"
                 body = f"{setup} setup (HTF {side} taken)"
                 await send_push(title, body, channel="alerts", priority=1)
 
