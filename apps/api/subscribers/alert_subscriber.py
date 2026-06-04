@@ -641,45 +641,22 @@ class AlertQualifierSubscriber:
                             "trade_alert_qualification_id": str(qual_id),
                         }
 
-                # Overnight: margin limit applies to total contracts (all directions)
-                if gating_context.is_overnight:
-                    total_after = gating_context.open_contracts + gating_context.position_quantity
-                    if total_after > gating_context.max_open_contracts:
-                        reason = (
-                            f"exceeds_overnight_margin_reqts: "
-                            f"{gating_context.open_contracts}+{gating_context.position_quantity}"
-                            f">{gating_context.max_open_contracts}"
-                        )
-                        alert_id = (
-                            UUID(event.alert_id)
-                            if isinstance(event.alert_id, str)
-                            else event.alert_id
-                        )
-                        backtest_run_uuid = (
-                            UUID(effective_backtest_run_id)
-                            if isinstance(effective_backtest_run_id, str)
-                            else effective_backtest_run_id
-                        )
-                        qual_id = await alert_repo.store_early_disqualification(
-                            alert_id, reason, backtest_run_uuid
-                        )
-                        await self._publish_disqualified(event, reason, None)
-                        _record_outcome("skip", reason)
-                        return {
-                            "action": "disqualified",
-                            "reason": reason,
-                            "qualification_tags": [],
-                            "trade_alert_qualification_id": str(qual_id),
-                        }
-
+                # Unified RTH + overnight (mirrors qualifier Stage 9): opposing
+                # contracts are freed by the direction-change close before the open,
+                # so only SAME-direction contracts count against the cap. The cap
+                # and the skip-reason label are the only RTH/overnight differences.
                 same_dir_contracts = (
                     gating_context.open_contracts - gating_context.opposing_contracts
                 )
                 available_contracts = gating_context.max_open_contracts - same_dir_contracts
                 if available_contracts <= 0:
+                    _cap_label = (
+                        "exceeds_overnight_margin_reqts"
+                        if gating_context.is_overnight
+                        else "max_contracts_reached"
+                    )
                     reason = (
-                        f"max_contracts_reached: "
-                        f"{same_dir_contracts}/{gating_context.max_open_contracts}"
+                        f"{_cap_label}: {same_dir_contracts}/{gating_context.max_open_contracts}"
                     )
                     alert_id = (
                         UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
@@ -1065,16 +1042,25 @@ class AlertQualifierSubscriber:
             )
             open_contracts = sum(int(t.get("initial_quantity") or 1) for t in open_trades)
 
-            # Count contracts opposing the alert direction that will actually be
-            # freed by direction_change before the new trade opens.
+            # Count opposing contracts the direction-change will ACTUALLY free —
+            # i.e. only those whose source this opener is allowed to close per the
+            # close-matrix (own source always; others per `closes_<other>`). A
+            # manual/non-trade-opening or un-closeable opposing trade is NOT freed
+            # (it coexists, or the open yields), so it must NOT be credited against
+            # the margin cap. `closeable=None` (manual/unknown opener) closes all.
             if event.direction and open_trades:
                 from repositories.trades import _normalize_direction
+                from services.trading._dir_change_filter import closeable_opposing_sources
 
                 alert_trade_dir = _normalize_direction(event.direction)
+                closeable = closeable_opposing_sources(
+                    event.source, settings.qualification.alert_types
+                )
                 opposing_contracts = sum(
                     int(t.get("initial_quantity") or 1)
                     for t in open_trades
                     if t.get("direction") != alert_trade_dir
+                    and (closeable is None or t.get("alert_source") in closeable)
                 )
 
         # Last entry time during RTH (always pass, including backtests)

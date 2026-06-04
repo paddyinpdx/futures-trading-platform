@@ -629,49 +629,31 @@ class TradeAlertQualifier:
         trace.add_step("Allowed Windows", "Checked by subscriber")
 
         # === Stage 9: Max open contracts ===
-        # Overnight: margin limit applies to total contracts regardless of direction.
-        # Quantity is treated as "up to" — reduced to fit available overnight slots.
-        original_qty = ctx.position_quantity
-        if ctx.is_overnight:
-            available = ctx.max_open_contracts - ctx.open_contracts
-            if available <= 0:
-                reason = "exceeds_overnight_margin_reqts"
-                trace.add_blocker(
-                    "Overnight Margin",
-                    f"{ctx.open_contracts}/{ctx.max_open_contracts} contracts already open",
-                )
-                return _make_result("skip", reason, "disqualified"), None
-            if available < ctx.position_quantity:
-                trace.add_step(
-                    "Overnight Margin",
-                    f"Reduced qty {ctx.position_quantity}→{available}"
-                    f" ({ctx.open_contracts}/{ctx.max_open_contracts} open)",
-                )
-                ctx.position_quantity = available
-            trace.add_step(
-                "Overnight Margin",
-                f"Pass: {ctx.open_contracts}+{ctx.position_quantity}/{ctx.max_open_contracts}",
-            )
-
-        # Use same-direction contracts: opposing contracts will be freed by direction_change
-        # logic before the new trade opens, so they don't count against the limit.
+        # ONE mechanism for RTH and overnight. The only differences are the cap
+        # (ctx.max_open_contracts, pre-resolved to the RTH-or-overnight limit by
+        # the caller) and the skip-reason label. Opposing contracts are FREED by
+        # the direction-change close-then-open before the new trade opens (and the
+        # entry waits for IBKR flat — see _await_ibkr_flat_for_direction_change),
+        # so only SAME-direction contracts count against the cap. A net-neutral
+        # reversal (close N opposing → open N) therefore never exceeds the cap,
+        # overnight included. ctx.opposing_contracts is already restricted to the
+        # contracts this opener is ALLOWED to close (the close-matrix; see
+        # _build_gating_context) — un-closeable / manual opposing are NOT credited.
         same_dir_contracts = ctx.open_contracts - ctx.opposing_contracts
         available_contracts = ctx.max_open_contracts - same_dir_contracts
         if available_contracts <= 0:
-            reason = "max_contracts_reached"
+            reason = (
+                "exceeds_overnight_margin_reqts" if ctx.is_overnight else "max_contracts_reached"
+            )
             trace.add_blocker(
                 "Max Open Contracts",
                 f"{same_dir_contracts}/{ctx.max_open_contracts} same-direction contracts"
-                f" ({ctx.opposing_contracts} opposing will close)",
+                f" ({ctx.opposing_contracts} opposing freed)",
             )
             return _make_result("skip", reason, "disqualified"), None
 
-        # Determine adjusted quantity if we can't open the full position
-        adjusted_quantity: Optional[int] = (
-            ctx.position_quantity
-            if ctx.is_overnight and ctx.position_quantity < original_qty
-            else None
-        )
+        # Determine adjusted quantity if we can't open the full position ("up to").
+        adjusted_quantity: Optional[int] = None
         if available_contracts < ctx.position_quantity:
             adjusted_quantity = available_contracts
             trace.add_step(

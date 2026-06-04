@@ -792,10 +792,15 @@ class TestStage10AdjustedQuantity:
 
 
 class TestOvernightMarginLimit:
-    """Overnight margin checks total contracts regardless of direction."""
+    """Overnight margin counts SAME-DIRECTION contracts after accounting for the
+    (closeable) opposing contracts a direction-change will free — identical logic
+    to RTH; only the cap value and skip-reason label differ. A net-neutral
+    reversal (close N opposing → open N) never exceeds the cap, so it's allowed
+    overnight just as in RTH."""
 
-    def test_overnight_fully_occupied_blocks(self, qualifier):
-        """6 contracts open, max=6 → no room, blocked."""
+    def test_overnight_full_opposing_reversal_allowed(self, qualifier):
+        """Full book overnight but ALL opposing → a direction-change frees the room
+        (close 6 → open up to 6, net never exceeds cap). Was wrongly blocked."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
         alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
@@ -813,6 +818,31 @@ class TestOvernightMarginLimit:
             alert, {}, 23800.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
         )
 
+        # same_dir = 6 - 6 = 0, available = 6 - 0 = 6, qty 3 → full qty
+        assert result.action == "trade"
+        assert result.adjusted_quantity is None
+
+    def test_overnight_same_direction_full_blocked(self, qualifier):
+        """GUARD: full book overnight, NO opposing (all same-direction) → still
+        blocked. The fix must not over-permit a genuine same-direction stack."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
+        alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            open_contracts=6,
+            max_open_contracts=6,
+            position_quantity=3,
+            opposing_contracts=0,
+            is_overnight=True,
+            allow_opening_trades_during_extended_hours=True,
+        )
+
+        result = qualifier.process(
+            alert, {}, 23800.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        # same_dir = 6 - 0 = 6, available = 6 - 6 = 0 → blocked
         assert result.action == "skip"
         assert result.skip_reason == "exceeds_overnight_margin_reqts"
 
@@ -882,12 +912,12 @@ class TestOvernightMarginLimit:
         assert result.action == "trade"
         assert result.adjusted_quantity == 2
 
-    def test_overnight_opposing_still_counted(self, qualifier):
-        """Opposing contracts count toward total overnight — margin doesn't care about direction."""
+    def test_overnight_opposing_freed_allows_reversal(self, qualifier):
+        """Opposing contracts are FREED by the direction-change overnight too (not
+        counted) — 3 open all opposing, max=3 → a reversal opens 3 (net stays 3)."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
         alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
-        # 3 contracts open (all opposing), max=3 → no room
         ctx = _make_gating_context(
             current_time=alert_time,
             open_contracts=3,
@@ -902,8 +932,32 @@ class TestOvernightMarginLimit:
             alert, {}, 23800.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
         )
 
-        assert result.action == "skip"
-        assert result.skip_reason == "exceeds_overnight_margin_reqts"
+        # same_dir = 3 - 3 = 0, available = 3 - 0 = 3, qty 3 → full qty
+        assert result.action == "trade"
+        assert result.adjusted_quantity is None
+
+    def test_overnight_partial_opposing_reduces_qty(self, qualifier):
+        """Overnight with MIXED book: 2 opposing (freed) + 1 same-direction, max=3,
+        qty=3 → same_dir=1, available=2 → qty trimmed to 2 (net 1 same + 2 new = 3)."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
+        alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            open_contracts=3,
+            max_open_contracts=3,
+            position_quantity=3,
+            opposing_contracts=2,
+            is_overnight=True,
+            allow_opening_trades_during_extended_hours=True,
+        )
+
+        result = qualifier.process(
+            alert, {}, 23800.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        assert result.action == "trade"
+        assert result.adjusted_quantity == 2
 
     def test_rth_same_dir_check_still_applies(self, qualifier):
         """During RTH (is_overnight=False), same-direction check applies as before."""

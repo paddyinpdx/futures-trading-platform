@@ -3117,37 +3117,6 @@ class TradeService:
                 f"_create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
             )
 
-        # Overnight-cap safety net: clamp trade_quantity when opening outside RTH.
-        # The qualifier already reduces qty in the alert-driven path, but other
-        # paths can bypass that — e.g., a pending limit order created during RTH
-        # (qty sized against max_open_contracts_rth) that triggers later during
-        # the ON session with a tighter max_open_contracts_overnight.
-        _eff_time = simulation_timestamp if simulation_timestamp else datetime.now(self.tz)
-        if not is_market_open(ticker, _eff_time, allow_extended_hours=False):
-            _cfg_svc = get_profile_config_service()
-            _mgmt = await _cfg_svc.get_management_settings() if _cfg_svc else None
-            _max_on = _mgmt.max_open_contracts_overnight if _mgmt else None
-            if _max_on is not None:
-                _bt_uuid = UUID(backtest_run_id) if backtest_run_id else None
-                _open = await self.trade_repo.get_open_trades_by_ticker(
-                    ticker=ticker, backtest_run_id=_bt_uuid
-                )
-                _open_qty = sum(
-                    int(t.get("remaining_quantity") or t.get("initial_quantity") or 0)
-                    for t in _open
-                )
-                _available = _max_on - _open_qty
-                if _available < trade_quantity:
-                    log_info(
-                        f"Overnight cap clamp: qty {trade_quantity} → "
-                        f"{max(0, _available)} ({_open_qty}/{_max_on} already open)"
-                    )
-                    trade_quantity = max(0, _available)
-                if trade_quantity <= 0:
-                    raise ValueError(
-                        f"Overnight cap exhausted for {ticker}: {_open_qty}/{_max_on} already open"
-                    )
-
         backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
 
         # Asymmetric direction-change closure (per-source close-rows). Resolve
@@ -3196,6 +3165,38 @@ class TradeService:
             reason=dir_change_exit_reason(alert.get("source")),
         )
         direction_change_count = len(direction_change_ids)
+
+        # Overnight-cap safety net (post-close): clamp/raise on the OVERNIGHT cap
+        # when opening outside RTH. Runs AFTER the direction-change close above, so
+        # it OBSERVES the freed slots rather than predicting them — a net-neutral
+        # reversal (opposing already closed) opens, while a genuine same-direction
+        # full book still blocks. This is the sole overnight-cap enforcement for
+        # paths that bypass the qualifier (pending-LMT triggers, manual sim trades);
+        # the alert path is already cleared by the qualifier's opposing-aware Stage 9.
+        _eff_time = simulation_timestamp if simulation_timestamp else datetime.now(self.tz)
+        if not is_market_open(ticker, _eff_time, allow_extended_hours=False):
+            _cfg_svc = get_profile_config_service()
+            _mgmt = await _cfg_svc.get_management_settings() if _cfg_svc else None
+            _max_on = _mgmt.max_open_contracts_overnight if _mgmt else None
+            if _max_on is not None:
+                _open = await self.trade_repo.get_open_trades_by_ticker(
+                    ticker=ticker, backtest_run_id=backtest_run_uuid
+                )
+                _open_qty = sum(
+                    int(t.get("remaining_quantity") or t.get("initial_quantity") or 0)
+                    for t in _open
+                )
+                _available = _max_on - _open_qty
+                if _available < trade_quantity:
+                    log_info(
+                        f"Overnight cap clamp: qty {trade_quantity} → "
+                        f"{max(0, _available)} ({_open_qty}/{_max_on} already open)"
+                    )
+                    trade_quantity = max(0, _available)
+                if trade_quantity <= 0:
+                    raise ValueError(
+                        f"Overnight cap exhausted for {ticker}: {_open_qty}/{_max_on} already open"
+                    )
 
         # Re-check circuit breaker after direction_change closures.
         # The initial CB check in AlertQualifierSubscriber uses pre-closure P&L,

@@ -67,7 +67,11 @@ async def _call_create_trade(
         ParsedTradeAlertDict,
         {
             "ticker": "MES",
-            "direction": "long",
+            # Alerts carry bullish/bearish (mapped to long/short on the row). Using
+            # the realistic value matters now that the overnight safety net runs
+            # AFTER the direction-change close: opposite_direction is derived from
+            # this, so "long" here would mis-identify same-direction opens.
+            "direction": "bullish",
             "source": "REV",
             "price": 6000.0,
         },
@@ -156,6 +160,38 @@ class TestOvernightQtyClamp:
         ):
             with pytest.raises(ValueError, match="Overnight cap exhausted"):
                 await _call_create_trade(service, qty_override=4, current_time_pt=on_time)
+
+    @pytest.mark.asyncio
+    async def test_overnight_reversal_at_cap_opens_after_closing_opposing(self, db):
+        """Overnight, full book but ALL opposing: a reversal closes the opposing
+        (net-neutral) and opens — must NOT raise 'cap exhausted'. The safety net
+        observes the post-close book, so the freed slots are available. RED before
+        the move-after-close fix (it raised on the pre-close direction-blind count)."""
+        service = TradeService(db, _CONFIG)
+
+        # Full book = 3 SHORT contracts, opposing the incoming long. A REV opener
+        # closes all opposing (closeable_opposing_sources → None).
+        await insert_test_trade(
+            db,
+            direction="short",
+            entry_price=6010.0,
+            quantity=3,
+            remaining_quantity=3,
+            status="open",
+            exit_settings="{}",
+        )
+
+        on_time = PT.localize(datetime(2026, 3, 3, 22, 0))
+
+        with patch(
+            "services.trading.trade_service.get_profile_config_service",
+            return_value=_mock_profile_service(max_overnight=3),
+        ):
+            trade = await _call_create_trade(service, qty_override=3, current_time_pt=on_time)
+
+        # Opposing short was closed first → all 3 slots free → opens full 3.
+        assert trade is not None
+        assert trade["initial_quantity"] == 3
 
     @pytest.mark.asyncio
     async def test_no_clamp_during_rth(self, db):
