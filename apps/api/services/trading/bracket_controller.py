@@ -988,7 +988,7 @@ class BracketController:
         modify_tasks: list[asyncio.Future[bool]] = []
         descriptions: list[str] = []
         pending_legs: list[PendingLeg] = []
-        for bracket in live_brackets:
+        for live_index, bracket in enumerate(live_brackets):
             stop_oid_raw = bracket.get("ibkr_stop_order_id")
             tp_oid_raw = bracket.get("ibkr_tp_order_id")
             tp_rank = int(bracket.get("tp_rank", 0))
@@ -1027,14 +1027,20 @@ class BracketController:
                 )
                 descriptions.append(f"SL[tp_rank={tp_rank}]@${new_stop_price:.2f}")
 
-            # tp_rank is 1-based (1 or 2); index into the new_tp_prices list using tp_rank-1.
+            # new_tp_prices is built real-first (caller pads to [real, placeholder]
+            # sorted by points), so it aligns to LIVE brackets in tp_rank order —
+            # NOT to absolute tp_rank slots. Indexing by absolute tp_rank-1 routed
+            # an edit to a dead slot once a lower-rank bracket TP-closed (the only
+            # live bracket, rank 2, would pull new_tp_prices[1] = the +1500
+            # placeholder), so the surviving TP never moved (prod trade b8052806).
+            # Index by position among live brackets instead.
             if (
                 new_tp_prices is not None
                 and tp_oid_raw is not None
                 and tp_intent is not None
-                and 1 <= tp_rank <= len(new_tp_prices)
+                and live_index < len(new_tp_prices)
             ):
-                tp_price = new_tp_prices[tp_rank - 1]
+                tp_price = new_tp_prices[live_index]
                 tp_id = tp_intent.get("id")
                 if tp_id is not None:
                     await self._keryx_orders_repo.update_intent(

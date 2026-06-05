@@ -2111,6 +2111,60 @@ class TestPartialClosedTradeManagement:
             exits,
         )
 
+    async def test_edit_surviving_tp_after_partial_routes_to_live_bracket(self, app):
+        """Regression for prod trade b8052806 (2026-06-05): "TP2 would not take".
+
+        After the rank-1 bracket TP-closes, the only live bracket is rank-2.
+        Editing the remaining contract's TP builds new_tp_prices as
+        [real, placeholder] (real-first), but the modify mapped positionally by
+        absolute tp_rank (new_tp_prices[tp_rank-1]). With rank-2 the survivor,
+        that indexes [1] — the +1500 placeholder — so the operator's real price
+        was routed to the dead rank-1 slot and the live TP child kept being
+        re-set to its unreachable placeholder. In prod the contract then
+        stopped out at -75 instead of taking profit.
+
+        RED before fix: the surviving TP child sits at the +1500 placeholder
+        (entry+1500 = 30437) instead of the operator's price.
+        GREEN after: real targets map to LIVE brackets in rank order, so the
+        survivor's TP child (broker truth) and its keryx_orders intent both
+        move to entry+40 = 28977."""
+        client, fake, main = app
+        trade_id = await _partial_close_via_tp(client, fake, main, stop=28900.00)
+
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+        assert len(tp_oids) == 2, tp_oids
+        # tp_oids sorted ascending; [0] = rank-1 (already TP-filled), [1] = the
+        # surviving rank-2 bracket whose TP the operator is now editing.
+        surviving_tp = tp_oids[1]
+        fake.reset_call_counts()
+
+        r = await client.patch(
+            f"/trades/{trade_id}/price-profit-target",
+            json={"targets": [{"points": 40, "quantity": 1, "level": "custom"}]},
+        )
+        assert r.status_code == 200, r.text
+
+        # Broker truth: FakeIB's TP child for the live bracket must hold the
+        # operator's price, not the +1500 placeholder (entry 28937 + 1500).
+        assert _fake_prices(fake, [surviving_tp], "lmtPrice") == [28977.00], (
+            "operator's TP edit must reach the surviving bracket's live TP child, "
+            "not be swallowed by the +1500 placeholder slot",
+            _fake_prices(fake, [surviving_tp], "lmtPrice"),
+        )
+
+        # Intent side (keryx_orders.intended_price) uses the same mapping; it
+        # too must reflect the operator's price on the surviving TP leg.
+        pool = main._get_db_pool()
+        async with pool.acquire() as conn:
+            intended = await conn.fetchval(
+                "SELECT intended_price FROM keryx_orders WHERE ibkr_order_id = $1",
+                surviving_tp,
+            )
+        assert float(intended) == pytest.approx(28977.00), (
+            "surviving TP leg intent must record the operator's price, not the placeholder",
+            intended,
+        )
+
 
 # =====================================================================
 # PHANTOM PENDING ENTRY RECONCILER — regression for trade e7798dc5
