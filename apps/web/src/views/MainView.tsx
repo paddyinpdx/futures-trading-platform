@@ -182,9 +182,7 @@ export function MainView() {
         </div>
 
         {/* Right side: Open Position button - hidden in historical mode */}
-        {/* Temporarily hidden per user request — flip `false` to `!isHistorical` to restore. */}
-        {/* eslint-disable-next-line no-constant-binary-expression */}
-        {false && !isHistorical && (
+        {!isHistorical && (
           <div className='flex flex-col items-center gap-2 shrink-0'>
             <Button
               onClick={() => setShowManualTrade(true)}
