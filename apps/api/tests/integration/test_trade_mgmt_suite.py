@@ -2066,6 +2066,51 @@ class TestPartialClosedTradeManagement:
         status = await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "closed")
         assert status == "closed", status
 
+    async def test_path3_close_does_not_finalize_at_partial_price(self, app):
+        """Regression for the 2026-06-04 manual-close-after-partial race.
+
+        A Path-3 close of a partially-exited trade must not finalize at the
+        prior partial-exit price while the flattening MKT exit is still live.
+        The cancel-side _finalize_if_ready clears its closure_ready gate before
+        _send_market_exit inserts the exit leg (the just-cancelled brackets are
+        all terminal, no exit leg yet); by the time _finalize_close_impl re-reads
+        the legs the exit leg exists, so the has-exit-leg guard is bypassed.
+        _finalize_close_impl must re-assert closure_ready so a finalize firing
+        with the exit MKT in flight defers instead of closing the trade at a
+        stale VWAP. RED before the fix: the direct finalize_close below proceeds
+        and closes at 99999; GREEN after: it defers."""
+        client, fake, main = app
+        trade_id = await _partial_close_via_tp(client, fake, main)  # remaining=1, TP1 @ 28947
+
+        await _seed_db_price(main, "MNQ", 28945.00)
+        r = await client.post(f"/trades/{trade_id}/close")
+        assert r.status_code == 202, ("close must defer to the live MKT exit", r.text)
+        assert await _trade_status(main, trade_id) == "closing"
+
+        # Simulate the cancel-side finalize that bypassed the closure gate: the
+        # exit leg now exists but its MKT is unfilled. A deliberately wrong price
+        # proves a premature close would mis-price the trade — the guard must
+        # defer, never close at 99999.
+        engine = main._get_trading_engine()
+        result = await engine.finalize_close(UUID(trade_id), 99999.0)
+        assert result is None, "finalize must defer while the exit MKT is in flight"
+        assert await _trade_status(main, trade_id) == "closing", (
+            "trade must stay closing until the MKT exit actually fills"
+        )
+
+        # The real close completes when the MKT exit fills — at its price, not 99999.
+        exit_oids = await _order_ids(main, trade_id, "exit")
+        assert exit_oids, "no exit orderId recorded"
+        for oid in exit_oids:
+            fake.fill_order(oid, price=28945.00)
+        status = await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "closed")
+        assert status == "closed", status
+        exits = await _trade_exits(main, trade_id)
+        assert all(float(e["exit_price"]) != 99999.0 for e in exits), (
+            "remaining contract must close at the MKT fill price, not the stale finalize price",
+            exits,
+        )
+
 
 # =====================================================================
 # PHANTOM PENDING ENTRY RECONCILER — regression for trade e7798dc5

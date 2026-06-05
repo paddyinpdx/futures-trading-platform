@@ -1519,6 +1519,22 @@ class TradeService:
                     )
                 return None
 
+            # TOCTOU guard: an exit leg now exists, but _finalize_if_ready may
+            # have cleared its closure_ready gate a moment earlier — before
+            # _send_market_exit inserted this leg — when the just-cancelled
+            # bracket children were all terminal and no exit leg existed yet. If
+            # the exit MKT is still live (bracket not closure-ready now), the
+            # position isn't flat; finalizing here would close the trade at the
+            # prior partial-exit VWAP and orphan the in-flight MKT exit (the
+            # 2026-06-04 manual-close-after-partial race). Re-assert the gate and
+            # defer — the fill-side finalize completes it when the MKT fills.
+            if is_ibkr_bound and not await self.trade_repo.closure_ready(trade_id):
+                log_debug(
+                    f"finalize_close: deferring trade {trade_id} — exit leg present but "
+                    f"bracket not closure-ready (MKT exit in flight); awaiting fill."
+                )
+                return None
+
         reason = await self._resolve_close_reason(trade_id)
         result = await self._execute_close(trade, fill_price, reason, closed_at=closed_at)
 

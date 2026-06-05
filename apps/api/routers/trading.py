@@ -60,6 +60,7 @@ from events import (
 )
 from utils.instruments import (
     compute_open_trade_pnl,
+    derive_pnl_pct,
     get_contract_multiplier,
     get_market_status,
     get_trade_pnl_dollars,
@@ -1795,6 +1796,26 @@ async def open_manual_trade(
     )
 
 
+def _resolve_close_pnl(closed) -> tuple[float, float]:  # noqa: ANN001 — dynamic trade dict
+    """Resolve (pnl_pct, pnl_dollars) from a manual-close result dict.
+
+    ``close_trade`` injects both only on the synchronous ``_execute_close`` path;
+    when a background finalize raced the trade to 'closed' during the closing
+    window it returns the raw DB row, where neither is a column. Prefer the
+    injected values (they carry broker-truth dollars), else derive from stored
+    fields via the canonical helpers.
+    """
+    pnl_pct = closed.get("pnl_pct")
+    if pnl_pct is None:
+        pnl_pct = derive_pnl_pct(
+            float(closed.get("pnl_points") or 0), float(closed.get("entry_price") or 0)
+        )
+    pnl_dollars = closed.get("pnl_dollars")
+    if pnl_dollars is None:
+        pnl_dollars = get_trade_pnl_dollars(closed)
+    return float(pnl_pct), float(pnl_dollars)
+
+
 @router.post("/{trade_id}/close", response_model=TradeClosedResponse)
 async def close_trade_manually(
     trade_id: str,
@@ -1901,13 +1922,14 @@ async def close_trade_manually(
             },
         )
 
+    pnl_pct, pnl_dollars = _resolve_close_pnl(closed)
     return {
         "status": "closed",
         "trade_id": trade_id,
         "exit_reason": "manual",
         "exit_price": float(current_price),
-        "pnl_pct": float(closed["pnl_pct"]),
-        "pnl_dollars": float(closed["pnl_dollars"]),
+        "pnl_pct": pnl_pct,
+        "pnl_dollars": pnl_dollars,
     }
 
 
@@ -1954,12 +1976,13 @@ async def close_all_trades_manually(
                 }
             )
         elif closed:
+            pnl_pct, pnl_dollars = _resolve_close_pnl(closed)
             closed_trades.append(
                 {
                     "trade_id": str(trade["id"]),
                     "exit_reason": "manual",
-                    "pnl_pct": float(closed["pnl_pct"]),
-                    "pnl_dollars": float(closed["pnl_dollars"]),
+                    "pnl_pct": pnl_pct,
+                    "pnl_dollars": pnl_dollars,
                 }
             )
 
