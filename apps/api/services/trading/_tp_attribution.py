@@ -19,6 +19,16 @@ price, and override the label. The result follows one of:
     tp:custom                           when no levels exist for the ticker
                                         + date (rare; backfill gap)
 
+**Exemption — fixed-point TPs are never re-attributed.** ``tp:fixed_tp1`` /
+``tp:fixed_tp2`` / ``tp:remainder`` are point-distance targets with no
+structural meaning, so the nearest-level offset is misleading noise — a
+clean +100pt fill would read as ``tp:custom (-38.50)`` (the distance to some
+unrelated level). The operator can't drag these to a different *level* at
+IBKR — they only move in points — so the staleness this module fixes can't
+arise. Their placement intent label flows through unchanged (the card
+renders ``tp:fixed_tp1`` as "Fixed TP"). See prod trade cc593d7c
+(2026-06-04).
+
 Per the IBKR-truth read-model design, this is TP-only — SL fills carry
 management-state labels (``stop_loss`` / ``tighten_on_tp`` etc.) that are
 not level-relative. Path-3 / Path-4 / Path-5 reasons are untouched.
@@ -32,6 +42,10 @@ from domain.types import LevelLookupDict
 from repositories.levels import LevelRepository
 
 from ._level_tiers import level_match_buffer_for_ticker
+
+# Fixed-point / non-structural TP intent labels exempt from fill-time
+# re-attribution (see module docstring).
+_FIXED_TP_LABELS = frozenset({"tp:fixed_tp1", "tp:fixed_tp2", "tp:remainder"})
 
 
 def _format(level_name: str, offset: float | None) -> str:
@@ -51,13 +65,23 @@ async def resolve_tp_fill_label(
     ticker: str,
     trading_date: date,
     fill_price: float,
+    *,
+    intent_label: str | None = None,
 ) -> str:
     """Return the fill-time TP label for ``trade_exits.exit_reason``.
 
-    Always returns a level-relative string — never ``"unknown"``. The
-    closed leg's audit trail always carries an offset to *some* reference,
-    even if that reference is "no level within instrument tolerance."
+    For level-anchored TPs, returns a level-relative string — never
+    ``"unknown"``. The closed leg's audit trail always carries an offset to
+    *some* reference, even if that reference is "no level within instrument
+    tolerance."
+
+    ``intent_label`` is the placement label from ``keryx_orders.exit_reason``.
+    Fixed-point TPs (see ``_FIXED_TP_LABELS``) are returned unchanged — they
+    carry no structural meaning, so re-attribution would mislabel them.
     """
+    if intent_label in _FIXED_TP_LABELS:
+        return intent_label
+
     levels: dict[str, LevelLookupDict] = await levels_repo.get_levels_for_date(ticker, trading_date)
     if not levels:
         return _format("custom", None)

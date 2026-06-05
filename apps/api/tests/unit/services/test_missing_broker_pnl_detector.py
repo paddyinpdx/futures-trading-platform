@@ -1,11 +1,13 @@
 """Unit tests for the dropped-CommissionReport detector.
 
 The detector's job is to make a silent failure loud: when IBKR drops a
-closing fill's CommissionReport, a real winner's realized_pnl sums to 0 and
-the dashboard shows $0. The repo query encodes the fingerprint (covered by a
-repository test); these tests pin the service orchestration — that each
-suspect is alerted exactly once per process lifetime and that a push failure
-can't kill the loop.
+closing fill's CommissionReport, that fill's commission/realized stay NULL
+and the broker-truth P&L is understated. The repo query encodes the
+fingerprint — a closing fill with no commission, catching both full and
+partial dropouts (covered end-to-end by
+test_trade_mgmt_suite.TestDroppedCommissionReport). These tests pin the
+service orchestration — that each suspect is alerted exactly once per process
+lifetime and that a push failure can't kill the loop.
 """
 
 from __future__ import annotations

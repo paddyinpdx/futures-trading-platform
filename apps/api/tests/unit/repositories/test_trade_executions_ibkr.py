@@ -2309,6 +2309,7 @@ class TestGetRealizedPnlForTrade:
                 keryx_trade_id=trade_id,
                 ibkr_exec_id="rpnl-fill-2",
                 side="SLD",
+                commission=0.62,
                 realized_pnl=125.50,
             )
         )
@@ -2317,13 +2318,56 @@ class TestGetRealizedPnlForTrade:
                 keryx_trade_id=trade_id,
                 ibkr_exec_id="rpnl-fill-3",
                 side="SLD",
+                commission=0.62,
                 realized_pnl=32.00,
             )
         )
 
         realized, count = await repo.get_realized_pnl_for_trade(trade_id)
-        # SUM ignores NULL — entry fill doesn't pull the sum to NULL.
+        # SUM ignores NULL — entry fill doesn't pull the sum to NULL. Both
+        # closing fills carry commission (their reports landed), so broker
+        # truth is complete.
         assert realized == 157.50
+        assert count == 3
+
+    @pytest.mark.asyncio
+    async def test_closing_fill_missing_commission_returns_none(self, db):
+        # A closing fill whose CommissionReport was dropped: realized landed on
+        # the sibling but this one's commission/realized never arrived, so the
+        # SUM is non-NULL yet understated. Broker truth is incomplete → None,
+        # so the caller falls back to derived P&L (cc593d7c, 2026-06-04).
+        repo = IbkrExecutionsRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+        await repo.upsert(
+            _make_execution_data(
+                keryx_trade_id=trade_id,
+                ibkr_exec_id="drop-entry",
+                side="BUY",
+                commission=0.62,
+                realized_pnl=None,
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                keryx_trade_id=trade_id,
+                ibkr_exec_id="drop-good-close",
+                side="SLD",
+                commission=0.62,
+                realized_pnl=125.50,
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                keryx_trade_id=trade_id,
+                ibkr_exec_id="drop-missing-close",
+                side="SLD",
+                commission=None,  # dropped report
+                realized_pnl=None,
+            )
+        )
+
+        realized, count = await repo.get_realized_pnl_for_trade(trade_id)
+        assert realized is None
         assert count == 3
 
     @pytest.mark.asyncio

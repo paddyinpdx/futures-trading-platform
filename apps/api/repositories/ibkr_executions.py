@@ -409,28 +409,40 @@ class IbkrExecutionsRepository(BaseRepository):
         """Return (realized_pnl_dollars, fill_count) for a trade.
 
         ``realized_pnl`` is async-populated via IBKR's CommissionReport (seconds
-        after the fill). Returns ``(None, 0)`` when no fills are attributed
-        yet; ``(None, N)`` when fills exist but commission reports haven't
-        landed; ``(float, N)`` when broker truth is fully resolved.
-        Callers use ``None`` as the signal to fall back to derived P&L.
+        after the fill). Returns ``(None, 0)`` when no fills are attributed yet;
+        ``(None, N)`` when broker truth is incomplete — either the reports
+        haven't landed (all realized NULL) or a *closing* fill is missing its
+        commission, the dropped-report signal whose lost realized slice would
+        understate the SUM (cc593d7c, 2026-06-04); ``(float, N)`` when broker
+        truth is fully resolved. Callers use ``None`` to fall back to derived
+        P&L. The closing-side check mirrors the ``ibkr_pnl_incomplete`` flag in
+        the read-model LATERAL so every broker-truth surface agrees.
         """
         row = await self.fetchrow(
             """
             SELECT
-                SUM(realized_pnl) AS realized_pnl_dollars,
-                COUNT(*) AS fill_count
-            FROM ibkr_executions
-            WHERE keryx_trade_id = $1
+                SUM(ie.realized_pnl) AS realized_pnl_dollars,
+                COUNT(*) AS fill_count,
+                bool_or(
+                    ie.side = CASE
+                        WHEN t.direction IN ('short', 'bearish') THEN 'BOT'
+                        ELSE 'SLD'
+                    END
+                    AND (ie.commission IS NULL OR ie.commission = 0)
+                ) AS pnl_incomplete
+            FROM ibkr_executions ie
+            JOIN keryx_trades t ON t.id = ie.keryx_trade_id
+            WHERE ie.keryx_trade_id = $1
             """,
             trade_id,
         )
         if row is None:
             return (None, 0)
         realized = row["realized_pnl_dollars"]
-        return (
-            float(realized) if realized is not None else None,
-            int(row["fill_count"] or 0),
-        )
+        count = int(row["fill_count"] or 0)
+        if realized is None or row["pnl_incomplete"]:
+            return (None, count)
+        return (float(realized), count)
 
     async def find_closed_trades_missing_broker_pnl(
         self,
@@ -441,14 +453,19 @@ class IbkrExecutionsRepository(BaseRepository):
     ) -> list[MissingBrokerPnlRow]:
         """Find closed live trades that look like a dropped CommissionReport.
 
-        Fingerprint: the trade has IBKR fills, but their realized_pnl sums to
-        exactly 0 while the price actually moved (|pnl_points| >= threshold).
-        A genuine scratch trade has near-zero pnl_points and a small *negative*
-        realized_pnl from commission, so it won't match. The grace window
-        excludes trades whose reports are merely delayed (they land seconds-to-
-        minutes after the fill); only trades closed longer ago than that are
-        treated as dropped. See trade baf60349 (2026-06-02) for the case this
-        detects.
+        Fingerprint: a *closing* fill carries no commission (NULL or 0). Every
+        real fill is charged commission, so a missing one means its
+        CommissionReport never arrived — and the realized_pnl riding on it is
+        lost, biasing the broker-truth SUM downward. Keying on the closing side
+        catches both a FULL dropout (every closing fill missing — the old
+        zero-sum case, trade baf60349, 2026-06-02) and a PARTIAL one (only some
+        missing, so the realized sum is non-zero but still understated — trade
+        cc593d7c, 2026-06-04, which the old `SUM(realized)=0` fingerprint
+        silently missed). Entry-side drops are ignored — entries realize
+        nothing, so a missing entry commission costs only ~$0.62 and doesn't
+        understate P&L. The `|pnl_points|` floor still excludes genuine
+        scratches, and the grace window excludes merely-delayed reports (they
+        land seconds-to-minutes after the fill).
         """
         return cast(
             list[MissingBrokerPnlRow],
@@ -464,7 +481,13 @@ class IbkrExecutionsRepository(BaseRepository):
                   AND t.closed_at <= NOW() - make_interval(mins => $2)
                   AND ABS(t.pnl_points) >= $3
                 GROUP BY t.id, t.ticker, t.direction, t.pnl_points, t.closed_at
-                HAVING COALESCE(SUM(e.realized_pnl), 0) = 0
+                HAVING bool_or(
+                    e.side = CASE
+                        WHEN t.direction IN ('short', 'bearish') THEN 'BOT'
+                        ELSE 'SLD'
+                    END
+                    AND (e.commission IS NULL OR e.commission = 0)
+                )
                 ORDER BY t.closed_at DESC
                 """,
                 lookback_hours,

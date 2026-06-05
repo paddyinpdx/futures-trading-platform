@@ -608,13 +608,16 @@ def get_trade_pnl_dollars(trade: Mapping[str, object]) -> float:
     """Get realized P&L in dollars for a closed trade.
 
     Prefers broker truth (`ibkr_executions.realized_pnl` summed via the
-    `ibkr_truth` LATERAL in `_TRADE_SELECT`) when present. Falls back to
-    `pnl_points × multiplier × qty` for backtest / manual / pre-
-    CommissionReport trades.
+    `ibkr_truth` LATERAL in `_TRADE_SELECT`) when present AND complete. Falls
+    back to `pnl_points × multiplier × qty` for backtest / manual / pre-
+    CommissionReport trades, and when `ibkr_pnl_incomplete` signals a dropped
+    CommissionReport on a closing fill (which would make the broker SUM
+    understate P&L — see prod trade cc593d7c, 2026-06-04).
     """
     fill_count = trade.get("ibkr_fill_count")
     realized = trade.get("ibkr_realized_pnl_dollars")
-    if fill_count and realized is not None:
+    incomplete = bool(trade.get("ibkr_pnl_incomplete"))
+    if fill_count and realized is not None and not incomplete:
         return float(realized)  # type: ignore[arg-type]
     pnl_points = float(trade.get("pnl_points") or 0)  # type: ignore[arg-type]
     ticker = str(trade.get("ticker") or "")

@@ -2,18 +2,28 @@
 
 IBKR occasionally fails to deliver the ``commissionReportEvent`` for a
 closing fill (seen on trade baf60349, 2026-06-02). When that happens the
-fill's ``realized_pnl`` stays 0, and because the dashboard prefers broker
-truth (``SUM(ibkr_executions.realized_pnl)``) over Keryx's points math, a
-real winner silently displays as $0. The report is unrecoverable — a same-
-day ``reqExecutions`` re-fetch returns an empty CommissionReport — so the
-repair is a manual UPDATE reconstructing realized_pnl from the known fills.
+fill's ``commission`` and ``realized_pnl`` stay NULL/0, and because the
+dashboard prefers broker truth (``SUM(ibkr_executions.realized_pnl)``) over
+Keryx's points math, the P&L is understated. A *full* dropout (every closing
+fill missing) displays a real winner as $0; a *partial* dropout (only some
+closing fills missing — trade cc593d7c, 2026-06-04) understates by the lost
+slice's share while the sum stays non-zero. The report is unrecoverable — a
+same-day ``reqExecutions`` re-fetch returns an empty CommissionReport — so
+the durable repair is a manual UPDATE reconstructing realized_pnl from the
+known fills.
 
-This detector doesn't fix anything; it makes the silent failure loud. It
-polls for the fingerprint (IBKR fills present, realized_pnl sums to exactly
-0, but the price moved) and pushes a notification so the operator can apply
-the repair instead of catching it by eye. The read-model is intentionally
-left trusting broker truth — realized_pnl=0 is legitimate for a genuine
-scratch trade, so we alert rather than auto-fall-back to points math.
+This detector makes the silent failure loud. It polls for the fingerprint —
+a *closing* fill with no commission, which is an unambiguous "report never
+arrived" signal (every real fill is charged commission) — and pushes a
+notification so the operator can apply the repair instead of catching it by
+eye. Keying on the closing side catches both full and partial dropouts and
+ignores entry-side drops (entries realize nothing).
+
+The read-model (``get_trade_pnl_dollars``) independently falls back to points
+math when ``ibkr_pnl_incomplete`` flags the same closing-side signal, so the
+card self-corrects immediately; this detector still fires so the operator
+repairs the durable record that broker-truth aggregates (``get_daily_pnl``)
+read directly.
 """
 
 import asyncio

@@ -34,7 +34,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, cast
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -2204,3 +2204,131 @@ class TestPhantomPendingReconciler:
         assert fake.calls["cancel"] == 0
         has_pos = [i for i in issues if i.kind == "phantom_pending_has_position"]
         assert len(has_pos) == 1, f"expected a has-position page: {[i.kind for i in issues]}"
+
+
+# =====================================================================
+# DROPPED COMMISSIONREPORT + FIXED-TP MISLABEL — prod trade cc593d7c
+# (2026-06-04). Two card-visible regressions, surfaced end-to-end:
+#   (A) IBKR dropped the commissionReport for ONE of two closing fills, so the
+#       broker-truth headline P&L (SUM ibkr_executions.realized_pnl) counted a
+#       single contract — about half the real P&L. The partial dropout also
+#       slips past MissingBrokerPnlDetector, which only fires on a FULL
+#       zero-sum dropout.
+#   (B) A fixed-point TP (tp:fixed_tp1 / tp:fixed_tp2) is re-attributed at fill
+#       time to the nearest structural level, clobbering the correct intent
+#       label, so the card reads "Custom TP (...)" for a clean fixed-TP fill.
+# All three assertions are RED until the read-model / detector / attribution
+# fixes land.
+# =====================================================================
+
+
+async def _closed_trade(client: httpx.AsyncClient, trade_id: str) -> dict[str, Any]:
+    """The /trades/closed row for ``trade_id`` (today's session)."""
+    r = await client.get("/trades/closed", params={"exclude_backtest": True})
+    assert r.status_code == 200, r.text
+    for t in r.json()["trades"]:
+        if t.get("id") == trade_id:
+            return cast(dict[str, Any], t)
+    raise AssertionError(
+        f"{trade_id} not in /trades/closed: {[t.get('id') for t in r.json()['trades']]}"
+    )
+
+
+class TestDroppedCommissionReport:
+    """Prod trade cc593d7c: a dropped commissionReport on one closing fill +
+    a fixed-TP fill mislabelled as Custom TP."""
+
+    async def _short_2lot_to_tp(
+        self, client: Any, fake: Any, main: Any, *, tp_levels: list[str]
+    ) -> tuple[str, list[int]]:
+        """Open a 2-lot MNQ short (entry 30349, stop 30389) whose two TP legs
+        sit at +100pts (30249), labelled by ``tp_levels``. Entries are filled;
+        returns (trade_id, [tp_oid, tp_oid])."""
+        targets = [
+            {"points": 100, "quantity": 1, "level": tp_levels[0]},
+            {"points": 100, "quantity": 1, "level": tp_levels[1]},
+        ]
+        trade_id = await _open_and_fill(
+            client,
+            fake,
+            main,
+            direction="short",
+            price=30349.00,
+            quantity=2,
+            stop=30389.00,
+            targets=targets,
+        )
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+        assert len(tp_oids) == 2, tp_oids
+        return trade_id, tp_oids
+
+    async def _close_with_partial_dropout(self, client: Any, fake: Any, main: Any) -> str:
+        """Open the 2-lot short, fill both TPs at +100pts but DROP the
+        commissionReport on the second leg (the first reports a real
+        one-contract realized P&L). Returns the closed trade_id."""
+        trade_id, tp_oids = await self._short_2lot_to_tp(
+            client, fake, main, tp_levels=["fixed_tp1", "fixed_tp2"]
+        )
+        fake.fill_order(tp_oids[0], price=30249.00, realized_pnl=199.01, commission=0.62)
+        fake.fill_order(tp_oids[1], price=30249.00, emit_commission=False)
+        status = await _poll(
+            lambda: _trade_status(main, trade_id), lambda s: s == "closed", timeout=15.0
+        )
+        assert status == "closed", status
+        return trade_id
+
+    async def test_partial_dropped_commission_understates_pnl(self, app):
+        """(A) One closing fill loses its commissionReport. The closed-trade
+        P&L must reflect BOTH contracts (100pts × 2 × $2 = $400), not the
+        single-contract broker sum. RED today: the read-model trusts the
+        incomplete SUM(realized_pnl) and shows ~$199."""
+        client, fake, main = app
+        trade_id = await self._close_with_partial_dropout(client, fake, main)
+
+        closed = await _closed_trade(client, trade_id)
+        assert closed["pnl_dollars"] == pytest.approx(400.0, abs=1.0), (
+            "two +100pt MNQ contracts = $400; a dropped commissionReport on one "
+            f"closing fill must not halve the displayed P&L (got {closed['pnl_dollars']})"
+        )
+
+    async def test_partial_dropout_flagged_by_detector(self, app):
+        """(A') MissingBrokerPnlDetector must flag the partial dropout so the
+        operator knows to repair the durable record. RED today: its fingerprint
+        only matches a FULL zero-sum dropout, so a partial one (realized sum
+        ≠ 0) is silently missed."""
+        client, fake, main = app
+        trade_id = await self._close_with_partial_dropout(client, fake, main)
+
+        from repositories.ibkr_executions import IbkrExecutionsRepository
+
+        repo = IbkrExecutionsRepository(main._get_db_pool())
+        suspects = await repo.find_closed_trades_missing_broker_pnl(
+            grace_minutes=0, lookback_hours=24, min_abs_points=2.0
+        )
+        assert UUID(trade_id) in {s["id"] for s in suspects}, (
+            "a closing fill with a dropped commissionReport must be flagged even "
+            "when the realized_pnl sum is non-zero (partial dropout)"
+        )
+
+    async def test_fixed_tp_fill_keeps_intent_label(self, app):
+        """(B) A fixed-point TP must keep its placement intent label
+        (tp:fixed_tp1 / tp:fixed_tp2) — the card renders that as "Fixed TP".
+        RED today: fill-time re-attribution snaps every TP to the nearest
+        structural level, relabelling it "tp:custom"."""
+        client, fake, main = app
+        trade_id, tp_oids = await self._short_2lot_to_tp(
+            client, fake, main, tp_levels=["fixed_tp1", "fixed_tp2"]
+        )
+        for oid in tp_oids:
+            fake.fill_order(oid, price=30249.00)
+
+        status = await _poll(
+            lambda: _trade_status(main, trade_id), lambda s: s == "closed", timeout=15.0
+        )
+        assert status == "closed", status
+
+        exits = await _trade_exits(main, trade_id)
+        assert {e["exit_reason"] for e in exits} == {"tp:fixed_tp1", "tp:fixed_tp2"}, (
+            "fixed-point TP fills must retain their intent label, not be "
+            f"re-attributed to a structural level: {[e['exit_reason'] for e in exits]}"
+        )

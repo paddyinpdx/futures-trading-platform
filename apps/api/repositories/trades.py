@@ -302,6 +302,7 @@ class TradeRepository(BaseRepository):
             ibkr_truth.ibkr_realized_pnl_dollars,
             ibkr_truth.ibkr_commission_dollars,
             ibkr_truth.ibkr_fill_count,
+            ibkr_truth.ibkr_pnl_incomplete,
             sl_display.sl_broker_aux_price,
             sl_display.sl_from_ibkr,
             sl_display.sl_exit_reason,
@@ -318,7 +319,20 @@ class TradeRepository(BaseRepository):
             SELECT
                 SUM(ie.realized_pnl) AS ibkr_realized_pnl_dollars,
                 SUM(ie.commission) AS ibkr_commission_dollars,
-                COUNT(*) AS ibkr_fill_count
+                COUNT(*) AS ibkr_fill_count,
+                -- A closing fill with no commission means its CommissionReport
+                -- never arrived — and the realized_pnl riding on it is lost, so
+                -- the broker-truth SUM understates P&L. Flag it so
+                -- get_trade_pnl_dollars falls back to points math. Entry-side
+                -- drops don't bias realized (entries realize nothing), so only
+                -- the closing side counts. See prod trade cc593d7c (2026-06-04).
+                bool_or(
+                    ie.side = CASE
+                        WHEN t.direction IN ('short', 'bearish') THEN 'BOT'
+                        ELSE 'SLD'
+                    END
+                    AND (ie.commission IS NULL OR ie.commission = 0)
+                ) AS ibkr_pnl_incomplete
             FROM ibkr_executions ie
             WHERE ie.keryx_trade_id = t.id
         ) ibkr_truth ON true
@@ -1068,7 +1082,14 @@ class TradeRepository(BaseRepository):
         truth_join = """
             LEFT JOIN LATERAL (
                 SELECT SUM(ie.realized_pnl) AS ibkr_realized_pnl_dollars,
-                       COUNT(*) AS ibkr_fill_count
+                       COUNT(*) AS ibkr_fill_count,
+                       bool_or(
+                           ie.side = CASE
+                               WHEN t.direction IN ('short', 'bearish') THEN 'BOT'
+                               ELSE 'SLD'
+                           END
+                           AND (ie.commission IS NULL OR ie.commission = 0)
+                       ) AS ibkr_pnl_incomplete
                 FROM ibkr_executions ie
                 WHERE ie.keryx_trade_id = t.id
             ) ibkr_truth ON true
@@ -1076,7 +1097,8 @@ class TradeRepository(BaseRepository):
         select_cols = """
             t.pnl_points, t.ticker, t.initial_quantity,
             ibkr_truth.ibkr_realized_pnl_dollars,
-            ibkr_truth.ibkr_fill_count
+            ibkr_truth.ibkr_fill_count,
+            ibkr_truth.ibkr_pnl_incomplete
         """
         opened_filter = "AND t.opened_at >= $3" if opened_after else ""
         if backtest_run_id:

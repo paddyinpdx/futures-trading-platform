@@ -265,15 +265,18 @@ class TestGetDailyRealizedPnlIbkrTruth:
         )
         trade_id = row["id"]
 
-        # Attribute a closing fill with realized_pnl = -185 (broker truth differs).
+        # Attribute a closing fill with realized_pnl = -185 (broker truth
+        # differs). A real CommissionReport carries commission alongside
+        # realized_pnl, so the fixture sets both — without commission the fill
+        # reads as a dropped report and the read-model falls back to points.
         await db.execute(
             """
             INSERT INTO ibkr_executions (
                 ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number, ticker, side,
                 quantity, price, avg_price, cum_qty, exchange, executed_at, keryx_trade_id,
-                realized_pnl
+                commission, realized_pnl
             ) VALUES ('ex-truth-1', 1001, 2001, 'DU', 'MES', 'SLD', 1.0, 5990.0, 5990.0,
-                      1.0, 'CME', NOW(), $1, -185.0)
+                      1.0, 'CME', NOW(), $1, 0.62, -185.0)
             """,
             trade_id,
         )
@@ -281,6 +284,37 @@ class TestGetDailyRealizedPnlIbkrTruth:
         result = await repo.get_daily_realized_pnl(today_start)
         # Broker truth wins: -185, not the intent -300.
         assert result == pytest.approx(-185.0)
+
+    @pytest.mark.asyncio
+    async def test_falls_back_to_points_when_closing_commission_dropped(self, db):
+        """A closing fill whose CommissionReport was dropped (commission NULL,
+        realized 0) makes the broker SUM understate P&L — the breaker must read
+        the points value instead, not the truncated broker total. Mirror of
+        prod trade cc593d7c (2026-06-04) at the daily-loss path."""
+        repo = TradeRepository(db)
+        now = datetime.now(PT)
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+        await _create_and_close_trade(repo, pnl_dollars=-300.0)
+        row = await db.fetchrow(
+            "SELECT id FROM keryx_trades WHERE status='closed' ORDER BY closed_at DESC LIMIT 1"
+        )
+        trade_id = row["id"]
+
+        # Closing fill with a dropped report: no commission, no realized.
+        await db.execute(
+            """
+            INSERT INTO ibkr_executions (
+                ibkr_exec_id, ibkr_order_id, ibkr_perm_id, acct_number, ticker, side,
+                quantity, price, avg_price, cum_qty, exchange, executed_at, keryx_trade_id
+            ) VALUES ('ex-dropped-1', 1002, 2002, 'DU', 'MES', 'SLD', 1.0, 5990.0, 5990.0,
+                      1.0, 'CME', NOW(), $1)
+            """,
+            trade_id,
+        )
+
+        result = await repo.get_daily_realized_pnl(today_start)
+        assert result == pytest.approx(-300.0)
 
     @pytest.mark.asyncio
     async def test_falls_back_to_intent_when_no_fills(self, db):

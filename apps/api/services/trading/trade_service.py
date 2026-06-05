@@ -1607,7 +1607,9 @@ class TradeService:
             _legacy_compute_exit_reason(kind, bracket, trade)
         )
 
-        # TP-only: see `_tp_attribution.resolve_tp_fill_label`.
+        # TP-only: see `_tp_attribution.resolve_tp_fill_label`. The placement
+        # intent label is passed so fixed-point TPs (tp:fixed_tp1/2, remainder)
+        # pass through unchanged instead of being snapped to a nearby level.
         if kind == "tp":
             ticker_for_levels = str(trade.get("ticker") or "")
             if ticker_for_levels:
@@ -1620,6 +1622,7 @@ class TradeService:
                     ticker_for_levels,
                     trading_date,
                     fill_price,
+                    intent_label=exit_reason,
                 )
 
         # Cap at remaining to handle bracket over-fills gracefully (e.g. a
@@ -2088,9 +2091,10 @@ class TradeService:
 
         # Prefer broker truth when ibkr_executions.realized_pnl is fully resolved
         # for this trade — keeps TTS / push consistent with the dashboard's
-        # ibkr_executions-sourced number. CommissionReport lags fills by a few
-        # seconds; if any closing fill's realized_pnl is still NULL, the SUM is
-        # NULL and we fall back to the derived value.
+        # ibkr_executions-sourced number. get_realized_pnl_for_trade returns None
+        # while CommissionReports are still landing (reports lag fills by
+        # seconds) AND when a closing fill's report was dropped, so a partial
+        # dropout falls back to the derived value instead of a half-counted SUM.
         truth_pnl, fill_count = await self.repos.ibkr_executions.get_realized_pnl_for_trade(
             trade_id
         )

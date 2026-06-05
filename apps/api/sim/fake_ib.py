@@ -552,11 +552,29 @@ class FakeIB:
     # Scenario knobs (the test-facing API)
     # ------------------------------------------------------------------
 
-    def fill_order(self, order_id: int, *, price: float, qty: Optional[float] = None) -> None:
+    def fill_order(
+        self,
+        order_id: int,
+        *,
+        price: float,
+        qty: Optional[float] = None,
+        commission: float = 0.85,
+        realized_pnl: float = 0.0,
+        emit_commission: bool = True,
+    ) -> None:
         """Simulate IBKR filling an order at ``price``.
 
         Emits orderStatus (Filled) + execDetails + commissionReport, and
         auto-cancels any bracket sibling (IBKR's native bracket primitive).
+
+        ``commission`` / ``realized_pnl`` set the values carried on the
+        CommissionReport (real closing fills carry a non-zero realizedPNL;
+        the default 0.0 keeps legacy callers unchanged). ``emit_commission=
+        False`` models IBKR *dropping* the commissionReportEvent for a fill —
+        execDetails fires with ib_async's empty default report (commission and
+        realizedPNL both 0.0, as on a real fill whose report never arrives) and
+        no commission event follows, so the execution row keeps 0 commission/
+        realized_pnl (cf. prod trade cc593d7c's exec 1027).
         """
         ib_trade = self._trades.get(int(order_id))
         if ib_trade is None:
@@ -582,16 +600,21 @@ class FakeIB:
             cumQty=fill_qty,
             permId=int(order_id) * 100,
         )
+        report = (
+            CommissionReport(
+                execId=execution.execId,
+                commission=commission,
+                currency="USD",
+                realizedPNL=realized_pnl,
+            )
+            if emit_commission
+            else CommissionReport()
+        )
         fill = Fill(
             contract=ib_trade.contract,
             execution=execution,
             time=execution.time,
-            commissionReport=CommissionReport(
-                execId=execution.execId,
-                commission=0.85,
-                currency="USD",
-                realizedPNL=0.0,
-            ),
+            commissionReport=report,
         )
         ib_trade.fills.append(fill)
 
@@ -600,7 +623,8 @@ class FakeIB:
         # Emit in the order ib_async does: orderStatus, then exec, then commission.
         self.orderStatusEvent.emit(ib_trade)
         self.execDetailsEvent.emit(ib_trade, fill)
-        self.commissionReportEvent.emit(ib_trade, fill, fill.commissionReport)
+        if emit_commission:
+            self.commissionReportEvent.emit(ib_trade, fill, report)
 
         # Bracket sibling cancellation: if this order was a child of a
         # parent that had multiple children (the SL+TP pair), cancel the
