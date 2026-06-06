@@ -217,6 +217,132 @@ class TestQualificationGates:
 
         assert result.action == "trade"
 
+    # --- HTF Trend Filter Gate (FVGREV only) ---
+
+    def test_trend_filter_blocks_bearish_uptrend(self):
+        """Bearish FVGREV blocked when price > HTF MA (uptrend)."""
+        config = {"gates": {"trend_filter": {"enabled": True}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "FVGREV"}
+        result = qualifier.process(
+            alert,
+            {},
+            6100.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            trend_ma=6000.0,
+        )
+        assert result.action == "skip"
+        assert "trend_filter" in result.skip_reason
+
+    def test_trend_filter_blocks_bullish_downtrend(self):
+        """Bullish FVGREV blocked when price < HTF MA (downtrend)."""
+        config = {"gates": {"trend_filter": {"enabled": True}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bullish", "source": "FVGREV"}
+        result = qualifier.process(
+            alert,
+            {},
+            5900.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            trend_ma=6000.0,
+        )
+        assert result.action == "skip"
+        assert "trend_filter" in result.skip_reason
+
+    def test_trend_filter_passes_bullish_uptrend(self):
+        """Bullish FVGREV (with-trend) passes in an uptrend (price > MA)."""
+        config = {"gates": {"trend_filter": {"enabled": True}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bullish", "source": "FVGREV"}
+        result = qualifier.process(
+            alert,
+            {},
+            6100.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            trend_ma=6000.0,
+        )
+        assert result.action == "trade"
+
+    def test_trend_filter_passes_bearish_downtrend(self):
+        """Bearish FVGREV (with-trend) passes in a downtrend (price < MA)."""
+        config = {"gates": {"trend_filter": {"enabled": True}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "FVGREV"}
+        result = qualifier.process(
+            alert,
+            {},
+            5900.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            trend_ma=6000.0,
+        )
+        assert result.action == "trade"
+
+    def test_trend_filter_chop_band_stands_aside(self):
+        """Inside the chop band, BOTH directions are blocked (stand aside)."""
+        config = {"gates": {"trend_filter": {"enabled": True, "chop_band": 25.0}}}
+        qualifier = self._make_qualifier(config)
+        for direction in ("bullish", "bearish"):
+            alert = {"direction": direction, "source": "FVGREV"}
+            result = qualifier.process(
+                alert,
+                {},
+                6010.0,
+                level_ticker="MNQ",
+                alert_time=self._make_alert_time(),
+                trend_ma=6000.0,
+            )
+            assert result.action == "skip"
+            assert "trend_filter" in result.skip_reason
+
+    def test_trend_filter_passes_non_fvgrev_source(self):
+        """Gate is FVGREV-scoped; a non-FVGREV source is never trend-blocked."""
+        config = {"gates": {"trend_filter": {"enabled": True}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "PWR"}
+        result = qualifier.process(
+            alert,
+            {},
+            6100.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            trend_ma=6000.0,
+        )
+        assert "trend_filter" not in (result.skip_reason or "")
+
+    def test_trend_filter_passes_when_disabled(self):
+        """Disabled gate never blocks."""
+        config = {"gates": {"trend_filter": {"enabled": False}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "FVGREV"}
+        result = qualifier.process(
+            alert,
+            {},
+            6100.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            trend_ma=6000.0,
+        )
+        assert result.action == "trade"
+
+    def test_trend_filter_passes_no_ma_data(self):
+        """Missing HTF MA = permissive pass."""
+        config = {"gates": {"trend_filter": {"enabled": True}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "FVGREV"}
+        result = qualifier.process(
+            alert,
+            {},
+            6100.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            trend_ma=None,
+        )
+        assert result.action == "trade"
+
     def test_bb_pctb_trend_passes_non_fvgrev_source(self):
         """Gate skips for non-FVGREV sources even with extreme %B."""
         config = {"gates": {"bb_pctb_trend": {"enabled": True, "lookback_bars": 8}}}

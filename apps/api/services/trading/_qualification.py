@@ -243,6 +243,7 @@ class TradeAlertQualifier:
         gating_context: Optional[TradeGatingContext] = None,
         price_series: Optional[list[tuple[datetime, float]]] = None,
         bb_pctb_series: Optional[list[tuple[datetime, float]]] = None,
+        trend_ma: Optional[float] = None,
     ) -> TradeAlertQualificationResult:
         """
         Process a trade alert through the qualification pipeline.
@@ -299,6 +300,8 @@ class TradeAlertQualifier:
             price_series=price_series,
             qual_logs=qual_logs,
             bb_pctb_series=bb_pctb_series,
+            current_price=current_price,
+            trend_ma=trend_ma,
         )
         if gate_result is not None:
             gate_result.qualification_logs = qual_logs or None
@@ -389,6 +392,8 @@ class TradeAlertQualifier:
         price_series: Optional[list[tuple[datetime, float]]] = None,
         qual_logs: list[str] | None = None,
         bb_pctb_series: Optional[list[tuple[datetime, float]]] = None,
+        current_price: Optional[float] = None,
+        trend_ma: Optional[float] = None,
     ) -> Optional[TradeAlertQualificationResult]:
         """
         Apply qualification gates (toggleable binary checks).
@@ -499,6 +504,66 @@ class TradeAlertQualifier:
                 if qual_logs is not None:
                     qual_logs.append(
                         f"BB %B trend gate: skipped (source={alert_source}, FVGREV only)"
+                    )
+
+        # --- HTF Trend Filter Gate (FVGREV only) ---
+        # Block reversals fighting MNQ's higher-TF trend. trend_ma = HTF MA at
+        # alert_time, computed by the caller on rollover-adjusted CONTINUOUS prices
+        # (no look-ahead). UP (price > MA) blocks bearish; DOWN blocks bullish;
+        # chop (|price - MA| <= chop_band) stands aside (blocks both).
+        trend_cfg = gates_config.get("trend_filter") or {}
+        if trend_cfg.get("enabled", False):
+            if alert_source == "FVGREV":
+                if trend_ma is not None and current_price is not None:
+                    chop_band = trend_cfg.get("chop_band", 0.0) or 0.0
+                    diff = current_price - trend_ma
+                    tf_blocked = False
+                    tf_reason = ""
+                    if abs(diff) <= chop_band:
+                        tf_reason = (
+                            f"price {current_price:.2f} within +/-{chop_band:.1f} of "
+                            f"HTF MA {trend_ma:.2f} (chop), stand aside"
+                        )
+                        tf_blocked = True
+                    elif direction == "bearish" and diff > 0:
+                        tf_reason = (
+                            f"price {current_price:.2f} > HTF MA {trend_ma:.2f} "
+                            f"(uptrend), blocks bearish FVGREV"
+                        )
+                        tf_blocked = True
+                    elif direction == "bullish" and diff < 0:
+                        tf_reason = (
+                            f"price {current_price:.2f} < HTF MA {trend_ma:.2f} "
+                            f"(downtrend), blocks bullish FVGREV"
+                        )
+                        tf_blocked = True
+
+                    if tf_blocked:
+                        tags.append("gate:trend_filter:blocked")
+                        trace.add_blocker(
+                            "HTF Trend Filter",
+                            tf_reason,
+                            against=f"{level_ticker}:htf_ma",
+                        )
+                        if qual_logs is not None:
+                            qual_logs.append(f"HTF trend filter: BLOCKED - {tf_reason}")
+                        return _make_blocked(f"trend_filter:{tf_reason}")
+
+                    trace.add_step(
+                        "HTF Trend Filter",
+                        f"Pass (price={current_price:.2f}, MA={trend_ma:.2f})",
+                        against=f"{level_ticker}:htf_ma",
+                    )
+                else:
+                    trace.add_step(
+                        "HTF Trend Filter",
+                        "Pass (no HTF MA data)",
+                        against=f"{level_ticker}:htf_ma",
+                    )
+            else:
+                if qual_logs is not None:
+                    qual_logs.append(
+                        f"HTF trend filter: skipped (source={alert_source}, FVGREV only)"
                     )
 
         # All qualification gates passed

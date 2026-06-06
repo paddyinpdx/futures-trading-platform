@@ -292,15 +292,25 @@ detection put `zone.low=30262.25` (threshold `30261.25` with `revZoneEntry=-1.0`
 re-detection put `zone.low=30263.5` (final 1H high; threshold `30262.5`) —
 wick misses by `0.25`, no tracking, no 18:03 alert.
 
-Frequency: probably **0-5 affected alerts per day** on MNQ, averaging maybe
-1-2 per active session. Cumulative over a multi-month backtest this is
-non-trivial — these are precisely the trades where price showed weakness
-at the zone boundary and reversed quickly, which is a real edge.
+Frequency (measured 2026-06, May 12→Jun 4 window): **~5–10 affected
+alerts/day** on MNQ — **101 live-only FVGREV over ~20 sessions** (≈5/day
+average, peaks ~13). Far higher than the original 0–5 guess, and — once the
+bar-open timestamp bug is fixed — the **dominant** remaining live↔backfill
+divergence (it leaves corrected 1m backfill still ~3.6× live P&L). Tell: a
+large share have `extreme` landing *exactly* on the zone boundary — the wick
+just kissed the permissive developing-1H edge that the strict final-1H recalc
+shifts away.
 
-**Mitigation**: prefer DB-replay backtests (alerts from `trade_alerts`,
-which captures whatever live actually delivered) over CSV-backfill
-backtests for fidelity-critical work. Treat CSV-backfill counts as a lower
-bound.
+**Direction of bias — the earlier "real edge" reading was BACKWARDS.** These
+near-misses are **net losers** in aggregate: corrected 1m backfill (which
+*omits* them) ran **PF 1.90** vs live **PF 1.15** (which *trades* them) over
+the clean window. So CSV-backfill is **optimistically biased** — it "wins"
+partly because it never trades these shallow-tag reversals that mostly fail.
+(The −130 loser on 06-04 00:05 was one of these live-only near-misses.)
+
+**Mitigation**: prefer DB-replay / `alert_origin=live` backtests over
+CSV-backfill for fidelity-critical work. CSV-backfill alert *count* is a lower
+bound; its *P&L* is an **upper** bound (optimistic).
 
 ### Practical consequence #2: chart reloads wipe `var` state
 

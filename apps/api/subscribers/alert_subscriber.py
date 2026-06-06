@@ -724,6 +724,10 @@ class AlertQualifierSubscriber:
                 ticker=context_ticker,
             )
 
+            trend_ma = await self._resolve_trend_ma(
+                event, settings, context_ticker, db_pool, qdata.alert_time
+            )
+
             result = qualifier.process(
                 alert={
                     "direction": event.direction,
@@ -740,6 +744,7 @@ class AlertQualifierSubscriber:
                 alert_time=qdata.alert_time,
                 price_series=qdata.price_series,
                 bb_pctb_series=qdata.bb_pctb_series,
+                trend_ma=trend_ma,
             )
 
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
@@ -1003,6 +1008,67 @@ class AlertQualifierSubscriber:
             market_conditions=None,
             bb_pctb_series=bb_pctb_series,
         )
+
+    async def _resolve_trend_ma(
+        self,
+        event: TradeAlertStoredEvent,
+        settings: ProfileSettings,
+        context_ticker: str,
+        db_pool: asyncpg.Pool,
+        alert_time: Optional[datetime],
+    ) -> Optional[float]:
+        """HTF moving average at alert_time for the trend-filter gate.
+
+        None when the gate is disabled, the source is not FVGREV (the gate's only
+        scope — skip the resolution rather than discard it), or data is insufficient.
+        Computed on rollover-adjusted CONTINUOUS prices, no look-ahead. Backtest
+        uses TimeContext's offset-adjusted prices (parity-safe for ≥5m TFs); live
+        uses PriceFetchService.get_continuous_prices.
+        """
+        cfg = settings.qualification.gates.trend_filter
+        if not cfg.enabled or event.source != "FVGREV":
+            return None
+        tf = cfg.timeframe
+        period = cfg.ma_period
+        use_sma = cfg.ma_type == "sma"
+
+        if event.time_context:
+            if use_sma:
+                return event.time_context.get_computed_sma(context_ticker, tf, period)
+            return event.time_context.get_computed_ema(context_ticker, tf, period)
+
+        if not alert_time:
+            return None
+        import math
+        from bisect import bisect_right
+
+        from services.price_fetch_service import PriceFetchService
+        from utils.indicators import (
+            build_candles_from_ticks,
+            compute_ema,
+            compute_sma,
+            parse_timeframe_minutes,
+        )
+        from utils.time import today_pt
+
+        minutes = parse_timeframe_minutes(tf)
+        warmup_days = max(10, math.ceil(period * minutes / (60 * 18)) + 3)
+        pfs = PriceFetchService(lambda: db_pool)
+        prices = await pfs.get_continuous_prices(
+            context_ticker, today_pt(), TIMEZONE_PT, warmup_days=warmup_days
+        )
+        if not prices:
+            return None
+        candles = build_candles_from_ticks(prices, minutes)
+        if not candles:
+            return None
+        closes = [c for _, c in candles]
+        ma_series = compute_sma(closes, period) if use_sma else compute_ema(closes, period)
+        times = [t for t, _ in candles]
+        idx = bisect_right(times, alert_time) - 1  # last CLOSED HTF bar (no look-ahead)
+        if 0 <= idx < len(ma_series) and ma_series[idx] is not None:
+            return ma_series[idx]
+        return None
 
     async def _build_gating_context(
         self,

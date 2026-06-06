@@ -1229,10 +1229,21 @@ class BBPctbTrendGateConfigDict(TypedDict, total=False):
     extreme_threshold: float  # Default: 0.80
 
 
+class TrendFilterGateConfigDict(TypedDict, total=False):
+    """HTF trend filter gate configuration."""
+
+    enabled: bool  # Default: False
+    timeframe: str  # Default: "60"
+    ma_period: int  # Default: 50
+    ma_type: str  # "ema" | "sma", default "ema"
+    chop_band: float  # Default: 0.0 (binary)
+
+
 class TradeGatesConfigDict(TypedDict, total=False):
     """Collection of all trade gate configurations."""
 
     bb_pctb_trend: BBPctbTrendGateConfigDict
+    trend_filter: TrendFilterGateConfigDict
 
 
 class QualificationConfigDict(TypedDict, total=False):

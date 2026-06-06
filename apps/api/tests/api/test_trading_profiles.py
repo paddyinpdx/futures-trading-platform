@@ -145,6 +145,62 @@ class TestTradingProfilesCRUD:
         # Clean up
         await client.delete(f"/trading-profiles/{profile_name}")
 
+    @pytest.mark.asyncio
+    async def test_trend_filter_gate_round_trips(self, client):
+        """gates.trend_filter survives create → read → patch → read intact.
+
+        The HTF trend filter gate is read by the qualifier + alert subscriber,
+        so its config must serialize/deserialize through the profile API cleanly
+        (not silently dropped by TradeGatesSettings extra=ignore).
+        """
+        profile_name = "TEST_TREND_FILTER"
+        await client.delete(f"/trading-profiles/{profile_name}")
+
+        settings = make_valid_profile_settings()
+        settings["qualification"]["gates"] = {
+            "trend_filter": {
+                "enabled": True,
+                "timeframe": "1h",
+                "ma_period": 250,
+                "ma_type": "ema",
+                "chop_band": 0.0,
+            }
+        }
+        create_data = {"name": profile_name, "settings": settings}
+
+        response = await client.post("/trading-profiles", json=create_data)
+        assert response.status_code == 201, f"Failed: {response.json()}"
+
+        # READ back — gate persisted with the exact values
+        response = await client.get(f"/trading-profiles/{profile_name}")
+        assert response.status_code == 200
+        gate = response.json()["settings"]["qualification"]["gates"]["trend_filter"]
+        assert gate == {
+            "enabled": True,
+            "timeframe": "1h",
+            "ma_period": 250,
+            "ma_type": "ema",
+            "chop_band": 0.0,
+        }
+
+        # PATCH — flip params and confirm the new values round-trip
+        settings["qualification"]["gates"]["trend_filter"].update(
+            {"ma_period": 100, "ma_type": "sma", "chop_band": 15.0}
+        )
+        response = await client.patch(
+            f"/trading-profiles/{profile_name}", json={"settings": settings}
+        )
+        assert response.status_code == 200
+
+        response = await client.get(f"/trading-profiles/{profile_name}")
+        gate = response.json()["settings"]["qualification"]["gates"]["trend_filter"]
+        assert gate["ma_period"] == 100
+        assert gate["ma_type"] == "sma"
+        assert gate["chop_band"] == 15.0
+        assert gate["enabled"] is True
+
+        await client.delete(f"/trading-profiles/{profile_name}")
+
 
 class TestTradingProfilesActivation:
     """Tests for profile activation."""

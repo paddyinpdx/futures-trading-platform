@@ -266,6 +266,29 @@ class BBPctbTrendGateSettings(BaseModel):
     )
 
 
+class TrendFilterGateSettings(BaseModel):
+    """HTF trend filter — blocks FVGREV reversals that fight the higher-TF trend.
+
+    Trend = current price vs a higher-TF moving average computed on rollover-adjusted
+    CONTINUOUS prices. UP blocks bearish (supply-zone SHORT); DOWN blocks bullish
+    (demand-zone LONG); chop (|price − MA| ≤ chop_band) stands aside (blocks both).
+    chop_band=0 ⇒ binary (no stand-aside). Keep timeframe ≥5m for BT/live parity.
+    """
+
+    enabled: bool = Field(False, description="Enable HTF trend filter (FVGREV only)")
+    timeframe: str = Field(
+        "1h", description="HTF for the trend MA (e.g. 15m/30m/1h/2h/4h). Keep ≥5m for parity."
+    )
+    ma_period: int = Field(50, ge=2, le=400, description="MA period in HTF bars")
+    ma_type: Literal["ema", "sma"] = Field("ema", description="Moving-average type")
+    chop_band: float = Field(
+        0.0,
+        ge=0.0,
+        description="Stand-aside band (points): block BOTH directions when "
+        "|price − MA| ≤ chop_band. 0 = binary (no stand-aside).",
+    )
+
+
 class TradeGatesSettings(BaseModel):
     """Collection of toggleable trade gates. All disabled by default.
 
@@ -278,6 +301,9 @@ class TradeGatesSettings(BaseModel):
 
     bb_pctb_trend: BBPctbTrendGateSettings = Field(
         default_factory=lambda: BBPctbTrendGateSettings(enabled=False)
+    )
+    trend_filter: TrendFilterGateSettings = Field(
+        default_factory=lambda: TrendFilterGateSettings(enabled=False)
     )
 
 
