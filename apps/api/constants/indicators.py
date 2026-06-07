@@ -33,19 +33,19 @@ separate Levels Data check and intentionally excluded here.
 # anchor+grace and the real 06:31/06:35 arrival.
 EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
     ("PB_POWER_MOVE", "MNQ", "5", "06:35"),
-    ("PB_FVG", "MNQ", "1", "06:31"),
+    ("PB_FVG", "MNQ", "5", "06:35"),
     ("PB_VPL", "MNQ", "5", "06:35"),
     ("PB_VMVT", "MNQ", "5", "06:35"),
     ("PB_SMC", "MNQ", "5", "06:35"),
-    # LRC deploys on a 1m chart (rewrite paradigm — channel computed at the
-    # source TF via request.security, alerts/heartbeat fire on the 1m chart).
-    # Its heartbeat emits timeframe.period = "1"; fire time matches FVG (1m).
-    ("PB_LRC", "MNQ", "1", "06:31"),
-    # HTFPVTSWP reversals now confirm in pivot-reversal.pine (the 1m trade-alert
-    # split-out); its heartbeat emits timeframe.period = "1", fire time matches
-    # the other 1m indicators. pivot-tracker.pine kept the structural visuals but
-    # is alert-less, so it is intentionally not tracked here.
-    ("PB_PIVOT_REVERSAL", "MNQ", "1", "06:31"),
+    # LRC deploys on a 5m chart (determinism rebuild — channel + native EMA-2/2
+    # kernel run on chart-aggregated CLOSED source bars, zero request.security).
+    # Heartbeat emits timeframe.period = "5"; fire time matches the 5m indicators.
+    ("PB_LRC", "MNQ", "5", "06:35"),
+    # HTFPVTSWP reversals confirm in pivot-reversal.pine, now on a 5m chart
+    # (determinism rebuild — pivots + native kernel on chart-aggregated bars).
+    # Heartbeat emits timeframe.period = "5". pivot-tracker.pine kept the
+    # structural visuals but is alert-less, so it is intentionally not tracked here.
+    ("PB_PIVOT_REVERSAL", "MNQ", "5", "06:35"),
     ("PB_DAYTRADER", "SPX", "5", "06:35"),
     # PB Weighted AD — zero-line cross alerts (informational). Ticker-agnostic
     # values (computed from sector ETFs), but pinned to SPX 5m (host chart) so

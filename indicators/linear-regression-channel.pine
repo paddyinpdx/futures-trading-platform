@@ -2,7 +2,7 @@
 // © LonesomeTheBlue (linreg channel base) — reversal kernel + restructure by PB
 
 //@version=6
-import paddyinpdx/PBUtilsLib/53 as utils
+import paddyinpdx/PBUtilsLib/56 as utils
 indicator('PB Linear Regression Channel', overlay = true, max_bars_back = 5000, max_lines_count = 300, max_labels_count = 300)
 
 // ============================================================================
@@ -102,25 +102,59 @@ if barstate.isfirst
     array.push(fibo_ratios, 0.786)
 
 // ============================================================================
-// CHANNEL — computed at the source TF via request.security
+// CHANNEL — deterministic linreg on chart-aggregated CLOSED source bars (NO
+// request.security). f_htf_bar (PBUtilsLib v56) builds the source bars from chart
+// bars; f_lin_channel runs a least-squares regression over the last `len` closed
+// source-bar `src` values → byte-identical historical == replay == live. The drawn
+// channel reads the same deterministic [y1_, y2_, dev, slope]. The old
+// request.security channel + the developing-bar band read are gone.
+// See plans/lrc-pivot-determinism-rebuild.md.
 // ============================================================================
-get_channel(_src, _len) =>
-    mid = math.sum(_src, _len) / _len
-    slope = ta.linreg(_src, _len, 0) - ta.linreg(_src, _len, 1)
-    intercept = mid - slope * math.floor(_len / 2) + (1 - _len % 2) / 2 * slope
-    endy = intercept + slope * (_len - 1)
-    dev = 0.0
-    for x = 0 to _len - 1 by 1
-        dev := dev + math.pow(_src[x] - (slope * (_len - x) + intercept), 2)
-        dev
-    dev := math.sqrt(dev / _len)
-    [intercept, endy, dev, slope]
+// Least-squares linreg over an array of CLOSED source `src` (index 0 = most
+// recent). Returns [yOldest, yNewest, dev, slopePerBar] = the old get_channel's
+// [y1_, y2_, dev, slope]; yNewest (y2_) is the right-edge band center.
+f_lin_channel(array<float> a, int chanLen) =>
+    n = math.min(chanLen, array.size(a))
+    float yOld = na
+    float yNew = na
+    float d = na
+    float sl = na
+    if n >= 2
+        float sx = 0.0
+        float sy = 0.0
+        float sxx = 0.0
+        float sxy = 0.0
+        for x = 0 to n - 1
+            yv = array.get(a, n - 1 - x)
+            sx := sx + x
+            sy := sy + yv
+            sxx := sxx + x * x
+            sxy := sxy + x * yv
+        denom = n * sxx - sx * sx
+        sl := denom != 0 ? (n * sxy - sx * sy) / denom : 0.0
+        b = (sy - sl * sx) / n
+        yOld := b
+        yNew := b + sl * (n - 1)
+        float ss = 0.0
+        for x = 0 to n - 1
+            yv = array.get(a, n - 1 - x)
+            fit = b + sl * x
+            ss := ss + (yv - fit) * (yv - fit)
+        d := math.sqrt(ss / n)
+    [yOld, yNew, d, sl]
 
-[y1_, y2_, dev, slope] = request.security(syminfo.tickerid, srcTfInput, get_channel(src, len), lookahead = barmerge.lookahead_off)
-[srcHigh, srcLow, srcClose, srcTime] = request.security(syminfo.tickerid, srcTfInput, [high, low, close, time], lookahead = barmerge.lookahead_off)
-
+[srcIsNew, srcH0, srcL0, srcC0, srcOpenT0, srcCurH, srcCurL, srcCurC, srcCurOpenT] = utils.f_htf_bar(srcTfInput)
+// Rolling len-deep history of CLOSED source-bar `src` (index 0 = most recent) —
+// push the just-closed bar's `src` (src[1] on the period roll) each new source bar.
+var array<float> srcCloses = array.new<float>()
+if srcIsNew and not na(srcH0)
+    array.unshift(srcCloses, src[1])
+    if array.size(srcCloses) > len
+        array.pop(srcCloses)
+[y1_, y2_, dev, slope] = f_lin_channel(srcCloses, len)
+srcTime = srcCurOpenT
 srcSecs = timeframe.in_seconds(srcTfInput)
-isNewSrcBar = not na(srcTime) and srcTime != srcTime[1]
+isNewSrcBar = srcIsNew and not na(srcH0)
 
 // ============================================================================
 // CHANNEL VISUALS — anchored by bar_time so they render on a 1m chart.
@@ -141,14 +175,15 @@ if barstate.islast
 // ============================================================================
 // RAW LRCTAG — fires on source-TF bar close (parity with old native indicator)
 // ============================================================================
-// On the 1m bar where a new source bar opens, the PRIOR source bar just closed;
-// with lookahead_off, srcHigh[1]/etc. hold that just-closed bar's final values.
-cHigh = srcHigh[1]
-cLow = srcLow[1]
-cClose = srcClose[1]
-cY2 = y2_[1]
-cDev = dev[1]
-cSlope = slope[1]
+// On the chart bar where a new source bar opens (srcIsNew), the PRIOR source bar
+// just closed — f_htf_bar's *0 holds its final high/low/close, and the channel
+// (y2_/dev/slope) is already computed through that closed bar (closed-only array).
+cHigh = srcH0
+cLow = srcL0
+cClose = srcC0
+cY2 = y2_
+cDev = dev
+cSlope = slope
 
 upper_mult_c = cSlope > 0 ? withMult : againstMult
 lower_mult_c = cSlope < 0 ? withMult : againstMult
@@ -218,12 +253,11 @@ var array<utils.FvgZone> revBullZones = array.new<utils.FvgZone>()
 var array<utils.FvgZone> revBearZones = array.new<utils.FvgZone>()
 var utils.RevState bullState = utils.new_state()
 var utils.RevState bearState = utils.new_state()
-var float prevLtfClose = na
-// 1m-granular tag edge-trigger state. Arming now happens on the 1m bar that
-// actually tags the band (not at 1H close), so a sharp reversal off the band
-// — which leaves price far from the band by 1H-close — is still caught. The
-// late 1H-close arm systematically missed exactly the cleanest setups (proven
-// 2026-05-27 via NO-ENTER logs). Raw LRCTAG alert stays 1H-close (parity).
+// Tag edge-trigger state. Arming happens on the chart bar that tags the CLOSED band
+// — not at source-bar close — so a sharp reversal off the band (which would leave
+// price far from the band by source-bar close) is still caught. The late
+// source-close arm systematically missed exactly the cleanest setups (proven
+// 2026-05-27 via NO-ENTER logs). Raw LRCTAG alert stays source-bar-close (parity).
 var bool prevBearTag1m = false
 var bool prevBullTag1m = false
 // One re-arm per source bar per side. A confirmed alert can be superseded by a
@@ -362,30 +396,32 @@ revZoneEntry = -1.0  // tolerance: allow tagging 1pt outside the near edge (matc
 // ============================================================================
 // LTF 1m FEED + 1m-GRANULAR ARMING + KERNEL LOOP
 // ============================================================================
-// Arming moved INTO the 1m loop (was 1H-close). On the 1m bar that first tags
-// the live band, we build the synthetic zone + arm tracking right there, so the
-// kernel's try_enter (same iteration) starts from the tag bar — catching sharp
-// reversals that leave price far from the band by 1H-close. The band level used
-// is the CURRENT 1H channel (dev_upper/dev_lower from request.security), pulled
-// alongside the 1m OHLC. Raw LRCTAG alert remains 1H-close (parity, above).
-[ltfClose, ltfHigh, ltfLow, ltfEma, ltfTime] = request.security_lower_tf(syminfo.tickerid, '1', [close, high, low, ta.ema(close, 8), time])
+// Arming + reversal kernel run on the NATIVE CHART BAR (was a
+// request.security_lower_tf('1') sub-bar loop — Leak 1, the live≠backfill sub-bar-cap
+// break). On each confirmed chart bar we arm against the CLOSED band and run
+// try_enter/update_tracking/commit ONCE — deterministic. On a 5m chart the reversal
+// TF = 5m (the responsiveness/length knob). Raw LRCTAG stays source-bar-close (above).
 
-// Live 1H band levels (developing bar), for 1m tag detection. Uses the current
-// (not [1]) channel so the band tracks intra-bar as the 1H channel updates.
+// CLOSED-source-bar band levels (deterministic), for tag detection. y2_/dev/slope
+// now come from the chart-aggregated CLOSED-only channel — updated at source-bar
+// close, NOT intra-bar — so this is backfill==live (the old developing-bar read is
+// gone). Stage 2 renames *_live → *_band when the kernel goes native-chart-bar.
 dev_upper_live = y2_ + dev * (slope > 0 ? withMult : againstMult)
 dev_lower_live = y2_ - dev * (slope < 0 ? withMult : againstMult)
 slope_dir_live = slope > 0 ? 'bull' : slope < 0 ? 'bear' : 'flat'
 
-if barstate.isconfirmed and not visualOnly
-    ltfSize = array.size(ltfClose)
-    if ltfSize > 0
-        for li = 0 to ltfSize - 1
-            bClose = array.get(ltfClose, li)
-            bHigh  = array.get(ltfHigh, li)
-            bLow   = array.get(ltfLow, li)
-            bEma   = array.get(ltfEma, li)
-            bTime  = array.get(ltfTime, li)
-            prevClose = na(prevLtfClose) ? bClose : prevLtfClose
+if barstate.isconfirmed
+    if not visualOnly
+        // Native chart-bar pass (replaces the sub-bar loop). bEma = the chart-bar
+        // 8-EMA = the reversal kernel's MA. prevClose = the prior chart bar's close.
+        // The `if true` preserves the original body's indentation (body is unchanged).
+        bClose = close
+        bHigh  = high
+        bLow   = low
+        bEma   = ta.ema(close, 8)
+        bTime  = time
+        prevClose = close[1]
+        if true
 
             // ---- 1m-granular ARM: upper tag → bear setup ----
             // FVG-style free re-arm. A fresh upper tag arms when the direction is
@@ -611,8 +647,6 @@ if barstate.isconfirmed and not visualOnly
                     bearEntryLine := f_del_line(bearEntryLine)
                     bearExtremeLine := f_del_line(bearExtremeLine)
                     rlog('>>> RESOLVE bear ' + (bearOmMfeHit ? 'invalidated-after-MFE (stays Σ)' : 'DUD (orange Σ)') + ' at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' close=' + str.tostring(bClose, '#.##') + ' far=' + str.tostring(bearOmFarEdge, '#.##'))
-
-            prevLtfClose := bClose
 
 // ============================================================================
 // SHARED CONFIRM-LEVEL + EMA STREAK (pending confirm visuals + status table)

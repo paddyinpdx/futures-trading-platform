@@ -181,6 +181,8 @@ class TestTradingProfilesCRUD:
             "ma_period": 250,
             "ma_type": "ema",
             "chop_band": 0.0,
+            "signal": "price",
+            "slope_lookback": 1,
         }
 
         # PATCH — flip params and confirm the new values round-trip

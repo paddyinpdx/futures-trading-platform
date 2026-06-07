@@ -61,6 +61,34 @@ class TestDetectTvid:
         assert tvid == "000000"
         assert remaining[0] == "1234567"
 
+    def test_ten_digit_zone_tvid_detected(self):
+        """yyMMddHHmm zone TVID (PBUtilsLib date-time scheme)."""
+        parts = ["FVGNEW", "2606050700", "MNQ1!", "supply", "30042.25", "29942"]
+        tvid, remaining = _detect_tvid(parts)
+        assert tvid == "2606050700"
+        assert remaining[0] == "MNQ1!"
+
+    def test_ten_digit_alert_tvid_detected(self):
+        """yyMMddHHmm alert TVID (current PBUtilsLib v55+ scheme — same width as zone)."""
+        parts = ["FVGREV", "2606050810", "MNQ1!", "bearish", "29805.25"]
+        tvid, remaining = _detect_tvid(parts)
+        assert tvid == "2606050810"
+        assert remaining[0] == "MNQ1!"
+
+    def test_twelve_digit_tvid_still_tolerated(self):
+        """yyMMddHHmmss — transitional v54 alert format, still accepted on parse."""
+        parts = ["FVGREV", "260605080500", "MNQ1!", "bearish", "29805.25"]
+        tvid, remaining = _detect_tvid(parts)
+        assert tvid == "260605080500"
+        assert remaining[0] == "MNQ1!"
+
+    def test_eleven_digit_not_tvid(self):
+        """Only 6/10/12 are valid widths — 11 is rejected."""
+        parts = ["REV", "12345678901", "MES", "bullish"]
+        tvid, remaining = _detect_tvid(parts)
+        assert tvid == "000000"
+        assert remaining[0] == "12345678901"
+
     def test_zero_padded_tvid(self):
         parts = ["SUP", "000001", "MES", "6880.00", "6920.00"]
         tvid, remaining = _detect_tvid(parts)

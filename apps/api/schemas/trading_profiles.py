@@ -285,7 +285,18 @@ class TrendFilterGateSettings(BaseModel):
         0.0,
         ge=0.0,
         description="Stand-aside band (points): block BOTH directions when "
-        "|price − MA| ≤ chop_band. 0 = binary (no stand-aside).",
+        "|reference − MA| ≤ chop_band. 0 = binary (no stand-aside).",
+    )
+    signal: Literal["price", "bar_close", "slope"] = Field(
+        "price",
+        description="What is compared to the MA to read the trend. 'price' (v1) = the "
+        "FVGREV trigger price (the reversal extreme) vs MA — noisy at the wick. "
+        "'bar_close' (v2a) = the last CLOSED HTF-bar close vs MA — a settled price. "
+        "'slope' (v2b) = MA now vs MA slope_lookback bars ago (rising = uptrend) — "
+        "direction independent of where price spiked.",
+    )
+    slope_lookback: int = Field(
+        1, ge=1, le=20, description="HTF bars back for the slope signal (signal='slope' only)."
     )
 
 

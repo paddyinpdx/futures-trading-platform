@@ -198,6 +198,7 @@ export interface BacktestRequest {
   profile_name?: string
   settings_override?: Record<string, unknown>
   trade_alert_qualification?: Record<string, unknown>
+  alert_origin?: 'backfill' | 'live'
   mode?: string
   ticker?: string
   instrument_type?: string

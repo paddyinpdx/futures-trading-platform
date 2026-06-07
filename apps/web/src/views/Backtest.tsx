@@ -235,7 +235,7 @@ export function Backtest() {
 
   const store = useBacktestStore()
   const {
-    runs, startDate, endDate, selectedProfile, resultsTab,
+    runs, startDate, endDate, selectedProfile, alertOrigin, resultsTab,
     selectedDay, configSnapshot, recentRuns,
   } = store
 
@@ -650,6 +650,7 @@ export function Backtest() {
           ...(isSingleDay ? { date: startDate } : { date_range: { start: startDate, end: endDate } }),
           profile_name: selectedProfile,
           settings_override: Object.keys(slot.settingsOverride).length > 0 ? slot.settingsOverride : undefined,
+          alert_origin: alertOrigin,
           group_id: groupId,
         }
 
@@ -943,6 +944,31 @@ export function Backtest() {
               >
                 Set
               </Button>
+            </div>
+
+            {/* Separator */}
+            <div className="h-8 w-px bg-border" />
+
+            {/* Alert source */}
+            <div
+              className="flex items-center gap-3 h-9"
+              title="Which trade alerts to replay. CSV Backfill = historical TradingView CSV exports (default; full local history). Live = exactly what production received via webhook — ground-truth at turning points, but only where live alerts exist (prod has no backfill rows, so use Live for recent prod sessions)."
+            >
+              <span className="text-xs text-muted-foreground shrink-0">Alert Source</span>
+              {([['backfill', 'CSV Backfill'], ['live', 'Live']] as const).map(([value, label]) => (
+                <label key={value} className="flex items-center gap-1.5 text-sm cursor-pointer">
+                  <input
+                    type="radio"
+                    name="alert-origin"
+                    value={value}
+                    checked={alertOrigin === value}
+                    onChange={() => store.setAlertOrigin(value)}
+                    disabled={loading || isRehydrating}
+                    className="accent-blue-500"
+                  />
+                  {label}
+                </label>
+              ))}
             </div>
 
             {/* Separator */}

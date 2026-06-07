@@ -11,6 +11,7 @@ Always use ``tz.localize()`` or the helpers below.
 
 from __future__ import annotations
 
+import os
 from datetime import date, datetime, timedelta
 
 import pytz
@@ -22,6 +23,17 @@ from constants.market import date_to_utc_range  # noqa: F401
 
 # Session boundary hour (3:00 PM PT — Globex restart)
 _SESSION_HOUR = GLOBEX_MAINTENANCE_END.hour  # 15
+
+
+def _market_always_open() -> bool:
+    """KERYX_FAKE_BROKER=1 (local-dev/test sim) treats EVERY day — including the
+    weekend Globex gap (Sat 3PM → Sun 3PM PT) — as a normal continuous session, so
+    session math stays consistent at any wall-clock time/weekday. Without this, a
+    fake-broker trade closed Sunday morning falls in the unassigned weekend gap and
+    `/trades/closed` (session-scoped) can't see it. Mirrors the always-open shortcut
+    in is_market_open(); prod (no flag) keeps the real Globex-reopen semantics.
+    """
+    return os.environ.get("KERYX_FAKE_BROKER") == "1"
 
 
 def today_pt() -> date:
@@ -60,9 +72,11 @@ def session_range_utc(trading_date: date) -> tuple[datetime, datetime]:
     Handles DST by localizing each boundary independently.
 
     Sunday special case: Globex reopens Sunday 3PM PT, so Sunday maps to
-    Sun 3PM PT → Mon 3PM PT (same session as Monday's trading date).
+    Sun 3PM PT → Mon 3PM PT (same session as Monday's trading date). Suppressed
+    under KERYX_FAKE_BROKER (see _market_always_open) so the weekend gap is a
+    normal Sat 3PM → Sun 3PM session for the local-dev/test sim.
     """
-    if trading_date.weekday() == 6:  # Sunday
+    if trading_date.weekday() == 6 and not _market_always_open():  # Sunday
         next_day = trading_date + timedelta(days=1)
         start_local = PT_TZ.localize(
             datetime(trading_date.year, trading_date.month, trading_date.day, _SESSION_HOUR, 0)
@@ -85,8 +99,9 @@ def session_start_pt(trading_date: date) -> datetime:
     """3:00 PM PT on the day before trading_date. The ON session open.
 
     Sunday special case: session starts on Sunday itself (Globex reopen).
+    Suppressed under KERYX_FAKE_BROKER (continuous weekend session for the sim).
     """
-    if trading_date.weekday() == 6:  # Sunday
+    if trading_date.weekday() == 6 and not _market_always_open():  # Sunday
         return PT_TZ.localize(
             datetime(trading_date.year, trading_date.month, trading_date.day, _SESSION_HOUR, 0)
         )

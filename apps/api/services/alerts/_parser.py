@@ -46,7 +46,12 @@ from utils.ticker import normalize_ticker
 _POWER_MOVE_PAYLOAD_SOURCES = frozenset({"PWR", "PIN", "VREV", "E", "U5", "U15", "U30"})
 
 # TVID detection regex: exactly 6 digits
-_TVID_RE = re.compile(r"^\d{6}$")
+# TVID widths: 6 = legacy intraday-seconds (existing backfill CSVs + the "000000"
+# no-tvid sentinel); 10 = date-time TVID yyMMddHHmm — both zone AND alert (PBUtilsLib
+# v55+), distinguished by payload position not width; 12 = transitional alert
+# yyMMddHHmmss from the brief v54 window, still tolerated. Exact widths (not \d{6,12})
+# so a 7/8/9/11-digit field is still rejected as not-a-tvid.
+_TVID_RE = re.compile(r"^(\d{6}|\d{10}|\d{12})$")
 # TF tokens in alert payloads. Two forms coexist: the chartTfLabel form
 # ("1m"/"5m"/"1H"/"4H") and the bare timeframe.period form ("1"/"5"/"60"/"240",
 # plus "D"/"W"/"M") that fvg/lrc/pivot-tracker are standardizing on. Accept both
@@ -121,8 +126,8 @@ def _parse_confirmed_reversal(
 def _detect_tvid(parts: list[str]) -> tuple[str, list[str]]:
     """Detect and extract TVID from pipe-delimited alert parts.
 
-    If parts[1] is a 6-digit number, it's the TVID — return it and shift remaining parts.
-    Otherwise return '000000' and leave parts unchanged.
+    If parts[1] is a TVID (6/10/12-digit number, per _TVID_RE), return it and shift
+    remaining parts. Otherwise return '000000' and leave parts unchanged.
 
     Args:
         parts: Split alert message (parts[0] is source, parts[1] may be TVID or ticker).

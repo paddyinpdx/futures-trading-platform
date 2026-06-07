@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", overlay=true, max_boxes_count=500, max_lines_count=100, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/52 as utils
+import paddyinpdx/PBUtilsLib/56 as utils
 
 // ============================================================================
 // 📖 READ THIS FIRST  →  indicators/fvg-README.md
@@ -70,7 +70,7 @@ type ZoneVis
 // ============================================================================
 // SETTINGS
 // ============================================================================
-htfInput = input.timeframe("60", "Source Timeframe", options=["15", "30", "60", "120", "240"],
+htfInput = input.timeframe("60", "Source Timeframe", options=["15", "30", "60", "120", "240"], group="Detection",
     tooltip="HTF used for FVG detection. Match the chart you're trading from.")
 htfLabel = htfInput == "60" ? "1H" : htfInput == "120" ? "2H" : htfInput == "240" ? "4H" : htfInput + "m"
 
@@ -95,79 +95,190 @@ hideZoneLabels = timeframe.in_seconds() >= 3600
 visualOnly = timeframe.in_seconds() >= 3600
 zoneLabelTextColor        = hideZoneLabels ? color.new(color.black,  100) : color.black
 zoneLabelPendingTextColor = hideZoneLabels ? color.new(color.orange, 100) : color.orange
-enableLogging = input.bool(false, "Debug Logging", group="Detection",
+enableLogging = input.bool(false, "Debug Logging", group="Debug",
     tooltip="Emit log.info messages on every state transition (zone detection, entry, setup, confirm, invalidation, commit, fill). Use the Pine Logs panel.")
-alertOnPending = input.bool(true, "Fire alert on pending entry", group="Detection",
+alertOnPending = input.bool(true, "Fire alert on pending entry", group="Alerts",
     tooltip="Fire a TradingView alert when a 2/2-above-EMA setup establishes (setupLevel set; price now poised to confirm). Routed to Keryx as a manual alert and TTS'd as a heads-up to monitor for confirmation.")
-pendingAlertPerSetup = input.bool(true, "Pending alert per setup", group="Detection",
+pendingAlertPerSetup = input.bool(true, "Pending alert per setup", group="Alerts",
     tooltip="When on (default), fire a pending alert at every fresh 2/2-above-EMA setup. Within a single tracking session, setupLevel can reset (close back below 8 EMA) and re-establish multiple times — each fresh setup re-alerts. When off, fire only on the first setup per zone-tracking session.")
-use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="Detection",
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="Debug",
     tooltip="When on, FVGREV alerts at confirm are also written to Pine Logs in the format consumed by the Keryx CSV backfill tool — used to replay alerts into a backtest.")
 
 isNQ = str.contains(syminfo.ticker, "NQ")
 pointScale = isNQ ? 2.5 : 1.0
 
-minZoneSize = input.float(3.0, "Min Zone Size (MES base pts)", group="Detection", minval=0.0,
+minZoneSize = input.float(1.0, "Min Zone Size (MES base pts)", group="Detection", minval=0.0,
     tooltip="Minimum gap width. Auto-scaled 2.5x for NQ/MNQ.") * pointScale
-fvgFillPct = input.float(95.0, "Fill Threshold (%)", group="Detection", minval=10.0, maxval=100.0,
+fvgFillPct = input.float(94.0, "Fill Threshold (%)", group="Detection", minval=10.0, maxval=100.0,
     tooltip="Fill % at which a zone is considered closed (and excluded from tracking). 100 retains zones until fully filled; lower values close zones earlier. Validated 2026-05-05: 100 outperformed 90 by +$567 / +0.8pp WR over the 1H source TF window — gained 12 new trades at 75% WR vs 9 displaced at 55.6% WR.")
+earlyConfirm = input.bool(true, "Early confirm: track reversal at zone birth", group="Detection",
+    tooltip="DETECTOR CHANGE (changes emitted FVGREV alerts — re-backfill + A/B before trusting). When ON, the EMA-2/2 reversal tracker is seeded the moment a zone is born instead of waiting for price to tag the zone later, so a reversal can confirm at/near zone confirmation. Off = the current tag-then-track behavior. Idle-only; the seeded tracker still self-invalidates if price breaks through the gap.")
+ecSlopeBars = input.int(8, "Early-confirm: 8-EMA slope bars", group="Detection", minval=1,
+    tooltip="Lookback (chart bars) for the 5m 8-EMA slope used by the early-confirm steepness gate.")
+ecMinDeg = input.float(40.0, "Early-confirm: min slope (degrees)", group="Detection",
+    tooltip="Early-confirm fires only when the 8-EMA slope is at least this steep IN THE ZONE'S DIRECTION (demand needs slope UP, supply needs slope DOWN). 0 = no steepness gate (blanket early-confirm). NOTE: 'degrees' on a price chart needs a pts/bar reference — set by the next input.")
+ecRef45 = input.float(4.0, "Early-confirm: slope pts/bar at 45°", group="Detection", minval=0.1,
+    tooltip="Calibration for the degrees gate: the 8-EMA slope in points-per-bar (MES base, auto-scaled for NQ) that reads as 45°. Lower = a given pts/bar counts as a steeper angle. Tune so 'min slope (degrees)' behaves as you expect on the chart.") * pointScale
 
-// Zone entry tolerance: price can tag within 1 MNQ pt OUTSIDE the boundary and
-// still start tracking (catches near-miss wicks that would otherwise be ignored).
-// Hardcoded for MNQ; the negative value flips the threshold check in
-// entry_threshold() so demand triggers at high+1 and supply at low-1.
-revZoneEntry = -1.0
+// Zone entry tolerance: a negative value lets price tag within |N| pts OUTSIDE the
+// boundary and still start tracking (catches near-miss wicks). It flips the threshold
+// check in entry_threshold() so demand triggers at high+|N| and supply at low+|N|.
+// Detector-definition knob — changing it shifts the emitted FVGREV stream (re-backfill
+// before trusting a BT).
+revZoneEntry = input.float(-9.0, "Reversal zone-tag buffer (pts)", group="Detection", step=0.5,
+    tooltip="How close price must come to count as tagging a zone. Negative = looser (price only needs within |N| pts of the zone edge): demand triggers at the demand-top + |N|, supply at the supply-bottom − |N|. -1 = within 1pt; -9 (default) = within 9pts (looser, more entries). Detector-definition knob — shifts the emitted FVGREV stream, so re-backfill before trusting a BT.")
+// How far past the entry threshold a bounce can stall and still log an ENTRY MISS
+// (debug only). Wider than the entry buffer so we can see near-approaches that a
+// larger buffer would catch.
+missLogWindow = 12.0 * pointScale
 
-show5mZones = input.bool(false, "Show 5m Zones Overlay", group="Detection",
+show5mZones = input.bool(false, "Show 5m Zones Overlay", group="Display",
     tooltip="Detect and render 5m FVG zones for additional context. Visual only — not used for trade detection.")
 
-show15mZones = input.bool(false, "Show 15m Zones Overlay", group="Detection",
+show15mZones = input.bool(false, "Show 15m Zones Overlay", group="Display",
     tooltip="Detect and render 15m FVG zones for additional context. Visual only — not used for trade detection.")
 
-showFilledZones = input.bool(false, "Show Filled Zones", group="Detection",
+showFilledZones = input.bool(true, "Show Filled Zones", group="Display",
     tooltip="When on, a zone that fills isn't deleted — its box is restyled (dotted border, extra-faded fill) and frozen at the fill bar so you can see where prior FVGs were consumed. Trade logic is unaffected (the zone is still excluded from tracking). Visual only.")
-filledZoneDays = input.int(5, "Filled Zone History (trading days)", group="Detection", minval=1,
+filledZoneDays = input.int(5, "Filled Zone History (trading days)", group="Display", minval=1,
     tooltip="How many trading days a filled zone box is retained before being pruned. Bounds the box count so retained fills don't accumulate indefinitely.")
-showZoneDetails = input.bool(false, "Show Zone Details (<1H chart)", group="Detection",
+showZoneDetails = input.bool(true, "Show Zone Details (<1H chart)", group="Display",
     tooltip="On sub-1H chart TFs (live tracking mode), show the full zone-identity rows (Started/Formed/age/Upper/Lower/Height) for each zone. When off, those rows collapse to a single TVID (for 1m cross-reference) — but the alert rows (status, entry, extreme, risk) still render in full, and forming zones still show full detail. No effect at 1H+ (use Show Zone List there).")
-showZoneList = input.bool(true, "Show Zone List (1H+ chart)", group="Detection",
+showZoneList = input.bool(true, "Show Zone List (1H+ chart)", group="Display",
     tooltip="On 1H+ chart TFs (visual-only mode), show a compact list of the current HTF zones — TVID + Low–High per zone — in the corner table, so you can cross-reference the same zones on your 1m chart by TVID. No effect below 1H (the live tracking table shows there instead).")
 
-bullColor = input.color(color.new(color.green, 85), "Demand FVG", group="Colors")
-bullBorder = input.color(color.new(color.green, 60), "Demand Border", group="Colors")
-bearColor = input.color(color.new(color.red, 85), "Supply FVG", group="Colors")
-bearBorder = input.color(color.new(color.red, 60), "Supply Border", group="Colors")
-emaColor = input.color(color.green, "8 EMA", group="Colors")
-longEntryColor = input.color(color.green, "Long Entry", group="Colors")
-shortEntryColor = input.color(color.red, "Short Entry", group="Colors")
-extremeColor = input.color(color.orange, "Extreme (Stop Ref)", group="Colors")
-longColor = input.color(color.teal, "Long Marker", group="Colors")
-shortColor = input.color(color.orange, "Short Marker", group="Colors")
+// Colors hardcoded to their former defaults (the Colors input group was removed to free up
+// vertical space in the Inputs modal — re-expose any of these as input.color if needed).
+bullColor = color.new(color.green, 85)
+bullBorder = color.new(color.green, 60)
+bearColor = color.new(color.red, 85)
+bearBorder = color.new(color.red, 60)
+emaColor = color.green
+longEntryColor = color.green
+shortEntryColor = color.red
+extremeColor = color.orange
+longColor = color.teal
+shortColor = color.orange
+
+showFvgDebug = input.bool(false, "Show live formation lens (bar 2/1/0)", group="Debug",
+    tooltip="Replay/live: draw the rolling 3-source-bar FVG lens as it forms from CLOSED chart bars — bar 2 (anchor: the gap wall), bar 1 (impulse: the displacement), bar 0 (forming: the developed low/high being confirmed early). Shows the developing gap vs the minZoneSize threshold band plus a live gap/qualify/progress status, so you can see WHERE early confirmation is decided. Deterministic; visual only — does not affect detection or alerts.")
+showFormGrid = input.bool(true, "Source-bar grid + role labels", group="Debug",
+    tooltip="Shade and label the trailing three source-period regions so you can see which chart bars compose each source bar and how the roles roll forward as time unfolds: bar 2 (anchor) -> bar 1 (impulse) -> bar 0 (forming). Requires the formation lens.")
+showTradeVisuals = input.bool(true, "Show trade-alert visuals (triangles / lines / chips)", group="Display",
+    tooltip="On-chart trade-alert visuals: the per-alert triangles, the active trade's entry/SL/TP lines + labels, and the open→close dotted lines with P&L chips. Turn off for a clean chart — the monitor table and trade summary are separate toggles, and the P&L / worst-20 gauge still computes underneath. Visual only.")
+showTradeSummary = input.bool(true, "Show trade summary header (P&L / win rate / worst trades)", group="Display",
+    tooltip="Show/hide the entire top summary block — P&L since, win rate, SL/TP, and the 10 worst trades — that sits above the first zone section.")
+slPoints = input.float(130, "Stop Loss (pts)", group="Trade Management",
+    tooltip="Fixed stop distance for the active-alert SL line + auto-cancel + win/loss marker dimming. A short cancels when high >= entry+SL; a long when low <= entry-SL. Default 130 = the validated FVGREV backtest stop.")
+tpPoints = input.float(190, "Take Profit (pts)", group="Trade Management",
+    tooltip="Fixed take-profit distance for the active-alert TP line + auto-close. A long closes a WIN when high >= entry+TP; a short when low <= entry-TP. Closing on TP locks the trade as a winner so a later SL touch can't wrongly dim its marker. Default 190 (current pick); 150 was the prior fold-validated TP1.")
+showFilledLabels = input.bool(false, "Label filled zones", group="Display",
+    tooltip="When Show Filled Zones is on, keep each spent zone's identifying label (TVID + boundary + size) so filled zones stay readable. Off by default to reduce clutter.")
+oppZoneGate = input.bool(true, "Opp-zone gate (gauge): skip into opposing zone", group="Gates",
+    tooltip="Gauge-only: a reversal whose fill is within 'proximity' pts of a deep OPPOSING-direction zone in its path (short into a demand zone below / long into a supply zone above) shows its marker but is NOT taken. Mirrors the planned Keryx opposing-zone gate. Does not change detection / emitted alerts.")
+oppZoneProximity = input.float(35, "  Opp-zone proximity (pts)", group="Gates", minval=0)
+oppZoneMinDepth = input.float(35, "  Opp-zone min depth (pts)", group="Gates", minval=0)
+zoneDistGate = input.bool(true, "Zone-distance gate (gauge): skip late confirms", group="Gates",
+    tooltip="Gauge-only: a reversal that confirms too far from its ORIGIN zone's near edge (short confirming far BELOW the supply zone bottom / long confirming far ABOVE the demand zone top) shows its marker but is NOT taken — the reversal already gave up too much room before confirming. Distance measured at the fill (next-open) against the zone edge captured at commit. Does not change detection / emitted alerts.")
+zoneDistMax = input.float(175, "  Zone-distance max (pts)", group="Gates", minval=0)
+showCompBreakout = input.bool(true, "Compression Breakout (CBO)", group="Detection",
+    tooltip="A form of early-confirm: when a zone forms after a COMPRESSED b1 period and price breaks the b1 midpoint on the trend side of the 8 EMA, with the zone under/over the coil, fire a continuation-breakout trade (purple triangle, tagged CBO in the worst-20) — taking the move as if price had tagged the zone. The compression/breakout caps below tune which coils qualify. Gauge-only: no effect on emitted alerts / CSV.")
+compMaxRatio = input.float(0.6, "  Compression: max b1 avg-body / ATR", group="Detection", minval=0, step=0.05,
+    tooltip="The b1 (displacement) period counts as COMPRESSED when its MEAN candle body (Σ|close−open|/bars) is within this fraction of the 14-bar ATR — small bodies relative to current volatility (robust to a single wick spike). Must ALSO pass the range cap below. Trigger then needs a fresh breakout beyond the b1 MIDPOINT, trend-side of the 8 EMA, and a zone under/over the coil. Ratchet down until only genuine coils mark.")
+compMaxRangeRatio = input.float(7.0, "  Compression: max b1 range / ATR", group="Detection", minval=0, step=0.25,
+    tooltip="Second compression gate: the b1 high−low range must be within this many ATRs. Small bodies alone aren't enough — a wide drop bar can have moderate bodies but a huge range (5+ ATR); this rejects those. A true coil is tight on BOTH body and range.")
+compMaxBreakAtr = input.float(1.5, "  Breakout: max close past coil edge (ATR)", group="Detection", minval=0, step=0.25,
+    tooltip="Freshness cap: the breakout close must be within this many ATRs PAST the coil's near edge (below b1 low for supply / above b1 high for demand). Stops the marker firing after price has already run hundreds of pts past the coil (a stale, chase entry with a huge stop).")
+cbMinZoneHeight = input.float(10, "  CBO: min zone height (pts)", group="Detection", minval=0, step=5,
+    tooltip="CBO only fires when the just-formed zone it references is at least this tall (supply/demand zone high−low). Very small zones aren't a good continuation target. Raw pts (not MES-scaled).")
+cbUseSpecificStop = input.bool(true, "Use CBO-Specific Stop", group="Trade Management",
+    tooltip="When on, a compression-breakout trade uses the tighter structural stop below instead of the main reversal SL. When off, CBO trades use the same SL (pts) as reversals.")
+cbStopBuffer = input.float(5, "  CBO Stop (pts beyond near zone boundary)", group="Trade Management", minval=0, step=0.5,
+    tooltip="A compression-breakout trade stops this many pts on the far side of the zone boundary it broke from (supply bottom for a short / demand top for a long), OR the main SL, whichever is TIGHTER. Only applies when 'Use CBO-Specific Stop' is on.")
 
 // ============================================================================
-// EMA — chart-bar 8 EMA, plotted for visualization. The reversal state
-// machine uses the LTF 1m EMA (computed in 1m context, fetched below).
-// On a 1m chart these coincide; on a 5m chart this plot is the 5m 8 EMA
-// for visual reference only.
+// EMA — chart-bar 8 EMA. This IS the reversal kernel's MA: the EMA-2/2 confirm
+// reads this exact series (close vs ema8 over 2 bars). On a 5m chart it's the
+// 5m 8 EMA; the chart TF is the responsiveness knob (determinism rebuild).
 // ============================================================================
 ema8 = ta.ema(close, 8)
+// 14-bar ATR (chart TF) — volatility baseline for the compression-breakout proto, so "tight"
+// is judged relative to the current regime (avg body / ATR) rather than an absolute pt count.
+atr14 = ta.atr(14)
+// Early-confirm steepness gate: 8-EMA slope as an angle. Degrees need a pts/bar
+// reference (ecRef45) since a price-chart angle depends on scale.
+ecSlopeDeg = math.todegrees(math.atan(((ema8 - ema8[ecSlopeBars]) / ecSlopeBars) / ecRef45))
 plot(ema8, "EMA 8 (chart)", color=emaColor, linewidth=2, display = display.all - display.price_scale)
 
-// ============================================================================
-// HTF DATA via request.security (lookahead_off — CLOSED source bars only)
-// DETERMINISM KEYSTONE. lookahead_off returns only CLOSED source bars, so the
-// zone's defining low/high is the bar's FINAL ("developed") value — identical in
-// live and historical recalc. No developing-bar read, no future peek → backfill
-// == live by construction. The zone is born ~1 chart bar after the source bar
-// closes; that lag IS the developed-low behavior, not a bug (the prior session's
-// abandoned `disableLookahead` experiment showed this lag and wrongly called it a
-// dead end — it's the fix). See plans/fvg-deterministic-redesign.md.
-// ============================================================================
-[htfHigh0, htfLow0, htfHigh1, htfLow1, htfHigh2, htfLow2, htfTime0, htfTime2] = request.security(syminfo.tickerid, htfInput,
-    [high, low, high[1], low[1], high[2], low[2], time, time[2]], lookahead=barmerge.lookahead_off)
 
-isNewHtfBar = not na(htfTime0) and htfTime0 != htfTime0[1]
 htfSeconds = timeframe.in_seconds(htfInput)
+// Chart bars per HTF period (e.g. 12 for 1H on a 5m chart). Used by the source-bar grid and
+// the compression-breakout b1-slope measure.
+formBars = math.max(1, int(htfSeconds / timeframe.in_seconds()))
+
+// ============================================================================
+// HTF BARS aggregated from CHART bars — DETERMINISM KEYSTONE.
+// request.security returns DIFFERENT HTF bar extremes in historical recalc vs bar
+// replay vs live (the replay-vs-historical zone-bounds divergence — same zone, two
+// different heights). So we don't use it. Since the chart TF divides the HTF TF, an
+// HTF bar's high/low IS the running max/min of its chart bars; timeframe.change marks
+// each HTF period's first chart bar (chart-bar-time based → identical in every mode).
+// We track the developing period's running extreme and, on each period roll, push the
+// just-completed period into a 3-deep history: bar0 = most-recently-CLOSED HTF bar,
+// bar1/bar2 older — the SAME [0]/[1]/[2] roles the old lookahead_off tuple gave, now
+// byte-identical historical == replay == live by construction.
+// See plans/fvg-deterministic-redesign.md.
+// ============================================================================
+[htfIsNew, htfH0p, htfL0p, htfC0p, htfOpenT0p, htfCurHi, htfCurLo, htfCurClose, htfCurOpenT] = utils.f_htf_bar(htfInput)
+
+// 3-deep CLOSED-HTF history (bar0 = most-recently-closed) — the [0]/[1]/[2] roles
+// fvg detection needs, captured from f_htf_bar's deterministic 1-deep core on each
+// period roll. Per-period mean candle body (the CBO "tight" measure, Σ|close−open|/
+// barcount) rolls alongside, inline — it's CBO-specific, not a determinism primitive,
+// so it stays out of the lib. _bodyAvg0 = b0, _bodyAvg1 = b1.
+var float _h0 = na
+var float _h1 = na
+var float _h2 = na
+var float _l0 = na
+var float _l1 = na
+var float _l2 = na
+var int   _t0 = na
+var int   _t1 = na
+var int   _t2 = na
+var float _curBodySum = na
+var int   _curBarN    = na
+var float _bodyAvg0 = na
+var float _bodyAvg1 = na
+if htfIsNew
+    if not na(htfH0p)
+        _h2 := _h1
+        _h1 := _h0
+        _h0 := htfH0p
+        _l2 := _l1
+        _l1 := _l0
+        _l0 := htfL0p
+        _t2 := _t1
+        _t1 := _t0
+        _t0 := htfOpenT0p
+        _bodyAvg1 := _bodyAvg0
+        _bodyAvg0 := (not na(_curBarN) and _curBarN > 0) ? _curBodySum / _curBarN : float(na)
+    _curBodySum := math.abs(close - open)
+    _curBarN    := 1
+else
+    _curBodySum := (na(_curBodySum) ? 0.0 : _curBodySum) + math.abs(close - open)
+    _curBarN    := (na(_curBarN) ? 0 : _curBarN) + 1
+// Developing running extremes (gap-facing edges for the forming preview) — from f_htf_bar.
+_curHi = htfCurHi
+_curLo = htfCurLo
+htfHigh0 = _h0
+htfLow0  = _l0
+htfHigh1 = _h1
+htfLow1  = _l1
+htfHigh2 = _h2
+htfLow2  = _l2
+htfTime0 = _t0
+htfTime2 = _t2
+isNewHtfBar = htfIsNew and not na(_t0)
 
 [m5High0, m5Low0, m5High1, m5Low1, m5High2, m5Low2, m5Time0, m5Time2] = request.security(syminfo.tickerid, "5",
     [high, low, high[1], low[1], high[2], low[2], time, time[2]], lookahead=barmerge.lookahead_on)
@@ -178,6 +289,20 @@ isNew5mBar = not na(m5Time0) and m5Time0 != m5Time0[1]
     [high, low, high[1], low[1], high[2], low[2], time, time[2]], lookahead=barmerge.lookahead_on)
 
 isNew15mBar = not na(m15Time0) and m15Time0 != m15Time0[1]
+
+// Source-bar CLOSE time = the TVID seed. htfTime0 is the OPEN of the most-recently-CLOSED
+// HTF bar (e.g. 07:00 for the 07:00–08:00 1H bar); the close is one period later (08:00),
+// which is also when FVGNEW fires. Seed the COMMITTED zone TVID off the CLOSE so the id
+// matches the barstate.isconfirmed convention (zone 07:00–08:00 → ...0800, not ...0700).
+htfCloseTime = htfTime0 + htfSeconds * 1000
+// DEVELOPING bar's close — for the PENDING/FORMING preview tvid, which must predict the id
+// the zone WILL commit with, NOT reuse the previous closed bar's (htfCloseTime is the
+// most-recently-CLOSED bar's close = the prior zone's tvid). First HTF boundary strictly
+// after `time`; deterministic now that htfTime0 is chart-aggregated. Also drives the
+// FORMING countdown.
+devCloseTime = htfTime0 + (math.floor((time - htfTime0) / (htfSeconds * 1000)) + 1) * htfSeconds * 1000
+m5CloseTime  = m5Time0 + 5 * 60 * 1000
+m15CloseTime = m15Time0 + 15 * 60 * 1000
 
 // ============================================================================
 // STATE
@@ -202,12 +327,199 @@ var array<ZoneVis>     bear15mVis   = array.new<ZoneVis>()
 // trading-day index at fill so the midnight-reset prune can age them out.
 var array<box> filledBoxes    = array.new<box>()
 var array<int> filledBoxDays  = array.new<int>()
+var array<label> filledLabels = array.new<label>()
 var int        tradingDayCount = 0
+
+// Live formation lens: bar 2 wall + bar 0 developing-edge level lines (+ price
+// labels on the outside of the zone) and the source-bar role grid, updated in
+// place at the live/replay bar and cleared/rolled at each source-period boundary.
+var line  fBar2Level  = na
+var label fBar2Lbl    = na
+var line  fBar0Level  = na
+var label fBar0Lbl    = na
+var box   gridBar0Box = na
+var box   gridBar1Box = na
+var box   gridBar2Box = na
+var int   periodB0Start = na
+var int   periodB1Start = na
+var int   periodB2Start = na
+
+// Trade markers — a triangle at EVERY confirmed alert (long = green ▲ below bar /
+// short = red ▼ above bar) on its next candle, so every fired alert is visible for
+// debugging. TRADES are single-slot (mirror Keryx): a flat/opposite alert is taken
+// (flip-closing an open opposite at the new fill); a same-direction alert while a
+// trade is open is a marker ONLY — no line, no P&L, not taken. A taken trade draws
+// a thin dotted line open→close (green long / red short) with its signed-pts P&L
+// label at the close (green=profit / red=loss). Arrays pruned to the last N.
+var array<label> tradeMarkers  = array.new<label>()
+var array<line>  tradeLines    = array.new<line>()
+var array<label> tradePnlLbls  = array.new<label>()
+var int    curTradeDir     = 0   // open trade dir (0 flat); same-dir alerts don't change it
+var float  curTradeEntry   = na  // fill = next-open
+var int    curTradeOpenBar = na
+var int    curTradeConfirmTime = na
+var string curTradeTvid    = na  // alert tvid of the open trade (shown as "Alert TVID")
+var string curTradeZoneTvid = na // zone tvid the open trade's alert came from
+var bool   curTradeWasEC = false // open trade's reversal was early-confirm-seeded
+var bool   curTradeWasCBO = false // open trade came from a compression-breakout (Phase A) trigger
+var float  curTradeSlPts  = na   // per-trade SL distance: slPoints for reversals, tighter zone-based for CBO
+var bool   pendBull        = false   // bull confirm last bar → act this bar
+var bool   pendBear        = false
+// Compression-breakout pending — set by the CB trigger at zone formation, filled next bar through
+// the SAME single-slot engine (purple triangle, wasCBO). Separate from pendBull/Bear so the
+// reversal kernel can't clobber it and CB bypasses the reversal-only opp/dist gates.
+var int    cbPendDir       = 0   // 0 none / 1 long / -1 short
+var string cbPendTvid      = na
+var int    cbPendTime      = na
+var string cbPendZoneTvid  = na
+var float  cbPendStop      = na   // near boundary of the referenced zone (supply bottom / demand top) for the CBO stop
+
+// The single-slot active trade's entry/SL/TP lines + right-edge labels, drawn from
+// the FILL (curTradeEntry) — one set at a time, cleared on close.
+var line  tEntryLine = na
+var line  tSlLine    = na
+var line  tTpLine    = na
+var label tEntryLbl  = na
+var label tSlLbl     = na
+var label tTpLbl     = na
+
+// Most-recent CLOSED trade — drives the table's CLOSED block. The ≤1-ACTIVE rule
+// moves a flip-closed / TP / SL trade here.
+type ClosedTrade
+    int    dir
+    string tvid
+    int    confirmTime
+    int    closeTime
+    float  entry
+    float  exit
+    float  pts
+    string reason
+    string zoneTvid
+    bool   wasEC
+    bool   wasCBO
+var ClosedTrade lastClosed = na
+// Every closed trade in the loaded lookback — drives the worst-N panel.
+var array<ClosedTrade> allClosed = array.new<ClosedTrade>()
+
+// Rolling realized P&L + win/loss tally over all closed trades — the table summary
+// header. Gate-free (every detected reversal, single-slot), so it's a back-of-napkin
+// gauge for setting tweaks, looser than Keryx. Win = pts >= 0.
+var float totalPnlPts    = 0.0
+var int   tradeWins      = 0
+var int   tradeLosses    = 0
+var int   firstTradeTime = na
+
+// Marker triangle for a fired alert (no trade semantics — just "an alert fired").
+// triColor flags the alert: yellow = blocked by ANY gate (hover the triangle for the
+// reason via `tip`), aqua = early-confirm-seeded, green/red = normal take/marker.
+f_tri(int d, color triColor, string tip) =>
+    if showTradeVisuals
+        t = label.new(bar_index, na, yloc = d == 1 ? yloc.belowbar : yloc.abovebar,
+             style = d == 1 ? label.style_triangleup : label.style_triangledown,
+             color = triColor, size = size.small, tooltip = tip)
+        array.push(tradeMarkers, t)
+        if array.size(tradeMarkers) > 250
+            label.delete(array.shift(tradeMarkers))
+
+// Close a taken trade: dotted open→close line (green long / red short) + signed-pts
+// P&L label at the close (long → below the close, short → above; large offset).
+f_close_trade(int dir, float entry, int openBar, float exitPx, string tvid, int confirmTime, string reason, string zoneTvid, bool wasEC, bool wasCBO) =>
+    pts = (exitPx - entry) * dir
+    win = pts >= 0
+    if showTradeVisuals
+        ln = line.new(openBar, entry, bar_index, exitPx, xloc=xloc.bar_index,
+             color = dir == 1 ? color.green : color.red, style=line.style_dotted, width=1)
+        array.push(tradeLines, ln)
+        if array.size(tradeLines) > 250
+            line.delete(array.shift(tradeLines))
+        lbl = label.new(bar_index - 2, exitPx, (dir == 1 ? "L " : "S ") + (win ? "+" : "") + str.tostring(pts, "#.##") + " pts",
+             xloc=xloc.bar_index, yloc=yloc.price,
+             color = win ? color.new(color.green, 10) : color.new(color.red, 10),
+             textcolor = color.white, style=label.style_label_right, size=size.small)
+        array.push(tradePnlLbls, lbl)
+        if array.size(tradePnlLbls) > 250
+            label.delete(array.shift(tradePnlLbls))
+    ct = ClosedTrade.new(dir, tvid, confirmTime, time_close, entry, exitPx, pts, reason, zoneTvid, wasEC, wasCBO)
+    array.push(allClosed, ct)
+    ct
+
+// Fill time of the ACTIVE alert's underlying zone (na until it fills). Drives the
+// table's "Filled at" row (replaces "Zone age" once the zone is consumed). Reset
+// on each new commit. A zone can fill while the alert is still active (price
+// re-entered the zone without hitting SL).
+var int bullAlertZoneFillTime = na
+var int bearAlertZoneFillTime = na
 
 // Parallel direction trackers. Each handles its own direction's zones; they
 // share only the previous bar's close. See plans/fvg-parallel-trackers.md.
 var utils.RevState bullState = utils.new_state()
 var utils.RevState bearState = utils.new_state()
+
+// Early-confirm seeding (earlyConfirm input): start reversal tracking on a freshly
+// born zone without waiting for price to tag it. Mirrors try_enter_* minus the
+// price-in-zone gate (dir +1 bull / -1 bear). Idle-only; returns true if seeded.
+f_seed_rev(utils.RevState st, int dir, utils.FvgZone z, float curLow, float curHigh, float slopeDeg, float minDeg) =>
+    seeded = false
+    steepOk = minDeg <= 0 or (dir == 1 ? slopeDeg >= minDeg : slopeDeg <= -minDeg)
+    if steepOk and st.dir == 0 and not st.confirmPending
+        st.dir := dir
+        st.zoneLow := z.low
+        st.zoneHigh := z.high
+        st.zoneTvid := z.tvid
+        st.extreme := dir == 1 ? curLow : curHigh
+        st.setupLevel := na
+        st.setupBar := -1
+        seeded := true
+    seeded
+
+// Opposing-zone gate (gauge): block a take whose fill sits within `proximity` of a
+// deep opposing-direction zone in its path. dir=1 long → scan supply zones above;
+// dir=-1 short → scan demand zones below. Returns true if blocked.
+f_opp_zone_block(int dir, float entry, array<utils.FvgZone> oppZones, float proximity, float minDepth) =>
+    blocked = false
+    if array.size(oppZones) > 0
+        for i = 0 to array.size(oppZones) - 1
+            z = array.get(oppZones, i)
+            if not z.filled and (z.high - z.low) >= minDepth
+                near = dir == 1 ? (entry <= z.high and (z.low - entry) <= proximity) : (entry >= z.low and (entry - z.high) <= proximity)
+                if near
+                    blocked := true
+                    break
+    blocked
+
+// Compression-breakout structural check: does an UNFILLED zone reach beyond the compression in
+// the continuation direction? Short (dir=-1) needs a SUPPLY zone whose TOP clears the coil's high
+// (z.high > level) — overhead resistance the breakdown is leaving. Long (dir=1) needs a DEMAND
+// zone whose BOTTOM is under the coil's low (z.low < level). Tested on the zone's outer edge (not
+// its inner one) so the zone that forms on this same candle counts — its inner edge straddles the
+// coil, but its outer edge clears it UNLESS a wild b1 spiked past it (the invalid image-30 case).
+// Without such a zone the "continuation" has no structure behind it → not a valid setup.
+f_zone_beyond(int dir, float level, array<utils.FvgZone> zones) =>
+    found = false
+    if array.size(zones) > 0
+        for i = 0 to array.size(zones) - 1
+            z = array.get(zones, i)
+            if not z.filled and (dir == -1 ? z.high > level : z.low < level)
+                found := true
+                break
+    found
+
+// Zone-distance gate (gauge): distance from a reversal's fill to the NEAREST SAME-SIDE zone it could
+// be reversing off — short (dir=-1) → nearest supply zone at/above the fill; long (dir=1) → nearest
+// demand zone at/below. 0 if the fill sits inside one. Scans the LIVE zone array, NOT the tracker's
+// engaged zone — the EMA-2/2 tracker can stay attached to a higher zone price never reached (tvid
+// 121600: engaged low 30100.75, but price topped at 29942 and reversed off the closer zone 125200)
+// while the real reversal happens off a nearer zone. na = no same-side zone near the confirm at all.
+f_zone_dist(int dir, float entry, array<utils.FvgZone> sameZones) =>
+    best = float(na)
+    if array.size(sameZones) > 0
+        for i = 0 to array.size(sameZones) - 1
+            z = array.get(sameZones, i)
+            if not z.filled
+                rel = dir == -1 ? (entry <= z.high ? math.max(0.0, z.low - entry) : float(na)) : (entry >= z.low ? math.max(0.0, entry - z.high) : float(na))
+                if not na(rel) and (na(best) or rel < best)
+                    best := rel
+    best
 // Carry the prior LTF 1m close across chart-bar boundaries. update_tracking()
 // needs prevClose for the "2 consecutive 1m closes above/below EMA" rule.
 // Direction-agnostic — both states use the same prev close.
@@ -216,17 +528,27 @@ var float prevLtfClose = na
 // Active alert visuals — paired per direction.
 var line   bullEntryLine    = na
 var line   bullExtremeLine  = na
+var line   bullTpLine       = na
 var label  bullEntryLbl     = na
 var label  bullExtremeLbl   = na
+var label  bullTpLbl        = na
 var label  bullAlertMarker  = na
 var string bullAlertId      = na
+var string bullAlertZoneTvid = na
+var bool   bullSeededEC     = false   // current bull tracking was early-confirm-seeded
+var bool   bullAlertWasEC   = false   // committed bull alert's EC flag (carried to fill)
 
 var line   bearEntryLine    = na
 var line   bearExtremeLine  = na
+var line   bearTpLine       = na
 var label  bearEntryLbl     = na
 var label  bearExtremeLbl   = na
+var label  bearTpLbl        = na
 var label  bearAlertMarker  = na
 var string bearAlertId      = na
+var string bearAlertZoneTvid = na
+var bool   bearSeededEC     = false
+var bool   bearAlertWasEC   = false
 
 // Pending alert visuals — light-blue Entry line + label at state.setupLevel,
 // faded-purple Extreme line + label at state.extreme. Entry line created on
@@ -319,8 +641,12 @@ if isNewDay
         for i = array.size(filledBoxes) - 1 to 0
             if tradingDayCount - array.get(filledBoxDays, i) >= filledZoneDays
                 box.delete(array.get(filledBoxes, i))
+                lbl = array.get(filledLabels, i)
+                if not na(lbl)
+                    label.delete(lbl)
                 array.remove(filledBoxes, i)
                 array.remove(filledBoxDays, i)
+                array.remove(filledLabels, i)
 
 // ============================================================================
 // FVG DETECTION on each new HTF bar — draw zone boxes (1H-style)
@@ -339,8 +665,19 @@ if isNewHtfBar and barstate.isconfirmed
     expectedSpanMs = htfSeconds * 1000 * 3
     isSessionGap = (htfTime0 - htfTime2) > expectedSpanMs * 2
     if not isSessionGap
-        tvid = utils.generate_tvid_seeded(float(htfTime0))
-        bull = utils.detect_bullish(htfHigh2, htfLow0, htfTime0, tvid, minZoneSize)
+        tvid = utils.generate_tvid_seeded(float(htfCloseTime))
+        // Compression-breakout (Phase A) proto: b1's 8-EMA slope in degrees (flat ⇒ compressed).
+        // Computed once per zone-formation bar; na until we have two period-open EMAs.
+        cbActive = showCompBreakout and not visualOnly and not na(_h1) and not na(_l1) and not na(_bodyAvg1) and not na(atr14) and atr14 > 0
+        cbB1Range = cbActive ? _h1 - _l1 : float(na)
+        cbB1Body  = cbActive ? _bodyAvg1 : float(na)
+        cbB1Ratio = cbActive ? cbB1Body / atr14 : float(na)
+        cbB1RangeRatio = cbActive ? cbB1Range / atr14 : float(na)
+        cbB1Mid   = cbActive ? (_h1 + _l1) / 2 : float(na)
+        cbCompressed = cbActive and cbB1Ratio <= compMaxRatio and cbB1RangeRatio <= compMaxRangeRatio
+        if showCompBreakout and enableLogging
+            log.info(">>> CB EVAL active=" + str.tostring(cbActive) + " bodyRatio=" + (na(cbB1Ratio) ? "na" : str.tostring(cbB1Ratio, "#.##")) + " rangeRatio=" + (na(cbB1RangeRatio) ? "na" : str.tostring(cbB1RangeRatio, "#.##")) + " compressed=" + str.tostring(cbCompressed) + " maxBody=" + str.tostring(compMaxRatio, "#.##") + " maxRange=" + str.tostring(compMaxRangeRatio, "#.##") + " b1Body=" + (na(cbB1Body) ? "na" : str.tostring(cbB1Body, "#.#")) + " b1Range=" + (na(cbB1Range) ? "na" : str.tostring(cbB1Range, "#.#")) + " atr14=" + (na(atr14) ? "na" : str.tostring(atr14, "#.#")) + " brkShortAtr=" + (na(_l1) ? "na" : str.tostring((_l1 - close) / atr14, "#.##")) + " brkLongAtr=" + (na(_h1) ? "na" : str.tostring((close - _h1) / atr14, "#.##")) + " close=" + str.tostring(close, "#.##") + " ema8=" + str.tostring(ema8, "#.##") + " supAbove=" + str.tostring(cbActive and f_zone_beyond(-1, _h1, bearishZones)) + " demBelow=" + str.tostring(cbActive and f_zone_beyond(1, _l1, bullishZones)))
+        bull = utils.detect_bullish(htfHigh2, htfLow0, time_close, tvid, minZoneSize)
         if not na(bull)
             // Anchor at the saved 1m gap-detection bar (the impulse) when
             // available; otherwise fall back to htfTime0[1] (start of Candle
@@ -352,20 +689,35 @@ if isNewHtfBar and barstate.isconfirmed
             bx = box.new(bullLeft, bull.high, time, bull.low,
                  border_color=bullBorder, bgcolor=bullColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
-            lblT = label.new(time, bull.high, htfLabel + " - " + tvid + " - DT", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-            lblB = label.new(time, bull.low, htfLabel + " - " + tvid + " - DB", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
+            lblT = label.new(time, bull.high, htfLabel + " - " + tvid + " - DT - " + str.tostring(bull.high - bull.low, "#.#") + " pts", color=na, textcolor=zoneLabelTextColor,
+                 style=label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
+            lblB = label.new(time, bull.low, htfLabel + " - " + tvid + " - DB - " + str.tostring(bull.high - bull.low, "#.#") + " pts", color=na, textcolor=zoneLabelTextColor,
+                 style=label.style_label_lower_left, size=size.small, xloc=xloc.bar_time)
             array.push(bullishZones, bull)
             array.push(bullVis, ZoneVis.new(bx, lblT, lblB, na))
+            // Demand continuation breakout: compressed b1 + close above its MIDPOINT (break up) +
+            // FRESH (close within compMaxBreakAtr of the coil high, not stale far above) + close above
+            // the 8 EMA (trend) + a DEMAND zone BELOW the compression → trigger; stop at bull.high.
+            if cbCompressed and (bull.high - bull.low) >= cbMinZoneHeight and close > cbB1Mid and close > ema8 and (close - _h1) <= compMaxBreakAtr * atr14 and f_zone_beyond(1, _l1, bullishZones)
+                cbPendDir := 1
+                cbPendTvid := tvid
+                cbPendTime := time_close
+                cbPendZoneTvid := tvid
+                cbPendStop := bull.high
             if enableLogging
                 log.info(">>> ZONE DETECT bullish HTF tvid=" + tvid + " low=" + str.tostring(bull.low, "#.##") + " high=" + str.tostring(bull.high, "#.##") + " bullCount=" + str.tostring(array.size(bullishZones)))
+            if earlyConfirm and not visualOnly and f_seed_rev(bullState, 1, bull, low, high, ecSlopeDeg, ecMinDeg)
+                bullTrackingDetectTime := bull.detectTime
+                bullTrackingFormTime := bull.formTime
+                bullTrackingStartBar := bar_index
+                bullPendingSetupAlerted := false
+                bullSeededEC := true
             // FVGNEW alert + CSV log (replaces detector's emission)
             if not visualOnly
                 fvgNewBullPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(bull.high, "#.##") + "|" + str.tostring(bull.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
                 alert(fvgNewBullPayload, alert.freq_once_per_bar)
-                utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBullPayload, htfTime0)
-        bear = utils.detect_bearish(htfHigh0, htfLow2, htfTime0, tvid, minZoneSize)
+                utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBullPayload, time_close)
+        bear = utils.detect_bearish(htfHigh0, htfLow2, time_close, tvid, minZoneSize)
         if not na(bear)
             bearAnchor = na(pendingHtfBearDetectTime) ? htfTime0[1] : pendingHtfBearDetectTime
             bear.formTime := bearAnchor
@@ -373,18 +725,34 @@ if isNewHtfBar and barstate.isconfirmed
             bx = box.new(bearLeft, bear.high, time, bear.low,
                  border_color=bearBorder, bgcolor=bearColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
-            lblT = label.new(time, bear.high, htfLabel + " - " + tvid + " - ST", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-            lblB = label.new(time, bear.low, htfLabel + " - " + tvid + " - SB", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
+            lblT = label.new(time, bear.high, htfLabel + " - " + tvid + " - ST - " + str.tostring(bear.high - bear.low, "#.#") + " pts", color=na, textcolor=zoneLabelTextColor,
+                 style=label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
+            lblB = label.new(time, bear.low, htfLabel + " - " + tvid + " - SB - " + str.tostring(bear.high - bear.low, "#.#") + " pts", color=na, textcolor=zoneLabelTextColor,
+                 style=label.style_label_lower_left, size=size.small, xloc=xloc.bar_time)
             array.push(bearishZones, bear)
             array.push(bearVis, ZoneVis.new(bx, lblT, lblB, na))
+            // Supply continuation breakout: compressed b1 + close below its MIDPOINT (break down) +
+            // FRESH (close within compMaxBreakAtr of the coil low, not stale far below) + close below
+            // the 8 EMA (trend) + a SUPPLY zone ABOVE the compression → trigger; stop at bear.low.
+            if cbCompressed and (bear.high - bear.low) >= cbMinZoneHeight and close < cbB1Mid and close < ema8 and (_l1 - close) <= compMaxBreakAtr * atr14 and f_zone_beyond(-1, _h1, bearishZones)
+                cbPendDir := -1
+                cbPendTvid := tvid
+                cbPendTime := time_close
+                cbPendZoneTvid := tvid
+                cbPendStop := bear.low
             if enableLogging
                 log.info(">>> ZONE DETECT bearish HTF tvid=" + tvid + " low=" + str.tostring(bear.low, "#.##") + " high=" + str.tostring(bear.high, "#.##") + " bearCount=" + str.tostring(array.size(bearishZones)))
+            if earlyConfirm and not visualOnly and f_seed_rev(bearState, -1, bear, low, high, ecSlopeDeg, ecMinDeg)
+                bearTrackingDetectTime := bear.detectTime
+                bearTrackingFormTime := bear.formTime
+                bearTrackingStartBar := bar_index
+                bearPendingSetupAlerted := false
+                bearSeededEC := true
             if not visualOnly
                 fvgNewBearPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(bear.high, "#.##") + "|" + str.tostring(bear.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
                 alert(fvgNewBearPayload, alert.freq_once_per_bar)
-                utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBearPayload, htfTime0)
+                utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBearPayload, time_close)
+
 
 // 5m zones — visual context only, not used for trade detection.
 // Suppressed when source TF == 5m (would duplicate the main HTF zones).
@@ -392,7 +760,7 @@ if show5mZones and htfInput != "5" and isNew5mBar and barstate.isconfirmed
     expected5mSpanMs = 5 * 60 * 1000 * 3
     isSession5mGap = (m5Time0 - m5Time2) > expected5mSpanMs * 2
     if not isSession5mGap
-        tvid5 = utils.generate_tvid_seeded(float(m5Time0))
+        tvid5 = utils.generate_tvid_seeded(float(m5CloseTime))
         bull5 = utils.detect_bullish(m5High2, m5Low0, m5Time0, tvid5, minZoneSize)
         if not na(bull5)
             bull5Anchor = na(pending5mBullDetectTime) ? m5Time0[1] : pending5mBullDetectTime
@@ -401,9 +769,9 @@ if show5mZones and htfInput != "5" and isNew5mBar and barstate.isconfirmed
                  border_color=bullBorder, bgcolor=bullColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
             lblT = label.new(time, bull5.high, "5m - " + tvid5 + " - DT", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
+                 style=label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
             lblB = label.new(time, bull5.low, "5m - " + tvid5 + " - DB", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
+                 style=label.style_label_lower_left, size=size.small, xloc=xloc.bar_time)
             array.push(bull5mZones, bull5)
             array.push(bull5mVis, ZoneVis.new(bx, lblT, lblB, na))
             if enableLogging
@@ -416,9 +784,9 @@ if show5mZones and htfInput != "5" and isNew5mBar and barstate.isconfirmed
                  border_color=bearBorder, bgcolor=bearColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
             lblT = label.new(time, bear5.high, "5m - " + tvid5 + " - ST", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
+                 style=label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
             lblB = label.new(time, bear5.low, "5m - " + tvid5 + " - SB", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
+                 style=label.style_label_lower_left, size=size.small, xloc=xloc.bar_time)
             array.push(bear5mZones, bear5)
             array.push(bear5mVis, ZoneVis.new(bx, lblT, lblB, na))
             if enableLogging
@@ -430,7 +798,7 @@ if show15mZones and htfInput != "15" and isNew15mBar and barstate.isconfirmed
     expected15mSpanMs = 15 * 60 * 1000 * 3
     isSession15mGap = (m15Time0 - m15Time2) > expected15mSpanMs * 2
     if not isSession15mGap
-        tvid15 = utils.generate_tvid_seeded(float(m15Time0))
+        tvid15 = utils.generate_tvid_seeded(float(m15CloseTime))
         bull15 = utils.detect_bullish(m15High2, m15Low0, m15Time0, tvid15, minZoneSize)
         if not na(bull15)
             bull15Anchor = na(pending15mBullDetectTime) ? m15Time0[1] : pending15mBullDetectTime
@@ -439,9 +807,9 @@ if show15mZones and htfInput != "15" and isNew15mBar and barstate.isconfirmed
                  border_color=bullBorder, bgcolor=bullColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
             lblT = label.new(time, bull15.high, "15m - " + tvid15 + " - DT", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
+                 style=label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
             lblB = label.new(time, bull15.low, "15m - " + tvid15 + " - DB", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
+                 style=label.style_label_lower_left, size=size.small, xloc=xloc.bar_time)
             array.push(bull15mZones, bull15)
             array.push(bull15mVis, ZoneVis.new(bx, lblT, lblB, na))
             if enableLogging
@@ -454,9 +822,9 @@ if show15mZones and htfInput != "15" and isNew15mBar and barstate.isconfirmed
                  border_color=bearBorder, bgcolor=bearColor, border_width=1,
                  extend=extend.right, xloc=xloc.bar_time)
             lblT = label.new(time, bear15.high, "15m - " + tvid15 + " - ST", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
+                 style=label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
             lblB = label.new(time, bear15.low, "15m - " + tvid15 + " - SB", color=na, textcolor=zoneLabelTextColor,
-                 style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
+                 style=label.style_label_lower_left, size=size.small, xloc=xloc.bar_time)
             array.push(bear15mZones, bear15)
             array.push(bear15mVis, ZoneVis.new(bx, lblT, lblB, na))
             if enableLogging
@@ -483,13 +851,6 @@ var box pending15mBearBx   = na
 var box formingBullBx      = na
 var box formingBearBx      = na
 
-// Pending zone boundary labels (mirror confirmed-zone labels with " - Pending"
-// suffix). One pair (top/bottom) per pending box.
-var label pendingHtfBullLblT = na
-var label pendingHtfBullLblB = na
-var label pendingHtfBearLblT = na
-var label pendingHtfBearLblB = na
-
 f_clear_box(box bx) =>
     if not na(bx)
         box.delete(bx)
@@ -500,6 +861,11 @@ f_clear_label(label lbl) =>
         label.delete(lbl)
     label(na)
 
+f_clear_line(line ln) =>
+    if not na(ln)
+        line.delete(ln)
+    line(na)
+
 // Clear intra-bar the moment the HTF boundary fires — don't wait for chart
 // bar close, otherwise the pending and confirmed boxes both render for one
 // 1m bar after the HTF rolls.
@@ -509,13 +875,13 @@ f_clear_label(label lbl) =>
 if isNewHtfBar
     pendingHtfBullBx := f_clear_box(pendingHtfBullBx)
     pendingHtfBearBx := f_clear_box(pendingHtfBearBx)
-    pendingHtfBullLblT := f_clear_label(pendingHtfBullLblT)
-    pendingHtfBullLblB := f_clear_label(pendingHtfBullLblB)
-    pendingHtfBearLblT := f_clear_label(pendingHtfBearLblT)
-    pendingHtfBearLblB := f_clear_label(pendingHtfBearLblB)
     pendingHtfBullDetectTime := na
     pendingHtfBearDetectTime := na
     pendingHtfTvid := na
+    fBar2Level  := f_clear_line(fBar2Level)
+    fBar2Lbl    := f_clear_label(fBar2Lbl)
+    fBar0Level  := f_clear_line(fBar0Level)
+    fBar0Lbl    := f_clear_label(fBar0Lbl)
 if isNew5mBar
     pending5mBullBx := f_clear_box(pending5mBullBx)
     pending5mBearBx := f_clear_box(pending5mBearBx)
@@ -527,6 +893,17 @@ if isNew15mBar
     pending15mBullDetectTime := na
     pending15mBearDetectTime := na
 
+// ---- rolling 3-bar window tracking (for the source-bar role grid) ----
+// timeframe.change marks the first CHART bar of each source period — the clean,
+// lag-free boundary at which the roles roll forward: bar 0 -> bar 1 -> bar 2.
+isNewFormPeriod = timeframe.change(htfInput)
+if isNewFormPeriod and (na(periodB0Start) or time != periodB0Start)
+    periodB2Start := periodB1Start
+    periodB1Start := periodB0Start
+    periodB0Start := time
+gridHi   = ta.highest(high, formBars * 3 + 2)
+gridLo   = ta.lowest(low,  formBars * 3 + 2)
+
 // On historical bars, evaluate once per bar close. On the live developing bar,
 // evaluate every tick so the pending preview tracks higher-TF price action
 // without waiting for the chart bar to close.
@@ -537,61 +914,91 @@ if barstate.isconfirmed or barstate.islast
         // and stash it. Subsequent ticks read the stashed value so the label
         // text and the table cell stay in lockstep.
         if na(pendingHtfTvid)
-            pendingHtfTvid := utils.generate_tvid_seeded(float(htfTime0))
-        bullGapH = close - htfHigh1
+            pendingHtfTvid := utils.generate_tvid_seeded(float(devCloseTime))
+        // Developing edge = b0's running extreme on the GAP-FACING side (computed once in the
+        // HTF aggregation: _curLo / _curHi), NOT the close. This matches the committed FVG:
+        // demand needs b0.low > b2.high, supply needs b0.high < b2.low — so a forming zone
+        // shows only when a real gap exists (a close-based edge drew phantom zones that the
+        // bar's high/low had already overlapped, e.g. zone 1200).
+        // Demand: gap between b0's running LOW (_curLo) and bar 2's high wall (htfHigh1).
+        bullGapH = _curLo - htfHigh1
         if not na(htfHigh1) and bullGapH >= minZoneSize
             if na(pendingHtfBullDetectTime)
                 pendingHtfBullDetectTime := time
             if na(pendingHtfBullBx)
-                pendingHtfBullBx := box.new(pendingHtfBullDetectTime, close, time, htfHigh1,
+                pendingHtfBullBx := box.new(pendingHtfBullDetectTime, _curLo, time, htfHigh1,
                      border_color=bullBorder, bgcolor=color.new(color.green, 92),
                      border_width=1, border_style=line.style_dashed,
                      extend=extend.right, xloc=xloc.bar_time)
-                pendingHtfBullLblT := label.new(time, close, htfLabel + " - " + pendingHtfTvid + " - DT", color=na, textcolor=zoneLabelPendingTextColor,
-                     style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-                pendingHtfBullLblB := label.new(time, htfHigh1, htfLabel + " - " + pendingHtfTvid + " - DB", color=na, textcolor=zoneLabelPendingTextColor,
-                     style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
             else
-                box.set_top(pendingHtfBullBx, close)
+                box.set_top(pendingHtfBullBx, _curLo)
                 box.set_right(pendingHtfBullBx, time)
-                label.set_xy(pendingHtfBullLblT, time, close)
-                label.set_xy(pendingHtfBullLblB, time, htfHigh1)
         else
-            bullFilled = not na(htfHigh1) and close <= htfHigh1
+            bullFilled = not na(htfHigh1) and _curLo <= htfHigh1
             pendingHtfBullBx := f_clear_box(pendingHtfBullBx)
-            pendingHtfBullLblT := f_clear_label(pendingHtfBullLblT)
-            pendingHtfBullLblB := f_clear_label(pendingHtfBullLblB)
             if bullFilled
                 pendingHtfBullDetectTime := na
-        bearGapH = htfLow1 - close
+        // Supply: gap between bar 2's low wall (htfLow1) and b0's running HIGH (_curHi).
+        bearGapH = htfLow1 - _curHi
         if not na(htfLow1) and bearGapH >= minZoneSize
-            // Latch first qualifying appearance; persists through SHRANK (gap dips
-            // below minZoneSize but close stays below htfLow1 — same zone wobbling)
-            // so the formation time is stable. Reset only on full fill (below) or
-            // new HTF bar. The box anchors its left edge to this latched time.
+            // Latch first qualifying appearance; persists through SHRANK (gap dips below
+            // minZoneSize but _curHi stays below htfLow1 — same zone wobbling) so the
+            // formation time is stable. Reset only on full fill (below) or new HTF bar.
             if na(pendingHtfBearDetectTime)
                 pendingHtfBearDetectTime := time
             if na(pendingHtfBearBx)
-                pendingHtfBearBx := box.new(pendingHtfBearDetectTime, htfLow1, time, close,
+                pendingHtfBearBx := box.new(pendingHtfBearDetectTime, htfLow1, time, _curHi,
                      border_color=bearBorder, bgcolor=color.new(color.red, 92),
                      border_width=1, border_style=line.style_dashed,
                      extend=extend.right, xloc=xloc.bar_time)
-                pendingHtfBearLblT := label.new(time, htfLow1, htfLabel + " - " + pendingHtfTvid + " - ST", color=na, textcolor=zoneLabelPendingTextColor,
-                     style=label.style_label_upper_right, size=size.small, xloc=xloc.bar_time)
-                pendingHtfBearLblB := label.new(time, close, htfLabel + " - " + pendingHtfTvid + " - SB", color=na, textcolor=zoneLabelPendingTextColor,
-                     style=label.style_label_lower_right, size=size.small, xloc=xloc.bar_time)
             else
-                box.set_bottom(pendingHtfBearBx, close)
+                box.set_bottom(pendingHtfBearBx, _curHi)
                 box.set_right(pendingHtfBearBx, time)
-                label.set_xy(pendingHtfBearLblT, time, htfLow1)
-                label.set_xy(pendingHtfBearLblB, time, close)
         else
-            bearFilled = not na(htfLow1) and close >= htfLow1
+            bearFilled = not na(htfLow1) and _curHi >= htfLow1
             pendingHtfBearBx := f_clear_box(pendingHtfBearBx)
-            pendingHtfBearLblT := f_clear_label(pendingHtfBearLblT)
-            pendingHtfBearLblB := f_clear_label(pendingHtfBearLblB)
             if bearFilled
                 pendingHtfBearDetectTime := na
+        // ---- live formation lens: whenever a forming zone box exists, draw its two
+        // boundaries as dotted level lines back to the bars that set them — bar 2's
+        // wall (fixed, blue) and bar 0's developing edge (the gap-facing running extreme,
+        // orange) — each labeled with its price on the OUTSIDE of the zone. gray = bar 1.
+        if showFvgDebug and barstate.islast and not na(periodB2Start) and (not na(pendingHtfBullBx) or not na(pendingHtfBearBx))
+            isDemNow = not na(pendingHtfBullBx)
+            wallY = isDemNow ? htfHigh1 : htfLow1
+            edgeY = isDemNow ? _curLo : _curHi
+            fBar2Level := f_clear_line(fBar2Level)
+            fBar2Lbl   := f_clear_label(fBar2Lbl)
+            fBar0Level := f_clear_line(fBar0Level)
+            fBar0Lbl   := f_clear_label(fBar0Lbl)
+            b0Right = periodB0Start + htfSeconds * 1000
+            fBar2Level := line.new(periodB2Start, wallY, b0Right, wallY, xloc=xloc.bar_time, color=color.new(color.blue, 20), style=line.style_solid, width=2)
+            fBar0Level := line.new(periodB0Start, edgeY, b0Right, edgeY, xloc=xloc.bar_time, color=color.new(color.orange, 10), style=line.style_solid, width=2)
+            fBar2Lbl   := label.new(b0Right, wallY, "b2 " + str.tostring(wallY, "#.##"), color=na, textcolor=color.blue, style=isDemNow ? label.style_label_upper_left : label.style_label_lower_left, size=size.small, xloc=xloc.bar_time)
+            fBar0Lbl   := label.new(b0Right, edgeY, "b0 " + str.tostring(edgeY, "#.##"), color=na, textcolor=color.orange, style=isDemNow ? label.style_label_lower_left : label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
+        else
+            fBar2Level := f_clear_line(fBar2Level)
+            fBar2Lbl   := f_clear_label(fBar2Lbl)
+            fBar0Level := f_clear_line(fBar0Level)
+            fBar0Lbl   := f_clear_label(fBar0Lbl)
+
+    // ---- source-bar role grid (A): wash + label the rolling 3-bar window ----
+    // Shows which chart bars compose each source bar and how the roles roll as
+    // time unfolds. bar 0 (forming) spans into the future to its full slot.
+    if showFvgDebug and showFormGrid and barstate.islast and not na(periodB0Start)
+        b0End = periodB0Start + htfSeconds * 1000
+        gridBar0Box := f_clear_box(gridBar0Box)
+        gridBar0Box := box.new(periodB0Start, gridHi, b0End, gridLo, border_color=na, bgcolor=color.new(color.orange, 92), xloc=xloc.bar_time)
+        gridBar1Box := f_clear_box(gridBar1Box)
+        if not na(periodB1Start)
+            gridBar1Box := box.new(periodB1Start, gridHi, periodB0Start, gridLo, border_color=na, bgcolor=color.new(color.gray, 92), xloc=xloc.bar_time)
+        gridBar2Box := f_clear_box(gridBar2Box)
+        if not na(periodB2Start)
+            gridBar2Box := box.new(periodB2Start, gridHi, periodB1Start, gridLo, border_color=na, bgcolor=color.new(color.blue, 94), xloc=xloc.bar_time)
+    else if barstate.islast
+        gridBar0Box := f_clear_box(gridBar0Box)
+        gridBar1Box := f_clear_box(gridBar1Box)
+        gridBar2Box := f_clear_box(gridBar2Box)
 
     // ---- 5m overlay ----
     if show5mZones and htfInput != "5"
@@ -678,7 +1085,6 @@ if barstate.isconfirmed or barstate.islast
 f_retire_zone(box bx, box penBox, label lblT, label lblB, float zLow, float zHigh, bool isSupply, bool keepFilled) =>
     if not na(penBox)
         box.delete(penBox)
-    label.delete(lblT)
     label.delete(lblB)
     if keepFilled
         box.set_top(bx, zHigh)
@@ -689,7 +1095,17 @@ f_retire_zone(box bx, box penBox, label lblT, label lblB, float zLow, float zHig
         box.set_bgcolor(bx, isSupply ? color.new(color.red, 95) : color.new(color.green, 95))
         array.push(filledBoxes, bx)
         array.push(filledBoxDays, tradingDayCount)
+        // Keep the top label (TVID + boundary + size) when toggled on; push na
+        // otherwise so filledLabels stays index-aligned with filledBoxes for pruning.
+        // Positioning is owned by the barstate.islast loop below, which tracks ALL labels
+        // (filled + live) to the last confirmed candle so they read in clear space.
+        if showFilledLabels
+            array.push(filledLabels, lblT)
+        else
+            label.delete(lblT)
+            array.push(filledLabels, na)
     else
+        label.delete(lblT)
         box.delete(bx)
 
 // ============================================================================
@@ -713,6 +1129,8 @@ if barstate.isconfirmed or barstate.islast
                 else
                     box.set_bottom(v.penBox, z.deepest)
             if justFilled
+                if bullState.alertActive and z.low == bullState.alertZoneLow and z.high == bullState.alertZoneHigh
+                    bullAlertZoneFillTime := time_close
                 // FVGFILL alert + CSV log (replaces detector's emission)
                 if not visualOnly
                     fvgFillBullPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
@@ -755,6 +1173,8 @@ if barstate.isconfirmed or barstate.islast
                 else
                     box.set_top(v.penBox, z.deepest)
             if justFilled
+                if bearState.alertActive and z.low == bearState.alertZoneLow and z.high == bearState.alertZoneHigh
+                    bearAlertZoneFillTime := time_close
                 if not visualOnly
                     fvgFillBearPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
                     alert(fvgFillBearPayload, alert.freq_once_per_bar)
@@ -881,6 +1301,7 @@ if barstate.islast and not _runInitLogged
     log.info(">>> SCRIPT RUN INIT runStartedAt=" + runStartIso + " latestBarTime=" + str.format_time(time, "yyyy-MM-dd HH:mm:ss", "America/Los_Angeles") + " barIndex=" + str.tostring(bar_index) + " ticker=" + syminfo.ticker + " chartTf=" + chartTfLabel + " htfInput=" + htfInput + " minZoneSize=" + str.tostring(minZoneSize, "#.##") + " fvgFillPct=" + str.tostring(fvgFillPct, "#.##") + " revZoneEntry=" + str.tostring(revZoneEntry, "#.##") + " alertOnPending=" + str.tostring(alertOnPending) + " pendingAlertPerSetup=" + str.tostring(pendingAlertPerSetup) + " pointScale=" + str.tostring(pointScale, "#.##"))
     _runInitLogged := true
 
+
 if barstate.isconfirmed and not visualOnly
     // --- Native-chart-bar kernel ------------------------------------------
     // Runs once per CLOSED chart bar (no 1m sub-bars / request.security_lower_tf)
@@ -893,6 +1314,133 @@ if barstate.isconfirmed and not visualOnly
     bConfirmTime = time_close  // chart-bar close (any TF); confirm known at bar close
 
     prevClose = na(prevLtfClose) ? bClose : prevLtfClose
+
+    // Deferred fill — a confirm last bar acts HERE at this bar's open (the bar the
+    // trade actually opens on ≈ Keryx's market fill). EVERY fired alert draws a
+    // triangle (marker). A flat/opposite alert is TAKEN as a trade (flip-closing an
+    // open opposite at this fill); a same-direction alert while a trade is open is a
+    // marker only. Taken/flip decided on the state AT FILL (the open trade may have
+    // already hit TP/SL since the confirm bar).
+    if pendBull or pendBear or cbPendDir != 0
+        fillPx = open
+        oppBlockBull = oppZoneGate and f_opp_zone_block(1, fillPx, bearishZones, oppZoneProximity, oppZoneMinDepth)
+        oppBlockBear = oppZoneGate and f_opp_zone_block(-1, fillPx, bullishZones, oppZoneProximity, oppZoneMinDepth)
+        // Zone-distance gate — distance to the NEAREST same-side zone (live scan, not the tracker's
+        // engaged zone, which can be a higher zone price never reached). Applies to EVERY trade. NO EC
+        // exemption: a genuinely-close EC trade has a near zone → small distance → passes on its own
+        // (stays aqua + taken); a far "EC" reversal off no nearby zone is exactly what must block.
+        // na (no same-side zone near the confirm) → blocked as unanchored (flip to allow-on-na if it
+        // over-blocks).
+        distRefBull = zoneDistGate ? f_zone_dist(1, fillPx, bullishZones) : 0.0
+        distRefBear = zoneDistGate ? f_zone_dist(-1, fillPx, bearishZones) : 0.0
+        distBlockBull = zoneDistGate and (na(distRefBull) or distRefBull > zoneDistMax)
+        distBlockBear = zoneDistGate and (na(distRefBear) or distRefBear > zoneDistMax)
+        distReasonBull = na(distRefBull) ? "Blocked: no demand zone near confirm" : "Blocked: confirmed " + str.tostring(distRefBull, "#.#") + " pts past nearest demand zone (max " + str.tostring(zoneDistMax, "#") + ")"
+        distReasonBear = na(distRefBear) ? "Blocked: no supply zone near confirm" : "Blocked: confirmed " + str.tostring(distRefBear, "#.#") + " pts past nearest supply zone (max " + str.tostring(zoneDistMax, "#") + ")"
+        // "Would otherwise be taken" — slot + window allow it; the quality gates below may still block.
+        takeableBull = curTradeDir != 1
+        takeableBear = curTradeDir != -1
+        // Single block-reason resolution (precedence top→down). ALL blocks draw yellow; the reason is
+        // the triangle's hover tooltip. Only a would-be-taken alert can be "blocked" (a same-dir /
+        // window marker skips regardless and stays green/aqua). ADD A NEW GATE as one more ternary
+        // branch here — color/take/skip-log all derive from this one string, nothing else changes.
+        blockReasonBull = not takeableBull ? "" : oppBlockBull ? "Blocked: into opposing supply zone in path" : distBlockBull ? distReasonBull : ""
+        blockReasonBear = not takeableBear ? "" : oppBlockBear ? "Blocked: into opposing demand zone in path" : distBlockBear ? distReasonBear : ""
+        blockedBull = str.length(blockReasonBull) > 0
+        blockedBear = str.length(blockReasonBear) > 0
+        openedThisBar = false
+        if pendBull
+            f_tri(1, blockedBull ? color.yellow : bullAlertWasEC ? color.aqua : color.green, blockReasonBull)
+            if takeableBull and not blockedBull
+                wasFlip = curTradeDir == -1
+                if wasFlip
+                    lastClosed := f_close_trade(curTradeDir, curTradeEntry, curTradeOpenBar, fillPx, curTradeTvid, curTradeConfirmTime, "Flip", curTradeZoneTvid, curTradeWasEC, curTradeWasCBO)
+                    totalPnlPts := totalPnlPts + lastClosed.pts
+                    tradeWins := tradeWins + (lastClosed.pts >= 0 ? 1 : 0)
+                    tradeLosses := tradeLosses + (lastClosed.pts >= 0 ? 0 : 1)
+                curTradeDir     := 1
+                curTradeEntry   := fillPx
+                curTradeOpenBar := bar_index
+                curTradeConfirmTime := bullAlertCommitTime
+                curTradeTvid    := bullAlertId
+                curTradeZoneTvid := bullAlertZoneTvid
+                curTradeWasEC := bullAlertWasEC
+                curTradeWasCBO := false
+                curTradeSlPts  := slPoints
+                firstTradeTime  := na(firstTradeTime) ? bullAlertCommitTime : firstTradeTime
+                openedThisBar   := true
+                if enableLogging
+                    log.info(">>> FILL TAKEN dir=1 entry=" + str.tostring(fillPx, "#.##") + (wasFlip ? " (flip from short)" : ""))
+            else if enableLogging
+                log.info(">>> FILL SKIPPED dir=1 reason=" + (not takeableBull ? "same-dir" : blockReasonBull))
+        if pendBear
+            f_tri(-1, blockedBear ? color.yellow : bearAlertWasEC ? color.aqua : color.red, blockReasonBear)
+            if takeableBear and not blockedBear
+                wasFlip = curTradeDir == 1
+                if wasFlip
+                    lastClosed := f_close_trade(curTradeDir, curTradeEntry, curTradeOpenBar, fillPx, curTradeTvid, curTradeConfirmTime, "Flip", curTradeZoneTvid, curTradeWasEC, curTradeWasCBO)
+                    totalPnlPts := totalPnlPts + lastClosed.pts
+                    tradeWins := tradeWins + (lastClosed.pts >= 0 ? 1 : 0)
+                    tradeLosses := tradeLosses + (lastClosed.pts >= 0 ? 0 : 1)
+                curTradeDir     := -1
+                curTradeEntry   := fillPx
+                curTradeOpenBar := bar_index
+                curTradeConfirmTime := bearAlertCommitTime
+                curTradeTvid    := bearAlertId
+                curTradeZoneTvid := bearAlertZoneTvid
+                curTradeWasEC := bearAlertWasEC
+                curTradeWasCBO := false
+                curTradeSlPts  := slPoints
+                firstTradeTime  := na(firstTradeTime) ? bearAlertCommitTime : firstTradeTime
+                openedThisBar   := true
+                if enableLogging
+                    log.info(">>> FILL TAKEN dir=-1 entry=" + str.tostring(fillPx, "#.##") + (wasFlip ? " (flip from long)" : ""))
+            else if enableLogging
+                log.info(">>> FILL SKIPPED dir=-1 reason=" + (not takeableBear ? "same-dir" : blockReasonBear))
+        // Compression-breakout (Phase A) fill — single-slot, PURPLE triangle, tagged wasCBO. Bypasses
+        // the reversal opp/dist gates (CB has its own compression/structure gates). Takes only if the
+        // slot is free this bar (a reversal fill takes precedence) and not same-dir / in-window.
+        if cbPendDir != 0
+            f_tri(cbPendDir, color.purple, "")
+            if not openedThisBar and curTradeDir != cbPendDir
+                cbWasFlip = curTradeDir == -cbPendDir
+                if cbWasFlip
+                    lastClosed := f_close_trade(curTradeDir, curTradeEntry, curTradeOpenBar, fillPx, curTradeTvid, curTradeConfirmTime, "Flip", curTradeZoneTvid, curTradeWasEC, curTradeWasCBO)
+                    totalPnlPts := totalPnlPts + lastClosed.pts
+                    tradeWins := tradeWins + (lastClosed.pts >= 0 ? 1 : 0)
+                    tradeLosses := tradeLosses + (lastClosed.pts >= 0 ? 0 : 1)
+                curTradeDir     := cbPendDir
+                curTradeEntry   := fillPx
+                curTradeOpenBar := bar_index
+                curTradeConfirmTime := cbPendTime
+                curTradeTvid    := cbPendTvid
+                curTradeZoneTvid := cbPendZoneTvid
+                curTradeWasEC := false
+                curTradeWasCBO := true
+                cbZoneDist = cbPendDir == 1 ? fillPx - (cbPendStop - cbStopBuffer) : (cbPendStop + cbStopBuffer) - fillPx
+                curTradeSlPts  := (not cbUseSpecificStop or na(cbPendStop) or cbZoneDist <= 0) ? slPoints : math.min(slPoints, cbZoneDist)
+                firstTradeTime  := na(firstTradeTime) ? cbPendTime : firstTradeTime
+                openedThisBar   := true
+                if enableLogging
+                    log.info(">>> CB FILL TAKEN dir=" + str.tostring(cbPendDir) + " entry=" + str.tostring(fillPx, "#.##") + " slPts=" + str.tostring(curTradeSlPts, "#.##") + " zoneBoundary=" + str.tostring(cbPendStop, "#.##") + (cbWasFlip ? " (flip)" : ""))
+            else if enableLogging
+                log.info(">>> CB FILL SKIPPED dir=" + str.tostring(cbPendDir) + " reason=" + (openedThisBar ? "slot-taken" : "same-dir"))
+            cbPendDir := 0
+        pendBull := false
+        pendBear := false
+        // Draw the active trade's entry/SL/TP lines from the fill (replaces any
+        // prior trade's lines on a flip).
+        if openedThisBar and showTradeVisuals
+            if not na(tEntryLine)
+                line.delete(tEntryLine)
+            if not na(tSlLine)
+                line.delete(tSlLine)
+            if not na(tTpLine)
+                line.delete(tTpLine)
+            entClr = curTradeDir == 1 ? longEntryColor : shortEntryColor
+            tEntryLine := line.new(bar_index, curTradeEntry, bar_index + 1, curTradeEntry, color=entClr, width=2, extend=extend.right)
+            tSlLine := line.new(bar_index, curTradeEntry - curTradeDir * curTradeSlPts, bar_index + 1, curTradeEntry - curTradeDir * curTradeSlPts, color=color.red, width=2, extend=extend.right)
+            tTpLine := line.new(bar_index, curTradeEntry + curTradeDir * tpPoints, bar_index + 1, curTradeEntry + curTradeDir * tpPoints, color=color.green, width=2, extend=extend.right)
 
     // ================================================================
     // BULLISH STATE — demand zone tracking, runs independently of bear.
@@ -913,6 +1461,7 @@ if barstate.isconfirmed and not visualOnly
                     break
         bullTrackingStartBar := bar_index
         bullPendingSetupAlerted := false
+        bullSeededEC := false
         if enableLogging
             log.info(">>> TRY_ENTER ok dir=1 zoneTvid=" + bullState.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(bullState.zoneLow, "#.##") + " zoneHigh=" + str.tostring(bullState.zoneHigh, "#.##") + " extreme=" + str.tostring(bullState.extreme, "#.##"))
     if bullDirBefore == 0 and bullState.dir == 0 and enableLogging and array.size(bullishZones) > 0
@@ -920,7 +1469,7 @@ if barstate.isconfirmed and not visualOnly
             z = array.get(bullishZones, zi)
             if not z.filled and (z.high - z.low) >= minZoneSize
                 bullThreshold = z.high - revZoneEntry
-                if bLow > bullThreshold and (bLow - bullThreshold) <= 2.0 * pointScale
+                if bLow > bullThreshold and (bLow - bullThreshold) <= missLogWindow
                     log.info(">>> ENTRY MISS dir=1 zoneTvid=" + z.tvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " bLow=" + str.tostring(bLow, "#.##") + " threshold=" + str.tostring(bullThreshold, "#.##") + " missBy=" + str.tostring(bLow - bullThreshold, "#.##") + " zoneLow=" + str.tostring(z.low, "#.##") + " zoneHigh=" + str.tostring(z.high, "#.##"))
                     break
 
@@ -960,12 +1509,18 @@ if barstate.isconfirmed and not visualOnly
         if not na(bullExtremeLine)
             line.delete(bullExtremeLine)
             bullExtremeLine := na
+        if not na(bullTpLine)
+            line.delete(bullTpLine)
+            bullTpLine := na
         if not na(bullEntryLbl)
             label.delete(bullEntryLbl)
             bullEntryLbl := na
         if not na(bullExtremeLbl)
             label.delete(bullExtremeLbl)
             bullExtremeLbl := na
+        if not na(bullTpLbl)
+            label.delete(bullTpLbl)
+            bullTpLbl := na
         if not na(bullAlertMarker)
             label.delete(bullAlertMarker)
             bullAlertMarker := na
@@ -975,6 +1530,8 @@ if barstate.isconfirmed and not visualOnly
         bullAlertDetectTime := bullTrackingDetectTime
         bullAlertFormTime := bullTrackingFormTime
         bullAlertCommitTime := bConfirmTime
+        bullAlertZoneTvid := bullState.alertTvid
+        bullAlertWasEC := bullSeededEC
         bullTrackingDetectTime := na
         bullTrackingFormTime := na
         if enableLogging
@@ -986,15 +1543,13 @@ if barstate.isconfirmed and not visualOnly
         bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + str.tostring(bullState.alertZoneLow, "#.##") + "|" + str.tostring(bullState.alertZoneHigh, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + str.tostring(bullRevAgeMin) + "|" + runStartIso
         alert(bullRevPayload, alert.freq_once_per_bar)
         utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bConfirmTime)
-        bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry,
-             color=longEntryColor, width=2, extend=extend.right)
-        bullExtremeLine := line.new(bar_index, bullState.alertExtreme, bar_index + 1, bullState.alertExtreme,
-             color=extremeColor, width=2, extend=extend.right)
-        bullRiskSpan = math.abs(bullState.alertEntry - bullState.alertExtreme)
-        bullMarkerOffset = math.min(2 * pointScale, bullRiskSpan * 0.4)
-        bullMarkerY = bullState.alertEntry - bullMarkerOffset
-        bullAlertMarker := label.new(bar_index, bullMarkerY, "↑",
-             color=color.new(color.green, 60), textcolor=#006400, style=label.style_label_up, size=size.normal)
+        // Mark a bull alert fired; the fill block (next bar) draws its triangle and
+        // decides take/flip/marker-only against the single trade slot. A long confirm
+        // closes any open short → drop the short's ACTIVE flag now (≤1 active).
+        pendBull := true
+        if bearState.alertActive
+            bearState.alertActive := false
+        bullAlertZoneFillTime := na
 
     // ================================================================
     // BEARISH STATE — supply zone tracking, runs independently of bull.
@@ -1014,6 +1569,7 @@ if barstate.isconfirmed and not visualOnly
                     break
         bearTrackingStartBar := bar_index
         bearPendingSetupAlerted := false
+        bearSeededEC := false
         if enableLogging
             log.info(">>> TRY_ENTER ok dir=-1 zoneTvid=" + bearState.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(bearState.zoneLow, "#.##") + " zoneHigh=" + str.tostring(bearState.zoneHigh, "#.##") + " extreme=" + str.tostring(bearState.extreme, "#.##"))
     if bearDirBefore == 0 and bearState.dir == 0 and enableLogging and array.size(bearishZones) > 0
@@ -1021,7 +1577,7 @@ if barstate.isconfirmed and not visualOnly
             z = array.get(bearishZones, zi)
             if not z.filled and (z.high - z.low) >= minZoneSize
                 bearThreshold = z.low + revZoneEntry
-                if bHigh < bearThreshold and (bearThreshold - bHigh) <= 2.0 * pointScale
+                if bHigh < bearThreshold and (bearThreshold - bHigh) <= missLogWindow
                     log.info(">>> ENTRY MISS dir=-1 zoneTvid=" + z.tvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " bHigh=" + str.tostring(bHigh, "#.##") + " threshold=" + str.tostring(bearThreshold, "#.##") + " missBy=" + str.tostring(bearThreshold - bHigh, "#.##") + " zoneLow=" + str.tostring(z.low, "#.##") + " zoneHigh=" + str.tostring(z.high, "#.##"))
                     break
 
@@ -1061,12 +1617,18 @@ if barstate.isconfirmed and not visualOnly
         if not na(bearExtremeLine)
             line.delete(bearExtremeLine)
             bearExtremeLine := na
+        if not na(bearTpLine)
+            line.delete(bearTpLine)
+            bearTpLine := na
         if not na(bearEntryLbl)
             label.delete(bearEntryLbl)
             bearEntryLbl := na
         if not na(bearExtremeLbl)
             label.delete(bearExtremeLbl)
             bearExtremeLbl := na
+        if not na(bearTpLbl)
+            label.delete(bearTpLbl)
+            bearTpLbl := na
         if not na(bearAlertMarker)
             label.delete(bearAlertMarker)
             bearAlertMarker := na
@@ -1076,6 +1638,8 @@ if barstate.isconfirmed and not visualOnly
         bearAlertDetectTime := bearTrackingDetectTime
         bearAlertFormTime := bearTrackingFormTime
         bearAlertCommitTime := bConfirmTime
+        bearAlertZoneTvid := bearState.alertTvid
+        bearAlertWasEC := bearSeededEC
         bearTrackingDetectTime := na
         bearTrackingFormTime := na
         if enableLogging
@@ -1087,74 +1651,77 @@ if barstate.isconfirmed and not visualOnly
         bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + str.tostring(bearState.alertZoneLow, "#.##") + "|" + str.tostring(bearState.alertZoneHigh, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + str.tostring(bearRevAgeMin) + "|" + runStartIso
         alert(bearRevPayload, alert.freq_once_per_bar)
         utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bConfirmTime)
-        bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry,
-             color=shortEntryColor, width=2, extend=extend.right)
-        bearExtremeLine := line.new(bar_index, bearState.alertExtreme, bar_index + 1, bearState.alertExtreme,
-             color=extremeColor, width=2, extend=extend.right)
-        bearRiskSpan = math.abs(bearState.alertEntry - bearState.alertExtreme)
-        bearMarkerOffset = math.min(2 * pointScale, bearRiskSpan * 0.4)
-        bearMarkerY = bearState.alertEntry + bearMarkerOffset
-        bearAlertMarker := label.new(bar_index, bearMarkerY, "↓",
-             color=color.new(color.green, 60), textcolor=color.red, style=label.style_label_down, size=size.normal)
+        // Mark a bear alert fired; the fill block (next bar) draws its triangle and
+        // decides take/flip/marker-only against the single trade slot. A short confirm
+        // closes any open long → drop the long's ACTIVE flag now (≤1 active).
+        pendBear := true
+        if bullState.alertActive
+            bullState.alertActive := false
+        bearAlertZoneFillTime := na
 
     prevLtfClose := bClose
 
-    // Drop active alerts when their underlying zone has been filled AND price
-    // exceeds the extreme. Per-direction; extreme is advisory while zone alive.
+    // Close an active alert when price hits the fixed TP (entry +/- tpPoints, a
+    // WIN) or the fixed SL (entry -/+ slPoints, a loss). TP is checked first so a
+    // bar that touches both books the win — and closing the alert here stops a
+    // later SL touch from falsely dimming the trade's marker. Simpler + truer than
+    // the old zone-fill+extreme rule. (Both lines drawn at commit.)
     if bullState.alertActive
-        bullZoneAlive = false
-        if array.size(bullishZones) > 0
-            for i = 0 to array.size(bullishZones) - 1
-                if array.get(bullishZones, i).tvid == bullState.alertTvid
-                    bullZoneAlive := true
-                    break
-        if not bullZoneAlive
-            if low < bullState.alertExtreme
-                if enableLogging
-                    log.info(">>> ACTIVE ALERT DROPPED tvid=" + bullState.alertTvid + " dir=1 (zone filled + extreme breached) low=" + str.tostring(low, "#.##") + " extreme=" + str.tostring(bullState.alertExtreme, "#.##"))
-                if not na(bullEntryLine)
-                    line.delete(bullEntryLine)
-                    bullEntryLine := na
-                if not na(bullExtremeLine)
-                    line.delete(bullExtremeLine)
-                    bullExtremeLine := na
-                if not na(bullEntryLbl)
-                    label.delete(bullEntryLbl)
-                    bullEntryLbl := na
-                if not na(bullExtremeLbl)
-                    label.delete(bullExtremeLbl)
-                    bullExtremeLbl := na
-                if not na(bullAlertMarker)
-                    label.delete(bullAlertMarker)
-                    bullAlertMarker := na
-                bullState.alertActive := false
+        bullTpHit = high >= bullState.alertEntry + tpPoints
+        bullSlHit = low <= bullState.alertEntry - slPoints
+        if bullTpHit or bullSlHit
+            if enableLogging
+                log.info(">>> ACTIVE ALERT " + (bullTpHit ? "TP HIT (win)" : "STOPPED (SL hit)") + " tvid=" + bullState.alertTvid + " dir=1 high=" + str.tostring(high, "#.##") + " low=" + str.tostring(low, "#.##") + " tp=" + str.tostring(bullState.alertEntry + tpPoints, "#.##") + " sl=" + str.tostring(bullState.alertEntry - slPoints, "#.##"))
+            if not na(bullEntryLine)
+                line.delete(bullEntryLine)
+                bullEntryLine := na
+            if not na(bullExtremeLine)
+                line.delete(bullExtremeLine)
+                bullExtremeLine := na
+            if not na(bullTpLine)
+                line.delete(bullTpLine)
+                bullTpLine := na
+            if not na(bullEntryLbl)
+                label.delete(bullEntryLbl)
+                bullEntryLbl := na
+            if not na(bullExtremeLbl)
+                label.delete(bullExtremeLbl)
+                bullExtremeLbl := na
+            if not na(bullTpLbl)
+                label.delete(bullTpLbl)
+                bullTpLbl := na
+            if not na(bullAlertMarker)
+                label.delete(bullAlertMarker)
+                bullAlertMarker := na
+            bullState.alertActive := false
     if bearState.alertActive
-        bearZoneAlive = false
-        if array.size(bearishZones) > 0
-            for i = 0 to array.size(bearishZones) - 1
-                if array.get(bearishZones, i).tvid == bearState.alertTvid
-                    bearZoneAlive := true
-                    break
-        if not bearZoneAlive
-            if high > bearState.alertExtreme
-                if enableLogging
-                    log.info(">>> ACTIVE ALERT DROPPED tvid=" + bearState.alertTvid + " dir=-1 (zone filled + extreme breached) high=" + str.tostring(high, "#.##") + " extreme=" + str.tostring(bearState.alertExtreme, "#.##"))
-                if not na(bearEntryLine)
-                    line.delete(bearEntryLine)
-                    bearEntryLine := na
-                if not na(bearExtremeLine)
-                    line.delete(bearExtremeLine)
-                    bearExtremeLine := na
-                if not na(bearEntryLbl)
-                    label.delete(bearEntryLbl)
-                    bearEntryLbl := na
-                if not na(bearExtremeLbl)
-                    label.delete(bearExtremeLbl)
-                    bearExtremeLbl := na
-                if not na(bearAlertMarker)
-                    label.delete(bearAlertMarker)
-                    bearAlertMarker := na
-                bearState.alertActive := false
+        bearTpHit = low <= bearState.alertEntry - tpPoints
+        bearSlHit = high >= bearState.alertEntry + slPoints
+        if bearTpHit or bearSlHit
+            if enableLogging
+                log.info(">>> ACTIVE ALERT " + (bearTpHit ? "TP HIT (win)" : "STOPPED (SL hit)") + " tvid=" + bearState.alertTvid + " dir=-1 high=" + str.tostring(high, "#.##") + " low=" + str.tostring(low, "#.##") + " tp=" + str.tostring(bearState.alertEntry - tpPoints, "#.##") + " sl=" + str.tostring(bearState.alertEntry + slPoints, "#.##"))
+            if not na(bearEntryLine)
+                line.delete(bearEntryLine)
+                bearEntryLine := na
+            if not na(bearExtremeLine)
+                line.delete(bearExtremeLine)
+                bearExtremeLine := na
+            if not na(bearTpLine)
+                line.delete(bearTpLine)
+                bearTpLine := na
+            if not na(bearEntryLbl)
+                label.delete(bearEntryLbl)
+                bearEntryLbl := na
+            if not na(bearExtremeLbl)
+                label.delete(bearExtremeLbl)
+                bearExtremeLbl := na
+            if not na(bearTpLbl)
+                label.delete(bearTpLbl)
+                bearTpLbl := na
+            if not na(bearAlertMarker)
+                label.delete(bearAlertMarker)
+                bearAlertMarker := na
+            bearState.alertActive := false
 
 // ============================================================================
 // LABEL POSITIONING — keep labels at right edge each tick on the visible bar
@@ -1191,15 +1758,6 @@ if bearState.dir == -1 and na(bearState.setupLevel) and below2 == 2
 bearEffectiveSetupLevel = na(bearState.setupLevel) ? bearPreviewSetupLevel : bearState.setupLevel
 
 if barstate.islast
-    // Keep pending HTF labels at the right edge of the extending box.
-    if not na(pendingHtfBullLblT)
-        label.set_x(pendingHtfBullLblT, time)
-    if not na(pendingHtfBullLblB)
-        label.set_x(pendingHtfBullLblB, time)
-    if not na(pendingHtfBearLblT)
-        label.set_x(pendingHtfBearLblT, time)
-    if not na(pendingHtfBearLblB)
-        label.set_x(pendingHtfBearLblB, time)
     if array.size(bullVis) > 0
         for i = 0 to array.size(bullVis) - 1
             v = array.get(bullVis, i)
@@ -1230,66 +1788,45 @@ if barstate.islast
             v = array.get(bear15mVis, i)
             label.set_x(v.lblT, time)
             label.set_x(v.lblB, time)
+    // Retained filled-zone labels track the last confirmed candle too, so every zone
+    // label (filled + live) sits in one right-edge column pointing left.
+    if array.size(filledLabels) > 0
+        for i = 0 to array.size(filledLabels) - 1
+            lbl = array.get(filledLabels, i)
+            if not na(lbl)
+                label.set_x(lbl, time)
 
-    // ---- BULL active alert labels ----
-    if isBullActiveState
+    // ---- ACTIVE trade right-edge labels (single-slot, fill-basis) ----
+    if curTradeDir != 0 and showTradeVisuals
         rightEdge = bar_index
-        if not na(bullEntryLbl)
-            label.delete(bullEntryLbl)
-        if not na(bullExtremeLbl)
-            label.delete(bullExtremeLbl)
-        bullEntryLbl := label.new(rightEdge, bullState.alertEntry, "FVGREV confirmed long with close above " + str.tostring(bullState.alertEntry, "#.##"),
-             color=na, textcolor=longEntryColor, style=label.style_label_lower_left, size=size.small)
-        bullExtremeLbl := label.new(rightEdge, bullState.alertExtreme, "FVGREV extreme " + str.tostring(bullState.alertExtreme, "#.##") + " for current long",
-             color=na, textcolor=extremeColor, style=label.style_label_upper_left, size=size.small)
+        if not na(tEntryLbl)
+            label.delete(tEntryLbl)
+        if not na(tSlLbl)
+            label.delete(tSlLbl)
+        if not na(tTpLbl)
+            label.delete(tTpLbl)
+        dirWord = curTradeDir == 1 ? "long" : "short"
+        entClr = curTradeDir == 1 ? longEntryColor : shortEntryColor
+        tEntryLbl := label.new(rightEdge, curTradeEntry, "Entry " + str.tostring(curTradeEntry, "#.##") + " (" + dirWord + ")",
+             color=na, textcolor=entClr, style=label.style_label_lower_left, size=size.small)
+        tSlLbl := label.new(rightEdge, curTradeEntry - curTradeDir * curTradeSlPts, "SL " + str.tostring(curTradeEntry - curTradeDir * curTradeSlPts, "#.##"),
+             color=na, textcolor=color.red, style=label.style_label_upper_left, size=size.small)
+        tTpLbl := label.new(rightEdge, curTradeEntry + curTradeDir * tpPoints, "TP " + str.tostring(curTradeEntry + curTradeDir * tpPoints, "#.##"),
+             color=na, textcolor=color.green, style=curTradeDir == 1 ? label.style_label_lower_left : label.style_label_upper_left, size=size.small)
     else
-        if not na(bullEntryLine)
-            line.delete(bullEntryLine)
-            bullEntryLine := na
-        if not na(bullExtremeLine)
-            line.delete(bullExtremeLine)
-            bullExtremeLine := na
-        if not na(bullEntryLbl)
-            label.delete(bullEntryLbl)
-            bullEntryLbl := na
-        if not na(bullExtremeLbl)
-            label.delete(bullExtremeLbl)
-            bullExtremeLbl := na
-        if not na(bullAlertMarker)
-            label.delete(bullAlertMarker)
-            bullAlertMarker := na
-
-    // ---- BEAR active alert labels ----
-    if isBearActiveState
-        rightEdgeBe = bar_index
-        if not na(bearEntryLbl)
-            label.delete(bearEntryLbl)
-        if not na(bearExtremeLbl)
-            label.delete(bearExtremeLbl)
-        bearEntryLbl := label.new(rightEdgeBe, bearState.alertEntry, "FVGREV confirmed short with close below " + str.tostring(bearState.alertEntry, "#.##"),
-             color=na, textcolor=shortEntryColor, style=label.style_label_lower_left, size=size.small)
-        bearExtremeLbl := label.new(rightEdgeBe, bearState.alertExtreme, "FVGREV extreme " + str.tostring(bearState.alertExtreme, "#.##") + " for current short",
-             color=na, textcolor=extremeColor, style=label.style_label_upper_left, size=size.small)
-    else
-        if not na(bearEntryLine)
-            line.delete(bearEntryLine)
-            bearEntryLine := na
-        if not na(bearExtremeLine)
-            line.delete(bearExtremeLine)
-            bearExtremeLine := na
-        if not na(bearEntryLbl)
-            label.delete(bearEntryLbl)
-            bearEntryLbl := na
-        if not na(bearExtremeLbl)
-            label.delete(bearExtremeLbl)
-            bearExtremeLbl := na
-        if not na(bearAlertMarker)
-            label.delete(bearAlertMarker)
-            bearAlertMarker := na
+        if not na(tEntryLbl)
+            label.delete(tEntryLbl)
+            tEntryLbl := na
+        if not na(tSlLbl)
+            label.delete(tSlLbl)
+            tSlLbl := na
+        if not na(tTpLbl)
+            label.delete(tTpLbl)
+            tTpLbl := na
 
     // ---- BULL pending confirm-trigger line + label ----
     if bullState.dir == 1 and not na(bullEffectiveSetupLevel)
-        rightEdgeBP = bar_index + 5
+        rightEdgeBP = bar_index
         if not na(bullPendingEntryLine)
             line.set_y1(bullPendingEntryLine, bullEffectiveSetupLevel)
             line.set_y2(bullPendingEntryLine, bullEffectiveSetupLevel)
@@ -1310,7 +1847,7 @@ if barstate.islast
 
     // ---- BEAR pending confirm-trigger line + label ----
     if bearState.dir == -1 and not na(bearEffectiveSetupLevel)
-        rightEdgeBeP = bar_index + 5
+        rightEdgeBeP = bar_index
         if not na(bearPendingEntryLine)
             line.set_y1(bearPendingEntryLine, bearEffectiveSetupLevel)
             line.set_y2(bearPendingEntryLine, bearEffectiveSetupLevel)
@@ -1331,7 +1868,7 @@ if barstate.islast
 
     // ---- BULL pending-extreme label (faded purple) ----
     if bullState.dir == 1 and not na(bullState.extreme)
-        rightEdgeBE = bar_index + 5
+        rightEdgeBE = bar_index
         if not na(bullPendingExtremeLbl)
             label.delete(bullPendingExtremeLbl)
         bullPendingExtremeLbl := label.new(rightEdgeBE, bullState.extreme, "FVGREV pending extreme " + str.tostring(bullState.extreme, "#.##") + " for long",
@@ -1343,7 +1880,7 @@ if barstate.islast
 
     // ---- BEAR pending-extreme label (faded purple) ----
     if bearState.dir == -1 and not na(bearState.extreme)
-        rightEdgeBeE = bar_index + 5
+        rightEdgeBeE = bar_index
         if not na(bearPendingExtremeLbl)
             label.delete(bearPendingExtremeLbl)
         bearPendingExtremeLbl := label.new(rightEdgeBeE, bearState.extreme, "FVGREV pending extreme " + str.tostring(bearState.extreme, "#.##") + " for short",
@@ -1377,33 +1914,40 @@ f_fmt_age(int ms) =>
         d > 0 ? str.tostring(d) + "d " + str.tostring(h) + "h" : (h > 0 ? str.tostring(h) + "h " + str.tostring(m) + "m" : str.tostring(m) + "m")
 
 dividerBg = color.new(color.gray, 80)
+zoneDividerBg = color.new(color.blue, 70)  // separates one zone+its alerts from the next
 
 // Zone-identity rows (TVID, Started at, Formed at, Zone age, Upper, Lower,
 // Height) shared by every active/pending/summary block, bull and bear. Returns
 // the next free row. Height is derived; age colors via the maturity gate.
 // "Started at" = formT (first-seen impulse); "Formed at" = detectT (the HTF bar
 // boundary where the 3-candle pattern completes). A zone starts → forms → formed.
-f_render_zone(table t, int r, color dirBg, string tvid, int formT, int detectT, float upper, float lower) =>
-    age = time - formT
+f_render_zone(table t, int r, color dirBg, string tvid, int formT, int detectT, float upper, float lower, int fillTime) =>
+    // detectT is the detection-bar CLOSE (time_close at the no-lookahead detection
+    // bar) — the actionable moment in live + backfill, and the same stamp the FVGNEW
+    // alert carries.
+    age = time - detectT
     table.cell(t, 0, r,     htfLabel + " Zone TVID", text_size=size.small)
     table.cell(t, 1, r,     tvid, bgcolor=dirBg, text_size=size.small)
-    table.cell(t, 0, r + 1, "Started at", text_size=size.small)
-    table.cell(t, 1, r + 1, f_fmt_time(formT), text_size=size.small)
-    table.cell(t, 0, r + 2, "Formed at", text_size=size.small)
-    table.cell(t, 1, r + 2, f_fmt_time(detectT), text_size=size.small)
-    table.cell(t, 0, r + 3, "Zone age", text_size=size.small)
-    table.cell(t, 1, r + 3, f_fmt_age(age), text_color=color.new(color.black, 30), text_size=size.small)
-    table.cell(t, 0, r + 4, htfLabel + " Zone Upper", text_size=size.small)
-    table.cell(t, 1, r + 4, str.tostring(upper, "#.##"), text_size=size.small)
-    table.cell(t, 0, r + 5, htfLabel + " Zone Lower", text_size=size.small)
-    table.cell(t, 1, r + 5, str.tostring(lower, "#.##"), text_size=size.small)
-    table.cell(t, 0, r + 6, htfLabel + " Zone Height", text_size=size.small)
-    table.cell(t, 1, r + 6, str.tostring(upper - lower, "#.##"), text_size=size.small)
-    r + 7
+    table.cell(t, 0, r + 1, "Formed at", text_size=size.small)
+    table.cell(t, 1, r + 1, f_fmt_time(detectT), text_size=size.small)
+    // Once the zone fills, age is moot — show when it filled (orange) instead.
+    if na(fillTime)
+        table.cell(t, 0, r + 2, "Zone age", text_size=size.small)
+        table.cell(t, 1, r + 2, f_fmt_age(age), text_color=color.new(color.black, 30), text_size=size.small)
+    else
+        table.cell(t, 0, r + 2, "Filled at", text_size=size.small)
+        table.cell(t, 1, r + 2, f_fmt_time(fillTime), text_color=color.orange, text_size=size.small)
+    table.cell(t, 0, r + 3, htfLabel + " Zone Upper", text_size=size.small)
+    table.cell(t, 1, r + 3, str.tostring(upper, "#.##"), text_size=size.small)
+    table.cell(t, 0, r + 4, htfLabel + " Zone Lower", text_size=size.small)
+    table.cell(t, 1, r + 4, str.tostring(lower, "#.##"), text_size=size.small)
+    table.cell(t, 0, r + 5, htfLabel + " Zone Height", text_size=size.small)
+    table.cell(t, 1, r + 5, str.tostring(upper - lower, "#.##"), text_size=size.small)
+    r + 6
 
 // Divider + active-alert rows (Status, TVID, Confirmed at, Zone age @ conf,
 // entry, Extreme, Risk). entryLabel is "Closed above"/"Closed below".
-f_render_alert_active(table t, int r, color dirBg, string alertId, int commitT, int formT, string entryLabel, float entry, color entryColor, float extreme, float risk, color riskClr) =>
+f_render_alert_active(table t, int r, color dirBg, string alertId, int commitT, int formT, string entryLabel, float entry, color entryColor, float extreme, float tp, float risk, color riskClr) =>
     confAge = commitT - formT
     table.cell(t, 0, r,     "", bgcolor=dividerBg, text_size=size.small)
     table.cell(t, 1, r,     "", bgcolor=dividerBg, text_size=size.small)
@@ -1417,10 +1961,10 @@ f_render_alert_active(table t, int r, color dirBg, string alertId, int commitT, 
     table.cell(t, 1, r + 4, f_fmt_age(confAge), text_color=color.new(color.black, 30), text_size=size.small)
     table.cell(t, 0, r + 5, entryLabel, text_size=size.small)
     table.cell(t, 1, r + 5, str.tostring(entry, "#.##"), text_color=entryColor, text_size=size.small)
-    table.cell(t, 0, r + 6, "Extreme", text_size=size.small)
-    table.cell(t, 1, r + 6, str.tostring(extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-    table.cell(t, 0, r + 7, "Risk Points", text_size=size.small)
-    table.cell(t, 1, r + 7, str.tostring(risk, "#.##"), text_color=riskClr, text_size=size.small)
+    table.cell(t, 0, r + 6, "Take Profit", text_size=size.small)
+    table.cell(t, 1, r + 6, str.tostring(tp, "#.##"), text_color=color.green, text_size=size.small)
+    table.cell(t, 0, r + 7, "Stop Loss", text_size=size.small)
+    table.cell(t, 1, r + 7, str.tostring(extreme, "#.##"), text_color=color.red, text_size=size.small)
     r + 8
 
 // Divider + pending-alert rows. emaLabel is "Close > 8 EMA"/"Close < 8 EMA";
@@ -1441,9 +1985,7 @@ f_render_alert_pending(table t, int r, color dirBg, string emaLabel, string emaC
         table.cell(t, 1, r + 4, str.tostring(setupLevel, "#.##") + " confirms", text_color=entryColor, text_size=size.small)
         table.cell(t, 0, r + 5, "Extreme", text_size=size.small)
         table.cell(t, 1, r + 5, str.tostring(extreme, "#.##"), text_color=extremeColor, text_size=size.small)
-        table.cell(t, 0, r + 6, "Risk Points", text_size=size.small)
-        table.cell(t, 1, r + 6, str.tostring(risk, "#.##"), text_color=riskClr, text_size=size.small)
-        nextR := r + 7
+        nextR := r + 6
     else
         table.cell(t, 0, r + 4, entryLabel, text_size=size.small)
         table.cell(t, 1, r + 4, "—", text_color=entryColor, text_size=size.small)
@@ -1452,10 +1994,53 @@ f_render_alert_pending(table t, int r, color dirBg, string emaLabel, string emaC
         nextR := r + 6
     nextR
 
+// Divider + CLOSED-trade rows (the most-recent resolved trade). Yellow status
+// (like FORMING). Shows direction, confirm/close times, entry→exit, signed P&L,
+// and exit reason (TP / SL / flip). Returns the next free row.
+f_render_alert_closed(table t, int r, color dirBg, ClosedTrade ct) =>
+    table.cell(t, 0, r,     "", bgcolor=dividerBg, text_size=size.small)
+    table.cell(t, 1, r,     "", bgcolor=dividerBg, text_size=size.small)
+    table.cell(t, 0, r + 1, "Alert Status", text_size=size.small)
+    table.cell(t, 1, r + 1, "CLOSED", text_color=color.black, bgcolor=color.new(color.yellow, 60), text_size=size.small)
+    table.cell(t, 0, r + 2, "Alert TVID", text_size=size.small)
+    table.cell(t, 1, r + 2, na(ct.tvid) ? "—" : ct.tvid, bgcolor=dirBg, text_size=size.small)
+    table.cell(t, 0, r + 3, "Confirmed at", text_size=size.small)
+    table.cell(t, 1, r + 3, f_fmt_time(ct.confirmTime), text_size=size.small)
+    table.cell(t, 0, r + 4, "Closed at", text_size=size.small)
+    table.cell(t, 1, r + 4, f_fmt_time(ct.closeTime), text_size=size.small)
+    table.cell(t, 0, r + 5, "Entry", text_size=size.small)
+    table.cell(t, 1, r + 5, str.tostring(ct.entry, "#.##"), text_size=size.small)
+    table.cell(t, 0, r + 6, "Exit", text_size=size.small)
+    table.cell(t, 1, r + 6, str.tostring(ct.exit, "#.##"), text_size=size.small)
+    table.cell(t, 0, r + 7, "P&L", text_size=size.small)
+    table.cell(t, 1, r + 7, (ct.pts >= 0 ? "+" : "") + str.tostring(ct.pts, "#.##") + " pts", text_color = ct.pts >= 0 ? color.green : color.red, text_size=size.small)
+    table.cell(t, 0, r + 8, "Exit reason", text_size=size.small)
+    table.cell(t, 1, r + 8, ct.reason, text_size=size.small)
+    r + 9
+
+// Divider + single-slot ACTIVE-trade rows (fill-basis). Entry = the actual fill;
+// TP/SL derived from it (entry + dir·tp / entry − dir·sl). Returns next free row.
+f_render_alert_active2(table t, int r, color dirBg, string alertId, int dir, int confirmT, float entry, float slPts) =>
+    table.cell(t, 0, r,     "", bgcolor=dividerBg, text_size=size.small)
+    table.cell(t, 1, r,     "", bgcolor=dividerBg, text_size=size.small)
+    table.cell(t, 0, r + 1, "Alert Status", text_size=size.small)
+    table.cell(t, 1, r + 1, "ACTIVE", text_color=color.black, bgcolor=color.new(color.green, 60), text_size=size.small)
+    table.cell(t, 0, r + 2, "Alert TVID", text_size=size.small)
+    table.cell(t, 1, r + 2, na(alertId) ? "—" : alertId, bgcolor=dirBg, text_size=size.small)
+    table.cell(t, 0, r + 3, "Confirmed at", text_size=size.small)
+    table.cell(t, 1, r + 3, f_fmt_time(confirmT), text_size=size.small)
+    table.cell(t, 0, r + 4, "Entry", text_size=size.small)
+    table.cell(t, 1, r + 4, str.tostring(entry, "#.##"), text_color = dir == 1 ? longEntryColor : shortEntryColor, text_size=size.small)
+    table.cell(t, 0, r + 5, "Take Profit", text_size=size.small)
+    table.cell(t, 1, r + 5, str.tostring(entry + dir * tpPoints, "#.##"), text_color=color.green, text_size=size.small)
+    table.cell(t, 0, r + 6, "Stop Loss", text_size=size.small)
+    table.cell(t, 1, r + 6, str.tostring(entry - dir * slPts, "#.##"), text_color=color.red, text_size=size.small)
+    r + 7
+
 // Blank separator row between sections. Returns the next free row.
 f_divider(table t, int r) =>
-    table.cell(t, 0, r, "", bgcolor=dividerBg, text_size=size.small)
-    table.cell(t, 1, r, "", bgcolor=dividerBg, text_size=size.small)
+    table.cell(t, 0, r, "", bgcolor=zoneDividerBg, text_size=size.small)
+    table.cell(t, 1, r, "", bgcolor=zoneDividerBg, text_size=size.small)
     r + 1
 
 // Collapsed zone — a single direction-colored TVID row for 1m cross-reference
@@ -1472,11 +2057,16 @@ f_render_tvid(table t, int r, color dirBg, string tvid) =>
 // Returns the next free row.
 f_render_forming(table t, int r) =>
     isBullForming = not na(pendingHtfBullBx)
-    zoneUpper = isBullForming ? close : htfLow1
-    zoneLower = isBullForming ? htfHigh1 : close
-    zoneTvid  = na(pendingHtfTvid) ? utils.generate_tvid_seeded(float(htfTime0)) : pendingHtfTvid
+    // Developing edge = b0's gap-facing running extreme (demand: _curLo on top; supply:
+    // _curHi on the bottom), matching the box + the committed FVG — not the close.
+    zoneUpper = isBullForming ? _curLo : htfLow1
+    zoneLower = isBullForming ? htfHigh1 : _curHi
+    zoneTvid  = na(pendingHtfTvid) ? utils.generate_tvid_seeded(float(devCloseTime)) : pendingHtfTvid
     sinceT    = isBullForming ? (na(pendingHtfBullDetectTime) ? htfTime0 : pendingHtfBullDetectTime) : (na(pendingHtfBearDetectTime) ? htfTime0 : pendingHtfBearDetectTime)
-    barsToGo  = math.ceil((htfTime0 + htfSeconds * 1000 - time) / (timeframe.in_seconds() * 1000))
+    // Countdown to the developing bar's close = devCloseTime (the same first-HTF-boundary-after-
+    // `time` used for the forming tvid). Chart bars remaining = (devCloseTime − time) / chartMs.
+    chartMs   = timeframe.in_seconds() * 1000
+    barsToGo  = math.ceil((devCloseTime - time) / chartMs)
     dirBg     = isBullForming ? color.new(color.green, 60) : color.new(color.red, 60)
     table.cell(t, 0, r,     "Zone Status", text_size=size.small)
     table.cell(t, 1, r,     "FORMING (" + str.tostring(barsToGo) + "b to go)", text_color=color.black, bgcolor=color.new(color.orange, 60), text_size=size.small)
@@ -1517,11 +2107,63 @@ if barstate.islast and not na(monitorTable) and not visualOnly
     hasBearPendingSub = isBearActive and isBearPending
     hasBullZone       = array.size(bullishZones) > 0
     hasBearZone       = array.size(bearishZones) > 0
-    anyAlertActivity  = isBullActive or isBullPending or isBearActive or isBearPending
+    anyAlertActivity  = curTradeDir != 0 or isBullPending or isBearPending
     isForming         = not na(pendingHtfBullBx) or not na(pendingHtfBearBx)
 
     int rowCursor = 0
     bool rendered = false
+
+    // Summary header — rolling realized P&L (pts) + win rate over all closed trades.
+    if showTradeSummary and not na(firstTradeTime)
+        decided = tradeWins + tradeLosses
+        table.cell(monitorTable, 0, rowCursor, "P&L Since " + str.format_time(firstTradeTime, "MM/dd", "America/Los_Angeles"), text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor, (totalPnlPts >= 0 ? "+" : "") + str.tostring(totalPnlPts, "#.##") + " pts", text_color = totalPnlPts >= 0 ? color.green : color.red, text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 1, "Win Rate", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 1, (decided > 0 ? str.tostring(math.round(tradeWins / decided * 100), "#") : "—") + "% (" + str.tostring(tradeWins) + "W / " + str.tostring(tradeLosses) + "L)", text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 2, "SL / TP pts", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 2, str.tostring(slPoints, "#.##") + " / " + str.tostring(tpPoints, "#.##"), text_size=size.small)
+        rowCursor := rowCursor + 3
+        // 20 worst trades (lowest pts) over the loaded lookback, then displayed
+        // MOST-RECENT-FIRST. Alert TVID on a direction-colored bg, then the confirm
+        // time + " / EC" (aqua, early-confirm-seeded) or " / CBO" (fuchsia, compression-breakout).
+        nClosed = array.size(allClosed)
+        if nClosed > 0
+            wpts = array.new<float>()
+            for wi = 0 to nClosed - 1
+                array.push(wpts, array.get(allClosed, wi).pts)
+            wOrder = array.sort_indices(wpts, order.ascending)
+            wCnt = math.min(20, nClosed)
+            // The 20th-worst pts is the cutoff; most "worst" trades tie at the full
+            // -SL, so include ALL trades at/below the cutoff (ties) and then show the
+            // 20 MOST RECENT of that worst tier (fixes ties resolving to oldest).
+            cutoff = array.get(wpts, array.get(wOrder, wCnt - 1))
+            cand = array.new<int>()
+            candTimes = array.new<int>()
+            for wi = 0 to nClosed - 1
+                if array.get(allClosed, wi).pts <= cutoff
+                    array.push(cand, wi)
+                    array.push(candTimes, array.get(allClosed, wi).confirmTime)
+            tOrder = array.sort_indices(candTimes, order.descending)
+            showN = math.min(20, array.size(cand))
+            for wk = 0 to showN - 1
+                wct = array.get(allClosed, array.get(cand, array.get(tOrder, wk)))
+                wDurMin = int(math.max(0, (wct.closeTime - wct.confirmTime) / 60000))
+                wH = int((wDurMin % 1440) / 60)
+                wM = wDurMin % 60
+                wDurStr = wDurMin >= 1440 ? str.tostring(int(wDurMin / 1440)) + "d " + str.tostring(wH) + "h " + str.tostring(wM) + "m" : wDurMin >= 60 ? str.tostring(wH) + "h " + str.tostring(wM) + "m" : str.tostring(wM) + "m"
+                // ON session = 15:00-06:30 PT (mirrors utils.is_on_session); yellow on the time col only.
+                wMinOfDay = hour(wct.confirmTime, "America/Los_Angeles") * 60 + minute(wct.confirmTime, "America/Los_Angeles")
+                wIsON = wMinOfDay >= 900 or wMinOfDay < 390
+                wBg = wct.dir == 1 ? color.new(color.green, 60) : color.new(color.red, 60)
+                table.cell(monitorTable, 0, rowCursor, na(wct.tvid) ? "—" : wct.tvid, bgcolor=wBg, text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor, str.format_time(wct.confirmTime, "MM/dd HH:mm", "America/Los_Angeles") + " " + wDurStr + (wct.wasEC ? " / EC" : wct.wasCBO ? " / CBO" : ""), text_color = wct.wasEC ? color.aqua : wct.wasCBO ? color.fuchsia : color.new(color.black, 0), bgcolor = wIsON ? color.new(color.yellow, 80) : na, text_size=size.small)
+                rowCursor := rowCursor + 1
+
+    // Blue separator above the FIRST section too, so every zone block reads
+    // blue → zone → gray → alert (the leading divider isn't set as `rendered`, so
+    // the first section below doesn't add a second one).
+    if isForming or not na(lastClosed) or anyAlertActivity or hasBullZone or hasBearZone
+        rowCursor := f_divider(monitorTable, rowCursor)
 
     // FORMING zone first — the transient, time-sensitive state. Always rendered
     // in full regardless of the detail toggle. Formed/active zones below keep
@@ -1531,31 +2173,28 @@ if barstate.islast and not na(monitorTable) and not visualOnly
         rowCursor := f_render_forming(monitorTable, rowCursor)
         rendered := true
 
-    // ---- BULL section. Show Zone Details collapses only the zone-identity rows
-    // (to a single TVID); the alert rows always render full. ----
-    if isBullActive
+    // ---- Most-recent CLOSED trade (≤1 ACTIVE rule moves resolved trades here). ----
+    if not na(lastClosed)
         if rendered
             rowCursor := f_divider(monitorTable, rowCursor)
-        riskPts = bullState.alertEntry - bullState.alertExtreme
-        riskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
-        if showZoneDetails
-            rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.green, 60), bullState.alertTvid, bullAlertFormTime, bullAlertDetectTime, bullState.alertZoneHigh, bullState.alertZoneLow)
-        else
-            rowCursor := f_render_tvid(monitorTable, rowCursor, color.new(color.green, 60), bullState.alertTvid)
-        rowCursor := f_render_alert_active(monitorTable, rowCursor, color.new(color.green, 60), bullAlertId, bullAlertCommitTime, bullAlertFormTime, "Closed above", bullState.alertEntry, longEntryColor, bullState.alertExtreme, riskPts, riskClr)
-        if hasBullPendingSub
-            subRiskPts = na(bullEffectiveSetupLevel) or na(bullState.extreme) ? na : bullEffectiveSetupLevel - bullState.extreme
-            subRiskClr = na(subRiskPts) ? color.new(color.black, 30) : (subRiskPts > 24 * pointScale ? color.red : (subRiskPts > 16 * pointScale ? color.blue : color.green))
-            subEmaCountStr = str.tostring(above2) + "/2"
-            subEmaCountClr = above2 == 2 ? color.green : color.new(color.black, 30)
-            rowCursor := f_divider(monitorTable, rowCursor)
-            if showZoneDetails
-                rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.green, 60), bullState.zoneTvid, bullTrackingFormTime, bullTrackingDetectTime, bullState.zoneHigh, bullState.zoneLow)
-            else
-                rowCursor := f_render_tvid(monitorTable, rowCursor, color.new(color.green, 60), bullState.zoneTvid)
-            rowCursor := f_render_alert_pending(monitorTable, rowCursor, color.new(color.green, 60), "Close > 8 EMA", subEmaCountStr, subEmaCountClr, "Close above", longEntryColor, bullEffectiveSetupLevel, bullState.extreme, subRiskPts, subRiskClr)
+        closedDirBg = lastClosed.dir == 1 ? color.new(color.green, 60) : color.new(color.red, 60)
+        rowCursor := f_render_tvid(monitorTable, rowCursor, closedDirBg, lastClosed.zoneTvid)
+        rowCursor := f_render_alert_closed(monitorTable, rowCursor, closedDirBg, lastClosed)
         rendered := true
-    else if isBullPending
+
+    // ---- ACTIVE trade — single-slot, fill-basis (the REAL open trade, not a
+    // same-direction re-fire; Entry/TP/SL off the actual fill). ----
+    if curTradeDir != 0
+        if rendered
+            rowCursor := f_divider(monitorTable, rowCursor)
+        actDirBg = curTradeDir == 1 ? color.new(color.green, 60) : color.new(color.red, 60)
+        rowCursor := f_render_tvid(monitorTable, rowCursor, actDirBg, curTradeZoneTvid)
+        rowCursor := f_render_alert_active2(monitorTable, rowCursor, actDirBg, curTradeTvid, curTradeDir, curTradeConfirmTime, curTradeEntry, curTradeSlPts)
+        rendered := true
+
+    // ---- PENDING bull setup (a new tracking; standalone — may coexist with an
+    // active trade of either direction). ----
+    if isBullPending
         if rendered
             rowCursor := f_divider(monitorTable, rowCursor)
         riskPts = na(bullEffectiveSetupLevel) or na(bullState.extreme) ? na : bullEffectiveSetupLevel - bullState.extreme
@@ -1563,36 +2202,14 @@ if barstate.islast and not na(monitorTable) and not visualOnly
         emaCountStr = str.tostring(above2) + "/2"
         emaCountClr = above2 == 2 ? color.green : color.new(color.black, 30)
         if showZoneDetails
-            rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.green, 60), bullState.zoneTvid, bullTrackingFormTime, bullTrackingDetectTime, bullState.zoneHigh, bullState.zoneLow)
+            rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.green, 60), bullState.zoneTvid, bullTrackingFormTime, bullTrackingDetectTime, bullState.zoneHigh, bullState.zoneLow, na)
         else
             rowCursor := f_render_tvid(monitorTable, rowCursor, color.new(color.green, 60), bullState.zoneTvid)
         rowCursor := f_render_alert_pending(monitorTable, rowCursor, color.new(color.green, 60), "Close > 8 EMA", emaCountStr, emaCountClr, "Close above", longEntryColor, bullEffectiveSetupLevel, bullState.extreme, riskPts, riskClr)
         rendered := true
 
-    // ---- BEAR section ----
-    if isBearActive
-        if rendered
-            rowCursor := f_divider(monitorTable, rowCursor)
-        riskPts = bearState.alertExtreme - bearState.alertEntry
-        riskClr = na(riskPts) ? color.new(color.black, 30) : (riskPts > 24 * pointScale ? color.red : (riskPts > 16 * pointScale ? color.blue : color.green))
-        if showZoneDetails
-            rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.red, 60), bearState.alertTvid, bearAlertFormTime, bearAlertDetectTime, bearState.alertZoneHigh, bearState.alertZoneLow)
-        else
-            rowCursor := f_render_tvid(monitorTable, rowCursor, color.new(color.red, 60), bearState.alertTvid)
-        rowCursor := f_render_alert_active(monitorTable, rowCursor, color.new(color.red, 60), bearAlertId, bearAlertCommitTime, bearAlertFormTime, "Closed below", bearState.alertEntry, shortEntryColor, bearState.alertExtreme, riskPts, riskClr)
-        if hasBearPendingSub
-            subRiskPts = na(bearEffectiveSetupLevel) or na(bearState.extreme) ? na : bearState.extreme - bearEffectiveSetupLevel
-            subRiskClr = na(subRiskPts) ? color.new(color.black, 30) : (subRiskPts > 24 * pointScale ? color.red : (subRiskPts > 16 * pointScale ? color.blue : color.green))
-            subEmaCountStr = str.tostring(below2) + "/2"
-            subEmaCountClr = below2 == 2 ? color.green : color.new(color.black, 30)
-            rowCursor := f_divider(monitorTable, rowCursor)
-            if showZoneDetails
-                rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.red, 60), bearState.zoneTvid, bearTrackingFormTime, bearTrackingDetectTime, bearState.zoneHigh, bearState.zoneLow)
-            else
-                rowCursor := f_render_tvid(monitorTable, rowCursor, color.new(color.red, 60), bearState.zoneTvid)
-            rowCursor := f_render_alert_pending(monitorTable, rowCursor, color.new(color.red, 60), "Close < 8 EMA", subEmaCountStr, subEmaCountClr, "Close below", shortEntryColor, bearEffectiveSetupLevel, bearState.extreme, subRiskPts, subRiskClr)
-        rendered := true
-    else if isBearPending
+    // ---- PENDING bear setup. ----
+    if isBearPending
         if rendered
             rowCursor := f_divider(monitorTable, rowCursor)
         riskPts = na(bearEffectiveSetupLevel) or na(bearState.extreme) ? na : bearState.extreme - bearEffectiveSetupLevel
@@ -1600,7 +2217,7 @@ if barstate.islast and not na(monitorTable) and not visualOnly
         emaCountStr = str.tostring(below2) + "/2"
         emaCountClr = below2 == 2 ? color.green : color.new(color.black, 30)
         if showZoneDetails
-            rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.red, 60), bearState.zoneTvid, bearTrackingFormTime, bearTrackingDetectTime, bearState.zoneHigh, bearState.zoneLow)
+            rowCursor := f_render_zone(monitorTable, rowCursor, color.new(color.red, 60), bearState.zoneTvid, bearTrackingFormTime, bearTrackingDetectTime, bearState.zoneHigh, bearState.zoneLow, na)
         else
             rowCursor := f_render_tvid(monitorTable, rowCursor, color.new(color.red, 60), bearState.zoneTvid)
         rowCursor := f_render_alert_pending(monitorTable, rowCursor, color.new(color.red, 60), "Close < 8 EMA", emaCountStr, emaCountClr, "Close below", shortEntryColor, bearEffectiveSetupLevel, bearState.extreme, riskPts, riskClr)
@@ -1610,13 +2227,15 @@ if barstate.islast and not na(monitorTable) and not visualOnly
     // committed zones exist: show the most recently detected one (full, or
     // TVID-only when collapsed). ----
     if not anyAlertActivity and not isForming and (hasBullZone or hasBearZone)
+        if rendered
+            rowCursor := f_divider(monitorTable, rowCursor)
         bullLastT = hasBullZone ? array.get(bullishZones, array.size(bullishZones) - 1).detectTime : 0
         bearLastT = hasBearZone ? array.get(bearishZones, array.size(bearishZones) - 1).detectTime : 0
         useBull = hasBullZone and bullLastT >= bearLastT
         zd = useBull ? array.get(bullishZones, array.size(bullishZones) - 1) : array.get(bearishZones, array.size(bearishZones) - 1)
         zdBg = zd.isSupply ? color.new(color.red, 60) : color.new(color.green, 60)
         if showZoneDetails
-            f_render_zone(monitorTable, rowCursor, zdBg, zd.tvid, zd.formTime, zd.detectTime, zd.high, zd.low)
+            f_render_zone(monitorTable, rowCursor, zdBg, zd.tvid, zd.formTime, zd.detectTime, zd.high, zd.low, na)
         else
             f_render_tvid(monitorTable, rowCursor, zdBg, zd.tvid)
         rendered := true
@@ -1649,7 +2268,7 @@ if barstate.islast and not na(monitorTable) and visualOnly and showZoneList
     // developing gap directly here. Provisional bounds (track close); the tvid is
     // the hour-of-day seed it will commit with. Appears an hour before the zone
     // would otherwise show on the 1H bar close.
-    formingTvid = utils.generate_tvid_seeded(float(htfTime0))
+    formingTvid = utils.generate_tvid_seeded(float(devCloseTime))
     // Mirror detect_bullish/detect_bearish on the developing bar so the forming
     // preview matches the zone that will actually commit at this bar's close —
     // bar[2] reference (htfHigh2/htfLow2), not bar[1]. Suppressed on the confirm
@@ -1666,14 +2285,14 @@ if barstate.islast and not na(monitorTable) and visualOnly and showZoneList
         table.cell(monitorTable, 2, zoneListRow, "forming", text_color=color.orange, text_size=size.small)
         table.cell(monitorTable, 3, zoneListRow, "0%", text_size=size.small)
         zoneListRow := zoneListRow + 1
-        formingBullBx := box.new(htfTime0, htfLow0, time, htfHigh2, border_color=bullBorder, bgcolor=color.new(color.green, 92), border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
+        formingBullBx := box.new(htfTime0 + htfSeconds * 1000, htfLow0, time, htfHigh2, border_color=bullBorder, bgcolor=color.new(color.green, 92), border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
     if bearFormingNow
         table.cell(monitorTable, 0, zoneListRow, formingTvid, bgcolor=color.new(color.red, 60), text_size=size.small)
         table.cell(monitorTable, 1, zoneListRow, str.tostring(htfHigh0, "#.##") + " – " + str.tostring(htfLow2, "#.##"), text_size=size.small)
         table.cell(monitorTable, 2, zoneListRow, "forming", text_color=color.orange, text_size=size.small)
         table.cell(monitorTable, 3, zoneListRow, "0%", text_size=size.small)
         zoneListRow := zoneListRow + 1
-        formingBearBx := box.new(htfTime0, htfLow2, time, htfHigh0, border_color=bearBorder, bgcolor=color.new(color.red, 92), border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
+        formingBearBx := box.new(htfTime0 + htfSeconds * 1000, htfLow2, time, htfHigh0, border_color=bearBorder, bgcolor=color.new(color.red, 92), border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
     allZones = array.new<utils.FvgZone>()
     if array.size(bullishZones) > 0
         for zi = 0 to array.size(bullishZones) - 1
@@ -1699,76 +2318,47 @@ if barstate.islast and not na(monitorTable) and visualOnly and showZoneList
             table.cell(monitorTable, 3, zoneListRow, str.tostring(pctRnd, "#") + "%", bgcolor=pctBg, text_size=size.small)
             zoneListRow := zoneListRow + 1
 
-// ============================================================================
-// FIRST AM FVG — the first 3-bar FVG that forms in the 06:31-07:30 PT window
-// each day. One box per day, drawn on the chart TF and extended through the
-// session. Visual only. Window fixed to PST 06:31-07:30, which is exactly
-// equivalent to the source's 09:31-10:30 ET (skips the 09:30 ET opening bar).
-// On a 1m chart this is a 1m FVG; on 5m, a 5m FVG.
-// ============================================================================
-type AmFvg
-    box   bx
-    bool  isBull
-    float top
-    float bot
-    int   daysOld
-
-grpAmFvg = "First AM FVG (06:31-07:30 PT)"
-showAmFvg      = input.bool(true, "Show First AM FVG", group=grpAmFvg)
-amFvgLookback  = input.int(5, "History (Days)", minval=1, maxval=10, group=grpAmFvg)
-amFvgBoxCol    = input.color(color.new(color.yellow, 85), "Box", group=grpAmFvg)
-amFvgBorderCol = input.color(color.new(color.yellow, 60), "Border", group=grpAmFvg)
-amFvgTxtCol    = input.color(color.new(color.gray, 50), "Text", group=grpAmFvg)
-
-var array<AmFvg> amFvgBoxes = array.new<AmFvg>()
-var bool amFvgFoundToday = false
-var int  amFvgDay = na
-
-amFvgPtDay = dayofmonth(time, "America/Los_Angeles")
-if ta.change(amFvgPtDay) != 0
-    amFvgFoundToday := false
-    amFvgDay := amFvgPtDay
-    if array.size(amFvgBoxes) > 0
-        for i = 0 to array.size(amFvgBoxes) - 1
-            f = array.get(amFvgBoxes, i)
-            f.daysOld := f.daysOld + 1
-
-// Window checked on the middle bar of the 3-bar pattern ([2]).
-amFvgInWin = not na(time(timeframe.period, "0631-0730", "America/Los_Angeles")[2])
-amFvgBull  = low[1] > high[3] and close[2] > open[2]
-amFvgBear  = high[1] < low[3] and close[2] < open[2]
-
-if showAmFvg and amFvgInWin and not amFvgFoundToday and (amFvgBull or amFvgBear) and timeframe.isintraday
-    amFvgFoundToday := true
-    amFvgDay := amFvgPtDay
-    float amTop = amFvgBull ? low[1]  : low[3]
-    float amBot = amFvgBull ? high[3] : high[1]
-    bx = box.new(left=time[2], top=amTop, right=time, bottom=amBot, xloc=xloc.bar_time, bgcolor=amFvgBoxCol, border_color=amFvgBorderCol, text="1st AM FVG", text_color=amFvgTxtCol, text_size=size.normal, text_halign=text.align_center, text_valign=text.align_center)
-    array.unshift(amFvgBoxes, AmFvg.new(bx, amFvgBull, amTop, amBot, 0))
-    while array.size(amFvgBoxes) > amFvgLookback
-        gone = array.pop(amFvgBoxes)
-        box.delete(gone.bx)
-
-// Drop boxes once price retraces fully through the gap (filled), or once
-// they're 3 trading days old and still unfilled. Iterate descending (via
-// reversed index) so array.remove doesn't shift indices we haven't visited.
-if array.size(amFvgBoxes) > 0
-    n = array.size(amFvgBoxes)
-    for k = 0 to n - 1
-        i = n - 1 - k
-        f = array.get(amFvgBoxes, i)
-        filled = f.isBull ? (low <= f.bot) : (high >= f.top)
-        if filled or f.daysOld >= 3
-            box.delete(f.bx)
-            array.remove(amFvgBoxes, i)
-
-// Extend today's box rightward until ~1h past RTH close (14:00 PT). The front
-// box is today's only if it survived the fill/age check above (daysOld == 0).
-if array.size(amFvgBoxes) > 0 and timeframe.isintraday
-    front = array.get(amFvgBoxes, 0)
-    if front.daysOld == 0
-        amFvgPtHm = hour(time, "America/Los_Angeles") * 100 + minute(time, "America/Los_Angeles")
-        if amFvgPtHm <= 1400
-            box.set_right(front.bx, time)
-
 utils.emit_heartbeat("PB_FVG")
+
+// Resolve the open trade the instant TP or SL is hit intrabar — runs every tick,
+// not just at bar close (broker-like). TP (entry +/- tpPoints) is checked first so
+// a bar spanning both books the win. On close, draw the dotted open→close line +
+// P&L label. A flip-close (opposite alert) is handled in the deferred-fill block.
+if curTradeDir != 0 and not na(curTradeEntry)
+    exitPx = float(na)
+    reason = ""
+    if curTradeDir == 1
+        if high >= curTradeEntry + tpPoints
+            exitPx := curTradeEntry + tpPoints
+            reason := "TP"
+        else if low <= curTradeEntry - curTradeSlPts
+            exitPx := curTradeEntry - curTradeSlPts
+            reason := "SL"
+    else
+        if low <= curTradeEntry - tpPoints
+            exitPx := curTradeEntry - tpPoints
+            reason := "TP"
+        else if high >= curTradeEntry + curTradeSlPts
+            exitPx := curTradeEntry + curTradeSlPts
+            reason := "SL"
+    if not na(exitPx)
+        lastClosed := f_close_trade(curTradeDir, curTradeEntry, curTradeOpenBar, exitPx, curTradeTvid, curTradeConfirmTime, reason, curTradeZoneTvid, curTradeWasEC, curTradeWasCBO)
+        totalPnlPts := totalPnlPts + lastClosed.pts
+        tradeWins := tradeWins + (lastClosed.pts >= 0 ? 1 : 0)
+        tradeLosses := tradeLosses + (lastClosed.pts >= 0 ? 0 : 1)
+        if curTradeDir == 1
+            bullState.alertActive := false
+        else
+            bearState.alertActive := false
+        if not na(tEntryLine)
+            line.delete(tEntryLine)
+            tEntryLine := na
+        if not na(tSlLine)
+            line.delete(tSlLine)
+            tSlLine := na
+        if not na(tTpLine)
+            line.delete(tTpLine)
+            tTpLine := na
+        curTradeDir := 0
+        curTradeEntry := na
+        curTradeOpenBar := na

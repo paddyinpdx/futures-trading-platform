@@ -1,5 +1,5 @@
 //@version=6
-import paddyinpdx/PBUtilsLib/53 as utils
+import paddyinpdx/PBUtilsLib/56 as utils
 indicator('PB Pivot Reversal', overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500)
 
 // ============================================================================
@@ -112,7 +112,12 @@ f_om_set(label lb, string txt, color txtcol) =>
         label.set_textcolor(lb, txtcol)
 
 // ============================================================================
-// HTF SWEEP-PIVOT POOL — sourced at the Sweep Timeframe via request.security
+// HTF SWEEP-PIVOT POOL — deterministic pivot detection on chart-aggregated source
+// bars (NO request.security). f_htf_bar (PBUtilsLib v56) builds the source bars
+// from chart bars; f_array_pivot confirms a pivot when the bar sweepRightLen back
+// is the local extreme over the [left+right] window. The reversal kernel then runs
+// natively on chart bars (no lower_tf feed). Backfill==live by construction.
+// See plans/lrc-pivot-determinism-rebuild.md.
 // ============================================================================
 type HtfSweepPivot
     float price
@@ -124,14 +129,45 @@ type HtfSweepPivot
 
 var array<HtfSweepPivot> htfPivots = array.new<HtfSweepPivot>()
 
-// time[sweepRightLen] = the source-TF bar the pivot formed on (ta.pivothigh/low
-// confirm sweepRightLen bars later), so the swept-pivot label can show WHEN the
-// swing actually occurred — matching where it sits on the higher-TF chart.
-[htfPivotHighVal, htfPivotLowVal, htfPivotTime] = request.security(syminfo.tickerid, sweepTfInput, [ta.pivothigh(high, sweepLeftLen, sweepRightLen), ta.pivotlow(low, sweepLeftLen, sweepRightLen), time[sweepRightLen]], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off)
+// Confirmed local-extreme pivot over an array of CLOSED source highs/lows (index
+// 0 = most recent). The candidate sits `rightLen` back (so rightLen source bars
+// have closed AFTER it = the ta.pivot confirm lag); it's a pivot iff it strictly
+// beats all leftLen+rightLen surrounding bars. Returns the pivot value, or na.
+f_array_pivot(array<float> a, int leftLen, int rightLen, bool wantHigh) =>
+    float pv = na
+    need = leftLen + rightLen + 1
+    if array.size(a) >= need
+        cand = array.get(a, rightLen)
+        isPivot = true
+        for i = 0 to need - 1
+            if i != rightLen
+                other = array.get(a, i)
+                if wantHigh ? other >= cand : other <= cand
+                    isPivot := false
+                    break
+        if isPivot
+            pv := cand
+    pv
 
-// LTF 1m feed (mirror fvg/LRC). On a 1m chart the array has 1 element per bar;
-// on a 5m backfill chart, 5. Drives 1m-granular breach + reversal confirmation.
-[ltfClose, ltfHigh, ltfLow, ltfEma, ltfTime] = request.security_lower_tf(syminfo.tickerid, '1', [close, high, low, ta.ema(close, 8), time])
+[pvIsNew, pvH0, pvL0, pvC0, pvOpenT0, pvCurH, pvCurL, pvCurC, pvCurOpenT] = utils.f_htf_bar(sweepTfInput)
+// Rolling closed-source highs/lows/open-times (index 0 = most recent) for detection.
+var array<float> pvHighs = array.new<float>()
+var array<float> pvLows  = array.new<float>()
+var array<int>   pvTimes = array.new<int>()
+pvHasBar = pvIsNew and not na(pvH0)
+if pvHasBar
+    array.unshift(pvHighs, pvH0)
+    array.unshift(pvLows, pvL0)
+    array.unshift(pvTimes, pvOpenT0)
+    if array.size(pvHighs) > sweepLeftLen + sweepRightLen + 2
+        array.pop(pvHighs)
+        array.pop(pvLows)
+        array.pop(pvTimes)
+// Pivots confirm only on a new closed source bar; na on every other chart bar (so
+// the pool-building block below fires exactly as it did with request.security).
+htfPivotHighVal = pvHasBar ? f_array_pivot(pvHighs, sweepLeftLen, sweepRightLen, true) : na
+htfPivotLowVal  = pvHasBar ? f_array_pivot(pvLows, sweepLeftLen, sweepRightLen, false) : na
+htfPivotTime    = (not na(htfPivotHighVal) or not na(htfPivotLowVal)) and array.size(pvTimes) > sweepRightLen ? array.get(pvTimes, sweepRightLen) : na
 
 // ============================================================================
 // RUN-START CAPTURE (mirrors fvg.pine)
@@ -150,7 +186,6 @@ var array<utils.FvgZone> revBullZones = array.new<utils.FvgZone>()
 var array<utils.FvgZone> revBearZones = array.new<utils.FvgZone>()
 var utils.RevState bullState = utils.new_state()
 var utils.RevState bearState = utils.new_state()
-var float prevLtfClose = na
 
 var float bearSetupSwept     = na
 var float bearSetupNearEdge  = na
@@ -277,16 +312,18 @@ if barstate.isconfirmed
 // ============================================================================
 float sweepBullPrice = na
 float sweepBearPrice = na
-if barstate.isconfirmed and not visualOnly
-    ltfSize = array.size(ltfClose)
-    if ltfSize > 0
-        for li = 0 to ltfSize - 1
-            bClose = array.get(ltfClose, li)
-            bHigh  = array.get(ltfHigh, li)
-            bLow   = array.get(ltfLow, li)
-            bEma   = array.get(ltfEma, li)
-            bTime  = array.get(ltfTime, li)
-            prevClose = na(prevLtfClose) ? bClose : prevLtfClose
+if barstate.isconfirmed
+    if not visualOnly
+        // Native chart-bar pass (replaces the sub-bar loop). bEma = the chart-bar
+        // 8-EMA = the reversal kernel's MA. prevClose = the prior chart bar's close.
+        // The `if true` preserves the original body's indentation (body is unchanged).
+        bClose = close
+        bHigh  = high
+        bLow   = low
+        bEma   = ta.ema(close, 8)
+        bTime  = time
+        prevClose = close[1]
+        if true
 
             // §9 deferred-arm signal (loop-local). Set by an immediate-arm sweep
             // (require-reclaim off) OR a reclaim in the watch block below; consumed
@@ -627,8 +664,6 @@ if barstate.isconfirmed and not visualOnly
                     bearEntryLine := f_del_line(bearEntryLine)
                     bearExtremeLine := f_del_line(bearExtremeLine)
                     rlog('>>> RESOLVE bear ' + (bearOmMfeHit ? 'invalidated-after-MFE (stays ▼)' : 'DUD (orange ▼)') + ' at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
-
-            prevLtfClose := bClose
 
 // ============================================================================
 // SHARED CONFIRM-LEVEL + EMA STREAK (pending confirm visuals + status table)

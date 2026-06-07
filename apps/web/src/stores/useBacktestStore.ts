@@ -31,6 +31,7 @@ interface BacktestStore {
   startDate: string
   endDate: string
   selectedProfile: string
+  alertOrigin: 'backfill' | 'live'
 
   // Run history for dropdown
   recentRuns: BacktestRun[]
@@ -55,6 +56,7 @@ interface BacktestStore {
 
   setDateRange: (start: string, end: string) => void
   setSelectedProfile: (profile: string) => void
+  setAlertOrigin: (origin: 'backfill' | 'live') => void
   setRecentRuns: (runs: BacktestRun[]) => void
   setResultsTab: (tab: string) => void
   setSelectedDay: (day: string) => void
@@ -67,6 +69,7 @@ export const useBacktestStore = create<BacktestStore>((set, get) => ({
   startDate: getToday(),
   endDate: getToday(),
   selectedProfile: '',
+  alertOrigin: 'backfill',
 
   recentRuns: [],
 
@@ -150,6 +153,10 @@ export const useBacktestStore = create<BacktestStore>((set, get) => ({
     set({ selectedProfile: profile })
   },
 
+  setAlertOrigin: (origin) => {
+    set({ alertOrigin: origin })
+  },
+
   setRecentRuns: (runs) => {
     set({ recentRuns: runs })
   },
@@ -172,6 +179,7 @@ export const useBacktestStore = create<BacktestStore>((set, get) => ({
       startDate: getToday(),
       endDate: getToday(),
       selectedProfile: '',
+      alertOrigin: 'backfill',
       recentRuns: [],
       resultsTab: 'datacheck',
       selectedDay: 'all',

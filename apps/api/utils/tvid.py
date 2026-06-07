@@ -6,11 +6,16 @@ from typing import Optional
 
 from domain.types import ZoneLikeDict
 
+# 6 = legacy intraday-seconds; 10 = date-time (zone + alert, yyMMddHHmm, v55+);
+# 12 = transitional alert (v54 yyMMddHHmmss, still tolerated). Keep in sync with
+# services/alerts/_parser.py:_TVID_RE.
+_TVID_RE = re.compile(r"^(\d{6}|\d{10}|\d{12})$")
+
 
 def extract_tvid(tv_alert_message: str) -> str:
     """Extract TVID from a pipe-delimited TV alert message. Returns '000000' if not found."""
     parts = tv_alert_message.split("|")
-    if len(parts) >= 2 and re.match(r"^\d{6}$", parts[1]):
+    if len(parts) >= 2 and _TVID_RE.match(parts[1]):
         return parts[1]
     return "000000"
 
@@ -18,7 +23,7 @@ def extract_tvid(tv_alert_message: str) -> str:
 def lookup_zone_tvid(level: str, price: float, zones: Sequence[ZoneLikeDict]) -> Optional[str]:
     """Look up zone TVID for an FVG boundary level name + price.
 
-    Returns the 6-digit TVID string, or None if not found/not an FVG level.
+    Returns the TVID string, or None if not found/not an FVG level.
     """
     if not level.startswith("fvg_") or not zones:
         return None

@@ -131,19 +131,19 @@ class TestRecordIndicatorLiveness:
         return repo_instance.record
 
     async def test_matching_tf_records_for_correct_indicator(self):
-        record = await self._run("FVGNEW", "MNQ", "1m")
+        record = await self._run("FVGNEW", "MNQ", "5m")
         record.assert_awaited_once()
         kwargs = record.await_args.kwargs
         assert kwargs["indicator_name"] == "PB_FVG"
         assert kwargs["ticker"] == "MNQ"
-        assert kwargs["timeframe"] == "1"  # normalized
+        assert kwargs["timeframe"] == "5"  # normalized
 
     async def test_period_form_also_matches(self):
-        record = await self._run("FVGREV", "MNQ", "1")
+        record = await self._run("FVGREV", "MNQ", "5")
         record.assert_awaited_once()
 
     async def test_wrong_tf_does_not_record(self):
-        record = await self._run("FVGNEW", "MNQ", "5m")  # FVG registered on 1m
+        record = await self._run("FVGNEW", "MNQ", "1m")  # FVG registered on 5m
         record.assert_not_awaited()
 
     async def test_missing_tf_does_not_record(self):
@@ -151,7 +151,7 @@ class TestRecordIndicatorLiveness:
         record.assert_not_awaited()
 
     async def test_wrong_ticker_does_not_record(self):
-        record = await self._run("FVGNEW", "ES", "1m")
+        record = await self._run("FVGNEW", "ES", "5m")
         record.assert_not_awaited()
 
     async def test_unmapped_source_does_not_record(self):
