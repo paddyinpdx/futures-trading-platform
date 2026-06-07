@@ -20,8 +20,9 @@ Context Alert Prefixes:
 - RES: S/R consolidation zone (resistance - breakout down)
 """
 
+import json
 import re
-from typing import Optional
+from typing import Optional, cast
 
 from domain.types import (
     GapMetadataDict,
@@ -121,6 +122,24 @@ def _parse_confirmed_reversal(
     except (ValueError, TypeError, IndexError):
         log_warning(f"{source} confirmed-reversal parse error from {p}")
     return result
+
+
+def _pop_trailing_json(p: list[str]) -> tuple[list[str], dict[str, object]]:
+    """Pop a trailing JSON metadata blob off a pipe-split payload.
+
+    fvg.pine appends one self-describing ``{…}`` field (the pure-detector gate
+    inputs / Excel-reporting keys) as the LAST pipe segment of FVGREV + FVGCBO
+    payloads. JSON contains no ``|`` so it survives the split intact. Returns the
+    payload WITHOUT the JSON field plus the parsed dict (``{}`` when absent), so
+    positional parsing of the core fields is unaffected and pre-JSON payloads
+    still parse.
+    """
+    if p and p[-1].strip().startswith("{"):
+        try:
+            return p[:-1], json.loads(p[-1])
+        except (ValueError, TypeError):
+            log_warning(f"trailing-JSON parse error from {p[-1]!r}")
+    return p, {}
 
 
 def _detect_tvid(parts: list[str]) -> tuple[str, list[str]]:
@@ -250,6 +269,7 @@ def is_context_alert(message: str) -> bool:
         "VREV",
         "E",
         "FVGREV",
+        "FVGCBO",
         "BBREV_CROSS",
         "BBREV_CROSS_SPX",
         "BBREV_DIV_SPX",
@@ -795,6 +815,10 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
             tvid, data_parts = _detect_tvid(parts)
             p = data_parts  # [ticker, ...remaining]
 
+            # Pop the optional trailing-JSON metadata blob (FVGREV/FVGCBO) so the
+            # core positional indices below are unaffected; pre-JSON payloads → {}.
+            p, trailing_meta = _pop_trailing_json(p)
+
             # Store alert_tvid as a first-class field
             if tvid != "000000":
                 result["alert_tvid"] = tvid
@@ -825,6 +849,12 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                         "zone_low": float(p[5]),
                         "zone_high": float(p[6]),
                     }
+                    # Recover p[4]=EXTREME (zone penetration / MAE proxy) — the
+                    # positional field the parser historically dropped.
+                    try:
+                        fvg_meta["extreme"] = float(p[4])
+                    except (ValueError, TypeError):
+                        pass
                     if tvid != "000000":
                         fvg_meta["tvid"] = tvid
                     if source_tf := _opt_tf(p, 9):
@@ -839,11 +869,50 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                             fvg_meta["zone_age_min"] = int(p[12])
                         except (ValueError, TypeError):
                             pass
+                    # Trailing-JSON gate inputs / reporting keys (was_ec, zone_dist,
+                    # nearest_opp_*, slope_deg, confirm_rel_vol, …). Self-describing
+                    # so new keys flow through without parser churn.
+                    fvg_meta.update(cast(TradeAlertMetadataDict, trailing_meta))
                     result["metadata"] = fvg_meta
                 except (ValueError, TypeError):
                     log_warning(f"FVGREV parse error: could not parse zone data from {parts}")
                 if len(p) > 8 and _TVID_RE.match(p[8].strip()):
                     result["zone_tvid"] = p[8].strip()
+                return result
+
+            elif result["source"] == "FVGCBO" and len(p) >= 7:
+                # FVGCBO (compression-breakout continuation) — peer of FVGREV.
+                # After alert-TVID extraction + trailing-JSON pop:
+                #   p[0]=TICKER, p[1]=DIR, p[2]=ENTRY, p[3]=ZONE_TVID,
+                #   p[4]=ZONE_LOW, p[5]=ZONE_HIGH, p[6]=CONFIRM_TIME,
+                #   p[7]=SOURCE_TF (optional), p[8]=CHART_TF (optional).
+                #   Trailing JSON carries the structural-stop boundary +
+                #   compression/breakout gate inputs (see fvg.pine f_cbo_json).
+                #   Fired at the b0-close trigger bar.
+                result["direction"] = p[1].lower()
+                result["pattern_type"] = "compression_breakout"
+                try:
+                    result["price"] = float(p[2])
+                except (ValueError, TypeError):
+                    pass
+                try:
+                    cbo_meta: TradeAlertMetadataDict = {
+                        "confirm_time": p[6],
+                        "zone_low": float(p[4]),
+                        "zone_high": float(p[5]),
+                    }
+                    if tvid != "000000":
+                        cbo_meta["tvid"] = tvid
+                    if source_tf := _opt_tf(p, 7):
+                        cbo_meta["source_tf"] = source_tf
+                    if chart_tf := _opt_tf(p, 8):
+                        cbo_meta["chart_tf"] = chart_tf
+                    cbo_meta.update(cast(TradeAlertMetadataDict, trailing_meta))
+                    result["metadata"] = cbo_meta
+                except (ValueError, TypeError):
+                    log_warning(f"FVGCBO parse error: could not parse payload from {parts}")
+                if _TVID_RE.match(p[3].strip()):
+                    result["zone_tvid"] = p[3].strip()
                 return result
 
             elif result["source"] == "HEARTBEAT" and len(p) >= 2:

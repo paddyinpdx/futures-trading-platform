@@ -11,6 +11,7 @@ interface AlertTypeInfo {
 
 export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   FVGREV: { textColor: 'text-rose-500', icon: '🔷', label: 'FVGREV' },
+  FVGCBO: { textColor: 'text-orange-500', icon: '🚀', label: 'FVGCBO' },
   BBREV_CROSS_SPX: { textColor: 'text-cyan-500', icon: '⚡', label: 'BBREV_CROSS_SPX' },
   BBREV_DIV_SPX: { textColor: 'text-teal-500', icon: '↗️', label: 'BBREV_DIV_SPX' },
   PWR: { textColor: 'text-emerald-500', icon: '💥', label: 'PWR' },

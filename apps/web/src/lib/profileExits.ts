@@ -20,6 +20,14 @@ export const DEFAULT_FVGREV_EXIT: ExitSettings = {
   time_based: { enabled: true, stale_trade_be: { ...DEFAULT_STALE_BE } },
 }
 
+export const DEFAULT_FVGCBO_EXIT: ExitSettings = {
+  stop_loss: { initial: 50 },
+  take_profit: {
+    min_level_distance_points: 20,
+    fixed_twotp: { enabled: true, tp1_pts: 100, tp1_qty: 1, tp2_pts: 100, tp2_qty: 1 },
+  },
+}
+
 export const DEFAULT_LRCTAG_EXIT: ExitSettings = {
   stop_loss: { initial: 80 },
   take_profit: {
@@ -38,15 +46,16 @@ export const DEFAULT_HTFPVTSWP_EXIT: ExitSettings = {
 
 export const SOURCE_EXIT_DEFAULTS = {
   fvgrev: DEFAULT_FVGREV_EXIT,
+  fvgcbo: DEFAULT_FVGCBO_EXIT,
   lrctag: DEFAULT_LRCTAG_EXIT,
   htfpvtswp: DEFAULT_HTFPVTSWP_EXIT,
 } as const
 
-const SOURCE_KEYS = ['fvgrev', 'lrctag', 'htfpvtswp'] as const
+const SOURCE_KEYS = ['fvgrev', 'fvgcbo', 'lrctag', 'htfpvtswp'] as const
 
 /**
- * True if at least one trade-opening source (FVGREV / LRCTAG / HTFPVTSWP) is
- * enabled. Mirrors the backend invariant
+ * True if at least one trade-opening source (FVGREV / FVGCBO / LRCTAG /
+ * HTFPVTSWP) is enabled. Mirrors the backend invariant
  * `ProfileSettings.at_least_one_pathway_enabled` so the UI can block a save
  * client-side with a clear message instead of surfacing a raw HTTP 422 dump.
  * Tolerates the legacy boolean form of `fvgrev`.

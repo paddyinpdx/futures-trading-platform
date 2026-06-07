@@ -4097,14 +4097,8 @@ class TradeService:
             raise ValueError(f"Profile '{profile_name}' not found")
 
         validated = ProfileSettings.model_validate(profile["settings"])
-        alert_types = validated.qualification.alert_types
-        if alert_source == "FVGREV":
-            exit_settings = alert_types.fvgrev.exit_settings
-        elif alert_source == "LRCTAG":
-            exit_settings = alert_types.lrctag.exit_settings
-        elif alert_source == "HTFPVTSWP":
-            exit_settings = alert_types.htfpvtswp.exit_settings
-        else:
+        exit_settings = validated.qualification.alert_types.exit_settings_for_source(alert_source)
+        if exit_settings is None:
             return None
         return self._resolve_exit_settings_from_config(exit_settings, entry_price, direction)
 

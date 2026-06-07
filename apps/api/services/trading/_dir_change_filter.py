@@ -27,10 +27,17 @@ from typing import TYPE_CHECKING, Iterable, Optional
 if TYPE_CHECKING:
     from schemas.trading_profiles import AlertTypesSettings
 
-# The three trade-opening sources. Used to decide whether an opposing open
-# trade participates in the close-matrix at all (manual/unknown opposing trades
+# The FVG family — FVGREV + FVGCBO are ONE single-directional book. An opening
+# FVG trade ALWAYS closes any opposing-direction open FVG trade (own-source AND
+# cross within the family); you're never long-FVG and short-FVG at once. This is
+# a hardcoded invariant, NOT a sweepable flag. FVGCBO mirrors FVGREV's HTF-yield
+# row exactly (it reads fvgrev's closes_* flags), so it owns no close-row config.
+FVG_FAMILY: frozenset[str] = frozenset({"FVGREV", "FVGCBO"})
+
+# The trade-opening sources. Used to decide whether an opposing open trade
+# participates in the close-matrix at all (manual/unknown opposing trades
 # neither block nor get closed by the matrix — they coexist, as before).
-TRADE_OPENING_SOURCES: frozenset[str] = frozenset({"FVGREV", "LRCTAG", "HTFPVTSWP"})
+TRADE_OPENING_SOURCES: frozenset[str] = FVG_FAMILY | frozenset({"LRCTAG", "HTFPVTSWP"})
 
 # The HTF mean-reversion pair — grouped for source-dedup and (historically) the
 # close-matrix. A descriptive grouping list, NOT a shared settings namespace.
@@ -39,6 +46,7 @@ HTF_MEAN_REVERSION_SOURCES: frozenset[str] = frozenset({"LRCTAG", "HTFPVTSWP"})
 # Per-source exit_reason written to the closed trade when an opener closes it.
 _DIR_CHANGE_REASON: dict[str, str] = {
     "FVGREV": "fvgrev_direction_change",
+    "FVGCBO": "fvgcbo_direction_change",
     "LRCTAG": "lrctag_direction_change",
     "HTFPVTSWP": "htfpvtswp_direction_change",
 }
@@ -53,9 +61,11 @@ def closeable_opposing_sources(
     (the legacy fallback, unaffected by the matrix). Otherwise returns the
     opener's own source plus whichever of the other two its close-row enables.
     """
-    if opening_source == "FVGREV":
+    if opening_source in FVG_FAMILY:
+        # FVGREV + FVGCBO are one book: an opener of either always closes BOTH
+        # opposing FVG directions. HTF-yield row is FVGREV's (FVGCBO mirrors it).
         fvgrev = alert_types.fvgrev
-        out = {"FVGREV"}
+        out = set(FVG_FAMILY)
         if fvgrev.closes_lrctag:
             out.add("LRCTAG")
         if fvgrev.closes_htfpvtswp:
@@ -65,7 +75,7 @@ def closeable_opposing_sources(
         lrctag = alert_types.lrctag
         out = {"LRCTAG"}
         if lrctag.closes_fvgrev:
-            out.add("FVGREV")
+            out |= FVG_FAMILY  # closing FVGREV closes the whole FVG book
         if lrctag.closes_htfpvtswp:
             out.add("HTFPVTSWP")
         return frozenset(out)
@@ -73,7 +83,7 @@ def closeable_opposing_sources(
         htfpvtswp = alert_types.htfpvtswp
         out = {"HTFPVTSWP"}
         if htfpvtswp.closes_fvgrev:
-            out.add("FVGREV")
+            out |= FVG_FAMILY
         if htfpvtswp.closes_lrctag:
             out.add("LRCTAG")
         return frozenset(out)

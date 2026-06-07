@@ -1302,17 +1302,16 @@ class TradeOpeningSubscriber:
             if settings:
                 if effective_position_config is None:
                     effective_position_config = settings.position
-                # Resolve the firing source's own exit settings directly. The
-                # three trade-opening sources (FVGREV, LRCTAG, HTFPVTSWP) are
-                # peers under qualification.alert_types; each carries its own
-                # ExitSettings. No global template, no override merge.
-                _alert_types = settings.qualification.alert_types
-                if event.source == "FVGREV":
-                    effective_exit_settings = _alert_types.fvgrev.exit_settings
-                elif event.source == "LRCTAG":
-                    effective_exit_settings = _alert_types.lrctag.exit_settings
-                elif event.source == "HTFPVTSWP":
-                    effective_exit_settings = _alert_types.htfpvtswp.exit_settings
+                # Resolve the firing source's own exit settings directly. Each
+                # trade-opening source (FVGREV, FVGCBO, LRCTAG, HTFPVTSWP) is a
+                # peer under qualification.alert_types carrying its own
+                # ExitSettings — one resolver, no per-source branch. No global
+                # template, no override merge.
+                _src_exits = settings.qualification.alert_types.exit_settings_for_source(
+                    event.source
+                )
+                if _src_exits is not None:
+                    effective_exit_settings = _src_exits
 
             from utils.time import is_inside_window
 

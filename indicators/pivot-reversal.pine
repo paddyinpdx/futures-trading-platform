@@ -169,15 +169,6 @@ htfPivotHighVal = pvHasBar ? f_array_pivot(pvHighs, sweepLeftLen, sweepRightLen,
 htfPivotLowVal  = pvHasBar ? f_array_pivot(pvLows, sweepLeftLen, sweepRightLen, false) : na
 htfPivotTime    = (not na(htfPivotHighVal) or not na(htfPivotLowVal)) and array.size(pvTimes) > sweepRightLen ? array.get(pvTimes, sweepRightLen) : na
 
-// ============================================================================
-// RUN-START CAPTURE (mirrors fvg.pine)
-// ============================================================================
-varip int _runStartedAt = na
-varip string _runStartIso = na
-if barstate.isfirst
-    _runStartedAt := timenow
-    _runStartIso := str.format_time(_runStartedAt, "yyyy-MM-dd'T'HH:mm:ss", TIMEZONE)
-runStartIso = na(_runStartIso) ? '—' : _runStartIso
 
 // ============================================================================
 // REVERSAL STATE (mirrors linear-regression-channel.pine)
@@ -576,7 +567,7 @@ if barstate.isconfirmed
                 bullSetupFarEdge := bullStop
                 bullOmFarEdge := bullStop
                 bullRevTs = str.format_time(bTime, 'HH:mm', TIMEZONE)
-                bullRevPayload = 'HTFPVTSWP|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullStopExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullStop, '#.##') + '|' + bullRevTs + '|' + str.tostring(bullSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel + '|' + runStartIso
+                bullRevPayload = 'HTFPVTSWP|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullStopExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullStop, '#.##') + '|' + bullRevTs + '|' + str.tostring(bullSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel
                 alert(bullRevPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bullRevPayload, bTime)
                 utils.hist_push(histTime, histLong, histEntry, histId, bTime, true, bullState.alertEntry, bullAlertId, HIST_MAX)
@@ -636,7 +627,7 @@ if barstate.isconfirmed
                 bearSetupFarEdge := bearStop
                 bearOmFarEdge := bearStop
                 bearRevTs = str.format_time(bTime, 'HH:mm', TIMEZONE)
-                bearRevPayload = 'HTFPVTSWP|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearStopExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearStop, '#.##') + '|' + bearRevTs + '|' + str.tostring(bearSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel + '|' + runStartIso
+                bearRevPayload = 'HTFPVTSWP|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearStopExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearStop, '#.##') + '|' + bearRevTs + '|' + str.tostring(bearSetupSwept, '#.##') + '|' + htfLabel + '|' + chartTfLabel
                 alert(bearRevPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bearRevPayload, bTime)
                 utils.hist_push(histTime, histLong, histEntry, histId, bTime, false, bearState.alertEntry, bearAlertId, HIST_MAX)

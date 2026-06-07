@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
+  DEFAULT_FVGCBO_EXIT,
   DEFAULT_FVGREV_EXIT,
   DEFAULT_HTFPVTSWP_EXIT,
   DEFAULT_LRCTAG_EXIT,
@@ -23,6 +24,7 @@ import {
 import { useSystemStore } from '@/stores/useSystemStore'
 import type {
   ExitSettings,
+  FVGCBOAlertTypeConfig,
   FVGREVAlertTypeConfig,
   HTFPVTSWPAlertConfig,
   LRCTAGAlertConfig,
@@ -113,7 +115,9 @@ export function TradingProfiles() {
     // so the operator gets a clear message instead of a raw HTTP 422 dump when
     // every trade-opening source is unchecked.
     if (!hasEnabledTradeSource(editedSettings)) {
-      toast.error('Enable at least one trade source (FVGREV, LRCTAG, or HTFPVTSWP) before saving.')
+      toast.error(
+        'Enable at least one trade source (FVGREV, FVGCBO, LRCTAG, or HTFPVTSWP) before saving.',
+      )
       return
     }
 
@@ -225,7 +229,9 @@ export function TradingProfiles() {
   const positionQty = editedSettings.position?.quantity ?? 0
   const alertTypes = editedSettings.qualification.alert_types
 
-  const getAlertTypeEnabled = (alertType: 'fvgrev' | 'lrctag' | 'htfpvtswp'): boolean => {
+  const getAlertTypeEnabled = (
+    alertType: 'fvgrev' | 'fvgcbo' | 'lrctag' | 'htfpvtswp',
+  ): boolean => {
     const config = alertTypes?.[alertType]
     if (config === undefined) return false
     if (typeof config === 'boolean') return config
@@ -239,11 +245,17 @@ export function TradingProfiles() {
     const c = alertTypes?.fvgrev
     return typeof c === 'object' && c !== null ? c : { enabled: false }
   }
+  const getFvgcbo = (): FVGCBOAlertTypeConfig => {
+    const c = alertTypes?.fvgcbo
+    return typeof c === 'object' && c !== null ? c : { enabled: false }
+  }
   const getLrctag = (): LRCTAGAlertConfig => alertTypes?.lrctag ?? { enabled: false }
   const getHtfpvtswp = (): HTFPVTSWPAlertConfig => alertTypes?.htfpvtswp ?? { enabled: false }
 
   const updateFvgrev = (u: Partial<FVGREVAlertTypeConfig>) =>
     updateQualification({ alert_types: { ...alertTypes, fvgrev: { ...getFvgrev(), ...u } } })
+  const updateFvgcbo = (u: Partial<FVGCBOAlertTypeConfig>) =>
+    updateQualification({ alert_types: { ...alertTypes, fvgcbo: { ...getFvgcbo(), ...u } } })
   const updateLrctag = (u: Partial<LRCTAGAlertConfig>) =>
     updateQualification({ alert_types: { ...alertTypes, lrctag: { ...getLrctag(), ...u } } })
   const updateHtfpvtswp = (u: Partial<HTFPVTSWPAlertConfig>) =>
@@ -710,6 +722,33 @@ export function TradingProfiles() {
                       pathPrefix='qualification.alert_types.fvgrev.exit_settings'
                       positionQty={positionQty}
                       defaults={DEFAULT_FVGREV_EXIT}
+                    />
+                  </SourcePanel>
+
+                  {
+                    /* FVGCBO — no close-row panel: FVGREV+FVGCBO are one
+                  single-directional FVG book (each always closes the other,
+                  hardcoded) and FVGCBO mirrors FVGREV's HTF-yield row. */
+                  }
+                  <SourcePanel
+                    title='FVGCBO'
+                    subtitle='FVG compression-breakout continuation'
+                    enabled={getAlertTypeEnabled('fvgcbo')}
+                    onToggle={(v) => updateFvgcbo({ enabled: v })}
+                    enablePath='qualification.alert_types.fvgcbo.enabled'
+                    info='Continuation/momentum entry (peer of FVGREV). FVGREV + FVGCBO form one single-directional FVG book; FVGCBO mirrors FVGREV’s HTF close-precedence row. Default off — forward-test first.'
+                  >
+                    <WindowsEditor
+                      windows={getFvgcbo().allowed_windows ?? []}
+                      onChange={(allowed_windows) => updateFvgcbo({ allowed_windows })}
+                      pathPrefix='qualification.alert_types.fvgcbo.allowed_windows'
+                    />
+                    <ExitSettingsEditor
+                      value={getFvgcbo().exit_settings ?? {}}
+                      onChange={(exit_settings) => updateFvgcbo({ exit_settings })}
+                      pathPrefix='qualification.alert_types.fvgcbo.exit_settings'
+                      positionQty={positionQty}
+                      defaults={DEFAULT_FVGCBO_EXIT}
                     />
                   </SourcePanel>
 

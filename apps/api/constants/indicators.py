@@ -70,6 +70,7 @@ SOURCE_TO_INDICATOR: dict[str, str] = {
     "FVGNEW": "PB_FVG",
     "FVGFILL": "PB_FVG",
     "FVGREV": "PB_FVG",
+    "FVGCBO": "PB_FVG",
     "VPL": "PB_VPL",
     "POCHVNTAG": "PB_VPL",
     "VMVTREV": "PB_VMVT",

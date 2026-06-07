@@ -674,6 +674,7 @@ CHECK_SECONDS_PER_DAY = 1
 # Only sources here participate in profile-driven trade qualification.
 ALERT_TYPE_TO_SOURCES = {
     "fvgrev": ["FVGREV"],
+    "fvgcbo": ["FVGCBO"],
     "lrctag": ["LRCTAG"],
     "htfpvtswp": ["HTFPVTSWP"],
 }

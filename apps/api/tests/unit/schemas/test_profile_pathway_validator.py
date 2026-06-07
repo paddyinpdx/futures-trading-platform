@@ -1,9 +1,10 @@
 """Unit tests for ProfileSettings pathway validators + legacy JSONB stripping.
 
 Covers:
-  - `ProfileSettings.at_least_one_pathway_enabled`: at least one of the three
-    trade-opening sources (`qualification.alert_types.{fvgrev,lrctag,htfpvtswp}`)
-    must be enabled; otherwise validation fails.
+  - `ProfileSettings.at_least_one_pathway_enabled`: at least one of the
+    trade-opening sources
+    (`qualification.alert_types.{fvgrev,fvgcbo,lrctag,htfpvtswp}`) must be
+    enabled; otherwise validation fails.
   - `AlertTypesSettings.strip_removed_alert_types` + `ProfileSettings`/`FVGREV`
     strip-passes: silently drop legacy keys (`bbrev`, top-level `htfmr`,
     `fvgrev.stale_trade_be` — now under `exit_settings.time_based`) so old
@@ -80,6 +81,47 @@ class TestAtLeastOnePathwayEnabled:
         )
         assert ps.qualification.alert_types.htfpvtswp.enabled is True
         assert ps.qualification.alert_types.fvgrev.enabled is True  # default on
+
+    def test_fvgcbo_defaults_disabled(self) -> None:
+        at = AlertTypesSettings()
+        assert at.fvgcbo.enabled is False
+        # FVGCBO owns its exit_settings (peer of FVGREV); no close-row flags.
+        assert at.fvgcbo.exit_settings is not None
+
+    def test_fvgcbo_only_pathway_validates(self) -> None:
+        """FVGCBO alone (FVGREV explicitly off) satisfies the pathway invariant."""
+        ps = ProfileSettings(
+            position=PositionSettings(ticker="MNQ", quantity=2),
+            qualification=QualificationSettings(
+                alert_types=AlertTypesSettings.model_validate(
+                    {"fvgrev": {"enabled": False}, "fvgcbo": {"enabled": True}}
+                )
+            ),
+            management=ManagementSettings(max_open_contracts_rth=2),
+        )
+        assert ps.qualification.alert_types.fvgcbo.enabled is True
+        assert ps.qualification.alert_types.fvgrev.enabled is False
+
+
+class TestExitSettingsForSource:
+    """The single per-source exit_settings resolver used by both the trade
+    service and the alert subscriber (replaces a duplicated if/elif chain)."""
+
+    def test_each_source_returns_its_own_exit_settings(self) -> None:
+        at = AlertTypesSettings()
+        assert at.exit_settings_for_source("FVGREV") is at.fvgrev.exit_settings
+        assert at.exit_settings_for_source("FVGCBO") is at.fvgcbo.exit_settings
+        assert at.exit_settings_for_source("LRCTAG") is at.lrctag.exit_settings
+        assert at.exit_settings_for_source("HTFPVTSWP") is at.htfpvtswp.exit_settings
+
+    def test_case_insensitive(self) -> None:
+        at = AlertTypesSettings()
+        assert at.exit_settings_for_source("fvgcbo") is at.fvgcbo.exit_settings
+
+    def test_unknown_or_none_returns_none(self) -> None:
+        at = AlertTypesSettings()
+        assert at.exit_settings_for_source("MANUAL") is None
+        assert at.exit_settings_for_source(None) is None
 
 
 class TestStripLegacyKeys:

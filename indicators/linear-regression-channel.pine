@@ -233,15 +233,6 @@ if fire_lower and alertOnRawTag and not visualOnly
 plot(debug ? dev_upper_c : na, title = 'Trigger Upper', color = dncol, style = plot.style_circles, linewidth = trigger_dot_width)
 plot(debug ? dev_lower_c : na, title = 'Trigger Lower', color = upcol, style = plot.style_circles, linewidth = trigger_dot_width)
 
-// ============================================================================
-// RUN-START CAPTURE (mirrors fvg.pine)
-// ============================================================================
-varip int _runStartedAt = na
-varip string _runStartIso = na
-if barstate.isfirst
-    _runStartedAt := timenow
-    _runStartIso := str.format_time(_runStartedAt, "yyyy-MM-dd'T'HH:mm:ss", 'America/Los_Angeles')
-runStartIso = na(_runStartIso) ? '—' : _runStartIso
 
 // ============================================================================
 // SYNTHETIC ZONE STATE + REVERSAL KERNEL
@@ -522,7 +513,7 @@ if barstate.isconfirmed
                     bullAlertId := utils.generate_tvid()
                     bullAlertCommitTime := bTime
                     bullRevTs = str.format_time(bTime, 'HH:mm', 'America/Los_Angeles')
-                    bullRevPayload = 'LRCTAG|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullState.alertExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullSetupFarEdge, '#.##') + '|' + bullRevTs + '|' + bullSetupSlopeDir + '|lower|' + srcTfLabel + '|' + chartTfLabel + '|' + runStartIso
+                    bullRevPayload = 'LRCTAG|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullState.alertExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullSetupFarEdge, '#.##') + '|' + bullRevTs + '|' + bullSetupSlopeDir + '|lower|' + srcTfLabel + '|' + chartTfLabel
                     alert(bullRevPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bullRevPayload, bTime)
                     utils.hist_push(histTime, histLong, histEntry, histId, bTime, true, bullState.alertEntry, bullAlertId, HIST_MAX)
@@ -600,7 +591,7 @@ if barstate.isconfirmed
                     bearAlertId := utils.generate_tvid()
                     bearAlertCommitTime := bTime
                     bearRevTs = str.format_time(bTime, 'HH:mm', 'America/Los_Angeles')
-                    bearRevPayload = 'LRCTAG|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearState.alertExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearSetupFarEdge, '#.##') + '|' + bearRevTs + '|' + bearSetupSlopeDir + '|upper|' + srcTfLabel + '|' + chartTfLabel + '|' + runStartIso
+                    bearRevPayload = 'LRCTAG|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearState.alertExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearSetupFarEdge, '#.##') + '|' + bearRevTs + '|' + bearSetupSlopeDir + '|upper|' + srcTfLabel + '|' + chartTfLabel
                     alert(bearRevPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bearRevPayload, bTime)
                     utils.hist_push(histTime, histLong, histEntry, histId, bTime, false, bearState.alertEntry, bearAlertId, HIST_MAX)

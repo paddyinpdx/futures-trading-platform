@@ -95,6 +95,13 @@ export interface FVGREVAlertTypeConfig extends AlertTypeConfig {
   closes_htfpvtswp?: boolean
 }
 
+// FVGCBO (compression-breakout continuation) — peer of FVGREV. Owns its exits.
+// No close-row flags: FVGREV+FVGCBO are one single-directional FVG book
+// (hardcoded) and FVGCBO mirrors FVGREV's HTF-yield row.
+export interface FVGCBOAlertTypeConfig extends AlertTypeConfig {
+  exit_settings?: ExitSettings
+}
+
 // Shared shape for the two HTF mean-reversion sources (LRCTAG, HTFPVTSWP). The
 // reversal is confirmed in-Pine; Keryx keeps the DB-bound entry gates + each
 // source's own exits. lrctag/htfpvtswp are independent instances.
@@ -119,6 +126,7 @@ export interface TradingProfileSettings {
   qualification: {
     alert_types?: {
       fvgrev?: FVGREVAlertTypeConfig | boolean // FVG zone reversal
+      fvgcbo?: FVGCBOAlertTypeConfig | boolean // FVG compression-breakout continuation
       lrctag?: LRCTAGAlertConfig // linreg σ-band HTF mean-reversion
       htfpvtswp?: HTFPVTSWPAlertConfig // HTF pivot-sweep mean-reversion
     }

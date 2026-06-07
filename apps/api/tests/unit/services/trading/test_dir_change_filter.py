@@ -5,12 +5,16 @@ Each trade-opening source owns its "close row" on its alert-type config
 (hardcoded). If an opener faces an opposing open trade it may NOT close, the
 open is skipped (`find_blocking_source` returns the blocker).
 
-Default precedence (LRCTAG > HTFPVTSWP > FVGREV):
+FVGREV + FVGCBO are ONE single-directional FVG book — each always closes BOTH
+opposing FVG directions (hardcoded), and FVGCBO mirrors FVGREV's HTF-yield row.
+
+Default precedence (LRCTAG > HTFPVTSWP > FVG family):
   opener     | may close
-  ───────────|──────────────────────────────
-  FVGREV     | {FVGREV}                       (yields to both HTF sources)
-  LRCTAG     | {LRCTAG, FVGREV, HTFPVTSWP}    (closes everything)
-  HTFPVTSWP  | {HTFPVTSWP, FVGREV}            (yields to LRCTAG)
+  ───────────|──────────────────────────────────────
+  FVGREV     | {FVGREV, FVGCBO}                       (yields to both HTF sources)
+  FVGCBO     | {FVGREV, FVGCBO}                       (same as FVGREV)
+  LRCTAG     | {LRCTAG, FVGREV, FVGCBO, HTFPVTSWP}    (closes everything)
+  HTFPVTSWP  | {HTFPVTSWP, FVGREV, FVGCBO}            (yields to LRCTAG)
   manual     | None  → close-all fallback
 """
 
@@ -34,27 +38,31 @@ def alert_types() -> AlertTypesSettings:
 
 
 class TestCloseableOpposingSources:
-    def test_fvgrev_closes_only_own_by_default(self, alert_types):
-        assert closeable_opposing_sources("FVGREV", alert_types) == frozenset({"FVGREV"})
+    def test_fvgrev_closes_whole_fvg_book_by_default(self, alert_types):
+        assert closeable_opposing_sources("FVGREV", alert_types) == frozenset({"FVGREV", "FVGCBO"})
+
+    def test_fvgcbo_mirrors_fvgrev(self, alert_types):
+        assert closeable_opposing_sources("FVGCBO", alert_types) == frozenset({"FVGREV", "FVGCBO"})
 
     def test_lrctag_closes_everything_by_default(self, alert_types):
         assert closeable_opposing_sources("LRCTAG", alert_types) == frozenset(
-            {"LRCTAG", "FVGREV", "HTFPVTSWP"}
+            {"LRCTAG", "FVGREV", "FVGCBO", "HTFPVTSWP"}
         )
 
-    def test_htfpvtswp_closes_fvgrev_but_yields_to_lrctag(self, alert_types):
+    def test_htfpvtswp_closes_fvg_book_but_yields_to_lrctag(self, alert_types):
         assert closeable_opposing_sources("HTFPVTSWP", alert_types) == frozenset(
-            {"HTFPVTSWP", "FVGREV"}
+            {"HTFPVTSWP", "FVGREV", "FVGCBO"}
         )
 
     def test_manual_or_unknown_returns_none_close_all(self, alert_types):
         assert closeable_opposing_sources("MANUAL", alert_types) is None
         assert closeable_opposing_sources(None, alert_types) is None
 
-    def test_custom_row_is_honored(self):
-        # Flip FVGREV's row so it may close LRCTAG.
+    def test_custom_row_is_honored_and_fvgcbo_mirrors_it(self):
+        # Flip FVGREV's row so it may close LRCTAG — FVGCBO inherits the same.
         at = AlertTypesSettings.model_validate({"fvgrev": {"enabled": True, "closes_lrctag": True}})
         assert "LRCTAG" in closeable_opposing_sources("FVGREV", at)
+        assert "LRCTAG" in closeable_opposing_sources("FVGCBO", at)
         assert "HTFPVTSWP" not in closeable_opposing_sources("FVGREV", at)
 
 
@@ -81,6 +89,19 @@ class TestFindBlockingSource:
         closeable = closeable_opposing_sources("FVGREV", alert_types)
         assert find_blocking_source(closeable, ["FVGREV"]) is None
 
+    def test_fvgrev_never_blocked_by_opposing_fvgcbo(self, alert_types):
+        # Single FVG book: an opening FVGREV always closes an opposing FVGCBO.
+        closeable = closeable_opposing_sources("FVGREV", alert_types)
+        assert find_blocking_source(closeable, ["FVGCBO"]) is None
+
+    def test_fvgcbo_never_blocked_by_opposing_fvgrev(self, alert_types):
+        closeable = closeable_opposing_sources("FVGCBO", alert_types)
+        assert find_blocking_source(closeable, ["FVGREV"]) is None
+
+    def test_fvgcbo_blocked_by_opposing_lrctag(self, alert_types):
+        closeable = closeable_opposing_sources("FVGCBO", alert_types)
+        assert find_blocking_source(closeable, ["LRCTAG"]) == "LRCTAG"
+
     def test_close_all_never_blocks(self):
         assert find_blocking_source(None, ["LRCTAG", "HTFPVTSWP"]) is None
 
@@ -99,6 +120,7 @@ class TestExitReason:
         "source,expected",
         [
             ("FVGREV", "fvgrev_direction_change"),
+            ("FVGCBO", "fvgcbo_direction_change"),
             ("LRCTAG", "lrctag_direction_change"),
             ("HTFPVTSWP", "htfpvtswp_direction_change"),
             ("MANUAL", "direction_change"),

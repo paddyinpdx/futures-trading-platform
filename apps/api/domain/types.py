@@ -425,6 +425,32 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     # Lets backtests bucket trade outcome by how mature the zone was when it fired.
     zone_age_min: int
 
+    # FVGREV/FVGCBO trailing-JSON enrichment (fvg.pine f_rev_json / f_cbo_json).
+    # Pure-detector gate inputs + Excel/BT reporting; the indicator never gates on
+    # them — Keryx applies them as sweepable gates. All optional (pre-JSON
+    # payloads omit them).
+    was_ec: bool  # FVGREV: reversal was early-confirm-seeded (the EC discriminator)
+    extreme: float  # FVGREV: zone penetration / MAE proxy (recovered p[4])
+    zone_dist: float  # confirm vs engaged-zone near edge (FVGREV) / breakout context
+    zone_height: float  # zone_high - zone_low
+    nearest_same_dist: float  # distance to nearest same-direction zone at confirm
+    nearest_opp_dist: float  # distance to nearest opposing zone in the path (opp-zone gate)
+    nearest_opp_depth: float  # height of that opposing zone (opp-zone gate)
+    slope_deg: float  # FVGREV: 8-EMA slope (deg) at confirm — trend context
+    confirm_rel_vol: float  # FVGREV: confirm-bar volume / rolling baseline
+    # FVGCBO compression/breakout structural inputs
+    zone_boundary: float  # near zone boundary for the structural stop (supply bottom / demand top)
+    b1_body_ratio: float  # coil mean body / ATR — compression gate input
+    b1_range_ratio: float  # coil range / ATR — compression gate input
+    break_atr: float  # close past coil edge in ATR — breakout freshness gate input
+    atr14: float  # 14-bar ATR at trigger
+    coil_high: float  # coil (b1) high
+    coil_low: float  # coil (b1) low
+    b1_mid: float  # coil (b1) midpoint
+    ema8: float  # 8-EMA at trigger — trend reference
+    brk_rel_vol: float  # breakout (b0) bar volume / rolling baseline
+    coil_rel_vol: float  # mean coil (b1) volume / rolling baseline
+
     # power-move.pine (PWR / VREV / RCLM) fields
     range_multiple: float  # Signal bar range vs prior-N median
     body_multiple: float  # Signal bar body vs prior-N median

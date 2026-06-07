@@ -21,6 +21,7 @@ TRADE_ALERT_SOURCES = {
     "VREV",
     "E",
     "FVGREV",
+    "FVGCBO",
     "BBREV_CROSS",
     "BBREV_CROSS_SPX",
     "BBREV_DIV_SPX",

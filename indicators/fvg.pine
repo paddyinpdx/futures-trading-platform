@@ -205,6 +205,11 @@ ema8 = ta.ema(close, 8)
 // 14-bar ATR (chart TF) — volatility baseline for the compression-breakout proto, so "tight"
 // is judged relative to the current regime (avg body / ATR) rather than an absolute pt count.
 atr14 = ta.atr(14)
+// Rolling chart-bar volume baseline — the denominator for the relative-volume
+// payload keys (brk/coil/disp rel-vol). Deterministic (chart-bar series, no
+// request.security). Volume can be downsampled on some feeds — treat the keys
+// as directional context, not a hard gate, until validated.
+volBase = ta.sma(volume, 50)
 // Early-confirm steepness gate: 8-EMA slope as an angle. Degrees need a pts/bar
 // reference (ecRef45) since a price-chart angle depends on scale.
 ecSlopeDeg = math.todegrees(math.atan(((ema8 - ema8[ecSlopeBars]) / ecSlopeBars) / ecRef45))
@@ -249,6 +254,11 @@ var float _curBodySum = na
 var int   _curBarN    = na
 var float _bodyAvg0 = na
 var float _bodyAvg1 = na
+// Per-period mean bar volume rolls on the SAME grid as the body mean (CBO/FVG
+// volume-conviction inputs — disp/coil/breakout relative-volume payload keys).
+var float _curVolSum = na
+var float _volAvg0 = na
+var float _volAvg1 = na
 if htfIsNew
     if not na(htfH0p)
         _h2 := _h1
@@ -262,10 +272,14 @@ if htfIsNew
         _t0 := htfOpenT0p
         _bodyAvg1 := _bodyAvg0
         _bodyAvg0 := (not na(_curBarN) and _curBarN > 0) ? _curBodySum / _curBarN : float(na)
+        _volAvg1 := _volAvg0
+        _volAvg0 := (not na(_curBarN) and _curBarN > 0) ? _curVolSum / _curBarN : float(na)
     _curBodySum := math.abs(close - open)
+    _curVolSum  := volume
     _curBarN    := 1
 else
     _curBodySum := (na(_curBodySum) ? 0.0 : _curBodySum) + math.abs(close - open)
+    _curVolSum  := (na(_curVolSum) ? 0.0 : _curVolSum) + volume
     _curBarN    := (na(_curBarN) ? 0 : _curBarN) + 1
 // Developing running extremes (gap-facing edges for the forming preview) — from f_htf_bar.
 _curHi = htfCurHi
@@ -520,6 +534,69 @@ f_zone_dist(int dir, float entry, array<utils.FvgZone> sameZones) =>
                 if not na(rel) and (na(best) or rel < best)
                     best := rel
     best
+
+// ============================================================================
+// Trailing-JSON payload metadata (pure-detector enrichment). Keryx parses the
+// trailing {…} blob into trade_alert metadata for sweepable gates + Excel/BT
+// reporting; the indicator stays a detector (these values never gate alert()).
+// Pine has no serializer — these tiny concat helpers build it. na floats emit
+// `null` so the JSON stays valid and Keryx reads them as None.
+// ============================================================================
+f_jkv_n(string k, float v, string fmt) => '"' + k + '":' + (na(v) ? "null" : str.tostring(v, fmt))
+f_jkv_b(string k, bool v) => '"' + k + '":' + (v ? "true" : "false")
+
+// Nearest OPPOSING-direction zone in the continuation path of a reversal — the
+// overhead/underfoot liquidity a long/short must clear. Long (dir=1): nearest
+// SUPPLY zone above entry. Short (dir=-1): nearest DEMAND zone below entry.
+// Returns [dist, depth] (na/na if none) — the opp-zone gate inputs.
+f_nearest_opp(int dir, float entry, array<utils.FvgZone> oppZones) =>
+    bestDist  = float(na)
+    bestDepth = float(na)
+    if array.size(oppZones) > 0
+        for i = 0 to array.size(oppZones) - 1
+            z = array.get(oppZones, i)
+            if not z.filled
+                rel = dir == 1 ? (z.low >= entry ? z.low - entry : float(na)) : (z.high <= entry ? entry - z.high : float(na))
+                if not na(rel) and (na(bestDist) or rel < bestDist)
+                    bestDist  := rel
+                    bestDepth := z.high - z.low
+    [bestDist, bestDepth]
+
+// FVGREV trailing-JSON builder — DRY across bull/bear. dir=1 long (demand), -1
+// short (supply). sameZones/oppZones are the same/opposing-direction zone arrays
+// for the zone-distance + opp-zone gate inputs measured AT CONFIRM.
+f_rev_json(int dir, float entry, float zoneLow, float zoneHigh, bool wasEc, float slopeDeg, array<utils.FvgZone> sameZones, array<utils.FvgZone> oppZones) =>
+    zoneDist = dir == 1 ? entry - zoneHigh : zoneLow - entry
+    [oppDist, oppDepth] = f_nearest_opp(dir, entry, oppZones)
+    nearSame = f_zone_dist(dir, entry, sameZones)
+    // Confirm-bar relative volume (honest + deterministic). True displacement-bar
+    // rel-vol needs the gap bar's volume stored on the FvgZone lib struct — the
+    // plan's volume "future thread"; not wired yet to avoid a lib version bump.
+    confirmRelVol = na(volBase) or volBase == 0 ? float(na) : volume / volBase
+    "{" + f_jkv_b("was_ec", wasEc) +
+       "," + f_jkv_n("zone_dist", zoneDist, "#.##") +
+       "," + f_jkv_n("zone_height", zoneHigh - zoneLow, "#.##") +
+       "," + f_jkv_n("nearest_same_dist", nearSame, "#.##") +
+       "," + f_jkv_n("nearest_opp_dist", oppDist, "#.##") +
+       "," + f_jkv_n("nearest_opp_depth", oppDepth, "#.##") +
+       "," + f_jkv_n("slope_deg", slopeDeg, "#.##") +
+       "," + f_jkv_n("confirm_rel_vol", confirmRelVol, "#.###") + "}"
+
+// FVGCBO trailing-JSON builder — compression/breakout gate inputs + geometry +
+// volume conviction, all measured at the b0-close trigger bar.
+f_cbo_json(float zoneBoundary, float zoneLow, float zoneHigh, float b1Body, float b1Range, float breakAtr, float atr, float coilHigh, float coilLow, float b1Mid, float ema, float brkRelVol, float coilRelVol) =>
+    "{" + f_jkv_n("zone_boundary", zoneBoundary, "#.##") +
+       "," + f_jkv_n("zone_height", zoneHigh - zoneLow, "#.##") +
+       "," + f_jkv_n("b1_body_ratio", b1Body, "#.###") +
+       "," + f_jkv_n("b1_range_ratio", b1Range, "#.###") +
+       "," + f_jkv_n("break_atr", breakAtr, "#.###") +
+       "," + f_jkv_n("atr14", atr, "#.##") +
+       "," + f_jkv_n("coil_high", coilHigh, "#.##") +
+       "," + f_jkv_n("coil_low", coilLow, "#.##") +
+       "," + f_jkv_n("b1_mid", b1Mid, "#.##") +
+       "," + f_jkv_n("ema8", ema, "#.##") +
+       "," + f_jkv_n("brk_rel_vol", brkRelVol, "#.###") +
+       "," + f_jkv_n("coil_rel_vol", coilRelVol, "#.###") + "}"
 // Carry the prior LTF 1m close across chart-bar boundaries. update_tracking()
 // needs prevClose for the "2 consecutive 1m closes above/below EMA" rule.
 // Direction-agnostic — both states use the same prev close.
@@ -616,11 +693,9 @@ var string pendingHtfTvid = na
 // available throughout the historical re-evaluation sweep — not just on
 // real-time bars. varip resets on script restart (initial load, reload,
 // settings change, replay start), so the next run captures a fresh value.
-// runStartIso is appended as the last field of every alert payload (FVGNEW /
-// FVGFILL / FVGREV), riding along in trade_alerts.tv_alert_message so any
-// alert in the DB can be traced back to the chart-run that produced it.
-// Must be set BEFORE the first alert site (FVG detection, fill, state
-// machine) so every alert on every bar of the run sees the same stable value.
+// runStartIso stamps the run-init debug log (SCRIPT RUN INIT) only — it is no
+// longer carried on any alert payload (it re-stamps on every settings tweak /
+// CSV regen, so it traced nothing useful).
 // ============================================================================
 varip int _runStartedAt = na
 varip string _runStartIso = na
@@ -629,6 +704,16 @@ if barstate.isfirst
     _runStartedAt := timenow
     _runStartIso := str.format_time(_runStartedAt, "yyyy-MM-dd'T'HH:mm:ss", "America/Los_Angeles")
 runStartIso = na(_runStartIso) ? "—" : _runStartIso
+
+// FVGCBO payload builder — pure (returns the string; caller emits). DRY across
+// the bull/bear trigger sites: core positional fields + the trailing JSON via
+// f_cbo_json.
+//   FVGCBO|tvid|ticker|dir|entry|zone_tvid|zone_low|zone_high|confirm_ts|source_tf|chart_tf|{json}
+f_cbo_payload(string dir, string tvid, float entry, float zoneLow, float zoneHigh, float zoneBoundary, float b1Body, float b1Range, float breakAtr, float coilHigh, float coilLow, float b1Mid) =>
+    brkRelVol  = na(volBase) or volBase == 0 ? float(na) : volume / volBase
+    coilRelVol = na(volBase) or volBase == 0 ? float(na) : _volAvg1 / volBase
+    j = f_cbo_json(zoneBoundary, zoneLow, zoneHigh, b1Body, b1Range, breakAtr, atr14, coilHigh, coilLow, b1Mid, ema8, brkRelVol, coilRelVol)
+    "FVGCBO|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + str.tostring(entry, "#.##") + "|" + tvid + "|" + str.tostring(zoneLow, "#.##") + "|" + str.tostring(zoneHigh, "#.##") + "|" + str.format_time(time_close, "HH:mm", "America/Los_Angeles") + "|" + htfLabel + "|" + chartTfLabel + "|" + j
 
 
 // ============================================================================
@@ -704,6 +789,13 @@ if isNewHtfBar and barstate.isconfirmed
                 cbPendTime := time_close
                 cbPendZoneTvid := tvid
                 cbPendStop := bull.high
+                // FVGCBO emission (pure detector — fires on every structurally
+                // valid CBO; Keryx gates). zone_boundary = demand top (the near
+                // edge for the structural stop). breakAtr = close above coil high.
+                cboBullBreakAtr = na(atr14) or atr14 == 0 ? float(na) : (close - _h1) / atr14
+                fvgCboBullPayload = f_cbo_payload("bullish", tvid, close, bull.low, bull.high, bull.high, cbB1Ratio, cbB1RangeRatio, cboBullBreakAtr, _h1, _l1, cbB1Mid)
+                alert(fvgCboBullPayload, alert.freq_once_per_bar)
+                utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgCboBullPayload, time_close)
             if enableLogging
                 log.info(">>> ZONE DETECT bullish HTF tvid=" + tvid + " low=" + str.tostring(bull.low, "#.##") + " high=" + str.tostring(bull.high, "#.##") + " bullCount=" + str.tostring(array.size(bullishZones)))
             if earlyConfirm and not visualOnly and f_seed_rev(bullState, 1, bull, low, high, ecSlopeDeg, ecMinDeg)
@@ -714,7 +806,7 @@ if isNewHtfBar and barstate.isconfirmed
                 bullSeededEC := true
             // FVGNEW alert + CSV log (replaces detector's emission)
             if not visualOnly
-                fvgNewBullPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(bull.high, "#.##") + "|" + str.tostring(bull.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
+                fvgNewBullPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(bull.high, "#.##") + "|" + str.tostring(bull.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel
                 alert(fvgNewBullPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBullPayload, time_close)
         bear = utils.detect_bearish(htfHigh0, htfLow2, time_close, tvid, minZoneSize)
@@ -740,6 +832,12 @@ if isNewHtfBar and barstate.isconfirmed
                 cbPendTime := time_close
                 cbPendZoneTvid := tvid
                 cbPendStop := bear.low
+                // FVGCBO emission (mirror of bull). zone_boundary = supply bottom.
+                // breakAtr = close below coil low.
+                cboBearBreakAtr = na(atr14) or atr14 == 0 ? float(na) : (_l1 - close) / atr14
+                fvgCboBearPayload = f_cbo_payload("bearish", tvid, close, bear.low, bear.high, bear.low, cbB1Ratio, cbB1RangeRatio, cboBearBreakAtr, _h1, _l1, cbB1Mid)
+                alert(fvgCboBearPayload, alert.freq_once_per_bar)
+                utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgCboBearPayload, time_close)
             if enableLogging
                 log.info(">>> ZONE DETECT bearish HTF tvid=" + tvid + " low=" + str.tostring(bear.low, "#.##") + " high=" + str.tostring(bear.high, "#.##") + " bearCount=" + str.tostring(array.size(bearishZones)))
             if earlyConfirm and not visualOnly and f_seed_rev(bearState, -1, bear, low, high, ecSlopeDeg, ecMinDeg)
@@ -749,7 +847,7 @@ if isNewHtfBar and barstate.isconfirmed
                 bearPendingSetupAlerted := false
                 bearSeededEC := true
             if not visualOnly
-                fvgNewBearPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(bear.high, "#.##") + "|" + str.tostring(bear.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
+                fvgNewBearPayload = "FVGNEW|" + tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(bear.high, "#.##") + "|" + str.tostring(bear.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel
                 alert(fvgNewBearPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgNewBearPayload, time_close)
 
@@ -1133,7 +1231,7 @@ if barstate.isconfirmed or barstate.islast
                     bullAlertZoneFillTime := time_close
                 // FVGFILL alert + CSV log (replaces detector's emission)
                 if not visualOnly
-                    fvgFillBullPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
+                    fvgFillBullPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|demand|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel
                     alert(fvgFillBullPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgFillBullPayload, time_close)
                 f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
@@ -1176,7 +1274,7 @@ if barstate.isconfirmed or barstate.islast
                 if bearState.alertActive and z.low == bearState.alertZoneLow and z.high == bearState.alertZoneHigh
                     bearAlertZoneFillTime := time_close
                 if not visualOnly
-                    fvgFillBearPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel + "|" + runStartIso
+                    fvgFillBearPayload = "FVGFILL|" + z.tvid + "|" + syminfo.ticker + "|supply|" + str.tostring(z.high, "#.##") + "|" + str.tostring(z.low, "#.##") + "|" + htfLabel + "|" + chartTfLabel
                     alert(fvgFillBearPayload, alert.freq_once_per_bar)
                     utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgFillBearPayload, time_close)
                 f_retire_zone(v.bx, v.penBox, v.lblT, v.lblB, z.low, z.high, z.isSupply, showFilledZones)
@@ -1540,7 +1638,8 @@ if barstate.isconfirmed and not visualOnly
         // Zone age at confirm (minutes from the gap's first-seen
         // formation to this confirm). -1 when formTime is unknown.
         bullRevAgeMin = na(bullAlertFormTime) ? -1 : math.floor((bConfirmTime - bullAlertFormTime) / 60000)
-        bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + str.tostring(bullState.alertZoneLow, "#.##") + "|" + str.tostring(bullState.alertZoneHigh, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + str.tostring(bullRevAgeMin) + "|" + runStartIso
+        bullRevJson = f_rev_json(1, bullState.alertEntry, bullState.alertZoneLow, bullState.alertZoneHigh, bullAlertWasEC, ecSlopeDeg, bullishZones, bearishZones)
+        bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + str.tostring(bullState.alertZoneLow, "#.##") + "|" + str.tostring(bullState.alertZoneHigh, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + str.tostring(bullRevAgeMin) + "|" + bullRevJson
         alert(bullRevPayload, alert.freq_once_per_bar)
         utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bConfirmTime)
         // Mark a bull alert fired; the fill block (next bar) draws its triangle and
@@ -1648,7 +1747,8 @@ if barstate.isconfirmed and not visualOnly
         // Zone age at confirm (minutes from the gap's first-seen
         // formation to this confirm). -1 when formTime is unknown.
         bearRevAgeMin = na(bearAlertFormTime) ? -1 : math.floor((bConfirmTime - bearAlertFormTime) / 60000)
-        bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + str.tostring(bearState.alertZoneLow, "#.##") + "|" + str.tostring(bearState.alertZoneHigh, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + str.tostring(bearRevAgeMin) + "|" + runStartIso
+        bearRevJson = f_rev_json(-1, bearState.alertEntry, bearState.alertZoneLow, bearState.alertZoneHigh, bearAlertWasEC, ecSlopeDeg, bearishZones, bullishZones)
+        bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + str.tostring(bearState.alertZoneLow, "#.##") + "|" + str.tostring(bearState.alertZoneHigh, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + str.tostring(bearRevAgeMin) + "|" + bearRevJson
         alert(bearRevPayload, alert.freq_once_per_bar)
         utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bConfirmTime)
         // Mark a bear alert fired; the fill block (next bar) draws its triangle and

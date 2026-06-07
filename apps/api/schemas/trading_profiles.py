@@ -110,6 +110,36 @@ class FVGREVAlertTypeConfig(AlertTypeConfig):
         return data
 
 
+class FVGCBOAlertTypeConfig(AlertTypeConfig):
+    """Configuration for FVGCBO (FVG compression-breakout) alert type.
+
+    A peer of FVGREV under qualification.alert_types — a continuation/momentum
+    entry (the coil breaks the b1 midpoint trend-side of the 8 EMA, with a zone
+    behind it), distinct from FVGREV's mean-reversion. Carries its own
+    `exit_settings`. Default OFF — flip on after forward-testing.
+
+    Direction-change: FVGCBO + FVGREV are ONE single-directional FVG book —
+    each always closes the other's opposing trades (hardcoded in
+    `_dir_change_filter.py`, not a flag). FVGCBO mirrors FVGREV's HTF-yield row
+    exactly, so it carries no `closes_*` flags of its own.
+    """
+
+    exit_settings: "ExitSettings" = Field(
+        default_factory=lambda: ExitSettings(
+            stop_loss=StopLossSettings(initial=50.0),
+            take_profit=TakeProfitSettings(fixed_twotp=FixedTwoTpSettings(enabled=True)),
+        ),
+        description="FVGCBO's own exit settings (TP/stop/stale).",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def strip_removed_fvgcbo_fields(cls, data: Any) -> Any:
+        """Reserved strip hook for future FVGCBO field removals (parity with
+        FVGREV). No removed keys yet."""
+        return data
+
+
 class BBREVAlertTypeConfig(AlertTypeConfig):
     """Configuration for BBREV (BB %B crossover) alert type.
 
@@ -200,6 +230,11 @@ class AlertTypesSettings(BaseModel):
         default_factory=lambda: FVGREVAlertTypeConfig(enabled=True),
         description="FVG zone reversal alerts (FVGREV)",
     )
+    fvgcbo: FVGCBOAlertTypeConfig = Field(
+        default_factory=lambda: FVGCBOAlertTypeConfig(enabled=False),
+        description="FVG compression-breakout continuation alerts (FVGCBO). "
+        "Default off — forward-test before enabling.",
+    )
     lrctag: "LRCTAGAlertConfig" = Field(
         default_factory=lambda: _lrctag_default(),
         description="LRCTAG (linreg σ-band) HTF mean-reversion alerts.",
@@ -231,7 +266,7 @@ class AlertTypesSettings(BaseModel):
                 data.pop(key, None)
         return data
 
-    @field_validator("fvgrev", mode="before")
+    @field_validator("fvgrev", "fvgcbo", mode="before")
     @classmethod
     def convert_bool_to_config(
         cls, v: bool | AlertTypeConfig | dict[str, bool | str | None]
@@ -246,6 +281,19 @@ class AlertTypesSettings(BaseModel):
         if isinstance(v, AlertTypeConfig) and type(v) is AlertTypeConfig:
             return v.model_dump()
         return v
+
+    def exit_settings_for_source(self, source: str | None) -> "ExitSettings | None":
+        """The per-source exit_settings for a trade-opening source, or None for
+        an unknown/manual source. Each trade-opening source owns its exits;
+        this is the single resolver both the trade service and the alert
+        subscriber call (no per-source branch duplicated across call sites)."""
+        by_source: dict[str, ExitSettings] = {
+            "FVGREV": self.fvgrev.exit_settings,
+            "FVGCBO": self.fvgcbo.exit_settings,
+            "LRCTAG": self.lrctag.exit_settings,
+            "HTFPVTSWP": self.htfpvtswp.exit_settings,
+        }
+        return by_source.get((source or "").upper())
 
     # NOTE: the "at least one trade-opening pathway enabled" invariant lives
     # on ProfileSettings, not here — HTFMR is a peer pathway outside
@@ -846,18 +894,19 @@ class ProfileSettings(BaseModel):
     def at_least_one_pathway_enabled(self) -> "ProfileSettings":
         """At least one trade-opening source must be enabled.
 
-        The three trade-opening sources are peers under
-        qualification.alert_types: fvgrev, lrctag, htfpvtswp.
+        The trade-opening sources are peers under qualification.alert_types:
+        fvgrev, fvgcbo, lrctag, htfpvtswp.
         """
         alert_types = self.qualification.alert_types
         if not (
             alert_types.fvgrev.enabled
+            or alert_types.fvgcbo.enabled
             or alert_types.lrctag.enabled
             or alert_types.htfpvtswp.enabled
         ):
             raise ValueError(
                 "At least one trade-opening source must be enabled "
-                "(qualification.alert_types.fvgrev / .lrctag / .htfpvtswp)"
+                "(qualification.alert_types.fvgrev / .fvgcbo / .lrctag / .htfpvtswp)"
             )
         return self
 
