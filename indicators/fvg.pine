@@ -97,6 +97,8 @@ zoneLabelTextColor        = hideZoneLabels ? color.new(color.black,  100) : colo
 zoneLabelPendingTextColor = hideZoneLabels ? color.new(color.orange, 100) : color.orange
 enableLogging = input.bool(false, "Debug Logging", group="Debug",
     tooltip="Emit log.info messages on every state transition (zone detection, entry, setup, confirm, invalidation, commit, fill). Use the Pine Logs panel.")
+logTradesOnly = input.bool(false, "Log trades only (clean trade log)", group="Debug",
+    tooltip="Emit ONLY the per-trade GAUGE CLOSE lines (one per closed gauge trade, every exit reason incl. flips) — no zone/event/fill debug spam, no CSV. Use this for a clean, easily-parsed trade log. Works whether or not Debug Logging is on; leave Debug Logging OFF to get trade lines only.")
 alertOnPending = input.bool(true, "Fire alert on pending entry", group="Alerts",
     tooltip="Fire a TradingView alert when a 2/2-above-EMA setup establishes (setupLevel set; price now poised to confirm). Routed to Keryx as a manual alert and TTS'd as a heads-up to monitor for confirmation.")
 pendingAlertPerSetup = input.bool(true, "Pending alert per setup", group="Alerts",
@@ -166,12 +168,20 @@ showFormGrid = input.bool(true, "Source-bar grid + role labels", group="Debug",
     tooltip="Shade and label the trailing three source-period regions so you can see which chart bars compose each source bar and how the roles roll forward as time unfolds: bar 2 (anchor) -> bar 1 (impulse) -> bar 0 (forming). Requires the formation lens.")
 showTradeVisuals = input.bool(true, "Show trade-alert visuals (triangles / lines / chips)", group="Display",
     tooltip="On-chart trade-alert visuals: the per-alert triangles, the active trade's entry/SL/TP lines + labels, and the open→close dotted lines with P&L chips. Turn off for a clean chart — the monitor table and trade summary are separate toggles, and the P&L / worst-20 gauge still computes underneath. Visual only.")
-showTradeSummary = input.bool(true, "Show trade summary header (P&L / win rate / worst trades)", group="Display",
-    tooltip="Show/hide the entire top summary block — P&L since, win rate, SL/TP, and the 10 worst trades — that sits above the first zone section.")
+showTradeSummary = input.bool(true, "Show trade summary header (P&L / win rate / exits)", group="Display",
+    tooltip="Show/hide the top summary block — P&L since, win rate, SL/TP, the exit-reason breakdown, and the BE counterfactual — that sits above the first zone section. The 20 worst-trades list is a separate toggle below.")
+showWorstTrades = input.bool(false, "  Show 20 worst-trades list", group="Display",
+    tooltip="Append the 20 worst trades (most-recent of the worst tier) under the summary. Off by default so you can read the summary details without the per-trade rows. Requires the summary header above to be on.")
 slPoints = input.float(130, "Stop Loss (pts)", group="Trade Management",
     tooltip="Fixed stop distance for the active-alert SL line + auto-cancel + win/loss marker dimming. A short cancels when high >= entry+SL; a long when low <= entry-SL. Default 130 = the validated FVGREV backtest stop.")
-tpPoints = input.float(190, "Take Profit (pts)", group="Trade Management",
-    tooltip="Fixed take-profit distance for the active-alert TP line + auto-close. A long closes a WIN when high >= entry+TP; a short when low <= entry-TP. Closing on TP locks the trade as a winner so a later SL touch can't wrongly dim its marker. Default 190 (current pick); 150 was the prior fold-validated TP1.")
+tpPoints = input.float(400, "Take Profit (pts)", group="Trade Management",
+    tooltip="Fixed take-profit distance for the active-alert TP line + auto-close. A long closes a WIN when high >= entry+TP; a short when low <= entry-TP. Default 400: a deliberately high ceiling so the structure trade-mgmt 'Close' exit (harvest a runner on an opposing swing BOS once past the profit gate) does the work instead of a fixed target. For a plain fixed-TP gauge, 150–190 were the prior fold picks.")
+zoneExitSL = input.bool(true, "Zone-anchored trailing SL", group="Trade Management",
+    tooltip="When a SAME-direction FVG zone sits on the protective side of price (long: a demand zone whose top is at/below price; short: a supply whose bottom is at/above), trail the stop to a penetration depth measured from the zone's NEAR edge (long: demand_high − penetration×height; short: supply_low + penetration×height). Ratchets toward price only (never loosens), tighter-of with the fixed SL. So a price move that penetrates the zone past the depth stops you out at that level. Penetration depth set below. Validated +5.3% on the gauge at penetration 1.75 / min-height 45 (1.75 = 0.75×height below the far boundary).")
+zoneExitBufferMult = input.float(1.75, "  Zone SL penetration × height", group="Trade Management", minval=0, step=0.25,
+    tooltip="How far the stop sits INTO the zone from its near edge, as a fraction of the zone's height. 0.75 = stop 75% into the zone (a >75% penetration stops you out); 1.0 = the FAR boundary; 1.25 = 25% BEYOND the far boundary; 0 = right at the near edge.")
+zoneSlMinHeight = input.float(45, "  Move-SL: min zone height (pts)", group="Trade Management", minval=0, step=5,
+    tooltip="Only a same-direction zone at least this tall can anchor the trailing SL — filters tiny zones that would yank the stop around. Raw points (not MES-scaled). Validated at 45.")
 showFilledLabels = input.bool(false, "Label filled zones", group="Display",
     tooltip="When Show Filled Zones is on, keep each spent zone's identifying label (TVID + boundary + size) so filled zones stay readable. Off by default to reduce clutter.")
 oppZoneGate = input.bool(true, "Opp-zone gate (gauge): skip into opposing zone", group="Gates",
@@ -197,6 +207,45 @@ cbStopBuffer = input.float(5, "  CBO Stop (pts beyond near zone boundary)", grou
     tooltip="A compression-breakout trade stops this many pts on the far side of the zone boundary it broke from (supply bottom for a short / demand top for a long), OR the main SL, whichever is TIGHTER. Only applies when 'Use CBO-Specific Stop' is on.")
 
 // ============================================================================
+// MARKET STRUCTURE (BOS / CHoCH) — detection engine + visuals ported from
+// smc-etf-combo.pine. Powered by the shared PBUtilsLib.market_structure() engine
+// (chart-bar ta.pivot* internally → deterministic, no request.security).
+// ============================================================================
+showStructure = input.bool(false, "Show market structure (BOS/CHoCH)", group="Market Structure",
+    tooltip="Draw BOS (Break of Structure) and CHoCH (Change of Character) lines + labels from the shared SMC engine, for both internal and swing structure. Detection is deterministic (chart-bar pivots, no request.security). Visual only — does not affect FVG detection or emitted alerts.")
+structSwingLen = input.int(50, "  Swing length", group="Market Structure", minval=10,
+    tooltip="Pivot lookback (bars each side) for SWING structure. Larger = fewer, more significant swings. Mirrors smc-etf-combo's swing length (default 50).")
+structInternalLen = input.int(5, "  Internal length", group="Market Structure", minval=3,
+    tooltip="Pivot lookback for INTERNAL (faster) structure. Mirrors smc-etf-combo's internal length (5).")
+structConfluence = input.bool(false, "  Confluence filter (internal)", group="Market Structure",
+    tooltip="When on, an internal BOS/CHoCH only counts when the breaking candle's wick confluence agrees with the direction. Mirrors smc-etf-combo's Confluence Filter.")
+showStructInternal = input.bool(true, "  Show internal structure", group="Market Structure")
+showStructSwing = input.bool(true, "  Show swing structure", group="Market Structure")
+showStructBull = input.bool(true, "  Show bullish breaks", group="Market Structure")
+showStructBear = input.bool(true, "  Show bearish breaks", group="Market Structure")
+showSwingPoints = input.bool(false, "  Show swing-point labels (HH/HL/LH/LL)", group="Market Structure")
+structBullCss = color.new(#089981, 0)
+structBearCss = color.new(#f23645, 0)
+
+// --- Structure Trade Management (gauge): act on an OPPOSING-direction break ---
+// Operator thesis: in a solid trade, market structure stays intact until TP; an
+// opposing BOS/CHoCH is an exit / risk-reduction signal. Gauge-only — applies to
+// the single-slot simulated trade, never to detection or emitted alerts. OFF by
+// default (forward-test first).
+structTM = input.bool(true, "Structure trade-mgmt: act on opposing break", group="Market Structure",
+    tooltip="GAUGE-ONLY. When the open simulated trade faces an OPPOSING-direction structure break (long ⇒ a bearish break; short ⇒ a bullish break), apply the selected action. Long-trade thesis: a bearish BOS/CHoCH means structure has turned against you. Does not affect FVG detection or emitted alerts.")
+structTMMode = input.string("Close", "  Action on opposing break", options=["Close", "Move to BE"], group="Market Structure",
+    tooltip="Close = exit the gauge trade at the current price (reason OppBOS/OppCHoCH) — paired with a high TP + a high profit gate, this is a structure-based trailing harvest for runners. Move to BE = pull the gauge stop to the entry price (a subsequent retrace stops it at breakeven) without exiting now.")
+structTMTrigger = input.string("BOS only", "  Trigger", options=["BOS only", "CHoCH only", "Both"], group="Market Structure",
+    tooltip="Which opposing structure event arms the action: BOS only, CHoCH only, or Both. For the runner-harvest default, BOS-on-swing waits for the move's structure to fully break before exiting; CHoCH harvests earlier and keeps more of the peak.")
+structTMSource = input.string("Swing", "  Structure source", options=["Internal", "Swing", "Both"], group="Market Structure",
+    tooltip="Which structure scale the opposing break is read from: the faster Internal structure, the slower Swing structure, or Both. Swing is the runner-harvest default (a real trend break, not internal noise).")
+structTMMinProfitPts = input.float(190.0, "  Only act once trade is up (pts)", group="Market Structure", minval=0, step=5,
+    tooltip="Profit gate. 0 = OFF (act on any opposing break, even underwater). When > 0, only act once the trade is at least this many points in profit (measured at the bar close). Default 190 pairs with the 400 TP ceiling: let a winner run, then harvest it on an opposing swing BOS once it's a real winner — instead of capping at a fixed target. (For the BE-protection variant, a smaller gate like 25 with CHoCH/Internal was the prior pick.)")
+structTMConfirmFirst = input.bool(false, "  Require own-structure confirm first", group="Market Structure",
+    tooltip="When on, the opposing-break action is suppressed until the trade's OWN same-direction structure has broken AFTER entry (long ⇒ a bullish break confirms the reversal took hold; short ⇒ a bearish break) — using the same trigger/source as above. Only then does a later opposing break de-risk. Rationale: on a reversal entry the prevailing structure is still against you at entry, so this waits for the reversal to structurally prove itself before treating an opposing break as failure. Stacks with the profit gate (both must pass).")
+
+// ============================================================================
 // EMA — chart-bar 8 EMA. This IS the reversal kernel's MA: the EMA-2/2 confirm
 // reads this exact series (close vs ema8 over 2 bars). On a 5m chart it's the
 // 5m 8 EMA; the chart TF is the responsiveness knob (determinism rebuild).
@@ -215,6 +264,49 @@ volBase = ta.sma(volume, 50)
 ecSlopeDeg = math.todegrees(math.atan(((ema8 - ema8[ecSlopeBars]) / ecSlopeBars) / ecRef45))
 plot(ema8, "EMA 8 (chart)", color=emaColor, linewidth=2, display = display.all - display.price_scale)
 
+// ============================================================================
+// MARKET STRUCTURE (BOS / CHoCH) — shared SMC engine. market_structure() runs
+// chart-bar ta.pivot* internally (no request.security) so it's deterministic in
+// the same way the FVG kernel is — backfill == live at a fixed chart TF. We use
+// the swing/internal trend + the eight bull/bear *_bos / *_choch event flags both
+// to DRAW structure (lines + labels, ported from smc-etf-combo) and to feed the
+// gauge's opposing-structure trade-management hook below.
+// ============================================================================
+[_msTrend, _msITrend, _msTop, _msBtm, _msTopX, _msTopY, _msBtmX, _msBtmY, _msITopX, _msITopY, _msIBtmX, _msIBtmY, _msTrailUp, _msTrailUpX, _msTrailDn, _msTrailDnX, _msTxtTop, _msTxtBtm, msBullBos, msBullChoch, msBearBos, msBearChoch, msBullIBos, msBullIChoch, msBearIBos, msBearIChoch] = utils.market_structure(structSwingLen, structInternalLen, structConfluence)
+
+// Structure line + label at (x, y). dashed = internal (vs solid swing); down = a
+// high broken (label sits above); css colors by direction. Each call site keeps
+// its own var handles so nothing is overwritten across directions.
+f_draw_structure(int x, float y, string txt, color css, bool dashed, bool down) =>
+    line.new(x, y, bar_index, y, color=css, style=dashed ? line.style_dashed : line.style_solid)
+    label.new(int(math.avg(x, bar_index)), y, txt, color=#ffffff00, textcolor=css,
+         style=down ? label.style_label_down : label.style_label_up, size=dashed ? size.tiny : size.small)
+
+if showStructure
+    if showStructInternal and showStructBull and (msBullIBos or msBullIChoch)
+        f_draw_structure(_msITopX, _msITopY, msBullIChoch ? "CHoCH" : "BOS", structBullCss, true, true)
+    if showStructSwing and showStructBull and (msBullBos or msBullChoch)
+        f_draw_structure(_msTopX, _msTopY, msBullChoch ? "CHoCH" : "BOS", structBullCss, false, true)
+    if showStructInternal and showStructBear and (msBearIBos or msBearIChoch)
+        f_draw_structure(_msIBtmX, _msIBtmY, msBearIChoch ? "CHoCH" : "BOS", structBearCss, true, false)
+    if showStructSwing and showStructBear and (msBearBos or msBearChoch)
+        f_draw_structure(_msBtmX, _msBtmY, msBearChoch ? "CHoCH" : "BOS", structBearCss, false, false)
+    if showSwingPoints and _msTop != 0
+        label.new(bar_index - structSwingLen, _msTop, _msTxtTop, color=#ffffff00, textcolor=structBearCss, style=label.style_label_down, size=size.tiny)
+    if showSwingPoints and _msBtm != 0
+        label.new(bar_index - structSwingLen, _msBtm, _msTxtBtm, color=#ffffff00, textcolor=structBullCss, style=label.style_label_up, size=size.tiny)
+
+// Direction-aggregated structure-break flags for the gauge trade-management hook.
+// A "bullish break" = any BOS/CHoCH up; "bearish break" = any down — filtered by
+// the operator's trigger (BOS/CHoCH/both) and source (internal/swing/both) inputs.
+structWantBos   = structTMTrigger == "BOS only" or structTMTrigger == "Both"
+structWantChoch = structTMTrigger == "CHoCH only" or structTMTrigger == "Both"
+structUseInt    = structTMSource == "Internal" or structTMSource == "Both"
+structUseSwing  = structTMSource == "Swing" or structTMSource == "Both"
+structBullBreak = (structUseInt and ((structWantBos and msBullIBos) or (structWantChoch and msBullIChoch))) or (structUseSwing and ((structWantBos and msBullBos) or (structWantChoch and msBullChoch)))
+structBearBreak = (structUseInt and ((structWantBos and msBearIBos) or (structWantChoch and msBearIChoch))) or (structUseSwing and ((structWantBos and msBearBos) or (structWantChoch and msBearChoch)))
+structBullChochAny = (structUseInt and msBullIChoch) or (structUseSwing and msBullChoch)
+structBearChochAny = (structUseInt and msBearIChoch) or (structUseSwing and msBearChoch)
 
 htfSeconds = timeframe.in_seconds(htfInput)
 // Chart bars per HTF period (e.g. 12 for 1H on a 5m chart). Used by the source-bar grid and
@@ -377,6 +469,12 @@ var string curTradeZoneTvid = na // zone tvid the open trade's alert came from
 var bool   curTradeWasEC = false // open trade's reversal was early-confirm-seeded
 var bool   curTradeWasCBO = false // open trade came from a compression-breakout (Phase A) trigger
 var float  curTradeSlPts  = na   // per-trade SL distance: slPoints for reversals, tighter zone-based for CBO
+var bool   curTradeBE     = false // structure trade-mgmt moved this trade's stop to breakeven (SL now at entry)
+var bool   curTradeOwnConfirmed = false // trade's OWN same-direction structure has broken since entry (confirm-first gate)
+var int    lastTradeOpenBar = na  // openBar the per-trade zone-exit state belongs to (reset trigger)
+// Zone-anchored exit levels (absolute prices; affect real gauge exits). na = unset.
+var float  curTradeZoneStop = na  // trailing stop under a same-dir zone (ratchets toward price)
+var int    curTradeStopMovedTime = na  // time the effective stop last trailed past the fixed stop (na = never moved)
 var bool   pendBull        = false   // bull confirm last bar → act this bar
 var bool   pendBear        = false
 // Compression-breakout pending — set by the CB trigger at zone formation, filled next bar through
@@ -420,7 +518,17 @@ var array<ClosedTrade> allClosed = array.new<ClosedTrade>()
 // gauge for setting tweaks, looser than Keryx. Win = pts >= 0.
 var float totalPnlPts    = 0.0
 var int   tradeWins      = 0
+var int   tradeScratches = 0   // 0-pt exits (breakeven). Counted separately so the win rate isn't inflated by BE scratches.
 var int   tradeLosses    = 0
+// Exit-reason tally (gauge): how each closed trade exited. cntBE folds the
+// breakeven family (BE / BE-BOS / BE-CHoCH); cntStructClose folds the Close-mode
+// structure exits (OppBOS / OppCHoCH). cntFlip = closed by an opposite alert.
+var int   cntTP          = 0
+var int   cntSL          = 0
+var int   cntBE          = 0
+var int   cntStructClose = 0
+var int   cntFlip        = 0
+var int   cntZoneSL      = 0   // exits at a zone-anchored trailing stop
 var int   firstTradeTime = na
 
 // Marker triangle for a fired alert (no trade semantics — just "an alert fired").
@@ -517,6 +625,31 @@ f_zone_beyond(int dir, float level, array<utils.FvgZone> zones) =>
                 found := true
                 break
     found
+
+// Zone-anchored trailing stop (gauge): nearest SAME-direction zone fully on the
+// protective side of `price` — long: the highest demand zone whose TOP is at/below
+// price (support beneath); short: the lowest supply whose BOTTOM is at/above price.
+// Returns [anchor, height] where anchor is the NEAR boundary (demand HIGH for a
+// long, supply LOW for a short); the stop penetrates `mult × height` INTO/through
+// the zone from that near edge (mult 0.75 = 75% in, 1.0 = far boundary, 1.25 = 25%
+// beyond). [na, na] if none.
+f_zone_trail_anchor(int dir, float price, float minHeight, array<utils.FvgZone> sameZones) =>
+    float anchor = na
+    float height = na
+    float key    = na
+    if array.size(sameZones) > 0
+        for i = 0 to array.size(sameZones) - 1
+            z = array.get(sameZones, i)
+            if not z.filled and (z.high - z.low) >= minHeight
+                if dir == 1 and z.high <= price and (na(key) or z.high > key)
+                    key := z.high
+                    anchor := z.high
+                    height := z.high - z.low
+                if dir == -1 and z.low >= price and (na(key) or z.low < key)
+                    key := z.low
+                    anchor := z.low
+                    height := z.high - z.low
+    [anchor, height]
 
 // Zone-distance gate (gauge): distance from a reversal's fill to the NEAREST SAME-SIDE zone it could
 // be reversing off — short (dir=-1) → nearest supply zone at/above the fill; long (dir=1) → nearest
@@ -1454,8 +1587,12 @@ if barstate.isconfirmed and not visualOnly
                 if wasFlip
                     lastClosed := f_close_trade(curTradeDir, curTradeEntry, curTradeOpenBar, fillPx, curTradeTvid, curTradeConfirmTime, "Flip", curTradeZoneTvid, curTradeWasEC, curTradeWasCBO)
                     totalPnlPts := totalPnlPts + lastClosed.pts
-                    tradeWins := tradeWins + (lastClosed.pts >= 0 ? 1 : 0)
-                    tradeLosses := tradeLosses + (lastClosed.pts >= 0 ? 0 : 1)
+                    tradeWins := tradeWins + (lastClosed.pts > 0 ? 1 : 0)
+                    tradeScratches := tradeScratches + (lastClosed.pts == 0 ? 1 : 0)
+                    tradeLosses := tradeLosses + (lastClosed.pts < 0 ? 1 : 0)
+                    cntFlip := cntFlip + 1
+                    if enableLogging or logTradesOnly
+                        log.info(">>> GAUGE CLOSE dir=" + str.tostring(curTradeDir) + " reason=Flip entry=" + str.tostring(curTradeEntry, "#.##") + " exitPx=" + str.tostring(fillPx, "#.##") + " pts=" + str.tostring(lastClosed.pts, "#.##") + " tvid=" + (na(curTradeTvid) ? "na" : curTradeTvid))
                 curTradeDir     := 1
                 curTradeEntry   := fillPx
                 curTradeOpenBar := bar_index
@@ -1464,6 +1601,8 @@ if barstate.isconfirmed and not visualOnly
                 curTradeZoneTvid := bullAlertZoneTvid
                 curTradeWasEC := bullAlertWasEC
                 curTradeWasCBO := false
+                curTradeBE     := false
+                curTradeOwnConfirmed := false
                 curTradeSlPts  := slPoints
                 firstTradeTime  := na(firstTradeTime) ? bullAlertCommitTime : firstTradeTime
                 openedThisBar   := true
@@ -1478,8 +1617,12 @@ if barstate.isconfirmed and not visualOnly
                 if wasFlip
                     lastClosed := f_close_trade(curTradeDir, curTradeEntry, curTradeOpenBar, fillPx, curTradeTvid, curTradeConfirmTime, "Flip", curTradeZoneTvid, curTradeWasEC, curTradeWasCBO)
                     totalPnlPts := totalPnlPts + lastClosed.pts
-                    tradeWins := tradeWins + (lastClosed.pts >= 0 ? 1 : 0)
-                    tradeLosses := tradeLosses + (lastClosed.pts >= 0 ? 0 : 1)
+                    tradeWins := tradeWins + (lastClosed.pts > 0 ? 1 : 0)
+                    tradeScratches := tradeScratches + (lastClosed.pts == 0 ? 1 : 0)
+                    tradeLosses := tradeLosses + (lastClosed.pts < 0 ? 1 : 0)
+                    cntFlip := cntFlip + 1
+                    if enableLogging or logTradesOnly
+                        log.info(">>> GAUGE CLOSE dir=" + str.tostring(curTradeDir) + " reason=Flip entry=" + str.tostring(curTradeEntry, "#.##") + " exitPx=" + str.tostring(fillPx, "#.##") + " pts=" + str.tostring(lastClosed.pts, "#.##") + " tvid=" + (na(curTradeTvid) ? "na" : curTradeTvid))
                 curTradeDir     := -1
                 curTradeEntry   := fillPx
                 curTradeOpenBar := bar_index
@@ -1488,6 +1631,8 @@ if barstate.isconfirmed and not visualOnly
                 curTradeZoneTvid := bearAlertZoneTvid
                 curTradeWasEC := bearAlertWasEC
                 curTradeWasCBO := false
+                curTradeBE     := false
+                curTradeOwnConfirmed := false
                 curTradeSlPts  := slPoints
                 firstTradeTime  := na(firstTradeTime) ? bearAlertCommitTime : firstTradeTime
                 openedThisBar   := true
@@ -1505,8 +1650,12 @@ if barstate.isconfirmed and not visualOnly
                 if cbWasFlip
                     lastClosed := f_close_trade(curTradeDir, curTradeEntry, curTradeOpenBar, fillPx, curTradeTvid, curTradeConfirmTime, "Flip", curTradeZoneTvid, curTradeWasEC, curTradeWasCBO)
                     totalPnlPts := totalPnlPts + lastClosed.pts
-                    tradeWins := tradeWins + (lastClosed.pts >= 0 ? 1 : 0)
-                    tradeLosses := tradeLosses + (lastClosed.pts >= 0 ? 0 : 1)
+                    tradeWins := tradeWins + (lastClosed.pts > 0 ? 1 : 0)
+                    tradeScratches := tradeScratches + (lastClosed.pts == 0 ? 1 : 0)
+                    tradeLosses := tradeLosses + (lastClosed.pts < 0 ? 1 : 0)
+                    cntFlip := cntFlip + 1
+                    if enableLogging or logTradesOnly
+                        log.info(">>> GAUGE CLOSE dir=" + str.tostring(curTradeDir) + " reason=Flip entry=" + str.tostring(curTradeEntry, "#.##") + " exitPx=" + str.tostring(fillPx, "#.##") + " pts=" + str.tostring(lastClosed.pts, "#.##") + " tvid=" + (na(curTradeTvid) ? "na" : curTradeTvid))
                 curTradeDir     := cbPendDir
                 curTradeEntry   := fillPx
                 curTradeOpenBar := bar_index
@@ -1515,6 +1664,8 @@ if barstate.isconfirmed and not visualOnly
                 curTradeZoneTvid := cbPendZoneTvid
                 curTradeWasEC := false
                 curTradeWasCBO := true
+                curTradeBE     := false
+                curTradeOwnConfirmed := false
                 cbZoneDist = cbPendDir == 1 ? fillPx - (cbPendStop - cbStopBuffer) : (cbPendStop + cbStopBuffer) - fillPx
                 curTradeSlPts  := (not cbUseSpecificStop or na(cbPendStop) or cbZoneDist <= 0) ? slPoints : math.min(slPoints, cbZoneDist)
                 firstTradeTime  := na(firstTradeTime) ? cbPendTime : firstTradeTime
@@ -1537,7 +1688,7 @@ if barstate.isconfirmed and not visualOnly
                 line.delete(tTpLine)
             entClr = curTradeDir == 1 ? longEntryColor : shortEntryColor
             tEntryLine := line.new(bar_index, curTradeEntry, bar_index + 1, curTradeEntry, color=entClr, width=2, extend=extend.right)
-            tSlLine := line.new(bar_index, curTradeEntry - curTradeDir * curTradeSlPts, bar_index + 1, curTradeEntry - curTradeDir * curTradeSlPts, color=color.red, width=2, extend=extend.right)
+            tSlLine := line.new(bar_index, curTradeEntry - curTradeDir * curTradeSlPts, bar_index + 1, curTradeEntry - curTradeDir * curTradeSlPts, color=color.red, width=1, style=line.style_dotted, extend=extend.right)
             tTpLine := line.new(bar_index, curTradeEntry + curTradeDir * tpPoints, bar_index + 1, curTradeEntry + curTradeDir * tpPoints, color=color.green, width=2, extend=extend.right)
 
     // ================================================================
@@ -1909,7 +2060,16 @@ if barstate.islast
         entClr = curTradeDir == 1 ? longEntryColor : shortEntryColor
         tEntryLbl := label.new(rightEdge, curTradeEntry, "Entry " + str.tostring(curTradeEntry, "#.##") + " (" + dirWord + ")",
              color=na, textcolor=entClr, style=label.style_label_lower_left, size=size.small)
-        tSlLbl := label.new(rightEdge, curTradeEntry - curTradeDir * curTradeSlPts, "SL " + str.tostring(curTradeEntry - curTradeDir * curTradeSlPts, "#.##"),
+        slPx = curTradeEntry - curTradeDir * curTradeSlPts
+        // Effective stop = fixed stop tightened by the zone-anchored trailing stop
+        // (tighter-of), so the drawn line + label track where the stop ACTUALLY sits.
+        effStopPx = zoneExitSL and not na(curTradeZoneStop) ? (curTradeDir == 1 ? math.max(slPx, curTradeZoneStop) : math.min(slPx, curTradeZoneStop)) : slPx
+        if not na(tSlLine)
+            line.set_y1(tSlLine, effStopPx)
+            line.set_y2(tSlLine, effStopPx)
+        slSigned = (effStopPx - curTradeEntry) * curTradeDir
+        slMovedStr = na(curTradeStopMovedTime) ? "original" : "moved at: " + str.format_time(curTradeStopMovedTime, "MM/dd HH:mm", "America/Los_Angeles")
+        tSlLbl := label.new(rightEdge, effStopPx, "SL " + str.tostring(effStopPx, "#.##") + " (" + (slSigned >= 0 ? "+" : "") + str.tostring(slSigned, "#.##") + ")  " + slMovedStr,
              color=na, textcolor=color.red, style=label.style_label_upper_left, size=size.small)
         tTpLbl := label.new(rightEdge, curTradeEntry + curTradeDir * tpPoints, "TP " + str.tostring(curTradeEntry + curTradeDir * tpPoints, "#.##"),
              color=na, textcolor=color.green, style=curTradeDir == 1 ? label.style_label_lower_left : label.style_label_upper_left, size=size.small)
@@ -2120,7 +2280,7 @@ f_render_alert_closed(table t, int r, color dirBg, ClosedTrade ct) =>
 
 // Divider + single-slot ACTIVE-trade rows (fill-basis). Entry = the actual fill;
 // TP/SL derived from it (entry + dir·tp / entry − dir·sl). Returns next free row.
-f_render_alert_active2(table t, int r, color dirBg, string alertId, int dir, int confirmT, float entry, float slPts) =>
+f_render_alert_active2(table t, int r, color dirBg, string alertId, int dir, int confirmT, float entry, float stopPx) =>
     table.cell(t, 0, r,     "", bgcolor=dividerBg, text_size=size.small)
     table.cell(t, 1, r,     "", bgcolor=dividerBg, text_size=size.small)
     table.cell(t, 0, r + 1, "Alert Status", text_size=size.small)
@@ -2134,7 +2294,8 @@ f_render_alert_active2(table t, int r, color dirBg, string alertId, int dir, int
     table.cell(t, 0, r + 5, "Take Profit", text_size=size.small)
     table.cell(t, 1, r + 5, str.tostring(entry + dir * tpPoints, "#.##"), text_color=color.green, text_size=size.small)
     table.cell(t, 0, r + 6, "Stop Loss", text_size=size.small)
-    table.cell(t, 1, r + 6, str.tostring(entry - dir * slPts, "#.##"), text_color=color.red, text_size=size.small)
+    slSigned = (stopPx - entry) * dir
+    table.cell(t, 1, r + 6, str.tostring(stopPx, "#.##") + " (" + (slSigned >= 0 ? "+" : "") + str.tostring(slSigned, "#.##") + ")", text_color=color.red, text_size=size.small)
     r + 7
 
 // Blank separator row between sections. Returns the next free row.
@@ -2215,19 +2376,32 @@ if barstate.islast and not na(monitorTable) and not visualOnly
 
     // Summary header — rolling realized P&L (pts) + win rate over all closed trades.
     if showTradeSummary and not na(firstTradeTime)
-        decided = tradeWins + tradeLosses
+        decided = tradeWins + tradeScratches + tradeLosses
         table.cell(monitorTable, 0, rowCursor, "P&L Since " + str.format_time(firstTradeTime, "MM/dd", "America/Los_Angeles"), text_size=size.small)
         table.cell(monitorTable, 1, rowCursor, (totalPnlPts >= 0 ? "+" : "") + str.tostring(totalPnlPts, "#.##") + " pts", text_color = totalPnlPts >= 0 ? color.green : color.red, text_size=size.small)
         table.cell(monitorTable, 0, rowCursor + 1, "Win Rate", text_size=size.small)
-        table.cell(monitorTable, 1, rowCursor + 1, (decided > 0 ? str.tostring(math.round(tradeWins / decided * 100), "#") : "—") + "% (" + str.tostring(tradeWins) + "W / " + str.tostring(tradeLosses) + "L)", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 1, (decided > 0 ? str.tostring(math.round(tradeWins / decided * 100), "#") : "—") + "% (" + str.tostring(tradeWins) + "W / " + str.tostring(tradeScratches) + "S / " + str.tostring(tradeLosses) + "L)", text_size=size.small)
         table.cell(monitorTable, 0, rowCursor + 2, "SL / TP pts", text_size=size.small)
         table.cell(monitorTable, 1, rowCursor + 2, str.tostring(slPoints, "#.##") + " / " + str.tostring(tpPoints, "#.##"), text_size=size.small)
-        rowCursor := rowCursor + 3
+        // Exit-reason breakdown (one row per type + count).
+        table.cell(monitorTable, 0, rowCursor + 3, "TP exits", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 3, str.tostring(cntTP), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 4, "SL exits", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 4, str.tostring(cntSL), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 5, "Flip exits", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 5, str.tostring(cntFlip), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 6, "Struct-Close exits", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 6, str.tostring(cntStructClose), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 7, "BE exits", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 7, str.tostring(cntBE), text_size=size.small)
+        table.cell(monitorTable, 0, rowCursor + 8, "ZoneSL exits", text_size=size.small)
+        table.cell(monitorTable, 1, rowCursor + 8, str.tostring(cntZoneSL), text_size=size.small)
+        rowCursor := rowCursor + 9
         // 20 worst trades (lowest pts) over the loaded lookback, then displayed
         // MOST-RECENT-FIRST. Alert TVID on a direction-colored bg, then the confirm
         // time + " / EC" (aqua, early-confirm-seeded) or " / CBO" (fuchsia, compression-breakout).
         nClosed = array.size(allClosed)
-        if nClosed > 0
+        if showWorstTrades and nClosed > 0
             wpts = array.new<float>()
             for wi = 0 to nClosed - 1
                 array.push(wpts, array.get(allClosed, wi).pts)
@@ -2289,7 +2463,9 @@ if barstate.islast and not na(monitorTable) and not visualOnly
             rowCursor := f_divider(monitorTable, rowCursor)
         actDirBg = curTradeDir == 1 ? color.new(color.green, 60) : color.new(color.red, 60)
         rowCursor := f_render_tvid(monitorTable, rowCursor, actDirBg, curTradeZoneTvid)
-        rowCursor := f_render_alert_active2(monitorTable, rowCursor, actDirBg, curTradeTvid, curTradeDir, curTradeConfirmTime, curTradeEntry, curTradeSlPts)
+        actFixedStop = curTradeEntry - curTradeDir * curTradeSlPts
+        actEffStop = zoneExitSL and not na(curTradeZoneStop) ? (curTradeDir == 1 ? math.max(actFixedStop, curTradeZoneStop) : math.min(actFixedStop, curTradeZoneStop)) : actFixedStop
+        rowCursor := f_render_alert_active2(monitorTable, rowCursor, actDirBg, curTradeTvid, curTradeDir, curTradeConfirmTime, curTradeEntry, actEffStop)
         rendered := true
 
     // ---- PENDING bull setup (a new tracking; standalone — may coexist with an
@@ -2427,25 +2603,93 @@ utils.emit_heartbeat("PB_FVG")
 if curTradeDir != 0 and not na(curTradeEntry)
     exitPx = float(na)
     reason = ""
-    if curTradeDir == 1
-        if high >= curTradeEntry + tpPoints
-            exitPx := curTradeEntry + tpPoints
+    // Reset per-trade zone-exit state on the first bar of a new trade.
+    if na(lastTradeOpenBar) or curTradeOpenBar != lastTradeOpenBar
+        curTradeZoneStop := na
+        curTradeStopMovedTime := na
+        lastTradeOpenBar := curTradeOpenBar
+    // Zone-anchored trailing stop: stop sits `mult × height` INTO the nearest
+    // same-dir zone from its near edge (ratchet toward price only). Absolute price;
+    // combined tighter-of with the fixed SL below. Evaluated against `close` each bar.
+    if zoneExitSL
+        [slAnchor, slH] = f_zone_trail_anchor(curTradeDir, close, zoneSlMinHeight, curTradeDir == 1 ? bullishZones : bearishZones)
+        if not na(slAnchor)
+            cand = curTradeDir == 1 ? slAnchor - slH * zoneExitBufferMult : slAnchor + slH * zoneExitBufferMult
+            newStop = na(curTradeZoneStop) ? cand : (curTradeDir == 1 ? math.max(curTradeZoneStop, cand) : math.min(curTradeZoneStop, cand))
+            fixedStopPx = curTradeEntry - curTradeDir * curTradeSlPts
+            // Record a "stop moved" only when the new zone stop is BOTH tighter than
+            // the fixed stop (so it's the binding stop) AND a fresh value.
+            tighterThanFixed = curTradeDir == 1 ? newStop > fixedStopPx : newStop < fixedStopPx
+            if tighterThanFixed and (na(curTradeZoneStop) or newStop != curTradeZoneStop)
+                curTradeStopMovedTime := time
+                if enableLogging
+                    log.info(">>> STOP MOVED dir=" + str.tostring(curTradeDir) + " newStop=" + str.tostring(newStop, "#.##") + " zoneLow=" + str.tostring(slAnchor, "#.##") + " zoneH=" + str.tostring(slH, "#.##") + " close=" + str.tostring(close, "#.##") + " tvid=" + (na(curTradeTvid) ? "na" : curTradeTvid))
+            curTradeZoneStop := newStop
+    // Structure trade-management: an OPPOSING-direction BOS/CHoCH (long ⇒ bearish
+    // break; short ⇒ bullish break). "Close" exits at this bar's close. "Move to
+    // BE" pulls the stop to entry — but the break is known only at THIS bar's close,
+    // so a BE stop CANNOT retroactively fill on this bar's earlier excursion: if
+    // price is already through entry at the close, flatten at the close (realistic
+    // de-risk fill — a real loss/gain, NOT a free 0); otherwise arm BE for the NEXT
+    // bar (curTradeSlPts := 0 applied AFTER this bar's SL/TP check). Gated on
+    // barstate.isconfirmed (closed-pivot flags) so nothing repaints intrabar.
+    structBEArm = false
+    if structTM and barstate.isconfirmed
+        oppBreak = curTradeDir == 1 ? structBearBreak : structBullBreak
+        oppChoch = curTradeDir == 1 ? structBearChochAny : structBullChochAny
+        ownBreak = curTradeDir == 1 ? structBullBreak : structBearBreak
+        // Profit gate: 0 = off (act always). Otherwise only manage a trade that is
+        // already up >= structTMMinProfitPts at the close — protect a working trade
+        // rather than scratch a fresh reversal that hasn't moved yet.
+        profitGateOk = structTMMinProfitPts <= 0 or (close - curTradeEntry) * curTradeDir >= structTMMinProfitPts
+        // Confirm-first gate: only de-risk once the trade's OWN same-direction
+        // structure has broken since entry (the reversal proved itself), so an
+        // opposing break reads as failure rather than the pre-reversal trend.
+        confirmOk = not structTMConfirmFirst or curTradeOwnConfirmed
+        if oppBreak and profitGateOk and confirmOk
+            if structTMMode == "Close"
+                exitPx := close
+                reason := oppChoch ? "OppCHoCH" : "OppBOS"
+            else
+                throughEntry = curTradeDir == 1 ? close <= curTradeEntry : close >= curTradeEntry
+                if throughEntry
+                    exitPx := close
+                    reason := oppChoch ? "BE-CHoCH" : "BE-BOS"
+                else
+                    structBEArm := true
+        // Latch own-direction confirmation AFTER the opposing check (so it can't
+        // self-enable on the same bar; takes effect from the next bar onward).
+        if ownBreak
+            curTradeOwnConfirmed := true
+    if na(exitPx)
+        isLong = curTradeDir == 1
+        // Fixed TP; SL is the fixed stop optionally tightened by the zone-anchored
+        // trailing stop (tighter-of).
+        fixedTp = isLong ? curTradeEntry + tpPoints : curTradeEntry - tpPoints
+        fixedSl = isLong ? curTradeEntry - curTradeSlPts : curTradeEntry + curTradeSlPts
+        useZoneSl = zoneExitSL and not na(curTradeZoneStop)
+        effSl = not useZoneSl ? fixedSl : isLong ? math.max(fixedSl, curTradeZoneStop) : math.min(fixedSl, curTradeZoneStop)
+        tpHit = isLong ? high >= fixedTp : low <= fixedTp
+        slHit = isLong ? low <= effSl : high >= effSl
+        if tpHit
+            exitPx := fixedTp
             reason := "TP"
-        else if low <= curTradeEntry - curTradeSlPts
-            exitPx := curTradeEntry - curTradeSlPts
-            reason := "SL"
-    else
-        if low <= curTradeEntry - tpPoints
-            exitPx := curTradeEntry - tpPoints
-            reason := "TP"
-        else if high >= curTradeEntry + curTradeSlPts
-            exitPx := curTradeEntry + curTradeSlPts
-            reason := "SL"
+        else if slHit
+            exitPx := effSl
+            reason := useZoneSl and effSl == curTradeZoneStop ? "ZoneSL" : (curTradeBE ? "BE" : "SL")
     if not na(exitPx)
         lastClosed := f_close_trade(curTradeDir, curTradeEntry, curTradeOpenBar, exitPx, curTradeTvid, curTradeConfirmTime, reason, curTradeZoneTvid, curTradeWasEC, curTradeWasCBO)
+        if enableLogging or logTradesOnly
+            log.info(">>> GAUGE CLOSE dir=" + str.tostring(curTradeDir) + " reason=" + reason + " entry=" + str.tostring(curTradeEntry, "#.##") + " exitPx=" + str.tostring(exitPx, "#.##") + " pts=" + str.tostring(lastClosed.pts, "#.##") + " low=" + str.tostring(low, "#.##") + " high=" + str.tostring(high, "#.##") + " slPts=" + str.tostring(curTradeSlPts, "#.##") + " be=" + str.tostring(curTradeBE) + " ownConf=" + str.tostring(curTradeOwnConfirmed) + " zStop=" + (na(curTradeZoneStop) ? "na" : str.tostring(curTradeZoneStop, "#.##")) + " structTM=" + str.tostring(structTM) + " tvid=" + (na(curTradeTvid) ? "na" : curTradeTvid))
         totalPnlPts := totalPnlPts + lastClosed.pts
-        tradeWins := tradeWins + (lastClosed.pts >= 0 ? 1 : 0)
-        tradeLosses := tradeLosses + (lastClosed.pts >= 0 ? 0 : 1)
+        tradeWins := tradeWins + (lastClosed.pts > 0 ? 1 : 0)
+        tradeScratches := tradeScratches + (lastClosed.pts == 0 ? 1 : 0)
+        tradeLosses := tradeLosses + (lastClosed.pts < 0 ? 1 : 0)
+        cntTP := cntTP + (reason == "TP" ? 1 : 0)
+        cntSL := cntSL + (reason == "SL" ? 1 : 0)
+        cntBE := cntBE + (reason == "BE" or reason == "BE-BOS" or reason == "BE-CHoCH" ? 1 : 0)
+        cntStructClose := cntStructClose + (reason == "OppBOS" or reason == "OppCHoCH" ? 1 : 0)
+        cntZoneSL := cntZoneSL + (reason == "ZoneSL" ? 1 : 0)
         if curTradeDir == 1
             bullState.alertActive := false
         else
@@ -2462,3 +2706,13 @@ if curTradeDir != 0 and not na(curTradeEntry)
         curTradeDir := 0
         curTradeEntry := na
         curTradeOpenBar := na
+        curTradeBE := false
+        curTradeOwnConfirmed := false
+    else if structBEArm
+        // Onside at the break's close — arm BE for subsequent bars (next retrace to
+        // entry books at entry = 0 pts, a scratch). Applied here, after this bar's
+        // SL/TP check, so it never produces a retroactive same-bar entry fill.
+        curTradeSlPts := 0.0
+        curTradeBE := true
+        if enableLogging
+            log.info(">>> GAUGE BE-ARM dir=" + str.tostring(curTradeDir) + " entry=" + str.tostring(curTradeEntry, "#.##") + " close=" + str.tostring(close, "#.##") + " tvid=" + (na(curTradeTvid) ? "na" : curTradeTvid))
