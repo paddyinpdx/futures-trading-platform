@@ -82,3 +82,21 @@ class TestEffectivePriority:
     def test_p1_untouched_when_disabled(self):
         _configure("22:00", "05:30", enabled=False)
         assert pushover_service._effective_priority(1, "23:00") == 1
+
+
+class TestSendPriorityBypass:
+    """bypass_quiet exempts a push from the overnight downgrade (e.g. deep-profit
+    milestone) while every other P1 still downgrades inside the window."""
+
+    def test_bypass_keeps_raw_p1_inside_window(self):
+        _configure("22:00", "05:30")
+        assert pushover_service._send_priority(1, bypass_quiet=True, at_hhmm="03:00") == 1
+
+    def test_no_bypass_downgrades_p1_inside_window(self):
+        _configure("22:00", "05:30")
+        assert pushover_service._send_priority(1, bypass_quiet=False, at_hhmm="03:00") == 0
+
+    def test_bypass_noop_outside_window(self):
+        _configure("22:00", "05:30")
+        assert pushover_service._send_priority(1, bypass_quiet=True, at_hhmm="12:00") == 1
+        assert pushover_service._send_priority(1, bypass_quiet=False, at_hhmm="12:00") == 1

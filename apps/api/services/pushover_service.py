@@ -78,6 +78,13 @@ def _effective_priority(priority: int, at_hhmm: str | None = None) -> int:
     return priority
 
 
+def _send_priority(priority: int, *, bypass_quiet: bool, at_hhmm: str | None = None) -> int:
+    """Priority actually sent: the quiet-window downgrade, unless ``bypass_quiet`` —
+    in which case the raw priority passes through even inside the window (for the rare
+    must-know P1, e.g. a deep-profit milestone)."""
+    return priority if bypass_quiet else _effective_priority(priority, at_hhmm)
+
+
 def configure(*, alerts_token: str, trades_token: str, user_key: str) -> None:
     """Configure Pushover credentials. Called once at startup.
 
@@ -133,6 +140,7 @@ async def send_push(
     retry: int = 60,
     expire: int = 600,
     sound: str | None = None,
+    bypass_quiet_downgrade: bool = False,
 ) -> None:
     """Send a push notification via Pushover. No-op if not configured.
 
@@ -140,6 +148,11 @@ async def send_push(
     `expire` seconds until the user acknowledges it in the Pushover app, and
     bypasses Do Not Disturb. Use for reconciliation/position-safety alerts
     that must wake the user at night.
+
+    ``bypass_quiet_downgrade`` exempts THIS push from the night-time P1→P0
+    quiet-window downgrade, so it fires at its raw priority even inside the
+    window (every other caller still downgrades). Use for the rare must-know
+    P1s — e.g. an open position crossing a deep-profit milestone.
 
     ``channel`` selects which Pushover application (and therefore which
     phone-side notification stream) the message is sent through. Required
@@ -163,10 +176,10 @@ async def send_push(
             _warned_channels.add(channel)
         return
 
-    downgraded = _effective_priority(priority)
-    if downgraded != priority:
-        log_debug(f"Quiet window: downgrading P{priority}→P{downgraded} [{channel}]: {title}")
-        priority = downgraded
+    resolved = _send_priority(priority, bypass_quiet=bypass_quiet_downgrade)
+    if resolved != priority:
+        log_debug(f"Quiet window: downgrading P{priority}→P{resolved} [{channel}]: {title}")
+        priority = resolved
 
     payload: dict[str, str | int] = {
         "token": token,

@@ -90,6 +90,11 @@ class TradeMonitoringService:
         # of fast moves produces phantom slippage of tens of points.
         self._prev_price_by_ticker: dict[str, float] = {}
 
+        # Profit milestones already pushed per open trade (live only). In-memory:
+        # an API restart re-fires already-passed milestones once (benign — a single
+        # "+250 pts" re-buzz). Pruned when a trade exits via monitoring.
+        self._milestones_notified: dict[UUID, set[float]] = {}
+
         self.market_close = self._parse_time(system_config.market_close)
 
     # =========================================================================
@@ -318,6 +323,10 @@ class TradeMonitoringService:
             if not trade.get("exit_settings") and not is_pre_on_flat_time:
                 log_debug(f"Trade {trade['id']} has no exit_settings - will exit at pre-ON flat")
 
+            # Profit-milestone P1 push — LIVE ONLY (a backtest would fire thousands).
+            if time_context is None and self.system_config.profit_milestone_enabled:
+                await self._check_profit_milestones(trade, ticker, current_price)
+
         # =================================================================
         # PRE-ON MARGIN TRIMMING: Close excess trades to meet overnight limit.
         # Runs across the whole pre-ON window regardless of
@@ -348,6 +357,10 @@ class TradeMonitoringService:
                 )
 
         self._prev_price_by_ticker[ticker] = current_price
+
+        # Drop milestone state for trades that closed this tick (bound memory).
+        for exit_decision in result.exits:
+            self._milestones_notified.pop(exit_decision.trade_id, None)
 
         return result
 
@@ -487,6 +500,47 @@ class TradeMonitoringService:
             )
 
         return None
+
+    async def _check_profit_milestones(
+        self,
+        trade: "TradeRow",
+        ticker: str,
+        current_price: float,
+    ) -> None:
+        """Push a P1 the first time an open trade's unrealized profit crosses each
+        configured points milestone. One push per tick for the highest newly-crossed
+        level; ``bypass_quiet_downgrade`` so a deep overnight winner still buzzes the
+        watch. Caller gates this to live mode (never runs in backtest)."""
+        thresholds = self.system_config.profit_milestone_thresholds
+        if not thresholds:
+            return
+
+        entry = float(trade["entry_price"])
+        direction = trade.get("direction", "long")
+        unrealized_pts = current_price - entry if direction == "long" else entry - current_price
+        if unrealized_pts < min(thresholds):
+            return
+
+        fired = self._milestones_notified.setdefault(trade["id"], set())
+        newly = [t for t in thresholds if t <= unrealized_pts and t not in fired]
+        if not newly:
+            return
+        fired.update(newly)
+
+        from services.pushover_service import send_push
+
+        hit = max(newly)
+        source = trade.get("alert_source") or "trade"
+        await send_push(
+            title=f"{ticker} +{hit:.0f} pts",
+            message=(
+                f"{direction.upper()} {source} up {unrealized_pts:.0f} pts "
+                f"(entry {entry:.2f}, now {current_price:.2f})"
+            ),
+            channel="trades",
+            priority=1,
+            bypass_quiet_downgrade=True,
+        )
 
     async def _get_candle_closes(
         self,

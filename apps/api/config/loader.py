@@ -69,6 +69,8 @@ async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemCo
                 "push_quiet_downgrade_enabled",
                 "push_quiet_start",
                 "push_quiet_end",
+                "profit_milestone_enabled",
+                "profit_milestone_thresholds",
             ):
                 if key in db_settings:
                     config[key] = db_settings[key]

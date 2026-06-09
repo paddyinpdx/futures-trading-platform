@@ -46,3 +46,15 @@ class SystemConfig(BaseModel):
     )
     push_quiet_start: str = Field(default="22:00", description="Quiet window start (HH:MM PT)")
     push_quiet_end: str = Field(default="05:30", description="Quiet window end (HH:MM PT)")
+
+    # Profit-milestone push notifications: the first time an open position's
+    # unrealized profit crosses each points threshold, fire a P1 push that BYPASSES
+    # the quiet-window downgrade above — so a deep overnight winner still buzzes the
+    # watch while every other P1 stays suppressed.
+    profit_milestone_enabled: bool = Field(
+        default=True, description="Fire P1 pushes when an open trade crosses a profit milestone"
+    )
+    profit_milestone_thresholds: list[float] = Field(
+        default=[150, 200, 250, 300, 350, 400, 450],
+        description="Unrealized-profit milestones in POINTS that each trigger a one-time P1 push",
+    )
