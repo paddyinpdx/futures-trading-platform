@@ -31,6 +31,7 @@ naming the gap, so test expansion is explicit.
 
 from __future__ import annotations
 
+import asyncio
 import math
 import time
 from dataclasses import dataclass
@@ -202,6 +203,14 @@ class FakeIB:
         self._aged_out: set[int] = set()
         self._drop_modify_silently_set: set[int] = set()
         self._fail_cancel_set: set[int] = set()
+        # Artificial latency on reqOpenOrders, simulating a slow/unresponsive
+        # IBKR open-orders query. 0.0 = instant (default).
+        self._open_orders_delay_s: float = 0.0
+        # Concurrency probe: how many reqOpenOrders are in flight right now, and
+        # the high-water mark. IBKRClient serializes these behind a lock, so a
+        # correctly-locked client keeps the max at 1.
+        self._open_orders_inflight: int = 0
+        self.open_orders_max_inflight: int = 0
 
         # Broker-side price truth, decoupled from the client-mutated Order
         # object. IBKRClient.modify_order mutates the SAME Order instance
@@ -452,6 +461,15 @@ class FakeIB:
             self.orderStatusEvent.emit(child)
 
     async def reqOpenOrdersAsync(self) -> list[IBTrade]:
+        self._open_orders_inflight += 1
+        self.open_orders_max_inflight = max(
+            self.open_orders_max_inflight, self._open_orders_inflight
+        )
+        try:
+            if self._open_orders_delay_s:
+                await asyncio.sleep(self._open_orders_delay_s)
+        finally:
+            self._open_orders_inflight -= 1
         out: list[IBTrade] = []
         for oid, t in self._trades.items():
             if oid in self._aged_out or t.orderStatus.status not in _ALIVE_STATUSES:
@@ -720,6 +738,9 @@ class FakeIB:
         self._aged_out.clear()
         self._drop_modify_silently_set.clear()
         self._fail_cancel_set.clear()
+        self._open_orders_delay_s = 0.0
+        self._open_orders_inflight = 0
+        self.open_orders_max_inflight = 0
         self._broker_aux.clear()
         self._broker_lmt.clear()
         # Clear price state so each test starts price-less — the "no price
@@ -775,6 +796,13 @@ class FakeIB:
         """Make modifyOrder ack but never apply the change (transmit=False
         carryover bug behind trade 884fc701)."""
         self._drop_modify_silently_set.add(int(order_id))
+
+    def set_open_orders_delay(self, seconds: float) -> None:
+        """Make ``reqOpenOrdersAsync`` sleep ``seconds`` before returning,
+        simulating a slow/unresponsive IBKR open-orders query. Models the prod
+        failure where the broker-truth modify confirm (which round-trips
+        reqOpenOrders) hangs the request past its budget (trade 9726d926)."""
+        self._open_orders_delay_s = float(seconds)
 
     def fail_cancel(self, order_id: int) -> None:
         """Make ``cancelOrder`` raise for this orderId, simulating broker

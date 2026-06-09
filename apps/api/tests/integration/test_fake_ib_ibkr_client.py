@@ -13,6 +13,7 @@ silent bug we keep getting hit by.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import patch
 
 import pytest
@@ -208,6 +209,38 @@ async def test_modify_with_silent_drop_acks_but_leaves_price_unchanged(ibkr_clie
         "broker must still report the pre-modify limit — the silent drop "
         "never moved it; only the locally-mutated cache shows 28950"
     )
+
+
+# ---------------------------------------------------------------------
+# get_open_orders — serialization + bounded round-trip
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_concurrent_open_orders_queries_are_serialized(ibkr_client, fake_ib):
+    """reqOpenOrders is serialized behind a client lock so two in-flight
+    callers (the 30s orders reconciler + a modify-path confirm) can't race on
+    ib_async's single openOrderEnd completion — the race that wedged the modify
+    worker in prod trade 9726d926. With a small delay on the broker query, two
+    concurrent get_open_orders calls must NOT overlap: FakeIB's high-water mark
+    of in-flight queries stays at 1. Without the lock it would reach 2.
+    """
+    fake_ib.set_open_orders_delay(0.1)
+    await asyncio.gather(
+        ibkr_client.get_open_orders(),
+        ibkr_client.get_open_orders(),
+        ibkr_client.get_open_orders(),
+    )
+    assert fake_ib.open_orders_max_inflight == 1, fake_ib.open_orders_max_inflight
+
+
+@pytest.mark.asyncio
+async def test_open_orders_query_times_out_instead_of_hanging(ibkr_client, fake_ib):
+    """An unresponsive open-orders query degrades to [] within the bound rather
+    than hanging the caller forever (the root of the prod 504 / worker wedge)."""
+    fake_ib.set_open_orders_delay(30.0)
+    result = await asyncio.wait_for(ibkr_client.get_open_orders(), timeout=5.0)
+    assert result == []
 
 
 # ---------------------------------------------------------------------

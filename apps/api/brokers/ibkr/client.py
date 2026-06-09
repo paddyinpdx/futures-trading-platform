@@ -14,7 +14,7 @@ Usage:
 """
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Optional, Protocol
 
 from ib_async import (
@@ -33,6 +33,7 @@ from ib_async import (
 )
 from ib_async import Trade as IBTrade
 
+from constants.ibkr import OPEN_ORDERS_QUERY_TIMEOUT_S
 from domain.types import (
     BrokerOpenOrderDict,
     BrokerPositionDict,
@@ -80,6 +81,13 @@ class IBKRClient:
         self._contract_tickers: dict[str, str] = {}
         self._reconnect_task: Optional[asyncio.Task[None]] = None
         self._shutting_down: bool = False
+        # Serializes every reqOpenOrders/reqAllOpenOrders round-trip. ib_async
+        # resolves these on a single shared openOrderEnd completion, so two
+        # in-flight callers (e.g. the 30s orders reconciler and a modify-path
+        # confirm) race — one can wait forever for a completion the other
+        # consumed. That race wedged the modify worker behind a hung confirm
+        # (prod trade 9726d926, 2026-06-08). One query at a time removes it.
+        self._open_orders_lock = asyncio.Lock()
         self._on_fill_callback: Optional[FillCallback] = None
         self._on_commission_callback: Optional[
             Callable[[IBTrade, Fill, CommissionReport], None]
@@ -989,6 +997,32 @@ class IBKRClient:
             outside_rth=bool(getattr(order, "outsideRth", False)),
         )
 
+    async def _locked_bounded_open_orders(
+        self, query: Awaitable[list[IBTrade]], *, label: str
+    ) -> Optional[list[IBTrade]]:
+        """Serialize + bound one ib_async open-orders round-trip.
+
+        reqOpenOrders / reqAllOpenOrders resolve on a single shared
+        openOrderEnd completion, so two in-flight callers (the 30s reconciler
+        vs a modify-path confirm) race — one can wait forever for a completion
+        the other consumed. The lock admits one at a time; the timeout caps an
+        unresponsive broker so a hung query can't blow the caller's budget
+        (prod trade 9726d926, 2026-06-08). Returns the query result, or None on
+        timeout/failure — callers treat None as "no broker data this tick".
+        """
+        async with self._open_orders_lock:
+            try:
+                return await asyncio.wait_for(query, timeout=OPEN_ORDERS_QUERY_TIMEOUT_S)
+            except TimeoutError:
+                log_warning(
+                    f"IBKR {label} query exceeded {OPEN_ORDERS_QUERY_TIMEOUT_S}s; "
+                    "treating as no broker data"
+                )
+                return None
+            except Exception as e:  # noqa: BLE001 - broker query failure
+                log_warning(f"IBKR {label} query failed: {e}")
+                return None
+
     async def get_open_orders(self) -> list["BrokerOpenOrderDict"]:
         """
         Get currently-live IBKR orders (Submitted/PreSubmitted/PendingSubmit).
@@ -1002,16 +1036,16 @@ class IBKRClient:
             return []
 
         live_statuses = {"Submitted", "PreSubmitted", "PendingSubmit"}
-        try:
-            open_trades = await self._ib.reqOpenOrdersAsync()
-            return [
-                self._project_open_order(t)
-                for t in open_trades
-                if t.orderStatus.status in live_statuses
-            ]
-        except Exception as e:  # noqa: BLE001 - order query failure
-            log_warning(f"Failed to query IBKR open orders: {e}")
+        open_trades = await self._locked_bounded_open_orders(
+            self._ib.reqOpenOrdersAsync(), label="open-orders"
+        )
+        if open_trades is None:
             return []
+        return [
+            self._project_open_order(t)
+            for t in open_trades
+            if t.orderStatus.status in live_statuses
+        ]
 
     async def find_orders_by_ref(self, order_ref: str) -> list[BrokerOpenOrderDict]:
         """Return any IBKR orders carrying this orderRef (open or recently completed).
@@ -1032,31 +1066,34 @@ class IBKRClient:
         if not self.is_connected() or not order_ref:
             return []
 
+        open_trades = (
+            await self._locked_bounded_open_orders(
+                self._ib.reqOpenOrdersAsync(), label="open-orders"
+            )
+            or []
+        )
+        # Completed-orders resolves on its own completion event and has a single
+        # caller, so it needs no openOrderEnd serialization — just a timeout, so
+        # one slow feed can't wedge the lost-response check.
+        try:
+            completed = await asyncio.wait_for(
+                self._ib.reqCompletedOrdersAsync(apiOnly=False),
+                timeout=OPEN_ORDERS_QUERY_TIMEOUT_S,
+            )
+        except Exception as e:  # noqa: BLE001 - the open feed may still have the order
+            log_warning(f"find_orders_by_ref({order_ref}): completed-orders query failed: {e}")
+            completed = []
+
         out: list[BrokerOpenOrderDict] = []
         seen_order_ids: set[int] = set()
-        for query_name, query in (
-            ("reqOpenOrdersAsync", self._ib.reqOpenOrdersAsync()),
-            (
-                "reqCompletedOrdersAsync",
-                self._ib.reqCompletedOrdersAsync(apiOnly=False),
-            ),
-        ):
-            try:
-                ib_trades = await query
-            except Exception as e:  # noqa: BLE001 - status check must keep trying the other feed
-                log_warning(
-                    f"find_orders_by_ref({order_ref}): {query_name} failed: {e}; "
-                    f"continuing with remaining feeds"
-                )
+        for ib_trade in (*open_trades, *completed):
+            if str(getattr(ib_trade.order, "orderRef", "") or "") != order_ref:
                 continue
-            for ib_trade in ib_trades:
-                if str(getattr(ib_trade.order, "orderRef", "") or "") != order_ref:
-                    continue
-                oid = int(ib_trade.order.orderId)
-                if oid in seen_order_ids:
-                    continue
-                seen_order_ids.add(oid)
-                out.append(self._project_open_order(ib_trade))
+            oid = int(ib_trade.order.orderId)
+            if oid in seen_order_ids:
+                continue
+            seen_order_ids.add(oid)
+            out.append(self._project_open_order(ib_trade))
         return out
 
     # =========================================================================
@@ -1084,7 +1121,10 @@ class IBKRClient:
         try:
             # Broad fetch so ib_async aggregates the gateway's full open-orders
             # snapshot, not just what the current-client reqOpenOrders returns.
-            await self._ib.reqAllOpenOrdersAsync()
+            # Serialized + bounded via the same chokepoint as the other reads.
+            await self._locked_bounded_open_orders(
+                self._ib.reqAllOpenOrdersAsync(), label="all-open-orders"
+            )
             recovered_ids: list[int] = []
             for ib_trade in self._ib.trades():
                 order_id = int(ib_trade.order.orderId)

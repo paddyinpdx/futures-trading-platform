@@ -734,6 +734,106 @@ class TestModifyProfitTarget:
         # entry 28937 + {8, 20} → {28945, 28957} now live at the broker.
         assert _fake_prices(fake, tp_oids, "lmtPrice") == [28945.00, 28957.00]
 
+    async def test_slow_broker_confirm_does_not_504_a_submitted_modify(self, app):
+        """Regression for prod trade 9726d926 (2026-06-08): the operator edited
+        TP prices, the modify reached IBKR, but the synchronous broker-truth
+        confirm (_confirm_modify_against_broker → get_open_orders →
+        reqOpenOrders) hung. reqOpenOrders had no timeout, so it blew past
+        request_modify's 5s budget and the operator got an HTTP 504 on a modify
+        that had actually been submitted (the SL edit a minute earlier worked
+        only because the broker happened to answer reqOpenOrders quickly then).
+
+        A slow open-orders query must NOT turn a submitted modify into a 504.
+        get_open_orders is now bounded by OPEN_ORDERS_QUERY_TIMEOUT_S; on timeout
+        it degrades to "no broker data" (leg stays pending, reconciler retries)
+        and the request returns success well inside its budget.
+        """
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+        assert len(tp_oids) == 2
+        fake.reset_call_counts()
+
+        # Make the broker's open-orders query stall longer than the whole
+        # MODIFY_TOTAL_TIMEOUT_MS (5s) request budget — the prod hang. Only the
+        # confirm round-trip is affected; placeOrder (the actual modify) is not.
+        fake.set_open_orders_delay(6.0)
+
+        r = await client.patch(
+            f"/trades/{trade_id}/price-profit-target",
+            json={
+                "targets": [
+                    {"points": 8, "quantity": 1, "level": "custom"},
+                    {"points": 20, "quantity": 1, "level": "custom"},
+                ]
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert fake.calls["modify"] >= 2, fake.calls
+        # The modify reached the broker despite the un-readable confirm.
+        assert _fake_prices(fake, tp_oids, "lmtPrice") == [28945.00, 28957.00]
+
+    async def test_one_good_edit_then_hang_does_not_wedge_modify_worker(self, app):
+        """Faithful repro of prod trade 9726d926 (2026-06-08): the operator got
+        ONE successful edit, then every edit after timed out at 504 — for 17
+        minutes, across both SL and TP.
+
+        Reconstructed sequence: a healthy SL edit confirmed in 250ms; the next
+        edit's broker-truth confirm (get_open_orders → reqOpenOrders) hung and
+        never returned, leaving NO result log line. Because the per-trade modify
+        worker awaits _perform_modify, that hung confirm wedged the worker
+        forever — the 30s idle timeout only covers queue.get(), not a blocked
+        _perform_modify — so every later edit queued behind it and timed out.
+
+        With get_open_orders bounded, the hung confirm can't outlast its budget:
+        the wedging edit returns, the worker frees, and subsequent edits still
+        go through.
+        """
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+        assert len(tp_oids) == 2
+
+        # 1) One healthy edit — broker answers instantly (the 04:13 SL edit).
+        good = await client.patch(
+            f"/trades/{trade_id}/price-profit-target",
+            json={
+                "targets": [
+                    {"points": 8, "quantity": 1, "level": "custom"},
+                    {"points": 20, "quantity": 1, "level": "custom"},
+                ]
+            },
+        )
+        assert good.status_code == 200, good.text
+        assert _fake_prices(fake, tp_oids, "lmtPrice") == [28945.00, 28957.00]
+
+        # 2) The broker goes dark on reqOpenOrders (the 04:14 wedging edit).
+        fake.set_open_orders_delay(30.0)
+        wedging = await client.patch(
+            f"/trades/{trade_id}/price-profit-target",
+            json={
+                "targets": [
+                    {"points": 10, "quantity": 1, "level": "custom"},
+                    {"points": 25, "quantity": 1, "level": "custom"},
+                ]
+            },
+        )
+        assert wedging.status_code == 200, wedging.text
+
+        # 3) The next edit (prod: the 04:31 SL retries) must NOT inherit a wedged
+        #    worker. Pre-fix this is a 504; post-fix the worker is free.
+        after = await client.patch(
+            f"/trades/{trade_id}/price-profit-target",
+            json={
+                "targets": [
+                    {"points": 12, "quantity": 1, "level": "custom"},
+                    {"points": 30, "quantity": 1, "level": "custom"},
+                ]
+            },
+        )
+        assert after.status_code == 200, after.text
+        assert _fake_prices(fake, tp_oids, "lmtPrice") == [28949.00, 28967.00]
+
     async def test_modify_tp_not_found_never_reaches_broker(self, app):
         client, fake, _ = app
         fake.reset_call_counts()

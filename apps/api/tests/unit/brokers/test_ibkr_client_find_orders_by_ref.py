@@ -11,6 +11,7 @@ See plans/naked-position-structural-fix.md F12.
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -41,6 +42,7 @@ def _build_client(*, open_returns, completed_returns, connected: bool = True) ->
     client = IBKRClient.__new__(IBKRClient)
     # Bare minimum surface used by find_orders_by_ref.
     client._connected = connected
+    client._open_orders_lock = asyncio.Lock()
     client._ib = MagicMock()
     client._ib.reqOpenOrdersAsync = AsyncMock(side_effect=open_returns)
     client._ib.reqCompletedOrdersAsync = AsyncMock(side_effect=completed_returns)
@@ -139,6 +141,7 @@ async def test_open_query_failure_still_tries_completed_feed():
     completed_trade = _ib_trade(order_id=99, order_ref=target_ref)
     client = IBKRClient.__new__(IBKRClient)
     client._connected = True
+    client._open_orders_lock = asyncio.Lock()
     client._ib = MagicMock()
     client._ib.reqOpenOrdersAsync = AsyncMock(side_effect=RuntimeError("open feed down"))
     client._ib.reqCompletedOrdersAsync = AsyncMock(return_value=[completed_trade])

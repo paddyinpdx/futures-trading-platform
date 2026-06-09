@@ -36,6 +36,20 @@ IBKR_TERMINAL_ORDER_STATUSES_SQL = (
 # operator-perceptible.
 MODIFY_SETTLE_DELAY_S = 0.2
 
+# Ceiling on a single reqOpenOrders round-trip. The broker query has no
+# native timeout — when IBKR is slow to answer (routinely right after a
+# burst of order activity, e.g. the modify we just sent), an un-bounded
+# await hangs the caller. This is fatal on the modify path: the
+# synchronous broker-truth confirm (_confirm_modify_against_broker) runs
+# inside request_modify's MODIFY_TOTAL_TIMEOUT_MS budget, so a hung
+# reqOpenOrders turns an already-submitted modify into an operator-facing
+# 504 and wedges the per-trade modify worker (prod trade 9726d926,
+# 2026-06-08). The confirm is best-effort — on timeout the leg stays
+# pending and the reconciler retries — so bounding it well under the 5s
+# request budget is strictly safe. Must stay < MODIFY_TOTAL_TIMEOUT_MS
+# minus MODIFY_SETTLE_DELAY_S.
+OPEN_ORDERS_QUERY_TIMEOUT_S = 2.0
+
 # Per-instrument slippage threshold for the entry-fill reconciler.
 # Slippage at or below the threshold auto-corrects silently; above the
 # threshold still auto-corrects (the fill happened, can't be undone) but
