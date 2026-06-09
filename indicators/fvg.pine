@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", overlay=true, max_boxes_count=500, max_lines_count=100, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/56 as utils
+import paddyinpdx/PBUtilsLib/60 as utils
 
 // ============================================================================
 // 📖 READ THIS FIRST  →  indicators/fvg-README.md
@@ -101,10 +101,10 @@ logTradesOnly = input.bool(false, "Log trades only (clean trade log)", group="De
     tooltip="Emit ONLY the per-trade GAUGE CLOSE lines (one per closed gauge trade, every exit reason incl. flips) — no zone/event/fill debug spam, no CSV. Use this for a clean, easily-parsed trade log. Works whether or not Debug Logging is on; leave Debug Logging OFF to get trade lines only.")
 alertOnPending = input.bool(true, "Fire alert on pending entry", group="Alerts",
     tooltip="Fire a TradingView alert at every fresh 2/2-above-EMA setup (setupLevel set; price now poised to confirm). Within one tracking session setupLevel can reset below the 8 EMA and re-establish, and each fresh setup re-alerts. Routed to Keryx as a manual alert and TTS'd as a heads-up to monitor for confirmation.")
-gateAlertsOnly = input.bool(false, "Gate alerts only", group="Alerts",
-    tooltip="When on, fire a FVGREV trade alert only if it PASSES the on-chart gates (opp-zone / LRC band / zone-distance) — the non-yellow setups that would take a trade (ignoring slot contention). When off (default), every confirmed FVGREV fires, gates ignored. Gates are evaluated at confirm using the confirm-bar close as the fill proxy, so it matches the chart's yellow blockers except in rare next-bar-gap cases. FVGCBO and pending heads-up alerts are unaffected; CSV backfill logging is unaffected.")
-use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="Debug",
-    tooltip="When on, FVGREV alerts at confirm are also written to Pine Logs in the format consumed by the Keryx CSV backfill tool — used to replay alerts into a backtest.")
+includeGatedAlerts = input.bool(true, "Include gated FVGREV alerts", group="Alerts",
+    tooltip="A FVGREV confirm is 'gated' when an on-chart gate blocks it (yellow triangle — opp-zone / LRC band / zone-distance). Ungated FVGREV confirms are ALWAYS sent, and FVGCBO is always ungated (it has its own gates, not these). ON (default): gated (yellow) FVGREV alerts are also sent, i.e. every confirmed FVGREV goes out. OFF: only ungated FVGREV alerts go out. Gates are evaluated at confirm via the confirm-bar-close proxy, matching the chart's yellow markers except in rare next-bar-gap cases. Pending heads-up alerts are unaffected.")
+use_csv_logging = input.bool(false, "Generate CSV for backfill", group="Alerts",
+    tooltip="When on, the FVG* alerts that fire at confirm are also written to Pine Logs in the format the Keryx CSV-backfill tool consumes (to replay into a backtest). FVGREV backfill follows 'Include gated FVGREV alerts' — only the FVGREV alerts actually sent get logged, so a backfill matches the live stream. FVGCBO / FVGNEW / FVGFILL logging is unaffected.")
 
 isNQ = str.contains(syminfo.ticker, "NQ")
 pointScale = isNQ ? 2.5 : 1.0
@@ -187,6 +187,8 @@ oppZoneGate = input.bool(true, "Opp-zone gate (gauge, FVGREV only): skip into op
     tooltip="Gauge-only: a reversal whose fill is within 'proximity' pts of a deep OPPOSING-direction zone in its path (short into a demand zone below / long into a supply zone above) shows its marker but is NOT taken. Mirrors the planned Keryx opposing-zone gate. FVGREV reversals ONLY — FVGCBO (compression-breakout) bypasses every reversal gate (it has its own compression/structure gates + zone stop). Does not change detection / emitted alerts.")
 oppZoneProximity = input.float(35, "  Opp-zone proximity (pts)", group="Gates", minval=0)
 oppZoneMinDepth = input.float(15, "  Opp-zone min depth (pts)", group="Gates", minval=0)
+oppZoneMaxTags = input.int(2, "  Opp-zone max tags (block only if zone tagged ≤ this)", group="Gates", minval=0,
+    tooltip="The opp-zone gate only blocks if the opposing zone's prior tag count is ≤ this. Default 2 = block while the zone's prior tag count is 0/1/2; a zone tagged more than that is treated as worn and no longer blocks. 0 = block only on the zone's FIRST tag (never tagged before); 1 = first or second. Set high (e.g. 99) for the old always-apply behavior. Sweep to test whether the gate should only apply on fresh opposing zones.")
 revLrcOppGate = input.bool(true, "LRC opp-band gate (gauge, FVGREV only): skip into opposing LRC band", group="Gates",
     tooltip="Gauge-only: skip a reversal whose fill sits within 'min distance' of the OPPOSING LRC σ-band (short into the lower/long-bias band, long into the upper/short-bias band) — a HTF mean-reversion extreme it would fight. Default off. FVGREV reversals ONLY — FVGCBO (compression-breakout) bypasses every reversal gate (it has its own compression/structure gates + zone stop). Raw channel geometry (mid/dev/slope) is emitted on the FVGREV payload regardless, so Keryx can sweep the gate without a redeploy. Does not change detection / emitted alerts.")
 revLrcApproachDist = input.float(100, "  LRC approach-side distance (pts, 0=off)", group="Gates", minval=0, step=5,
@@ -609,10 +611,10 @@ f_opp_zone_block(int dir, float entry, array<utils.FvgZone> oppZones, float prox
                 effNear   = dir == 1 ? (na(z.deepest) ? z.low : z.deepest) : (na(z.deepest) ? z.high : z.deepest)
                 remHeight = dir == 1 ? z.high - effNear : effNear - z.low
                 near      = dir == 1 ? (entry <= z.high and (effNear - entry) <= proximity) : (entry >= z.low and (entry - effNear) <= proximity)
-                if remHeight >= minDepth and near
+                if remHeight >= minDepth and near and z.tagCount <= oppZoneMaxTags
                     blocked := true
                     if enableLogging
-                        log.info(">>> OPP-ZONE BLOCK dir=" + str.tostring(dir) + " tvid=" + z.tvid + " entry=" + str.tostring(entry, "#.##") + " orig=[" + str.tostring(z.low, "#.##") + "," + str.tostring(z.high, "#.##") + "] deepest=" + (na(z.deepest) ? "na" : str.tostring(z.deepest, "#.##")) + " effNear=" + str.tostring(effNear, "#.##") + " remHeight=" + str.tostring(remHeight, "#.#") + " minDepth=" + str.tostring(minDepth, "#") + " proximity=" + str.tostring(proximity, "#"))
+                        log.info(">>> OPP-ZONE BLOCK dir=" + str.tostring(dir) + " tvid=" + z.tvid + " entry=" + str.tostring(entry, "#.##") + " orig=[" + str.tostring(z.low, "#.##") + "," + str.tostring(z.high, "#.##") + "] deepest=" + (na(z.deepest) ? "na" : str.tostring(z.deepest, "#.##")) + " effNear=" + str.tostring(effNear, "#.##") + " remHeight=" + str.tostring(remHeight, "#.#") + " minDepth=" + str.tostring(minDepth, "#") + " proximity=" + str.tostring(proximity, "#") + " tags=" + str.tostring(z.tagCount) + " maxTags=" + str.tostring(oppZoneMaxTags))
                     break
     blocked
 
@@ -1882,10 +1884,10 @@ if barstate.isconfirmed and not visualOnly
         bullRevJson = f_rev_json(1, bullState.alertEntry, bullState.alertZoneLow, bullState.alertZoneHigh, bullAlertWasEC, ecSlopeDeg, bullishZones, bearishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
         bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + str.tostring(bullState.alertZoneLow, "#.##") + "|" + str.tostring(bullState.alertZoneHigh, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + str.tostring(bullRevAgeMin) + "|" + bullRevJson
         bullDistRef = f_zone_dist(1, bClose, bullishZones)
-        bullGateBlk = gateAlertsOnly and ((oppZoneGate and f_opp_zone_block(1, bClose, bearishZones, oppZoneProximity, oppZoneMinDepth)) or (revLrcOppGate and f_lrc_near(na(lrcUpperBand) ? float(na) : lrcUpperBand - bClose, revLrcApproachDist, revLrcThroughDist)) or (zoneDistGate and (na(bullDistRef) or bullDistRef > zoneDistMax)))
-        if not bullGateBlk
+        bullGated = (oppZoneGate and f_opp_zone_block(1, bClose, bearishZones, oppZoneProximity, oppZoneMinDepth)) or (revLrcOppGate and f_lrc_near(na(lrcUpperBand) ? float(na) : lrcUpperBand - bClose, revLrcApproachDist, revLrcThroughDist)) or (zoneDistGate and (na(bullDistRef) or bullDistRef > zoneDistMax))
+        if includeGatedAlerts or not bullGated
             alert(bullRevPayload, alert.freq_once_per_bar)
-        utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bConfirmTime)
+            utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bConfirmTime)
         // Mark a bull alert fired; the fill block (next bar) draws its triangle and
         // decides take/flip/marker-only against the single trade slot. A long confirm
         // closes any open short → drop the short's ACTIVE flag now (≤1 active).
@@ -1992,10 +1994,10 @@ if barstate.isconfirmed and not visualOnly
         bearRevJson = f_rev_json(-1, bearState.alertEntry, bearState.alertZoneLow, bearState.alertZoneHigh, bearAlertWasEC, ecSlopeDeg, bearishZones, bullishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
         bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + str.tostring(bearState.alertZoneLow, "#.##") + "|" + str.tostring(bearState.alertZoneHigh, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + str.tostring(bearRevAgeMin) + "|" + bearRevJson
         bearDistRef = f_zone_dist(-1, bClose, bearishZones)
-        bearGateBlk = gateAlertsOnly and ((oppZoneGate and f_opp_zone_block(-1, bClose, bullishZones, oppZoneProximity, oppZoneMinDepth)) or (revLrcOppGate and f_lrc_near(na(lrcLowerBand) ? float(na) : bClose - lrcLowerBand, revLrcApproachDist, revLrcThroughDist)) or (zoneDistGate and (na(bearDistRef) or bearDistRef > zoneDistMax)))
-        if not bearGateBlk
+        bearGated = (oppZoneGate and f_opp_zone_block(-1, bClose, bullishZones, oppZoneProximity, oppZoneMinDepth)) or (revLrcOppGate and f_lrc_near(na(lrcLowerBand) ? float(na) : bClose - lrcLowerBand, revLrcApproachDist, revLrcThroughDist)) or (zoneDistGate and (na(bearDistRef) or bearDistRef > zoneDistMax))
+        if includeGatedAlerts or not bearGated
             alert(bearRevPayload, alert.freq_once_per_bar)
-        utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bConfirmTime)
+            utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bConfirmTime)
         // Mark a bear alert fired; the fill block (next bar) draws its triangle and
         // decides take/flip/marker-only against the single trade slot. A short confirm
         // closes any open long → drop the long's ACTIVE flag now (≤1 active).
