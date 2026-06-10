@@ -1190,7 +1190,7 @@ function ExitSettingsEditor(
           checked={sl?.stop_on_tp_points != null}
           onChange={(e) =>
             patchSL({
-              stop_on_tp_points: e.target.checked ? (sl?.stop_on_tp_points ?? 0) : undefined,
+              stop_on_tp_points: e.target.checked ? (sl?.stop_on_tp_points ?? 0) : null,
             })}
           className='h-4 w-4'
         />

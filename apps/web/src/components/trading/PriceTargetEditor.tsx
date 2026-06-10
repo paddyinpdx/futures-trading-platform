@@ -48,6 +48,12 @@ function isLevelStale(level: { name: string; timestamp: string }): boolean {
  *  total array length sent to the backend must not exceed this. */
 const MAX_TARGETS = 2
 
+/** Default custom stop distance (points) seeded when opening the stop editor for a
+ *  new manual position — placed in the loss direction (below entry for longs, above
+ *  for shorts). Operator can override; an already-set stop takes precedence. */
+const DEFAULT_STOP_OFFSET_PTS: Record<string, number> = { MNQ: 130, MES: 50 }
+const defaultStopOffsetPts = (ticker: string): number => DEFAULT_STOP_OFFSET_PTS[ticker] ?? 130
+
 /** Badge colors for TP target numbers (1-indexed) */
 const TARGET_COLORS = ['#22c55e', '#3b82f6', '#f59e0b'] as const
 const CLUSTER_COLORS = ['#f59e0b', '#3b82f6', '#a855f7', '#14b8a6', '#f97316', '#ec4899']
@@ -286,12 +292,25 @@ export function PriceTargetEditor({
       setLivePrice(effectivePrice)
       setMode(initialMode)
       loadData(effectivePrice)
-      // Pre-populate stop value when editing an existing stop
+      // Stop editor seeding: an already-set stop wins; otherwise a new manual
+      // position (no tradeId) gets a default custom stop DEFAULT_STOP_OFFSET_PTS
+      // in the loss direction from entry. Editing an existing trade's stop with
+      // none set falls through to empty.
       if (initialMode === 'stop' && currentStop) {
         setSelectedValue(currentStop)
+        setSelectedSource('custom')
         setCustomPrice(String(currentStop))
+      } else if (initialMode === 'stop' && !tradeId && effectivePrice > 0) {
+        const offset = defaultStopOffsetPts(ticker)
+        const defaultStop = direction === 'long'
+          ? effectivePrice - offset
+          : effectivePrice + offset
+        setSelectedValue(defaultStop)
+        setSelectedSource('custom')
+        setCustomPrice(defaultStop.toFixed(2))
       } else {
         setSelectedValue(null)
+        setSelectedSource(null)
         setCustomPrice('')
       }
       // Reset multi-select state — will be populated after data loads
