@@ -71,6 +71,26 @@ class TestClassifyOrderWarning:
         assert policy.event_class is IbkrEventClass.ORDER_WARNING
 
 
+class TestClassifyRestartValidationNoise:
+    def test_group_name_321_routes_to_silent_persisted_noise(self) -> None:
+        # IB Gateway's daily re-auth emits this spurious validation error for
+        # non-FA accounts; persist for audit but never push (witnessed
+        # 2026-06-10 reqId 1383 at the restart minute).
+        msg = "Error validating request.-'bh' : cause - Group name cannot be null"
+        policy = classify(321, msg)
+        assert policy.event_class is IbkrEventClass.RESTART_VALIDATION_NOISE
+        assert policy.push_priority is None
+        assert policy.persist is True
+        assert policy.log_level == "info"
+
+    def test_other_321_messages_still_page_operator(self) -> None:
+        # Only the group-name signature is benign; any other 321 falls through
+        # to the UNKNOWN failsafe and pages the operator.
+        policy = classify(321, "Error validating request.-'xy' : cause - something real")
+        assert policy.event_class is IbkrEventClass.UNKNOWN
+        assert policy.push_priority == 2
+
+
 class TestClassifyConnectivity:
     @pytest.mark.parametrize("code", [1100, 1101, 1300, 2103, 2105])
     def test_connectivity_loss_routes_to_priority2(self, code: int) -> None:

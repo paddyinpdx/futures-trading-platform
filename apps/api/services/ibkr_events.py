@@ -56,8 +56,8 @@ class IbkrEventSink(Protocol):
 class IbkrEventClass(str, Enum):
     """Discriminator persisted to ``ibkr_errors.event_class``.
 
-    The first six values are emitted by ``classify`` from
-    ``ib_async.errorEvent``. The next four are emitted by Keryx-internal
+    The IBKR-derived values are emitted by ``classify`` from
+    ``ib_async.errorEvent``. The Keryx-emitted values come from internal
     code paths that don't originate from IBKR (stuck-pending poll, position
     reconciler, exit-finalize failure, bracket controller). ``UNKNOWN`` is
     the failsafe for unmapped error codes.
@@ -67,6 +67,7 @@ class IbkrEventClass(str, Enum):
     ORDER_REJECTION = "order_rejection"
     ORDER_LIFECYCLE = "order_lifecycle"
     ORDER_WARNING = "order_warning"
+    RESTART_VALIDATION_NOISE = "restart_validation_noise"
     CONNECTIVITY = "connectivity"
     CONNECTIVITY_RESTORED = "connectivity_restored"
     HEARTBEAT = "heartbeat"
@@ -192,6 +193,18 @@ _POLICY_HEARTBEAT = IbkrEventPolicy(
     log_level="debug",
     persist=False,
 )
+# IB Gateway's daily re-auth re-validates the account's order/FA config and
+# emits a spurious code-321 "Group name cannot be null" for non-FA accounts
+# (witnessed 2026-06-10, reqId 1383, at the exact restart minute, with no
+# socket-drop connectivity codes around it). Keryx never sets ocaGroup/faGroup
+# on its native-bracket orders, so this exact message is ALWAYS the restart
+# artifact and never a real rejection. Persist for the audit trail; no push.
+_POLICY_RESTART_VALIDATION_NOISE = IbkrEventPolicy(
+    event_class=IbkrEventClass.RESTART_VALIDATION_NOISE,
+    push_priority=None,
+    log_level="info",
+    persist=True,
+)
 _POLICY_UNKNOWN = IbkrEventPolicy(
     event_class=IbkrEventClass.UNKNOWN,
     push_priority=2,
@@ -204,10 +217,10 @@ def classify(code: int, message: str) -> IbkrEventPolicy:
     """Map an ``ib_async.errorEvent`` (code, message) to a recording policy.
 
     Order of checks matters: lifecycle / connectivity / heartbeat tables
-    short-circuit before the "Warning:" substring test, which short-circuits
-    before the rejection-code table, which falls through to UNKNOWN. The
-    UNKNOWN failsafe over-alerts on purpose — a new IBKR code page-2s the
-    operator until we classify it.
+    short-circuit before the restart-noise and "Warning:" substring tests,
+    which short-circuit before the rejection-code table, which falls through
+    to UNKNOWN. The UNKNOWN failsafe over-alerts on purpose — a new IBKR code
+    page-2s the operator until we classify it.
 
     ``req_id`` is intentionally not a parameter: classification is a pure
     function of code + message body. The caller still carries ``req_id``
@@ -221,6 +234,8 @@ def classify(code: int, message: str) -> IbkrEventPolicy:
         return _POLICY_CONNECTIVITY_RESTORED
     if code in _HEARTBEAT_CODES:
         return _POLICY_HEARTBEAT
+    if code == 321 and "Group name cannot be null" in message:
+        return _POLICY_RESTART_VALIDATION_NOISE
     if "Warning:" in message:
         return _POLICY_WARNING
     if code in _ORDER_REJECTION_CODES:
