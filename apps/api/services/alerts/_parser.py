@@ -24,6 +24,7 @@ import json
 import re
 from typing import Optional, cast
 
+from constants.alert_sources import TRADE_ALERT_SOURCES
 from domain.types import (
     GapMetadataDict,
     HTFMeanReversionMetadataDict,
@@ -260,34 +261,7 @@ def is_context_alert(message: str) -> bool:
     parts = message.split("|")
     alert_type = parts[0].strip().upper()
 
-    # Whitelist of indicators that generate trade alerts.
-    # Inline (not imported from shared) because the API container doesn't
-    # have apps/shared on its path. Mirrors TRADE_ALERT_SOURCES.
-    trade_alert_sources = {
-        "PWR",
-        "PIN",
-        "VREV",
-        "E",
-        "FVGREV",
-        "FVGCBO",
-        "BBREV_CROSS",
-        "BBREV_CROSS_SPX",
-        "BBREV_DIV_SPX",
-        "U5",
-        "U15",
-        "U30",
-        "VIX_SMT",
-        "POCHVNTAG",
-        "VMVTREV",
-        "VMVTREG",
-        "SMCREV",
-        "LRCTAG",
-        "HTFPVTSWP",
-        "ADZX",
-        "HEARTBEAT",
-    }
-
-    if alert_type in trade_alert_sources:
+    if alert_type in TRADE_ALERT_SOURCES or alert_type == "HEARTBEAT":
         return False
 
     # Everything else is a context alert (MA, RVW, 2DVW, FVG, KDL, VPL, etc.)

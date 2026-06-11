@@ -285,6 +285,74 @@ class TestPowerMoveAlertRouting:
             )
 
 
+class TestFVGCBORouting:
+    """Routing for the FVGCBO (FVG compression-breakout) source.
+
+    Regression guard for the incident where FVGCBO was added to the shared
+    TRADE_ALERT_SOURCES + parser but NOT the handler's allowlist, so the
+    webhook routed it to the trade stream while the API silently demoted it to
+    level_alerts. Goes through the full parse → store path and confirms the
+    trailing-JSON gate inputs survive the round-trip.
+    """
+
+    @pytest.mark.asyncio
+    async def test_fvgcbo_parsed_and_stored_in_trade_alerts(self, db):
+        from services.alerts._parser import parse_trade_alert
+
+        payload = (
+            "FVGCBO|2606101600|MNQ1!|bearish|28367.75|2606101600|28469.75|28493.5|"
+            "16:05|1H|5|"
+            '{"zone_boundary":28469.75,"b1_body_ratio":0.40,"break_atr":0.778}'
+        )
+        parsed = parse_trade_alert(payload)
+
+        assert parsed.get("source") == "FVGCBO"
+        assert parsed.get("direction") == "bearish"
+        assert parsed.get("price") == 28367.75
+        assert parsed.get("zone_tvid") == "2606101600"
+
+        repo = AlertRepository(db)
+        alert_id, is_new = await repo.store_trade_alert(
+            {
+                "ticker": parsed["ticker"],
+                "source": parsed["source"],
+                "direction": parsed["direction"],
+                "price": parsed["price"],
+                "message": payload,
+                "metadata": parsed.get("metadata"),
+                "alert_tvid": parsed.get("alert_tvid"),
+                "zone_tvid": parsed.get("zone_tvid"),
+            },
+            "America/Los_Angeles",
+        )
+        assert is_new, "Fresh FVGCBO alert should not be a duplicate"
+
+        row = await db.fetchrow(
+            "SELECT source, bias, price, ticker, metadata FROM trade_alerts WHERE id = $1",
+            alert_id,
+        )
+        assert row is not None, "FVGCBO alert should be in trade_alerts table"
+        assert row["source"] == "FVGCBO"
+        assert row["bias"] == "bearish"
+        assert float(row["price"]) == 28367.75
+
+        import json
+
+        meta = row["metadata"]
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        assert float(meta["zone_low"]) == 28469.75
+        assert float(meta["zone_high"]) == 28493.5
+        assert meta["zone_boundary"] == 28469.75
+        assert meta["b1_body_ratio"] == 0.40
+
+        # Critical: did NOT land in level_alerts (the incident's symptom)
+        wrong_proximity = await db.fetchval(
+            "SELECT COUNT(*) FROM level_alerts WHERE source = 'FVGCBO'"
+        )
+        assert wrong_proximity == 0, "FVGCBO must NOT be stored in level_alerts table"
+
+
 class TestContextAlertRouting:
     """
     Test that CONTEXT alerts are stored correctly via repositories.
@@ -563,6 +631,7 @@ class TestIsContextAlertRouting:
 
         trade_messages = [
             "FVGREV|SPX|bearish|6030.00|Supply Zone|6025|6010|6030|2026-02-07T08:24:00",
+            "FVGCBO|2606101600|MNQ1!|bearish|28367.75|2606101600|28469.75|28493.5|16:05|1H|5|{}",
             "BBREV_CROSS|MNQ|bullish|BB %B crossover|24200",
             "PWR|MES|bullish|Power move|6050.00",
         ]

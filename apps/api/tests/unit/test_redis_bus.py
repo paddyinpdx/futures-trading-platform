@@ -190,3 +190,21 @@ class TestAlertRouting:
         for source in sorted(CONTEXT_ALERT_SOURCES):
             msg = f"{source}|MES!|data|6000"
             assert get_alert_type(msg) == "context", f"{source} did not route as context"
+
+    def test_api_trade_sources_match_shared(self):
+        """The API's TRADE_ALERT_SOURCES must stay identical to shared's.
+
+        The API image doesn't ship apps/shared (its Dockerfile copies only
+        apps/api), so the API keeps its own copy in constants.alert_sources.
+        If that copy omits a source the webhook routes as 'trade', the API's
+        handle_trade_alert() silently demotes it to a proximity/level alert —
+        the FVGCBO incident, where the source sat in level_alerts for days.
+        """
+        from constants.alert_sources import TRADE_ALERT_SOURCES as api_sources
+        from shared.alert_constants import TRADE_ALERT_SOURCES as shared_sources
+
+        assert set(api_sources) == set(shared_sources), (
+            "constants.alert_sources.TRADE_ALERT_SOURCES drifted from "
+            "apps/shared/alert_constants.py — every webhook-routed trade source "
+            "must also be a trade source in the API or it lands in level_alerts"
+        )

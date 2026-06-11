@@ -30,6 +30,7 @@ from domain.types import (
     ProximityAlertResultDict,
 )
 
+from constants.alert_sources import TRADE_ALERT_SOURCES
 from services.alerts._parser import (
     extract_price_from_message,
     parse_context_alert,
@@ -402,27 +403,7 @@ async def handle_trade_alert(
                 )
             result = {"action": "announced", "reason": "manual TV alert"}
 
-        elif source.upper() in (
-            "PWR",
-            "PIN",
-            "VREV",
-            "E",
-            "FVGREV",
-            "BBREV_CROSS",
-            "BBREV_CROSS_SPX",
-            "BBREV_DIV_SPX",
-            "U5",
-            "U15",
-            "U30",
-            "VIX_SMT",
-            "POCHVNTAG",
-            "VMVTREV",
-            "VMVTREG",
-            "SMCREV",
-            "LRCTAG",
-            "HTFPVTSWP",
-            "ADZX",
-        ):
+        elif source.upper() in TRADE_ALERT_SOURCES:
             direction = parsed.get("direction")
             price = parsed.get("price")
             if direction and direction in ("bullish", "bearish", "neutral") and price is not None:
