@@ -23,6 +23,7 @@ from typing import Literal, Optional, cast
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel
 
+from constants.alert_sources import TRADE_ALERT_SOURCES
 from context import invalidate_cache_for_date
 from domain.types import (
     BackfillGapRow,
@@ -192,29 +193,13 @@ def _clean_price(raw: str) -> Decimal:
 # Type definitions
 DataType = Literal["trade_alerts", "levels", "zones", "level_alerts", "auto"]
 
-# Source prefix to data type mapping for smart routing.
+# Source prefix to data type mapping for smart (auto-detect) backfill routing.
+# The trade-alert half is DERIVED from the canonical TRADE_ALERT_SOURCES so it
+# can't drift — a source added there routes here automatically. An unmapped
+# source skips the row with an "Unknown source prefix" error (see
+# parse_csv_rows), so a stale hand-list silently dropped rows in auto mode.
 SOURCE_TO_TYPE: dict[str, DataType] = {
-    # Trade alerts (mirrors TRADE_ALERT_SOURCES — apps/shared isn't on the
-    # API container's path so we list inline here).
-    "PWR": "trade_alerts",
-    "PIN": "trade_alerts",
-    "VREV": "trade_alerts",
-    "E": "trade_alerts",
-    "FVGREV": "trade_alerts",
-    "FVGCBO": "trade_alerts",
-    "BBREV_CROSS": "trade_alerts",
-    "BBREV_CROSS_SPX": "trade_alerts",
-    "BBREV_DIV_SPX": "trade_alerts",
-    "U5": "trade_alerts",
-    "U15": "trade_alerts",
-    "U30": "trade_alerts",
-    # HTFMR origins — historical CSV backfill from TradingView indicators
-    # (Pine `use_csv_logging` toggle on linear-regression-channel.pine /
-    # pivot-tracker.pine). Required to seed HTFMR-mechanism backtests.
-    # HTFMR isn't a source — it's the runtime umbrella that turns these into
-    # trades. Trade rows preserve `source = LRCTAG | HTFPVTSWP`.
-    "LRCTAG": "trade_alerts",
-    "HTFPVTSWP": "trade_alerts",
+    **{source: "trade_alerts" for source in TRADE_ALERT_SOURCES},
     # Levels
     "MA": "levels",
     "KDL": "levels",
