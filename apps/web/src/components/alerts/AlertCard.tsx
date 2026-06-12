@@ -15,7 +15,6 @@ const TRADE_ALERT_SOURCES = new Set([
   'FVGREV',
   'FVGCBO',
   'NWC',
-  'VIX_SMT',
   'POCHVNTAG',
   'VMVTREV',
   'VMVTREG',
@@ -399,11 +398,6 @@ export function AlertCard({ alert }: AlertCardProps) {
         // (side, trigger_mult, tf, close, slope_dir, trend_strength, mid, dev, …).
         if (alert.source?.toUpperCase() === 'LRCTAG' && bodyParts.length >= 2) {
           bodyParts.splice(0, 2)
-        }
-        // For VIX_SMT: badge carries the source, bg carries the direction —
-        // no need to repeat "bullish|<price>" in the message body.
-        if (alert.source?.toUpperCase() === 'VIX_SMT') {
-          bodyParts.length = 0
         }
         // For NWC: badge carries the source, bg carries direction. The useful
         // body is the formation LABEL (NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C).

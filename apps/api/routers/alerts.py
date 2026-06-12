@@ -375,9 +375,6 @@ async def _resolve_source_filter(
 _ALWAYS_SHOWN_PAIRS = {
     ("BBREV_CROSS_SPX", "SPX"),
     ("BBREV_DIV_SPX", "SPX"),
-    ("VIX_SMT", "MES"),
-    ("VIX_SMT", "MNQ"),
-    ("VIX_SMT", "SPX"),
     ("POCHVNTAG", "MES"),
     ("POCHVNTAG", "MNQ"),
     ("VMVTREV", "MES"),
@@ -437,7 +434,7 @@ async def get_alerts(
         pairs, source_filter = await _resolve_source_filter(
             repos, parsed_start, parsed_end, profile_name=profile_name
         )
-        # Informational alerts (SPX 0DTE, VIX SMT) always shown regardless of profile
+        # Informational alerts (SPX 0DTE, POC tag, VMVT) always shown regardless of profile
         if pairs is not None:
             pairs = pairs | _ALWAYS_SHOWN_PAIRS
 

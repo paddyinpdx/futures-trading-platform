@@ -990,15 +990,8 @@ class TradeAlertTTSSubscriber:
                 body = f"Buy {atm}{cp}"
                 await send_push(title, body, channel="alerts")
 
-            # Push for VIX SMT divergence — subject-only style per operator
-            # preference; Pushover requires non-empty message so we duplicate.
-            if event.source == "VIX_SMT":
-                direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
-                push_title = f"{direction_label} VIX SMT on {event.ticker} at {event.price:.2f}"
-                await send_push(push_title, push_title, channel="alerts")
-
-            # Push for VMVTREV 3-star confluence — P0, any time. Same
-            # subject-only shape as VIX SMT.
+            # Push for VMVTREV 3-star confluence — P0, any time. Subject-only
+            # shape (title duplicated as body since Pushover requires non-empty).
             if event.source == "VMVTREV":
                 direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
                 push_title = f"{direction_label} VMVTREV on {event.ticker} at {event.price:.2f}"

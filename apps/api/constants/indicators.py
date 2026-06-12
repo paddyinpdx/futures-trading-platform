@@ -58,7 +58,6 @@ EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
 # source strings paired with its emit_heartbeat("PB_…") name.
 SOURCE_TO_INDICATOR: dict[str, str] = {
     "NWC": "PB_NOTEWORTHY_CANDLES",
-    "VIX_SMT": "PB_NOTEWORTHY_CANDLES",
     "FVGNEW": "PB_FVG",
     "FVGFILL": "PB_FVG",
     "FVGREV": "PB_FVG",

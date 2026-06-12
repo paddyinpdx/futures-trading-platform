@@ -6,7 +6,7 @@ Used by both the webhook (for routing) and the API (for parsing).
 Alert Categories:
     - TRADE: Sources stored in trade_alerts. May trigger trades when enabled
       on a profile (FVGREV, BBREV_CROSS) OR TTS-only / push-only and unable to
-      open trades (NWC, BBREV_CROSS_SPX, BBREV_DIV_SPX, VIX_SMT, POCHVNTAG,
+      open trades (NWC, BBREV_CROSS_SPX, BBREV_DIV_SPX, POCHVNTAG,
       VMVTREV, VMVTREG, SMCREV, LRCTAG, ADZX — see TTS_ONLY_SOURCES in
       services/data_availability.py). NWC ("noteworthy candle") is the single
       generic heads-up source from noteworthy-candles.pine; its formation type rides in
@@ -24,7 +24,6 @@ TRADE_ALERT_SOURCES = {
     "BBREV_CROSS",
     "BBREV_CROSS_SPX",
     "BBREV_DIV_SPX",
-    "VIX_SMT",
     "POCHVNTAG",
     "VMVTREV",
     "VMVTREG",

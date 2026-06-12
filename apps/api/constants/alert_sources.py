@@ -21,7 +21,6 @@ TRADE_ALERT_SOURCES: frozenset[str] = frozenset(
         "BBREV_CROSS",
         "BBREV_CROSS_SPX",
         "BBREV_DIV_SPX",
-        "VIX_SMT",
         "POCHVNTAG",
         "VMVTREV",
         "VMVTREG",

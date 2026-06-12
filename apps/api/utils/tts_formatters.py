@@ -89,13 +89,6 @@ def format_trade_alert_for_tts(
         price: Alert price or None
         message: Raw pipe-delimited message
     """
-    # VIX SMT divergence has a distinct phrasing — no price, no "trade alert"
-    # framing, and "Vicks" spelled out so Polly pronounces it correctly
-    # instead of "vee eye ex".
-    if source == "VIX_SMT":
-        dir_str = direction or ""
-        return f"Vicks SMT divergence, {dir_str} on {ticker}"
-
     # NWC + the _TTS_ONLY_PHRASES sources all speak a short phrase with the
     # direction prepended and ticker + price appended. They differ only in where
     # the phrase comes from: NWC reads the payload LABEL field (field 5 of

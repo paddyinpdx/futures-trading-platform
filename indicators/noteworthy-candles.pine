@@ -17,8 +17,7 @@ import paddyinpdx/PBSignalLib/5 as sig
 // rides in the payload (SUBTYPE machine code + LABEL spoken phrase), so adding
 // a new formation is an indicator-only change with no Keryx API churn:
 //   NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C
-// Keryx routes NWC TTS-only and speaks the LABEL. (VIX SMT keeps its own
-// source — see the bottom of this file.)
+// Keryx routes NWC TTS-only and speaks the LABEL.
 //
 // Funnel priority within reclaims is enforced by the library: U > E > VREV >
 // RCLM. PWR and PIN are independent of the funnel.
@@ -561,61 +560,5 @@ if barstate.isconfirmed and inRth
 // Rebuild alert table once per tick on the live bar
 if barstate.islast
     f_rebuild_alert_table()
-
-// ============================================================================
-// VIX SMT DIVERGENCE — chart vs CBOE:VIX (inverse pair). Visual-only labels.
-// At a chart pivot an inverse pair should move opposite; when the chart and VIX
-// move the SAME way, that's the SMT divergence. VIX is read on the chart TF.
-// RTH-gated on the pivot bar (inRth[smtLb]) because the VIX index goes stale/flat
-// overnight, which would otherwise manufacture divergences off frozen data; and
-// confirm-only (barstate.isconfirmed) so a label can't flash then un-print on the
-// forming bar — both state and labels commit once, at bar close.
-// ============================================================================
-show_vix_smt = input.bool(true, "Show VIX SMT Divergence", group="VIX SMT")
-alertOnVixSmt = input.bool(true, "Fire webhook alerts for VIX SMT", group="VIX SMT",
-     tooltip="When ON, every confirmed VIX SMT divergence emits a webhook alert (informational — TTS + push, no trade). Independent of the visual labels.")
-
-smtLb = input.int(5, "Pivot Lookback (bars each side)", minval=1, group="VIX SMT")
-smtMinMove = input.float(0.0, "Min Swing Move (points, 0 = off)", minval=0.0, step=0.25, group="VIX SMT", tooltip="Suppress labels when the chart's move between consecutive pivots is smaller than this (in points). Filters marginal/noise pivots. 0 disables.")
-smtPh = ta.pivothigh(high, smtLb, smtLb)
-smtPl = ta.pivotlow(low, smtLb, smtLb)
-
-vixHigh = show_vix_smt ? request.security("CBOE:VIX", timeframe.period, high) : float(na)
-vixLow  = show_vix_smt ? request.security("CBOE:VIX", timeframe.period, low)  : float(na)
-
-var float smtLastPh    = na
-var float smtLastPl    = na
-var float smtLastPhVix = na
-var float smtLastPlVix = na
-
-bool isBearVix = false
-bool isBullVix = false
-
-if barstate.isconfirmed and not na(smtPh) and inRth[smtLb]
-    smtCurPh   = high[smtLb]
-    smtVixAtPh = vixLow[smtLb]
-    if show_vix_smt and not na(smtLastPh)
-        isBearVix := math.abs(smtCurPh - smtLastPh) >= smtMinMove and ((smtCurPh > smtLastPh and smtVixAtPh > smtLastPhVix) or (smtCurPh < smtLastPh and smtVixAtPh < smtLastPhVix))
-    smtLastPh    := smtCurPh
-    smtLastPhVix := smtVixAtPh
-
-if barstate.isconfirmed and not na(smtPl) and inRth[smtLb]
-    smtCurPl   = low[smtLb]
-    smtVixAtPl = vixHigh[smtLb]
-    if show_vix_smt and not na(smtLastPl)
-        isBullVix := math.abs(smtCurPl - smtLastPl) >= smtMinMove and ((smtCurPl < smtLastPl and smtVixAtPl < smtLastPlVix) or (smtCurPl > smtLastPl and smtVixAtPl > smtLastPlVix))
-    smtLastPl    := smtCurPl
-    smtLastPlVix := smtVixAtPl
-
-if isBearVix
-    label.new(bar_index - smtLb, high[smtLb], "🚨 VIX SMT", color=color.new(color.red, 0), textcolor=color.white, style=label.style_label_down, yloc=yloc.abovebar, size=size.small)
-    if alertOnVixSmt
-        tvidBear = utils.generate_tvid()
-        alert("VIX_SMT|" + tvidBear + "|" + syminfo.ticker + "|bearish|" + str.tostring(high[smtLb]), alert.freq_once_per_bar)
-if isBullVix
-    label.new(bar_index - smtLb, low[smtLb], "🚨 VIX SMT", color=color.new(color.green, 0), textcolor=color.white, style=label.style_label_up, yloc=yloc.belowbar, size=size.small)
-    if alertOnVixSmt
-        tvidBull = utils.generate_tvid()
-        alert("VIX_SMT|" + tvidBull + "|" + syminfo.ticker + "|bullish|" + str.tostring(low[smtLb]), alert.freq_once_per_bar)
 
 utils.emit_heartbeat("PB_NOTEWORTHY_CANDLES")

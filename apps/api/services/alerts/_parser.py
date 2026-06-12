@@ -1025,19 +1025,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 result["metadata"] = htfpvt_meta
                 return result
 
-            elif result["source"] == "VIX_SMT" and len(p) >= 3:
-                # VIX_SMT format (after TVID extraction):
-                #   p[0]=TICKER, p[1]=DIR, p[2]=PIVOT_PRICE
-                # Informational only — divergence at chart pivot vs CBOE:VIX.
-                # Routed to LevelProximityAlertService (not trade_alerts), so
-                # no metadata enrichment needed beyond direction + price.
-                result["direction"] = p[1].lower()
-                try:
-                    result["price"] = float(p[2])
-                except (ValueError, TypeError):
-                    pass
-                return result
-
             elif result["source"] == "NWC" and len(p) >= 8:
                 # NWC ("noteworthy candle") payload (after TVID extraction):
                 #   p[0]=TICKER, p[1]=SUBTYPE, p[2]=DIR, p[3]=LABEL,

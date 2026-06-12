@@ -25,7 +25,6 @@ TTS_DEFAULTS: dict[str, bool] = {
     # noteworthy-candles.pine "noteworthy candle" heads-up — one toggle for all
     # formations (type rides in the payload, not the source code).
     "tts_trade_alerts_nwc": True,
-    "tts_trade_alerts_vix_smt": True,
     "tts_trade_alerts_smcrev": True,
     "tts_trade_alerts_lrctag": True,
     "tts_trade_alerts_htfpvtswp": True,

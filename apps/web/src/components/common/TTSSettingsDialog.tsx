@@ -102,12 +102,6 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
                 onToggle={handleToggle}
               />
               <ToggleRow
-                label='VIX SMT Divergence'
-                settingKey='tts_trade_alerts_vix_smt'
-                prefs={prefs}
-                onToggle={handleToggle}
-              />
-              <ToggleRow
                 label='BBREV cross (SPX)'
                 settingKey='tts_trade_alerts_bbrev_cross_spx'
                 prefs={prefs}
