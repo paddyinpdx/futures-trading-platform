@@ -9,8 +9,9 @@ import paddyinpdx/PBSignalLib/5 as sig
 // ============================================================================
 // On-chart visualization + webhook "heads-up" alerts for noteworthy candle
 // moves/formations. Detection is delegated to PBSignalLib so this script and
-// the correlator stay in sync. Patterns: PWR (impulse), VREV/UTURN/E/RCLM
-// (reclaim funnel), PIN (pinbar), CMB (Volman combi — local-only).
+// the correlator stay in sync. Patterns: PWR (impulse), VREV/UTURN/E
+// (reclaim funnel), PIN (pinbar), CMB (Volman combi — local-only). RCLM
+// (reclaim) is detected indicator-side, not in the library.
 //
 // This indicator is NEVER used to open trades. Every formation fires the SAME
 // single alert source — NWC ("noteworthy candle") — and the formation type
@@ -19,8 +20,13 @@ import paddyinpdx/PBSignalLib/5 as sig
 //   NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C
 // Keryx routes NWC TTS-only and speaks the LABEL.
 //
-// Funnel priority within reclaims is enforced by the library: U > E > VREV >
-// RCLM. PWR and PIN are independent of the funnel.
+// Funnel priority within reclaims: U > E > VREV (library) > RCLM (indicator).
+// PWR and PIN are independent of the funnel.
+//
+// E carries an extra indicator-side noise gate (a session-scoped ATR body
+// floor that resets at RTH start/end, plus a cooldown) layered on top of the
+// library's fixed point floor — see the "E NOISE GATE" block below. Chart-TF
+// E only; the multi-TF U path is untouched.
 //
 // U is detected multi-TF (5m/15m/30m) via request.security and fires NWC with
 // subtype u5/u15/u30 on each HTF close. There is no chart-TF U alert path.
@@ -59,7 +65,7 @@ enableVrev    = input.bool(true, "Enable VREV path", group="VREV")
 kVrevReclaim  = input.float(0.95, "VREV Reclaim Fraction", minval=0.5, maxval=1.0, step=0.01, group="VREV")
 kVrevMid      = input.float(0.30, "VREV Middle-Body K (sandwich)", minval=0.0, maxval=1.0, step=0.05, group="VREV")
 kVrevInit     = input.float(1.2, "VREV Init/Completing Body K", minval=0.5, maxval=10.0, step=0.1, group="VREV")
-kVrevMinPtsMes = input.float(7.0, "VREV Min Body (pts, MES-scale)", minval=0.0, step=1.0, group="VREV")
+kVrevMinPtsMnq = input.float(17.5, "VREV Min Body (pts)", minval=0.0, step=1.0, group="VREV", tooltip="MNQ points (5m reference; log-scaled per TF).")
 alertOnVrev   = input.bool(true, "Fire webhook/CSV alerts for VREV", group="VREV")
 
 // UTURN — covers both U and E (E is the no-middle-bars variant, gated by enableUturn)
@@ -67,13 +73,25 @@ enableUturn        = input.bool(true, "Enable UTURN/E paths", group="UTURN")
 kUturnLookback     = input.int(4, "Max Lookback Bars", minval=2, maxval=5, group="UTURN")
 kUturnConsolPct    = input.float(35.0, "Max Consolidation Body %", minval=5.0, maxval=50.0, step=5.0, group="UTURN")
 kUturnReclaimPct   = input.float(100.0, "Min Reversal Coverage %", minval=50.0, maxval=150.0, step=5.0, group="UTURN")
-kUturnMinTargetMes = input.float(3.0, "Min Target Body (pts, MES-scale)", minval=0.0, step=0.5, group="UTURN")
+kUturnMinTargetMnq = input.float(7.5, "Min Target Body (pts)", minval=0.0, step=0.5, group="UTURN", tooltip="MNQ points (5m reference; log-scaled per TF).")
 kUturnMidWickSlack = input.float(20.0, "Mid Wick Slack % of body", minval=0.0, maxval=100.0, step=5.0, group="UTURN",
      tooltip="Middle bars' wicks may pierce target.open by up to this % of target body. 0 = strict (no pierce).")
 kUturnFinalOpenPct = input.float(20.0, "Final Open Proximity % of body", minval=0.0, maxval=100.0, step=5.0, group="UTURN",
      tooltip="Final bar must open within this % of target body distance from target's close.")
-alertOnE           = input.bool(true, "Fire webhook/CSV alerts for E", group="UTURN",
-     tooltip="E is the no-middle-bars variant of UTURN — back-to-back full reclaim.")
+
+// E (ENGULFING) — no-middle-bars variant of UTURN (back-to-back full reclaim).
+// Detected in PBSignalLib; these inputs layer an indicator-side noise gate on
+// top of the library's fixed point floor.
+alertOnE          = input.bool(true, "Fire webhook/CSV alerts for E", group="E (Engulfing)")
+useEAtrGate       = input.bool(true, "Session-ATR Body Gate", group="E (Engulfing)",
+     tooltip="Require the engulfing bar's body ≥ multiplier × session ATR. The session ATR resets at RTH start and RTH end, so the size floor tracks the current volatility regime instead of a fixed point floor.")
+kEAtrBodyMult     = input.float(1.3, "Min Body / Session ATR", minval=0.0, step=0.1, group="E (Engulfing)")
+kEAtrMinBars      = input.int(5, "Session ATR Min Bars", minval=1, group="E (Engulfing)",
+     tooltip="Bars required in the current session before the ATR gate activates. Below this the gate is inactive (early-session fallback to the library's fixed point floor).")
+eCooldownBars     = input.int(10, "Cooldown Bars", minval=0, group="E (Engulfing)",
+     tooltip="Suppress a new E within this many bars of the last fired E. Stops E machine-gunning through a choppy reclaim cluster.")
+eCooldownResetOpp = input.bool(true, "Cooldown Reset on Opposing", group="E (Engulfing)",
+     tooltip="An opposite-direction E ignores the cooldown — a genuine flip is worth announcing.")
 
 // UTURN MTF — checked at 5m/15m/30m close (each independently) via
 // request.security. Each enabled TF fires its own trade alert with src
@@ -91,23 +109,36 @@ kUturnMinFinalBody = input.float(0.75, "Min Final Body / Target Body", minval=0.
 kUturnMaxFinalBody = input.float(1.50, "Max Final Body / Target Body", minval=1.0, maxval=3.0, step=0.05, group="UTURN MTF",
      tooltip="Reversal bar's body must be ≤ this multiple of target body. Sanity backstop for absurd-size reversals — the mid-body gate is the primary filter for true U-shape. 1.50 = final ≤ 50% larger than target.")
 
-// RCLM
-enableRclm    = input.bool(true, "Enable RCLM path", group="RCLM")
-kRclmAnchor   = input.int(5, "RCLM Anchor Window (bars)", minval=5, maxval=50, group="RCLM")
-alertOnRclm   = input.bool(true, "Fire webhook/CSV alerts for RCLM", group="RCLM")
+// RCLM — indicator-side rebuild (lib's RCLM is disabled). A reversal signal
+// anchors the level it fired from; a later CLOSE back through it within the
+// window reclaims the failed move.
+enableRclm       = input.bool(true, "Enable RCLM path", group="RCLM")
+kRclmWindow      = input.int(4, "Reclaim Window (bars)", minval=2, maxval=20, group="RCLM",
+     tooltip="A reclaim must occur within this many bars of the anchor; older anchors expire.")
+useRclmAtrAnchor = input.bool(true, "Session-ATR Anchor Min", group="RCLM",
+     tooltip="Only drop an anchor when the originating signal bar's body ≥ multiplier × session ATR. Filters anchors born from weak signals. Session ATR resets at RTH start/end.")
+kRclmAtrMult     = input.float(1.0, "Min Anchor Body / Session ATR", minval=0.0, step=0.1, group="RCLM")
+kRclmAtrMinBars  = input.int(5, "Session ATR Min Bars", minval=1, group="RCLM",
+     tooltip="Bars required in the current session before the ATR anchor-min activates. Below this, anchors seed without the ATR floor.")
+alertOnRclm      = input.bool(true, "Fire webhook/CSV alerts for RCLM", group="RCLM")
 
 // PIN
 enablePin      = input.bool(true, "Enable PIN path", group="PIN")
 kPinTail       = input.float(0.60, "Pinbar Tail Dominance", minval=0.40, maxval=0.95, step=0.05, group="PIN")
 kPinBody       = input.float(0.33, "Pinbar Max Body/Range", minval=0.10, maxval=0.60, step=0.05, group="PIN")
 kPinRange      = input.float(1.0, "Pinbar Min Range Multiplier", minval=0.5, maxval=5.0, step=0.1, group="PIN")
-kPinMinWickMes = input.float(8.0, "Pinbar Min Wick (pts, MES-scale)", minval=0.0, step=0.5, group="PIN")
+kPinMinWickMnq = input.float(20.0, "Pinbar Min Wick (pts)", minval=0.0, step=0.5, group="PIN", tooltip="MNQ points (5m reference; log-scaled per TF).")
 alertOnPin     = input.bool(true, "Fire webhook/CSV alerts for PIN", group="PIN")
+usePinAtrGate   = input.bool(true, "Session-ATR Wick Gate", group="PIN",
+     tooltip="Require the dominant (rejection) wick ≥ multiplier × session ATR. The session ATR resets at RTH start and RTH end, so the wick floor tracks the current volatility regime instead of a fixed point floor.")
+kPinAtrWickMult = input.float(1.0, "Min Signal Wick / Session ATR", minval=0.0, step=0.1, group="PIN")
+kPinAtrMinBars  = input.int(5, "Session ATR Min Bars", minval=1, group="PIN",
+     tooltip="Bars required in the current session before the ATR gate activates. Below this the gate is inactive (early-session fallback to the library's fixed point floor).")
 
 // SOLDIERS (S) — Three Roman Soldiers / Three Black Crows (continuation)
 enableSoldiers      = input.bool(true,  "Enable SOLDIERS path", group="SOLDIERS")
-kSoldiersMinBodyMes = input.float(5.0,  "Min Body per Bar (pts, MES-scale)", minval=0.0, step=0.5, group="SOLDIERS",
-     tooltip="Each of the 3 bars must have a body of at least this many points (×2.5 for MNQ, log-scaled per TF).")
+kSoldiersMinBodyMnq = input.float(12.5,  "Min Body per Bar (pts)", minval=0.0, step=0.5, group="SOLDIERS",
+     tooltip="Each of the 3 bars must have a body of at least this many MNQ points (5m reference; log-scaled per TF).")
 kSoldiersWickPct    = input.float(55.0, "Max Wick %% of Body (per bar)",      minval=5.0, maxval=100.0, step=5.0, group="SOLDIERS",
      tooltip="Each bar's combined upper+lower wick must be less than this %% of its own body. Lower = more 'unhesitating'.")
 alertOnSoldiers     = input.bool(true,  "Fire webhook/CSV alerts for SOLDIERS", group="SOLDIERS")
@@ -194,6 +225,11 @@ f_rebuild_alert_table() =>
 // ============================================================================
 // SIGNAL DETECTION — via PBSignalLib
 // ============================================================================
+// Point-based inputs are entered in MNQ points (what we trade). The library's
+// floors are MES-based and auto-scale ×MNQ_PT_SCALE on an MNQ chart, so we pass
+// MNQ_input / MNQ_PT_SCALE to hand the lib its MES-equivalent — correct on both
+// symbols (MES chart: ×1 → MNQ/2.5; MNQ chart: ×2.5 → MNQ as entered).
+MNQ_PT_SCALE = 2.5
 cfg = sig.SignalConfig.new(
      n              = n,
      kBody          = kBody,
@@ -211,26 +247,25 @@ cfg = sig.SignalConfig.new(
      kVrevReclaim   = kVrevReclaim,
      kVrevMid       = kVrevMid,
      kVrevInit      = kVrevInit,
-     kVrevMinPtsMes = kVrevMinPtsMes,
+     kVrevMinPtsMes = kVrevMinPtsMnq / MNQ_PT_SCALE,
      enableUturn    = enableUturn,
      kUturnLb       = kUturnLookback,
      kUturnConsP    = kUturnConsolPct,
      kUturnReclP    = kUturnReclaimPct,
-     kUturnMinTgMes = kUturnMinTargetMes,
+     kUturnMinTgMes = kUturnMinTargetMnq / MNQ_PT_SCALE,
      kUturnMidWickSlackPct = kUturnMidWickSlack,
      kUturnFinalOpenPct    = kUturnFinalOpenPct,
      enablePin      = enablePin,
      kPinTail       = kPinTail,
      kPinBody       = kPinBody,
      kPinRange      = kPinRange,
-     kPinMinWickMes = kPinMinWickMes,
-     enableRclm     = enableRclm,
-     kRclmAnchor    = kRclmAnchor,
+     kPinMinWickMes = kPinMinWickMnq / MNQ_PT_SCALE,
+     enableRclm     = false,
      enableSoldiers      = enableSoldiers,
-     kSoldiersMinBodyMes = kSoldiersMinBodyMes,
+     kSoldiersMinBodyMes = kSoldiersMinBodyMnq / MNQ_PT_SCALE,
      kSoldiersWickPct    = kSoldiersWickPct)
 
-[pwrUp, pwrDn, vrevUp, vrevDn, uturnUp, uturnDn, eUp, eDn, pinUp, pinDn, rclmUp, rclmDn, sldUp, sldDn, negUp, negDn, sigTime] = sig.detect_signals(cfg)
+[pwrUp, pwrDn, vrevUp, vrevDn, uturnUp, uturnDn, eUp, eDn, pinUp, pinDn, _rclmUp, _rclmDn, sldUp, sldDn, negUp, negDn, sigTime] = sig.detect_signals(cfg)
 
 // ============================================================================
 // MULTI-TF U DETECTION — request.security at 5m/15m/30m
@@ -261,7 +296,7 @@ f_u_compute_details(sign) =>
         body_           = math.abs(close - open)
         mnqMult         = syminfo.root == "MNQ" ? 2.5 : 1.0
         tfMult          = math.pow(timeframe.in_seconds() / 300.0, 0.41)
-        kUturnMinTgPts  = kUturnMinTargetMes * mnqMult * tfMult
+        kUturnMinTgPts  = (kUturnMinTargetMnq / MNQ_PT_SCALE) * mnqMult * tfMult
         for lb = 2 to kUturnLookback
             tO     = open[lb]
             tC     = close[lb]
@@ -358,12 +393,60 @@ mtfNearMiss5  = mtfG5  and (u5_u  or u5_d)  and not postOk5
 mtfNearMiss15 = mtfG15 and (u15_u or u15_d) and not postOk15
 mtfNearMiss30 = mtfG30 and (u30_u or u30_d) and not postOk30
 
+// ============================================================================
+// SESSION-SCOPED ATR — running mean true range that resets at RTH start and
+// RTH end. Shared adaptive-size baseline for the E and PIN noise gates below.
+// sessAtr is computed over bars BEFORE the current one (the signal bar is
+// compared against the baseline, not folded into it).
+// ============================================================================
+sessRth = utils.is_rth_session()
+sessNew = sessRth != sessRth[1]
+sessTr  = ta.tr(true)
+var float sessTrSum = 0.0
+var int   sessTrCnt = 0
+if sessNew
+    sessTrSum := 0.0
+    sessTrCnt := 0
+sessAtr = sessTrCnt > 0 ? sessTrSum / sessTrCnt : na
+if barstate.isconfirmed and not na(sessTr)
+    sessTrSum += sessTr
+    sessTrCnt += 1
+
+// E NOISE GATE — adaptive body floor + cooldown. The library only floors E on
+// a fixed point target body (regime-blind) with no cooldown, so E machine-guns
+// through chop.
+eBody      = math.abs(close - open)
+eAtrActive = useEAtrGate and sessTrCnt >= kEAtrMinBars and not na(sessAtr)
+eAtrOk     = not eAtrActive or eBody >= kEAtrBodyMult * sessAtr
+
+var int _lastEBar = na
+var int _lastEDir = 0
+eDir      = eUp ? 1 : eDn ? -1 : 0
+eCdActive = not na(_lastEBar) and (bar_index - _lastEBar) < eCooldownBars
+eSameDir  = _lastEDir != 0 and _lastEDir == eDir
+eCdOk     = eCooldownBars == 0 or not eCdActive or (eCooldownResetOpp and not eSameDir)
+
+eFireUp = eUp and eAtrOk and eCdOk
+eFireDn = eDn and eAtrOk and eCdOk
+if (eFireUp or eFireDn) and barstate.isconfirmed
+    _lastEBar := bar_index
+    _lastEDir := eDir
+
+// PIN NOISE GATE — the dominant (rejection) wick must clear an ATR multiple,
+// layered on the library's fixed point wick floor.
+pinUpWick    = high - math.max(open, close)
+pinLoWick    = math.min(open, close) - low
+pinSigWick   = pinUp ? pinLoWick : pinDn ? pinUpWick : 0.0
+pinAtrActive = usePinAtrGate and sessTrCnt >= kPinAtrMinBars and not na(sessAtr)
+pinAtrOk     = not pinAtrActive or pinSigWick >= kPinAtrWickMult * sessAtr
+pinFireUp = pinUp and pinAtrOk
+pinFireDn = pinDn and pinAtrOk
+
 isPwrSignal   = pwrUp or pwrDn
 isVrevSignal  = vrevUp or vrevDn
 isUturnSignal = uturnUp or uturnDn
-isESignal     = eUp or eDn
-isPinSignal   = pinUp or pinDn
-isRclmSignal  = rclmUp or rclmDn
+isESignal     = eFireUp or eFireDn
+isPinSignal   = pinFireUp or pinFireDn
 isSldSignal   = sldUp or sldDn
 
 // ============================================================================
@@ -371,6 +454,59 @@ isSldSignal   = sldUp or sldDn
 // ============================================================================
 isUp = close > open
 isDn = close < open
+
+// ============================================================================
+// RCLM (RECLAIM) ENGINE — indicator-side rebuild (lib enableRclm=false).
+// A reversal signal "anchors" the level it fired from (its open). If price
+// later CLOSES back through that level within kRclmWindow bars, the failed move
+// is reclaimed → fire R the opposite way. Refinements over the old lib version:
+// anchors seed only off the ATR-gated E/PIN (+ PWR/VREV/U) and only when the
+// signal bar's body clears kRclmAtrMult × sessAtr; the reclaim is close-based
+// (a wick through the level doesn't count); the window is short. Anchor state
+// mutates on confirmed bars only (var arrays persist across intrabar ticks).
+// ============================================================================
+var array<int>   rclmBearBars = array.new<int>()
+var array<float> rclmBearPx   = array.new<float>()
+var array<int>   rclmBullBars = array.new<int>()
+var array<float> rclmBullPx   = array.new<float>()
+
+rclmBearSig      = (isPwrSignal and isDn) or vrevDn or uturnDn or eFireDn or pinFireDn
+rclmBullSig      = (isPwrSignal and isUp) or vrevUp or uturnUp or eFireUp or pinFireUp
+rclmAtrActive    = useRclmAtrAnchor and sessTrCnt >= kRclmAtrMinBars and not na(sessAtr)
+rclmAnchorBodyOk = not rclmAtrActive or eBody >= kRclmAtrMult * sessAtr
+
+bool rclmBullReclaimed = false
+bool rclmBearReclaimed = false
+if enableRclm and barstate.isconfirmed
+    if rclmBearSig and rclmAnchorBodyOk
+        array.push(rclmBearBars, bar_index)
+        array.push(rclmBearPx, open)
+    if rclmBullSig and rclmAnchorBodyOk
+        array.push(rclmBullBars, bar_index)
+        array.push(rclmBullPx, open)
+    while array.size(rclmBearBars) > 0 and bar_index - array.get(rclmBearBars, 0) > kRclmWindow
+        array.shift(rclmBearBars)
+        array.shift(rclmBearPx)
+    while array.size(rclmBullBars) > 0 and bar_index - array.get(rclmBullBars, 0) > kRclmWindow
+        array.shift(rclmBullBars)
+        array.shift(rclmBullPx)
+    if not rclmBearSig and array.size(rclmBearBars) > 0
+        for i = array.size(rclmBearBars) - 1 to 0
+            if close >= array.get(rclmBearPx, i)
+                array.remove(rclmBearBars, i)
+                array.remove(rclmBearPx, i)
+                rclmBullReclaimed := true
+    if not rclmBullSig and array.size(rclmBullBars) > 0
+        for i = array.size(rclmBullBars) - 1 to 0
+            if close <= array.get(rclmBullPx, i)
+                array.remove(rclmBullBars, i)
+                array.remove(rclmBullPx, i)
+                rclmBearReclaimed := true
+
+// Funnel — RCLM yields to a same-direction U / E / VREV on this bar.
+rclmUp = rclmBullReclaimed and not (uturnUp or eFireUp or vrevUp)
+rclmDn = rclmBearReclaimed and not (uturnDn or eFireDn or vrevDn)
+isRclmSignal = rclmUp or rclmDn
 
 // RTH gate for PIN alert (PIN is RTH-only by design — wick-only signals
 // outside RTH are mostly noise from gap fills).
@@ -412,8 +548,9 @@ isAlertFire = isPwrSignal or
 
 // ============================================================================
 // PLOT — chart-TF visual priority: PWR > S > E > VREV > PIN > RCLM > CMB
-// Library funnel enforces E/VREV/RCLM mutual exclusion within the reclaim
-// family. Chart-TF U is no longer rendered (replaced by U5/U15/U30 labels
+// E/VREV mutual exclusion is enforced by the library funnel; RCLM yields to a
+// same-direction E/VREV/U via its own funnel above. Chart-TF U is no longer
+// rendered (replaced by U5/U15/U30 labels
 // from the multi-TF path), but isUturnSignal still gates S/PIN/CMB visuals
 // because chart-TF U detection still runs in the lib.
 // ============================================================================
@@ -422,19 +559,19 @@ isPwrDn = pwrDn
 
 isSldOnlyBull  = sldUp   and not isPwrSignal and not isUturnSignal
 isSldOnlyBear  = sldDn   and not isPwrSignal and not isUturnSignal
-isEOnlyUp      = eUp     and not isPwrSignal and not isSldSignal
-isEOnlyDn      = eDn     and not isPwrSignal and not isSldSignal
+isEOnlyUp      = eFireUp and not isPwrSignal and not isSldSignal
+isEOnlyDn      = eFireDn and not isPwrSignal and not isSldSignal
 isVrevOnlyUp   = vrevUp  and not isPwrSignal and not isSldSignal
 isVrevOnlyDn   = vrevDn  and not isPwrSignal and not isSldSignal
-isPinOnlyBull  = pinUp   and not isPwrSignal and not isUturnSignal and not isSldSignal and not isESignal and not isVrevSignal
-isPinOnlyBear  = pinDn   and not isPwrSignal and not isUturnSignal and not isSldSignal and not isESignal and not isVrevSignal
+isPinOnlyBull  = pinFireUp and not isPwrSignal and not isUturnSignal and not isSldSignal and not isESignal and not isVrevSignal
+isPinOnlyBear  = pinFireDn and not isPwrSignal and not isUturnSignal and not isSldSignal and not isESignal and not isVrevSignal
 isRclmOnlyBull = rclmUp  and not isPwrSignal and not isSldSignal and not isPinSignal
 isRclmOnlyBear = rclmDn  and not isPwrSignal and not isSldSignal and not isPinSignal
 isCmbOnlyBull  = cmbBull and not isPwrSignal and not isUturnSignal and not isSldSignal and not isESignal and not isVrevSignal and not isPinSignal and not isRclmSignal
 isCmbOnlyBear  = cmbBear and not isPwrSignal and not isUturnSignal and not isSldSignal and not isESignal and not isVrevSignal and not isPinSignal and not isRclmSignal
 
-plotshape(isPwrUp, title="Power Up",    style=shape.triangleup,   location=location.belowbar, color=color.new(color.lime, 0), size=size.small, display = display.all - display.price_scale)
-plotshape(isPwrDn, title="Power Down",  style=shape.triangledown, location=location.abovebar, color=color.new(color.red,  0), size=size.small, display = display.all - display.price_scale)
+plotchar(isPwrUp, title="Power Up",    char="💪", location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isPwrDn, title="Power Down",  char="💪", location=location.abovebar, color=color.new(color.red,  0), size=size.tiny, display = display.all - display.price_scale)
 plotchar(isEOnlyUp,     title="E Up (E)",       char="𝗘", location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny, display = display.all - display.price_scale)
 plotchar(isEOnlyDn,     title="E Down (E)",     char="𝗘", location=location.abovebar, color=color.new(color.red,  0), size=size.tiny, display = display.all - display.price_scale)
 plotchar(isVrevOnlyUp,  title="VREV Up (V)",    char="𝗩", location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny, display = display.all - display.price_scale)
@@ -489,8 +626,8 @@ if isAlertFire and barstate.isconfirmed
           (isPinSignal   and alertOnPin)      ? "pin bar" :
           (isRclmSignal  and alertOnRclm)     ? "reclaim" :
           "combi breakout"
-    // RCLM direction comes from its own bull/bear flag; PIN from tail side;
-    // CMB from breakout side; everything else from bar direction.
+    // RCLM direction from its own reclaim flag; PIN from tail side; CMB from
+    // breakout side; everything else from bar direction.
     dir = subtype == "rclm"  ? (rclmUp ? "bullish" : "bearish") :
           subtype == "pin"   ? (pinUp  ? "bullish" : "bearish") :
           subtype == "combi" ? (cmbBull ? "bullish" : "bearish") :
