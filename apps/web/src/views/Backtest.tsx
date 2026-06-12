@@ -236,7 +236,7 @@ export function Backtest() {
   const store = useBacktestStore()
   const {
     runs, startDate, endDate, selectedProfile, alertOrigin, resultsTab,
-    selectedDay, configSnapshot, recentRuns,
+    selectedDay, configSnapshot, recentRuns, disallowGatedTradeAlerts,
   } = store
 
   const currentRunId = runs[0]?.runId ?? null
@@ -646,10 +646,21 @@ export function Backtest() {
     const promises = resolvedRuns.map(async (slot, i) => {
       const controller = controllers[i]
       try {
+        // Inject the gated-alert toggle as a base management override; the
+        // slot's own textarea override (slot.settingsOverride) wins on conflict
+        // so a per-variation `management.disallow_gated_trade_alerts` still rules.
+        const slotMgmt = (slot.settingsOverride.management as Record<string, unknown> | undefined) ?? {}
+        const effectiveOverride: Record<string, unknown> = {
+          ...slot.settingsOverride,
+          management: {
+            disallow_gated_trade_alerts: disallowGatedTradeAlerts,
+            ...slotMgmt,
+          },
+        }
         const requestBody: BacktestRequest = {
           ...(isSingleDay ? { date: startDate } : { date_range: { start: startDate, end: endDate } }),
           profile_name: selectedProfile,
-          settings_override: Object.keys(slot.settingsOverride).length > 0 ? slot.settingsOverride : undefined,
+          settings_override: effectiveOverride,
           alert_origin: alertOrigin,
           group_id: groupId,
         }
@@ -970,6 +981,24 @@ export function Backtest() {
                 </label>
               ))}
             </div>
+
+            {/* Separator */}
+            <div className="h-8 w-px bg-border" />
+
+            {/* Gated trade alerts */}
+            <label
+              className="flex items-center gap-1.5 text-sm cursor-pointer h-9"
+              title="When on (default), trade alerts the indicator flagged as gated (metadata.gated — the on-chart yellow-triangle verdict) are skipped instead of opening trades, mirroring live where a gated alert requires operator approval. Turn off to open gated alerts and measure their quality (gated-vs-ungated A/B). JSON path: management.disallow_gated_trade_alerts"
+            >
+              <input
+                type="checkbox"
+                checked={disallowGatedTradeAlerts}
+                onChange={(e) => store.setDisallowGatedTradeAlerts(e.target.checked)}
+                disabled={loading || isRehydrating}
+                className="accent-blue-500"
+              />
+              <span className="text-muted-foreground">Disallow opening trades from indicator-gated trade alerts</span>
+            </label>
 
             {/* Separator */}
             <div className="h-8 w-px bg-border" />

@@ -428,9 +428,11 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     # FVGREV/FVGCBO trailing-JSON enrichment (fvg.pine f_rev_json / f_cbo_json).
     # Gate INPUTS (nearest_opp_*, zone_dist, lrc_*, slope_deg, …) stay sweepable by
     # Keryx; `gated`/`gate_reason` are the indicator's own gate verdict (the on-chart
-    # yellow triangle) → Keryx requires approval for a gated FVGREV (operator may
-    # override). All optional (pre-JSON payloads omit them).
-    gated: bool  # FVGREV: indicator would have blocked this confirm (→ approval-required)
+    # yellow triangle). TradeOpeningSubscriber.handle acts on `gated` (source-agnostic):
+    # live → approval-required (operator may override); backtest → skipped when
+    # management.disallow_gated_trade_alerts is on (default), else opened so the cohort
+    # can be A/B'd. All optional (pre-JSON payloads omit them).
+    gated: bool  # indicator would have blocked this confirm (→ approval-required / skip)
     gate_reason: str  # FVGREV: blocking gate(s): opp_zone / lrc_opp_band / zone_dist
     was_ec: bool  # FVGREV: reversal was early-confirm-seeded (the EC discriminator)
     extreme: float  # FVGREV: zone penetration / MAE proxy (recovered p[4])

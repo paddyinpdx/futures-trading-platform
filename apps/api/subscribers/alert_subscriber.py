@@ -1315,14 +1315,34 @@ class TradeOpeningSubscriber:
 
             from utils.time import is_inside_window
 
+            gated = bool(_md and _md.get("gated"))
+
+            # A gated alert carries the indicator's own "would have blocked this"
+            # verdict (metadata.gated, the on-chart yellow triangle). Backtests have
+            # no operator to approve, so skip gated alerts when the profile disallows
+            # them (default) — the realistic mirror of live, where a gated alert needs
+            # approval before it can open. Flip the flag off to open gated alerts and
+            # measure their quality (gated-vs-ungated A/B).
+            if (
+                is_backtest
+                and gated
+                and settings is not None
+                and settings.management.disallow_gated_trade_alerts
+            ):
+                await self._set_skip_reason(alert_id, "indicator_gated", effective_backtest_run_id)
+                return {"action": "skip", "reason": "indicator_gated", "trade": None}
+
             in_approval_window = (
                 not is_backtest
                 and settings is not None
                 and settings.management.approval_window is not None
                 and is_inside_window(settings.management.approval_window)
             )
+            # Live: a gated alert always requires operator approval, independent of
+            # the approval_window time gate.
+            gated_requires_approval = gated and not is_backtest
 
-            if in_approval_window:
+            if in_approval_window or gated_requires_approval:
                 result = await trading_engine.create_limit_order_for_approval_required_trade_alert(
                     alert_id=alert_id,
                     alert=alert_data,

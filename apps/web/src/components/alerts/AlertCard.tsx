@@ -13,6 +13,7 @@ interface AlertCardProps {
 
 const TRADE_ALERT_SOURCES = new Set([
   'FVGREV',
+  'FVGCBO',
   'PWR',
   'PIN',
   'VREV',
@@ -383,7 +384,20 @@ export function AlertCard({ alert }: AlertCardProps) {
         if (!isTradeAlert || !alert.message?.includes('|')) {return (
             <span className='flex-1 min-w-0 font-medium'>{alert.message}</span>
           )}
-        const parts = alert.message.split('|')
+        // Split off the trailing JSON metadata blob (FVGREV/FVGCBO structural
+        // payload) so it renders behind a hover badge instead of as raw text.
+        let jsonMeta: Record<string, unknown> | null = null
+        let messageBody = alert.message
+        const jsonStart = alert.message.indexOf('|{')
+        if (jsonStart !== -1) {
+          try {
+            jsonMeta = JSON.parse(alert.message.slice(jsonStart + 1)) as Record<string, unknown>
+            messageBody = alert.message.slice(0, jsonStart)
+          } catch {
+            jsonMeta = null
+          }
+        }
+        const parts = messageBody.split('|')
         const hasTvid = parts.length >= 2 && /^\d{6}$/.test(parts[1])
         const isFvgrev = alert.source?.toUpperCase() === 'FVGREV'
 
@@ -444,7 +458,34 @@ export function AlertCard({ alert }: AlertCardProps) {
 
         return (
           <>
-            <span className='flex-1 min-w-0 font-medium'>{bodyParts.join('|')}</span>
+            <span className='flex-1 min-w-0 font-medium'>
+              {bodyParts.join('|')}
+              {jsonMeta && (
+                <TooltipProvider delayDuration={100}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span
+                        className={cn(
+                          badgeClass,
+                          'ml-1.5 align-middle border border-border/40 hover:border-border',
+                        )}
+                      >
+                        JSON
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent
+                      side='bottom'
+                      align='start'
+                      className='max-w-md overflow-auto border-zinc-700 bg-zinc-900 p-0 text-zinc-100'
+                    >
+                      <pre className='p-3 font-mono text-[11px] leading-relaxed whitespace-pre'>
+                        {JSON.stringify(jsonMeta, null, 2)}
+                      </pre>
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )}
+            </span>
             <span className='flex items-center gap-1.5 shrink-0'>
               {alertTid && (
                 <button

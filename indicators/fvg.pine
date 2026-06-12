@@ -62,8 +62,8 @@ oppZoneMaxTags = input.int(2, "  Opp-zone max tags (block only if zone tagged �
     tooltip="The opp-zone gate only blocks if the opposing zone's prior tag count is ≤ this. Default 2 = block while the zone's prior tag count is 0/1/2; a zone tagged more than that is treated as worn and no longer blocks. 0 = block only on the zone's FIRST tag (never tagged before); 1 = first or second. Set high (e.g. 99) for the old always-apply behavior. Sweep to test whether the gate should only apply on fresh opposing zones.")
 revLrcOppGate = input.bool(true, "LRC opp-band gate (gauge, FVGREV only): skip into opposing LRC band", group="Gates",
     tooltip="Gauge-only: skip a reversal whose fill sits within 'min distance' of the OPPOSING LRC σ-band (short into the lower/long-bias band, long into the upper/short-bias band) — a HTF mean-reversion extreme it would fight. Default off. FVGREV reversals ONLY (FVGCBO has its own LRC opp-band toggle below). Raw channel geometry (mid/dev/slope) is emitted on the FVGREV payload regardless, so Keryx can sweep the gate without a redeploy. Does not change detection / emitted alerts.")
-cboLrcOppGate = input.bool(false, "LRC opp-band gate (gauge, FVGCBO only): skip into opposing LRC band", group="Gates",
-    tooltip="Gauge-only: the SAME opposing-band proximity gate as the FVGREV LRC gate above, applied to FVGCBO (compression-breakout) takes — skip a long whose fill sits within reach of the upper/short-bias band, a short within reach of the lower/long-bias band. Reuses the approach/through distances + σ multiples below. Default off (FVGCBO otherwise keeps its own compression/structure gates + zone stop). Marker still drawn (orange when blocked); does not change detection / emitted alerts.")
+cboLrcOppGate = input.bool(false, "LRC opp-band gate (FVGCBO): tag take into opposing LRC band as gated", group="Gates",
+    tooltip="The SAME opposing-band proximity gate as the FVGREV LRC gate above, applied to FVGCBO (compression-breakout) takes — flag a long whose entry sits within reach of the upper/short-bias band, a short within reach of the lower/long-bias band. Reuses the approach/through distances + σ multiples below. Sets the FVGCBO payload's `gated` flag (reason 'lrc_opp_band') AND draws the orange gauge marker. The set of alerts is unchanged — every structurally-valid CBO still fires; `gated` only annotates it so Keryx requires approval (live) / skips it (backtest, per management.disallow_gated_trade_alerts). Default off — turn ON to tag CBOs for gated-vs-ungated backfill/backtest.")
 revLrcApproachDist = input.float(100, "  LRC approach-side distance (pts, 0=off)", group="Gates", minval=0, step=5,
     tooltip="Block reach on the APPROACHING side of the opposing band — fill on the trade-origin side moving INTO the band (short ABOVE the lower band / long BELOW the upper), price about to hit the mean-reversion extreme (the snapback setup). 0 = approaching side off. Independent of the through-side distance, so the two sides tune asymmetrically.")
 revLrcThroughDist = input.float(0, "  LRC through-side distance (pts, 0=off)", group="Gates", minval=0, step=5,
@@ -605,9 +605,11 @@ f_lrc_near(float d, float approachDist, float throughDist) =>
 
 // FVGCBO trailing-JSON builder — compression/breakout gate inputs + geometry +
 // volume conviction, all measured at the b0-close trigger bar.
-f_cbo_json(float zoneLow, float zoneHigh, float b1Body, float b1Range, float breakAtr, float atr, float coilHigh, float coilLow, float b1Mid, float ema, float brkRelVol, float coilRelVol) =>
+f_cbo_json(float zoneLow, float zoneHigh, bool gated, string gateReason, float b1Body, float b1Range, float breakAtr, float atr, float coilHigh, float coilLow, float b1Mid, float ema, float brkRelVol, float coilRelVol) =>
     "{" + f_jkv_n("zone_low", zoneLow, "#.##") +
        "," + f_jkv_n("zone_high", zoneHigh, "#.##") +
+       "," + f_jkv_b("gated", gated) +
+       "," + f_jkv_s("gate_reason", gateReason) +
        "," + f_jkv_n("b1_body_ratio", b1Body, "#.###") +
        "," + f_jkv_n("b1_range_ratio", b1Range, "#.###") +
        "," + f_jkv_n("break_atr", breakAtr, "#.###") +
@@ -707,10 +709,10 @@ runStartIso = na(_runStartIso) ? "—" : _runStartIso
 //   FVGCBO|tvid|ticker|dir|entry|zone_tvid|confirm_ts|source_tf|chart_tf|{json}
 // zone_low/zone_high live in the JSON; the structural-stop near edge is derivable
 // (dir==long ? zone_high : zone_low), so no separate zone_boundary field.
-f_cbo_payload(string dir, string tvid, float entry, float zoneLow, float zoneHigh, float b1Body, float b1Range, float breakAtr, float coilHigh, float coilLow, float b1Mid) =>
+f_cbo_payload(string dir, string tvid, float entry, float zoneLow, float zoneHigh, float b1Body, float b1Range, float breakAtr, float coilHigh, float coilLow, float b1Mid, bool gated, string gateReason) =>
     brkRelVol  = na(volBase) or volBase == 0 ? float(na) : volume / volBase
     coilRelVol = na(volBase) or volBase == 0 ? float(na) : _volAvg1 / volBase
-    j = f_cbo_json(zoneLow, zoneHigh, b1Body, b1Range, breakAtr, atr14, coilHigh, coilLow, b1Mid, ema8, brkRelVol, coilRelVol)
+    j = f_cbo_json(zoneLow, zoneHigh, gated, gateReason, b1Body, b1Range, breakAtr, atr14, coilHigh, coilLow, b1Mid, ema8, brkRelVol, coilRelVol)
     "FVGCBO|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + str.tostring(entry, "#.##") + "|" + tvid + "|" + str.format_time(time_close, "HH:mm", "America/Los_Angeles") + "|" + htfLabel + "|" + chartTfLabel + "|" + j
 
 
@@ -785,7 +787,13 @@ if isNewHtfBar and barstate.isconfirmed
                 // edge for the structural stop). breakAtr = close above coil high.
                 cboBullBreakAtr = na(atr14) or atr14 == 0 ? float(na) : (close - _h1) / atr14
                 cbPendTip := "FVGCBO compression breakout · LONG\nCoil b1 body " + str.tostring(cbB1Ratio, "#.##") + "× / range " + str.tostring(cbB1RangeRatio, "#.##") + "× ATR (caps " + str.tostring(compMaxRatio, "#.##") + " / " + str.tostring(compMaxRangeRatio, "#.##") + ")\nBroke b1 mid " + str.tostring(cbB1Mid, "#.##") + ", trend-side of the 8 EMA " + str.tostring(ema8, "#.##") + "\nFresh: " + str.tostring(cboBullBreakAtr, "#.##") + "× ATR past the coil high (cap " + str.tostring(compMaxBreakAtr, "#.##") + ")\nDemand zone behind the coil · stop @ " + str.tostring(bull.high, "#.##")
-                fvgCboBullPayload = f_cbo_payload("bullish", tvid, close, bull.low, bull.high, cbB1Ratio, cbB1RangeRatio, cboBullBreakAtr, _h1, _l1, cbB1Mid)
+                // Indicator gate verdict → payload `gated` (the LONG opposing band is the
+                // upper). Same f_lrc_near as the gauge's cboLrcBlock, evaluated at the b0
+                // close (the alert's entry) instead of the sim fillPx. Alert always fires;
+                // gated only tells Keryx to require approval / skip in backtest.
+                cboBullGated = cboLrcOppGate and f_lrc_near(na(lrcUpperBand) ? float(na) : lrcUpperBand - close, revLrcApproachDist, revLrcThroughDist)
+                cboBullGateReason = cboBullGated ? "lrc_opp_band" : ""
+                fvgCboBullPayload = f_cbo_payload("bullish", tvid, close, bull.low, bull.high, cbB1Ratio, cbB1RangeRatio, cboBullBreakAtr, _h1, _l1, cbB1Mid, cboBullGated, cboBullGateReason)
                 alert(fvgCboBullPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgCboBullPayload, time_close)
             if enableLogging
@@ -827,7 +835,10 @@ if isNewHtfBar and barstate.isconfirmed
                 // breakAtr = close below coil low.
                 cboBearBreakAtr = na(atr14) or atr14 == 0 ? float(na) : (_l1 - close) / atr14
                 cbPendTip := "FVGCBO compression breakout · SHORT\nCoil b1 body " + str.tostring(cbB1Ratio, "#.##") + "× / range " + str.tostring(cbB1RangeRatio, "#.##") + "× ATR (caps " + str.tostring(compMaxRatio, "#.##") + " / " + str.tostring(compMaxRangeRatio, "#.##") + ")\nBroke b1 mid " + str.tostring(cbB1Mid, "#.##") + ", trend-side of the 8 EMA " + str.tostring(ema8, "#.##") + "\nFresh: " + str.tostring(cboBearBreakAtr, "#.##") + "× ATR past the coil low (cap " + str.tostring(compMaxBreakAtr, "#.##") + ")\nSupply zone behind the coil · stop @ " + str.tostring(bear.low, "#.##")
-                fvgCboBearPayload = f_cbo_payload("bearish", tvid, close, bear.low, bear.high, cbB1Ratio, cbB1RangeRatio, cboBearBreakAtr, _h1, _l1, cbB1Mid)
+                // Mirror of the bull gate — the SHORT opposing band is the lower.
+                cboBearGated = cboLrcOppGate and f_lrc_near(na(lrcLowerBand) ? float(na) : close - lrcLowerBand, revLrcApproachDist, revLrcThroughDist)
+                cboBearGateReason = cboBearGated ? "lrc_opp_band" : ""
+                fvgCboBearPayload = f_cbo_payload("bearish", tvid, close, bear.low, bear.high, cbB1Ratio, cbB1RangeRatio, cboBearBreakAtr, _h1, _l1, cbB1Mid, cboBearGated, cboBearGateReason)
                 alert(fvgCboBearPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgCboBearPayload, time_close)
             if enableLogging

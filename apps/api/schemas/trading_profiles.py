@@ -810,6 +810,17 @@ class ManagementSettings(BaseModel):
         "close_trades_before_on_session. When disabled, trades can carry "
         "through the weekend.",
     )
+    disallow_gated_trade_alerts: bool = Field(
+        default=True,
+        description=(
+            "Backtest-only: skip trade alerts the indicator flagged as gated "
+            "(metadata.gated) instead of opening them. Mirrors live, where a gated "
+            "alert requires operator approval before it can open. Set False to open "
+            "gated alerts so their quality can be measured (gated-vs-ungated A/B). "
+            "Ignored in live trading — there, gated alerts always route to "
+            "approval-required regardless of this flag."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod

@@ -1286,6 +1286,86 @@ class TestApproveTrade:
 
 
 # =====================================================================
+# GATED ALERT → APPROVAL REQUIRED (the live half of the gated routing)
+#
+# A trade alert the indicator flagged as gated (metadata.gated) must route to
+# approval-required: a pending_approval trade with ZERO broker contact (the
+# broker is only touched on operator approve). is_inside_window is pinned False
+# so the approval *window* cannot be the trigger — the gated flag alone drives
+# the route. Before the gated wiring this alert opened a MKT trade and hit the
+# broker, so this test is the integration-tier proof of the gap.
+# =====================================================================
+
+
+class TestGatedAlertApprovalRouting:
+    async def test_gated_alert_creates_pending_approval_without_broker_contact(self, app):
+        from datetime import datetime, timezone
+        from decimal import Decimal
+        from unittest.mock import patch
+        from uuid import uuid4
+
+        from events.types import TradeAlertQualifiedEvent
+        from subscribers.alert_subscriber import TradeOpeningSubscriber
+
+        client, fake, main = app
+
+        alert_id = uuid4()
+        qual_id = uuid4()
+        pool = main._get_db_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO trade_alerts
+                    (id, ticker, source, bias, price, tv_alert_message, metadata)
+                VALUES ($1, 'MNQ', 'FVGREV', 'bullish', $2, $3, $4::jsonb)
+                """,
+                alert_id,
+                Decimal("28937.00"),
+                "FVGREV|MNQ|bullish|28937.0",
+                '{"gated": true, "gate_reason": "lrc_opp_band"}',
+            )
+            await conn.execute(
+                """
+                INSERT INTO trade_alert_qualifications
+                    (id, trade_alert_id, qualification_details, backtest_run_id)
+                VALUES ($1, $2, '{"action": "trade", "tags": []}'::jsonb, NULL)
+                """,
+                qual_id,
+                alert_id,
+            )
+
+        subscriber = TradeOpeningSubscriber(
+            get_trading_engine=main._get_trading_engine,
+            get_profile_config_service=lambda: main.app.state.profile_config_service,
+            get_db_pool=main._get_db_pool,
+        )
+        event = TradeAlertQualifiedEvent(
+            alert_id=str(alert_id),
+            ticker="MNQ",
+            source="FVGREV",
+            message="FVGREV|MNQ|bullish|28937.0",
+            direction="long",
+            price=28937.0,
+            icons="",
+            timestamp=datetime.now(timezone.utc),
+            trade_alert_qualification_id=str(qual_id),
+            qualification_details={"action": "trade", "tags": []},
+            qualification_tags=[],
+            metadata={"gated": True, "gate_reason": "lrc_opp_band"},
+        )
+
+        fake.reset_call_counts()
+        with patch("utils.time.is_inside_window", return_value=False):
+            await subscriber.handle(event)
+
+        assert fake.total_broker_calls == 0, fake.calls
+        async with pool.acquire() as conn:
+            rows = await conn.fetch("SELECT status FROM keryx_trades")
+        assert len(rows) == 1, f"expected exactly one trade, got {len(rows)}"
+        assert rows[0]["status"] == "pending_approval", rows[0]["status"]
+
+
+# =====================================================================
 # CANCEL PENDING — POST /trades/{id}/cancel
 # =====================================================================
 

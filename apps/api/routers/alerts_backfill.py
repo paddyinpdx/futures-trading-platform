@@ -475,25 +475,31 @@ def parse_row_by_type(
     if not message:
         raise ValueError("Empty Message field")
 
-    parts = [p.strip() for p in message.split(",")]
-
-    # Extract timestamp from first field (ISO format from Pine Script's time_close)
-    # Format: YYYY-MM-DDTHH:MM:SS (e.g., 2026-01-22T06:35:00)
+    # Split the leading timestamp from the payload on the FIRST comma only.
+    # The payload is pipe-delimited; FVGREV/FVGCBO carry a trailing JSON blob
+    # whose internal commas must not be mistaken for field separators. A naive
+    # split(",") shreds that blob and forces the pipe-format branch to miss.
+    # Legacy comma-delimited payloads (no pipes) are still comma-split below.
     # Pine exports naive timestamps in PT — localize explicitly so asyncpg
     # doesn't fall back to the OS timezone (which differs between dev Mac and Linode).
+    ts_str, _, remainder = message.partition(",")
+
     from constants.market import PT_TZ
 
     try:
-        timestamp = datetime.fromisoformat(parts[0])
+        timestamp = datetime.fromisoformat(ts_str.strip())
         if timestamp.tzinfo is None:
             timestamp = PT_TZ.localize(timestamp)
-        # Shift parts to skip the timestamp field
-        parts = parts[1:]
     except (ValueError, IndexError):
         raise ValueError(
             f"Missing or invalid timestamp in first field. Expected ISO format (e.g., 2026-01-22T06:35:00). "
-            f"Got: '{parts[0] if parts else 'empty'}'. Update your TradingView indicator to include timestamp."
+            f"Got: '{ts_str}'. Update your TradingView indicator to include timestamp."
         )
+
+    if "|" in remainder:
+        parts = [remainder.strip()]
+    else:
+        parts = [p.strip() for p in remainder.split(",")] if remainder else []
 
     if data_type == "trade_alerts":
         parsed = None

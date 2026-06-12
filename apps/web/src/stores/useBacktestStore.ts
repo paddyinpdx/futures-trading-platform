@@ -32,6 +32,7 @@ interface BacktestStore {
   endDate: string
   selectedProfile: string
   alertOrigin: 'backfill' | 'live'
+  disallowGatedTradeAlerts: boolean
 
   // Run history for dropdown
   recentRuns: BacktestRun[]
@@ -57,6 +58,7 @@ interface BacktestStore {
   setDateRange: (start: string, end: string) => void
   setSelectedProfile: (profile: string) => void
   setAlertOrigin: (origin: 'backfill' | 'live') => void
+  setDisallowGatedTradeAlerts: (v: boolean) => void
   setRecentRuns: (runs: BacktestRun[]) => void
   setResultsTab: (tab: string) => void
   setSelectedDay: (day: string) => void
@@ -70,6 +72,7 @@ export const useBacktestStore = create<BacktestStore>((set, get) => ({
   endDate: getToday(),
   selectedProfile: '',
   alertOrigin: 'backfill',
+  disallowGatedTradeAlerts: true,
 
   recentRuns: [],
 
@@ -157,6 +160,10 @@ export const useBacktestStore = create<BacktestStore>((set, get) => ({
     set({ alertOrigin: origin })
   },
 
+  setDisallowGatedTradeAlerts: (v) => {
+    set({ disallowGatedTradeAlerts: v })
+  },
+
   setRecentRuns: (runs) => {
     set({ recentRuns: runs })
   },
@@ -180,6 +187,7 @@ export const useBacktestStore = create<BacktestStore>((set, get) => ({
       endDate: getToday(),
       selectedProfile: '',
       alertOrigin: 'backfill',
+      disallowGatedTradeAlerts: true,
       recentRuns: [],
       resultsTab: 'datacheck',
       selectedDay: 'all',
