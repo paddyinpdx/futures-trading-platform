@@ -18,11 +18,13 @@ type Pivot
     label pivot_label
 
 // HTF sweep pivot — separate pool sourced from request.security at the configured
-// HTF (default 4H). Visual chart-TF pivots above don't feed sweep markers.
+// HTF (default 1H). Visual chart-TF pivots above don't feed sweep markers.
+// detect_time = the pivot's formation bar time (for the sweep-marker tooltip).
 type HtfSweepPivot
     float price
     bool  is_high
     bool  is_swept = false
+    int   detect_time = na
     line  htf_line  = na
     label htf_label = na
 
@@ -31,19 +33,19 @@ lookback = input.int(4, title="Lookback Period", minval=1, group="Settings")
 lookahead = input.int(4, title="Lookahead Period", minval=1, group="Settings")
 max_pivots = input.int(60, title="Max Pivots to Show", minval=1, maxval=60, group="Settings")
 
-// Colors
-high_color = input.color(color.green, title="Pivot High Color", group="Colors")
-low_color = input.color(color.red, title="Pivot Low Color", group="Colors")
-target_color = input.color(color.orange, title="Target Color", group="Colors")
+// Colors (hardcoded)
+high_color = color.green
+low_color = color.red
 
 // Debug
 debug = input.bool(false, title="Debug Mode", group="Debug")
 var TIMEZONE = "America/Los_Angeles"
 
-// Sweep Markers (M2 — ERLIRL backbone)
+// Sweep Markers — a circle when an HTF pivot is swept (purely a visual heads-up;
+// circles deliberately distinct from pivot-reversal.pine's triangle markers).
 show_sweep_markers   = input.bool(true,    title="Show Sweep Markers",         group="Sweep Markers",
-     tooltip="Small triangle near the breached HTF pivot's price on the bar the breach fires — green ▲ below the bar for bull sweeps (HTF pivot LOW taken, SMC bullish-reversal setup candidate), red ▼ above the bar for bear sweeps (HTF pivot HIGH taken). Hidden plots Pivot Sweep Bull/Bear export the swept price for downstream indicators via input.source(). Each HTF pivot fires only on the first breach.")
-// Sweep marker offset is auto-scaled per ticker so the triangle sits the same visual
+     tooltip="Small circle near the breached HTF pivot's price on the bar the breach fires — green circle below the bar for bull sweeps (HTF pivot LOW taken, SMC bullish-reversal setup candidate), red circle above the bar for bear sweeps (HTF pivot HIGH taken). Each HTF pivot fires only on the first breach.")
+// Sweep marker offset is auto-scaled per ticker so the circle sits the same visual
 // distance off the bar on both: MES (~6k price) gets 12pt, MNQ (~20k price) gets 60pt.
 // MNQ's empirical visual ratio is higher than price-ratio scaling would suggest.
 sweep_marker_offset  = syminfo.root == "MNQ" ? 60.0 : 12.0
@@ -52,16 +54,16 @@ sweep_pivot_tf       = input.timeframe("60", title="Sweep Pivot Timeframe",     
 sweep_left_len       = input.int(6,        title="Sweep Pivot Lookback",       group="Sweep Markers", minval=1)
 sweep_right_len      = input.int(6,        title="Sweep Pivot Lookahead",      group="Sweep Markers", minval=1)
 show_htf_pivot_lines  = input.bool(false,  title="Draw HTF Pivot Lines",       group="Sweep Markers",
-     tooltip="Horizontal line at each unswept HTF pivot price, extending right. Off by default; labels alone usually carry enough information. Turn on if you want the visual ERL band running across the chart.")
+     tooltip="Horizontal line at each unswept HTF pivot price, extending right. Off by default; labels alone usually carry enough information. Turn on if you want the HTF pivot levels drawn across the chart.")
 show_htf_pivot_labels = input.bool(true,   title="Draw HTF Pivot Labels",      group="Sweep Markers",
      tooltip="Text label at each HTF pivot's birth bar (e.g. '1H 30150.25', colored green for highs and red for lows). On sweep, label is prefixed with 🧹 and its position/color persist.")
 htf_pivot_color      = input.color(color.purple, title="HTF Pivot Line/Label Color", group="Sweep Markers",
-     tooltip="Color for HTF pivot lines and labels (the static ERLs). Default purple so they stay visually distinct from chart-TF pivots and weekly-structure overlays. Sweep markers use green (bull, low taken) and red (bear, high taken) regardless of this setting — direction is encoded by color and shape on the markers themselves.")
+     tooltip="Color for the HTF pivot lines and labels (the static swept-pivot levels). Default purple so they stay visually distinct from chart-TF pivots and weekly-structure overlays. Sweep markers use green (bull, low taken) and red (bear, high taken) regardless of this setting — direction is encoded by color and position on the markers themselves.")
 htf_pivot_width      = input.int(3,        title="HTF Pivot Line Width",       group="Sweep Markers", minval=1, maxval=5)
 enable_htf_logging   = input.bool(false,   title="Enable HTF Sweep Logging",   group="Sweep Markers",
      tooltip="Pine logs (Data Window → Logs tab) for each HTF pivot created, breach event, and eviction. Mirrors fvg.pine's debug pattern. Off by default to keep the log clean.")
-// The HTFPVTSWP webhook + CSV moved to pivot-reversal.pine (the 1m trade-alert
-// indicator). This indicator keeps the sweep DETECTION + triangle markers purely
+// The HTFPVTSWP webhook + CSV live in pivot-reversal.pine (the 1m trade-alert
+// indicator). This indicator keeps the sweep DETECTION + circle markers purely
 // as a higher-TF visual heads-up — it fires no webhook. See pivot-reversal-README.md.
 
 // === VARIABLES ===
@@ -414,42 +416,52 @@ if barstate.isconfirmed
     // Update visuals last so that the labels are rendered with the correct state.
     update_pivot_visuals()
 
-// === HTF SWEEP DETECTION (M2 — ERLIRL backbone) ===
-// Independent 4H-by-default pivot pool. Chart-TF pivots above were too noisy to feed
+// === HTF SWEEP DETECTION (feeds the circle sweep markers) ===
+// Independent HTF pivot pool (default 1H). Chart-TF pivots above were too noisy to feed
 // sweep markers; this pool is sourced from request.security at the configured HTF.
 // Each pivot fires its sweep event exactly once (first time chart-TF price reaches it),
 // then stays marked is_swept=true so it doesn't re-fire while price camps beyond.
-[htf_pivot_high_val, htf_pivot_low_val] = request.security(syminfo.tickerid, sweep_pivot_tf,
-     [ta.pivothigh(high, sweep_left_len, sweep_right_len), ta.pivotlow(low, sweep_left_len, sweep_right_len)],
+// time[sweep_right_len] = the pivot's formation bar time (it confirms sweep_right_len
+// HTF bars later) — carried onto the pivot for the sweep-marker tooltip.
+[htf_pivot_high_val, htf_pivot_low_val, htf_pivot_time] = request.security(syminfo.tickerid, sweep_pivot_tf,
+     [ta.pivothigh(high, sweep_left_len, sweep_right_len), ta.pivotlow(low, sweep_left_len, sweep_right_len), time[sweep_right_len]],
      gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off)
 
 tf_label = format_tf(sweep_pivot_tf)
 
 if barstate.isconfirmed
     if not na(htf_pivot_high_val)
-        new_high = HtfSweepPivot.new(price = htf_pivot_high_val, is_high = true)
+        // Freshness guard: an HTF pivot confirms sweep_right_len bars after it forms,
+        // so it can land with price already past it. Mark it swept at birth (fires no
+        // marker, drawn dim + 🧹) so only pivots price rises to meet AFTER they appear
+        // count as fresh sweeps. Mirrors pivot-reversal.pine.
+        born_swept_h = high >= htf_pivot_high_val
+        new_high = HtfSweepPivot.new(price = htf_pivot_high_val, is_high = true, is_swept = born_swept_h, detect_time = htf_pivot_time)
         if show_htf_pivot_lines
             new_high.htf_line  := line.new(bar_index, htf_pivot_high_val, bar_index + 1, htf_pivot_high_val,
-                 color=htf_pivot_color, width=htf_pivot_width, extend=extend.right)
+                 color=born_swept_h ? color.new(htf_pivot_color, 30) : htf_pivot_color, width=htf_pivot_width, style=born_swept_h ? line.style_dotted : line.style_solid, extend=born_swept_h ? extend.none : extend.right)
         if show_htf_pivot_labels
             new_high.htf_label := label.new(bar_index, htf_pivot_high_val,
-                 text=tf_label + " " + str.tostring(htf_pivot_high_val, format.mintick),
+                 text=(born_swept_h ? "🧹 " : "") + tf_label + " " + str.tostring(htf_pivot_high_val, format.mintick),
                  style=label.style_none, textcolor=color.green, size=size.small)
         array.push(htf_sweep_pivots, new_high)
         if enable_htf_logging
-            log.info(">>> HTF PIVOT NEW dir=H price=" + str.tostring(htf_pivot_high_val, "#.##") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles") + " poolCount=" + str.tostring(array.size(htf_sweep_pivots)))
+            log.info(">>> HTF PIVOT NEW dir=H price=" + str.tostring(htf_pivot_high_val, "#.##") + (born_swept_h ? " (born-swept)" : "") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles") + " poolCount=" + str.tostring(array.size(htf_sweep_pivots)))
     if not na(htf_pivot_low_val)
-        new_low = HtfSweepPivot.new(price = htf_pivot_low_val, is_high = false)
+        // Freshness guard (mirror of the high block): a low pivot that confirms with
+        // price already below it is stale — swept at birth, no marker.
+        born_swept_l = low <= htf_pivot_low_val
+        new_low = HtfSweepPivot.new(price = htf_pivot_low_val, is_high = false, is_swept = born_swept_l, detect_time = htf_pivot_time)
         if show_htf_pivot_lines
             new_low.htf_line  := line.new(bar_index, htf_pivot_low_val, bar_index + 1, htf_pivot_low_val,
-                 color=htf_pivot_color, width=htf_pivot_width, extend=extend.right)
+                 color=born_swept_l ? color.new(htf_pivot_color, 30) : htf_pivot_color, width=htf_pivot_width, style=born_swept_l ? line.style_dotted : line.style_solid, extend=born_swept_l ? extend.none : extend.right)
         if show_htf_pivot_labels
             new_low.htf_label := label.new(bar_index, htf_pivot_low_val,
-                 text=tf_label + " " + str.tostring(htf_pivot_low_val, format.mintick),
+                 text=(born_swept_l ? "🧹 " : "") + tf_label + " " + str.tostring(htf_pivot_low_val, format.mintick),
                  style=label.style_none, textcolor=color.red, size=size.small)
         array.push(htf_sweep_pivots, new_low)
         if enable_htf_logging
-            log.info(">>> HTF PIVOT NEW dir=L price=" + str.tostring(htf_pivot_low_val, "#.##") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles") + " poolCount=" + str.tostring(array.size(htf_sweep_pivots)))
+            log.info(">>> HTF PIVOT NEW dir=L price=" + str.tostring(htf_pivot_low_val, "#.##") + (born_swept_l ? " (born-swept)" : "") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles") + " poolCount=" + str.tostring(array.size(htf_sweep_pivots)))
 
     while array.size(htf_sweep_pivots) > 30
         evicted = array.shift(htf_sweep_pivots)
@@ -460,10 +472,13 @@ if barstate.isconfirmed
         if enable_htf_logging
             log.info(">>> HTF PIVOT EVICTED dir=" + (evicted.is_high ? "H" : "L") + " price=" + str.tostring(evicted.price, "#.##") + " was_swept=" + str.tostring(evicted.is_swept))
 
-// Sweep-event exports — most extreme breached HTF pivot price on this bar, na otherwise.
-// Read by PB Backbone via input.source() once M5 wires consumers.
+// Most extreme HTF pivot swept on this bar (price + its formation time, na otherwise).
+// One sweep = one 🧹 on the pivot label (at the level) + one circle here (at the bar
+// price took it); the time/price feed the circle's tooltip.
 float sweep_bull_price = na
 float sweep_bear_price = na
+int   sweep_bull_time  = na
+int   sweep_bear_time  = na
 
 if barstate.isconfirmed and array.size(htf_sweep_pivots) > 0
     for j = 0 to array.size(htf_sweep_pivots) - 1
@@ -472,9 +487,13 @@ if barstate.isconfirmed and array.size(htf_sweep_pivots) > 0
             swept_now = (p.is_high and high >= p.price) or (not p.is_high and low <= p.price)
             if swept_now
                 if p.is_high
-                    sweep_bear_price := na(sweep_bear_price) ? p.price : math.max(sweep_bear_price, p.price)
+                    if na(sweep_bear_price) or p.price > sweep_bear_price
+                        sweep_bear_price := p.price
+                        sweep_bear_time  := p.detect_time
                 else
-                    sweep_bull_price := na(sweep_bull_price) ? p.price : math.min(sweep_bull_price, p.price)
+                    if na(sweep_bull_price) or p.price < sweep_bull_price
+                        sweep_bull_price := p.price
+                        sweep_bull_time  := p.detect_time
                 p.is_swept := true
                 if not na(p.htf_line)
                     line.set_extend(p.htf_line, extend.none)
@@ -484,7 +503,7 @@ if barstate.isconfirmed and array.size(htf_sweep_pivots) > 0
                 if not na(p.htf_label)
                     label.set_text(p.htf_label, "🧹 " + tf_label + " " + str.tostring(p.price, format.mintick))
                 // No HTFPVTSWP webhook here — pivot-reversal.pine owns that. The
-                // marking + triangle below are the visual heads-up only.
+                // marking + circle marker below are the visual heads-up only.
                 if enable_htf_logging
                     log.info(">>> HTF SWEEP dir=" + (p.is_high ? "BEAR" : "BULL") + " level=" + str.tostring(p.price, "#.##") + " breach_bar_extreme=" + str.tostring(p.is_high ? high : low, "#.##") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles"))
 
@@ -609,24 +628,21 @@ else if not na(avwap_low_label)
 
 
 // ============================================
-// SWEEP MARKERS + EXPORTS (M2 — ERLIRL backbone)
+// SWEEP MARKERS
 // ============================================
-// Visual: small triangle offset from the breach bar's own high/low so it sits clearly off
-// the candle (offsetting from the pivot's price puts the triangle inside the breach
-// candle when price has stretched well past the level). Bull = green ▲ below the bar
-// (LOW swept, reversal-up candidate); Bear = red ▼ above the bar (HIGH swept).
-// Exports: scalar floats at the exact swept price, consumable by PB Backbone via input.source().
-sweep_bull_marker = show_sweep_markers and not na(sweep_bull_price) ? low  - sweep_marker_offset : na
-sweep_bear_marker = show_sweep_markers and not na(sweep_bear_price) ? high + sweep_marker_offset : na
+// One circle per sweep, offset off the breach bar's own high/low so it sits clear of
+// the candle. Bull = green circle below the bar (LOW swept); Bear = red circle above
+// (HIGH swept). Circles (not triangles) so they don't read as pivot-reversal.pine's
+// markers on a shared chart. Drawn as labels (not plotshape) so each can carry a
+// tooltip naming the pivot it swept — formation time + price.
+if show_sweep_markers and not na(sweep_bull_price)
+    label.new(bar_index, low - sweep_marker_offset, "●", style=label.style_none, textcolor=color.lime, size=size.small,
+         tooltip="Swept " + tf_label + " low " + str.tostring(sweep_bull_price, format.mintick) + (na(sweep_bull_time) ? "" : " · formed " + str.format_time(sweep_bull_time, "MM/dd HH:mm", TIMEZONE)))
+if show_sweep_markers and not na(sweep_bear_price)
+    label.new(bar_index, high + sweep_marker_offset, "●", style=label.style_none, textcolor=color.red, size=size.small,
+         tooltip="Swept " + tf_label + " high " + str.tostring(sweep_bear_price, format.mintick) + (na(sweep_bear_time) ? "" : " · formed " + str.format_time(sweep_bear_time, "MM/dd HH:mm", TIMEZONE)))
 
-plotshape(sweep_bull_marker, title="Sweep Bull Marker", style=shape.triangleup, location=location.absolute,
-     color=color.lime, size=size.small)
-plotshape(sweep_bear_marker, title="Sweep Bear Marker", style=shape.triangledown, location=location.absolute,
-     color=color.red,  size=size.small)
-
-plot(sweep_bull_price, "Pivot Sweep Bull", color.lime, display=display.data_window)
-plot(sweep_bear_price, "Pivot Sweep Bear", color.red,  display=display.data_window)
-// No heartbeat here — PB_PIVOT_REVERSAL liveness now comes from pivot-reversal.pine
+// No heartbeat here — PB_PIVOT_REVERSAL liveness comes from pivot-reversal.pine
 // (the 1m deployment). This indicator feeds Keryx no data, so it needs none.
 
 
