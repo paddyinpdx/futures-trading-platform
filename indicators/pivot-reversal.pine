@@ -1,5 +1,5 @@
 //@version=6
-import paddyinpdx/PBUtilsLib/74 as utils
+import paddyinpdx/PBUtilsLib/76 as utils
 indicator('PB Pivot Reversal', overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500)
 
 // ============================================================================
