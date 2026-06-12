@@ -1,5 +1,5 @@
 //@version=6
-import paddyinpdx/PBUtilsLib/72 as utils
+import paddyinpdx/PBUtilsLib/73 as utils
 indicator('PB Pivot Reversal', overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500)
 
 // ============================================================================
@@ -941,7 +941,7 @@ if showTable and barstate.islast and not visualOnly
     if showTradeSummary and array.size(g.closed) > 0
         gs = utils.gauge_stats(g.closed, countManageableAsScratch)
         gr := utils.render_summary(monitorTable, gr, gs, g.firstTradeTime, gSlPtsEff, gTpPtsEff, false)
-        gr := utils.render_list(monitorTable, gr, g.closed, 20, false, tradeListInput == 'Recent winners')
+        gr := utils.render_list(monitorTable, gr, g.closed, 20, false, tradeListInput == 'Recent winners', countManageableAsScratch)
         table.cell(monitorTable, 0, gr, '', bgcolor = dividerBg, text_size = size.small)
         table.cell(monitorTable, 1, gr, '', bgcolor = dividerBg, text_size = size.small)
         gr := gr + 1

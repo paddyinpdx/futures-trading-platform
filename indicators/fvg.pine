@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", overlay=true, max_boxes_count=500, max_lines_count=100, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/72 as utils
+import paddyinpdx/PBUtilsLib/73 as utils
 
 // PB FVG — unified FVG indicator: zone detection (FVGNEW/FVGFILL) + reversal
 // alerts (FVGREV) + an on-chart single-slot gauge trade engine (FVGREV/FVGCBO).
@@ -61,7 +61,9 @@ oppZoneMinDepth = input.float(15, "  Opp-zone min depth (pts)", group="Gates", m
 oppZoneMaxTags = input.int(2, "  Opp-zone max tags (block only if zone tagged ≤ this)", group="Gates", minval=0,
     tooltip="The opp-zone gate only blocks if the opposing zone's prior tag count is ≤ this. Default 2 = block while the zone's prior tag count is 0/1/2; a zone tagged more than that is treated as worn and no longer blocks. 0 = block only on the zone's FIRST tag (never tagged before); 1 = first or second. Set high (e.g. 99) for the old always-apply behavior. Sweep to test whether the gate should only apply on fresh opposing zones.")
 revLrcOppGate = input.bool(true, "LRC opp-band gate (gauge, FVGREV only): skip into opposing LRC band", group="Gates",
-    tooltip="Gauge-only: skip a reversal whose fill sits within 'min distance' of the OPPOSING LRC σ-band (short into the lower/long-bias band, long into the upper/short-bias band) — a HTF mean-reversion extreme it would fight. Default off. FVGREV reversals ONLY — FVGCBO (compression-breakout) bypasses every reversal gate (it has its own compression/structure gates + zone stop). Raw channel geometry (mid/dev/slope) is emitted on the FVGREV payload regardless, so Keryx can sweep the gate without a redeploy. Does not change detection / emitted alerts.")
+    tooltip="Gauge-only: skip a reversal whose fill sits within 'min distance' of the OPPOSING LRC σ-band (short into the lower/long-bias band, long into the upper/short-bias band) — a HTF mean-reversion extreme it would fight. Default off. FVGREV reversals ONLY (FVGCBO has its own LRC opp-band toggle below). Raw channel geometry (mid/dev/slope) is emitted on the FVGREV payload regardless, so Keryx can sweep the gate without a redeploy. Does not change detection / emitted alerts.")
+cboLrcOppGate = input.bool(false, "LRC opp-band gate (gauge, FVGCBO only): skip into opposing LRC band", group="Gates",
+    tooltip="Gauge-only: the SAME opposing-band proximity gate as the FVGREV LRC gate above, applied to FVGCBO (compression-breakout) takes — skip a long whose fill sits within reach of the upper/short-bias band, a short within reach of the lower/long-bias band. Reuses the approach/through distances + σ multiples below. Default off (FVGCBO otherwise keeps its own compression/structure gates + zone stop). Marker still drawn (orange when blocked); does not change detection / emitted alerts.")
 revLrcApproachDist = input.float(100, "  LRC approach-side distance (pts, 0=off)", group="Gates", minval=0, step=5,
     tooltip="Block reach on the APPROACHING side of the opposing band — fill on the trade-origin side moving INTO the band (short ABOVE the lower band / long BELOW the upper), price about to hit the mean-reversion extreme (the snapback setup). 0 = approaching side off. Independent of the through-side distance, so the two sides tune asymmetrically.")
 revLrcThroughDist = input.float(0, "  LRC through-side distance (pts, 0=off)", group="Gates", minval=0, step=5,
@@ -1426,13 +1428,19 @@ if barstate.isconfirmed and not visualOnly
                     log.info(">>> FILL TAKEN dir=-1 entry=" + str.tostring(fillPx, "#.##") + (not na(flipped) ? " (flip from long)" : ""))
             else if enableLogging
                 log.info(">>> FILL SKIPPED dir=-1 reason=" + (blockedBear ? (not takeableBear ? blockReasonBear + " [+same-dir]" : blockReasonBear) : "same-dir"))
-        // Compression-breakout (Phase A) fill — single-slot, green/red (long/short) triangle;
-        // the FVGCBO type lives in the tooltip (cbPendTip). Bypasses the reversal opp/dist gates
-        // (CB has its own gates). Takes only if the slot is free this bar (a reversal fill takes
-        // precedence) and Trade Direction allows it.
+        // Compression-breakout (Phase A) fill — single-slot, green/red (long/short) triangle,
+        // orange when LRC-blocked; the FVGCBO type lives in the tooltip (cbPendTip). Keeps its own
+        // compression/structure gates + zone stop; the optional LRC opp-band gate (cboLrcOppGate)
+        // is the one reversal gate it can share. Takes only if the slot is free this bar (a reversal
+        // fill takes precedence) and Trade Direction allows it.
         if cbPendDir != 0
-            g.marker(cbPendDir, cbPendDir == 1 ? color.green : color.red, na(cbPendTip) ? "" : cbPendTip, showTradeVisuals)
-            if not openedThisBar and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts)
+            cboLrcDist = cbPendDir == 1 ? lrcBullDist : lrcBearDist
+            cboLrcBlock = cboLrcOppGate and f_lrc_near(cboLrcDist, revLrcApproachDist, revLrcThroughDist)
+            cboBlockReason = cboLrcBlock ? (cbPendDir == 1 ? "Blocked: into opposing LRC upper band" : "Blocked: into opposing LRC lower band") : ""
+            cboBlocked = str.length(cboBlockReason) > 0
+            cboTip = cboBlocked ? cboBlockReason : (na(cbPendTip) ? "" : cbPendTip)
+            g.marker(cbPendDir, cboBlocked ? color.orange : (cbPendDir == 1 ? color.green : color.red), cboTip, showTradeVisuals)
+            if not openedThisBar and not cboBlocked and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts)
                 cbZoneDist = cbPendDir == 1 ? fillPx - (cbPendStop - cbStopBuffer) : (cbPendStop + cbStopBuffer) - fillPx
                 cbSl = (not cbUseSpecificStop or na(cbPendStop) or cbZoneDist <= 0) ? slPoints : math.min(slPoints, cbZoneDist)
                 flipped = g.open(cbPendDir, fillPx, bar_index, cbPendTime, cbPendTvid, cbPendZoneTvid, "FVGCBO", false, cbSl, showTradeVisuals)
@@ -1442,7 +1450,7 @@ if barstate.isconfirmed and not visualOnly
                 if enableLogging
                     log.info(">>> CB FILL TAKEN dir=" + str.tostring(cbPendDir) + " entry=" + str.tostring(fillPx, "#.##") + " slPts=" + str.tostring(g.slPts, "#.##") + " zoneBoundary=" + str.tostring(cbPendStop, "#.##") + (not na(flipped) ? " (flip)" : ""))
             else if enableLogging
-                log.info(">>> CB FILL SKIPPED dir=" + str.tostring(cbPendDir) + " reason=" + (openedThisBar ? "slot-taken" : "same-dir"))
+                log.info(">>> CB FILL SKIPPED dir=" + str.tostring(cbPendDir) + " reason=" + (cboBlocked ? cboBlockReason : openedThisBar ? "slot-taken" : "same-dir"))
             cbPendDir := 0
         pendBull := false
         pendBear := false
@@ -2154,7 +2162,7 @@ if barstate.islast and not na(monitorTable) and not visualOnly
     if showTradeSummary and not na(g.firstTradeTime)
         rowCursor := utils.render_summary(monitorTable, rowCursor, utils.gauge_stats(g.closed, countManageableAsScratch), g.firstTradeTime, slPoints, tpPoints, true)
         if showWorstTrades
-            rowCursor := utils.render_worst(monitorTable, rowCursor, g.closed, 20, true)
+            rowCursor := utils.render_worst(monitorTable, rowCursor, g.closed, 20, true, countManageableAsScratch)
 
     // Zone+trade sections, emitted NEWEST-FIRST by event time. Section ids: 0 forming,
     // 1 pending-fill, 2 closed, 3 active, 4 pending-bull, 5 pending-bear, 6 formed-summary.
