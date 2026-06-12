@@ -299,6 +299,7 @@ class TradeRepository(BaseRepository):
             ta.tv_alert_message,
             ta.alert_tvid,
             ta.zone_tvid,
+            ta.metadata as alert_metadata,
             ibkr_truth.ibkr_realized_pnl_dollars,
             ibkr_truth.ibkr_commission_dollars,
             ibkr_truth.ibkr_fill_count,

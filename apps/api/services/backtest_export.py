@@ -247,6 +247,78 @@ def _get_trade_source(trade: TradeRowWithContext) -> str:
     return str(src)
 
 
+# FVG* trailing-JSON fields surfaced as Trades-sheet columns (after Anomalies),
+# so win rate can be sliced by any of them via the sheet's autofilter.
+_FVG_META_HEADERS = [
+    "was_ec",
+    "gated",
+    "gate_reason",
+    "zone_size",
+    "confirm_rel_vol",
+    "slope_deg",
+    "zone_age_min",
+    "b1_body_ratio",
+    "break_atr",
+    "brk_rel_vol",
+]
+
+
+def _fvg_meta_values(metadata: JsonValue) -> list[object]:
+    """Ordered values for _FVG_META_HEADERS. Missing keys → "" (blank cell).
+    zone_size is derived from zone_high − zone_low."""
+    from utils.transformers import safe_jsonb
+
+    m = safe_jsonb(metadata) or {}
+    zlow, zhigh = m.get("zone_low"), m.get("zone_high")
+    zsize: object = (
+        round(float(zhigh) - float(zlow), 1)
+        if isinstance(zlow, (int, float)) and isinstance(zhigh, (int, float))
+        else ""
+    )
+
+    def g(k: str) -> object:
+        v = m.get(k)
+        return "" if v is None else v
+
+    return [
+        g("was_ec"),
+        g("gated"),
+        g("gate_reason"),
+        zsize,
+        g("confirm_rel_vol"),
+        g("slope_deg"),
+        g("zone_age_min"),
+        g("b1_body_ratio"),
+        g("break_atr"),
+        g("brk_rel_vol"),
+    ]
+
+
+def _fvg_flag_wr_rows(trades: list[TradeRowWithContext]) -> list[tuple[str, float, str]]:
+    """(label, win_rate_fraction, fmt) rows for boolean FVG* flags — surfaced in the
+    headline stats block so 'WR by was_ec / gated' needs no pivot."""
+    from collections import defaultdict
+
+    from utils.transformers import safe_jsonb
+
+    buckets: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # key -> [wins, total]
+    for t in trades:
+        m = safe_jsonb(t.get("alert_metadata")) or {}
+        pnl = float(t.get("pnl_points", 0) or 0)
+        for flag in ("was_ec", "gated"):
+            if flag in m:
+                b = buckets[f"{flag}={m[flag]}"]
+                b[1] += 1
+                if pnl > 0:
+                    b[0] += 1
+    rows: list[tuple[str, float, str]] = []
+    for key in sorted(buckets):
+        wins, n = buckets[key]
+        if n > 0:
+            rows.append((f"WR {key} (n={n})", wins / n, "0.0%"))
+    return rows
+
+
 def _build_trades_sheet(
     ws: Worksheet,
     trades: list[TradeRowWithContext],
@@ -276,6 +348,7 @@ def _build_trades_sheet(
         "Max DD (pts)",
         "Peak P&L (pts)",
         "Anomalies",
+        *_FVG_META_HEADERS,
     ]
 
     for col, header in enumerate(headers, 1):
@@ -332,6 +405,10 @@ def _build_trades_sheet(
         )
         ws.cell(row=row_idx, column=15, value=round(float(trade.get("peak_pnl_pts", 0) or 0), 2))
 
+        # FVG* metadata columns (17+), one per _FVG_META_HEADERS entry.
+        for j, mval in enumerate(_fvg_meta_values(trade.get("alert_metadata"))):
+            ws.cell(row=row_idx, column=17 + j, value=mval).font = _DEFAULT_FONT
+
         # Anomaly flagging
         if anomaly_report and trade_id in anomaly_report.flagged_trade_ids:
             anomaly_types = [
@@ -347,7 +424,9 @@ def _build_trades_sheet(
         ws.sheet_properties.tabColor = "C62828"
     ws.freeze_panes = "A2"
 
-    tbl_col = 19  # column for stats/charts area (right of trade data + anomaly cols)
+    # Stats/charts area sits right of trade data + anomaly + FVG-metadata cols
+    # (16 base cols + len(_FVG_META_HEADERS)), with a 2-col gap.
+    tbl_col = 16 + len(_FVG_META_HEADERS) + 3
     side_panel_start = 1
 
     # --- Headline Stats (yellow background, above charts) ---
@@ -367,6 +446,7 @@ def _build_trades_sheet(
             ("Avg Loss", _num(summary.get("avg_loss_dollars", 0)), _CURRENCY_FMT),
             ("Profit Factor", _num(summary.get("profit_factor", 0)), None),
         ]
+        stats_rows.extend(_fvg_flag_wr_rows(trades))
         for i, (label, value, fmt) in enumerate(stats_rows):
             r = side_panel_start + i
             lbl_cell = ws.cell(row=r, column=stats_col, value=label)
@@ -1468,18 +1548,47 @@ def _build_exits_charts(
 
 
 def _build_config_sheet(ws: Worksheet, config: Mapping[str, JsonValue]) -> None:
-    """Build the Config sheet with flattened key-value pairs from config_snapshot."""
+    """Build the Config sheet showing the EFFECTIVE config a run used.
+
+    config_snapshot stores the base profile plus a separate `_settings_override`
+    sub-tree (what the backtest request changed). Rather than dump both — which
+    leaves the base `management.*` row showing the profile value while the real,
+    overridden value hides in a `_settings_override.*` row at the bottom — we
+    deep-merge the override onto the base and flatten the result, so each setting
+    appears once with the value actually used, marked if a run override changed it.
+    """
+    from utils.dict_utils import deep_merge
+
     bold = _BOLD
+
+    base = {k: v for k, v in config.items() if k != "_settings_override"}
+    raw_override = config.get("_settings_override")
+    override: dict[str, JsonValue] = raw_override if isinstance(raw_override, dict) else {}
+    effective = deep_merge(base, override) if override else base
+
+    # Leaf keys (dot-notation) the run override carried — marks them on the
+    # effective rows. Per-run modalities (e.g. disallow_gated_trade_alerts) ride
+    # in here every run, which is expected: the mark reads as "set per run".
+    ov_flat: list[tuple[str, str]] = []
+    _flatten_dict(override, "", ov_flat)
+    overridden_keys = {k for k, _ in ov_flat}
 
     ws.cell(row=1, column=1, value="Setting").font = bold
     ws.cell(row=1, column=2, value="Value").font = bold
+    ws.cell(row=1, column=3, value="Overridden").font = bold
+
+    override_fill = PatternFill(start_color="FFF3CD", end_color="FFF3CD", fill_type="solid")
 
     flat: list[tuple[str, str]] = []
-    _flatten_dict(config, "", flat)
+    _flatten_dict(effective, "", flat)
 
     for row_idx, (key, value) in enumerate(flat, 2):
         ws.cell(row=row_idx, column=1, value=key)
         ws.cell(row=row_idx, column=2, value=value)
+        if key in overridden_keys:
+            ws.cell(row=row_idx, column=3, value="✓ run override")
+            for ci in (1, 2, 3):
+                ws.cell(row=row_idx, column=ci).fill = override_fill
 
     _auto_column_width(ws)
     ws.freeze_panes = "A2"

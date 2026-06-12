@@ -228,6 +228,7 @@ class TradeRowWithContext(TradeRow):
     qualification_trace: Optional[JsonValue]
     alert_source: Optional[str]
     tv_alert_message: Optional[str]
+    alert_metadata: Optional[JsonValue]  # trade_alerts.metadata (FVG* trailing JSON)
 
 
 class TradePnlRow(TypedDict):
