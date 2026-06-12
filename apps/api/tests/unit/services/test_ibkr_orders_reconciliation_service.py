@@ -370,6 +370,60 @@ class TestProcessErrorEventBranches:
         push.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_restart_validation_noise_321_persists_without_push(self, db, monkeypatch):
+        """IB Gateway's daily re-auth emits a spurious code-321 "Group name
+        cannot be null" for non-FA accounts (witnessed 2026-06-11, reqId 1412).
+        This path defers to classify(), so the RESTART_VALIDATION_NOISE policy
+        suppresses the push here too — guards against the 058e217d drift where
+        only the classifier was patched and this path kept paging."""
+        ibkr = _make_minimal_ibkr()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        msg = "Error validating request.-'bh' : cause - Group name cannot be null"
+        await reconciler._process_error_event(req_id=1412, error_code=321, error_string=msg)
+
+        rows = await _read_ibkr_errors(db, ibkr_order_id=1412)
+        assert len(rows) == 1
+        assert rows[0]["ibkr_error_code"] == 321
+        assert rows[0]["ibkr_error_message"] == msg
+        push.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_other_321_cause_still_pushes(self, db, monkeypatch):
+        """A 321 whose message is NOT the group-name artifact is a genuine
+        validation rejection — classify() routes it to UNKNOWN, so this path
+        still fires priority-2."""
+        ibkr = _make_minimal_ibkr()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+        )
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        await reconciler._process_error_event(
+            req_id=1413,
+            error_code=321,
+            error_string="Error validating request.-'xy' : cause - something real",
+        )
+
+        rows = await _read_ibkr_errors(db, ibkr_order_id=1413)
+        assert len(rows) == 1
+        assert rows[0]["ibkr_error_code"] == 321
+        push.assert_called_once()
+
+    @pytest.mark.asyncio
     async def test_real_rejection_persists_and_pushes(self, db, monkeypatch):
         """Code outside the benign / informational sets with an
         order-scoped req_id is a genuine rejection — persists AND fires

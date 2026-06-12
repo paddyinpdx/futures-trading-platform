@@ -25,6 +25,7 @@ from brokers.ibkr.client import IBKRClient
 from repositories.ibkr_errors import IbkrErrorRepository
 from repositories.ibkr_orders import IbkrOrdersRepository
 from repositories.keryx_orders import KeryxOrdersRepository
+from services.ibkr_events import classify
 from services.pushover_service import send_push
 from utils.logger import log_error, log_info, log_warning
 
@@ -38,13 +39,6 @@ PENDING_TIMEOUT_SECONDS = 30
 # IBKR codes >=2000 are informational (farm status, heartbeats); <2000 are
 # real errors/rejections worth logging and paging.
 INFORMATIONAL_CODE_FLOOR = 2000
-# Order-scoped codes that are NORMAL lifecycle events, not rejections.
-# IBKR fires these on every bracket-cascade cancel, every operator cancel
-# via TWS/UI, every session-end cleanup, every Keryx-issued close.
-# They get persisted to ibkr_errors for audit but DO NOT page — they were
-# generating priority-2 pushes for routine trade-close cleanups.
-#   202: "Order Canceled - reason: ..."
-BENIGN_ORDER_EVENT_CODES: frozenset[int] = frozenset({202})
 
 
 class IBKROrdersReconciliationService:
@@ -288,15 +282,17 @@ class IBKROrdersReconciliationService:
         except Exception as e:  # noqa: BLE001 — log but continue to push path
             log_error(f"errorEvent: append to ibkr_errors failed: {e}")
 
-        # Skip the priority-2 push for benign lifecycle codes (e.g., 202
-        # "Order Canceled" fires on every bracket-cascade cancel after a SL
-        # or TP fill, every operator cancel via TWS/UI, every session-end
-        # cleanup — none of which are rejections) and for any message
-        # IBKR explicitly prefixes with "Warning:" (e.g., code 399 advisory
-        # notices about routing / venue / order-attribute adjustments). The
-        # audit row was already written above; only the phone alarm is
-        # suppressed.
-        if int(error_code) in BENIGN_ORDER_EVENT_CODES or "Warning:" in error_string:
+        # Defer the push decision to the shared classifier so this path and
+        # ibkr_events.record_ibkr_event stay in lockstep. classify() suppresses
+        # the priority-2 push (push_priority is None) for benign lifecycle codes
+        # (202 "Order Canceled" on every bracket-cascade/operator cancel), any
+        # "Warning:" advisory (e.g. code 399), and the spurious 321 "Group name
+        # cannot be null" that IB Gateway emits on its daily re-auth. The audit
+        # row was already written above; only the phone alarm is suppressed.
+        # (This path is pre-migration to record_ibkr_event; sharing classify()
+        # is the interim fix that stops the two benign-filters from drifting —
+        # the drift that re-paged 321 after 058e217d only patched the classifier.)
+        if classify(int(error_code), error_string).push_priority is None:
             log_info(
                 f"errorEvent (benign): code={error_code} reqId={req_id} "
                 f"msg={error_string!r} — logged to ibkr_errors, push suppressed"
