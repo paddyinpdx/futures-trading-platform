@@ -45,14 +45,15 @@ def push(monkeypatch):
 class TestProfitMilestones:
     @pytest.mark.asyncio
     async def test_no_push_below_first_threshold(self, push):
-        await _service()._check_profit_milestones(_trade(entry=20000.0), "MNQ", 20100.0)  # +100
+        await _service()._check_profit_milestones(_trade(entry=20000.0), "MNQ", 20050.0)  # +50
         push.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_fires_p1_with_bypass_at_first_milestone(self, push):
-        await _service()._check_profit_milestones(_trade(entry=20000.0), "MNQ", 20150.0)  # +150
+        await _service()._check_profit_milestones(_trade(entry=20000.0), "MNQ", 20100.0)  # +100
         push.assert_awaited_once()
         kwargs = push.await_args.kwargs
+        assert "+100 pts" in kwargs["title"]
         assert kwargs["priority"] == 1
         assert kwargs["bypass_quiet_downgrade"] is True
         assert kwargs["channel"] == "trades"

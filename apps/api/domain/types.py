@@ -407,7 +407,7 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     alert_candle_close: float  # Alert candle close
 
     confirm_time: str  # HH:MM in PT (FVGREV, e.g. "09:45") or ISO datetime (REV legacy)
-    # Alert-origin zone bounds (currently FVGREV payload fields 5/6).
+    # Alert-origin zone bounds (now in the FVGREV/FVGCBO trailing JSON).
     # Read by the zone-anchored SL mode.
     zone_low: float
     zone_high: float
@@ -426,20 +426,22 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     zone_age_min: int
 
     # FVGREV/FVGCBO trailing-JSON enrichment (fvg.pine f_rev_json / f_cbo_json).
-    # Pure-detector gate inputs + Excel/BT reporting; the indicator never gates on
-    # them — Keryx applies them as sweepable gates. All optional (pre-JSON
-    # payloads omit them).
+    # Gate INPUTS (nearest_opp_*, zone_dist, lrc_*, slope_deg, …) stay sweepable by
+    # Keryx; `gated`/`gate_reason` are the indicator's own gate verdict (the on-chart
+    # yellow triangle) → Keryx requires approval for a gated FVGREV (operator may
+    # override). All optional (pre-JSON payloads omit them).
+    gated: bool  # FVGREV: indicator would have blocked this confirm (→ approval-required)
+    gate_reason: str  # FVGREV: blocking gate(s): opp_zone / lrc_opp_band / zone_dist
     was_ec: bool  # FVGREV: reversal was early-confirm-seeded (the EC discriminator)
     extreme: float  # FVGREV: zone penetration / MAE proxy (recovered p[4])
     zone_dist: float  # confirm vs engaged-zone near edge (FVGREV) / breakout context
-    zone_height: float  # zone_high - zone_low
     nearest_same_dist: float  # distance to nearest same-direction zone at confirm
     nearest_opp_dist: float  # distance to nearest opposing zone in the path (opp-zone gate)
     nearest_opp_depth: float  # height of that opposing zone (opp-zone gate)
     slope_deg: float  # FVGREV: 8-EMA slope (deg) at confirm — trend context
     confirm_rel_vol: float  # FVGREV: confirm-bar volume / rolling baseline
-    # FVGCBO compression/breakout structural inputs
-    zone_boundary: float  # near zone boundary for the structural stop (supply bottom / demand top)
+    # FVGCBO compression/breakout structural inputs (the near zone edge for the
+    # structural stop is derivable: dir==long ? zone_high : zone_low).
     b1_body_ratio: float  # coil mean body / ATR — compression gate input
     b1_range_ratio: float  # coil range / ATR — compression gate input
     break_atr: float  # close past coil edge in ATR — breakout freshness gate input

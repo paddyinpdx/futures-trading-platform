@@ -291,7 +291,10 @@ class TestTradeAlertBackwardCompat:
     """Legacy trade alert messages without TVID must parse identically."""
 
     def test_fvgrev_legacy(self):
-        msg = "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
+        msg = (
+            "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|09:45|654321|1H|final|5|"
+            '{"zone_low":6875.0,"zone_high":6900.0}'
+        )
         result = parse_trade_alert(msg)
         assert result["source"] == "FVGREV"
         assert result["ticker"] == "SPX"
@@ -299,7 +302,7 @@ class TestTradeAlertBackwardCompat:
         assert result["price"] == pytest.approx(6911.5)
         assert result["metadata"]["confirm_time"] == "09:45"
         assert result["metadata"].get("tvid") is None
-        # Zone bounds (payload fields 5/6) surfaced for zone-anchored SL.
+        # Zone bounds now arrive via the trailing JSON.
         assert result["metadata"]["zone_low"] == 6875.0
         assert result["metadata"]["zone_high"] == 6900.0
 
@@ -313,7 +316,10 @@ class TestTradeAlertWithTvid:
     """Trade alerts with TVID (field 2) must parse correctly."""
 
     def test_fvgrev_with_tvid(self):
-        msg = "FVGREV|192837|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
+        msg = (
+            "FVGREV|192837|SPX|bullish|6911.5|Demand zone reversal|6905|09:45|654321|1H|final|5|"
+            '{"zone_low":6875.0,"zone_high":6900.0}'
+        )
         result = parse_trade_alert(msg)
         assert result["source"] == "FVGREV"
         assert result["ticker"] == "SPX"
@@ -321,7 +327,7 @@ class TestTradeAlertWithTvid:
         assert result["price"] == pytest.approx(6911.5)
         assert result["metadata"]["confirm_time"] == "09:45"
         assert result["metadata"]["tvid"] == "192837"
-        # Zone bounds (payload fields 5/6) surfaced for zone-anchored SL.
+        # Zone bounds now arrive via the trailing JSON.
         assert result["metadata"]["zone_low"] == 6875.0
         assert result["metadata"]["zone_high"] == 6900.0
         # FVGREV EXTREME field (formerly stored as fvgrev_invalid_price) is no
@@ -382,19 +388,19 @@ class TestZoneTvidField:
     """parse_trade_alert() populates zone_tvid for FVGREV from last pipe field."""
 
     def test_fvgrev_zone_tvid_extracted(self):
-        msg = "FVGREV|192837|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45|654321"
+        msg = "FVGREV|192837|SPX|bullish|6911.5|Demand zone reversal|6905|09:45|654321|1H|final|5"
         result = parse_trade_alert(msg)
         assert result["zone_tvid"] == "654321"
 
-    def test_fvgrev_no_zone_tvid_when_last_field_not_six_digits(self):
-        """Legacy FVGREV messages without zone TVID should have no zone_tvid."""
-        msg = "FVGREV|192837|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
+    def test_fvgrev_no_zone_tvid_when_field_not_six_digits(self):
+        """A non-TVID in the zone_tvid slot → no zone_tvid."""
+        msg = "FVGREV|192837|SPX|bullish|6911.5|Demand zone reversal|6905|09:45|notanid|1H|final|5"
         result = parse_trade_alert(msg)
         assert result.get("zone_tvid") is None
 
     def test_fvgrev_legacy_no_tvid_no_zone_tvid(self):
-        """Very old FVGREV messages without any TVID."""
-        msg = "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
+        """FVGREV without any TVID (alert or zone)."""
+        msg = "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|09:45|notanid|1H|final|5"
         result = parse_trade_alert(msg)
         assert result.get("alert_tvid") is None
         assert result.get("zone_tvid") is None

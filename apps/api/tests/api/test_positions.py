@@ -855,7 +855,7 @@ class TestZoneTvidInClosedTrades:
             "FVGREV",
             "bearish",
             Decimal("25748.50"),
-            "FVGREV|574800|MNQ1!|bearish|25748.5|Supply zone reversal|25701|25641|25851|10:00|969600",
+            "FVGREV|574800|MNQ1!|bearish|25748.5|Supply zone reversal|25701|10:00|969600|1H|final|5",
             "574800",
             "969600",
         )

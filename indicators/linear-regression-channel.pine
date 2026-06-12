@@ -2,76 +2,88 @@
 // © LonesomeTheBlue (linreg channel base) — reversal kernel + restructure by PB
 
 //@version=6
-import paddyinpdx/PBUtilsLib/56 as utils
+import paddyinpdx/PBUtilsLib/72 as utils
 indicator('PB Linear Regression Channel', overlay = true, max_bars_back = 5000, max_lines_count = 300, max_labels_count = 300)
 
 // ============================================================================
 // PARADIGM (mirrors fvg.pine)
 // ============================================================================
 // Deploy on a 1m chart for accurate alerts. The linreg channel is computed at
-// the configured Source Timeframe (default 1H) via request.security — exactly
-// how fvg.pine pulls its HTF FVG zones. The raw LRCTAG band-tag alert fires on
-// the source-TF bar close (parity with the old native-1H indicator). The
-// reversal confirmation runs on 1m sub-bars via the shared PBUtilsLib reversal
-// kernel (same EMA-2/2 machine FVGREV uses) and emits a SEPARATE confirmed
-// reversal alert (dual-fire). Viewing on higher TFs still works (coarser);
-// real alerts come from the 1m deployment.
-// Spec: plans/htfmr-to-pine-reversal-mechanism.md
+// the configured Source Timeframe (default 1H) by DETERMINISTIC chart-bar
+// aggregation — f_htf_bar builds the closed source bars from chart bars and
+// f_lin_channel regresses over them — NOT request.security, so historical ==
+// replay == live (the determinism rebuild). The raw LRCTAG band-tag alert fires
+// on the source-TF bar close. The reversal confirmation runs the shared
+// PBUtilsLib EMA-2/2 kernel (same machine FVGREV uses) on NATIVE CHART BARS — not
+// a 1m sub-bar loop — and emits a SEPARATE confirmed reversal alert (dual-fire).
+// On 1H+ charts the indicator is visual-only (channel + σ-bands); real alerts
+// come from the 1m deployment.
+// Spec: plans/htfmr-to-pine-reversal-mechanism.md,
+//       plans/lrc-pivot-determinism-rebuild.md
 
 // ============================================================================
 // INPUTS
 // ============================================================================
-src = input(defval = close, title = 'Source')
-lenInput = input.int(defval = 0, title = 'Length', minval = 0, tooltip = '0 = ticker default (NQ 100, ES 120). Set >0 to override.')
-devlen = input.float(defval = 2., title = 'Deviation', minval = 0.1, step = 0.1)
-srcTfInput = input.timeframe(defval = '60', title = 'Source Timeframe', options = ['15', '30', '60', '240'], group = 'Source', tooltip = 'TF the linreg channel is computed on. Deploy the indicator on a 1m chart; this drives the channel + raw LRCTAG via request.security, and the reversal kernel runs on 1m sub-bars.')
+// ---- LRC Channel ----
+src = input(defval = close, title = 'Source', group = 'LRC Channel')
+lenInput = input.int(defval = 0, title = 'Length', minval = 0, tooltip = '0 = default 100 (matches fvg.pine LRC channel). Set >0 to override.', group = 'LRC Channel')
+devlen = input.float(defval = 2., title = 'Deviation', minval = 0.1, step = 0.1, group = 'LRC Channel')
+srcTfInput = input.timeframe(defval = '60', title = 'Source Timeframe', options = ['15', '30', '60', '240'], group = 'LRC Channel', tooltip = 'TF the linreg channel is computed on. Deploy the indicator on a 1m chart; this drives the channel + raw LRCTAG via deterministic chart-bar aggregation (f_htf_bar), and the reversal kernel runs on the native chart bars.')
+withMultInput = input.float(defval = 1.5, title = 'With-trend σ', minval = 0.1, step = 0.1, group = 'LRC Channel', tooltip = 'σ multiple for the TREND-SIDE band (the band price grinds along — upper in an uptrend, lower in a downtrend), where price overextends WITH the trend. Tight (1.5) since price rides it. Matches fvg.pine LRC with-trend σ.')
+againstMultInput = input.float(defval = 3.0, title = 'Counter-trend σ', minval = 0.1, step = 0.1, group = 'LRC Channel', tooltip = 'σ multiple for the COUNTER-TREND band (the pullback side — lower in an uptrend, upper in a downtrend). Wide (3.0): a counter-trend extreme has to stretch further to count. Matches fvg.pine LRC counter-trend σ.')
 
-extendit = input(defval = true, title = 'Extend Lines')
-showfibo = input(defval = true, title = 'Show Fibonacci Levels')
-upcol = input.color(defval = color.green, title = 'Up/Down Trend Colors', inline = 'trcols')
-dncol = input.color(defval = color.red, title = '', inline = 'trcols')
-widt = input(defval = 2, title = 'Line Width')
-trigger_dot_width = input.int(defval = 2, title = 'Trigger Dot Size', minval = 1)
+// ---- Reversal Detection ----
+revWidthInput = input.float(50.0, 'Invalidation Distance (MNQ pts)', minval = 10, maxval = 500, group = 'Reversal Detection', tooltip = 'How far past the band-tag price the far edge sits, in MNQ points (scaled ÷2.5 to MES on an MES chart). If price runs this far beyond the tag before the reversal confirms, the setup invalidates. The near edge = the tag price itself; tracking begins immediately, the reclaim does the confirming.')
+confirmBreachInput = input.float(5.0, 'Confirm breach (MNQ pts)', minval = 0, step = 1, group = 'Reversal Detection', tooltip = 'Buy/sell-stop confirm: once price first closes back across the 8-EMA (arming the setup at that candle’s extreme), the reversal confirms the instant price breaches that extreme by this many MNQ points (scaled ÷2.5 to MES). Entry is booked AT that stop level — a precise fill, instead of waiting for a close beyond and filling at the next bar’s open.')
+tradeDirection = input.string('Longs only', 'Trade Direction', options = ['Both', 'Longs only', 'Shorts only'], group = 'Reversal Detection', tooltip = 'Which LRCTAG reversals can confirm + fire. Both = either side; Longs only (default) = lower-band tags (long setups) only; Shorts only = upper-band tags (short setups) only. NOTE: unlike fvg (where Trade Direction filters only the gauge take), this gates alert emission — a filtered side fires no LRCTAG webhook at all.')
 
-withMultInput = input.float(defval = 0., title = 'With-trend σ (overextension)', minval = 0., step = 0.1, group = 'Alerts', tooltip = '0 = ticker default (NQ 1.5, ES 1.6). Set >0 to override. ES grinds its with-trend band more than NQ, so it needs a wider σ to calm the overextension flood.')
-againstMultInput = input.float(defval = 0., title = 'Counter-trend σ (pullback)', minval = 0., step = 0.1, group = 'Alerts', tooltip = '0 = ticker default (NQ 3.0, ES 2.5). Set >0 to override.')
-debug = input.bool(defval = true, title = 'Debug: show trigger dots', group = 'Alerts')
+// ---- Trade Management ----
+slPoints = input.float(130, 'Stop Loss (pts)', minval = 5, step = 5, group = 'Trade Management', tooltip = 'Fixed stop distance for the simulated LRCTAG trade, in MNQ points (scaled ÷2.5 to MES). Seeded from the validated FVGREV default. No trailing stop.')
+tpPoints = input.float(600, 'Take Profit (pts)', minval = 5, step = 5, group = 'Trade Management', tooltip = 'Fixed take-profit distance for the simulated LRCTAG trade, in MNQ points (scaled ÷2.5 to MES).')
+beAfterInput = input.float(85, 'Break-even after (pts, 0=off)', minval = 0, step = 5, group = 'Trade Management', tooltip = 'Once the trade has been in profit by this many MNQ points (scaled ÷2.5 to MES), move the stop to entry (break-even). LRCTAG is mean-reversion — it should pull away from entry quickly or it is probably failing, so a give-back to entry exits flat instead of turning into a loss. 0 = off. Books as a scratch (0 pts) in the W/S/L tally.')
+
+// ---- Alerts ----
 alertOnRawTag = input.bool(defval = false, title = 'Fire raw LRCTAG webhook on band tag', group = 'Alerts', tooltip = 'On the source-TF bar close where price tags a σ-band, fire the raw LRCTAG webhook (context/TTS). Off by default: it fires before the pending heads-up and confirmed reversal and shows as a redundant tts_only row on the Alerts page. The pending + confirmed alerts carry the full LRCTAG lifecycle (matching FVGREV cadence). Turn on if you want the band-tag heads-up before confirmation.')
+alertOnPending = input.bool(true, 'Fire pending alert on setup', group = 'Alerts')
+use_csv_logging = input.bool(false, 'Generate CSV for Backfill', group = 'Alerts', tooltip = 'When on, every LRCTAG fire (raw tag AND confirmed reversal) is also written to Pine Logs in the format consumed by the Keryx CSV backfill tool.')
 
-// ---- Reversal (EMA-2/2 confirmation) ----
-revWidthInput = input.float(20.0, 'Invalidation Distance (MES base pts)', minval = 5, maxval = 200, group = 'Reversal', tooltip = 'How far past the band-tag price the far edge sits, in MES base points (auto-scaled 2.5x for NQ → 20 MES = 50 NQ). If price runs this far beyond the tag before the EMA-2/2 reversal confirms, the setup invalidates. (The near edge = the tag price itself; tracking begins immediately, EMA-2/2 does the confirming.)')
-confirmSidesInput = input.string('both', 'Confirm Sides', options = ['upper', 'lower', 'both'], group = 'Reversal', tooltip = 'Which band tags can produce a confirmed reversal. both (default) = either side; upper = short setups on overextension into trend; lower = long setups.')
-slopeWithTrend = input.bool(false, 'Require slope-with-trend', group = 'Reversal', tooltip = 'When on, an upper-band confirm requires a bull slope and a lower-band confirm a bear slope (the canonical LRC overextension setup). Matches shipped HTFMR LRCTAG filter.')
-alertOnPending = input.bool(true, 'Fire pending alert on setup', group = 'Reversal')
-showTable = input.bool(true, 'Show Status Table', group = 'Reversal')
-tablePosInput = input.string('Bottom Left', 'Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Reversal')
-showHistAlerts = input.bool(false, 'Show Historical Alerts', group = 'Reversal', tooltip = 'Add a second table listing the last 20 confirmed LRCTAG reversals (time · direction@entry · TVID), newest first. Meant for the 1m chart, where the reversal feed is complete — the history is incomplete/unreliable on 1H+ charts for the same reason the σ/Σ markers are (the 1m sub-bar feed is truncated above 1m).')
-histTablePosInput = input.string('Bottom Right', 'History Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Reversal')
-showOutcomeMarkers = input.bool(true, 'Show Outcome Markers', group = 'Reversal', tooltip = 'Per-trigger markers that evolve as the setup resolves, for scanning historical outcomes. Position = direction (above bar = short, below = long). Case = lifecycle: lowercase σ = not yet confirmed, uppercase Σ = confirmed trade alert. Color = state: dim dir-color σ = triggered; bright dir-color Σ = confirmed; light-blue σ = invalidated before confirm; orange Σ = invalidated after confirm without ever reaching the MFE threshold (a dud).')
-mfeThreshInput = input.float(20.0, 'Outcome MFE Threshold (MES base pts)', minval = 1, group = 'Reversal', tooltip = 'Max-favorable-excursion a confirmed alert must reach (auto-scaled 2.5x for NQ) to NOT be flagged orange when later invalidated. 20 MES = 50 NQ.')
+// ---- Display ----
+extendit = input(defval = true, title = 'Extend Lines', group = 'Display')
+showfibo = input(defval = true, title = 'Show Fibonacci Levels', group = 'Display')
+upcol = input.color(defval = color.green, title = 'Up/Down Trend Colors', inline = 'trcols', group = 'Display')
+dncol = input.color(defval = color.red, title = '', inline = 'trcols', group = 'Display')
+widt = input(defval = 2, title = 'Line Width', group = 'Display')
+trigger_dot_width = input.int(defval = 2, title = 'Trigger Dot Size', minval = 1, group = 'Display')
+debug = input.bool(defval = true, title = 'Debug: show trigger dots', group = 'Display')
+showTable = input.bool(true, 'Show Status Table', group = 'Display')
+tablePosInput = input.string('Top Right', 'Main Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Display')
+showHistAlerts = input.bool(false, 'Show Historical Alerts', group = 'Display', tooltip = 'Add a second table listing the last 20 confirmed LRCTAG reversals (time · direction@entry · TVID), newest first. Meant for the 1m chart, where the kernel runs at its finest granularity — the history is coarser on 5m–30m charts and suppressed entirely on 1H+ (visual-only), for the same reason the σ/Σ markers are.')
+histTablePosInput = input.string('Bottom Right', 'History Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Display')
+showOutcomeMarkers = input.bool(true, 'Show Outcome Markers', group = 'Display', tooltip = 'Per-trigger lifecycle markers at each setup. Position = direction (above bar = short, below = long). Case = lifecycle: lowercase σ = not yet confirmed, uppercase Σ = confirmed trade alert. Color: dim dir-color σ = triggered; bright dir-color Σ = confirmed (stays through a later far-edge invalidation); light-blue σ = invalidated before confirm. Trade outcome (win/loss pts) is shown by the gauge entry→exit line + P&L chip, not the marker.')
+showTradeVisuals = input.bool(true, 'Show trade-alert visuals (triangles / lines / chips)', group = 'Display', tooltip = 'Draw the simulated LRCTAG trades: active entry/SL/TP lines plus the dotted open-to-close line and signed-pts chip per closed trade. The σ/Σ outcome markers are the detection layer; this is the trade layer. Turn off if the chart gets busy.')
+showTradeSummary = input.bool(true, 'Show trade summary (P&L / win rate / exits)', group = 'Display', tooltip = 'Render the trade summary (P&L / win-rate / exit tally / peak-survival) + the 20 worst trades at the top of the status table (one combined table). Same block fvg renders for FVGREV.')
+countManageableAsScratch = input.bool(true, 'Count losses as scratches that I could have managed', group = 'Display', tooltip = 'When on (default), a manageable give-back loss — a stop-out that was in profit during your awake hours (05:59–21:59 PT) and that failed while you were awake (a loss while asleep is legit) — books as a $0 SCRATCH instead of a loss: out of P&L (assumed break-even under hand management), into the S bucket in the win/loss tally. The close chip turns yellow, marking where it would have ended unmanaged. Off = count it as a normal loss (chip not recolored). Win-rate % is unchanged (scratches sit in its denominator); P&L + W/S/L are what move.')
+
 // ---- Logging ----
 enableLogging = input.bool(false, 'Debug Logging', group = 'Logging', tooltip = 'Emit log.info on every reversal state transition (tag→arm, setup, confirm, invalidate, slope-reject). Use the Pine Logs panel to see why a setup did or did not confirm.')
-use_csv_logging = input.bool(false, 'Generate CSV for Backfill', group = 'Logging', tooltip = 'When on, every LRCTAG fire (raw tag AND confirmed reversal) is also written to Pine Logs in the format consumed by the Keryx CSV backfill tool.')
+logTradesOnly = input.bool(false, 'Log trades only (clean trade log)', group = 'Logging', tooltip = 'Emit a clean trade-close log line per simulated trade without the full Debug Logging firehose. For trade-by-trade audit.')
 
 isNQ = str.contains(syminfo.ticker, 'NQ')
-pointScale = isNQ ? 2.5 : 1.0
-
-// Invalidation distance is an MES-base input; auto-scale 2.5x for NQ so 50 MES
-// pts ≈ 125 NQ pts (NQ moves ~2.5x the points for the same % move). Without
-// this, a raw 50 on MNQ is so tight that setups invalidate before EMA-2/2 can
-// confirm — the cause of the MNQ "Idle table while MES shows ACTIVE" divergence.
+// All pts inputs default to MNQ points; on an MES/ES chart they translate ÷2.5 (NQ
+// moves ~2.5x the points for the same % move). isNQ is true for MNQ/NQ (no scale),
+// false for MES/ES. Same MNQ-base convention as fvg.pine.
+pointScale = isNQ ? 1.0 : 1.0 / 2.5
 revWidthPts = revWidthInput * pointScale
-mfeThreshPts = mfeThreshInput * pointScale
+confirmBreachPts = confirmBreachInput * pointScale
+slPointsEff = slPoints * pointScale
+tpPointsEff = tpPoints * pointScale
+bePtsEff = beAfterInput * pointScale
 
-// Ticker-based channel + σ band defaults. Unlike revWidth/mfeThresh the σ
-// multipliers are dimensionless σ multiples, so they can't be pointScale'd — each
-// ticker needs its own value. NQ trends smoothly along its bands; ES grinds the
-// with-trend band more, so ES uses a longer channel (steadier slope) plus a wider
-// with-trend σ and a tighter counter-trend σ. Tuned visually 2026-06. A >0 input
-// overrides the default.
-len = lenInput > 0 ? lenInput : (isNQ ? 100 : 120)
-withMult = withMultInput > 0 ? withMultInput : (isNQ ? 1.5 : 1.6)
-againstMult = againstMultInput > 0 ? againstMultInput : (isNQ ? 3.0 : 2.5)
+// Flat defaults matching fvg.pine (1.5 / 3.0 / 100) — no ticker scaling. The σ
+// multipliers are dimensionless σ multiples (not pts), so pointScale does not apply.
+len = lenInput > 0 ? lenInput : 100
+withMult = withMultInput
+againstMult = againstMultInput
 
 // Reversal debug logger — defined early so every call site (tag-arm onward)
 // sees it. Gated by the enableLogging input.
@@ -85,9 +97,9 @@ srcTfLabel = srcTfInput == '60' ? '1H' : srcTfInput == '240' ? '4H' : srcTfInput
 chartTfLabel = timeframe.period
 
 // On 1H+ chart TFs the indicator is visual-only: keep the channel + σ-bands, but
-// skip the 1m reversal kernel, its outcome markers, all alerts, the status table,
-// and the history table. The 1m sub-bar feed (request.security_lower_tf) is
-// truncated above 1m, so anything derived from it is unreliable — the canonical
+// skip the reversal kernel, its outcome markers, all alerts, the status table,
+// and the history table. The kernel runs on native chart bars, so above 1H it
+// would process coarse 1H+ bars and confirm late/unreliably — the canonical
 // alerting instance runs on the 1m chart. Mirrors fvg.pine's visualOnly.
 visualOnly = timeframe.in_seconds() >= 3600
 
@@ -103,7 +115,7 @@ if barstate.isfirst
 
 // ============================================================================
 // CHANNEL — deterministic linreg on chart-aggregated CLOSED source bars (NO
-// request.security). f_htf_bar (PBUtilsLib v56) builds the source bars from chart
+// request.security). f_htf_bar (PBUtilsLib) builds the source bars from chart
 // bars; f_lin_channel runs a least-squares regression over the last `len` closed
 // source-bar `src` values → byte-identical historical == replay == live. The drawn
 // channel reads the same deterministic [y1_, y2_, dev, slope]. The old
@@ -237,8 +249,8 @@ plot(debug ? dev_lower_c : na, title = 'Trigger Lower', color = upcol, style = p
 // ============================================================================
 // SYNTHETIC ZONE STATE + REVERSAL KERNEL
 // ============================================================================
-allowUpper = confirmSidesInput == 'upper' or confirmSidesInput == 'both'
-allowLower = confirmSidesInput == 'lower' or confirmSidesInput == 'both'
+allowUpper = tradeDirection == 'Both' or tradeDirection == 'Shorts only'
+allowLower = tradeDirection == 'Both' or tradeDirection == 'Longs only'
 
 var array<utils.FvgZone> revBullZones = array.new<utils.FvgZone>()
 var array<utils.FvgZone> revBearZones = array.new<utils.FvgZone>()
@@ -280,7 +292,8 @@ var int    bullAlertCommitTime = na
 
 // ---- Historical-alert ring buffer (last 20 confirmed reversals) ----
 // Caller-owned arrays; pushed at each confirm, rendered newest-first by
-// utils.render_hist_table. Accurate only on a 1m chart (complete sub-bar feed).
+// utils.render_hist_table. Finest/most-complete on a 1m chart (the kernel runs at
+// the chart TF; coarser on 5m–30m, suppressed on 1H+).
 var array<int>    histTime  = array.new<int>()
 var array<bool>   histLong  = array.new<bool>()
 var array<float>  histEntry = array.new<float>()
@@ -293,22 +306,21 @@ var line  bullEntryLine   = na
 var line  bullExtremeLine = na
 
 // ---- Outcome markers (evolving σ) ----
-// One σ marker per direction, born at ARM (dir-color, no box), mutated in place
-// as the setup resolves (confirm → dir-color + box; invalidated-pre-confirm →
-// light blue; invalidated-post-confirm-without-MFE → orange box). Triangles are
-// PVT-only; LRC uses σ + position + color. See feedback_reversal_outcome_markers.
+// One σ marker per direction, born at ARM (dim dir-color), mutated in place as the
+// setup resolves (confirm → bright dir-color Σ, stays Σ through a later far-edge
+// invalidation; invalidated-pre-confirm → light blue σ). Lifecycle-only — trade
+// win/loss is the gauge's job (entry→exit line + P&L chip). Triangles are PVT-only;
+// LRC uses σ + position + color. See feedback_reversal_outcome_markers.
 // `*OmPhase`: 0 = none/resolved, 1 = triggered (armed, pre-confirm), 2 = confirmed.
 OM_BLUE = color.new(#29b6f6, 0)
 var label bearOmLabel    = na
 var int   bearOmPhase    = 0
 var float bearOmEntry    = na
 var float bearOmFarEdge  = na
-var bool  bearOmMfeHit   = false
 var label bullOmLabel    = na
 var int   bullOmPhase    = 0
 var float bullOmEntry    = na
 var float bullOmFarEdge  = na
-var bool  bullOmMfeHit   = false
 
 // Yellow invalidation lines at the far edge — redrawn each bar on the last bar
 // (like the channel lines) whenever a setup is pending/active, so you can see
@@ -330,6 +342,19 @@ var label bullExtremeLbl = na
 var label bearPendingLbl = na
 var label bullPendingLbl = na
 
+// ---- GAUGE (LRCTAG trade sim) — single-slot engine in PBUtilsLib. Each confirmed
+// reversal sets a pend flag; the fill is deferred to the next bar's open (mirrors
+// fvg). The lib owns the slot mechanics + close-line/chip; the fill decision, the
+// active entry/SL/TP lines, and the GAUGE CLOSE log stay here.
+var utils.Gauge g = utils.new_gauge()
+var bool   bullGaugePend = false
+var bool   bearGaugePend = false
+var string curTradeSlope   = na   // slope_dir at fill (with/against-trend), folded into the close log
+var float  curTradeFarEdge = na   // setup far edge (invalidation) at fill, for the close log
+var line tEntryLine = na
+var line tSlLine    = na
+var line tTpLine    = na
+
 // Pine forbids reassigning script globals inside a function. Mirror fvg.pine's
 // f_clear_box/f_clear_label pattern: the helper deletes the passed object and
 // returns na; the CALL SITE does the `x := f_del_*(x)` assignment.
@@ -346,11 +371,10 @@ f_del_label(label lb) =>
 // Outcome markers (no box, triangles are PVT-only). Encoding:
 //   position    → direction (above bar = short, below = long; via label style)
 //   case (σ/Σ)  → lifecycle: lowercase σ = NOT yet confirmed; uppercase Σ = confirmed
-//   text color  → outcome state:
+//   text color  → lifecycle state:
 //     triggered (armed)        = σ, faded direction color (dim)
-//     confirmed trade alert    = Σ, full direction color (bright)
+//     confirmed trade alert    = Σ, full direction color (bright; stays Σ if later invalidated)
 //     invalidated pre-confirm  = σ, light blue
-//     dud (invalid post-confirm, MFE never hit) = Σ, orange
 // Mutation-only helper (reassigning the global label var is illegal in a
 // function; creation stays at the call site).
 f_om_set(label lb, string txt, color txtcol, string tip) =>
@@ -379,13 +403,11 @@ f_om_tip(string dir, string state, int tagTime, float tagPx, float farEdge, stri
     s := na(closeTime) ? s : s + '\nClosed: ' + f_om_time(closeTime) + ' @ ' + str.tostring(closePx, '#.##')
     s
 
-f_slope_ok(string side, string slopeDir) =>
-    not slopeWithTrend ? true : side == 'upper' ? slopeDir == 'bull' : slopeDir == 'bear'
 
 revZoneEntry = -1.0  // tolerance: allow tagging 1pt outside the near edge (matches fvg)
 
 // ============================================================================
-// LTF 1m FEED + 1m-GRANULAR ARMING + KERNEL LOOP
+// NATIVE CHART-BAR ARMING + REVERSAL KERNEL
 // ============================================================================
 // Arming + reversal kernel run on the NATIVE CHART BAR (was a
 // request.security_lower_tf('1') sub-bar loop — Leak 1, the live≠backfill sub-bar-cap
@@ -394,12 +416,19 @@ revZoneEntry = -1.0  // tolerance: allow tagging 1pt outside the near edge (matc
 // TF = 5m (the responsiveness/length knob). Raw LRCTAG stays source-bar-close (above).
 
 // CLOSED-source-bar band levels (deterministic), for tag detection. y2_/dev/slope
-// now come from the chart-aggregated CLOSED-only channel — updated at source-bar
-// close, NOT intra-bar — so this is backfill==live (the old developing-bar read is
-// gone). Stage 2 renames *_live → *_band when the kernel goes native-chart-bar.
+// come from the chart-aggregated CLOSED-only channel — updated at source-bar close,
+// NOT intra-bar — so this is backfill==live (the old developing-bar read is gone).
+// The *_live suffix is legacy naming (these are the closed-bar band, not a live
+// intra-bar read); kept to avoid churn across the kernel's many call sites.
 dev_upper_live = y2_ + dev * (slope > 0 ? withMult : againstMult)
 dev_lower_live = y2_ - dev * (slope < 0 ? withMult : againstMult)
 slope_dir_live = slope > 0 ? 'bull' : slope < 0 ? 'bear' : 'flat'
+
+// 8-EMA = the reversal kernel's MA + the status-table streak source. Computed once
+// at global scope so ta.ema runs on every bar (CW10003 — calling it inside the
+// barstate.isconfirmed block read inconsistently); both the kernel (bEma) and the
+// shared confirm-level block below reuse this single series.
+chartEma8 = ta.ema(close, 8)
 
 if barstate.isconfirmed
     if not visualOnly
@@ -409,12 +438,44 @@ if barstate.isconfirmed
         bClose = close
         bHigh  = high
         bLow   = low
-        bEma   = ta.ema(close, 8)
+        bEma   = chartEma8
         bTime  = time
         prevClose = close[1]
         if true
 
-            // ---- 1m-granular ARM: upper tag → bear setup ----
+            // ---- GAUGE FILL — at the stop level from last bar's confirm ----
+            // Trade Direction already gated which side confirmed, so every pend is taken:
+            // opposite-dir flip-closes the open slot; same-dir while open is a no-op (Keryx
+            // dedups the same-direction re-confirm). The fill price is the confirmed
+            // alertEntry (= setupLevel ± breach = the buy/sell-stop level), NOT this bar's
+            // open — a precise stop fill. Runs BEFORE the arm/kernel below so a fresh
+            // confirm this bar pends for next bar, not this one.
+            bool openedThisBar = false
+            if bullGaugePend and g.dir != 1
+                flipped = g.open(1, bullState.alertEntry, bar_index, bullAlertCommitTime, bullAlertId, bullAlertId, 'LRCTAG', false, slPointsEff, showTradeVisuals)
+                if not na(flipped) and (enableLogging or logTradesOnly)
+                    log.info('>>> GAUGE CLOSE dir=' + str.tostring(flipped.dir) + ' reason=Flip src=' + flipped.source + ' entry=' + str.tostring(flipped.entry, '#.##') + ' exitPx=' + str.tostring(bullState.alertEntry, '#.##') + ' pts=' + str.tostring(flipped.pts, '#.##') + ' tvid=' + (na(flipped.tvid) ? 'na' : flipped.tvid))
+                openedThisBar := true
+            if bearGaugePend and not openedThisBar and g.dir != -1
+                flipped = g.open(-1, bearState.alertEntry, bar_index, bearAlertCommitTime, bearAlertId, bearAlertId, 'LRCTAG', false, slPointsEff, showTradeVisuals)
+                if not na(flipped) and (enableLogging or logTradesOnly)
+                    log.info('>>> GAUGE CLOSE dir=' + str.tostring(flipped.dir) + ' reason=Flip src=' + flipped.source + ' entry=' + str.tostring(flipped.entry, '#.##') + ' exitPx=' + str.tostring(bearState.alertEntry, '#.##') + ' pts=' + str.tostring(flipped.pts, '#.##') + ' tvid=' + (na(flipped.tvid) ? 'na' : flipped.tvid))
+                openedThisBar := true
+            bullGaugePend := false
+            bearGaugePend := false
+            if openedThisBar
+                curTradeSlope := g.dir == 1 ? bullSetupSlopeDir : bearSetupSlopeDir
+                curTradeFarEdge := g.dir == 1 ? bullSetupFarEdge : bearSetupFarEdge
+                if showTradeVisuals
+                    tEntryLine := f_del_line(tEntryLine)
+                    tSlLine := f_del_line(tSlLine)
+                    tTpLine := f_del_line(tTpLine)
+                    entClr = g.dir == 1 ? upcol : dncol
+                    tEntryLine := line.new(bar_index, g.entry, bar_index + 1, g.entry, color = entClr, width = 2, extend = extend.right)
+                    tSlLine := line.new(bar_index, g.entry - g.dir * g.slPts, bar_index + 1, g.entry - g.dir * g.slPts, color = color.red, width = 1, style = line.style_dotted, extend = extend.right)
+                    tTpLine := line.new(bar_index, g.entry + g.dir * tpPointsEff, bar_index + 1, g.entry + g.dir * tpPointsEff, color = color.green, width = 2, extend = extend.right)
+
+            // ---- per-chart-bar ARM: upper tag → bear setup ----
             // FVG-style free re-arm. A fresh upper tag arms when the direction is
             // FREE (OmPhase 0, dir 0) or SUPERSEDES a CONFIRMED alert (OmPhase 2)
             // — a return to the band after a confirm becomes a new pending setup
@@ -448,16 +509,15 @@ if barstate.isconfirmed
                 bearOmPhase   := 1
                 bearOmEntry   := na
                 bearOmFarEdge := farEdge
-                bearOmMfeHit  := false
                 if showOutcomeMarkers
                     bearArmTip = f_om_tip('short', 'TRIGGERED — awaiting EMA-2/2 confirm', bTime, dev_upper_live, farEdge, slope_dir_live, na, na, '', na, na)
                     bearOmLabel   := label.new(bar_index, high, 'σ', color = na, textcolor = color.new(dncol, 50), style = label.style_label_down, size = size.large, tooltip = bearArmTip)
                 rlog('>>> ARM bear (1m upper tag) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' price=' + str.tostring(dev_upper_live, '#.##') + ' near=' + str.tostring(nearEdge, '#.##') + ' far=' + str.tostring(farEdge, '#.##') + ' slope=' + slope_dir_live)
             else if bearTag1m and not prevBearTag1m and not allowUpper
-                rlog('>>> SKIP-ARM bear: confirmSides=' + confirmSidesInput + ' (upper disabled)')
+                rlog('>>> SKIP-ARM bear: tradeDirection=' + tradeDirection + ' (shorts/upper disabled)')
             prevBearTag1m := bearTag1m
 
-            // ---- 1m-granular ARM: lower tag → bull setup ----
+            // ---- per-chart-bar ARM: lower tag → bull setup ----
             // FVG-style free re-arm (see bear block): arm when free, or supersede
             // a confirmed alert once per source bar; suppress re-tags while pending.
             bullArmFree = bullState.dir == 0 and bullOmPhase == 0
@@ -480,13 +540,12 @@ if barstate.isconfirmed
                 bullOmPhase   := 1
                 bullOmEntry   := na
                 bullOmFarEdge := farEdge
-                bullOmMfeHit  := false
                 if showOutcomeMarkers
                     bullArmTip = f_om_tip('long', 'TRIGGERED — awaiting EMA-2/2 confirm', bTime, dev_lower_live, farEdge, slope_dir_live, na, na, '', na, na)
                     bullOmLabel   := label.new(bar_index, low, 'σ', color = na, textcolor = color.new(upcol, 50), style = label.style_label_up, size = size.large, tooltip = bullArmTip)
                 rlog('>>> ARM bull (1m lower tag) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' price=' + str.tostring(dev_lower_live, '#.##') + ' near=' + str.tostring(nearEdge, '#.##') + ' far=' + str.tostring(farEdge, '#.##') + ' slope=' + slope_dir_live)
             else if bullTag1m and not prevBullTag1m and not allowLower
-                rlog('>>> SKIP-ARM bull: confirmSides=' + confirmSidesInput + ' (lower disabled)')
+                rlog('>>> SKIP-ARM bull: tradeDirection=' + tradeDirection + ' (longs/lower disabled)')
             prevBullTag1m := bullTag1m
 
             // ---- BULL (lower tag → long) ----
@@ -494,11 +553,11 @@ if barstate.isconfirmed
             bullState.try_enter_bull(revBullZones, bLow, bHigh, revZoneEntry, 0.01)
             if bullDirPre == 0 and bullState.dir != 0
                 rlog('>>> ENTER bull tracking at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' bLow=' + str.tostring(bLow, '#.##') + ' zoneHigh(near)=' + str.tostring(bullSetupNearEdge, '#.##'))
-            bullEvent = bullState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
+            bullEvent = bullState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index, 1, confirmBreachPts)
             if bullEvent != 0
                 rlog('>>> EVENT bull=' + (bullEvent == 1 ? 'INVALIDATED' : bullEvent == 2 ? 'SETUP' : 'CONFIRM') + ' setupLevel=' + (na(bullState.setupLevel) ? 'na' : str.tostring(bullState.setupLevel, '#.##')) + ' extreme=' + (na(bullState.extreme) ? 'na' : str.tostring(bullState.extreme, '#.##')) + ' at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles'))
             if bullEvent == 2 and alertOnPending
-                alert('Pending ' + syminfo.ticker + ' LRCTAG long, confirms above ' + str.tostring(bullState.setupLevel, '#.##') + ' from ' + srcTfLabel + ' lower-band tag.', alert.freq_once_per_bar)
+                alert('Pending ' + syminfo.ticker + ' LRCTAG long, confirms on a stop above ' + str.tostring(bullState.setupLevel + confirmBreachPts, '#.##') + ' from ' + srcTfLabel + ' lower-band tag.', alert.freq_once_per_bar)
             if bullEvent == 1
                 array.clear(revBullZones)
                 bullEntryLine := f_del_line(bullEntryLine)
@@ -508,76 +567,60 @@ if barstate.isconfirmed
                     f_om_set(bullOmLabel, 'σ', OM_BLUE, f_om_tip('long', 'INVALIDATED before confirm', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, '', na, na, '', bTime, bClose))
                     bullOmPhase := 0
             if bullEvent == 3
-                if f_slope_ok('lower', bullSetupSlopeDir)
-                    bullState.commit_alert()
-                    bullAlertId := utils.generate_tvid()
-                    bullAlertCommitTime := bTime
-                    bullRevTs = str.format_time(bTime, 'HH:mm', 'America/Los_Angeles')
-                    bullRevPayload = 'LRCTAG|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullState.alertExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullSetupFarEdge, '#.##') + '|' + bullRevTs + '|' + bullSetupSlopeDir + '|lower|' + srcTfLabel + '|' + chartTfLabel
-                    alert(bullRevPayload, alert.freq_once_per_bar)
-                    utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bullRevPayload, bTime)
-                    utils.hist_push(histTime, histLong, histEntry, histId, bTime, true, bullState.alertEntry, bullAlertId, HIST_MAX)
-                    bullEntryLine := f_del_line(bullEntryLine)
-                    bullExtremeLine := f_del_line(bullExtremeLine)
-                    bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry, color = upcol, width = 2, extend = extend.right)
-                    bullExtremeLine := line.new(bar_index, bullState.alertExtreme, bar_index + 1, bullState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
-                    // Outcome marker → confirmed: Σ, full (bright) dir color.
-                    f_om_set(bullOmLabel, 'Σ', upcol, f_om_tip('long', 'CONFIRMED Σ', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, bullSetupSlopeDir, bullState.alertEntry, bullState.alertExtreme, bullAlertId, na, na))
-                    bullOmPhase := 2
-                    bullOmEntry := bullState.alertEntry
-                    bullOmMfeHit := false
-                    // A confirmed long reversal supersedes any live short setup/alert
-                    // (the opposing thesis is dead) — resolve its episode and strip its
-                    // table rows + right-edge visuals so only the live direction shows.
-                    if bearOmPhase != 0
-                        bearWasConfirmed = bearOmPhase == 2
-                        f_om_set(bearOmLabel, bearWasConfirmed ? 'Σ' : 'σ', bearWasConfirmed ? (bearOmMfeHit ? dncol : color.orange) : OM_BLUE, f_om_tip('short', 'closed by opposite (long) confirm', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, '', bearWasConfirmed ? bearOmEntry : na, bearWasConfirmed ? bearState.alertExtreme : na, bearWasConfirmed ? bearAlertId : '', bTime, bClose))
-                        bearOmPhase := 0
-                        bearState.reset_tracking()
-                        bearState.reset_confirm()
-                        array.clear(revBearZones)
-                        bearEntryLine := f_del_line(bearEntryLine)
-                        bearExtremeLine := f_del_line(bearExtremeLine)
-                    rlog('>>> CONFIRM-FIRE bull entry=' + str.tostring(bullState.alertEntry, '#.##') + ' extreme=' + str.tostring(bullState.alertExtreme, '#.##') + ' id=' + bullAlertId)
-                else
-                    rlog('>>> CONFIRM-REJECT bull: slope-with-trend (lower tag needs bear slope, had ' + bullSetupSlopeDir + ')')
-                    bullState.reset_confirm()
-                    bullState.reset_tracking()
-                    // Slope-rejected: episode over (no trade). Mark light blue
-                    // (didn't become a trade alert) and free the direction.
-                    f_om_set(bullOmLabel, 'σ', OM_BLUE, f_om_tip('long', 'REJECTED (slope-with-trend: lower tag needs bear, had ' + bullSetupSlopeDir + ')', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, '', na, na, '', na, na))
-                    bullOmPhase := 0
+                bullState.commit_alert()
+                bullAlertId := utils.generate_tvid()
+                bullAlertCommitTime := bTime
+                bullRevTs = str.format_time(bTime, 'HH:mm', 'America/Los_Angeles')
+                bullRevPayload = 'LRCTAG|' + bullAlertId + '|' + syminfo.ticker + '|bullish|' + str.tostring(bullState.alertEntry, '#.##') + '|rev|' + str.tostring(bullState.alertExtreme, '#.##') + '|' + str.tostring(bullSetupNearEdge, '#.##') + '|' + str.tostring(bullSetupFarEdge, '#.##') + '|' + bullRevTs + '|' + bullSetupSlopeDir + '|lower|' + srcTfLabel + '|' + chartTfLabel
+                alert(bullRevPayload, alert.freq_once_per_bar)
+                utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bullRevPayload, bTime)
+                utils.hist_push(histTime, histLong, histEntry, histId, bTime, true, bullState.alertEntry, bullAlertId, HIST_MAX)
+                bullEntryLine := f_del_line(bullEntryLine)
+                bullExtremeLine := f_del_line(bullExtremeLine)
+                bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry, color = upcol, width = 2, extend = extend.right)
+                bullExtremeLine := line.new(bar_index, bullState.alertExtreme, bar_index + 1, bullState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
+                // Outcome marker → confirmed: Σ, full (bright) dir color.
+                f_om_set(bullOmLabel, 'Σ', upcol, f_om_tip('long', 'CONFIRMED Σ', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, bullSetupSlopeDir, bullState.alertEntry, bullState.alertExtreme, bullAlertId, na, na))
+                bullOmPhase := 2
+                bullOmEntry := bullState.alertEntry
+                bullGaugePend := true
+                // A confirmed long reversal supersedes any live short setup/alert
+                // (the opposing thesis is dead) — resolve its episode and strip its
+                // table rows + right-edge visuals so only the live direction shows.
+                if bearOmPhase != 0
+                    bearWasConfirmed = bearOmPhase == 2
+                    f_om_set(bearOmLabel, bearWasConfirmed ? 'Σ' : 'σ', bearWasConfirmed ? dncol : OM_BLUE, f_om_tip('short', 'closed by opposite (long) confirm', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, '', bearWasConfirmed ? bearOmEntry : na, bearWasConfirmed ? bearState.alertExtreme : na, bearWasConfirmed ? bearAlertId : '', bTime, bClose))
+                    bearOmPhase := 0
+                    bearState.reset_tracking()
+                    bearState.reset_confirm()
+                    array.clear(revBearZones)
+                    bearEntryLine := f_del_line(bearEntryLine)
+                    bearExtremeLine := f_del_line(bearExtremeLine)
+                rlog('>>> CONFIRM-FIRE bull entry=' + str.tostring(bullState.alertEntry, '#.##') + ' extreme=' + str.tostring(bullState.alertExtreme, '#.##') + ' id=' + bullAlertId)
                 array.clear(revBullZones)
 
-            // Post-confirm MFE watch (bull/long). MFE is COSMETIC ONLY — hitting
-            // the threshold no longer ends the episode; it just records that the
-            // alert "worked" so a later far-edge invalidation stays bright Σ rather
-            // than orange (dud). The active alert persists (table + lines) until it
-            // is either SUPERSEDED by a fresh band re-tag (see the arm block) or
-            // INVALIDATED by a close back through the far edge. The old
-            // "resolve-on-MFE to free the direction" was only needed because re-arm
-            // was blocked while confirmed; free re-arm makes it unnecessary.
-            if bullOmPhase == 2
-                if not bullOmMfeHit and (bHigh - bullOmEntry) >= mfeThreshPts
-                    bullOmMfeHit := true
-                    rlog('>>> MFE-HIT bull (cosmetic; alert stays active) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' entry=' + str.tostring(bullOmEntry, '#.##') + ' high=' + str.tostring(bHigh, '#.##') + ' mfe>=' + str.tostring(mfeThreshPts, '#.##'))
-                else if bClose <= bullOmFarEdge
-                    f_om_set(bullOmLabel, 'Σ', bullOmMfeHit ? upcol : color.orange, f_om_tip('long', bullOmMfeHit ? 'invalidated after MFE (worked)' : 'DUD (never hit MFE)', bullSetupDetectTime, bullSetupAlertPrice, bullOmFarEdge, '', bullOmEntry, bullState.alertExtreme, bullAlertId, bTime, bClose))
-                    bullOmPhase := 0
-                    bullEntryLine := f_del_line(bullEntryLine)
-                    bullExtremeLine := f_del_line(bullExtremeLine)
-                    rlog('>>> RESOLVE bull ' + (bullOmMfeHit ? 'invalidated-after-MFE (stays Σ)' : 'DUD (orange Σ)') + ' at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' close=' + str.tostring(bClose, '#.##') + ' far=' + str.tostring(bullOmFarEdge, '#.##'))
+            // Post-confirm resolution (bull/long): the confirmed alert stays active
+            // (Σ + lines + table) until it is SUPERSEDED by a fresh band re-tag (see
+            // the arm block) or INVALIDATED by a close back through the far edge. The
+            // gauge's entry→exit line + P&L chip carry the trade outcome; the marker
+            // is lifecycle-only (no dud/MFE coloring).
+            if bullOmPhase == 2 and bClose <= bullOmFarEdge
+                f_om_set(bullOmLabel, 'Σ', upcol, f_om_tip('long', 'invalidated after confirm', bullSetupDetectTime, bullSetupAlertPrice, bullOmFarEdge, '', bullOmEntry, bullState.alertExtreme, bullAlertId, bTime, bClose))
+                bullOmPhase := 0
+                bullEntryLine := f_del_line(bullEntryLine)
+                bullExtremeLine := f_del_line(bullExtremeLine)
+                rlog('>>> RESOLVE bull (invalidated after confirm) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' close=' + str.tostring(bClose, '#.##') + ' far=' + str.tostring(bullOmFarEdge, '#.##'))
 
             // ---- BEAR (upper tag → short) ----
             bearDirPre = bearState.dir
             bearState.try_enter_bear(revBearZones, bLow, bHigh, revZoneEntry, 0.01)
             if bearDirPre == 0 and bearState.dir != 0
                 rlog('>>> ENTER bear tracking at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' bHigh=' + str.tostring(bHigh, '#.##') + ' zoneLow(near)=' + str.tostring(bearSetupNearEdge, '#.##'))
-            bearEvent = bearState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index)
+            bearEvent = bearState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index, 1, confirmBreachPts)
             if bearEvent != 0
                 rlog('>>> EVENT bear=' + (bearEvent == 1 ? 'INVALIDATED' : bearEvent == 2 ? 'SETUP' : 'CONFIRM') + ' setupLevel=' + (na(bearState.setupLevel) ? 'na' : str.tostring(bearState.setupLevel, '#.##')) + ' extreme=' + (na(bearState.extreme) ? 'na' : str.tostring(bearState.extreme, '#.##')) + ' at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles'))
             if bearEvent == 2 and alertOnPending
-                alert('Pending ' + syminfo.ticker + ' LRCTAG short, confirms below ' + str.tostring(bearState.setupLevel, '#.##') + ' from ' + srcTfLabel + ' upper-band tag.', alert.freq_once_per_bar)
+                alert('Pending ' + syminfo.ticker + ' LRCTAG short, confirms on a stop below ' + str.tostring(bearState.setupLevel - confirmBreachPts, '#.##') + ' from ' + srcTfLabel + ' upper-band tag.', alert.freq_once_per_bar)
             if bearEvent == 1
                 array.clear(revBearZones)
                 bearEntryLine := f_del_line(bearEntryLine)
@@ -586,72 +629,83 @@ if barstate.isconfirmed
                     f_om_set(bearOmLabel, 'σ', OM_BLUE, f_om_tip('short', 'INVALIDATED before confirm', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, '', na, na, '', bTime, bClose))
                     bearOmPhase := 0
             if bearEvent == 3
-                if f_slope_ok('upper', bearSetupSlopeDir)
-                    bearState.commit_alert()
-                    bearAlertId := utils.generate_tvid()
-                    bearAlertCommitTime := bTime
-                    bearRevTs = str.format_time(bTime, 'HH:mm', 'America/Los_Angeles')
-                    bearRevPayload = 'LRCTAG|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearState.alertExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearSetupFarEdge, '#.##') + '|' + bearRevTs + '|' + bearSetupSlopeDir + '|upper|' + srcTfLabel + '|' + chartTfLabel
-                    alert(bearRevPayload, alert.freq_once_per_bar)
-                    utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bearRevPayload, bTime)
-                    utils.hist_push(histTime, histLong, histEntry, histId, bTime, false, bearState.alertEntry, bearAlertId, HIST_MAX)
-                    bearEntryLine := f_del_line(bearEntryLine)
-                    bearExtremeLine := f_del_line(bearExtremeLine)
-                    bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry, color = dncol, width = 2, extend = extend.right)
-                    bearExtremeLine := line.new(bar_index, bearState.alertExtreme, bar_index + 1, bearState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
-                    f_om_set(bearOmLabel, 'Σ', dncol, f_om_tip('short', 'CONFIRMED Σ', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, bearSetupSlopeDir, bearState.alertEntry, bearState.alertExtreme, bearAlertId, na, na))
-                    bearOmPhase := 2
-                    bearOmEntry := bearState.alertEntry
-                    bearOmMfeHit := false
-                    // A confirmed short reversal supersedes any live long setup/alert
-                    // (the opposing thesis is dead) — resolve its episode and strip its
-                    // table rows + right-edge visuals so only the live direction shows.
-                    if bullOmPhase != 0
-                        bullWasConfirmed = bullOmPhase == 2
-                        f_om_set(bullOmLabel, bullWasConfirmed ? 'Σ' : 'σ', bullWasConfirmed ? (bullOmMfeHit ? upcol : color.orange) : OM_BLUE, f_om_tip('long', 'closed by opposite (short) confirm', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, '', bullWasConfirmed ? bullOmEntry : na, bullWasConfirmed ? bullState.alertExtreme : na, bullWasConfirmed ? bullAlertId : '', bTime, bClose))
-                        bullOmPhase := 0
-                        bullState.reset_tracking()
-                        bullState.reset_confirm()
-                        array.clear(revBullZones)
-                        bullEntryLine := f_del_line(bullEntryLine)
-                        bullExtremeLine := f_del_line(bullExtremeLine)
-                    rlog('>>> CONFIRM-FIRE bear entry=' + str.tostring(bearState.alertEntry, '#.##') + ' extreme=' + str.tostring(bearState.alertExtreme, '#.##') + ' id=' + bearAlertId)
-                else
-                    rlog('>>> CONFIRM-REJECT bear: slope-with-trend (upper tag needs bull slope, had ' + bearSetupSlopeDir + ')')
-                    bearState.reset_confirm()
-                    bearState.reset_tracking()
-                    f_om_set(bearOmLabel, 'σ', OM_BLUE, f_om_tip('short', 'REJECTED (slope-with-trend: upper tag needs bull, had ' + bearSetupSlopeDir + ')', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, '', na, na, '', na, na))
-                    bearOmPhase := 0
+                bearState.commit_alert()
+                bearAlertId := utils.generate_tvid()
+                bearAlertCommitTime := bTime
+                bearRevTs = str.format_time(bTime, 'HH:mm', 'America/Los_Angeles')
+                bearRevPayload = 'LRCTAG|' + bearAlertId + '|' + syminfo.ticker + '|bearish|' + str.tostring(bearState.alertEntry, '#.##') + '|rev|' + str.tostring(bearState.alertExtreme, '#.##') + '|' + str.tostring(bearSetupNearEdge, '#.##') + '|' + str.tostring(bearSetupFarEdge, '#.##') + '|' + bearRevTs + '|' + bearSetupSlopeDir + '|upper|' + srcTfLabel + '|' + chartTfLabel
+                alert(bearRevPayload, alert.freq_once_per_bar)
+                utils.log_trade_alert(use_csv_logging, 'All', 0, 0, bearRevPayload, bTime)
+                utils.hist_push(histTime, histLong, histEntry, histId, bTime, false, bearState.alertEntry, bearAlertId, HIST_MAX)
+                bearEntryLine := f_del_line(bearEntryLine)
+                bearExtremeLine := f_del_line(bearExtremeLine)
+                bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry, color = dncol, width = 2, extend = extend.right)
+                bearExtremeLine := line.new(bar_index, bearState.alertExtreme, bar_index + 1, bearState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
+                f_om_set(bearOmLabel, 'Σ', dncol, f_om_tip('short', 'CONFIRMED Σ', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, bearSetupSlopeDir, bearState.alertEntry, bearState.alertExtreme, bearAlertId, na, na))
+                bearOmPhase := 2
+                bearOmEntry := bearState.alertEntry
+                bearGaugePend := true
+                // A confirmed short reversal supersedes any live long setup/alert
+                // (the opposing thesis is dead) — resolve its episode and strip its
+                // table rows + right-edge visuals so only the live direction shows.
+                if bullOmPhase != 0
+                    bullWasConfirmed = bullOmPhase == 2
+                    f_om_set(bullOmLabel, bullWasConfirmed ? 'Σ' : 'σ', bullWasConfirmed ? upcol : OM_BLUE, f_om_tip('long', 'closed by opposite (short) confirm', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, '', bullWasConfirmed ? bullOmEntry : na, bullWasConfirmed ? bullState.alertExtreme : na, bullWasConfirmed ? bullAlertId : '', bTime, bClose))
+                    bullOmPhase := 0
+                    bullState.reset_tracking()
+                    bullState.reset_confirm()
+                    array.clear(revBullZones)
+                    bullEntryLine := f_del_line(bullEntryLine)
+                    bullExtremeLine := f_del_line(bullExtremeLine)
+                rlog('>>> CONFIRM-FIRE bear entry=' + str.tostring(bearState.alertEntry, '#.##') + ' extreme=' + str.tostring(bearState.alertExtreme, '#.##') + ' id=' + bearAlertId)
                 array.clear(revBearZones)
 
-            // Post-confirm MFE watch (bear/short): favorable = price falling. MFE
-            // is COSMETIC ONLY (see bull block) — it records "worked" for marker
-            // color but does not end the episode. The active alert persists until
-            // SUPERSEDED by a fresh band re-tag or INVALIDATED by a far-edge close.
-            if bearOmPhase == 2
-                if not bearOmMfeHit and (bearOmEntry - bLow) >= mfeThreshPts
-                    bearOmMfeHit := true
-                    rlog('>>> MFE-HIT bear (cosmetic; alert stays active) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' entry=' + str.tostring(bearOmEntry, '#.##') + ' low=' + str.tostring(bLow, '#.##') + ' mfe>=' + str.tostring(mfeThreshPts, '#.##'))
-                else if bClose >= bearOmFarEdge
-                    f_om_set(bearOmLabel, 'Σ', bearOmMfeHit ? dncol : color.orange, f_om_tip('short', bearOmMfeHit ? 'invalidated after MFE (worked)' : 'DUD (never hit MFE)', bearSetupDetectTime, bearSetupAlertPrice, bearOmFarEdge, '', bearOmEntry, bearState.alertExtreme, bearAlertId, bTime, bClose))
-                    bearOmPhase := 0
-                    bearEntryLine := f_del_line(bearEntryLine)
-                    bearExtremeLine := f_del_line(bearExtremeLine)
-                    rlog('>>> RESOLVE bear ' + (bearOmMfeHit ? 'invalidated-after-MFE (stays Σ)' : 'DUD (orange Σ)') + ' at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' close=' + str.tostring(bClose, '#.##') + ' far=' + str.tostring(bearOmFarEdge, '#.##'))
+            // Post-confirm resolution (bear/short): favorable = price falling. The
+            // confirmed alert stays active until SUPERSEDED by a fresh band re-tag or
+            // INVALIDATED by a close back through the far edge. Marker is lifecycle-
+            // only; the gauge's entry→exit line + P&L chip carry the trade outcome.
+            if bearOmPhase == 2 and bClose >= bearOmFarEdge
+                f_om_set(bearOmLabel, 'Σ', dncol, f_om_tip('short', 'invalidated after confirm', bearSetupDetectTime, bearSetupAlertPrice, bearOmFarEdge, '', bearOmEntry, bearState.alertExtreme, bearAlertId, bTime, bClose))
+                bearOmPhase := 0
+                bearEntryLine := f_del_line(bearEntryLine)
+                bearExtremeLine := f_del_line(bearExtremeLine)
+                rlog('>>> RESOLVE bear (invalidated after confirm) at ' + str.format_time(bTime, 'MM/dd HH:mm', 'America/Los_Angeles') + ' close=' + str.tostring(bClose, '#.##') + ' far=' + str.tostring(bearOmFarEdge, '#.##'))
+
+            // ---- GAUGE EXIT MONITOR — fixed SL/TP + optional break-even ----
+            // Break-even: once the trade has been in profit by beAfter pts (mean reversion
+            // should pull away from entry fast or it's failing), trail the stop to entry via
+            // the gauge's zoneStop (tighter-of with the fixed SL). A give-back to entry then
+            // books a 0-pt scratch instead of a loss. mfe = prior bars; curFav = this bar.
+            if g.dir != 0 and not na(g.entry)
+                curFav = g.dir == 1 ? high - g.entry : g.entry - low
+                beActive = beAfterInput > 0 and (nz(g.mfe) >= bePtsEff or curFav >= bePtsEff)
+                if beActive
+                    g.zoneStop := g.entry
+                [gHit, gExitPx, gExitReason] = g.check_exit(high, low, tpPointsEff, beActive)
+                if gHit
+                    gPreSlPts = g.slPts
+                    gClosed = g.close(gExitPx, gExitReason, showTradeVisuals)
+                    // Manageable loss → yellow/black P&L chip (triangle stays red). Shared lib policy.
+                    g.mark_manageable_loss(gClosed, countManageableAsScratch, showTradeVisuals)
+                    if enableLogging or logTradesOnly
+                        log.info('>>> GAUGE CLOSE dir=' + str.tostring(gClosed.dir) + ' reason=' + gExitReason + ' src=' + gClosed.source + ' entry=' + str.tostring(gClosed.entry, '#.##') + ' exitPx=' + str.tostring(gExitPx, '#.##') + ' pts=' + str.tostring(gClosed.pts, '#.##') + ' low=' + str.tostring(low, '#.##') + ' high=' + str.tostring(high, '#.##') + ' slPts=' + str.tostring(gPreSlPts, '#.##') + ' slope=' + (na(curTradeSlope) ? 'na' : curTradeSlope) + ' farEdge=' + (na(curTradeFarEdge) ? 'na' : str.tostring(curTradeFarEdge, '#.##')) + ' mfe=' + (na(gClosed.peak) ? 'na' : str.tostring(gClosed.peak, '#.#')) + ' tvid=' + (na(gClosed.tvid) ? 'na' : gClosed.tvid))
+                    tEntryLine := f_del_line(tEntryLine)
+                    tSlLine := f_del_line(tSlLine)
+                    tTpLine := f_del_line(tTpLine)
 
 // ============================================================================
 // SHARED CONFIRM-LEVEL + EMA STREAK (pending confirm visuals + status table)
 // ============================================================================
-// chartEma8 + the 2/2 streak drive both the pending confirm line/label and the
-// table; ta.ema must run every bar. bullEff/bearEff = the locked setupLevel, or
-// a previewed level once the streak hits 2/2 before the bar-close lock.
-chartEma8 = ta.ema(close, 8)
-bullBars = na(bullSetupArmBar) ? 0 : bar_index - bullSetupArmBar
-bearBars = na(bearSetupArmBar) ? 0 : bar_index - bearSetupArmBar
-above2 = close > chartEma8 ? (bullBars >= 1 and close[1] > chartEma8[1] ? 2 : 1) : 0
-below2 = close < chartEma8 ? (bearBars >= 1 and close[1] < chartEma8[1] ? 2 : 1) : 0
-bullEff = na(bullState.setupLevel) ? (bullOmPhase == 1 and above2 == 2 ? high : float(na)) : bullState.setupLevel
-bearEff = na(bearState.setupLevel) ? (bearOmPhase == 1 and below2 == 2 ? low : float(na)) : bearState.setupLevel
+// chartEma8 (hoisted to global scope above) drives the pending confirm line/label
+// and the table. LRCTAG uses setupCloses=1, so the level locks on the FIRST close
+// beyond the 8-EMA — the preview + the table streak are 1-close (not 2/2).
+// bullEff/bearEff = the locked setupLevel, or a previewed level once price closes
+// beyond before the lock.
+aboveEma = close > chartEma8 ? 1 : 0
+belowEma = close < chartEma8 ? 1 : 0
+// The level confirms at the buy/sell-STOP: setupLevel ± confirmBreachPts.
+bullEff = na(bullState.setupLevel) ? (bullOmPhase == 1 and aboveEma == 1 ? high + confirmBreachPts : float(na)) : bullState.setupLevel + confirmBreachPts
+bearEff = na(bearState.setupLevel) ? (bearOmPhase == 1 and belowEma == 1 ? low - confirmBreachPts : float(na)) : bearState.setupLevel - confirmBreachPts
 
 // ============================================================================
 // INVALIDATION LINES — yellow line at the far edge while a setup is live.
@@ -661,7 +715,7 @@ bearEff = na(bearState.setupLevel) ? (bearOmPhase == 1 and below2 == 2 ? low : f
 // ============================================================================
 if barstate.islast and not visualOnly
     // --- BEAR (short) ---
-    // "Live" follows the EPISODE (armed/tracking or post-confirm MFE watch), not
+    // "Live" follows the EPISODE (armed/tracking or confirmed pre-invalidation), not
     // alertActive — LRC never clears alertActive, so testing it would redraw this
     // line forever after the first confirm, anchored at an ever-receding alert
     // bar. On a 1m chart that anchor eventually exceeds line.new's bar-index
@@ -683,7 +737,7 @@ if barstate.islast and not visualOnly
         bearInvalLbl := label.new(bar_index, bearSetupFarEdge, 'LRCTAG invalidated above ' + str.tostring(bearSetupFarEdge, '#.##'), color = na, textcolor = color.yellow, style = label.style_label_lower_left, size = size.small)
         if bearOmPhase == 1 and not na(bearEff)
             bearPendingLine := line.new(bearInvalAnchor, bearEff, bar_index, bearEff, color = color.new(color.blue, 40), width = 2, extend = extend.right)
-            bearPendingLbl := label.new(bar_index, bearEff, 'LRCTAG confirms short with close below ' + str.tostring(bearEff, '#.##') + '. Resets if close back above 8 EMA.', color = na, textcolor = color.new(color.blue, 40), style = label.style_label_lower_left, size = size.small)
+            bearPendingLbl := label.new(bar_index, bearEff, 'LRCTAG confirms short on a stop below ' + str.tostring(bearEff, '#.##') + '. Resets if close back above 8 EMA.', color = na, textcolor = color.new(color.blue, 40), style = label.style_label_lower_left, size = size.small)
         if bearOmPhase == 2
             bearEntryLbl := label.new(bar_index, bearState.alertEntry, 'LRCTAG confirmed short with close below ' + str.tostring(bearState.alertEntry, '#.##'), color = na, textcolor = dncol, style = label.style_label_lower_left, size = size.small)
             bearExtremeLbl := label.new(bar_index, bearState.alertExtreme, 'LRCTAG extreme ' + str.tostring(bearState.alertExtreme, '#.##') + ' for current short', color = na, textcolor = color.orange, style = label.style_label_upper_left, size = size.small)
@@ -702,7 +756,7 @@ if barstate.islast and not visualOnly
         bullInvalLbl := label.new(bar_index, bullSetupFarEdge, 'LRCTAG invalidated below ' + str.tostring(bullSetupFarEdge, '#.##'), color = na, textcolor = color.yellow, style = label.style_label_upper_left, size = size.small)
         if bullOmPhase == 1 and not na(bullEff)
             bullPendingLine := line.new(bullInvalAnchor, bullEff, bar_index, bullEff, color = color.new(color.blue, 40), width = 2, extend = extend.right)
-            bullPendingLbl := label.new(bar_index, bullEff, 'LRCTAG confirms long with close above ' + str.tostring(bullEff, '#.##') + '. Resets if close back below 8 EMA.', color = na, textcolor = color.new(color.blue, 40), style = label.style_label_lower_left, size = size.small)
+            bullPendingLbl := label.new(bar_index, bullEff, 'LRCTAG confirms long on a stop above ' + str.tostring(bullEff, '#.##') + '. Resets if close back below 8 EMA.', color = na, textcolor = color.new(color.blue, 40), style = label.style_label_lower_left, size = size.small)
         if bullOmPhase == 2
             bullEntryLbl := label.new(bar_index, bullState.alertEntry, 'LRCTAG confirmed long with close above ' + str.tostring(bullState.alertEntry, '#.##'), color = na, textcolor = upcol, style = label.style_label_lower_left, size = size.small)
             bullExtremeLbl := label.new(bar_index, bullState.alertExtreme, 'LRCTAG extreme ' + str.tostring(bullState.alertExtreme, '#.##') + ' for current long', color = na, textcolor = color.orange, style = label.style_label_upper_left, size = size.small)
@@ -717,16 +771,29 @@ f_table_pos(string s) =>
 
 // Risk-points color band, shared shape with fvg.pine's table (same 2/2 confirm
 // machine). chartEma8 + the EMA streak are computed in the shared block above.
-f_risk_clr(float r) => na(r) ? color.new(color.black, 30) : r > 24 * pointScale ? color.red : r > 16 * pointScale ? color.blue : color.green
+// Thresholds are MNQ-base (60 / 40 pts), scaled ÷2.5 to MES via pointScale.
+f_risk_clr(float r) => na(r) ? color.new(color.black, 30) : r > 60 * pointScale ? color.red : r > 40 * pointScale ? color.blue : color.green
 
+// One table: the shared trade summary (P&L / win-rate / exits + worst-N) on top,
+// then the LRCTAG PENDING/ACTIVE status detail below. Renders if EITHER part is on.
 var table monitorTable = na
-if showTable and barstate.islast and not visualOnly
-    monitorTable := table.new(f_table_pos(tablePosInput), 2, 30, bgcolor = color.white, frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
-    table.clear(monitorTable, 0, 0, 1, 29)
+summaryOn = showTradeSummary and not na(g.firstTradeTime)
+if (showTable or summaryOn) and barstate.islast and not visualOnly
+    monitorTable := table.new(f_table_pos(tablePosInput), 2, 64, bgcolor = color.white, frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
+    table.clear(monitorTable, 0, 0, 1, 63)
+    dividerBg = color.new(color.gray, 50)
+    int cur = 0
+
+    // Shared trade summary. single-source → no per-trade tag; showZoneSl=false → no
+    // ZoneSL row (LRC has no trail). render_* return the next free row.
+    if summaryOn
+        gs = utils.gauge_stats(g.closed, countManageableAsScratch)
+        cur := utils.render_summary(monitorTable, cur, gs, g.firstTradeTime, slPointsEff, tpPointsEff, false)
+        cur := utils.render_worst(monitorTable, cur, g.closed, 20, false)
 
     // Liveness reads the episode (OmPhase), not alertActive — LRC never clears
     // alertActive, so it would pin the table to ACTIVE forever after the first
-    // confirm. OmPhase: 1 = armed/tracking (PENDING), 2 = confirmed/MFE-watch
+    // confirm. OmPhase: 1 = armed/tracking (PENDING), 2 = confirmed
     // (ACTIVE), 0 = resolved (Idle).
     isBullActive = bullOmPhase == 2
     isBullPending = bullOmPhase == 1
@@ -734,15 +801,19 @@ if showTable and barstate.islast and not visualOnly
     isBearPending = bearOmPhase == 1
     anyActivity = isBullActive or isBullPending or isBearActive or isBearPending
 
-    headerText = anyActivity ? 'ACTIVE' : 'Idle'
-    headerBg = anyActivity ? color.new(color.green, 60) : color.new(color.gray, 60)
-    table.cell(monitorTable, 0, 0, 'LRC Reversal', text_size = size.small)
-    table.cell(monitorTable, 1, 0, headerText, text_color = color.black, bgcolor = headerBg, text_size = size.small)
+    if showTable
+        if summaryOn
+            table.cell(monitorTable, 0, cur, '', bgcolor = dividerBg, text_size = size.small)
+            table.cell(monitorTable, 1, cur, '', bgcolor = dividerBg, text_size = size.small)
+            cur := cur + 1
+        headerText = anyActivity ? 'ACTIVE' : 'Idle'
+        headerBg = anyActivity ? color.new(color.green, 60) : color.new(color.gray, 60)
+        table.cell(monitorTable, 0, cur, 'LRC Reversal', text_size = size.small)
+        table.cell(monitorTable, 1, cur, headerText, text_color = color.black, bgcolor = headerBg, text_size = size.small)
 
-    int rc = 1
-    dividerBg = color.new(color.gray, 50)
+    int rc = cur + 1
 
-    if isBearPending or isBearActive
+    if showTable and (isBearPending or isBearActive)
         statusTxt = isBearActive ? 'ACTIVE' : 'PENDING'
         statusBg = isBearActive ? color.new(color.green, 60) : color.new(color.blue, 60)
         table.cell(monitorTable, 0, rc,     'Short trigger', text_size = size.small)
@@ -770,8 +841,8 @@ if showTable and barstate.islast and not visualOnly
         else
             bearRisk = na(bearEff) or na(bearState.extreme) ? na : bearState.extreme - bearEff
             table.cell(monitorTable, 0, br, 'Close < 8 EMA', text_size = size.small)
-            table.cell(monitorTable, 1, br, str.tostring(below2) + '/2', text_color = below2 == 2 ? color.green : color.new(color.black, 30), text_size = size.small)
-            table.cell(monitorTable, 0, br + 1, 'Close below', text_size = size.small)
+            table.cell(monitorTable, 1, br, str.tostring(belowEma) + '/1', text_color = belowEma == 1 ? color.green : color.new(color.black, 30), text_size = size.small)
+            table.cell(monitorTable, 0, br + 1, 'Stop below', text_size = size.small)
             table.cell(monitorTable, 1, br + 1, na(bearEff) ? '—' : str.tostring(bearEff, '#.##') + ' confirms', text_color = dncol, text_size = size.small)
             table.cell(monitorTable, 0, br + 2, 'Extreme', text_size = size.small)
             table.cell(monitorTable, 1, br + 2, na(bearState.extreme) ? '—' : str.tostring(bearState.extreme, '#.##'), text_color = color.orange, text_size = size.small)
@@ -783,7 +854,7 @@ if showTable and barstate.islast and not visualOnly
         table.cell(monitorTable, 1, rc, '', bgcolor = dividerBg, text_size = size.small)
         rc := rc + 1
 
-    if isBullPending or isBullActive
+    if showTable and (isBullPending or isBullActive)
         statusTxt = isBullActive ? 'ACTIVE' : 'PENDING'
         statusBg = isBullActive ? color.new(color.green, 60) : color.new(color.blue, 60)
         table.cell(monitorTable, 0, rc,     'Long trigger', text_size = size.small)
@@ -811,8 +882,8 @@ if showTable and barstate.islast and not visualOnly
         else
             bullRisk = na(bullEff) or na(bullState.extreme) ? na : bullEff - bullState.extreme
             table.cell(monitorTable, 0, lr, 'Close > 8 EMA', text_size = size.small)
-            table.cell(monitorTable, 1, lr, str.tostring(above2) + '/2', text_color = above2 == 2 ? color.green : color.new(color.black, 30), text_size = size.small)
-            table.cell(monitorTable, 0, lr + 1, 'Close above', text_size = size.small)
+            table.cell(monitorTable, 1, lr, str.tostring(aboveEma) + '/1', text_color = aboveEma == 1 ? color.green : color.new(color.black, 30), text_size = size.small)
+            table.cell(monitorTable, 0, lr + 1, 'Stop above', text_size = size.small)
             table.cell(monitorTable, 1, lr + 1, na(bullEff) ? '—' : str.tostring(bullEff, '#.##') + ' confirms', text_color = upcol, text_size = size.small)
             table.cell(monitorTable, 0, lr + 2, 'Extreme', text_size = size.small)
             table.cell(monitorTable, 1, lr + 2, na(bullState.extreme) ? '—' : str.tostring(bullState.extreme, '#.##'), text_color = color.orange, text_size = size.small)
@@ -828,13 +899,14 @@ if showHistAlerts and barstate.islast and not visualOnly
     histTable := utils.render_hist_table(f_table_pos(histTablePosInput), 'Recent LRCTAG', histTime, histLong, histEntry, histId, upcol, dncol, HIST_MAX)
 
 // ============================================================================
-// HTF NOTICE — on 1H+ charts the reversal markers/alerts are suppressed; point
-// the operator at the 1m chart where the kernel actually runs.
+// NON-5m NOTICE — 5m is the canonical deployment; nudge off any other TF (on 1H+
+// the kernel/markers are also suppressed via visualOnly).
 // ============================================================================
+notOnFiveMin = timeframe.in_seconds() != 300
 var table htfNoticeTable = na
-if visualOnly and barstate.islast
+if notOnFiveMin and barstate.islast
     htfNoticeTable := table.new(position.bottom_left, 1, 1, bgcolor = color.new(color.gray, 10), frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
-    table.cell(htfNoticeTable, 0, 0, 'LRC reversals run on the 1m chart.\nChannel + σ-bands only at this resolution.\nSwitch to 1m for live σ/Σ markers + history.', text_color = color.white, text_size = size.normal)
+    table.cell(htfNoticeTable, 0, 0, 'LRC reversals run on the 5m chart.\nSwitch to 5m for live σ/Σ markers + history.', text_color = color.white, text_size = size.normal)
 
 // ============================================================================
 // HEARTBEAT — 1m-compatible (06:30 PT bar close, Mon-Fri).

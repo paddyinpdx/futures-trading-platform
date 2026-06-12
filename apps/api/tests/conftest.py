@@ -150,7 +150,7 @@ def sample_alert():
         "source": "FVGREV",
         "direction": "bullish",
         "price": Decimal("5995.50"),
-        "message": "FVGREV|SPX|bullish|5995.50|Demand zone reversal|5990|5985|5995|09:45",
+        "message": "FVGREV|SPX|bullish|5995.50|Demand zone reversal|5990|09:45|654321|1H|final|5",
         "created_at": datetime.now(),
     }
 

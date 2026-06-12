@@ -38,7 +38,7 @@ class TestFvgrevTvidPropagation:
     @pytest.mark.asyncio
     async def test_fvgrev_both_tvids_stored(self, call_handler):
         alert = await call_handler(
-            "FVGREV|850400|MNQ1!|bearish|23388.5|Supply zone reversal|23416.5|23396.75|23444|23:56|034400"
+            "FVGREV|850400|MNQ1!|bearish|23388.5|Supply zone reversal|23416.5|23:56|034400|1H|final|5"
         )
         assert alert.alert_tvid == "850400"
         assert alert.zone_tvid == "034400"
@@ -48,7 +48,7 @@ class TestFvgrevTvidPropagation:
     @pytest.mark.asyncio
     async def test_fvgrev_no_zone_tvid_when_absent(self, call_handler):
         alert = await call_handler(
-            "FVGREV|850400|MNQ1!|bearish|23388.5|Supply zone reversal|23416.5|23396.75|23444|23:56"
+            "FVGREV|850400|MNQ1!|bearish|23388.5|Supply zone reversal|23416.5|23:56"
         )
         assert alert.alert_tvid == "850400"
         assert alert.zone_tvid is None

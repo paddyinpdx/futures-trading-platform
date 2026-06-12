@@ -483,7 +483,7 @@ class TestBackfillEdgeCases:
             # FVGREV is a trade alert source — should be skipped in zones mode
             self._create_csv_row(
                 base_time,
-                "FVGREV|TESTSKIP1!|bullish|6050|Supply zone reversal|6045|6900|6875|08:24",
+                "FVGREV|TESTSKIP1!|bullish|6050|Supply zone reversal|6045|08:24|123456|1H|final|5",
             ),
             # Valid SUP zone — should be inserted
             self._create_csv_row(
@@ -847,7 +847,7 @@ class TestBackfillMetadataPreservation:
     async def test_fvgrev_backfill_preserves_metadata(self, client, db_pool):
         """FVGREV backfill must store metadata (confirm_time, tvid) and dedicated TVID columns."""
         ts = datetime(2026, 1, 15, 10, 0, 0)
-        msg = "FVGREV|192837|BFTST|bearish|25748.5|Supply zone reversal|25801.75|25641|25851.75|10:00|969600"
+        msg = "FVGREV|192837|BFTST|bearish|25748.5|Supply zone reversal|25801.75|10:00|969600|1H|final|5"
         csv = self._create_csv_content([self._create_csv_row(ts, msg)])
 
         response = await client.post(
@@ -920,7 +920,7 @@ class TestGlobalMaxTsReplacement:
         csv_rows = [
             self._create_csv_row(
                 base + timedelta(hours=1),
-                f"FVGREV|776400|{ticker}|bullish|25100|Demand zone reversal|25050|25000|25200|11:00|122400",
+                f"FVGREV|776400|{ticker}|bullish|25100|Demand zone reversal|25050|11:00|122400|1H|final|5",
             ),
             self._create_csv_row(
                 base + timedelta(hours=2),

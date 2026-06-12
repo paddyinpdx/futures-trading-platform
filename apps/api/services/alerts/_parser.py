@@ -753,11 +753,10 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
     Parse trade alert from plain text message.
 
     Supports formats:
-    1. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME"
-       - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
-       - The EXTREME field is parsed but no longer stored (was used by the
-         pending-LMT invalidation flow, removed 2026-05-12). Zone boundaries
-         are skipped (zone TVID links to zones table).
+    1. Pipe-delimited FVGREV format (zone bounds + age + gated now in trailing JSON):
+       "FVGREV|TVID|TICKER|DIR|ENTRY|REASON|EXTREME|CONFIRM_TS|ZONE_TVID|SOURCE_TF|final|CHART_TF|{json}"
+       - EXTREME is recovered into metadata (MAE proxy). zone_low/zone_high/
+         zone_age_min/gated/gate_reason arrive in the trailing-JSON blob.
     2. Pipe-delimited power-move.pine format (PWR/PIN/VREV/RCLM):
        "SOURCE|TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP"
 
@@ -803,14 +802,14 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["ticker"] = ticker_part
 
             # Parse based on source type
-            if result["source"] == "FVGREV" and len(p) >= 8:
-                # FVGREV format (after alert-TVID extraction):
+            if result["source"] == "FVGREV" and len(p) >= 6:
+                # FVGREV format (after alert-TVID extraction + trailing-JSON pop):
                 #   p[0]=TICKER, p[1]=DIR, p[2]=ENTRY, p[3]=REASON, p[4]=EXTREME,
-                #   p[5]=ZONE_LOW, p[6]=ZONE_HIGH, p[7]=CONFIRM_TIME,
-                #   p[8]=ZONE_TVID (optional), p[9]=SOURCE_TF (optional),
-                #   p[10]=phase suffix ("initial"/"final"),
-                #   p[11]=CHART_TF (optional, fvg.pine only),
-                #   p[12]=ZONE_AGE_MIN (optional, fvg.pine only; -1 if unknown).
+                #   p[5]=CONFIRM_TIME, p[6]=ZONE_TVID (optional),
+                #   p[7]=SOURCE_TF (optional), p[8]=phase ("final"),
+                #   p[9]=CHART_TF (optional).
+                #   zone_low / zone_high / zone_age_min / gated / gate_reason now live
+                #   in the trailing JSON (self-describing; flow through trailing_meta).
                 result["direction"] = p[1].lower()
                 result["pattern_type"] = p[3]
                 try:
@@ -819,50 +818,38 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 try:
                     fvg_meta: TradeAlertMetadataDict = {
-                        "confirm_time": p[7],
-                        "zone_low": float(p[5]),
-                        "zone_high": float(p[6]),
+                        "confirm_time": p[5],
                     }
-                    # Recover p[4]=EXTREME (zone penetration / MAE proxy) — the
-                    # positional field the parser historically dropped.
+                    # Recover p[4]=EXTREME (zone penetration / MAE proxy).
                     try:
                         fvg_meta["extreme"] = float(p[4])
                     except (ValueError, TypeError):
                         pass
                     if tvid != "000000":
                         fvg_meta["tvid"] = tvid
-                    if source_tf := _opt_tf(p, 9):
+                    if source_tf := _opt_tf(p, 7):
                         fvg_meta["source_tf"] = source_tf
-                    if chart_tf := _opt_tf(p, 11):
+                    if chart_tf := _opt_tf(p, 9):
                         fvg_meta["chart_tf"] = chart_tf
-                    # p[12]=ZONE_AGE_MIN (fvg.pine, inserted before runStartIso).
-                    # Older payloads have runStartIso at p[12] (an ISO string),
-                    # so int() guards against mis-reading those.
-                    if len(p) > 12:
-                        try:
-                            fvg_meta["zone_age_min"] = int(p[12])
-                        except (ValueError, TypeError):
-                            pass
-                    # Trailing-JSON gate inputs / reporting keys (was_ec, zone_dist,
-                    # nearest_opp_*, slope_deg, confirm_rel_vol, …). Self-describing
-                    # so new keys flow through without parser churn.
+                    # Trailing-JSON enrichment: zone_low/zone_high/zone_age_min/gated/
+                    # gate_reason + gate inputs (nearest_opp_*, slope_deg, …). Self-
+                    # describing, so new keys flow through without parser churn.
                     fvg_meta.update(cast(TradeAlertMetadataDict, trailing_meta))
                     result["metadata"] = fvg_meta
                 except (ValueError, TypeError):
                     log_warning(f"FVGREV parse error: could not parse zone data from {parts}")
-                if len(p) > 8 and _TVID_RE.match(p[8].strip()):
-                    result["zone_tvid"] = p[8].strip()
+                if len(p) > 6 and _TVID_RE.match(p[6].strip()):
+                    result["zone_tvid"] = p[6].strip()
                 return result
 
-            elif result["source"] == "FVGCBO" and len(p) >= 7:
+            elif result["source"] == "FVGCBO" and len(p) >= 5:
                 # FVGCBO (compression-breakout continuation) — peer of FVGREV.
                 # After alert-TVID extraction + trailing-JSON pop:
                 #   p[0]=TICKER, p[1]=DIR, p[2]=ENTRY, p[3]=ZONE_TVID,
-                #   p[4]=ZONE_LOW, p[5]=ZONE_HIGH, p[6]=CONFIRM_TIME,
-                #   p[7]=SOURCE_TF (optional), p[8]=CHART_TF (optional).
-                #   Trailing JSON carries the structural-stop boundary +
-                #   compression/breakout gate inputs (see fvg.pine f_cbo_json).
-                #   Fired at the b0-close trigger bar.
+                #   p[4]=CONFIRM_TIME, p[5]=SOURCE_TF (optional),
+                #   p[6]=CHART_TF (optional).
+                #   zone_low/zone_high + compression/breakout gate inputs are in the
+                #   trailing JSON (see fvg.pine f_cbo_json). Fired at the b0-close bar.
                 result["direction"] = p[1].lower()
                 result["pattern_type"] = "compression_breakout"
                 try:
@@ -871,15 +858,13 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 try:
                     cbo_meta: TradeAlertMetadataDict = {
-                        "confirm_time": p[6],
-                        "zone_low": float(p[4]),
-                        "zone_high": float(p[5]),
+                        "confirm_time": p[4],
                     }
                     if tvid != "000000":
                         cbo_meta["tvid"] = tvid
-                    if source_tf := _opt_tf(p, 7):
+                    if source_tf := _opt_tf(p, 5):
                         cbo_meta["source_tf"] = source_tf
-                    if chart_tf := _opt_tf(p, 8):
+                    if chart_tf := _opt_tf(p, 6):
                         cbo_meta["chart_tf"] = chart_tf
                     cbo_meta.update(cast(TradeAlertMetadataDict, trailing_meta))
                     result["metadata"] = cbo_meta

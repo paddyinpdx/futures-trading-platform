@@ -55,6 +55,6 @@ class SystemConfig(BaseModel):
         default=True, description="Fire P1 pushes when an open trade crosses a profit milestone"
     )
     profit_milestone_thresholds: list[float] = Field(
-        default=[150, 200, 250, 300, 350, 400, 450],
+        default=[100, 150, 200, 250, 300, 350, 400, 450],
         description="Unrealized-profit milestones in POINTS that each trigger a one-time P1 push",
     )

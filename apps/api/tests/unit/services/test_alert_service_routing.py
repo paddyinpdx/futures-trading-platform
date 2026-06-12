@@ -300,9 +300,9 @@ class TestFVGCBORouting:
         from services.alerts._parser import parse_trade_alert
 
         payload = (
-            "FVGCBO|2606101600|MNQ1!|bearish|28367.75|2606101600|28469.75|28493.5|"
+            "FVGCBO|2606101600|MNQ1!|bearish|28367.75|2606101600|"
             "16:05|1H|5|"
-            '{"zone_boundary":28469.75,"b1_body_ratio":0.40,"break_atr":0.778}'
+            '{"zone_low":28469.75,"zone_high":28493.5,"b1_body_ratio":0.40,"break_atr":0.778}'
         )
         parsed = parse_trade_alert(payload)
 
@@ -343,7 +343,6 @@ class TestFVGCBORouting:
             meta = json.loads(meta)
         assert float(meta["zone_low"]) == 28469.75
         assert float(meta["zone_high"]) == 28493.5
-        assert meta["zone_boundary"] == 28469.75
         assert meta["b1_body_ratio"] == 0.40
 
         # Critical: did NOT land in level_alerts (the incident's symptom)

@@ -872,7 +872,7 @@ class TestBacktestBearishDirection:
                 "FVGREV",
                 "bearish",
                 Decimal("5980.00"),
-                "FVGREV|MES|bearish|5980.00|Supply zone reversal|5985|5985|5995|10:00",
+                "FVGREV|MES|bearish|5980.00|Supply zone reversal|5985|10:00|654321|1H|final|5",
                 test_datetime,
             )
 

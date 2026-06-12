@@ -733,7 +733,7 @@ class TestStoreTvidColumns:
         alert_id, is_new = await repo.store_trade_alert(
             {
                 "type": "trade_alert",
-                "message": "FVGREV|192837|SPX|bullish|6911.5|Demand zone|6905|6875|6900|09:45|654321",
+                "message": "FVGREV|192837|SPX|bullish|6911.5|Demand zone|6905|09:45|654321|1H|final|5",
                 "ticker": "SPX",
                 "source": "FVGREV",
                 "direction": "bullish",
