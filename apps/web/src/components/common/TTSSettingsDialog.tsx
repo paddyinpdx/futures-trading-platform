@@ -96,32 +96,8 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
                 onToggle={handleToggle}
               />
               <ToggleRow
-                label='PWR alerts'
-                settingKey='tts_trade_alerts_pwr'
-                prefs={prefs}
-                onToggle={handleToggle}
-              />
-              <ToggleRow
-                label='PIN alerts'
-                settingKey='tts_trade_alerts_pin'
-                prefs={prefs}
-                onToggle={handleToggle}
-              />
-              <ToggleRow
-                label='VREV alerts'
-                settingKey='tts_trade_alerts_vrev'
-                prefs={prefs}
-                onToggle={handleToggle}
-              />
-              <ToggleRow
-                label='Engulfing alerts'
-                settingKey='tts_trade_alerts_e'
-                prefs={prefs}
-                onToggle={handleToggle}
-              />
-              <ToggleRow
-                label='U-Turn alerts (all TF)'
-                settingKey='tts_trade_alerts_uturn'
+                label='Noteworthy candle alerts'
+                settingKey='tts_trade_alerts_nwc'
                 prefs={prefs}
                 onToggle={handleToggle}
               />

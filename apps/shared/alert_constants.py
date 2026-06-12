@@ -5,10 +5,12 @@ Used by both the webhook (for routing) and the API (for parsing).
 
 Alert Categories:
     - TRADE: Sources stored in trade_alerts. May trigger trades when enabled
-      on a profile (PWR, FVGREV, BBREV_CROSS) OR TTS-only / push-only and
-      unable to open trades (PIN, VREV, E, U5/U15/U30, BBREV_CROSS_SPX,
-      BBREV_DIV_SPX, VIX_SMT, POCHVNTAG, VMVTREV, VMVTREG, SMCREV, LRCTAG,
-      ADZX — see TTS_ONLY_SOURCES in services/data_availability.py).
+      on a profile (FVGREV, BBREV_CROSS) OR TTS-only / push-only and unable to
+      open trades (NWC, BBREV_CROSS_SPX, BBREV_DIV_SPX, VIX_SMT, POCHVNTAG,
+      VMVTREV, VMVTREG, SMCREV, LRCTAG, ADZX — see TTS_ONLY_SOURCES in
+      services/data_availability.py). NWC ("noteworthy candle") is the single
+      generic heads-up source from noteworthy-candles.pine; its formation type rides in
+      the payload (SUBTYPE/LABEL), not in the source code.
     - CONTEXT: Market data used for trade qualification (KDL, VPL, MA, FVGNEW, FVGFILL, SUP, RES, etc.)
     - PROXIMITY: Informational alerts (unknown sources → level_alerts table)
 """
@@ -16,18 +18,12 @@ Alert Categories:
 # Trade alert source prefixes — stored in trade_alerts. Trade-opening vs
 # TTS-only split is enforced in services/data_availability.py.
 TRADE_ALERT_SOURCES = {
-    "PWR",
-    "PIN",
-    "VREV",
-    "E",
+    "NWC",
     "FVGREV",
     "FVGCBO",
     "BBREV_CROSS",
     "BBREV_CROSS_SPX",
     "BBREV_DIV_SPX",
-    "U5",
-    "U15",
-    "U30",
     "VIX_SMT",
     "POCHVNTAG",
     "VMVTREV",
@@ -68,7 +64,7 @@ def get_alert_type(message: str) -> str:
         message: Raw alert message from TradingView
 
     Returns:
-        "trade" for trade alerts (PWR, FVGREV, BBREV_CROSS, etc.)
+        "trade" for trade alerts (FVGREV, BBREV_CROSS, NWC, etc.)
         "context" for context alerts (KDL, VPL, MA, SUP, RES, etc.)
         "proximity" for unknown sources
     """

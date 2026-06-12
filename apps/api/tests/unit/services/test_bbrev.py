@@ -191,7 +191,7 @@ class TestIsBBREVSource:
         from constants.market import is_bbrev_source
 
         assert is_bbrev_source("FVGREV") is False
-        assert is_bbrev_source("PWR") is False
+        assert is_bbrev_source("NWC") is False
         assert is_bbrev_source(None) is False
         assert is_bbrev_source("") is False
         assert is_bbrev_source("BBREV") is False
@@ -205,8 +205,8 @@ class TestGetAlertTypeKey:
         from subscribers.alert_subscriber import _get_alert_type_key
 
         assert _get_alert_type_key("FVGREV") == "fvgrev"
-        # PWR is TTS-only — not in ALERT_TYPE_TO_SOURCES, returns None
-        assert _get_alert_type_key("PWR") is None
+        # NWC is TTS-only — not in ALERT_TYPE_TO_SOURCES, returns None
+        assert _get_alert_type_key("NWC") is None
 
     def test_bbrev_c60(self):
         from subscribers.alert_subscriber import _get_alert_type_key

@@ -339,7 +339,7 @@ class TradeAlertStoredEvent:
     backtest_run_id: Optional[str] = None
     # Skip full qualification pipeline (multi-day backtest optimization)
     skip_qualification: bool = False
-    # Alert-specific metadata (FVGREV: zone data, PWR: candle OHLC)
+    # Alert-specific metadata (FVGREV: zone data, NWC: candle OHLC)
     metadata: Optional[TradeAlertMetadataDict] = None
 
 
@@ -374,7 +374,7 @@ class TradeAlertQualifiedEvent:
     time_context: Optional["TimeContext"] = None
     # Backtest run ID: when present, use profile from backtest_runs table
     backtest_run_id: Optional[str] = None
-    # Alert-specific metadata (FVGREV: zone data, PWR: candle OHLC)
+    # Alert-specific metadata (FVGREV: zone data, NWC: candle OHLC)
     metadata: Optional[TradeAlertMetadataDict] = None
 
 

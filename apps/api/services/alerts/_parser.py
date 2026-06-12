@@ -3,10 +3,10 @@ Alert Parser - Private module for parsing TradingView alerts
 
 Parses incoming TradingView webhook alerts:
 - Context alerts (pipe-delimited): KDL|..., VPL|..., MA|..., SUP|..., RES|..., etc.
-- Trade alerts (pipe-delimited): PWR|..., FVGREV|..., BBREV_CROSS|..., etc.
+- Trade alerts (pipe-delimited): NWC|..., FVGREV|..., BBREV_CROSS|..., etc.
 
 Alert Categories:
-- TRADE: PWR, PIN, VREV, RCLM, FVGREV, BBREV_CROSS (actionable, may trigger trades)
+- TRADE: FVGREV, BBREV_CROSS (actionable, may trigger trades); NWC + others TTS-only
 - CONTEXT: KDL, VPL, MA, RVW, DVW, PRICE, SUP, RES, SUPFILL, RESFILL (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
@@ -41,11 +41,6 @@ from domain.types import (
 from utils.instruments import round_price_for_ticker
 from utils.logger import log_debug, log_warning
 from utils.ticker import normalize_ticker
-
-# Sources that emit power-move.pine's pipe payload shape
-# (TICKER|DIR|RM|BM|TR|DISP|O|H|L|C[|VREV_GAP]). Module-local because the
-# API container doesn't have apps/shared on its path.
-_POWER_MOVE_PAYLOAD_SOURCES = frozenset({"PWR", "PIN", "VREV", "E", "U5", "U15", "U30"})
 
 # TVID detection regex: exactly 6 digits
 # TVID widths: 6 = legacy intraday-seconds (existing backfill CSVs + the "000000"
@@ -757,8 +752,8 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
        "FVGREV|TVID|TICKER|DIR|ENTRY|REASON|EXTREME|CONFIRM_TS|ZONE_TVID|SOURCE_TF|final|CHART_TF|{json}"
        - EXTREME is recovered into metadata (MAE proxy). zone_low/zone_high/
          zone_age_min/gated/gate_reason arrive in the trailing-JSON blob.
-    2. Pipe-delimited power-move.pine format (PWR/PIN/VREV/RCLM):
-       "SOURCE|TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP"
+    2. Pipe-delimited noteworthy-candles.pine format (NWC):
+       "NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C"
 
     Args:
         message: Raw alert message
@@ -877,7 +872,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
             elif result["source"] == "HEARTBEAT" and len(p) >= 2:
                 # HEARTBEAT format (after TVID extraction):
                 #   p[0]=TICKER, p[1]=INDICATOR_NAME (stable per-script id,
-                #   e.g. "PB_POWER_MOVE"), p[2]=CHART_TF (optional, added
+                #   e.g. "PB_NOTEWORTHY_CANDLES"), p[2]=CHART_TF (optional, added
                 #   in PBUtilsLib v49 — older v48 emitters omit it).
                 # Used by the alerts-health widget to detect TV alerts
                 # that have been paused/expired. No direction or price —
@@ -1043,38 +1038,38 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 return result
 
-            elif result["source"] in _POWER_MOVE_PAYLOAD_SOURCES and len(p) >= 10:
-                # power-move.pine payload (after TVID extraction):
-                # TICKER|DIR|RM|BM|TR|DISP|O|H|L|C[|VREV_GAP]
-                # Price = signal candle close (reference price for downstream trade opening).
-                # VREV_GAP is present on PWR and U5/U15/U30 alerts; absent on S/E
-                # and 12-field PWR rows. Branch handles both shapes.
-                result["direction"] = p[1].lower()
+            elif result["source"] == "NWC" and len(p) >= 8:
+                # NWC ("noteworthy candle") payload (after TVID extraction):
+                #   p[0]=TICKER, p[1]=SUBTYPE, p[2]=DIR, p[3]=LABEL,
+                #   p[4]=O, p[5]=H, p[6]=L, p[7]=C
+                # Single generic heads-up source from noteworthy-candles.pine. The
+                # formation type lives in SUBTYPE (machine code, e.g. "engulf")
+                # + LABEL (spoken phrase, e.g. "engulfing"); adding a new
+                # formation is an indicator-only change. Informational — routed
+                # via TradeAlertService for Alerts-page visibility but short-
+                # circuited to TTS_ONLY in the qualifier (never opens a trade).
+                # Price = alert-bar close.
+                result["direction"] = p[2].lower()
+                result["pattern_type"] = p[1]
                 try:
-                    alert_candle_open = float(p[6])
-                    alert_candle_high = float(p[7])
-                    alert_candle_low = float(p[8])
-                    alert_candle_close = float(p[9])
+                    alert_candle_open = float(p[4])
+                    alert_candle_high = float(p[5])
+                    alert_candle_low = float(p[6])
+                    alert_candle_close = float(p[7])
                     result["price"] = alert_candle_close
-                    power_meta: TradeAlertMetadataDict = {
-                        "range_multiple": float(p[2]),
-                        "body_multiple": float(p[3]),
-                        "tail_ratio": float(p[4]),
-                        "displacement": p[5].strip().lower() == "y",
+                    nwc_meta: TradeAlertMetadataDict = {
+                        "subtype": p[1],
+                        "label": p[3],
                         "alert_candle_open": alert_candle_open,
                         "alert_candle_high": alert_candle_high,
                         "alert_candle_low": alert_candle_low,
                         "alert_candle_close": alert_candle_close,
                     }
-                    if len(p) >= 11:
-                        power_meta["vrev_gap"] = int(float(p[10]))
                     if tvid != "000000":
-                        power_meta["tvid"] = tvid
-                    result["metadata"] = power_meta
+                        nwc_meta["tvid"] = tvid
+                    result["metadata"] = nwc_meta
                 except (ValueError, TypeError):
-                    log_warning(
-                        f"{result['source']} parse error: could not parse payload from {parts}"
-                    )
+                    log_warning(f"NWC parse error: could not parse payload from {parts}")
                 return result  # Fully parsed
 
             # Fallback for other pipe-delimited formats

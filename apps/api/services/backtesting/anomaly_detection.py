@@ -55,7 +55,6 @@ def _check_disabled_types_producing_trades(
 
     type_source_map = {
         "fvgrev": {"FVGREV"},
-        "pwr": {"PWR"},
     }
 
     for type_name, sources in type_source_map.items():
@@ -177,7 +176,6 @@ def _check_window_violations(
 
     source_config_map = {
         "FVGREV": ("fvgrev", at.fvgrev if hasattr(at, "fvgrev") else None),
-        "PWR": ("pwr", at.pwr if hasattr(at, "pwr") else None),
     }
 
     for t in trades:

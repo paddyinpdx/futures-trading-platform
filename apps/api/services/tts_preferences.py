@@ -22,13 +22,9 @@ TTS_DEFAULTS: dict[str, bool] = {
     "tts_trade_alerts_bbrev_cross_spx": True,
     # BBREV_DIV_SPX is informational only (no trades) — always on, no UI toggle
     "tts_trade_alerts_bbrev_div_spx": True,
-    # power-move.pine trade alerts
-    "tts_trade_alerts_pwr": True,
-    "tts_trade_alerts_pin": True,
-    "tts_trade_alerts_vrev": True,
-    "tts_trade_alerts_e": True,
-    # U-Turn alerts (U5/U15/U30) share one toggle — see tts_key_for_source.
-    "tts_trade_alerts_uturn": True,
+    # noteworthy-candles.pine "noteworthy candle" heads-up — one toggle for all
+    # formations (type rides in the payload, not the source code).
+    "tts_trade_alerts_nwc": True,
     "tts_trade_alerts_vix_smt": True,
     "tts_trade_alerts_smcrev": True,
     "tts_trade_alerts_lrctag": True,
@@ -128,9 +124,7 @@ async def tts_enabled(key: str, ticker: str | None = None) -> bool:
 def tts_key_for_source(source: str) -> str:
     """Resolve the TTS preference key for a trade-alert source.
 
-    U-Turn alerts (U5/U15/U30) share a single ``uturn`` toggle so the
-    operator mutes the family with one switch instead of three.
+    NWC carries every power-move formation under one ``tts_trade_alerts_nwc``
+    toggle — the formation type is in the payload, not the source code.
     """
-    if source in ("U5", "U15", "U30"):
-        return "tts_trade_alerts_uturn"
     return f"tts_trade_alerts_{source.lower()}"

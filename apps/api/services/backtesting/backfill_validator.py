@@ -17,8 +17,9 @@ from utils.logger import log_warning
 BACKFILL_REQUIRED_SOURCES = ["KDL", "VPL", "RVW", "2DVW", "MA"]
 # Zone sources tracked separately (from 1H chart, deeper history)
 ZONE_SOURCES = ["FVGNEW"]
-# Trade alert sources
-TRADE_ALERT_SOURCES = ["FVGREV", "BBREV_CROSS", "PWR"]
+# Trade alert sources (backfilled for backtesting). NWC is excluded — it is
+# informational TTS-only and never opens trades, so it is not backtested.
+TRADE_ALERT_SOURCES = ["FVGREV", "BBREV_CROSS"]
 
 
 async def validate_backfill_for_backtest(

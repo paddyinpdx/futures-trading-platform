@@ -1,12 +1,11 @@
 """
-Unit tests for PWR/VREV alert parsing (power-move.pine payload).
+Unit tests for NWC ("noteworthy candle") alert parsing (noteworthy-candles.pine payload).
 
-Format (pipe-delimited, 13 fields):
-    SRC|TVID|TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP
+Format (pipe-delimited):
+    NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C
 
-SRC ∈ {PWR, VREV}. PWR is the primary trade-alert entry path; VREV
-fires alerts for TTS but defaults to qualification.alert_types.vrev.
-enabled = False (not opened as trades).
+Single generic heads-up source — the formation type rides in SUBTYPE (machine
+code) + LABEL (spoken phrase). Informational only (TTS-only; never opens trades).
 """
 
 import pytest
@@ -16,53 +15,43 @@ pydantic = pytest.importorskip("pydantic", reason="pydantic required")
 from services.alerts._parser import parse_trade_alert
 
 
-class TestPwrPayload:
-    """13-field PWR payload with TVID."""
+class TestNwcPayload:
+    """NWC payload with TVID — subtype/label + OHLC survive the parse."""
 
-    def test_bullish_pwr(self):
-        msg = "PWR|123456|MES1!|bullish|2.45|2.87|0.15|y|6950.00|6965.00|6945.00|6962.50|0"
+    def test_bullish_engulfing(self):
+        msg = "NWC|123456|MES1!|engulf|bullish|engulfing|6950.00|6965.00|6945.00|6962.50"
         result = parse_trade_alert(msg)
-        assert result["source"] == "PWR"
+        assert result["source"] == "NWC"
         # `normalize_ticker` strips the `1!` continuous-contract suffix
         assert result["ticker"] == "MES"
         assert result["direction"] == "bullish"
+        assert result["pattern_type"] == "engulf"
         assert result["price"] == pytest.approx(6962.50)
         assert result["alert_tvid"] == "123456"
         meta = result.get("metadata") or {}
-        assert meta["range_multiple"] == pytest.approx(2.45)
-        assert meta["body_multiple"] == pytest.approx(2.87)
-        assert meta["tail_ratio"] == pytest.approx(0.15)
-        assert meta["displacement"] is True
-        assert meta["vrev_gap"] == 0
+        assert meta["subtype"] == "engulf"
+        assert meta["label"] == "engulfing"
         assert meta["alert_candle_open"] == pytest.approx(6950.00)
         assert meta["alert_candle_high"] == pytest.approx(6965.00)
         assert meta["alert_candle_low"] == pytest.approx(6945.00)
         assert meta["alert_candle_close"] == pytest.approx(6962.50)
         assert meta["tvid"] == "123456"
 
-    def test_bearish_pwr_no_displacement(self):
-        msg = "PWR|234567|MNQ1!|bearish|1.80|2.10|0.25|n|25450.00|25452.00|25400.00|25405.00|0"
+    def test_bearish_power_move(self):
+        msg = "NWC|234567|MNQ1!|pwr|bearish|power move|25450.00|25452.00|25400.00|25405.00"
         result = parse_trade_alert(msg)
-        assert result["source"] == "PWR"
+        assert result["source"] == "NWC"
         assert result["direction"] == "bearish"
         assert result["price"] == pytest.approx(25405.00)
         meta = result.get("metadata") or {}
-        assert meta["displacement"] is False
+        assert meta["subtype"] == "pwr"
+        assert meta["label"] == "power move"
 
-
-class TestVrevPayload:
-    """VREV alerts carry vrev_gap metadata (0 = back-to-back, 1 = sandwich)."""
-
-    def test_vrev_back_to_back(self):
-        msg = "VREV|111111|MNQ1!|bullish|1.50|2.00|0.10|n|25400.00|25420.00|25390.00|25418.00|0"
+    def test_multi_tf_uturn_label(self):
+        """U-Turn formations carry the TF in subtype + label (no separate field)."""
+        msg = "NWC|333333|MNQ1!|u15|bullish|15 minute U-Turn|25400.00|25420.00|25390.00|25418.00"
         result = parse_trade_alert(msg)
-        assert result["source"] == "VREV"
+        assert result["source"] == "NWC"
         meta = result.get("metadata") or {}
-        assert meta["vrev_gap"] == 0
-
-    def test_vrev_sandwich(self):
-        msg = "VREV|222222|MES1!|bearish|1.40|1.80|0.12|n|6050.00|6055.00|6020.00|6025.00|1"
-        result = parse_trade_alert(msg)
-        assert result["source"] == "VREV"
-        meta = result.get("metadata") or {}
-        assert meta["vrev_gap"] == 1
+        assert meta["subtype"] == "u15"
+        assert meta["label"] == "15 minute U-Turn"

@@ -683,19 +683,13 @@ ALERT_TYPE_TO_SOURCES = {
 # These NEVER open trades — no profile toggle exists and the qualifier
 # short-circuits them with action="tts_only". Any code that treats these
 # as trade-opening sources is a bug.
-#   PWR, PIN, VREV, E               — power-move.pine alert-only paths
-#   U5, U15, U30                    — multi-TF U-Turn (advisory only)
+#   NWC                             — noteworthy-candles.pine "noteworthy candle" heads-up
+#                                     (formation type rides in payload SUBTYPE/LABEL)
 #   BBREV_CROSS/DIV_SPX             — SPX 0DTE info alerts (manual options)
 #   LRCTAG                          — linreg σ-band tag (informational)
 TTS_ONLY_SOURCES: frozenset[str] = frozenset(
     {
-        "PWR",
-        "PIN",
-        "VREV",
-        "E",
-        "U5",
-        "U15",
-        "U30",
+        "NWC",
         # BBREV_CROSS (futures) was previously a trade-opening pathway via
         # qualification.alert_types.bbrev. Now retained as a TTS / Alerts-page
         # informational source only — qualifier short-circuits with "tts_only"
@@ -1284,7 +1278,7 @@ def get_enabled_source_ticker_pairs(
         profile_settings: ProfileSettings model
 
     Returns:
-        Set of (source, ticker) tuples (e.g., {("FVGREV", "MES"), ("PWR", "MES")})
+        Set of (source, ticker) tuples (e.g., {("FVGREV", "MES"), ("NWC", "MES")})
     """
     return _build_usable_alert_pairs(profile_settings, profile_settings.position.ticker)
 
@@ -1296,7 +1290,7 @@ def get_all_source_ticker_pairs(
 
     Used by the alerts display endpoint to show all alerts for the profile's ticker,
     including disabled sources (which appear with a trade_skip_reason) and TTS-only
-    sources (VREV/RCLM).
+    sources (NWC).
     """
     ticker = profile_settings.position.ticker
     pairs: set[tuple[str, str]] = set()

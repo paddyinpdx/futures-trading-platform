@@ -640,7 +640,7 @@ export function PositionCard({
               </span>
             </div>
             {position.trade_alert?.tvid && position.trade_alert.tvid !== '000000'
-              && ['FVGREV', 'PWR', 'PIN'].includes(
+              && ['FVGREV', 'FVGCBO'].includes(
                 position.trade_alert?.source ?? '',
               ) && (
               <div className='flex items-center gap-2'>

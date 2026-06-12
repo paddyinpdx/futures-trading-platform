@@ -15,18 +15,12 @@ earlier branch, not a stored trade alert. Callers that also treat HEARTBEAT as
 
 TRADE_ALERT_SOURCES: frozenset[str] = frozenset(
     {
-        "PWR",
-        "PIN",
-        "VREV",
-        "E",
+        "NWC",
         "FVGREV",
         "FVGCBO",
         "BBREV_CROSS",
         "BBREV_CROSS_SPX",
         "BBREV_DIV_SPX",
-        "U5",
-        "U15",
-        "U30",
         "VIX_SMT",
         "POCHVNTAG",
         "VMVTREV",

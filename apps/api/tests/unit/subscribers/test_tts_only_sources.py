@@ -1,4 +1,4 @@
-"""Behavioral tests for TTS-only sources (PIN, VREV, E, SPX 0DTE).
+"""Behavioral tests for TTS-only sources (NWC, SPX 0DTE).
 
 These sources are stored in trade_alerts so TradeAlertTTSSubscriber announces
 them, but they NEVER open trades — no profile toggle exists, and both the
@@ -37,7 +37,7 @@ class TestTradeOpeningGuard:
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["PIN", "VREV", "E", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
+    @pytest.mark.parametrize("source", ["NWC", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
     async def test_no_trade_opened(self, source):
         from subscribers.alert_subscriber import TradeOpeningSubscriber
 
@@ -73,15 +73,15 @@ class TestTradeOpeningGuard:
 
 class TestQualifierShortCircuit:
     """AlertQualifierSubscriber writes a qualification with trade_skip_reason='tts_only'
-    for VREV/PIN/E alerts and does NOT publish a qualified or disqualified event.
+    for NWC alerts and does NOT publish a qualified or disqualified event.
 
-    This is the PRIMARY guarantee that VREV/PIN/E never open trades. Uses a real
+    This is the PRIMARY guarantee that NWC never opens trades. Uses a real
     DB (db fixture) for the qualification write so we verify the actual row
     lands in trade_alert_qualifications with the right skip reason.
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["PIN", "VREV", "E", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
+    @pytest.mark.parametrize("source", ["NWC", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
     async def test_tts_only_short_circuits_with_qualification_row(self, source, db):
         from subscribers.alert_subscriber import AlertQualifierSubscriber
         from tests.unit.conftest import make_profile_settings
@@ -128,13 +128,13 @@ class TestQualifierShortCircuit:
             assert result["reason"] == "tts_only"
 
             # 2. NO downstream event published (neither qualified nor disqualified).
-            #    This is the contract: VREV/PIN/E never fire TradeAlertQualifiedEvent
+            #    This is the contract: NWC never fires TradeAlertQualifiedEvent
             #    (which would trigger TradeOpeningSubscriber) nor
             #    TradeAlertDisqualifiedEvent (which would TTS "trade alert ignored").
             mock_bus.return_value.publish.assert_not_called()
 
         # 3. Qualification row exists in DB with trade_skip_reason="tts_only".
-        #    This is what the Alerts page reads to show VREV/PIN/E as not-traded.
+        #    This is what the Alerts page reads to show NWC as not-traded.
         row = await db.fetchrow(
             "SELECT trade_skip_reason, qualification_details "
             "FROM trade_alert_qualifications WHERE trade_alert_id = $1",

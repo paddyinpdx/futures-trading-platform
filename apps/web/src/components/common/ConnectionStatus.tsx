@@ -298,7 +298,7 @@ function WebhookHealthTooltip({ health }: { health: WebhookHealth | null }) {
 // to the .pine filename so the operator can find the source script at a
 // glance. Keep in sync with EXPECTED_INDICATORS in constants/indicators.py.
 const INDICATOR_FILENAMES: Record<string, string> = {
-  PB_POWER_MOVE: 'power-move',
+  PB_NOTEWORTHY_CANDLES: 'noteworthy-candles',
   PB_FVG: 'fvg',
   PB_VPL: 'volume-profile-levels',
   PB_VMVT: 'volatility-momentum-volume-trend',

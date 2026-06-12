@@ -302,7 +302,7 @@ class TestQualificationGates:
         """Gate is FVGREV-scoped; a non-FVGREV source is never trend-blocked."""
         config = {"gates": {"trend_filter": {"enabled": True}}}
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bearish", "source": "PWR"}
+        alert = {"direction": "bearish", "source": "NWC"}
         result = qualifier.process(
             alert,
             {},

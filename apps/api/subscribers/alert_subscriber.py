@@ -75,7 +75,7 @@ from services.profile_config import ProfileValidationError
 from utils.logger import log_debug, log_info, log_error, log_warning
 from utils.transformers import safe_jsonb
 
-# Reverse mapping: source code → alert type config key (e.g., "PWR" → "pwr")
+# Reverse mapping: source code → alert type config key (e.g., "FVGREV" → "fvgrev")
 _SOURCE_TO_ALERT_TYPE: dict[str, str] = {
     source: alert_type
     for alert_type, sources in ALERT_TYPE_TO_SOURCES.items()

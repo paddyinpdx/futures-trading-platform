@@ -2,7 +2,7 @@
 // © LonesomeTheBlue (linreg channel base) — reversal kernel + restructure by PB
 
 //@version=6
-import paddyinpdx/PBUtilsLib/73 as utils
+import paddyinpdx/PBUtilsLib/74 as utils
 indicator('PB Linear Regression Channel', overlay = true, max_bars_back = 5000, max_lines_count = 300, max_labels_count = 300)
 
 // ============================================================================

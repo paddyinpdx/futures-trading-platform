@@ -14,26 +14,15 @@ interface AlertCardProps {
 const TRADE_ALERT_SOURCES = new Set([
   'FVGREV',
   'FVGCBO',
-  'PWR',
-  'PIN',
-  'VREV',
-  'E',
+  'NWC',
   'VIX_SMT',
   'POCHVNTAG',
   'VMVTREV',
   'VMVTREG',
-  'U5',
-  'U15',
-  'U30',
   'SMCREV',
   'LRCTAG',
   'HTFPVTSWP',
 ])
-
-// Sources whose badge icon flips vertically when the alert is bullish —
-// used to give the magnet emoji a "U" shape for bullish (curve on bottom)
-// and the default "∩" for bearish (curve on top, matches macOS rendering).
-const FLIP_ICON_ON_BULLISH = new Set(['U5', 'U15', 'U30'])
 
 function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason === 'outside_market_hours') {
@@ -368,13 +357,7 @@ export function AlertCard({ alert }: AlertCardProps) {
             border: `3px solid ${isBullish ? '#16a34a' : isBearish ? '#dc2626' : '#64748b'}`,
           }}
         >
-          {FLIP_ICON_ON_BULLISH.has(alert.source?.toUpperCase() ?? '') && isBullish
-            ? (
-              <span className='inline-block' style={{ transform: 'scaleY(-1)' }}>
-                {style.badge.icon}
-              </span>
-            )
-            : style.badge.icon}
+          {style.badge.icon}
           <span className='ml-1'>{style.badge.label}</span>
         </span>
       )}
@@ -422,21 +405,21 @@ export function AlertCard({ alert }: AlertCardProps) {
         if (alert.source?.toUpperCase() === 'VIX_SMT') {
           bodyParts.length = 0
         }
+        // For NWC: badge carries the source, bg carries direction. The useful
+        // body is the formation LABEL (NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C).
+        if (alert.source?.toUpperCase() === 'NWC') {
+          bodyParts.length = 0
+          const label = parts[hasTvid ? 5 : 4]
+          if (label) bodyParts.push(label)
+        }
         // Sources where bg color already conveys direction — drop the
         // leading direction token from the displayed body.
         const stripDirSources = new Set([
           'POCHVNTAG',
           'VMVTREV',
           'VMVTREG',
-          'U5',
-          'U15',
-          'U30',
           'SMCREV',
           'HTFPVTSWP',
-          'E',
-          'PIN',
-          'VREV',
-          'PWR',
           'FVGREV',
         ])
         if (stripDirSources.has(alert.source?.toUpperCase() ?? '') && bodyParts.length >= 1) {

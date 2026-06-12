@@ -322,7 +322,7 @@ async def handle_trade_alert(
     icons = select_icons(message)
 
     # Manual TV alerts (no source) don't need a ticker — they just TTS.
-    # Source-routed alerts (FVGREV, PWR, etc.) do require ticker for storage
+    # Source-routed alerts (FVGREV, NWC, etc.) do require ticker for storage
     # and routing.
     if source and not parsed_ticker:
         log_error(f"Alert missing ticker, cannot process: {message}")

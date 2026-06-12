@@ -456,14 +456,11 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     brk_rel_vol: float  # breakout (b0) bar volume / rolling baseline
     coil_rel_vol: float  # mean coil (b1) volume / rolling baseline
 
-    # power-move.pine (PWR / VREV / RCLM) fields
-    range_multiple: float  # Signal bar range vs prior-N median
-    body_multiple: float  # Signal bar body vs prior-N median
-    tail_ratio: float  # Close-side tail ratio (0..1)
-    displacement: bool  # True if close extended beyond prior-N extreme
-    vrev_gap: int  # 0 = back-to-back VREV, 1 = sandwich VREV (only set when source=VREV)
+    # noteworthy-candles.pine NWC ("noteworthy candle") fields
+    subtype: str  # formation machine code (e.g. "engulf", "pwr", "u5")
+    label: str  # spoken phrase for TTS (e.g. "engulfing", "5 minute U-Turn")
 
-    # HEARTBEAT field — stable per-indicator identifier (e.g. PB_POWER_MOVE)
+    # HEARTBEAT field — stable per-indicator identifier (e.g. PB_NOTEWORTHY_CANDLES)
     indicator_name: str
 
     # POCHVNTAG fields — POC + date of the POC HVN box that price re-entered

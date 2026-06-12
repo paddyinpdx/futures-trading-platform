@@ -81,7 +81,13 @@ def main() -> None:
     alerts = [
         ("FVGREV", "MES", "bullish", 6911.0, "FVGREV|MES|bullish|6911"),
         ("FVGREV", "MES", "bearish", 6935.75, "FVGREV|MES|bearish|6935.75"),
-        ("PWR", "MES", "bullish", 6930.0, "PWR|MES|bullish|..."),
+        (
+            "NWC",
+            "MNQ",
+            "bullish",
+            26015.0,
+            "NWC|234|MNQ1!|pwr|bullish|power move|26000|26020|25995|26015",
+        ),
         ("BBREV_CROSS", "MNQ", "bullish", 24200.0, "BBREV_CROSS|MNQ|bullish|24200"),
     ]
 

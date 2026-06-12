@@ -1,6 +1,6 @@
 //@version=6
 // PBSignalLib — single-source-of-truth signal detection used by:
-//   - power-move.pine
+//   - noteworthy-candles.pine
 //   - pb-reversal-correlator.pine
 //
 // Detects PWR / VREV / UTURN / PIN / RCLM patterns. Tracks per-call-context
@@ -18,7 +18,7 @@ library("PBSignalLib", overlay=false)
 
 // ============================================================================
 // SignalConfig UDT — all tunable detection params with sane defaults matching
-// power-move.pine v0.24. Construct with `SignalConfig.new()` for defaults, or
+// noteworthy-candles.pine v0.24. Construct with `SignalConfig.new()` for defaults, or
 // override specific fields: `SignalConfig.new(kBody = 3.0, kUturnLb = 5)`.
 // ============================================================================
 export type SignalConfig

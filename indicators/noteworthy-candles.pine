@@ -1,0 +1,621 @@
+//@version=6
+indicator("PB Noteworthy Candles", overlay=true, max_labels_count=500)
+
+import paddyinpdx/PBUtilsLib/50 as utils
+import paddyinpdx/PBSignalLib/5 as sig
+
+// ============================================================================
+// PURPOSE
+// ============================================================================
+// On-chart visualization + webhook "heads-up" alerts for noteworthy candle
+// moves/formations. Detection is delegated to PBSignalLib so this script and
+// the correlator stay in sync. Patterns: PWR (impulse), VREV/UTURN/E/RCLM
+// (reclaim funnel), PIN (pinbar), CMB (Volman combi — local-only).
+//
+// This indicator is NEVER used to open trades. Every formation fires the SAME
+// single alert source — NWC ("noteworthy candle") — and the formation type
+// rides in the payload (SUBTYPE machine code + LABEL spoken phrase), so adding
+// a new formation is an indicator-only change with no Keryx API churn:
+//   NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C
+// Keryx routes NWC TTS-only and speaks the LABEL. (VIX SMT keeps its own
+// source — see the bottom of this file.)
+//
+// Funnel priority within reclaims is enforced by the library: U > E > VREV >
+// RCLM. PWR and PIN are independent of the funnel.
+//
+// U is detected multi-TF (5m/15m/30m) via request.security and fires NWC with
+// subtype u5/u15/u30 on each HTF close. There is no chart-TF U alert path.
+
+// ============================================================================
+// UDT
+// ============================================================================
+type AlertEvent
+    int   eventTime
+    string subtype
+    string tvid
+    string dir
+    string label
+    string tf = ""
+
+// ============================================================================
+// INPUTS — Detection (PWR base gates)
+// ============================================================================
+n      = input.int(10,    "Lookback Bars (N)",      minval=2, group="Detection")
+kBody  = input.float(2.5,  "Body Multiplier (K2)",  minval=1.0, step=0.1, group="Detection",
+     tooltip="Signal bar's body must be at least this multiple of the prior-N median body")
+kTail  = input.float(0.20, "Close-Side Tail Ratio", minval=0.0, maxval=1.0, step=0.05, group="Detection",
+     tooltip="Max fraction of the bar's range that the close-side wick can occupy.")
+useRangeGate = input.bool(false, "Use Range Gate",  group="Detection")
+kRange = input.float(2.5,  "Range Multiplier (K1)", minval=1.0, step=0.1, group="Detection")
+cooldownBars = input.int(10, "Cooldown Bars", minval=0, maxval=100, group="Detection")
+cooldownResetOnOpposing = input.bool(true, "Cooldown: Reset on Opposing", group="Detection")
+requireDisplacement = input.bool(true, "Require Displacement", group="Detection")
+requireConsolidation = input.bool(true, "Require Prior Consolidation", group="Detection")
+kConsol = input.float(1.5, "Consolidation K (prior-N range / signal range)", minval=0.5, maxval=10.0, step=0.1, group="Detection")
+enableChochOverride = input.bool(true, "Enable CHoCH Override", group="Detection")
+kEngulfN = input.int(5, "CHoCH Engulf Count (N)", minval=2, maxval=20, group="Detection")
+
+// VREV
+enableVrev    = input.bool(true, "Enable VREV path", group="VREV")
+kVrevReclaim  = input.float(0.95, "VREV Reclaim Fraction", minval=0.5, maxval=1.0, step=0.01, group="VREV")
+kVrevMid      = input.float(0.30, "VREV Middle-Body K (sandwich)", minval=0.0, maxval=1.0, step=0.05, group="VREV")
+kVrevInit     = input.float(1.2, "VREV Init/Completing Body K", minval=0.5, maxval=10.0, step=0.1, group="VREV")
+kVrevMinPtsMes = input.float(7.0, "VREV Min Body (pts, MES-scale)", minval=0.0, step=1.0, group="VREV")
+alertOnVrev   = input.bool(true, "Fire webhook/CSV alerts for VREV", group="VREV")
+
+// UTURN — covers both U and E (E is the no-middle-bars variant, gated by enableUturn)
+enableUturn        = input.bool(true, "Enable UTURN/E paths", group="UTURN")
+kUturnLookback     = input.int(4, "Max Lookback Bars", minval=2, maxval=5, group="UTURN")
+kUturnConsolPct    = input.float(35.0, "Max Consolidation Body %", minval=5.0, maxval=50.0, step=5.0, group="UTURN")
+kUturnReclaimPct   = input.float(100.0, "Min Reversal Coverage %", minval=50.0, maxval=150.0, step=5.0, group="UTURN")
+kUturnMinTargetMes = input.float(3.0, "Min Target Body (pts, MES-scale)", minval=0.0, step=0.5, group="UTURN")
+kUturnMidWickSlack = input.float(20.0, "Mid Wick Slack % of body", minval=0.0, maxval=100.0, step=5.0, group="UTURN",
+     tooltip="Middle bars' wicks may pierce target.open by up to this % of target body. 0 = strict (no pierce).")
+kUturnFinalOpenPct = input.float(20.0, "Final Open Proximity % of body", minval=0.0, maxval=100.0, step=5.0, group="UTURN",
+     tooltip="Final bar must open within this % of target body distance from target's close.")
+alertOnE           = input.bool(true, "Fire webhook/CSV alerts for E", group="UTURN",
+     tooltip="E is the no-middle-bars variant of UTURN — back-to-back full reclaim.")
+
+// UTURN MTF — checked at 5m/15m/30m close (each independently) via
+// request.security. Each enabled TF fires its own trade alert with src
+// U5/U15/U30 on the chart bar where the HTF bar just closed.
+useUturnTf5  = input.bool(true, "Detect U on 5m",  group="UTURN MTF")
+useUturnTf15 = input.bool(true, "Detect U on 15m", group="UTURN MTF")
+useUturnTf30 = input.bool(true, "Detect U on 30m", group="UTURN MTF")
+// Post-filter gates (target = the bar being reclaimed; final = the reversal):
+// - middle bars must be tiny relative to target body
+// - final bar body must be close to target body (symmetric reversal)
+kUturnMaxMidBody   = input.float(0.15, "Max Middle Body / Target Body", minval=0.05, maxval=1.0, step=0.05, group="UTURN MTF",
+     tooltip="Each middle bar's body must be ≤ this fraction of the target bar's body. Tighter than the lib's range-based gate. 0.15 = middle ≤ 15% of target body.")
+kUturnMinFinalBody = input.float(0.75, "Min Final Body / Target Body", minval=0.10, maxval=1.0, step=0.05, group="UTURN MTF",
+     tooltip="Reversal bar's body must be ≥ this fraction of target body. Symmetry backstop — blocks a final bar that's too small to credibly reverse the target.")
+kUturnMaxFinalBody = input.float(1.50, "Max Final Body / Target Body", minval=1.0, maxval=3.0, step=0.05, group="UTURN MTF",
+     tooltip="Reversal bar's body must be ≤ this multiple of target body. Sanity backstop for absurd-size reversals — the mid-body gate is the primary filter for true U-shape. 1.50 = final ≤ 50% larger than target.")
+
+// RCLM
+enableRclm    = input.bool(true, "Enable RCLM path", group="RCLM")
+kRclmAnchor   = input.int(5, "RCLM Anchor Window (bars)", minval=5, maxval=50, group="RCLM")
+alertOnRclm   = input.bool(true, "Fire webhook/CSV alerts for RCLM", group="RCLM")
+
+// PIN
+enablePin      = input.bool(true, "Enable PIN path", group="PIN")
+kPinTail       = input.float(0.60, "Pinbar Tail Dominance", minval=0.40, maxval=0.95, step=0.05, group="PIN")
+kPinBody       = input.float(0.33, "Pinbar Max Body/Range", minval=0.10, maxval=0.60, step=0.05, group="PIN")
+kPinRange      = input.float(1.0, "Pinbar Min Range Multiplier", minval=0.5, maxval=5.0, step=0.1, group="PIN")
+kPinMinWickMes = input.float(8.0, "Pinbar Min Wick (pts, MES-scale)", minval=0.0, step=0.5, group="PIN")
+alertOnPin     = input.bool(true, "Fire webhook/CSV alerts for PIN", group="PIN")
+
+// SOLDIERS (S) — Three Roman Soldiers / Three Black Crows (continuation)
+enableSoldiers      = input.bool(true,  "Enable SOLDIERS path", group="SOLDIERS")
+kSoldiersMinBodyMes = input.float(5.0,  "Min Body per Bar (pts, MES-scale)", minval=0.0, step=0.5, group="SOLDIERS",
+     tooltip="Each of the 3 bars must have a body of at least this many points (×2.5 for MNQ, log-scaled per TF).")
+kSoldiersWickPct    = input.float(55.0, "Max Wick %% of Body (per bar)",      minval=5.0, maxval=100.0, step=5.0, group="SOLDIERS",
+     tooltip="Each bar's combined upper+lower wick must be less than this %% of its own body. Lower = more 'unhesitating'.")
+alertOnSoldiers     = input.bool(true,  "Fire webhook/CSV alerts for SOLDIERS", group="SOLDIERS")
+
+// CMB — local-only, not in PBSignalLib (continuation breakout, not a reversal)
+enableCmb  = input.bool(true, "Enable CMB path", group="CMB")
+kCmbBody   = input.float(0.40, "Combi Bar Max Body/Range", minval=0.10, maxval=0.60, step=0.05, group="CMB")
+alertOnCmb = input.bool(true, "Fire webhook/CSV alerts for CMB", group="CMB")
+
+// Diagnostics
+enableLogging = input.bool(false, "Debug Logging", group="Diagnostics")
+
+// Display — Alert table
+showAlertTable = input.bool(false, "Show Alert Table", group="Display")
+alertTableRows = input.int(25, "Alert Table Rows", minval=5, maxval=50, group="Display")
+alertTablePosition = input.string("top_right", "Table Position", options=["top_left","top_right","bottom_left","bottom_right"], group="Display")
+f_table_pos(pos) =>
+    pos == "top_left" ? position.top_left : pos == "top_right" ? position.top_right : pos == "bottom_left" ? position.bottom_left : position.bottom_right
+
+// ============================================================================
+// ALERT TABLE — state + helpers
+// ============================================================================
+var array<AlertEvent> alertEventList = array.new<AlertEvent>()
+var array<AlertEvent> histAlertList  = array.new<AlertEvent>()
+var table alertTable = na
+maxHistRows = 25
+
+if barstate.isfirst and showAlertTable
+    alertTable := table.new(f_table_pos(alertTablePosition), 5, alertTableRows + 1,
+         bgcolor=color.white, border_width=1, border_color=color.new(color.gray, 60),
+         frame_width=1, frame_color=color.new(color.gray, 60))
+
+if utils.is_midnight_reset()
+    if array.size(alertEventList) > 0
+        for i = array.size(alertEventList) - 1 to 0
+            array.insert(histAlertList, 0, array.get(alertEventList, i))
+    while array.size(histAlertList) > maxHistRows
+        array.pop(histAlertList)
+    array.clear(alertEventList)
+
+f_add_alert(_subtype, _tvid, _dir, _label, _tf) =>
+    array.push(alertEventList, AlertEvent.new(time, _subtype, _tvid, _dir, _label, _tf))
+
+f_rebuild_alert_table() =>
+    if showAlertTable and not na(alertTable)
+        table.clear(alertTable, 0, 0, 4, alertTableRows)
+        table.cell(alertTable, 0, 0, "Time",  text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        table.cell(alertTable, 1, 0, "Type",  text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        table.cell(alertTable, 2, 0, "TVID",  text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        table.cell(alertTable, 3, 0, "Dir",   text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        table.cell(alertTable, 4, 0, "Label", text_color=color.black, text_size=size.small, bgcolor=color.gray)
+        row = 0
+        activeText = color.new(color.black, 30)
+        dimText    = color.new(color.black, 60)
+        if array.size(alertEventList) > 0
+            for i = array.size(alertEventList) - 1 to 0
+                if row >= alertTableRows
+                    break
+                row += 1
+                e = array.get(alertEventList, i)
+                dirColor = e.dir == "bullish" ? color.green : color.red
+                dirStr   = e.dir == "bullish" ? "Long" : "Short"
+                ts = str.format_time(e.eventTime, "MM/dd HH:mm", "America/Los_Angeles")
+                table.cell(alertTable, 0, row, ts,        text_color=activeText, text_size=size.small)
+                table.cell(alertTable, 1, row, e.subtype, text_color=activeText, text_size=size.small)
+                table.cell(alertTable, 2, row, e.tvid,    text_color=activeText, text_size=size.small)
+                table.cell(alertTable, 3, row, dirStr,    text_color=dirColor,   text_size=size.small)
+                table.cell(alertTable, 4, row, e.label,   text_color=activeText, text_size=size.small)
+        if array.size(histAlertList) > 0 and row < alertTableRows
+            for i = 0 to array.size(histAlertList) - 1
+                if row >= alertTableRows
+                    break
+                row += 1
+                h = array.get(histAlertList, i)
+                dirColor = h.dir == "bullish" ? color.new(color.green, 50) : color.new(color.red, 50)
+                dirStr   = h.dir == "bullish" ? "Long" : "Short"
+                ts = str.format_time(h.eventTime, "MM/dd HH:mm", "America/Los_Angeles")
+                table.cell(alertTable, 0, row, ts,        text_color=dimText,  text_size=size.small)
+                table.cell(alertTable, 1, row, h.subtype, text_color=dimText,  text_size=size.small)
+                table.cell(alertTable, 2, row, h.tvid,    text_color=dimText,  text_size=size.small)
+                table.cell(alertTable, 3, row, dirStr,    text_color=dirColor, text_size=size.small)
+                table.cell(alertTable, 4, row, h.label,   text_color=dimText,  text_size=size.small)
+
+// ============================================================================
+// SIGNAL DETECTION — via PBSignalLib
+// ============================================================================
+cfg = sig.SignalConfig.new(
+     n              = n,
+     kBody          = kBody,
+     kTail          = kTail,
+     useRangeGate   = useRangeGate,
+     kRange         = kRange,
+     cooldownBars   = cooldownBars,
+     cooldownReset  = cooldownResetOnOpposing,
+     requireDisp    = requireDisplacement,
+     requireConsol  = requireConsolidation,
+     kConsol        = kConsol,
+     enableChoch    = enableChochOverride,
+     kEngulfN       = kEngulfN,
+     enableVrev     = enableVrev,
+     kVrevReclaim   = kVrevReclaim,
+     kVrevMid       = kVrevMid,
+     kVrevInit      = kVrevInit,
+     kVrevMinPtsMes = kVrevMinPtsMes,
+     enableUturn    = enableUturn,
+     kUturnLb       = kUturnLookback,
+     kUturnConsP    = kUturnConsolPct,
+     kUturnReclP    = kUturnReclaimPct,
+     kUturnMinTgMes = kUturnMinTargetMes,
+     kUturnMidWickSlackPct = kUturnMidWickSlack,
+     kUturnFinalOpenPct    = kUturnFinalOpenPct,
+     enablePin      = enablePin,
+     kPinTail       = kPinTail,
+     kPinBody       = kPinBody,
+     kPinRange      = kPinRange,
+     kPinMinWickMes = kPinMinWickMes,
+     enableRclm     = enableRclm,
+     kRclmAnchor    = kRclmAnchor,
+     enableSoldiers      = enableSoldiers,
+     kSoldiersMinBodyMes = kSoldiersMinBodyMes,
+     kSoldiersWickPct    = kSoldiersWickPct)
+
+[pwrUp, pwrDn, vrevUp, vrevDn, uturnUp, uturnDn, eUp, eDn, pinUp, pinDn, rclmUp, rclmDn, sldUp, sldDn, negUp, negDn, sigTime] = sig.detect_signals(cfg)
+
+// ============================================================================
+// MULTI-TF U DETECTION — request.security at 5m/15m/30m
+// Per-call-context state in the library is independent for each TF (see
+// PBSignalLib header). Pulse gate (t != t[1]) ensures we only fire on the
+// chart bar where the HTF bar just closed.
+// Helper computes detect_signals + per-bar metrics inside the HTF context.
+// f_u_compute_details mirrors the lib's U-Turn loop to capture which lookback
+// matched plus the target bar and gate values, so we can log them when U
+// fires. MUST stay in sync with PBSignalLib v5 detect_signals UTURN logic.
+// ============================================================================
+f_u_compute_details(sign) =>
+    detLb    = 0
+    detTO    = 0.0
+    detTH    = 0.0
+    detTL    = 0.0
+    detTC    = 0.0
+    detTB    = 0.0
+    detTime  = int(na)
+    detCov   = 0.0
+    detFOP   = 0.0
+    detMBM   = 0.0
+    detMWP   = 0.0
+    detMBA   = 0.0
+    if sign != 0
+        UTURN_TGT_FR    = 0.5
+        rng_            = high - low
+        body_           = math.abs(close - open)
+        mnqMult         = syminfo.root == "MNQ" ? 2.5 : 1.0
+        tfMult          = math.pow(timeframe.in_seconds() / 300.0, 0.41)
+        kUturnMinTgPts  = kUturnMinTargetMes * mnqMult * tfMult
+        for lb = 2 to kUturnLookback
+            tO     = open[lb]
+            tC     = close[lb]
+            tB     = math.abs(tC - tO)
+            tR     = high[lb] - low[lb]
+            tDirOk = sign == 1 ? (tC < tO) : (tC > tO)
+            if not tDirOk
+                continue
+            if tR < body_ * UTURN_TGT_FR
+                continue
+            if tB < kUturnMinTgPts
+                continue
+            slackAbs       = (kUturnMidWickSlack / 100.0) * tB
+            midBodyMaxScan = 0.0
+            midBodyAbsMax  = 0.0
+            midWickPctMax  = 0.0
+            allConsol      = true
+            for j = 1 to lb - 1
+                iBody = math.abs(close[j] - open[j])
+                if iBody > midBodyAbsMax
+                    midBodyAbsMax := iBody
+                consPct = tR > 0 ? (iBody / tR) * 100.0 : 100.0
+                if consPct > midBodyMaxScan
+                    midBodyMaxScan := consPct
+                if consPct > kUturnConsolPct
+                    allConsol := false
+                    break
+                wickPierce    = sign == 1 ? math.max(0.0, high[j] - tO) : math.max(0.0, tO - low[j])
+                wickPiercePct = tB > 0 ? (wickPierce / tB) * 100.0 : 0.0
+                if wickPiercePct > midWickPctMax
+                    midWickPctMax := wickPiercePct
+                if wickPierce > slackAbs
+                    allConsol := false
+                    break
+            if not allConsol
+                continue
+            finalOpenDelta = math.abs(open - tC)
+            finalOpenOk    = tB == 0 ? true : finalOpenDelta <= (kUturnFinalOpenPct / 100.0) * tB
+            if not finalOpenOk
+                continue
+            cov = sign == 1 ? (tB > 0 ? ((close - tC) / tB) * 100.0 : 0.0) : (tB > 0 ? ((tC - close) / tB) * 100.0 : 0.0)
+            if cov >= kUturnReclaimPct
+                detLb   := lb
+                detTO   := tO
+                detTH   := high[lb]
+                detTL   := low[lb]
+                detTC   := tC
+                detTB   := tB
+                detTime := time[lb]
+                detCov  := cov
+                detFOP  := tB > 0 ? (finalOpenDelta / tB) * 100.0 : 0.0
+                detMBM  := midBodyMaxScan
+                detMWP  := midWickPctMax
+                detMBA  := midBodyAbsMax
+                break
+    [detLb, detTO, detTH, detTL, detTC, detTB, detTime, detCov, detFOP, detMBM, detMWP, detMBA]
+
+f_u_htf() =>
+    [_p_u, _p_d, _v_u, _v_d, uU, uD, _e_u, _e_d, _pn_u, _pn_d, _rc_u, _rc_d, _sd_u, _sd_d, _n_u, _n_d, t_] = sig.detect_signals(cfg)
+    sgn = uU ? 1 : uD ? -1 : 0
+    [detLb, detTO, detTH, detTL, detTC, detTB, detTime, detCov, detFOP, detMBM, detMWP, detMBA] = f_u_compute_details(sgn)
+    [uU, uD, t_, open, high, low, close, detLb, detTO, detTH, detTL, detTC, detTB, detTime, detCov, detFOP, detMBM, detMWP, detMBA]
+
+[u5_u,  u5_d,  t5,  o5,  h5,  l5,  c5,  lb5,  tO5,  tH5,  tL5,  tC5,  tB5,  tT5,  cov5,  fop5,  mbm5,  mwp5,  mba5 ] = request.security(syminfo.tickerid, "5",  f_u_htf())
+[u15_u, u15_d, t15, o15, h15, l15, c15, lb15, tO15, tH15, tL15, tC15, tB15, tT15, cov15, fop15, mbm15, mwp15, mba15] = request.security(syminfo.tickerid, "15", f_u_htf())
+[u30_u, u30_d, t30, o30, h30, l30, c30, lb30, tO30, tH30, tL30, tC30, tB30, tT30, cov30, fop30, mbm30, mwp30, mba30] = request.security(syminfo.tickerid, "30", f_u_htf())
+
+// Pulse gates — true on the chart bar where the HTF bar just closed.
+mtfG5  = useUturnTf5  and not na(t5)  and t5  != t5[1]
+mtfG15 = useUturnTf15 and not na(t15) and t15 != t15[1]
+mtfG30 = useUturnTf30 and not na(t30) and t30 != t30[1]
+
+// Post-filter — final body symmetric to target body, mid bars near-flat.
+// Returns [pass, finalRatio, midRatio]. tB == 0 (no target body) → pass
+// degenerately; the lib's min-target-body gate already excluded that case.
+f_u_postfilter(tB, mba, oH, cH) =>
+    finalBody = math.abs(cH - oH)
+    fr = tB == 0 ? 0.0 : finalBody / tB
+    mr = tB == 0 ? 0.0 : mba       / tB
+    ok = tB == 0 ? true : (fr >= kUturnMinFinalBody and fr <= kUturnMaxFinalBody and mr <= kUturnMaxMidBody)
+    [ok, fr, mr]
+
+[postOk5,  fr5,  mr5 ] = f_u_postfilter(tB5,  mba5,  o5,  c5)
+[postOk15, fr15, mr15] = f_u_postfilter(tB15, mba15, o15, c15)
+[postOk30, fr30, mr30] = f_u_postfilter(tB30, mba30, o30, c30)
+
+mtfFire5  = mtfG5  and (u5_u  or u5_d)  and postOk5
+mtfFire15 = mtfG15 and (u15_u or u15_d) and postOk15
+mtfFire30 = mtfG30 and (u30_u or u30_d) and postOk30
+
+// Near-miss: lib detected U on this HTF close but post-filter rejected.
+// Used only for debug logging when enableLogging is on.
+mtfNearMiss5  = mtfG5  and (u5_u  or u5_d)  and not postOk5
+mtfNearMiss15 = mtfG15 and (u15_u or u15_d) and not postOk15
+mtfNearMiss30 = mtfG30 and (u30_u or u30_d) and not postOk30
+
+isPwrSignal   = pwrUp or pwrDn
+isVrevSignal  = vrevUp or vrevDn
+isUturnSignal = uturnUp or uturnDn
+isESignal     = eUp or eDn
+isPinSignal   = pinUp or pinDn
+isRclmSignal  = rclmUp or rclmDn
+isSldSignal   = sldUp or sldDn
+
+// ============================================================================
+// LOCAL DIRECTION — used by CMB breakout + chart-TF alert direction
+// ============================================================================
+isUp = close > open
+isDn = close < open
+
+// RTH gate for PIN alert (PIN is RTH-only by design — wick-only signals
+// outside RTH are mostly noise from gap fills).
+inRth = timeframe.in_seconds() >= 3600 ? not na(time(timeframe.period, "0600-1300:23456", "America/Los_Angeles")) : utils.is_rth_session()
+
+// ============================================================================
+// CMB — Combi (Volman) — local-only, not in library
+// 2-bar small-body pause + breakout. Visual + alert; repaints intra-bar.
+// ============================================================================
+cmbBar1Rng  = high[1] - low[1]
+cmbBar2Rng  = high[2] - low[2]
+cmbBar1Body = math.abs(close[1] - open[1])
+cmbBar2Body = math.abs(close[2] - open[2])
+cmbBar1Ok   = cmbBar1Rng > 0 and (cmbBar1Body / cmbBar1Rng) <= kCmbBody
+cmbBar2Ok   = cmbBar2Rng > 0 and (cmbBar2Body / cmbBar2Rng) <= kCmbBody
+cmbAnyGreen     = (close[1] > open[1]) or (close[2] > open[2])
+cmbAnyRed       = (close[1] < open[1]) or (close[2] < open[2])
+cmbBullishCombi = cmbAnyGreen and not cmbAnyRed
+cmbBearishCombi = cmbAnyRed   and not cmbAnyGreen
+isCombiBull     = enableCmb and cmbBar1Ok and cmbBar2Ok and cmbBullishCombi
+isCombiBear     = enableCmb and cmbBar1Ok and cmbBar2Ok and cmbBearishCombi
+combiHi     = math.max(high[1], high[2])
+combiLo     = math.min(low[1], low[2])
+cmbBull = isCombiBull and (barstate.isconfirmed ? (close > combiHi and isUp) : close > combiHi)
+cmbBear = isCombiBear and (barstate.isconfirmed ? (close < combiLo and isDn) : close < combiLo)
+isCmbSignal = cmbBull or cmbBear
+
+// ============================================================================
+// SIGNAL ROLLUP
+// ============================================================================
+isSignal    = isPwrSignal or isUturnSignal or isESignal or isVrevSignal or isPinSignal or isRclmSignal or isSldSignal or isCmbSignal
+isAlertFire = isPwrSignal or
+              (isESignal     and alertOnE) or
+              (isVrevSignal  and alertOnVrev) or
+              (isPinSignal   and alertOnPin and inRth) or
+              (isRclmSignal  and alertOnRclm) or
+              (isSldSignal   and alertOnSoldiers) or
+              (isCmbSignal   and alertOnCmb)
+
+// ============================================================================
+// PLOT — chart-TF visual priority: PWR > S > E > VREV > PIN > RCLM > CMB
+// Library funnel enforces E/VREV/RCLM mutual exclusion within the reclaim
+// family. Chart-TF U is no longer rendered (replaced by U5/U15/U30 labels
+// from the multi-TF path), but isUturnSignal still gates S/PIN/CMB visuals
+// because chart-TF U detection still runs in the lib.
+// ============================================================================
+isPwrUp = pwrUp
+isPwrDn = pwrDn
+
+isSldOnlyBull  = sldUp   and not isPwrSignal and not isUturnSignal
+isSldOnlyBear  = sldDn   and not isPwrSignal and not isUturnSignal
+isEOnlyUp      = eUp     and not isPwrSignal and not isSldSignal
+isEOnlyDn      = eDn     and not isPwrSignal and not isSldSignal
+isVrevOnlyUp   = vrevUp  and not isPwrSignal and not isSldSignal
+isVrevOnlyDn   = vrevDn  and not isPwrSignal and not isSldSignal
+isPinOnlyBull  = pinUp   and not isPwrSignal and not isUturnSignal and not isSldSignal and not isESignal and not isVrevSignal
+isPinOnlyBear  = pinDn   and not isPwrSignal and not isUturnSignal and not isSldSignal and not isESignal and not isVrevSignal
+isRclmOnlyBull = rclmUp  and not isPwrSignal and not isSldSignal and not isPinSignal
+isRclmOnlyBear = rclmDn  and not isPwrSignal and not isSldSignal and not isPinSignal
+isCmbOnlyBull  = cmbBull and not isPwrSignal and not isUturnSignal and not isSldSignal and not isESignal and not isVrevSignal and not isPinSignal and not isRclmSignal
+isCmbOnlyBear  = cmbBear and not isPwrSignal and not isUturnSignal and not isSldSignal and not isESignal and not isVrevSignal and not isPinSignal and not isRclmSignal
+
+plotshape(isPwrUp, title="Power Up",    style=shape.triangleup,   location=location.belowbar, color=color.new(color.lime, 0), size=size.small, display = display.all - display.price_scale)
+plotshape(isPwrDn, title="Power Down",  style=shape.triangledown, location=location.abovebar, color=color.new(color.red,  0), size=size.small, display = display.all - display.price_scale)
+plotchar(isEOnlyUp,     title="E Up (E)",       char="𝗘", location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isEOnlyDn,     title="E Down (E)",     char="𝗘", location=location.abovebar, color=color.new(color.red,  0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isVrevOnlyUp,  title="VREV Up (V)",    char="𝗩", location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isVrevOnlyDn,  title="VREV Down (V)",  char="𝗩", location=location.abovebar, color=color.new(color.red,  0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isPinOnlyBull, title="PIN Up (P)",     char="𝗣", location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isPinOnlyBear, title="PIN Down (P)",   char="𝗣", location=location.abovebar, color=color.new(color.red,  0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isRclmOnlyBull, title="RCLM Up (R)",   char="𝗥", location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isRclmOnlyBear, title="RCLM Down (R)", char="𝗥", location=location.abovebar, color=color.new(color.red,  0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isSldOnlyBull,  title="SOLDIERS Up (S)",   char="𝗦", location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isSldOnlyBear,  title="SOLDIERS Down (S)", char="𝗦", location=location.abovebar, color=color.new(color.red,  0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isCmbOnlyBull,  title="CMB Up (C)",    char="𝗖", location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny, display = display.all - display.price_scale)
+plotchar(isCmbOnlyBear,  title="CMB Down (C)",  char="𝗖", location=location.abovebar, color=color.new(color.red,  0), size=size.tiny, display = display.all - display.price_scale)
+
+// Multi-TF U labels — render on the chart bar where each HTF bar just closed.
+plotshape(mtfFire5  and u5_u,  title="U5 Up",   style=shape.labelup,   location=location.belowbar, color=color.new(color.lime, 0), text="U5",  textcolor=color.black, size=size.small, display = display.all - display.price_scale)
+plotshape(mtfFire5  and u5_d,  title="U5 Down", style=shape.labeldown, location=location.abovebar, color=color.new(color.red,  0), text="U5",  textcolor=color.white, size=size.small, display = display.all - display.price_scale)
+plotshape(mtfFire15 and u15_u, title="U15 Up",  style=shape.labelup,   location=location.belowbar, color=color.new(color.lime, 0), text="U15", textcolor=color.black, size=size.small, display = display.all - display.price_scale)
+plotshape(mtfFire15 and u15_d, title="U15 Down",style=shape.labeldown, location=location.abovebar, color=color.new(color.red,  0), text="U15", textcolor=color.white, size=size.small, display = display.all - display.price_scale)
+plotshape(mtfFire30 and u30_u, title="U30 Up",  style=shape.labelup,   location=location.belowbar, color=color.new(color.lime, 0), text="U30", textcolor=color.black, size=size.small, display = display.all - display.price_scale)
+plotshape(mtfFire30 and u30_d, title="U30 Down",style=shape.labeldown, location=location.abovebar, color=color.new(color.red,  0), text="U30", textcolor=color.white, size=size.small, display = display.all - display.price_scale)
+
+// ============================================================================
+// ALERTS — single generic "noteworthy candle" source
+// Format: NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C
+//   SUBTYPE ∈ {pwr, soldiers, engulf, vrev, pin, rclm, combi, u5, u15, u30}
+//   LABEL is the spoken phrase (Keryx speaks it verbatim, prepending DIR).
+//   Chart-TF priority: pwr > soldiers > engulf > vrev > pin > rclm > combi.
+//   u5/u15/u30 fire on the multi-TF path below.
+// freq_all so several formations on the same bar (e.g. a chart-TF hit plus an
+// HTF U close) each fire rather than being collapsed to one.
+// ============================================================================
+f_fire_nwc(_subtype, _label, _dir, _o, _h, _l, _c, _tf) =>
+    tvid = utils.generate_tvid()
+    msg  = "NWC|" + tvid + "|" + syminfo.ticker + "|" + _subtype + "|" + _dir + "|" + _label + "|" +
+           str.tostring(_o) + "|" + str.tostring(_h) + "|" + str.tostring(_l) + "|" + str.tostring(_c)
+    alert(msg, alert.freq_all)
+    if inRth
+        f_add_alert(_subtype, tvid, _dir, _label, _tf)
+
+if isAlertFire and barstate.isconfirmed
+    subtype = isPwrSignal ? "pwr" :
+          (isSldSignal   and alertOnSoldiers) ? "soldiers" :
+          (isESignal     and alertOnE)        ? "engulf" :
+          (isVrevSignal  and alertOnVrev)     ? "vrev" :
+          (isPinSignal   and alertOnPin)      ? "pin" :
+          (isRclmSignal  and alertOnRclm)     ? "rclm" :
+          "combi"
+    label = isPwrSignal ? "power move" :
+          (isSldSignal   and alertOnSoldiers) ? "three soldiers" :
+          (isESignal     and alertOnE)        ? "engulfing" :
+          (isVrevSignal  and alertOnVrev)     ? "V reversal" :
+          (isPinSignal   and alertOnPin)      ? "pin bar" :
+          (isRclmSignal  and alertOnRclm)     ? "reclaim" :
+          "combi breakout"
+    // RCLM direction comes from its own bull/bear flag; PIN from tail side;
+    // CMB from breakout side; everything else from bar direction.
+    dir = subtype == "rclm"  ? (rclmUp ? "bullish" : "bearish") :
+          subtype == "pin"   ? (pinUp  ? "bullish" : "bearish") :
+          subtype == "combi" ? (cmbBull ? "bullish" : "bearish") :
+          (isUp ? "bullish" : "bearish")
+    f_fire_nwc(subtype, label, dir, open, high, low, close, "")
+    if enableLogging
+        log.info("NWC " + subtype + " " + dir +
+                 (negUp or negDn ? " neg" : "") +
+                 " | O=" + str.tostring(open) +
+                 " H=" + str.tostring(high) +
+                 " L=" + str.tostring(low) +
+                 " C=" + str.tostring(close))
+
+// ============================================================================
+// MULTI-TF U ALERTS — fire NWC with subtype u5 / u15 / u30 on each HTF close.
+// OHLC comes from the HTF context (the TF that detected U), not the chart TF.
+// Fires once per HTF close edge per enabled TF.
+// ============================================================================
+
+// U-Turn detail logger — emits the matched lookback, target bar OHLC, and
+// each gate's actual vs threshold so a chart label (or rejection) can be
+// reconciled to the lib + post-filter decision. statusStr is "FIRE" or
+// "BLOCK". finalRatio and midRatio are the post-filter values (target body
+// units). tTgt is the target HTF bar open time in PT.
+f_log_u_dbg(srcStr, statusStr, isBull, lb, tO, tH, tL, tC, tB, tTgt, oH, hH, lH, cH, cov, fop, mbm, mwp, fr, mr) =>
+    dirStr  = isBull ? "bull" : "bear"
+    tTgtStr = na(tTgt) ? "—" : str.format_time(tTgt, "MM/dd HH:mm", "America/Los_Angeles")
+    log.info(srcStr + " " + statusStr + " " + dirStr +
+             " bar=" + str.tostring(bar_index) +
+             " t_tgt=" + tTgtStr +
+             " lb=" + str.tostring(lb) +
+             " tgt[O=" + str.tostring(tO, "#.##") + " H=" + str.tostring(tH, "#.##") +
+             " L=" + str.tostring(tL, "#.##") + " C=" + str.tostring(tC, "#.##") +
+             " body=" + str.tostring(tB, "#.##") + "]" +
+             " cur[O=" + str.tostring(oH, "#.##") + " H=" + str.tostring(hH, "#.##") +
+             " L=" + str.tostring(lH, "#.##") + " C=" + str.tostring(cH, "#.##") + "]" +
+             " cov=" + str.tostring(cov, "#.#") + "%/" + str.tostring(kUturnReclaimPct, "#.#") +
+             " finalOpen=" + str.tostring(fop, "#.#") + "%/" + str.tostring(kUturnFinalOpenPct, "#.#") +
+             " midBody=" + str.tostring(mbm, "#.#") + "%/" + str.tostring(kUturnConsolPct, "#.#") +
+             " midWick=" + str.tostring(mwp, "#.#") + "%/" + str.tostring(kUturnMidWickSlack, "#.#") +
+             " finalRatio=" + str.tostring(fr * 100, "#.#") + "%/[" + str.tostring(kUturnMinFinalBody * 100, "#.#") + "-" + str.tostring(kUturnMaxFinalBody * 100, "#.#") + "]" +
+             " midRatio=" + str.tostring(mr * 100, "#.#") + "%/" + str.tostring(kUturnMaxMidBody * 100, "#.#"))
+
+// u5/u15/u30 webhook alerts gated to RTH — visual chart labels still
+// render any-time (above, in plotshape blocks) so chart awareness stays
+// 24/5, but the alert/table fire only fires during the cash session.
+if barstate.isconfirmed and inRth
+    if mtfFire5
+        f_fire_nwc("u5",  "5 minute U-Turn",  u5_u ? "bullish" : "bearish",  o5,  h5,  l5,  c5,  "5")
+        if enableLogging
+            f_log_u_dbg("U5",  "FIRE",  u5_u,  lb5,  tO5,  tH5,  tL5,  tC5,  tB5,  tT5,  o5,  h5,  l5,  c5,  cov5,  fop5,  mbm5,  mwp5,  fr5,  mr5)
+    if mtfNearMiss5 and enableLogging
+        f_log_u_dbg("U5",  "BLOCK", u5_u,  lb5,  tO5,  tH5,  tL5,  tC5,  tB5,  tT5,  o5,  h5,  l5,  c5,  cov5,  fop5,  mbm5,  mwp5,  fr5,  mr5)
+    if mtfFire15
+        f_fire_nwc("u15", "15 minute U-Turn", u15_u ? "bullish" : "bearish", o15, h15, l15, c15, "15")
+        if enableLogging
+            f_log_u_dbg("U15", "FIRE",  u15_u, lb15, tO15, tH15, tL15, tC15, tB15, tT15, o15, h15, l15, c15, cov15, fop15, mbm15, mwp15, fr15, mr15)
+    if mtfNearMiss15 and enableLogging
+        f_log_u_dbg("U15", "BLOCK", u15_u, lb15, tO15, tH15, tL15, tC15, tB15, tT15, o15, h15, l15, c15, cov15, fop15, mbm15, mwp15, fr15, mr15)
+    if mtfFire30
+        f_fire_nwc("u30", "30 minute U-Turn", u30_u ? "bullish" : "bearish", o30, h30, l30, c30, "30")
+        if enableLogging
+            f_log_u_dbg("U30", "FIRE",  u30_u, lb30, tO30, tH30, tL30, tC30, tB30, tT30, o30, h30, l30, c30, cov30, fop30, mbm30, mwp30, fr30, mr30)
+    if mtfNearMiss30 and enableLogging
+        f_log_u_dbg("U30", "BLOCK", u30_u, lb30, tO30, tH30, tL30, tC30, tB30, tT30, o30, h30, l30, c30, cov30, fop30, mbm30, mwp30, fr30, mr30)
+
+// Rebuild alert table once per tick on the live bar
+if barstate.islast
+    f_rebuild_alert_table()
+
+// ============================================================================
+// VIX SMT DIVERGENCE — chart vs CBOE:VIX (inverse pair). Visual-only labels.
+// At a chart pivot an inverse pair should move opposite; when the chart and VIX
+// move the SAME way, that's the SMT divergence. VIX is read on the chart TF.
+// RTH-gated on the pivot bar (inRth[smtLb]) because the VIX index goes stale/flat
+// overnight, which would otherwise manufacture divergences off frozen data; and
+// confirm-only (barstate.isconfirmed) so a label can't flash then un-print on the
+// forming bar — both state and labels commit once, at bar close.
+// ============================================================================
+show_vix_smt = input.bool(true, "Show VIX SMT Divergence", group="VIX SMT")
+alertOnVixSmt = input.bool(true, "Fire webhook alerts for VIX SMT", group="VIX SMT",
+     tooltip="When ON, every confirmed VIX SMT divergence emits a webhook alert (informational — TTS + push, no trade). Independent of the visual labels.")
+
+smtLb = input.int(5, "Pivot Lookback (bars each side)", minval=1, group="VIX SMT")
+smtMinMove = input.float(0.0, "Min Swing Move (points, 0 = off)", minval=0.0, step=0.25, group="VIX SMT", tooltip="Suppress labels when the chart's move between consecutive pivots is smaller than this (in points). Filters marginal/noise pivots. 0 disables.")
+smtPh = ta.pivothigh(high, smtLb, smtLb)
+smtPl = ta.pivotlow(low, smtLb, smtLb)
+
+vixHigh = show_vix_smt ? request.security("CBOE:VIX", timeframe.period, high) : float(na)
+vixLow  = show_vix_smt ? request.security("CBOE:VIX", timeframe.period, low)  : float(na)
+
+var float smtLastPh    = na
+var float smtLastPl    = na
+var float smtLastPhVix = na
+var float smtLastPlVix = na
+
+bool isBearVix = false
+bool isBullVix = false
+
+if barstate.isconfirmed and not na(smtPh) and inRth[smtLb]
+    smtCurPh   = high[smtLb]
+    smtVixAtPh = vixLow[smtLb]
+    if show_vix_smt and not na(smtLastPh)
+        isBearVix := math.abs(smtCurPh - smtLastPh) >= smtMinMove and ((smtCurPh > smtLastPh and smtVixAtPh > smtLastPhVix) or (smtCurPh < smtLastPh and smtVixAtPh < smtLastPhVix))
+    smtLastPh    := smtCurPh
+    smtLastPhVix := smtVixAtPh
+
+if barstate.isconfirmed and not na(smtPl) and inRth[smtLb]
+    smtCurPl   = low[smtLb]
+    smtVixAtPl = vixHigh[smtLb]
+    if show_vix_smt and not na(smtLastPl)
+        isBullVix := math.abs(smtCurPl - smtLastPl) >= smtMinMove and ((smtCurPl < smtLastPl and smtVixAtPl < smtLastPlVix) or (smtCurPl > smtLastPl and smtVixAtPl > smtLastPlVix))
+    smtLastPl    := smtCurPl
+    smtLastPlVix := smtVixAtPl
+
+if isBearVix
+    label.new(bar_index - smtLb, high[smtLb], "🚨 VIX SMT", color=color.new(color.red, 0), textcolor=color.white, style=label.style_label_down, yloc=yloc.abovebar, size=size.small)
+    if alertOnVixSmt
+        tvidBear = utils.generate_tvid()
+        alert("VIX_SMT|" + tvidBear + "|" + syminfo.ticker + "|bearish|" + str.tostring(high[smtLb]), alert.freq_once_per_bar)
+if isBullVix
+    label.new(bar_index - smtLb, low[smtLb], "🚨 VIX SMT", color=color.new(color.green, 0), textcolor=color.white, style=label.style_label_up, yloc=yloc.belowbar, size=size.small)
+    if alertOnVixSmt
+        tvidBull = utils.generate_tvid()
+        alert("VIX_SMT|" + tvidBull + "|" + syminfo.ticker + "|bullish|" + str.tostring(low[smtLb]), alert.freq_once_per_bar)
+
+utils.emit_heartbeat("PB_NOTEWORTHY_CANDLES")

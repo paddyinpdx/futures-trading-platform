@@ -14,20 +14,15 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   FVGCBO: { textColor: 'text-orange-500', icon: '🚀', label: 'FVGCBO' },
   BBREV_CROSS_SPX: { textColor: 'text-cyan-500', icon: '⚡', label: 'BBREV_CROSS_SPX' },
   BBREV_DIV_SPX: { textColor: 'text-teal-500', icon: '↗️', label: 'BBREV_DIV_SPX' },
-  PWR: { textColor: 'text-emerald-500', icon: '💥', label: 'PWR' },
-  PIN: { textColor: 'text-yellow-500', icon: '📍', label: 'PIN' },
-  VREV: { textColor: 'text-sky-500', icon: '🔁', label: 'VREV' },
-  E: { textColor: 'text-amber-500', icon: '🫂', label: 'Engulfing' },
+  // Single generic "noteworthy candle" heads-up from noteworthy-candles.pine. The
+  // formation type rides in the payload (SUBTYPE|DIR|LABEL); AlertCard pulls the
+  // spoken LABEL out of the message body to show alongside this badge.
+  NWC: { textColor: 'text-emerald-500', icon: '💥', label: 'NWC' },
   VIX_SMT: { textColor: 'text-orange-500', icon: '🚨', label: 'VIX_SMT' },
   POCHVNTAG: { textColor: 'text-amber-500', icon: '🎯', label: 'POCHVNTAG' },
   HTFPVTSWP: { textColor: 'text-purple-500', icon: '🧹', label: 'HTFPVTSWP' },
   VMVTREV: { textColor: 'text-yellow-500', icon: '⭐', label: 'VMVTREV' },
   VMVTREG: { textColor: 'text-orange-500', icon: '🚦', label: 'VMVTREG' },
-  // U-Turn (multi-TF). Magnet icon — default orientation (curve on bottom)
-  // for bullish; vertically flipped to ∩ for bearish (see AlertCard).
-  U5: { textColor: 'text-purple-500', icon: '🧲', label: 'U5' },
-  U15: { textColor: 'text-purple-500', icon: '🧲', label: 'U15' },
-  U30: { textColor: 'text-purple-500', icon: '🧲', label: 'U30' },
   SMCREV: { textColor: 'text-pink-500', icon: '💔', label: 'SMCREV' },
   LRCTAG: { textColor: 'text-indigo-500', icon: '📐', label: 'LRCTAG' },
 }

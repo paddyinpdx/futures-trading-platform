@@ -56,8 +56,8 @@ VOICE_BEARISH = "Matthew"
 ACRONYM_SPEECH = {
     # Speak as words
     "VWAP": None,
-    "POC": None,
     # Spell out letter by letter
+    "POC": "P O C",
     "EMA": "E M A",
     "SMA": "S M A",
     # Expand to phrases

@@ -8,10 +8,7 @@ Pure data + pure functions — no I/O, no state.
 # Alert source → icon (from ALERT_TYPE_MAP in apps/web/src/utils/alertTypes.ts)
 ALERT_SOURCE_ICONS: dict[str, str] = {
     "FVGREV": "🔷",
-    "PWR": "💥",
-    "PIN": "📍",
-    "VREV": "🔁",
-    "E": "🫂",
+    "NWC": "💥",
     "BBREV_CROSS_SPX": "⚡",
     "BBREV_DIV_SPX": "↗️",
     "LRCTAG": "📐",

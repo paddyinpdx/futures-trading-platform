@@ -32,7 +32,7 @@ separate Levels Data check and intentionally excluded here.
 # first alert of quiet indicators) creates a false-stale window between
 # anchor+grace and the real 06:31/06:35 arrival.
 EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
-    ("PB_POWER_MOVE", "MNQ", "5", "06:35"),
+    ("PB_NOTEWORTHY_CANDLES", "MNQ", "5", "06:35"),
     ("PB_FVG", "MNQ", "5", "06:35"),
     ("PB_VPL", "MNQ", "5", "06:35"),
     ("PB_VMVT", "MNQ", "5", "06:35"),
@@ -57,16 +57,8 @@ EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
 # Alert source -> heartbeat indicator. Derived from each .pine file's alert()
 # source strings paired with its emit_heartbeat("PB_…") name.
 SOURCE_TO_INDICATOR: dict[str, str] = {
-    "PWR": "PB_POWER_MOVE",
-    "PIN": "PB_POWER_MOVE",
-    "VREV": "PB_POWER_MOVE",
-    "E": "PB_POWER_MOVE",
-    "RCLM": "PB_POWER_MOVE",
-    "CMB": "PB_POWER_MOVE",
-    "U5": "PB_POWER_MOVE",
-    "U15": "PB_POWER_MOVE",
-    "U30": "PB_POWER_MOVE",
-    "VIX_SMT": "PB_POWER_MOVE",
+    "NWC": "PB_NOTEWORTHY_CANDLES",
+    "VIX_SMT": "PB_NOTEWORTHY_CANDLES",
     "FVGNEW": "PB_FVG",
     "FVGFILL": "PB_FVG",
     "FVGREV": "PB_FVG",

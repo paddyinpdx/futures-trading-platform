@@ -2,7 +2,7 @@
 Unit tests for alert service routing.
 
 Tests the complete flow from alert message to correct database table:
-- TRADE alerts (FVGREV, BBREV, PWR) → AlertRepository → trade_alerts table
+- TRADE alerts (FVGREV, BBREV, NWC) → AlertRepository → trade_alerts table
 - CONTEXT alerts (KDL, VPL, MA, FVG) → AlertRepository/ZoneRepository → levels/zones tables
 - PROXIMITY alerts (unknown sources) → LevelAlertRepository → level_alerts table
 
@@ -23,7 +23,7 @@ class TestTradeAlertRouting:
     """
     Test that TRADE alerts are stored correctly via AlertRepository.
 
-    TRADE alert sources: FVGREV, BBREV_CROSS, PWR
+    TRADE alert sources: FVGREV, BBREV_CROSS, NWC
     Target table: trade_alerts
     """
 
@@ -101,7 +101,7 @@ class TestTradeAlertRouting:
 
 class TestPowerMoveAlertRouting:
     """
-    End-to-end routing for the power-move.pine sources (PWR, VREV, PIN, E).
+    End-to-end routing for the noteworthy-candles.pine NWC source.
 
     Mirrors the CSV upload routing pattern called out in CLAUDE-testing.md:
     a wire is added in many places (TRADE_ALERT_SOURCES, parser, handler,
@@ -111,18 +111,18 @@ class TestPowerMoveAlertRouting:
     """
 
     @pytest.mark.asyncio
-    async def test_pwr_alert_parsed_and_stored(self, db):
-        """PWR webhook payload → parse_trade_alert → AlertRepository → trade_alerts row.
+    async def test_nwc_alert_parsed_and_stored(self, db):
+        """NWC webhook payload → parse_trade_alert → AlertRepository → trade_alerts row.
 
-        Verifies the payload metadata fields (range_multiple, body_multiple,
-        tail_ratio, displacement, vrev_gap, alert_candle_*) survive the round-trip.
+        Verifies the payload metadata (subtype, label, alert_candle_*) survive
+        the round-trip.
         """
         from services.alerts._parser import parse_trade_alert
 
-        payload = "PWR|123456|MNQ1!|bullish|2.45|2.87|0.15|y|26000.00|26020.00|25995.00|26015.00|0"
+        payload = "NWC|123456|MNQ1!|pwr|bullish|power move|26000.00|26020.00|25995.00|26015.00"
         parsed = parse_trade_alert(payload)
 
-        assert parsed.get("source") == "PWR"
+        assert parsed.get("source") == "NWC"
         assert parsed.get("direction") == "bullish"
         assert parsed.get("alert_tvid") == "123456"
         assert parsed.get("price") == 26015.00
@@ -138,7 +138,7 @@ class TestPowerMoveAlertRouting:
             "alert_tvid": parsed.get("alert_tvid"),
         }
         alert_id, is_new = await repo.store_trade_alert(alert_dict, "America/Los_Angeles")
-        assert is_new, "Fresh PWR alert should not be a duplicate"
+        assert is_new, "Fresh NWC alert should not be a duplicate"
 
         # Row landed in trade_alerts with full payload preserved
         row = await db.fetchrow(
@@ -146,8 +146,8 @@ class TestPowerMoveAlertRouting:
             "FROM trade_alerts WHERE id = $1",
             alert_id,
         )
-        assert row is not None, "PWR alert should be in trade_alerts table"
-        assert row["source"] == "PWR"
+        assert row is not None, "NWC alert should be in trade_alerts table"
+        assert row["source"] == "NWC"
         assert row["bias"] == "bullish"
         assert float(row["price"]) == 26015.00
         assert row["alert_tvid"] == "123456"
@@ -159,32 +159,29 @@ class TestPowerMoveAlertRouting:
         meta = row["metadata"]
         if isinstance(meta, str):
             meta = json.loads(meta)
-        assert meta["range_multiple"] == 2.45
-        assert meta["body_multiple"] == 2.87
-        assert meta["tail_ratio"] == 0.15
-        assert meta["displacement"] is True
-        assert meta["vrev_gap"] == 0
+        assert meta["subtype"] == "pwr"
+        assert meta["label"] == "power move"
         assert meta["alert_candle_open"] == 26000.00
         assert meta["alert_candle_high"] == 26020.00
         assert meta["alert_candle_low"] == 25995.00
         assert meta["alert_candle_close"] == 26015.00
 
         # Critical: did NOT land in the wrong tables
-        wrong_levels = await db.fetchval("SELECT COUNT(*) FROM levels WHERE source = 'PWR'")
-        assert wrong_levels == 0, "PWR must NOT be stored in levels table"
+        wrong_levels = await db.fetchval("SELECT COUNT(*) FROM levels WHERE source = 'NWC'")
+        assert wrong_levels == 0, "NWC must NOT be stored in levels table"
         wrong_proximity = await db.fetchval(
-            "SELECT COUNT(*) FROM level_alerts WHERE source = 'PWR'"
+            "SELECT COUNT(*) FROM level_alerts WHERE source = 'NWC'"
         )
-        assert wrong_proximity == 0, "PWR must NOT be stored in level_alerts table"
+        assert wrong_proximity == 0, "NWC must NOT be stored in level_alerts table"
 
     @pytest.mark.asyncio
-    async def test_vrev_alert_parsed_and_stored_with_gap_metadata(self, db):
-        """VREV alert preserves vrev_gap metadata (1 = sandwich variant)."""
+    async def test_nwc_subtype_label_preserved(self, db):
+        """A different NWC formation preserves its own subtype + spoken label."""
         from services.alerts._parser import parse_trade_alert
 
-        payload = "VREV|222222|MES1!|bearish|1.40|1.80|0.12|n|6050.00|6055.00|6020.00|6025.00|1"
+        payload = "NWC|222222|MES1!|engulf|bearish|engulfing|6050.00|6055.00|6020.00|6025.00"
         parsed = parse_trade_alert(payload)
-        assert parsed.get("source") == "VREV"
+        assert parsed.get("source") == "NWC"
         assert parsed.get("direction") == "bearish"
 
         repo = AlertRepository(db)
@@ -205,62 +202,31 @@ class TestPowerMoveAlertRouting:
             "SELECT source, metadata FROM trade_alerts WHERE id = $1",
             alert_id,
         )
-        assert row["source"] == "VREV"
+        assert row["source"] == "NWC"
 
         import json
 
         meta = row["metadata"]
         if isinstance(meta, str):
             meta = json.loads(meta)
-        assert meta["vrev_gap"] == 1, "VREV sandwich gap (1) preserved through DB round-trip"
+        assert meta["subtype"] == "engulf"
+        assert meta["label"] == "engulfing"
 
     @pytest.mark.asyncio
-    async def test_pin_alert_parsed_and_stored(self, db):
-        """PIN alert shares the power-move payload format and routes to trade_alerts."""
-        from services.alerts._parser import parse_trade_alert
-
-        payload = "PIN|444444|MNQ1!|bullish|1.20|0.25|0.05|n|25500.00|25520.00|25480.00|25515.00|0"
-        parsed = parse_trade_alert(payload)
-        assert parsed.get("source") == "PIN"
-        assert parsed.get("direction") == "bullish"
-
-        repo = AlertRepository(db)
-        alert_id, _ = await repo.store_trade_alert(
-            {
-                "ticker": parsed["ticker"],
-                "source": parsed["source"],
-                "direction": parsed["direction"],
-                "price": parsed["price"],
-                "message": payload,
-                "metadata": parsed.get("metadata"),
-                "alert_tvid": parsed.get("alert_tvid"),
-            },
-            "America/Los_Angeles",
-        )
-
-        row = await db.fetchrow(
-            "SELECT source, bias, price FROM trade_alerts WHERE id = $1",
-            alert_id,
-        )
-        assert row["source"] == "PIN"
-        assert row["bias"] == "bullish"
-        assert float(row["price"]) == 25515.00
-
-    @pytest.mark.asyncio
-    async def test_all_power_sources_route_to_trade_alerts(self, db):
-        """All power-move sources route to trade_alerts and not to other tables."""
+    async def test_nwc_multi_tf_uturn_routes_to_trade_alerts(self, db):
+        """The multi-TF U-Turn formations share the one NWC source + route correctly."""
         from services.alerts._parser import parse_trade_alert
 
         repo = AlertRepository(db)
-        sources = ("PWR", "PIN", "VREV", "E")
-        # Each source's payload — only the prefix differs
-        for src in sources:
-            payload = (
-                f"{src}|{int('999000') + sources.index(src)}|MNQ1!|bullish|"
-                f"2.0|2.5|0.10|y|100.00|110.00|99.00|107.50|0"
-            )
+        formations = (
+            ("u5", "5 minute U-Turn"),
+            ("u15", "15 minute U-Turn"),
+            ("u30", "30 minute U-Turn"),
+        )
+        for i, (subtype, label) in enumerate(formations):
+            payload = f"NWC|{999000 + i}|MNQ1!|{subtype}|bullish|{label}|100.00|110.00|99.00|107.50"
             parsed = parse_trade_alert(payload)
-            assert parsed.get("source") == src
+            assert parsed.get("source") == "NWC"
 
             alert_id, _ = await repo.store_trade_alert(
                 {
@@ -276,13 +242,11 @@ class TestPowerMoveAlertRouting:
             )
 
             row = await db.fetchrow("SELECT source FROM trade_alerts WHERE id = $1", alert_id)
-            assert row is not None and row["source"] == src
+            assert row is not None and row["source"] == "NWC"
 
             # Negative checks
-            assert await db.fetchval("SELECT COUNT(*) FROM levels WHERE source = $1", src) == 0
-            assert (
-                await db.fetchval("SELECT COUNT(*) FROM level_alerts WHERE source = $1", src) == 0
-            )
+            assert await db.fetchval("SELECT COUNT(*) FROM levels WHERE source = 'NWC'") == 0
+            assert await db.fetchval("SELECT COUNT(*) FROM level_alerts WHERE source = 'NWC'") == 0
 
 
 class TestFVGCBORouting:
@@ -632,7 +596,7 @@ class TestIsContextAlertRouting:
             "FVGREV|SPX|bearish|6030.00|Supply Zone|6025|6010|6030|2026-02-07T08:24:00",
             "FVGCBO|2606101600|MNQ1!|bearish|28367.75|2606101600|28469.75|28493.5|16:05|1H|5|{}",
             "BBREV_CROSS|MNQ|bullish|BB %B crossover|24200",
-            "PWR|MES|bullish|Power move|6050.00",
+            "NWC|123456|MNQ1!|pwr|bullish|power move|26000|26020|25995|26015",
         ]
         for msg in trade_messages:
             source = msg.split("|")[0]
@@ -663,7 +627,7 @@ class TestServiceConsistency:
     """
 
     # Expected alert sources per service (must match docstrings)
-    EXPECTED_TRADE_SOURCES = {"FVGREV", "BBREV", "PWR"}
+    EXPECTED_TRADE_SOURCES = {"FVGREV", "BBREV", "NWC"}
     EXPECTED_CONTEXT_SOURCES = {
         "KDL",
         "VPL",

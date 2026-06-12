@@ -33,10 +33,6 @@ class TestFormatTradeAlertForTts:
         )
         assert msg == "MES bullish FVG reversal at 6911"
 
-    def test_pwr_bearish(self):
-        msg = format_trade_alert_for_tts("PWR", "MES", "bearish", 6930.0, "PWR|MES|bearish|...")
-        assert msg == "MES bearish power move at 6930"
-
     def test_no_direction(self):
         msg = format_trade_alert_for_tts("FVGREV", "MES", None, 6911.0, "FVGREV|MES||6911")
         assert msg == "MES FVG reversal at 6911"
@@ -63,32 +59,40 @@ class TestFormatTradeAlertForTts:
         )
         assert msg == "SPX bearish SPX options signal at 6480"
 
-    def test_vrev_tts_only_phrasing(self):
-        """VREV uses bespoke TTS-only phrasing with direction."""
+    def test_nwc_speaks_payload_label_with_direction(self):
+        """NWC reads the LABEL field (index 5) and prepends the direction."""
         msg = format_trade_alert_for_tts(
-            "VREV", "MNQ", "bullish", 25515.25, "VREV|222|MNQ1!|bullish|..."
+            "NWC",
+            "MNQ",
+            "bullish",
+            25200.5,
+            "NWC|444|MNQ1!|engulf|bullish|engulfing|25190|25210|25180|25200.5",
         )
-        assert msg == "Potential bullish V-reversal at MNQ 25515."
+        assert msg == "Bullish engulfing at MNQ 25200."
 
-    def test_vrev_no_price_omits_price(self):
-        msg = format_trade_alert_for_tts("VREV", "MNQ", "bullish", None, "VREV|...")
-        assert msg == "Potential bullish V-reversal at MNQ."
-
-    def test_pin_tts_only_phrasing(self):
-        """PIN uses bespoke TTS-only phrasing with direction."""
+    def test_nwc_multiword_label(self):
+        """A multi-word LABEL (power move) is spoken verbatim."""
         msg = format_trade_alert_for_tts(
-            "PIN", "MNQ", "bullish", 25100.25, "PIN|111|MNQ1!|bullish|..."
+            "NWC",
+            "MNQ",
+            "bearish",
+            25405.0,
+            "NWC|234|MNQ1!|pwr|bearish|power move|25450|25452|25400|25405",
         )
-        assert msg == "Potential bullish pinbar at MNQ 25100."
+        assert msg == "Bearish power move at MNQ 25405."
 
-    def test_engulfing_tts_only_phrasing(self):
-        """E source speaks "engulfing" rather than the bare letter."""
-        msg = format_trade_alert_for_tts("E", "MNQ", "bullish", 25200.5, "E|444|MNQ1!|bullish|...")
-        assert msg == "Potential bullish engulfing at MNQ 25200."
+    def test_nwc_no_direction(self):
+        """An empty DIR token → no direction prefix; label still capitalized."""
+        msg = format_trade_alert_for_tts(
+            "NWC", "MNQ", None, 25200.5, "NWC|444|MNQ1!|engulf||engulfing|25190|25210|25180|25200.5"
+        )
+        assert msg == "Engulfing at MNQ 25200."
 
-    def test_engulfing_no_direction(self):
-        msg = format_trade_alert_for_tts("E", "MNQ", None, 25200.5, "E|444|MNQ1!|...")
-        assert msg == "Potential engulfing at MNQ 25200."
+    def test_nwc_no_price_omits_price(self):
+        msg = format_trade_alert_for_tts(
+            "NWC", "MNQ", "bullish", None, "NWC|444|MNQ1!|pin|bullish|pin bar|x|x|x|x"
+        )
+        assert msg == "Bullish pin bar at MNQ."
 
 
 class TestFormatQualificationResultForTts:
@@ -120,10 +124,13 @@ class TestFormatQualificationResultForTts:
         # Underscores left as-is; normalize_for_speech() handles them globally
         assert msg == "FVG reversal bullish trade alert ignored. Some_new_gate."
 
-    def test_qualified_engulfing_uses_friendly_name(self):
-        """E source resolves to 'engulfing' instead of the bare letter."""
-        msg = format_qualification_result_for_tts("E", "bullish", "", qualified=True)
-        assert msg == "engulfing bullish trade alert qualified."
+    def test_pre_on_skip_speaks_pre_overnight_session(self):
+        """extended_hours_pre_on_skipped must not reach TTS as the raw code
+        (Polly mangles "pre on" → "pree-on"). Spoken as Pre-Overnight Session."""
+        msg = format_qualification_result_for_tts(
+            "FVGREV", "bearish", "extended_hours_pre_on_skipped", qualified=False
+        )
+        assert msg == "FVG reversal bearish trade alert ignored. Pre-overnight session."
 
 
 class TestFormatPendingTradeForTts:
@@ -166,9 +173,9 @@ class TestFormatTradeOpenForTts:
     def test_open_passes_long_through_unchanged(self):
         msg = format_trade_open_for_tts(
             {"ticker": "MNQ", "direction": "long", "entry_price": 21450},
-            alert_source="PWR",
+            alert_source="FVGREV",
         )
-        assert msg == "Opened MNQ long for power move at 21450."
+        assert msg == "Opened MNQ long for FVG reversal at 21450."
 
     def test_open_without_source_omits_source_phrase(self):
         msg = format_trade_open_for_tts(

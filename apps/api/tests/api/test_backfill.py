@@ -24,7 +24,7 @@ class TestBackfillCSVRouting:
     Integration tests for CSV upload routing.
 
     The backfill feature must correctly route data based on source prefix:
-    - PWR -> trade_alerts table
+    - FVGREV -> trade_alerts table
     - MA -> levels table
     - FVGREV -> trade_alerts table
     - KDL, VPL, RVW, 2DVW -> levels table
@@ -50,19 +50,22 @@ class TestBackfillCSVRouting:
     @pytest.mark.asyncio
     async def test_mixed_mac_and_ma_routing(self, client, db_pool):
         """
-        CRITICAL TEST: Upload CSV with both PWR (trade alerts) and MA (levels).
+        CRITICAL TEST: Upload CSV with both FVGREV (trade alerts) and MA (levels).
 
-        This is the exact scenario that failed in production. PWR records
+        This is the exact scenario that failed in production. FVGREV records
         must go to trade_alerts table, MA records must go to levels table.
         """
         # Create test data with unique timestamps to avoid conflicts
         base_time = datetime.now() - timedelta(days=100)  # Far in past to avoid conflicts
 
         csv_rows = [
-            # PWR trade alerts (should go to trade_alerts)
-            self._create_csv_row(base_time, "PWR,TESTSPX,bullish,6050.00,0,Power move up"),
+            # FVGREV trade alerts (should go to trade_alerts)
             self._create_csv_row(
-                base_time + timedelta(minutes=5), "PWR,TESTSPX,bearish,6045.00,0,Power move down"
+                base_time, "FVGREV,TESTSPX,bullish,6050.00,75,Demand zone reversal"
+            ),
+            self._create_csv_row(
+                base_time + timedelta(minutes=5),
+                "FVGREV,TESTSPX,bearish,6045.00,80,Supply zone reversal",
             ),
             # MA levels (should go to levels)
             self._create_csv_row(
@@ -89,20 +92,20 @@ class TestBackfillCSVRouting:
         assert result["total_rows"] == 5
         assert "auto" in result["data_type"].lower(), "Should use auto-detection mode"
 
-        # CRITICAL: Verify PWR records are in trade_alerts table
+        # CRITICAL: Verify FVGREV records are in trade_alerts table
         mac_in_trade_alerts = await db_pool.fetchval(
-            "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX' AND source = 'PWR'"
+            "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX' AND source = 'FVGREV'"
         )
         assert mac_in_trade_alerts == 2, (
-            f"Expected 2 PWR records in trade_alerts, got {mac_in_trade_alerts}"
+            f"Expected 2 FVGREV records in trade_alerts, got {mac_in_trade_alerts}"
         )
 
-        # CRITICAL: Verify PWR records are NOT in levels table
+        # CRITICAL: Verify FVGREV records are NOT in levels table
         mac_in_levels = await db_pool.fetchval(
-            "SELECT COUNT(*) FROM levels WHERE ticker = 'TESTSPX' AND source = 'PWR'"
+            "SELECT COUNT(*) FROM levels WHERE ticker = 'TESTSPX' AND source = 'FVGREV'"
         )
         assert mac_in_levels == 0, (
-            f"PWR records should NOT be in levels table, found {mac_in_levels}"
+            f"FVGREV records should NOT be in levels table, found {mac_in_levels}"
         )
 
         # Verify MA records are in levels table
@@ -133,7 +136,7 @@ class TestBackfillCSVRouting:
     @pytest.mark.asyncio
     async def test_mac_trade_alert_data_integrity(self, client, db_pool):
         """
-        Verify PWR records have correct field mapping in trade_alerts table.
+        Verify FVGREV records have correct field mapping in trade_alerts table.
 
         CSV format: source,ticker,direction,price,confidence,signal_type
         Must map to: source, ticker, direction, price columns correctly.
@@ -141,7 +144,9 @@ class TestBackfillCSVRouting:
         base_time = datetime.now() - timedelta(days=101)
 
         csv_rows = [
-            self._create_csv_row(base_time, "PWR,TESTSPX2,bullish,6123.45,0,Power move up"),
+            self._create_csv_row(
+                base_time, "FVGREV,TESTSPX2,bullish,6123.45,75,Demand zone reversal"
+            ),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -152,11 +157,11 @@ class TestBackfillCSVRouting:
 
         # Verify field mapping
         record = await db_pool.fetchrow(
-            "SELECT source, ticker, bias, price FROM trade_alerts WHERE ticker = 'TESTSPX2' AND source = 'PWR'"
+            "SELECT source, ticker, bias, price FROM trade_alerts WHERE ticker = 'TESTSPX2' AND source = 'FVGREV'"
         )
 
-        assert record is not None, "PWR record not found in trade_alerts"
-        assert record["source"] == "PWR"
+        assert record is not None, "FVGREV record not found in trade_alerts"
+        assert record["source"] == "FVGREV"
         assert record["ticker"] == "TESTSPX2"
         # Trade alerts use bullish/bearish (NOT long/short)
         assert record["bias"] == "bullish"
@@ -348,7 +353,7 @@ class TestBackfillPreview:
         base_time = datetime.now() - timedelta(days=110)
 
         csv_rows = [
-            self._create_csv_row(base_time, "PWR,SPX,bullish,6050.00,0,Power move up"),
+            self._create_csv_row(base_time, "FVGREV,SPX,bullish,6050.00,75,Demand zone reversal"),
             self._create_csv_row(
                 base_time + timedelta(minutes=1), "MA,SPX,5m8EMA,6048.50,5m 8 EMA"
             ),
@@ -565,7 +570,6 @@ class TestBackfillAllSourcePrefixes:
         sources = [
             ("FVGREV", "FVGREV,TESTALL1,bullish,6000.00,75,Demand zone reversal"),
             ("BBREV_CROSS", "BBREV_CROSS,TESTALL1,bearish,5990.00,80,Manual Reversal"),
-            ("PWR", "PWR,TESTALL1,bullish,6010.00,0,Power move up"),
             ("BBREV_CROSS_SPX", "BBREV_CROSS_SPX|TESTALL1|bullish|BB %B crossover|6500"),
             ("BBREV_DIV_SPX", "BBREV_DIV_SPX|TESTALL1|bearish|Bearish divergence|6480"),
         ]
