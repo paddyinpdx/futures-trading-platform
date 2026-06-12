@@ -706,14 +706,16 @@ if barstate.isfirst
 runStartIso = na(_runStartIso) ? "—" : _runStartIso
 
 // FVGCBO payload builder (pure; caller emits):
-//   FVGCBO|tvid|ticker|dir|entry|zone_tvid|confirm_ts|source_tf|chart_tf|{json}
-// zone_low/zone_high live in the JSON; the structural-stop near edge is derivable
-// (dir==long ? zone_high : zone_low), so no separate zone_boundary field.
-f_cbo_payload(string dir, string tvid, float entry, float zoneLow, float zoneHigh, float b1Body, float b1Range, float breakAtr, float coilHigh, float coilLow, float b1Mid, bool gated, string gateReason) =>
+//   FVGCBO|alert_tvid|ticker|dir|entry|zone_tvid|confirm_ts|source_tf|chart_tf|{json}
+// alert_tvid = the breakout candle's close (peer of FVGREV's alert id); zone_tvid =
+// the originating zone's formation tvid. zone_low/zone_high live in the JSON; the
+// structural-stop near edge is derivable (dir==long ? zone_high : zone_low), so no
+// separate zone_boundary field.
+f_cbo_payload(string dir, string alertTvid, string zoneTvid, float entry, float zoneLow, float zoneHigh, float b1Body, float b1Range, float breakAtr, float coilHigh, float coilLow, float b1Mid, bool gated, string gateReason) =>
     brkRelVol  = na(volBase) or volBase == 0 ? float(na) : volume / volBase
     coilRelVol = na(volBase) or volBase == 0 ? float(na) : _volAvg1 / volBase
     j = f_cbo_json(zoneLow, zoneHigh, gated, gateReason, b1Body, b1Range, breakAtr, atr14, coilHigh, coilLow, b1Mid, ema8, brkRelVol, coilRelVol)
-    "FVGCBO|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + str.tostring(entry, "#.##") + "|" + tvid + "|" + str.format_time(time_close, "HH:mm", "America/Los_Angeles") + "|" + htfLabel + "|" + chartTfLabel + "|" + j
+    "FVGCBO|" + alertTvid + "|" + syminfo.ticker + "|" + dir + "|" + str.tostring(entry, "#.##") + "|" + zoneTvid + "|" + str.format_time(time_close, "HH:mm", "America/Los_Angeles") + "|" + htfLabel + "|" + chartTfLabel + "|" + j
 
 
 // DAILY RESET — prune retained filled-zone boxes at midnight PT.
@@ -778,7 +780,8 @@ if isNewHtfBar and barstate.isconfirmed
             // the 8 EMA (trend) + a DEMAND zone BELOW the compression → trigger; stop at bull.high.
             if cbCompressed and (bull.high - bull.low) >= cbMinZoneHeight and close > cbB1Mid and close > ema8 and (close - _h1) <= compMaxBreakAtr * atr14 and f_zone_beyond(1, _l1, bullishZones)
                 cbPendDir := 1
-                cbPendTvid := tvid
+                cboTvid = utils.generate_tvid()
+                cbPendTvid := cboTvid
                 cbPendTime := time_close
                 cbPendZoneTvid := tvid
                 cbPendStop := bull.high
@@ -793,7 +796,7 @@ if isNewHtfBar and barstate.isconfirmed
                 // gated only tells Keryx to require approval / skip in backtest.
                 cboBullGated = cboLrcOppGate and f_lrc_near(na(lrcUpperBand) ? float(na) : lrcUpperBand - close, revLrcApproachDist, revLrcThroughDist)
                 cboBullGateReason = cboBullGated ? "lrc_opp_band" : ""
-                fvgCboBullPayload = f_cbo_payload("bullish", tvid, close, bull.low, bull.high, cbB1Ratio, cbB1RangeRatio, cboBullBreakAtr, _h1, _l1, cbB1Mid, cboBullGated, cboBullGateReason)
+                fvgCboBullPayload = f_cbo_payload("bullish", cboTvid, tvid, close, bull.low, bull.high, cbB1Ratio, cbB1RangeRatio, cboBullBreakAtr, _h1, _l1, cbB1Mid, cboBullGated, cboBullGateReason)
                 alert(fvgCboBullPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgCboBullPayload, time_close)
             if enableLogging
@@ -827,7 +830,8 @@ if isNewHtfBar and barstate.isconfirmed
             // the 8 EMA (trend) + a SUPPLY zone ABOVE the compression → trigger; stop at bear.low.
             if cbCompressed and (bear.high - bear.low) >= cbMinZoneHeight and close < cbB1Mid and close < ema8 and (_l1 - close) <= compMaxBreakAtr * atr14 and f_zone_beyond(-1, _h1, bearishZones)
                 cbPendDir := -1
-                cbPendTvid := tvid
+                cboTvid = utils.generate_tvid()
+                cbPendTvid := cboTvid
                 cbPendTime := time_close
                 cbPendZoneTvid := tvid
                 cbPendStop := bear.low
@@ -838,7 +842,7 @@ if isNewHtfBar and barstate.isconfirmed
                 // Mirror of the bull gate — the SHORT opposing band is the lower.
                 cboBearGated = cboLrcOppGate and f_lrc_near(na(lrcLowerBand) ? float(na) : close - lrcLowerBand, revLrcApproachDist, revLrcThroughDist)
                 cboBearGateReason = cboBearGated ? "lrc_opp_band" : ""
-                fvgCboBearPayload = f_cbo_payload("bearish", tvid, close, bear.low, bear.high, cbB1Ratio, cbB1RangeRatio, cboBearBreakAtr, _h1, _l1, cbB1Mid, cboBearGated, cboBearGateReason)
+                fvgCboBearPayload = f_cbo_payload("bearish", cboTvid, tvid, close, bear.low, bear.high, cbB1Ratio, cbB1RangeRatio, cboBearBreakAtr, _h1, _l1, cbB1Mid, cboBearGated, cboBearGateReason)
                 alert(fvgCboBearPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgCboBearPayload, time_close)
             if enableLogging
