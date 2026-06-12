@@ -14,9 +14,12 @@ Following CLAUDE-testing.md guidelines:
 - Automatic cleanup via transaction rollback
 """
 
+from datetime import timedelta
+
 import pytest
 
 from repositories.alerts import AlertRepository
+from utils.time import now_pt
 
 
 class TestTradeAlertRouting:
@@ -218,11 +221,17 @@ class TestPowerMoveAlertRouting:
         from services.alerts._parser import parse_trade_alert
 
         repo = AlertRepository(db)
+        now = now_pt()
         formations = (
             ("u5", "5 minute U-Turn"),
             ("u15", "15 minute U-Turn"),
             ("u30", "30 minute U-Turn"),
         )
+        # Each fires at its own HTF close (distinct wall-clock times) with its own
+        # tvid, so each stores as a distinct row rather than collapsing under the
+        # NWC dedup. Distinct timestamps model the separate deliveries (and avoid
+        # the backfill-unique index, keyed on created_at, in this frozen-now() tx).
+        ids = []
         for i, (subtype, label) in enumerate(formations):
             payload = f"NWC|{999000 + i}|MNQ1!|{subtype}|bullish|{label}|100.00|110.00|99.00|107.50"
             parsed = parse_trade_alert(payload)
@@ -237,9 +246,11 @@ class TestPowerMoveAlertRouting:
                     "message": payload,
                     "metadata": parsed.get("metadata"),
                     "alert_tvid": parsed.get("alert_tvid"),
+                    "timestamp": now - timedelta(seconds=len(formations) - i),
                 },
                 "America/Los_Angeles",
             )
+            ids.append(alert_id)
 
             row = await db.fetchrow("SELECT source FROM trade_alerts WHERE id = $1", alert_id)
             assert row is not None and row["source"] == "NWC"
@@ -247,6 +258,8 @@ class TestPowerMoveAlertRouting:
             # Negative checks
             assert await db.fetchval("SELECT COUNT(*) FROM levels WHERE source = 'NWC'") == 0
             assert await db.fetchval("SELECT COUNT(*) FROM level_alerts WHERE source = 'NWC'") == 0
+
+        assert len(set(ids)) == 3  # distinct tvids → each stores, none collapsed
 
 
 class TestFVGCBORouting:

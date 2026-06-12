@@ -5,11 +5,13 @@ Tests use a real PostgreSQL database via testcontainers,
 with each test isolated via transaction rollback.
 """
 
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 
 from repositories.alerts import AlertRepository
+from utils.time import now_pt
 
 
 @pytest.fixture
@@ -475,6 +477,67 @@ class TestStoreTradeAlert:
         assert is_new is True
         row = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_id)
         assert row is not None
+
+    @pytest.mark.asyncio
+    async def test_nwc_distinct_tvids_each_store(self, db):
+        """NWC formations co-firing on one bar share price + direction but have
+        distinct per-fire tvids; each must store (not collapse) so each is
+        announced. Regression for the price+bias dedup silently dropping all but
+        the first NWC subtype on a bar.
+
+        They're modeled as separate webhook deliveries with distinct insert
+        times — which is how the live consumer processes them (sequential Redis
+        messages → distinct created_at). The shared-transaction test fixture
+        freezes now(), so we pass explicit recent-but-distinct timestamps rather
+        than rely on now() (also avoids the backfill-unique index, keyed on
+        created_at)."""
+        repo = AlertRepository(db)
+        now = now_pt()
+        base = {
+            "ticker": "MNQ",
+            "source": "NWC",
+            "direction": "bullish",
+            "price": 21000.00,
+        }
+        a1 = {
+            **base,
+            "timestamp": now - timedelta(seconds=2),
+            "message": "NWC|aaaaaa|MNQ|pwr|bullish|power move|0|0|0|0",
+            "metadata": {"subtype": "pwr", "label": "power move", "tvid": "aaaaaa"},
+        }
+        a2 = {
+            **base,
+            "timestamp": now - timedelta(seconds=1),
+            "message": "NWC|bbbbbb|MNQ|u5|bullish|5 minute U-Turn|0|0|0|0",
+            "metadata": {"subtype": "u5", "label": "5 minute U-Turn", "tvid": "bbbbbb"},
+        }
+
+        id1, new1 = await repo.store_trade_alert(a1)
+        id2, new2 = await repo.store_trade_alert(a2)
+
+        assert new1 is True
+        assert new2 is True
+        assert id1 != id2
+
+    @pytest.mark.asyncio
+    async def test_nwc_same_tvid_deduped(self, db):
+        """A re-delivery of the SAME NWC fire (same tvid) is still deduped."""
+        repo = AlertRepository(db)
+        alert = {
+            "ticker": "MNQ",
+            "source": "NWC",
+            "direction": "bullish",
+            "price": 21000.00,
+            "message": "NWC|aaaaaa|MNQ|pwr|bullish|power move|0|0|0|0",
+            "metadata": {"subtype": "pwr", "label": "power move", "tvid": "aaaaaa"},
+        }
+
+        id1, new1 = await repo.store_trade_alert(alert)
+        id2, new2 = await repo.store_trade_alert(alert)
+
+        assert id1 == id2
+        assert new1 is True
+        assert new2 is False
 
 
 class TestStoreLevelAlert:

@@ -432,23 +432,48 @@ class AlertRepository(BaseRepository):
             except (ValueError, AttributeError) as e:
                 log_debug(f"Failed to parse custom timestamp: {e}")
 
-        existing = await self.fetchrow(
-            """
-            SELECT id
-            FROM trade_alerts
-            WHERE ticker = $1
-            AND source = $2
-            AND price = $3
-            AND bias = $4
-            AND created_at > NOW() - INTERVAL '60 seconds'
-            ORDER BY created_at DESC
-            LIMIT 1
-        """,
-            ticker,
-            source,
-            price,
-            direction,
-        )
+        # Dedup window collapses genuine re-deliveries of the same alert. NWC
+        # fires several distinct formations on one bar at the same close
+        # price/direction (the chart-TF funnel pick + the MTF U paths), so a
+        # price+bias key would collapse them into a single row and silently drop
+        # every loser's TTS. For NWC the key is instead the per-fire tvid —
+        # re-deliveries share it; distinct formations don't — so each co-fired
+        # formation stores and announces. Other sources keep the price+bias key.
+        nwc_tvid = (alert.get("metadata") or {}).get("tvid") if source == "NWC" else None
+        if nwc_tvid:
+            existing = await self.fetchrow(
+                """
+                SELECT id
+                FROM trade_alerts
+                WHERE ticker = $1
+                AND source = $2
+                AND metadata->>'tvid' = $3
+                AND created_at > NOW() - INTERVAL '60 seconds'
+                ORDER BY created_at DESC
+                LIMIT 1
+            """,
+                ticker,
+                source,
+                nwc_tvid,
+            )
+        else:
+            existing = await self.fetchrow(
+                """
+                SELECT id
+                FROM trade_alerts
+                WHERE ticker = $1
+                AND source = $2
+                AND price = $3
+                AND bias = $4
+                AND created_at > NOW() - INTERVAL '60 seconds'
+                ORDER BY created_at DESC
+                LIMIT 1
+            """,
+                ticker,
+                source,
+                price,
+                direction,
+            )
 
         if existing:
             log_debug(f"Duplicate trade alert detected, using existing ID: {existing['id']}")

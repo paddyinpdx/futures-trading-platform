@@ -28,8 +28,8 @@ import paddyinpdx/PBSignalLib/5 as sig
 // library's fixed point floor — see the "E NOISE GATE" block below. Chart-TF
 // E only; the multi-TF U path is untouched.
 //
-// U is detected multi-TF (5m/15m/30m) via request.security and fires NWC with
-// subtype u5/u15/u30 on each HTF close. There is no chart-TF U alert path.
+// U is detected multi-TF: 5m chart-native (on a 5m chart) + 15m/30m/1H via
+// request.security, firing NWC subtype u5/u15/u30/u60 on each close.
 
 // ============================================================================
 // UDT
@@ -43,45 +43,91 @@ type AlertEvent
     string tf = ""
 
 // ============================================================================
-// INPUTS — Detection (PWR base gates)
+// PWR (POWER MOVE) — impulse detection. The original/base detector; always on
+// by design (no enable toggle — it's the highest-quality alert). Its size
+// baseline (Lookback N) is shared with VREV and PIN.
 // ============================================================================
-n      = input.int(10,    "Lookback Bars (N)",      minval=2, group="Detection")
-kBody  = input.float(2.5,  "Body Multiplier (K2)",  minval=1.0, step=0.1, group="Detection",
-     tooltip="Signal bar's body must be at least this multiple of the prior-N median body")
-kTail  = input.float(0.20, "Close-Side Tail Ratio", minval=0.0, maxval=1.0, step=0.05, group="Detection",
-     tooltip="Max fraction of the bar's range that the close-side wick can occupy.")
-useRangeGate = input.bool(false, "Use Range Gate",  group="Detection")
-kRange = input.float(2.5,  "Range Multiplier (K1)", minval=1.0, step=0.1, group="Detection")
-cooldownBars = input.int(10, "Cooldown Bars", minval=0, maxval=100, group="Detection")
-cooldownResetOnOpposing = input.bool(true, "Cooldown: Reset on Opposing", group="Detection")
-requireDisplacement = input.bool(true, "Require Displacement", group="Detection")
-requireConsolidation = input.bool(true, "Require Prior Consolidation", group="Detection")
-kConsol = input.float(1.5, "Consolidation K (prior-N range / signal range)", minval=0.5, maxval=10.0, step=0.1, group="Detection")
-enableChochOverride = input.bool(true, "Enable CHoCH Override", group="Detection")
-kEngulfN = input.int(5, "CHoCH Engulf Count (N)", minval=2, maxval=20, group="Detection")
+n      = input.int(10, "Lookback Bars (N)", minval=2, group="PWR (Power Move)",
+     tooltip="Baseline window: the 'typical' body and range are the median over the prior N bars. SHARED — PWR's size gates, VREV's body checks, and PIN's range gate all measure against this.")
+// --- Size: K2 gates the body (mandatory); K1 gates the full range (optional) ---
+kBody  = input.float(2.5, "Body Multiplier (K2)", minval=1.0, step=0.1, group="PWR (Power Move)",
+     tooltip="Mandatory size gate: the bar's BODY (|close−open|) must be ≥ K2 × the median body. This is what makes it a 'power' move — a strong directional close. Pairs with the optional K1 range gate below.")
+useRangeGate = input.bool(true, "Use Range Gate (K1)", group="PWR (Power Move)",
+     tooltip="Optional second size gate: also require the bar's full RANGE (high−low), not just its body, to expand. ON by default — demands both a big body (K2) AND a wide bar (K1), filtering big-body bars whose range didn't actually expand.")
+kRange = input.float(2.5, "Range Multiplier (K1)", minval=1.0, step=0.1, group="PWR (Power Move)",
+     tooltip="Range gate threshold: bar range (high−low) must be ≥ K1 × the median range. Applies only when 'Use Range Gate' is on.")
+kTail  = input.float(0.20, "Close-Side Tail Ratio", minval=0.0, maxval=1.0, step=0.05, group="PWR (Power Move)",
+     tooltip="Max fraction of the bar's range the close-side wick may occupy — keeps the close near the extreme (little giveback).")
+// --- Context: the move must come from the right setup ---
+requireDisplacement = input.bool(true, "Require Displacement", group="PWR (Power Move)",
+     tooltip="The bar must close beyond the prior-N high (up) or low (down) — a genuine breakout, not an inside move.")
+requireConsolidation = input.bool(true, "Require Prior Consolidation", group="PWR (Power Move)",
+     tooltip="Require a tight prior-N range before the move (a coil to break out of), per Consolidation K below.")
+kConsol = input.float(1.5, "Consolidation K (prior-N range / signal range)", minval=0.5, maxval=10.0, step=0.1, group="PWR (Power Move)",
+     tooltip="Prior-N range must be ≤ K × the signal bar's range. Lower = a tighter coil is required.")
+// --- Cooldown: rate-limit repeats ---
+cooldownBars = input.int(10, "Cooldown Bars", minval=0, maxval=100, group="PWR (Power Move)",
+     tooltip="Suppress a new PWR within this many bars of the last one.")
+cooldownResetOnOpposing = input.bool(true, "Cooldown: Reset on Opposing", group="PWR (Power Move)",
+     tooltip="An opposite-direction PWR ignores the cooldown — a genuine flip still fires.")
+// --- CHoCH override: a decisive change-of-character bypasses the gates above ---
+enableChochOverride = input.bool(true, "Enable CHoCH Override", group="PWR (Power Move)",
+     tooltip="Let a bar that engulfs the prior-N body extremes fire PWR even if it misses the gates above (a decisive change of character).")
+kEngulfN = input.int(5, "CHoCH Engulf Count (N)", minval=2, maxval=20, group="PWR (Power Move)",
+     tooltip="How many prior bars' body extremes the CHoCH bar must engulf.")
+alertOnPwr = input.bool(true, "Fire webhook/CSV alerts for PWR", group="PWR (Power Move)")
 
 // VREV
-enableVrev    = input.bool(true, "Enable VREV path", group="VREV")
+enableVrev    = input.bool(true, "Enable VREV path", group="VREV",
+     tooltip="V reversal: two STRONG impulse bars (hard down, hard up), each ≥ Init/Completing K × median body, the up bar reclaiming ≥ Reclaim Fraction of the down bar with a clean close. Sized vs the running median (momentum) — unlike E/U-Turn, which reclaim a specific target bar's geometry. The 'sandwich' variant allows one tiny pause bar in the middle.")
 kVrevReclaim  = input.float(0.95, "VREV Reclaim Fraction", minval=0.5, maxval=1.0, step=0.01, group="VREV")
 kVrevMid      = input.float(0.30, "VREV Middle-Body K (sandwich)", minval=0.0, maxval=1.0, step=0.05, group="VREV")
 kVrevInit     = input.float(1.2, "VREV Init/Completing Body K", minval=0.5, maxval=10.0, step=0.1, group="VREV")
 kVrevMinPtsMnq = input.float(17.5, "VREV Min Body (pts)", minval=0.0, step=1.0, group="VREV", tooltip="MNQ points (5m reference; log-scaled per TF).")
 alertOnVrev   = input.bool(true, "Fire webhook/CSV alerts for VREV", group="VREV")
 
-// UTURN — covers both U and E (E is the no-middle-bars variant, gated by enableUturn)
-enableUturn        = input.bool(true, "Enable UTURN/E paths", group="UTURN")
-kUturnLookback     = input.int(4, "Max Lookback Bars", minval=2, maxval=5, group="UTURN")
-kUturnConsolPct    = input.float(35.0, "Max Consolidation Body %", minval=5.0, maxval=50.0, step=5.0, group="UTURN")
-kUturnReclaimPct   = input.float(100.0, "Min Reversal Coverage %", minval=50.0, maxval=150.0, step=5.0, group="UTURN")
-kUturnMinTargetMnq = input.float(7.5, "Min Target Body (pts)", minval=0.0, step=0.5, group="UTURN", tooltip="MNQ points (5m reference; log-scaled per TF).")
-kUturnMidWickSlack = input.float(20.0, "Mid Wick Slack % of body", minval=0.0, maxval=100.0, step=5.0, group="UTURN",
-     tooltip="Middle bars' wicks may pierce target.open by up to this % of target body. 0 = strict (no pierce).")
-kUturnFinalOpenPct = input.float(20.0, "Final Open Proximity % of body", minval=0.0, maxval=100.0, step=5.0, group="UTURN",
-     tooltip="Final bar must open within this % of target body distance from target's close.")
+// ── U-Turn / Engulfing ──────────────────────────────────────────────────────
+// E is a U-Turn with ZERO middle bars; both reclaim a prior opposite bar and
+// share the "Reclaim" thresholds below. "Middle Bars" holds the U-only shape
+// rules (the dip) that E skips. VREV differs — two strong impulse bars sized vs
+// the running median, not a target-bar reclaim (see the VREV group).
+enableUturn        = input.bool(true, "Enable U-Turn + Engulfing detection", group="U-Turn + E — Reclaim",
+     tooltip="Master switch for the shared U-Turn/Engulfing detector (PBSignalLib). E = a U-Turn with no middle bars; both use the three thresholds in this group. The U-only middle-bar rules are in 'U-Turn — Middle Bars'; E's noise gate + its own on/off are in 'E (Engulfing)'.")
+kUturnMinTargetMnq = input.float(7.5, "Min Target Body (pts)", minval=0.0, step=0.5, group="U-Turn + E — Reclaim",
+     tooltip="Min size of the bar being reclaimed (the 'target'). MNQ points, 5m reference, log-scaled per TF. Used by both U-Turn and E.")
+kUturnReclaimPct   = input.float(100.0, "Min Reclaim Coverage %", minval=50.0, maxval=150.0, step=5.0, group="U-Turn + E — Reclaim",
+     tooltip="How much of the target body the reversal must reclaim (100% = full). Used by both U-Turn and E.")
+kUturnFinalOpenPct = input.float(20.0, "Final-Open Proximity %", minval=0.0, maxval=100.0, step=5.0, group="U-Turn + E — Reclaim",
+     tooltip="Reversal bar must open within this % of the target body from the target's close. Used by both U-Turn and E.")
 
-// E (ENGULFING) — no-middle-bars variant of UTURN (back-to-back full reclaim).
-// Detected in PBSignalLib; these inputs layer an indicator-side noise gate on
-// top of the library's fixed point floor.
+// U-only "shape" rules — the consolidation dip between target and reversal (what
+// makes it a U rather than a back-to-back engulf). NOT used by E.
+kUturnLookback     = input.int(4, "Max Lookback Bars", minval=2, maxval=5, group="U-Turn — Middle Bars",
+     tooltip="How far back the target bar may sit (= max middle bars + 1). E is always lookback 1 (no middle bars).")
+kUturnConsolPct    = input.float(35.0, "Max Middle-Bar Body %", minval=5.0, maxval=50.0, step=5.0, group="U-Turn — Middle Bars",
+     tooltip="Each middle bar's body must be ≤ this % of the target range. Keeps the dip shallow.")
+kUturnMidWickSlack = input.float(20.0, "Middle-Bar Wick Slack %", minval=0.0, maxval=100.0, step=5.0, group="U-Turn — Middle Bars",
+     tooltip="Middle bars' wicks may pierce target.open by up to this % of target body. 0 = strict (no pierce).")
+
+// HTF labels — which timeframes to scan + a symmetry post-filter applied ONLY to
+// the HTF U labels. 5m renders natively from the chart-TF pass (no
+// request.security) when the chart is 5m; 15m/30m/1H come via request.security.
+useUturnTf5  = input.bool(true, "Detect U on 5m (chart-native)", group="U-Turn — HTF",
+     tooltip="On a 5m chart, renders the chart-TF U directly (no request.security). Inactive when the chart isn't 5m.")
+useUturnTf15 = input.bool(true, "Detect U on 15m", group="U-Turn — HTF")
+useUturnTf30 = input.bool(true, "Detect U on 30m", group="U-Turn — HTF")
+useUturnTf60 = input.bool(true, "Detect U on 1H",  group="U-Turn — HTF")
+kUturnMaxMidBody   = input.float(0.15, "Max Middle Body / Target Body", minval=0.05, maxval=1.0, step=0.05, group="U-Turn — HTF",
+     tooltip="Each middle bar's body must be ≤ this fraction of the target bar's body. Tighter than the lib's range-based gate. 0.15 = middle ≤ 15% of target body.")
+kUturnMinFinalBody = input.float(0.75, "Min Final Body / Target Body", minval=0.10, maxval=1.0, step=0.05, group="U-Turn — HTF",
+     tooltip="Reversal bar's body must be ≥ this fraction of target body. Symmetry backstop — blocks a final bar that's too small to credibly reverse the target.")
+kUturnMaxFinalBody = input.float(1.75, "Max Final Body / Target Body", minval=1.0, maxval=3.0, step=0.05, group="U-Turn — HTF",
+     tooltip="Reversal bar's body must be ≤ this multiple of target body. Sanity backstop for absurd-size reversals — the mid-body gate is the primary filter for true U-shape. 1.75 = final ≤ 75% larger than target.")
+
+// E (ENGULFING) — no-middle-bars U-Turn (back-to-back full reclaim). Base
+// detection is shared with U-Turn (the 'Reclaim' group above); these are E-only.
+enableE           = input.bool(true, "Enable E path", group="E (Engulfing)",
+     tooltip="Toggles E's output (chart glyph + alert). Base detection is shared with U-Turn — the master 'Enable U-Turn + Engulfing detection' must also be on for E to fire.")
 alertOnE          = input.bool(true, "Fire webhook/CSV alerts for E", group="E (Engulfing)")
 useEAtrGate       = input.bool(true, "Session-ATR Body Gate", group="E (Engulfing)",
      tooltip="Require the engulfing bar's body ≥ multiplier × session ATR. The session ATR resets at RTH start and RTH end, so the size floor tracks the current volatility regime instead of a fixed point floor.")
@@ -92,22 +138,6 @@ eCooldownBars     = input.int(10, "Cooldown Bars", minval=0, group="E (Engulfing
      tooltip="Suppress a new E within this many bars of the last fired E. Stops E machine-gunning through a choppy reclaim cluster.")
 eCooldownResetOpp = input.bool(true, "Cooldown Reset on Opposing", group="E (Engulfing)",
      tooltip="An opposite-direction E ignores the cooldown — a genuine flip is worth announcing.")
-
-// UTURN MTF — checked at 5m/15m/30m close (each independently) via
-// request.security. Each enabled TF fires its own trade alert with src
-// U5/U15/U30 on the chart bar where the HTF bar just closed.
-useUturnTf5  = input.bool(true, "Detect U on 5m",  group="UTURN MTF")
-useUturnTf15 = input.bool(true, "Detect U on 15m", group="UTURN MTF")
-useUturnTf30 = input.bool(true, "Detect U on 30m", group="UTURN MTF")
-// Post-filter gates (target = the bar being reclaimed; final = the reversal):
-// - middle bars must be tiny relative to target body
-// - final bar body must be close to target body (symmetric reversal)
-kUturnMaxMidBody   = input.float(0.15, "Max Middle Body / Target Body", minval=0.05, maxval=1.0, step=0.05, group="UTURN MTF",
-     tooltip="Each middle bar's body must be ≤ this fraction of the target bar's body. Tighter than the lib's range-based gate. 0.15 = middle ≤ 15% of target body.")
-kUturnMinFinalBody = input.float(0.75, "Min Final Body / Target Body", minval=0.10, maxval=1.0, step=0.05, group="UTURN MTF",
-     tooltip="Reversal bar's body must be ≥ this fraction of target body. Symmetry backstop — blocks a final bar that's too small to credibly reverse the target.")
-kUturnMaxFinalBody = input.float(1.50, "Max Final Body / Target Body", minval=1.0, maxval=3.0, step=0.05, group="UTURN MTF",
-     tooltip="Reversal bar's body must be ≤ this multiple of target body. Sanity backstop for absurd-size reversals — the mid-body gate is the primary filter for true U-shape. 1.50 = final ≤ 50% larger than target.")
 
 // RCLM — indicator-side rebuild (lib's RCLM is disabled). A reversal signal
 // anchors the level it fired from; a later CLOSE back through it within the
@@ -268,10 +298,12 @@ cfg = sig.SignalConfig.new(
 [pwrUp, pwrDn, vrevUp, vrevDn, uturnUp, uturnDn, eUp, eDn, pinUp, pinDn, _rclmUp, _rclmDn, sldUp, sldDn, negUp, negDn, sigTime] = sig.detect_signals(cfg)
 
 // ============================================================================
-// MULTI-TF U DETECTION — request.security at 5m/15m/30m
-// Per-call-context state in the library is independent for each TF (see
-// PBSignalLib header). Pulse gate (t != t[1]) ensures we only fire on the
-// chart bar where the HTF bar just closed.
+// MULTI-TF U DETECTION — 5m chart-native + 15m/30m/1H via request.security
+// On a 5m chart the chart-TF pass already detects the 5m U, so it's rendered
+// natively (no redundant request.security); higher TFs use per-call-context
+// detection in the library (state is independent per TF — see PBSignalLib
+// header). Pulse gate (t != t[1]) fires HTFs on the chart bar where the HTF bar
+// closed; the native 5m fires per chart bar (is5mChart-gated).
 // Helper computes detect_signals + per-bar metrics inside the HTF context.
 // f_u_compute_details mirrors the lib's U-Turn loop to capture which lookback
 // matched plus the target bar and gate values, so we can log them when U
@@ -360,14 +392,27 @@ f_u_htf() =>
     [detLb, detTO, detTH, detTL, detTC, detTB, detTime, detCov, detFOP, detMBM, detMWP, detMBA] = f_u_compute_details(sgn)
     [uU, uD, t_, open, high, low, close, detLb, detTO, detTH, detTL, detTC, detTB, detTime, detCov, detFOP, detMBM, detMWP, detMBA]
 
-[u5_u,  u5_d,  t5,  o5,  h5,  l5,  c5,  lb5,  tO5,  tH5,  tL5,  tC5,  tB5,  tT5,  cov5,  fop5,  mbm5,  mwp5,  mba5 ] = request.security(syminfo.tickerid, "5",  f_u_htf())
+// 5m U — rendered natively from the chart-TF pass (uturnUp/uturnDn already
+// computed at line ~268); no request.security. Only meaningful on a 5m chart.
+is5mChart = timeframe.in_seconds() == 300
+sgnChartU = is5mChart and uturnUp ? 1 : is5mChart and uturnDn ? -1 : 0
+[lb5, tO5, tH5, tL5, tC5, tB5, tT5, cov5, fop5, mbm5, mwp5, mba5] = f_u_compute_details(sgnChartU)
+u5_u = uturnUp
+u5_d = uturnDn
+o5 = open
+h5 = high
+l5 = low
+c5 = close
+t5 = time
 [u15_u, u15_d, t15, o15, h15, l15, c15, lb15, tO15, tH15, tL15, tC15, tB15, tT15, cov15, fop15, mbm15, mwp15, mba15] = request.security(syminfo.tickerid, "15", f_u_htf())
 [u30_u, u30_d, t30, o30, h30, l30, c30, lb30, tO30, tH30, tL30, tC30, tB30, tT30, cov30, fop30, mbm30, mwp30, mba30] = request.security(syminfo.tickerid, "30", f_u_htf())
+[u60_u, u60_d, t60, o60, h60, l60, c60, lb60, tO60, tH60, tL60, tC60, tB60, tT60, cov60, fop60, mbm60, mwp60, mba60] = request.security(syminfo.tickerid, "60", f_u_htf())
 
 // Pulse gates — true on the chart bar where the HTF bar just closed.
-mtfG5  = useUturnTf5  and not na(t5)  and t5  != t5[1]
+mtfG5  = useUturnTf5  and is5mChart
 mtfG15 = useUturnTf15 and not na(t15) and t15 != t15[1]
 mtfG30 = useUturnTf30 and not na(t30) and t30 != t30[1]
+mtfG60 = useUturnTf60 and not na(t60) and t60 != t60[1]
 
 // Post-filter — final body symmetric to target body, mid bars near-flat.
 // Returns [pass, finalRatio, midRatio]. tB == 0 (no target body) → pass
@@ -382,16 +427,19 @@ f_u_postfilter(tB, mba, oH, cH) =>
 [postOk5,  fr5,  mr5 ] = f_u_postfilter(tB5,  mba5,  o5,  c5)
 [postOk15, fr15, mr15] = f_u_postfilter(tB15, mba15, o15, c15)
 [postOk30, fr30, mr30] = f_u_postfilter(tB30, mba30, o30, c30)
+[postOk60, fr60, mr60] = f_u_postfilter(tB60, mba60, o60, c60)
 
 mtfFire5  = mtfG5  and (u5_u  or u5_d)  and postOk5
 mtfFire15 = mtfG15 and (u15_u or u15_d) and postOk15
 mtfFire30 = mtfG30 and (u30_u or u30_d) and postOk30
+mtfFire60 = mtfG60 and (u60_u or u60_d) and postOk60
 
 // Near-miss: lib detected U on this HTF close but post-filter rejected.
 // Used only for debug logging when enableLogging is on.
 mtfNearMiss5  = mtfG5  and (u5_u  or u5_d)  and not postOk5
 mtfNearMiss15 = mtfG15 and (u15_u or u15_d) and not postOk15
 mtfNearMiss30 = mtfG30 and (u30_u or u30_d) and not postOk30
+mtfNearMiss60 = mtfG60 and (u60_u or u60_d) and not postOk60
 
 // ============================================================================
 // SESSION-SCOPED ATR — running mean true range that resets at RTH start and
@@ -426,8 +474,8 @@ eCdActive = not na(_lastEBar) and (bar_index - _lastEBar) < eCooldownBars
 eSameDir  = _lastEDir != 0 and _lastEDir == eDir
 eCdOk     = eCooldownBars == 0 or not eCdActive or (eCooldownResetOpp and not eSameDir)
 
-eFireUp = eUp and eAtrOk and eCdOk
-eFireDn = eDn and eAtrOk and eCdOk
+eFireUp = enableE and eUp and eAtrOk and eCdOk
+eFireDn = enableE and eDn and eAtrOk and eCdOk
 if (eFireUp or eFireDn) and barstate.isconfirmed
     _lastEBar := bar_index
     _lastEDir := eDir
@@ -538,7 +586,7 @@ isCmbSignal = cmbBull or cmbBear
 // SIGNAL ROLLUP
 // ============================================================================
 isSignal    = isPwrSignal or isUturnSignal or isESignal or isVrevSignal or isPinSignal or isRclmSignal or isSldSignal or isCmbSignal
-isAlertFire = isPwrSignal or
+isAlertFire = (isPwrSignal   and alertOnPwr) or
               (isESignal     and alertOnE) or
               (isVrevSignal  and alertOnVrev) or
               (isPinSignal   and alertOnPin and inRth) or
@@ -550,7 +598,7 @@ isAlertFire = isPwrSignal or
 // PLOT — chart-TF visual priority: PWR > S > E > VREV > PIN > RCLM > CMB
 // E/VREV mutual exclusion is enforced by the library funnel; RCLM yields to a
 // same-direction E/VREV/U via its own funnel above. Chart-TF U is no longer
-// rendered (replaced by U5/U15/U30 labels
+// rendered (replaced by U5/U15/U30/U1H labels
 // from the multi-TF path), but isUturnSignal still gates S/PIN/CMB visuals
 // because chart-TF U detection still runs in the lib.
 // ============================================================================
@@ -592,14 +640,16 @@ plotshape(mtfFire15 and u15_u, title="U15 Up",  style=shape.labelup,   location=
 plotshape(mtfFire15 and u15_d, title="U15 Down",style=shape.labeldown, location=location.abovebar, color=color.new(color.red,  0), text="U15", textcolor=color.white, size=size.small, display = display.all - display.price_scale)
 plotshape(mtfFire30 and u30_u, title="U30 Up",  style=shape.labelup,   location=location.belowbar, color=color.new(color.lime, 0), text="U30", textcolor=color.black, size=size.small, display = display.all - display.price_scale)
 plotshape(mtfFire30 and u30_d, title="U30 Down",style=shape.labeldown, location=location.abovebar, color=color.new(color.red,  0), text="U30", textcolor=color.white, size=size.small, display = display.all - display.price_scale)
+plotshape(mtfFire60 and u60_u, title="U60 Up",  style=shape.labelup,   location=location.belowbar, color=color.new(color.lime, 0), text="U1H", textcolor=color.black, size=size.small, display = display.all - display.price_scale)
+plotshape(mtfFire60 and u60_d, title="U60 Down",style=shape.labeldown, location=location.abovebar, color=color.new(color.red,  0), text="U1H", textcolor=color.white, size=size.small, display = display.all - display.price_scale)
 
 // ============================================================================
 // ALERTS — single generic "noteworthy candle" source
 // Format: NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C
-//   SUBTYPE ∈ {pwr, soldiers, engulf, vrev, pin, rclm, combi, u5, u15, u30}
+//   SUBTYPE ∈ {pwr, soldiers, engulf, vrev, pin, rclm, combi, u5, u15, u30, u60}
 //   LABEL is the spoken phrase (Keryx speaks it verbatim, prepending DIR).
 //   Chart-TF priority: pwr > soldiers > engulf > vrev > pin > rclm > combi.
-//   u5/u15/u30 fire on the multi-TF path below.
+//   u5/u15/u30/u60 fire on the multi-TF path below.
 // freq_all so several formations on the same bar (e.g. a chart-TF hit plus an
 // HTF U close) each fire rather than being collapsed to one.
 // ============================================================================
@@ -612,14 +662,14 @@ f_fire_nwc(_subtype, _label, _dir, _o, _h, _l, _c, _tf) =>
         f_add_alert(_subtype, tvid, _dir, _label, _tf)
 
 if isAlertFire and barstate.isconfirmed
-    subtype = isPwrSignal ? "pwr" :
+    subtype = (isPwrSignal and alertOnPwr) ? "pwr" :
           (isSldSignal   and alertOnSoldiers) ? "soldiers" :
           (isESignal     and alertOnE)        ? "engulf" :
           (isVrevSignal  and alertOnVrev)     ? "vrev" :
           (isPinSignal   and alertOnPin)      ? "pin" :
           (isRclmSignal  and alertOnRclm)     ? "rclm" :
           "combi"
-    label = isPwrSignal ? "power move" :
+    label = (isPwrSignal and alertOnPwr) ? "power move" :
           (isSldSignal   and alertOnSoldiers) ? "three soldiers" :
           (isESignal     and alertOnE)        ? "engulfing" :
           (isVrevSignal  and alertOnVrev)     ? "V reversal" :
@@ -671,7 +721,7 @@ f_log_u_dbg(srcStr, statusStr, isBull, lb, tO, tH, tL, tC, tB, tTgt, oH, hH, lH,
              " finalRatio=" + str.tostring(fr * 100, "#.#") + "%/[" + str.tostring(kUturnMinFinalBody * 100, "#.#") + "-" + str.tostring(kUturnMaxFinalBody * 100, "#.#") + "]" +
              " midRatio=" + str.tostring(mr * 100, "#.#") + "%/" + str.tostring(kUturnMaxMidBody * 100, "#.#"))
 
-// u5/u15/u30 webhook alerts gated to RTH — visual chart labels still
+// u5/u15/u30/u60 webhook alerts gated to RTH — visual chart labels still
 // render any-time (above, in plotshape blocks) so chart awareness stays
 // 24/5, but the alert/table fire only fires during the cash session.
 if barstate.isconfirmed and inRth
@@ -693,6 +743,12 @@ if barstate.isconfirmed and inRth
             f_log_u_dbg("U30", "FIRE",  u30_u, lb30, tO30, tH30, tL30, tC30, tB30, tT30, o30, h30, l30, c30, cov30, fop30, mbm30, mwp30, fr30, mr30)
     if mtfNearMiss30 and enableLogging
         f_log_u_dbg("U30", "BLOCK", u30_u, lb30, tO30, tH30, tL30, tC30, tB30, tT30, o30, h30, l30, c30, cov30, fop30, mbm30, mwp30, fr30, mr30)
+    if mtfFire60
+        f_fire_nwc("u60", "1 hour U-Turn", u60_u ? "bullish" : "bearish", o60, h60, l60, c60, "60")
+        if enableLogging
+            f_log_u_dbg("U60", "FIRE",  u60_u, lb60, tO60, tH60, tL60, tC60, tB60, tT60, o60, h60, l60, c60, cov60, fop60, mbm60, mwp60, fr60, mr60)
+    if mtfNearMiss60 and enableLogging
+        f_log_u_dbg("U60", "BLOCK", u60_u, lb60, tO60, tH60, tL60, tC60, tB60, tT60, o60, h60, l60, c60, cov60, fop60, mbm60, mwp60, fr60, mr60)
 
 // Rebuild alert table once per tick on the live bar
 if barstate.islast
