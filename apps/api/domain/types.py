@@ -743,6 +743,7 @@ class TradeAlertWithQualification(TypedDict, total=False):
     price: Decimal
     tv_alert_message: str
     icons: Optional[str]
+    alert_tvid: Optional[str]  # 6-digit TradingView alert ID
     metadata: Optional[
         TradeAlertMetadataDict
     ]  # Alert metadata (REV: alert candle OHLC, FVGREV: zone data)

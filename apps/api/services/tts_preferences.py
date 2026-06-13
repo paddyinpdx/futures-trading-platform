@@ -30,6 +30,12 @@ TTS_DEFAULTS: dict[str, bool] = {
     "tts_trade_alerts_htfpvtswp": True,
     # PB Weighted AD zero-line cross (informational tone-change context)
     "tts_trade_alerts_adzx": True,
+    # PB Trend Regime Change — sole "trend regime change" voice (TTS + P1 push).
+    "tts_trade_alerts_trc": True,
+    # VMVTREG TTS retired 2026-06-13 (lagged too much); TRC replaces it. The
+    # alert still stores and feeds PB_VMVT liveness, but is silenced for TTS and
+    # hidden from the Alerts page (_HIDDEN_FROM_ALERTS_PAGE in data_availability).
+    "tts_trade_alerts_vmvtreg": False,
     # Manual TV alerts (user-set price alerts, not from indicators)
     "tts_manual_alerts": True,
     # Trade lifecycle

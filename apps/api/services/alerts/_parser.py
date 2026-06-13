@@ -1059,6 +1059,24 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     log_warning(f"NWC parse error: could not parse payload from {parts}")
                 return result  # Fully parsed
 
+            elif result["source"] == "TRC" and len(p) >= 3:
+                # TRC ("trend regime change") payload (after TVID extraction):
+                #   p[0]=TICKER, p[1]=DIR (bullish/bearish), p[2]=PRICE
+                # Informational — routed via TradeAlertService for Alerts-page
+                # visibility + TTS/push, but short-circuited to TTS_ONLY in the
+                # qualifier (never opens a trade). Price = confirmation-bar close.
+                result["direction"] = p[1].lower()
+                result["pattern_type"] = "trend_regime_change"
+                try:
+                    result["price"] = float(p[2])
+                    trc_meta: TradeAlertMetadataDict = {}
+                    if tvid != "000000":
+                        trc_meta["tvid"] = tvid
+                    result["metadata"] = trc_meta
+                except (ValueError, TypeError):
+                    log_warning(f"TRC parse error: could not parse payload from {parts}")
+                return result  # Fully parsed
+
             # Fallback for other pipe-delimited formats
             if len(p) > 1:
                 remaining_message = " ".join(p[1:])

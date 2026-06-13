@@ -212,6 +212,7 @@ class AlertRepository(BaseRepository):
                 a.price,
                 a.tv_alert_message,
                 a.icons,
+                a.alert_tvid,
                 eq.id as trade_alert_qualification_id,
                 eq.qualification_details,
                 eq.qualification_trace,

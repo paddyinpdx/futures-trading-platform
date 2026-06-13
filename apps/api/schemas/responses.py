@@ -1576,6 +1576,9 @@ class TradeAlertItem(BaseModel):
     price: Optional[float] = Field(default=None, description="Price at alert time")
     source: Optional[str] = Field(default=None, description="Alert source")
     icons: Optional[str] = Field(default=None, description="Display icons from indicator")
+    alert_tvid: Optional[str] = Field(
+        default=None, description="6-digit TradingView alert ID (null for backfilled/legacy alerts)"
+    )
     has_trade: Optional[bool] = Field(default=False, description="Whether alert resulted in trade")
     pending_approval: Optional[bool] = Field(
         default=False,

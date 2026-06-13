@@ -52,6 +52,9 @@ EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
     # the liveness gate has a concrete (ticker, TF) to match. Zero-crosses aren't
     # daily, so the daily HEARTBEAT (06:30 PT bar, confirms ~06:35) is the floor.
     ("PB_WEIGHTED_AD", "SPX", "5", "06:35"),
+    # PB Trend Regime Change — 1m-200-SMA regime flip on a 5m chart.
+    # emit_heartbeat("PB_TREND_REGIME_CHANGE") fires on the 06:30 PT bar (5m → 06:35).
+    ("PB_TREND_REGIME_CHANGE", "MNQ", "5", "06:35"),
 ]
 
 # Alert source -> heartbeat indicator. Derived from each .pine file's alert()
@@ -72,6 +75,7 @@ SOURCE_TO_INDICATOR: dict[str, str] = {
     "BBREV_CROSS_SPX": "PB_DAYTRADER",
     "BBREV_DIV_SPX": "PB_DAYTRADER",
     "ADZX": "PB_WEIGHTED_AD",
+    "TRC": "PB_TREND_REGIME_CHANGE",
 }
 
 # indicator_name -> (expected_ticker, expected_tf)

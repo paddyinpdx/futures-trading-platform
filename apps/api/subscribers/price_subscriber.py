@@ -936,6 +936,9 @@ def _dual_shape_meta(event: TradeAlertStoredEvent) -> tuple[Mapping[str, object]
     return meta, False
 
 
+_DIRECTION_LABELS = {"bullish": "Bullish", "bearish": "Bearish", "neutral": "Neutral"}
+
+
 class TradeAlertTTSSubscriber:
     """Announces trade alerts via TTS + dispatches per-source push notifications."""
 
@@ -951,17 +954,13 @@ class TradeAlertTTSSubscriber:
             # that warrant escalation beyond TTS.
             tts_key = tts_key_for_source(event.source)
             if await tts_enabled(tts_key, event.ticker):
-                direction_label = {
-                    "bullish": "Bullish",
-                    "bearish": "Bearish",
-                    "neutral": "Neutral",
-                }.get(event.direction or "", "Bearish")
+                direction_label = _DIRECTION_LABELS.get(event.direction or "", "Bearish")
                 if event.source == "VMVTREV":
                     msg = (
                         f"{direction_label} VMVT triple confluence on "
                         f"{event.ticker} at {event.price:.2f}"
                     )
-                elif event.source == "VMVTREG":
+                elif event.source == "TRC":
                     msg = (
                         f"{direction_label} trend regime change on "
                         f"{event.ticker} at {event.price:.2f}"
@@ -997,15 +996,12 @@ class TradeAlertTTSSubscriber:
                 push_title = f"{direction_label} VMVTREV on {event.ticker} at {event.price:.2f}"
                 await send_push(push_title, push_title, channel="alerts")
 
-            # Push for VMVTREG regime change — P1 (Apple Watch buzz, not
-            # screen-takeover). Regime changes happen more often than 3-star
-            # confluence and are context, not actionable on their own.
-            if event.source == "VMVTREG":
-                direction_label = {
-                    "bullish": "Bullish",
-                    "bearish": "Bearish",
-                    "neutral": "Neutral",
-                }.get(event.direction or "", "Bearish")
+            # Push for TRC regime change — P1 (Apple Watch buzz, not
+            # screen-takeover). Regime changes are context, not actionable on
+            # their own. TRC is the sole "trend regime change" voice (VMVTREG's
+            # TTS + push were retired 2026-06-13 — it lagged too much).
+            if event.source == "TRC":
+                direction_label = _DIRECTION_LABELS.get(event.direction or "", "Bearish")
                 push_title = (
                     f"{direction_label} trend regime change on {event.ticker} at {event.price:.2f}"
                 )

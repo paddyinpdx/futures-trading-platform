@@ -29,5 +29,6 @@ TRADE_ALERT_SOURCES: frozenset[str] = frozenset(
         "HTFPVTSWP",
         "ADZX",
         "EMATAG",
+        "TRC",
     }
 )

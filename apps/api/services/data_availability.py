@@ -706,8 +706,16 @@ TTS_ONLY_SOURCES: frozenset[str] = frozenset(
         "HTFPVTSWP",
         # PB Weighted AD zero-line cross — informational market-tone context.
         "ADZX",
+        # PB Trend Regime Change — 1m-200-SMA-dot regime flip (informational).
+        "TRC",
     }
 )
+
+# TTS-only sources that still store + count as liveness but are no longer
+# surfaced on the Alerts page. VMVTREG was retired 2026-06-13 (TTS + push
+# dropped, lagged too much) in favor of TRC; its alerts remain in the table
+# (and feed PB_VMVT liveness) but are hidden from the display.
+_HIDDEN_FROM_ALERTS_PAGE: frozenset[str] = frozenset({"VMVTREG"})
 
 # Progress callback type: (message: str, percent_complete: int) -> None
 ProgressCallback = Callable[[str, int], None]
@@ -1298,6 +1306,8 @@ def get_all_source_ticker_pairs(
         for source_code in source_codes:
             pairs.add((source_code, ticker))
     for source_code in TTS_ONLY_SOURCES:
+        if source_code in _HIDDEN_FROM_ALERTS_PAGE:
+            continue
         pairs.add((source_code, ticker))
     return pairs
 
