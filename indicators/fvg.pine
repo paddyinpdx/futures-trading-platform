@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", overlay=true, max_boxes_count=500, max_lines_count=100, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/79 as utils
+import paddyinpdx/PBUtilsLib/80 as utils
 
 // PB FVG — unified FVG indicator: zone detection (FVGNEW/FVGFILL) + reversal
 // alerts (FVGREV) + an on-chart single-slot gauge trade engine (FVGREV/FVGCBO).
@@ -1422,7 +1422,7 @@ if barstate.isconfirmed and not visualOnly
         if pendBull
             bullMarkerTip = blockedBull ? blockReasonBull : bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\nTracker seeded at the demand zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the demand direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · LONG\nPrice tagged the demand zone, then confirmed EMA 2/2"
             g.marker(1, blockedBull ? color.orange : color.green, bullMarkerTip, showTradeVisuals)
-            if takeableBull and not blockedBull
+            if takeableBull and not blockedBull and not utils.is_friday_flat()
                 flipped = g.open(1, fillPx, bar_index, bullAlertCommitTime, bullAlertId, bullAlertZoneTvid, "FVGREV", bullAlertWasEC, slPoints, showTradeVisuals)
                 if not na(flipped) and (enableLogging or logTradesOnly)
                     log.info(">>> GAUGE CLOSE dir=" + str.tostring(flipped.dir) + " reason=Flip src=" + flipped.source + " entry=" + str.tostring(flipped.entry, "#.##") + " exitPx=" + str.tostring(fillPx, "#.##") + " pts=" + str.tostring(flipped.pts, "#.##") + " tvid=" + (na(flipped.tvid) ? "na" : flipped.tvid))
@@ -1434,7 +1434,7 @@ if barstate.isconfirmed and not visualOnly
         if pendBear
             bearMarkerTip = blockedBear ? blockReasonBear : bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\nTracker seeded at the supply zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the supply direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · SHORT\nPrice tagged the supply zone, then confirmed EMA 2/2"
             g.marker(-1, blockedBear ? color.orange : color.red, bearMarkerTip, showTradeVisuals)
-            if takeableBear and not blockedBear
+            if takeableBear and not blockedBear and not utils.is_friday_flat()
                 flipped = g.open(-1, fillPx, bar_index, bearAlertCommitTime, bearAlertId, bearAlertZoneTvid, "FVGREV", bearAlertWasEC, slPoints, showTradeVisuals)
                 if not na(flipped) and (enableLogging or logTradesOnly)
                     log.info(">>> GAUGE CLOSE dir=" + str.tostring(flipped.dir) + " reason=Flip src=" + flipped.source + " entry=" + str.tostring(flipped.entry, "#.##") + " exitPx=" + str.tostring(fillPx, "#.##") + " pts=" + str.tostring(flipped.pts, "#.##") + " tvid=" + (na(flipped.tvid) ? "na" : flipped.tvid))
@@ -1455,7 +1455,7 @@ if barstate.isconfirmed and not visualOnly
             cboBlocked = str.length(cboBlockReason) > 0
             cboTip = cboBlocked ? cboBlockReason : (na(cbPendTip) ? "" : cbPendTip)
             g.marker(cbPendDir, cboBlocked ? color.orange : (cbPendDir == 1 ? color.green : color.red), cboTip, showTradeVisuals)
-            if not openedThisBar and not cboBlocked and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts)
+            if not openedThisBar and not cboBlocked and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts) and not utils.is_friday_flat()
                 cbZoneDist = cbPendDir == 1 ? fillPx - (cbPendStop - cbStopBuffer) : (cbPendStop + cbStopBuffer) - fillPx
                 cbSl = (not cbUseSpecificStop or na(cbPendStop) or cbZoneDist <= 0) ? slPoints : math.min(slPoints, cbZoneDist)
                 flipped = g.open(cbPendDir, fillPx, bar_index, cbPendTime, cbPendTvid, cbPendZoneTvid, "FVGCBO", false, cbSl, showTradeVisuals)
@@ -2367,6 +2367,10 @@ if g.dir != 0 and not na(g.entry)
                     log.info(">>> STOP MOVED dir=" + str.tostring(g.dir) + " newStop=" + str.tostring(newStop, "#.##") + " zoneLow=" + str.tostring(slAnchor, "#.##") + " zoneH=" + str.tostring(slH, "#.##") + " close=" + str.tostring(close, "#.##") + " tvid=" + (na(g.tvid) ? "na" : g.tvid))
             g.zoneStop := newStop
     [hit, exitPx, reason] = g.check_exit(high, low, tpPoints, zoneExitSL)
+    if not hit and utils.is_friday_flat()
+        hit := true
+        exitPx := close
+        reason := "Friday"
     if hit
         preSlPts = g.slPts
         preZStop = g.zoneStop

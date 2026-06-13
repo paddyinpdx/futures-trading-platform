@@ -12,7 +12,7 @@
 // is a window rooted in ON that flips in RTH — that anchors to the ON extreme, handled
 // for free because get_retroactive_vwap() sums the buffer across 0630.
 indicator("PB Trend Regime Change", overlay = true, max_polylines_count = 100, max_labels_count = 500, max_lines_count = 500)
-import paddyinpdx/PBUtilsLib/79 as utils
+import paddyinpdx/PBUtilsLib/80 as utils
 
 g_det = "Trend Change Detection"
 lookback     = input.int(20, "Lookback (dots)", minval = 2, group = g_det, tooltip = "Rolling number of dots immediately BEFORE the 3 confirmation dots that must establish the prior (opposing) trend. The stability threshold is measured over this window.")
@@ -53,9 +53,9 @@ logVerbose    = input.bool(false, "Verbose window logging", group = g_dbg, toolt
 isFiveMin = timeframe.isminutes and timeframe.multiplier == 5
 need = int(math.ceil(lookback * stabilityPct / 100.0))
 
-// Friday weekend force-flat: the operator never holds over the weekend, so a gauge trade
-// is closed by 13:55 PT Friday and no new trade opens after it. Weeknight carry is fine.
-fridayFlat = dayofweek(time_close, "America/Los_Angeles") == dayofweek.friday and (hour(time_close, "America/Los_Angeles") * 60 + minute(time_close, "America/Los_Angeles")) >= 835
+// Friday weekend force-flat (gauge-only): close any open gauge trade by 13:55 PT Friday and
+// open none after — matching the live flat. Shared across all gauge consumers via the lib.
+fridayFlat = utils.is_friday_flat()
 
 // 1m 200 SMA pulled to the 5m chart exactly as PB Moving Averages does, so the dots
 // match what the operator already reads; slope compares consecutive 5m samples.

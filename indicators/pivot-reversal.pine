@@ -1,5 +1,5 @@
 //@version=6
-import paddyinpdx/PBUtilsLib/79 as utils
+import paddyinpdx/PBUtilsLib/80 as utils
 indicator('PB Pivot Reversal', overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500)
 
 // ============================================================================
@@ -543,7 +543,7 @@ if barstate.isconfirmed
             // bar: opposite-dir flip-closes the open slot; same-dir while open no-ops.
             // Mirrors LRC's deferred fill; runs before the breach/arm/kernel below.
             bool gOpenedThisBar = false
-            if bullPend and g.dir != 1
+            if bullPend and g.dir != 1 and not utils.is_friday_flat()
                 flipped = g.open(1, bullState.alertEntry, bar_index, bullAlertCommitTime, bullAlertId, bullAlertId, 'HTFPVTSWP', false, gSlPtsEff, showTradeVisuals)
                 if not na(flipped)
                     f_color_outcome(flipped.tvid, flipped.pts)
@@ -553,7 +553,7 @@ if barstate.isconfirmed
                     if enableLogging or logTradesOnly
                         log.info('>>> TRADE CLOSE dir=' + str.tostring(flipped.dir) + ' reason=Flip src=' + flipped.source + ' entry=' + str.tostring(flipped.entry, '#.##') + ' exitPx=' + str.tostring(bullState.alertEntry, '#.##') + ' pts=' + str.tostring(flipped.pts, '#.##') + ' tvid=' + (na(flipped.tvid) ? 'na' : flipped.tvid))
                 gOpenedThisBar := true
-            if bearPend and not gOpenedThisBar and g.dir != -1
+            if bearPend and not gOpenedThisBar and g.dir != -1 and not utils.is_friday_flat()
                 flipped = g.open(-1, bearState.alertEntry, bar_index, bearAlertCommitTime, bearAlertId, bearAlertId, 'HTFPVTSWP', false, gSlPtsEff, showTradeVisuals)
                 if not na(flipped)
                     f_color_outcome(flipped.tvid, flipped.pts)
@@ -893,6 +893,10 @@ if barstate.isconfirmed
                 if beActive
                     g.zoneStop := g.entry
                 [gHit, gExitPx, gExitReason] = g.check_exit(bHigh, bLow, gTpPtsEff, beActive)
+                if not gHit and utils.is_friday_flat()
+                    gHit := true
+                    gExitPx := bClose
+                    gExitReason := "Friday"
                 if gHit
                     gClosed = g.close(gExitPx, gExitReason, showTradeVisuals)
                     if enableLogging or logTradesOnly

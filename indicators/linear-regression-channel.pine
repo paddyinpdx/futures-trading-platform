@@ -2,7 +2,7 @@
 // © LonesomeTheBlue (linreg channel base) — reversal kernel + restructure by PB
 
 //@version=6
-import paddyinpdx/PBUtilsLib/79 as utils
+import paddyinpdx/PBUtilsLib/80 as utils
 indicator('PB Linear Regression Channel', overlay = true, max_bars_back = 5000, max_lines_count = 300, max_labels_count = 300)
 
 // ============================================================================
@@ -451,12 +451,12 @@ if barstate.isconfirmed
             // open — a precise stop fill. Runs BEFORE the arm/kernel below so a fresh
             // confirm this bar pends for next bar, not this one.
             bool openedThisBar = false
-            if bullGaugePend and g.dir != 1
+            if bullGaugePend and g.dir != 1 and not utils.is_friday_flat()
                 flipped = g.open(1, bullState.alertEntry, bar_index, bullAlertCommitTime, bullAlertId, bullAlertId, 'LRCTAG', false, slPointsEff, showTradeVisuals)
                 if not na(flipped) and (enableLogging or logTradesOnly)
                     log.info('>>> GAUGE CLOSE dir=' + str.tostring(flipped.dir) + ' reason=Flip src=' + flipped.source + ' entry=' + str.tostring(flipped.entry, '#.##') + ' exitPx=' + str.tostring(bullState.alertEntry, '#.##') + ' pts=' + str.tostring(flipped.pts, '#.##') + ' tvid=' + (na(flipped.tvid) ? 'na' : flipped.tvid))
                 openedThisBar := true
-            if bearGaugePend and not openedThisBar and g.dir != -1
+            if bearGaugePend and not openedThisBar and g.dir != -1 and not utils.is_friday_flat()
                 flipped = g.open(-1, bearState.alertEntry, bar_index, bearAlertCommitTime, bearAlertId, bearAlertId, 'LRCTAG', false, slPointsEff, showTradeVisuals)
                 if not na(flipped) and (enableLogging or logTradesOnly)
                     log.info('>>> GAUGE CLOSE dir=' + str.tostring(flipped.dir) + ' reason=Flip src=' + flipped.source + ' entry=' + str.tostring(flipped.entry, '#.##') + ' exitPx=' + str.tostring(bearState.alertEntry, '#.##') + ' pts=' + str.tostring(flipped.pts, '#.##') + ' tvid=' + (na(flipped.tvid) ? 'na' : flipped.tvid))
@@ -682,6 +682,10 @@ if barstate.isconfirmed
                 if beActive
                     g.zoneStop := g.entry
                 [gHit, gExitPx, gExitReason] = g.check_exit(high, low, tpPointsEff, beActive)
+                if not gHit and utils.is_friday_flat()
+                    gHit := true
+                    gExitPx := close
+                    gExitReason := "Friday"
                 if gHit
                     gPreSlPts = g.slPts
                     gClosed = g.close(gExitPx, gExitReason, showTradeVisuals)
