@@ -96,6 +96,20 @@ HTF pivots (request.security at Sweep TF, default 1H)
   marked swept at birth — no raw sweep, no arm, drawn 🧹-styled. Only pivots price
   rises/falls to meet *after* they enter the pool count as fresh sweeps. Prevents
   arming a reversal off a stale level price left behind hours ago.
+- **Measured re-entry (§9b).** A pivot is normally single-shot, but after a fired
+  episode *closes* its swept level stays under watch for `Re-entry window (bars)`.
+  The watch tracks the **overshoot** (peak distance price ran past the pivot) and
+  re-arms the SAME level when price **reclaims** back through it *and* the reclaim
+  travels at least the overshoot past the pivot (a measured failed re-test:
+  `pivot − low ≥ overshoot` for a short). The overshoot freezes once price drops
+  back through, so a continued breakout can't satisfy it — the watch just expires.
+  On re-arm the reclaim criterion is **pre-latched**, but a *fresh* structure break
+  still gates the re-fire, so it re-shorts only when structure breaks down again.
+  Bounded by `Max re-entries per pivot` (default 1); the counter resets on any
+  brand-new sweep. Re-anchoring (above) supersedes a *pending* episode with a
+  newer pivot; re-entry instead revives a *closed* episode on the same pivot. The
+  ARM log tags these `[re-entry N, reclaim pre-latched]`. Toggle: **Re-arm after
+  stop (measured re-entry)**, default on.
 
 ---
 
@@ -196,10 +210,9 @@ re-backfill → re-run. **TP/SL stay Keryx exit settings** (freely sweepable).
   registry (`apps/api/constants/indicators.py`) tracks `PB_PIVOT_REVERSAL`
   (ticker MNQ, expected_tf "1") and the health widget maps it to filename
   `pivot-reversal`; the old `PB_PIVOT_TRACKER` entry is gone.
-- **Library:** imports `PBUtilsLib/51` (the shared kernel) — no new lib exports,
-  so no library re-publish. The small visual helpers (`f_del_line` etc.) are local
-  copies of the LRC pattern; folding them into utils is deferred to a later
-  library bump.
+- **Library:** imports `PBUtilsLib/79` (the shared kernel). The small visual
+  helpers (`f_del_line` etc.) are local copies of the LRC pattern; folding them
+  into utils is deferred to a later library bump.
 
 ---
 
