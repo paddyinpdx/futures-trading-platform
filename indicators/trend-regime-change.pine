@@ -26,7 +26,7 @@ g_anc = "Anchor"
 ANCHOR_SESSION = "Session High/Low"
 ANCHOR_SWING   = "Nearest Swing High/Low"
 anchorMode = input.string(ANCHOR_SWING, "Draw VWAP From", options = [ANCHOR_SESSION, ANCHOR_SWING], group = g_anc, tooltip = "Nearest Swing High/Low (default): anchor at the nearest confirmed swing (ta.pivothigh/low) that sits on the correct side of the 1m 200 SMA — a swing low BELOW the SMA for a long, a swing high ABOVE it for a short; off-side swings are skipped. Falls back to the session extreme if no qualifying swing exists yet. Session High/Low: anchor at the current session's extreme instead (positive flip -> session low, negative -> session high).")
-pivotLen   = input.int(6, "Swing Lookback/Lookahead", minval = 1, group = g_anc, tooltip = "Left/right bars for ta.pivothigh / ta.pivotlow when 'Nearest Swing High/Low' is selected. A swing confirms this many bars after it forms.")
+pivotLen   = input.int(4, "Swing Lookback/Lookahead", minval = 1, group = g_anc, tooltip = "Left/right bars for ta.pivothigh / ta.pivotlow when 'Nearest Swing High/Low' is selected. A swing confirms this many bars after it forms.")
 useSwingAnchor = anchorMode == ANCHOR_SWING
 
 g_tm = "Trade Management"
@@ -363,7 +363,7 @@ if isFiveMin and barstate.isconfirmed
         col = posFire ? colLong : colShort
         trcTvid = utils.generate_tvid()
         flipTip = flipViaPending ? "Delayed confirmation — the 3-dot setup formed, but the confirming candle's body was the wrong direction, so it waited (while the dots held) until a candle closed beyond the non-confirming candle at " + str.tostring(flipTrigger, format.mintick) + ". That's why this marker sits several dots past the setup." : "Confirmed on the 3rd dot."
-        label.new(bar_index, sma200, posFire ? "▲" : "▼", xloc = xloc.bar_index, color = color.new(col, 15), textcolor = flipViaPending ? color.gray : (posFire ? color.black : color.white), style = posFire ? label.style_label_up : label.style_label_down, size = size.small, tooltip = flipTip)
+        label.new(bar_index, posFire ? low : high, posFire ? "▲" : "▼", xloc = xloc.bar_index, color = color.new(col, 15), textcolor = flipViaPending ? color.gray : (posFire ? color.black : color.white), style = posFire ? label.style_label_up : label.style_label_down, size = size.small, tooltip = flipTip)
 
         // Connector: the confirming 1m-200-SMA dot (this bar) -> the AVWAP anchor pivot,
         // so the eye links the trend change to where it re-anchored. Light-gray dotted +
