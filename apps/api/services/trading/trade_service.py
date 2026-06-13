@@ -4208,6 +4208,10 @@ class TradeService:
             )
         if exit_settings.time_based and exit_settings.time_based.enabled:
             resolved["time_based"] = exit_settings.time_based.model_dump()
+        # EMATAG 8/21-cross exit — carry the config onto the trade so the monitor
+        # can fire the Path-3 cross exit (mirrors sma_exit for BBREV).
+        if exit_settings.ema_cross and exit_settings.ema_cross.enabled:
+            resolved["ema_cross"] = cast("dict[str, object]", exit_settings.ema_cross.model_dump())
 
         # Restore pre-resolved targets (manual trades pass targets directly,
         # BBREV trades pass empty [] to suppress KL TP resolution)

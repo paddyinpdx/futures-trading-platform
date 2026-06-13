@@ -98,6 +98,7 @@ class FVGREVAlertTypeConfig(AlertTypeConfig):
     # source (FVGREV is lowest precedence; it yields to both).
     closes_lrctag: bool = Field(False, description="FVGREV may close opposing LRCTAG trades.")
     closes_htfpvtswp: bool = Field(False, description="FVGREV may close opposing HTFPVTSWP trades.")
+    closes_ematag: bool = Field(False, description="FVGREV may close opposing EMATAG trades.")
 
     @model_validator(mode="before")
     @classmethod
@@ -137,6 +138,108 @@ class FVGCBOAlertTypeConfig(AlertTypeConfig):
     def strip_removed_fvgcbo_fields(cls, data: Any) -> Any:
         """Reserved strip hook for future FVGCBO field removals (parity with
         FVGREV). No removed keys yet."""
+        return data
+
+
+class EMATagRegimeGateSettings(BaseModel):
+    """Higher-TF regime gate for EMATAG entries.
+
+    EMATAG (trend-continuation) bleeds in chop and pays off in sustained trends.
+    A coarse HTF regime filter — the slope of a slow MA on a high timeframe —
+    separates the two: when the HTF MA is ~flat the market is ranging (skip
+    EMATAG, FVG owns it); when it's sloping the market is trending (run EMATAG).
+
+    Backtest-validated axis (2026-06-13): the 4H 200-SMA slope over a 48h (12-bar)
+    lookback. Gating EMATAG ON only when |slope| ≥ ~30–90 pts beat the always-on
+    combined book by ~+1,400–1,900 pt across a wide threshold band (daily ADX and
+    1H-200 did NOT separate — the 4H/slow-lookback axis is the one that works).
+    Design: plans/native-ema-tag-trend-continuation.md."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(
+        False, description="Gate EMATAG entries on the higher-TF regime (off = always-on)."
+    )
+    sma_timeframe: str = Field("4h", description="Timeframe of the regime MA (e.g. '4h').")
+    sma_period: int = Field(200, ge=2, description="Period of the regime SMA.")
+    slope_lookback_bars: int = Field(
+        12, ge=1, description="Bars over which the regime-SMA slope is measured (12×4h = 48h)."
+    )
+    min_slope_pts: float = Field(
+        60.0,
+        ge=0,
+        description="Min |regime-SMA slope over the lookback| to ALLOW an EMATAG entry. "
+        "Below this the HTF is too flat (ranging) → skip the entry. Engine-validated "
+        "optimum ≈60 (knee of a flat 50–80 plateau; full window +1,325 pt over always-on).",
+    )
+
+
+class EMATagAlertConfig(AlertTypeConfig):
+    """Configuration for EMATAG (5m EMA-tag trend-continuation) — a NATIVE source
+    detected off the Keryx price stream (no TradingView indicator).
+
+    Enter WITH the trend when price tags the 5m 21 EMA (or the 8 EMA on steep
+    slopes) in a hard trend; full size at the first tag (no pyramiding). Companion
+    exit: 8/21-EMA cross or EOD, with a WIDE backstop SL and NO fixed TP. The
+    detection dials below are the validated sniff defaults. Default OFF —
+    forward-test first. Design: plans/native-ema-tag-trend-continuation.md."""
+
+    # RTH-only by default (the validated sniff window). The detector fires 24h;
+    # this allowed_windows gate (applied by the qualifier) restricts entries.
+    allowed_windows: list[TimeWindow] = Field(
+        default_factory=lambda: [TimeWindow(start="06:30", end="13:00", label="RTH")],
+        description="EMATAG entry windows (PT). Default RTH 06:30–13:00.",
+    )
+
+    # Detection dials (validated defaults from the sniff).
+    slope_pts: float = Field(
+        50.0,
+        ge=0,
+        description="Min |5m 21-EMA slope| over the lookback to call the trend hard. "
+        "Engine-validated 50 (cut the Apr/May ranging bleed vs the original 35).",
+    )
+    slope_lookback_bars: int = Field(
+        6, ge=1, description="5m bars for the 21-EMA slope (6 = 30 min)."
+    )
+    tag_dist: float = Field(
+        20.0, ge=0, description="A tag = price within this many pts of the tagged EMA."
+    )
+    ema8_slope_tol: float = Field(
+        10.0, ge=0, description="Max pts the 8 EMA may slope against the trend (flatness gate)."
+    )
+    steep_slope_pts: float = Field(
+        80.0,
+        ge=0,
+        description="When |21-slope| >= this, tag the 8 EMA instead of the 21 (0 = off).",
+    )
+    cooldown_min: float = Field(
+        60.0, ge=0, description="Min minutes between EMATAG entries (one position at a time)."
+    )
+    regime_gate: EMATagRegimeGateSettings = Field(
+        default_factory=EMATagRegimeGateSettings,
+        description="Higher-TF regime gate (4H-200-SMA slope) — skip EMATAG in flat/ranging regimes.",
+    )
+
+    exit_settings: "ExitSettings" = Field(
+        default_factory=lambda: ExitSettings(
+            stop_loss=StopLossSettings(initial=150.0),  # wide catastrophe backstop
+            take_profit=None,  # no fixed TP — ride the trend to the cross
+            ema_cross=EmaCrossExitSettings(enabled=True),
+        ),
+        description="EMATAG exits: wide backstop SL + 8/21-cross, no fixed TP.",
+    )
+
+    # Direction-change close row: independent book to start (closes nothing /
+    # closed by nothing). Every flag is backtest-sweepable.
+    closes_fvgrev: bool = Field(False, description="EMATAG may close opposing FVGREV trades.")
+    closes_fvgcbo: bool = Field(False, description="EMATAG may close opposing FVGCBO trades.")
+    closes_lrctag: bool = Field(False, description="EMATAG may close opposing LRCTAG trades.")
+    closes_htfpvtswp: bool = Field(False, description="EMATAG may close opposing HTFPVTSWP trades.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def strip_removed_ematag_fields(cls, data: Any) -> Any:
+        """Reserved strip hook for future EMATAG field removals (parity w/ FVGREV)."""
         return data
 
 
@@ -243,6 +346,11 @@ class AlertTypesSettings(BaseModel):
         default_factory=lambda: _htfpvtswp_default(),
         description="HTFPVTSWP (HTF pivot sweep) HTF mean-reversion alerts.",
     )
+    ematag: EMATagAlertConfig = Field(
+        default_factory=lambda: EMATagAlertConfig(enabled=False),
+        description="EMATAG (5m EMA-tag trend-continuation) native source. "
+        "Default off — forward-test before enabling.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -292,6 +400,7 @@ class AlertTypesSettings(BaseModel):
             "FVGCBO": self.fvgcbo.exit_settings,
             "LRCTAG": self.lrctag.exit_settings,
             "HTFPVTSWP": self.htfpvtswp.exit_settings,
+            "EMATAG": self.ematag.exit_settings,
         }
         return by_source.get((source or "").upper())
 
@@ -703,6 +812,25 @@ class EarlyAdverseExitSettings(BaseModel):
     )
 
 
+class EmaCrossExitSettings(BaseModel):
+    """8/21-EMA-cross trend-death exit (EMATAG companion model).
+
+    Close the whole position when the 5m fast EMA is on the FAR side of the slow
+    EMA against the trade by at least `min_separation_pts` (a confirmed cross, not
+    a graze), evaluated on 5m bar closes. Paired with a wide backstop SL and no
+    fixed TP — it is the primary exit, capturing the trend to its death or EOD."""
+
+    enabled: bool = Field(False, description="Enable the 8/21-EMA-cross exit.")
+    ema_fast: int = Field(8, ge=1, description="Fast EMA period.")
+    ema_slow: int = Field(21, ge=2, description="Slow EMA period.")
+    timeframe: str = Field("5m", description="Bar timeframe for the EMAs.")
+    min_separation_pts: float = Field(
+        20.0,
+        ge=0,
+        description="Min pts the fast EMA must be past the slow to confirm the cross.",
+    )
+
+
 class ExitSettings(BaseModel):
     """
     Exit configuration for a trade or profile.
@@ -731,6 +859,11 @@ class ExitSettings(BaseModel):
     # Time-based exit rules
     time_based: Optional[TimeBasedExitSettings] = Field(
         None, description="Time-based early exit rules (close/tighten based on post-entry behavior)"
+    )
+
+    # 8/21-EMA-cross trend-death exit (EMATAG)
+    ema_cross: Optional[EmaCrossExitSettings] = Field(
+        None, description="8/21-EMA-cross trend-death exit (EMATAG companion model)."
     )
 
 
@@ -914,10 +1047,11 @@ class ProfileSettings(BaseModel):
             or alert_types.fvgcbo.enabled
             or alert_types.lrctag.enabled
             or alert_types.htfpvtswp.enabled
+            or alert_types.ematag.enabled
         ):
             raise ValueError(
                 "At least one trade-opening source must be enabled "
-                "(qualification.alert_types.fvgrev / .fvgcbo / .lrctag / .htfpvtswp)"
+                "(qualification.alert_types.fvgrev / .fvgcbo / .lrctag / .htfpvtswp / .ematag)"
             )
         return self
 

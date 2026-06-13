@@ -358,18 +358,18 @@ def _validate_backtest_request(
     if not run_config.position.ticker:
         errors.append("Profile is missing 'position.ticker' configuration")
 
-    # At least one trade-opening source must be enabled — the three peers under
-    # qualification.alert_types: fvgrev, lrctag, htfpvtswp.
+    # At least one trade-opening source must be enabled — the peers under
+    # qualification.alert_types: fvgrev, fvgcbo, lrctag, htfpvtswp, ematag.
     alert_types = run_config.qualification.alert_types
     enabled_alert_types = [
         name
-        for name in ("fvgrev", "lrctag", "htfpvtswp")
+        for name in ("fvgrev", "fvgcbo", "lrctag", "htfpvtswp", "ematag")
         if getattr(alert_types, name, None) and getattr(alert_types, name).enabled
     ]
     if not enabled_alert_types:
         errors.append(
             "Profile must have at least one trade-opening source enabled "
-            "(qualification.alert_types.fvgrev / .lrctag / .htfpvtswp)"
+            "(qualification.alert_types.fvgrev / .fvgcbo / .lrctag / .htfpvtswp / .ematag)"
         )
 
     if errors:

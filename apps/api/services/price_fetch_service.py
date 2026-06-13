@@ -91,6 +91,32 @@ class PriceFetchService:
 
         return all_prices
 
+    async def get_continuous_hourly_closes(
+        self, ticker: str, start_date: date, end_date: date
+    ) -> list[tuple[datetime, float]]:
+        """Offset-adjusted last-price-per-hour over [start_date, end_date] inclusive,
+        in ONE query. For slow HTF indicators (e.g. the 4H-200-SMA regime filter):
+        building a >=1h-bar series from these hourly closes is bit-identical to building
+        it from raw ticks (the bar close is the last price in the bar either way), but
+        loads ~hundreds of rows instead of millions. Do NOT use for sub-1h indicators."""
+        from datetime import timedelta, timezone
+
+        db_pool = self._get_db_pool()
+        offset_map = await self._load_offset_map(db_pool, ticker)
+        start_utc = datetime(start_date.year, start_date.month, start_date.day, tzinfo=timezone.utc)
+        end_utc = datetime(
+            end_date.year, end_date.month, end_date.day, tzinfo=timezone.utc
+        ) + timedelta(days=1)
+        rows = await PriceRepository(db_pool).get_hourly_closes(ticker, start_utc, end_utc)
+        return [
+            (
+                cast("datetime", r["hour"]),
+                float(cast("float", r["close"]))
+                + offset_map.get(cast("str", r["contract_ticker"]) or "", 0.0),
+            )
+            for r in rows
+        ]
+
     async def get_contract_prices(
         self,
         ticker: str,

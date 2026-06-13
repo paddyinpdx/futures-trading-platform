@@ -1407,6 +1407,7 @@ class ExitSettingsDict(TypedDict, total=False):
 
     # MAC SMA exit config
     sma_exit: NotRequired[dict[str, object]]
+    ema_cross: NotRequired[dict[str, object]]
 
 
 # =============================================================================

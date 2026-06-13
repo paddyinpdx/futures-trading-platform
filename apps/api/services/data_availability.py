@@ -677,6 +677,7 @@ ALERT_TYPE_TO_SOURCES = {
     "fvgcbo": ["FVGCBO"],
     "lrctag": ["LRCTAG"],
     "htfpvtswp": ["HTFPVTSWP"],
+    "ematag": ["EMATAG"],
 }
 
 # Sources stored in trade_alerts for TTS + Alerts-page visibility only.

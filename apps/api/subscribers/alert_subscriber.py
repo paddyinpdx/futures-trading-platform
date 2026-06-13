@@ -472,6 +472,57 @@ class AlertQualifierSubscriber:
                 }
 
         # =======================================================================
+        # EMATAG COOLDOWN GATE (native trend-continuation source)
+        # The detector fires on every pullback tag; keep EMATAG to one position
+        # per trend leg by skipping a same-direction entry within the source's
+        # cooldown window of the last EMATAG entry.
+        # =======================================================================
+        if event.source == "EMATAG" and event.direction:
+            from services.alerts._htf_reversion_gates import (
+                ematag_cooldown_blocks,
+                ematag_regime_flat_blocks,
+            )
+
+            backtest_run_uuid = (
+                UUID(effective_backtest_run_id)
+                if isinstance(effective_backtest_run_id, str)
+                else effective_backtest_run_id
+            )
+            _ematag_cfg = settings.qualification.alert_types.ematag
+            _ematag_skip: Optional[str] = None
+            if await ematag_regime_flat_blocks(
+                db_pool,
+                ticker=event.ticker,
+                alert_ts=event.timestamp,
+                cfg=_ematag_cfg.regime_gate,
+            ):
+                _ematag_skip = "ematag_regime_flat"
+            elif await ematag_cooldown_blocks(
+                db_pool,
+                ticker=event.ticker,
+                direction=event.direction,
+                alert_ts=event.timestamp,
+                cooldown_min=_ematag_cfg.cooldown_min,
+                backtest_run_id=backtest_run_uuid,
+            ):
+                _ematag_skip = "ematag_cooldown"
+            if _ematag_skip is not None:
+                alert_id = (
+                    UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+                )
+                qual_id = await alert_repo.store_early_disqualification(
+                    alert_id, _ematag_skip, backtest_run_uuid
+                )
+                await self._publish_disqualified(event, reason=_ematag_skip, result=None)
+                _record_outcome("skip", _ematag_skip)
+                return {
+                    "action": "disqualified",
+                    "reason": _ematag_skip,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": str(qual_id),
+                }
+
+        # =======================================================================
         # BBREV MIDLINE FILTER
         # Dead code path: BBREV_CROSS is now in TTS_ONLY_SOURCES, so the
         # qualifier short-circuits before reaching here. Kept as defensive

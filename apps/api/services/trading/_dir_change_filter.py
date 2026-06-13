@@ -37,7 +37,7 @@ FVG_FAMILY: frozenset[str] = frozenset({"FVGREV", "FVGCBO"})
 # The trade-opening sources. Used to decide whether an opposing open trade
 # participates in the close-matrix at all (manual/unknown opposing trades
 # neither block nor get closed by the matrix — they coexist, as before).
-TRADE_OPENING_SOURCES: frozenset[str] = FVG_FAMILY | frozenset({"LRCTAG", "HTFPVTSWP"})
+TRADE_OPENING_SOURCES: frozenset[str] = FVG_FAMILY | frozenset({"LRCTAG", "HTFPVTSWP", "EMATAG"})
 
 # The HTF mean-reversion pair — grouped for source-dedup and (historically) the
 # close-matrix. A descriptive grouping list, NOT a shared settings namespace.
@@ -49,6 +49,7 @@ _DIR_CHANGE_REASON: dict[str, str] = {
     "FVGCBO": "fvgcbo_direction_change",
     "LRCTAG": "lrctag_direction_change",
     "HTFPVTSWP": "htfpvtswp_direction_change",
+    "EMATAG": "ematag_direction_change",
 }
 
 
@@ -69,6 +70,18 @@ def closeable_opposing_sources(
         if fvgrev.closes_lrctag:
             out.add("LRCTAG")
         if fvgrev.closes_htfpvtswp:
+            out.add("HTFPVTSWP")
+        if fvgrev.closes_ematag:
+            out.add("EMATAG")
+        return frozenset(out)
+    if opening_source == "EMATAG":
+        ematag = alert_types.ematag
+        out = {"EMATAG"}
+        if ematag.closes_fvgrev:
+            out |= FVG_FAMILY  # closing FVGREV closes the whole FVG book
+        if ematag.closes_lrctag:
+            out.add("LRCTAG")
+        if ematag.closes_htfpvtswp:
             out.add("HTFPVTSWP")
         return frozenset(out)
     if opening_source == "LRCTAG":

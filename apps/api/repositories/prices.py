@@ -239,6 +239,34 @@ class PriceRepository(BaseRepository):
             for row in rows
         ]
 
+    async def get_hourly_closes(
+        self, ticker: str, start_utc: datetime, end_utc: datetime
+    ) -> list[dict[str, object]]:
+        """Last price per UTC hour over [start_utc, end_utc), one query.
+
+        For building SLOW higher-timeframe indicators (e.g. the 4H-200-SMA regime
+        filter) without loading every tick — the bar close from hourly closes equals
+        the bar close from ticks (both are the last price in the bar). Returns
+        (hour, close, contract_ticker); the caller applies the continuous offset.
+        Only valid for indicators on timeframes >= 1h."""
+        ticker = self.normalize_ticker(ticker)
+        return await self.fetch(
+            """
+            SELECT date_trunc('hour', created_at) AS hour,
+                   (array_agg(price ORDER BY created_at DESC))[1] AS close,
+                   (array_agg(contract_ticker ORDER BY created_at DESC))[1] AS contract_ticker
+            FROM prices
+            WHERE ticker = $1
+              AND created_at >= $2 AND created_at < $3
+              AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
+            GROUP BY 1
+            ORDER BY 1
+            """,
+            ticker,
+            start_utc,
+            end_utc,
+        )
+
     async def get_last_price_for_date(
         self, ticker: str, target_date: date, timezone: str = TIMEZONE_PT
     ) -> Optional[float]:

@@ -239,6 +239,13 @@ class TestAllExitTypesPropagate:
                     "adverse_points": 10.0,
                 },
             },
+            "ema_cross": {
+                "enabled": True,
+                "ema_fast": 8,
+                "ema_slow": 21,
+                "timeframe": "5m",
+                "min_separation_pts": 20.0,
+            },
         }
 
         try:
@@ -307,6 +314,9 @@ class TestAllExitTypesPropagate:
             assert resolved["stop_loss"]["tighter"]["trigger_points"] == 10.0
             assert "time_based" in resolved, "time_based missing"
             assert resolved["time_based"]["early_adverse_exit"]["adverse_points"] == 10.0
+            assert "ema_cross" in resolved, "ema_cross missing"
+            assert resolved["ema_cross"]["enabled"] is True
+            assert resolved["ema_cross"]["min_separation_pts"] == 20.0
             # 6. Create trade and verify DB state
             await db_pool.execute(
                 """
@@ -344,6 +354,7 @@ class TestAllExitTypesPropagate:
             assert db_exit_settings["take_profit"]["remainder"]["points"] == 15.0
             assert db_exit_settings["stop_loss"]["tighter"]["trigger_points"] == 10.0
             assert db_exit_settings["time_based"]["early_adverse_exit"]["adverse_points"] == 10.0
+            assert db_exit_settings["ema_cross"]["min_separation_pts"] == 20.0
 
         finally:
             await db_pool.execute("DELETE FROM keryx_trades WHERE id = $1", trade_id)
@@ -374,6 +385,7 @@ class TestExitSettingsSchemaValidation:
             "stop_loss",
             "take_profit",
             "time_based",
+            "ema_cross",
         }
 
         missing = schema_fields - tested_fields

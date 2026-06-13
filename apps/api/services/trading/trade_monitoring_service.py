@@ -310,6 +310,18 @@ class TradeMonitoringService:
                         result.exits.append(sma_exit)
                         continue
 
+            # 8/21-EMA cross exit: EMATAG trends-continuation trades
+            if trade.get("alert_source") == "EMATAG":
+                exit_settings_dict = parse_exit_settings_json(trade) or {}
+                ema_cfg = exit_settings_dict.get("ema_cross")
+                if isinstance(ema_cfg, dict) and ema_cfg.get("enabled"):
+                    ema_exit = await self._check_ema_cross(
+                        trade, current_price, current_timestamp, time_context
+                    )
+                    if ema_exit:
+                        result.exits.append(ema_exit)
+                        continue
+
             if evaluation.tighter_stop:
                 result.tighter_stop_triggers.append(evaluation.tighter_stop)
                 await self._log_tighter_stop(evaluation, trade, current_timestamp)
@@ -501,6 +513,58 @@ class TradeMonitoringService:
 
         return None
 
+    async def _check_ema_cross(
+        self,
+        trade: "TradeRow",
+        current_price: float,
+        current_time: datetime,
+        time_context: Optional[TimeContext] = None,
+    ) -> Optional[TradeExitDecision]:
+        """EMATAG trend-death exit: close when the 5m fast EMA has crossed to the
+        FAR side of the slow EMA against the trade by >= min_separation_pts.
+
+        The primary EMATAG exit (paired with a wide backstop SL and no fixed TP):
+        ride the trend until the 8/21 cross says it's over. Evaluated on the same
+        5m-bar EMAs in live and backtest via the shared candle-close helper.
+        """
+        exit_settings = parse_exit_settings_json(trade)
+        if not exit_settings:
+            return None
+        cfg = exit_settings.get("ema_cross")
+        if not isinstance(cfg, dict) or not cfg.get("enabled"):
+            return None
+
+        fast = int(cfg.get("ema_fast", 8))
+        slow = int(cfg.get("ema_slow", 21))
+        timeframe = cfg.get("timeframe", "5m")
+        min_sep = float(cfg.get("min_separation_pts", 20.0))
+
+        ticker = trade.get("ticker", "")
+        levels = await self._get_ema_levels(ticker, timeframe, fast, slow, time_context)
+        if levels is None:
+            return None
+        ema_fast, ema_slow = levels
+
+        direction = trade.get("direction", "long")
+        # long: fast crossed below slow; short: fast crossed above slow
+        crossed = (
+            (ema_slow - ema_fast) >= min_sep
+            if direction == "long"
+            else (ema_fast - ema_slow) >= min_sep
+        )
+        if crossed:
+            log_info(
+                f"EMA-cross exit: {direction} 8/21 crossed "
+                f"(fast={ema_fast:.2f}, slow={ema_slow:.2f}, sep>={min_sep})"
+            )
+            return TradeExitDecision(
+                trade_id=trade["id"],
+                trade=trade,
+                reason="ema_cross",
+                exit_underlying=Decimal(str(current_price)),
+            )
+        return None
+
     async def _check_profit_milestones(
         self,
         trade: "TradeRow",
@@ -648,6 +712,44 @@ class TradeMonitoringService:
             if val is not None:
                 return val
         return None
+
+    async def _get_ema_levels(
+        self,
+        ticker: str,
+        timeframe: str,
+        fast: int,
+        slow: int,
+        time_context: Optional[TimeContext] = None,
+    ) -> Optional[tuple[float, float]]:
+        """The (fast, slow) EMA values at current_time.
+
+        Backtest: read from TimeContext's pre-computed EMA series — built ONCE per
+        (timeframe, period) and bisect-looked-up at current_time (same pattern as
+        sma_1m_200). This avoids rebuilding 5m candles on every monitor tick, which
+        is the historical backtest bottleneck. Live: build from recent candles."""
+        if time_context and time_context.current_time:
+            ema_fast = time_context.get_computed_ema(ticker, timeframe, fast)
+            ema_slow = time_context.get_computed_ema(ticker, timeframe, slow)
+            if ema_fast is None or ema_slow is None:
+                return None
+            return ema_fast, ema_slow
+
+        from utils.indicators import compute_ema
+
+        closes = await self._get_candle_closes(
+            ticker, timeframe, slow + 1, time_context, warmup_days=7
+        )
+        if not closes:
+            return None
+
+        def _last(vals: list[Optional[float]]) -> Optional[float]:
+            return next((v for v in reversed(vals) if v is not None), None)
+
+        ema_fast = _last(compute_ema(closes, fast))
+        ema_slow = _last(compute_ema(closes, slow))
+        if ema_fast is None or ema_slow is None:
+            return None
+        return ema_fast, ema_slow
 
     def clear_backtest_caches(self) -> None:
         """Clear caches between backtest days to prevent unbounded growth."""

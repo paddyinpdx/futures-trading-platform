@@ -31,6 +31,7 @@ TRADE_ALERT_SOURCES = {
     "LRCTAG",
     "HTFPVTSWP",
     "ADZX",
+    "EMATAG",
 }
 
 # Context alert source prefixes - these provide market context data

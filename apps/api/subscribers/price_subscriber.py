@@ -1222,6 +1222,18 @@ def register_subscribers(
         zone_health = ZoneHealthSubscriber(get_db_pool=get_db_pool)
         event_bus.subscribe("PriceUpdatedEvent", zone_health.handle)  # Both live and backtest
 
+    # EMATAG native detector — emits trade alerts off the price stream.
+    # Runs in both live and backtest (the backtester replays PriceUpdatedEvent),
+    # so it generates its own alerts during a backtest with no pre-seeding.
+    if get_db_pool is not None and get_profile_config_service is not None:
+        from subscribers.ematag_detector_subscriber import EMATagDetectorSubscriber
+
+        ematag_detector = EMATagDetectorSubscriber(
+            get_db_pool=get_db_pool,
+            get_profile_config_service=get_profile_config_service,
+        )
+        event_bus.subscribe("PriceUpdatedEvent", ematag_detector.handle)  # Both live and backtest
+
     if get_trading_engine is not None:
         monitoring = TradeMonitoringSubscriber(
             get_trading_engine=get_trading_engine,
