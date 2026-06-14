@@ -365,10 +365,11 @@ if isFiveMin and barstate.isconfirmed
         flipTip = flipViaPending ? "Delayed confirmation — the 3-dot setup formed, but the confirming candle's body was the wrong direction, so it waited (while the dots held) until a candle closed beyond the non-confirming candle at " + str.tostring(flipTrigger, format.mintick) + ". That's why this marker sits several dots past the setup." : "Confirmed on the 3rd dot."
         label.new(bar_index, posFire ? low : high, posFire ? "▲" : "▼", xloc = xloc.bar_index, color = color.new(col, 15), textcolor = flipViaPending ? color.gray : (posFire ? color.black : color.white), style = posFire ? label.style_label_up : label.style_label_down, size = size.small, tooltip = flipTip)
 
-        // Connector: the confirming 1m-200-SMA dot (this bar) -> the AVWAP anchor pivot,
-        // so the eye links the trend change to where it re-anchored. Light-gray dotted +
-        // a pt thicker so it never reads as a gauge trade line (those are dir-colored dotted).
-        line.new(bar_index, sma200, aBar, aPrice, xloc = xloc.bar_index, color = color.new(color.gray, 30), style = line.style_dotted, width = 2)
+        // Connector: the confirming-candle marker (▲/▼ at this bar's low/high, where the
+        // flip label now sits) -> the AVWAP anchor pivot, so the eye links the trend change
+        // to where it re-anchored. Light-gray dotted + a pt thicker so it never reads as a
+        // gauge trade line (those are dir-colored dotted).
+        line.new(bar_index, posFire ? low : high, aBar, aPrice, xloc = xloc.bar_index, color = color.new(color.gray, 30), style = line.style_dotted, width = 2)
 
         if enableLogging
             log.info(">>> TREND FLIP " + (posFire ? "POSITIVE lean LONG (lime)" : "NEGATIVE lean SHORT (red)") + "  tvid=" + trcTvid + " confirm=" + str.tostring(confirmBars) + (posFire ? " green" : " red") + (flipViaPending ? " viaPending(trigger=" + str.tostring(flipTrigger, format.mintick) + ")" : "") + " prior g=" + str.tostring(priorG) + " r=" + str.tostring(priorR) + " y=" + str.tostring(lookback - priorG - priorR) + "/" + str.tostring(lookback) + " need=" + str.tostring(need) + " windowStartSeg=" + segName(windowStartSeg) + " nowSeg=" + segName(seg) + " crossSession=" + str.tostring(useOn) + " | anchorMode=" + (swingMode ? "swing" : "session") + " anchorSeg=" + segName(useOn ? 1 : seg) + " anchorBar=" + str.tostring(actAnchorBar) + " (" + str.tostring(bar_index - actAnchorBar) + " bars back) extreme=" + str.tostring(aPrice, format.mintick) + " avwap=" + str.tostring(retro_vwap(actAnchorBar), format.mintick) + " confirmDot=" + str.tostring(sma200, format.mintick) + " seedPts=" + str.tostring(array.size(actPts)) + "  time=" + str.format_time(time, "MM-dd HH:mm", "America/Los_Angeles"))

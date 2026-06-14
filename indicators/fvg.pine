@@ -111,6 +111,8 @@ show15mZones = input.bool(false, "Show 15m Zones Overlay", group="Display",
     tooltip="Detect and render 15m FVG zones for additional context. Visual only — not used for trade detection.")
 showFilledZones = input.bool(true, "Show Filled Zones", group="Display",
     tooltip="When on, a zone that fills isn't deleted — its box is restyled (dotted border, extra-faded fill) and frozen at the fill bar so you can see where prior FVGs were consumed. Trade logic is unaffected (the zone is still excluded from tracking). Visual only.")
+showZoneLabels = input.bool(false, "Show Zone Labels", group="Display",
+    tooltip="Master switch for the per-zone identifying labels (TVID + boundary + size on each zone's top/bottom edge). Off hides all of them for a cleaner chart — the zone boxes still render. No effect at 1H+ chart TFs, where these labels are always suppressed (visual-only mode).")
 showFilledLabels = input.bool(false, "Label Filled Zones", group="Display",
     tooltip="When Show Filled Zones is on, keep each spent zone's identifying label (TVID + boundary + size) so filled zones stay readable. Off by default to reduce clutter.")
 filledZoneDays = input.int(5, "Filled Zone History (trading days)", group="Display", minval=1,
@@ -123,6 +125,8 @@ showTradeVisuals = input.bool(true, "Show trade-alert visuals (triangles / lines
     tooltip="On-chart trade-alert visuals: the per-alert triangles, the active trade's entry/SL/TP lines + labels, and the open→close dotted lines with P&L chips. Triangle colors (4): green = long, red = short, orange = gated (blocked, not taken — a warning), yellow = scratched (a manageable give-back, booked $0). The alert TYPE (FVGREV / early-confirm / FVGCBO) is in each triangle's tooltip, not its color. Turn off for a clean chart — the monitor table and trade summary are separate toggles, and the P&L / worst-20 gauge still computes underneath. Visual only.")
 showFvgConfirmCandle = input.bool(true, "Color FVG-confirming candle (lime / magenta)", group="Display",
     tooltip="Recolor the whole candle whose close completes a 3-candle FVG ON THE CHART TIMEFRAME — lime for a bullish gap (its low clears the high 2 bars back), magenta for a bearish gap (its high sits under the low 2 bars back) — i.e. the candle that leaves a fair-value gap in its wake. Chart-TF only (NOT the HTF source-zone confirmation); works on any chart TF, though true 3-bar gaps are rarer on higher TFs.")
+showReversalEma = input.bool(false, "Show Reversal EMA Line", group="Display",
+    tooltip="Show the chart-bar 8 EMA (green) that the reversal kernel reads — EMA-2/2 measures close vs this line. Off by default to keep the chart clean; detection is unaffected either way.")
 showTradeSummary = input.bool(true, "Show trade summary header (P&L / win rate / exits)", group="Display",
     tooltip="Show/hide the top summary block — P&L since, win rate, SL/TP, the exit-reason breakdown, and the BE counterfactual — that sits above the first zone section. The 20 worst-trades list is a separate toggle below.")
 countManageableAsScratch = input.bool(true, "Count losses as scratches that I could have managed", group="Display",
@@ -165,8 +169,8 @@ chartTfLabel = timeframe.period
 // boxes only — no tracking/alerts/CSV/table). See README "Chart-TF Modes".
 hideZoneLabels = timeframe.in_seconds() >= 3600
 visualOnly = timeframe.in_seconds() >= 3600
-zoneLabelTextColor        = hideZoneLabels ? color.new(color.black,  100) : color.black
-zoneLabelPendingTextColor = hideZoneLabels ? color.new(color.orange, 100) : color.orange
+zoneLabelTextColor        = hideZoneLabels or not showZoneLabels ? color.new(color.black,  100) : color.black
+zoneLabelPendingTextColor = hideZoneLabels or not showZoneLabels ? color.new(color.orange, 100) : color.orange
 
 // How far past the entry threshold a bounce can stall and still log an ENTRY MISS
 // (debug only). Wider than the entry buffer so we can see near-approaches that a
@@ -203,7 +207,7 @@ volBase = ta.sma(volume, 50)
 // Early-confirm steepness gate: 8-EMA slope as an angle. Degrees need a pts/bar
 // reference (ecRef45) since a price-chart angle depends on scale.
 ecSlopeDeg = math.todegrees(math.atan(((ema8 - ema8[ecSlopeBars]) / ecSlopeBars) / ecRef45))
-plot(ema8, "EMA 8 (chart)", color=emaColor, linewidth=2, display = display.all - display.price_scale)
+plot(showReversalEma ? ema8 : na, "EMA 8 (chart)", color=emaColor, linewidth=2, display = display.all - display.price_scale)
 
 // FVG-confirming candle color — a candle whose close completes a 3-candle FVG ON THE CHART
 // TF (leaves a fair-value gap in its wake): LIME when its low clears the high 2 bars back

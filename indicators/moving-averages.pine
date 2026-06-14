@@ -4,25 +4,23 @@ import paddyinpdx/PBUtilsLib/50 as utils
 
 time_zone = "America/Los_Angeles"
 
-// Version tracking
-indicator_version = input.string("v1.3", "Indicator Version", group="Settings",
-    tooltip="Version tag for this indicator configuration")
 
 // CSV Logging (daily MA level alerts) — always logs full chart history when enabled
 group_csv = "CSV Logging"
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
     tooltip="Enable to generate downloadable CSV from Pine Logs (always logs entire chart history)")
 
-var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
-var input_show_15m_150sma = input.bool(false, "Show 15m 150 SMA")
-var input_show_15m_800ema = input.bool(false, "Show 15m 800 EMA")
-var input_show_hourly_8ema = input.bool(true, "Show Hourly 8 EMA",
+group_display = "Display"
+var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA", group=group_display)
+var input_show_ltf_mas = input.bool(true, "Show LTF MAs", group=group_display,
+    tooltip="Master toggle for the lower-timeframe MAs — the 5m 8 & 21 EMA and the 1m 200 SMA. Off hides all three at once. (The 1m 50 SMA has its own toggle above.)")
+var input_show_15m_150sma = input.bool(false, "Show 15m 150 SMA", group=group_display)
+var input_show_15m_800ema = input.bool(false, "Show 15m 800 EMA", group=group_display)
+var input_show_hourly_8ema = input.bool(true, "Show Hourly 8 EMA", group=group_display,
     tooltip="'Hourly' source TF follows the 60 vs 65m distinction: 60m on futures (clean for ETH session), 65m on stocks (clean for RTH session). Shown only on chart TFs below 1H.")
-var slope_sensitivity = input.float(defval=0.05, title="1m 200 SMA Slope Color Threshold", minval=0.0,
+var slope_sensitivity = input.float(defval=0.05, title="1m 200 SMA Slope Color Threshold", minval=0.0, group=group_display,
     tooltip="Controls 200 SMA dot color: green (rising), red (falling), yellow (flat). Higher = more bars classified as flat. Visual only — no effect on alerts.")
-
-group_5dma = "5 DMA"
-input_show_5dma = input.bool(true, "Show 5 DMA", group=group_5dma,
+input_show_5dma = input.bool(true, "Show 5 DMA", group=group_display,
     tooltip="Brian Shannon / Alphatrends 5-day moving average. Period scales with chart timeframe so the curve stays consistent across intraday charts. Futures use ETH basis (5 × 1380 min, every bar contributes). Stocks use RTH basis (5 × 390 min, only RTH bars contribute).")
 
 var sma_1m_50_color = color.new(color.aqua, 0)
@@ -37,8 +35,12 @@ var sma_daily_200_color = color.new(color.maroon, 0)
 var sma_5d_color = color.new(color.purple, 0)
 var ema_hourly_8_color = color.new(#b39ddb, 0)
 
-timeframes_for_5m_emas = array.from(1,5)
-show_5m_mas = timeframe.isseconds or (timeframe.isminutes and array.includes(timeframes_for_5m_emas, timeframe.multiplier))
+// Chart minutes via in_seconds() (NOT timeframe.multiplier, which reports 1 for a 1H chart
+// — same as 1m — and would leak the 5m EMAs onto 1H). Matches the hourly/5DMA gates below.
+chart_min_5m = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
+show_5m_mas = timeframe.isseconds or chart_min_5m == 1 or chart_min_5m == 5
+// LTF MA master toggle gates the 5m 8/21 EMA + 1m 200 SMA (the 1m 50 SMA keeps its own).
+show_ltf_mas = show_5m_mas and input_show_ltf_mas
 
 timeframes_for_15m_emas = array.from(1,5,15,30)
 show_15m_mas = timeframe.isseconds or (timeframe.isminutes and array.includes(timeframes_for_15m_emas, timeframe.multiplier))
@@ -57,7 +59,8 @@ if barstate.isfirst
     settings_str := settings_str + ",show_hourly_8ema=" + str.tostring(input_show_hourly_8ema)
     settings_str := settings_str + ",slope_sensitivity=" + str.tostring(slope_sensitivity, "#.##")
     settings_str := settings_str + ",show_5dma=" + str.tostring(input_show_5dma)
-    utils.log_settings(indicator_version, settings_str)
+    settings_str := settings_str + ",show_ltf_mas=" + str.tostring(input_show_ltf_mas)
+    utils.log_settings("v1.3", settings_str)
 
 // These are 1m and 5m moving averages, but to make the lines smooth, I use 1 minute in the request.security call.
 sma_1m_50_title = "1m 50 SMA"
@@ -89,26 +92,33 @@ else if sma_1m_200_diff < -slope_sensitivity
 else
     sma_1m_200_color := color.yellow
 
-plot(show_5m_mas ? sma_1m_200 : na, title=sma_1m_200_title, color=sma_1m_200_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
+plot(show_ltf_mas ? sma_1m_200 : na, title=sma_1m_200_title, color=sma_1m_200_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
 
-if show_5m_mas
+if show_ltf_mas
     var sma_1m_200_label = utils.create_label(sma_1m_200, color = color.maroon)
     utils.update_label(sma_1m_200_label, sma_1m_200, sma_1m_200_title, offset = 1, bold = true)
     utils.emphasize_label(sma_1m_200_label, color.yellow, color.green)
 
 ema_5m_8_title = "5m 8 EMA"
-ema_5m_8 = request.security(syminfo.tickerid, '1', ta.ema(close, 40), barmerge.gaps_off, barmerge.lookahead_on)
-plot(show_5m_mas ? ema_5m_8 : na, title=ema_5m_8_title, color=ema_5m_8_color, linewidth=3, display = display.all - display.price_scale)
+// On a 5m chart use the textbook 5m 8-EMA (overlays fvg.pine's reversal EMA). On 1m /
+// seconds charts keep the 1m-smoothed proxy (40-EMA on 1m) — a true 8-EMA there would be
+// an 8-MINUTE EMA, not the 5m one. Compute both every bar (ta.ema state), then select.
+ema_5m_8_true  = ta.ema(close, 8)
+ema_5m_8_proxy = request.security(syminfo.tickerid, '1', ta.ema(close, 40), barmerge.gaps_off, barmerge.lookahead_on)
+ema_5m_8 = is_5m_timeframe ? ema_5m_8_true : ema_5m_8_proxy
+plot(show_ltf_mas ? ema_5m_8 : na, title=ema_5m_8_title, color=ema_5m_8_color, linewidth=3, display = display.all - display.price_scale)
 
-if show_5m_mas
+if show_ltf_mas
     var ema_5m_8_label = utils.create_label(ema_5m_8, color = ema_5m_8_color)
     utils.update_label(ema_5m_8_label, ema_5m_8, ema_5m_8_title, offset = 23)
 
 ema_5m_21_title = "5m 21 EMA"
-ema_5m_21 = request.security(syminfo.tickerid, '1', ta.ema(close, 105), barmerge.gaps_off, barmerge.lookahead_on)
-plot(show_5m_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color, linewidth=3, display = display.all - display.price_scale)
+ema_5m_21_true  = ta.ema(close, 21)
+ema_5m_21_proxy = request.security(syminfo.tickerid, '1', ta.ema(close, 105), barmerge.gaps_off, barmerge.lookahead_on)
+ema_5m_21 = is_5m_timeframe ? ema_5m_21_true : ema_5m_21_proxy
+plot(show_ltf_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color, linewidth=3, display = display.all - display.price_scale)
 
-if show_5m_mas
+if show_ltf_mas
     var ema_5m_21_label = utils.create_label(ema_5m_21, color = ema_5m_21_color)
     utils.update_label(ema_5m_21_label, ema_5m_21, ema_5m_21_title, offset = 23)
 
