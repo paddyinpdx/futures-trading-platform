@@ -1,4 +1,5 @@
 import {
+  DEFAULT_EMATAG_EXIT,
   DEFAULT_FVGREV_EXIT,
   DEFAULT_HTFPVTSWP_EXIT,
   DEFAULT_LRCTAG_EXIT,
@@ -92,6 +93,22 @@ describe('normalizeProfileExits', () => {
     s.qualification.alert_types = { fvgrev: true }
     expect(normalizeProfileExits(s)).toBe(false)
   })
+
+  it('never forces a take_profit onto EMATAG (the footgun) but fills its SL + ema_cross', () => {
+    const s = baseSettings()
+    // EMATAG arrives with only an enable flag — no exit_settings at all.
+    s.qualification.alert_types = { fvgrev: { enabled: false }, ematag: { enabled: true } }
+
+    const changed = normalizeProfileExits(s)
+
+    expect(changed).toBe(true)
+    const em = s.qualification.alert_types!.ematag!
+    // The one real footgun: EMATAG rides to the 8/21 cross or EOD, so it must
+    // keep NO fixed take-profit even after normalization.
+    expect(em.exit_settings?.take_profit).toBeUndefined()
+    expect(em.exit_settings?.stop_loss?.initial).toBe(DEFAULT_EMATAG_EXIT.stop_loss!.initial)
+    expect(em.exit_settings?.ema_cross).toEqual(DEFAULT_EMATAG_EXIT.ema_cross)
+  })
 })
 
 describe('hasEnabledTradeSource', () => {
@@ -128,6 +145,18 @@ describe('hasEnabledTradeSource', () => {
   it('tolerates the legacy boolean fvgrev form', () => {
     const s = baseSettings()
     s.qualification.alert_types = { fvgrev: true }
+    expect(hasEnabledTradeSource(s)).toBe(true)
+  })
+
+  it('true when only EMATAG is enabled (passes the save guard standalone)', () => {
+    const s = baseSettings()
+    s.qualification.alert_types = {
+      fvgrev: { enabled: false },
+      fvgcbo: { enabled: false },
+      lrctag: { enabled: false },
+      htfpvtswp: { enabled: false },
+      ematag: { enabled: true },
+    }
     expect(hasEnabledTradeSource(s)).toBe(true)
   })
 })

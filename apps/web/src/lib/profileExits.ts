@@ -1,4 +1,9 @@
-import type { ExitSettings, StaleTradeBESettings, TradingProfileSettings } from '@/types/profile'
+import type {
+  EMATagRegimeGateSettings,
+  ExitSettings,
+  StaleTradeBESettings,
+  TradingProfileSettings,
+} from '@/types/profile'
 
 // Per-source smart exit defaults, mirroring the backend factory defaults in
 // apps/api/schemas/trading_profiles.py. These seed the always-present SL/TP
@@ -44,18 +49,39 @@ export const DEFAULT_HTFPVTSWP_EXIT: ExitSettings = {
   },
 }
 
+// EMATAG is the lone source with NO fixed take-profit: it rides to the 8/21-EMA
+// cross or EOD, with a wide backstop SL as the catastrophe cap (not a profit
+// cap). `take_profit` is intentionally omitted — `normalizeExit` below must NOT
+// force one on (the one real footgun).
+export const DEFAULT_EMATAG_EXIT: ExitSettings = {
+  stop_loss: { initial: 150 },
+  ema_cross: { enabled: true, ema_fast: 8, ema_slow: 21, timeframe: '5m', min_separation_pts: 20 },
+}
+
+// EMATAG's HTF regime-gate default (backtest-validated 4H-200-SMA / 48h-lookback /
+// min_slope 60; gate off by default — forward-test first). Kept here with the other
+// EMATAG defaults so the magic numbers live in exactly one place.
+export const DEFAULT_EMATAG_REGIME_GATE: EMATagRegimeGateSettings = {
+  enabled: false,
+  sma_timeframe: '4h',
+  sma_period: 200,
+  slope_lookback_bars: 12,
+  min_slope_pts: 60,
+}
+
 export const SOURCE_EXIT_DEFAULTS = {
   fvgrev: DEFAULT_FVGREV_EXIT,
   fvgcbo: DEFAULT_FVGCBO_EXIT,
   lrctag: DEFAULT_LRCTAG_EXIT,
   htfpvtswp: DEFAULT_HTFPVTSWP_EXIT,
+  ematag: DEFAULT_EMATAG_EXIT,
 } as const
 
-const SOURCE_KEYS = ['fvgrev', 'fvgcbo', 'lrctag', 'htfpvtswp'] as const
+const SOURCE_KEYS = ['fvgrev', 'fvgcbo', 'lrctag', 'htfpvtswp', 'ematag'] as const
 
 /**
  * True if at least one trade-opening source (FVGREV / FVGCBO / LRCTAG /
- * HTFPVTSWP) is enabled. Mirrors the backend invariant
+ * HTFPVTSWP / EMATAG) is enabled. Mirrors the backend invariant
  * `ProfileSettings.at_least_one_pathway_enabled` so the UI can block a save
  * client-side with a clear message instead of surfacing a raw HTTP 422 dump.
  * Tolerates the legacy boolean form of `fvgrev`.
@@ -97,8 +123,17 @@ export function normalizeProfileExits(settings: TradingProfileSettings): boolean
       stopLoss.initial = def.stop_loss?.initial
       changed = true
     }
-    if (exit.take_profit == null) {
+    // Only sources whose default carries a take-profit get one materialized.
+    // EMATAG intentionally has NO fixed TP (it rides to the 8/21 cross or EOD);
+    // forcing one here would corrupt its exit model — the one real footgun.
+    if (def.take_profit != null && exit.take_profit == null) {
       exit.take_profit = JSON.parse(JSON.stringify(def.take_profit))
+      changed = true
+    }
+    // EMATAG's ema_cross is its primary exit — materialize it like the others
+    // materialize take_profit, so the validated default persists on save.
+    if (def.ema_cross != null && exit.ema_cross == null) {
+      exit.ema_cross = JSON.parse(JSON.stringify(def.ema_cross))
       changed = true
     }
   }

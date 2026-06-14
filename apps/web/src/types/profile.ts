@@ -66,6 +66,18 @@ export interface TimeBasedExitSettings {
   stale_trade_be?: StaleTradeBESettings | null
 }
 
+// 8/21-EMA-cross trend-death exit (EMATAG companion model). Close the whole
+// position when the fast EMA is on the far side of the slow against the trade by
+// at least min_separation_pts, on bar closes. Primary exit for EMATAG (no fixed
+// TP) — captures the trend to its death or EOD.
+export interface EmaCrossExitSettings {
+  enabled: boolean
+  ema_fast: number
+  ema_slow: number
+  timeframe: string
+  min_separation_pts: number
+}
+
 // Consolidated exit settings - 1:1 with UI controls. Owned PER SOURCE now
 // (qualification.alert_types.<source>.exit_settings) — there is no global
 // management.exit_settings.
@@ -73,6 +85,7 @@ export interface ExitSettings {
   stop_loss?: StopLossSettings
   take_profit?: TakeProfitSettings
   time_based?: TimeBasedExitSettings | null
+  ema_cross?: EmaCrossExitSettings // EMATAG only
 }
 
 export interface TimeWindow {
@@ -93,6 +106,7 @@ export interface FVGREVAlertTypeConfig extends AlertTypeConfig {
   exit_settings?: ExitSettings
   closes_lrctag?: boolean
   closes_htfpvtswp?: boolean
+  closes_ematag?: boolean
 }
 
 // FVGCBO (compression-breakout continuation) — peer of FVGREV. Owns its exits.
@@ -121,6 +135,35 @@ export interface HTFPVTSWPAlertConfig extends HTFMeanReversionAlertConfig {
   closes_lrctag?: boolean
 }
 
+// Higher-TF regime gate for EMATAG entries (4H-200-SMA slope). Gate ON only when
+// |slope over the lookback| ≥ min_slope_pts (flat HTF = ranging → skip EMATAG).
+export interface EMATagRegimeGateSettings {
+  enabled: boolean
+  sma_timeframe: string
+  sma_period: number
+  slope_lookback_bars: number
+  min_slope_pts: number
+}
+
+// EMATAG (5m EMA-tag trend-continuation) — a NATIVE detector source (no TV
+// indicator). Carries entry-detection dials, an HTF regime gate, its own exits
+// (wide backstop SL + 8/21-cross, NO fixed TP), and a 4-way direction-change
+// close row. Mirrors EMATagAlertConfig in apps/api/schemas/trading_profiles.py.
+export interface EMATagAlertConfig extends AlertTypeConfig {
+  slope_pts?: number
+  slope_lookback_bars?: number
+  tag_dist?: number
+  ema8_slope_tol?: number
+  steep_slope_pts?: number
+  cooldown_min?: number
+  regime_gate?: EMATagRegimeGateSettings
+  exit_settings?: ExitSettings
+  closes_fvgrev?: boolean
+  closes_fvgcbo?: boolean
+  closes_lrctag?: boolean
+  closes_htfpvtswp?: boolean
+}
+
 export interface TradingProfileSettings {
   position?: PositionSettings
   qualification: {
@@ -129,6 +172,7 @@ export interface TradingProfileSettings {
       fvgcbo?: FVGCBOAlertTypeConfig | boolean // FVG compression-breakout continuation
       lrctag?: LRCTAGAlertConfig // linreg σ-band HTF mean-reversion
       htfpvtswp?: HTFPVTSWPAlertConfig // HTF pivot-sweep mean-reversion
+      ematag?: EMATagAlertConfig // 5m EMA-tag trend-continuation (native detector)
     }
   }
   management: {

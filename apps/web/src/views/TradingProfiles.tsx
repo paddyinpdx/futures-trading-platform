@@ -13,6 +13,8 @@ import {
 } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
+  DEFAULT_EMATAG_EXIT,
+  DEFAULT_EMATAG_REGIME_GATE,
   DEFAULT_FVGCBO_EXIT,
   DEFAULT_FVGREV_EXIT,
   DEFAULT_HTFPVTSWP_EXIT,
@@ -23,6 +25,8 @@ import {
 } from '@/lib/profileExits'
 import { useSystemStore } from '@/stores/useSystemStore'
 import type {
+  EMATagAlertConfig,
+  EMATagRegimeGateSettings,
   ExitSettings,
   FVGCBOAlertTypeConfig,
   FVGREVAlertTypeConfig,
@@ -116,7 +120,7 @@ export function TradingProfiles() {
     // every trade-opening source is unchecked.
     if (!hasEnabledTradeSource(editedSettings)) {
       toast.error(
-        'Enable at least one trade source (FVGREV, FVGCBO, LRCTAG, or HTFPVTSWP) before saving.',
+        'Enable at least one trade source (FVGREV, FVGCBO, LRCTAG, HTFPVTSWP, or EMATAG) before saving.',
       )
       return
     }
@@ -230,7 +234,7 @@ export function TradingProfiles() {
   const alertTypes = editedSettings.qualification.alert_types
 
   const getAlertTypeEnabled = (
-    alertType: 'fvgrev' | 'fvgcbo' | 'lrctag' | 'htfpvtswp',
+    alertType: 'fvgrev' | 'fvgcbo' | 'lrctag' | 'htfpvtswp' | 'ematag',
   ): boolean => {
     const config = alertTypes?.[alertType]
     if (config === undefined) return false
@@ -251,6 +255,7 @@ export function TradingProfiles() {
   }
   const getLrctag = (): LRCTAGAlertConfig => alertTypes?.lrctag ?? { enabled: false }
   const getHtfpvtswp = (): HTFPVTSWPAlertConfig => alertTypes?.htfpvtswp ?? { enabled: false }
+  const getEmatag = (): EMATagAlertConfig => alertTypes?.ematag ?? { enabled: false }
 
   const updateFvgrev = (u: Partial<FVGREVAlertTypeConfig>) =>
     updateQualification({ alert_types: { ...alertTypes, fvgrev: { ...getFvgrev(), ...u } } })
@@ -260,6 +265,8 @@ export function TradingProfiles() {
     updateQualification({ alert_types: { ...alertTypes, lrctag: { ...getLrctag(), ...u } } })
   const updateHtfpvtswp = (u: Partial<HTFPVTSWPAlertConfig>) =>
     updateQualification({ alert_types: { ...alertTypes, htfpvtswp: { ...getHtfpvtswp(), ...u } } })
+  const updateEmatag = (u: Partial<EMATagAlertConfig>) =>
+    updateQualification({ alert_types: { ...alertTypes, ematag: { ...getEmatag(), ...u } } })
 
   return (
     <div className='flex gap-6 h-full'>
@@ -714,6 +721,13 @@ export function TradingProfiles() {
                           checked: getFvgrev().closes_htfpvtswp ?? false,
                           onChange: (v) => updateFvgrev({ closes_htfpvtswp: v }),
                         },
+                        {
+                          id: 'fvgrev_closes_ematag',
+                          label: 'EMATAG',
+                          path: 'qualification.alert_types.fvgrev.closes_ematag',
+                          checked: getFvgrev().closes_ematag ?? false,
+                          onChange: (v) => updateFvgrev({ closes_ematag: v }),
+                        },
                       ]}
                     />
                     <ExitSettingsEditor
@@ -752,6 +766,63 @@ export function TradingProfiles() {
                     />
                   </SourcePanel>
 
+                  {
+                    /* EMATAG — native detector: entry dials + HTF regime gate, and
+                  an exit with NO fixed TP (rides the 8/21 cross or EOD). */
+                  }
+                  <SourcePanel
+                    title='EMATAG'
+                    subtitle='5m EMA-tag trend-continuation'
+                    enabled={getAlertTypeEnabled('ematag')}
+                    onToggle={(v) => updateEmatag({ enabled: v })}
+                    enablePath='qualification.alert_types.ematag.enabled'
+                    info='Native detector (no TradingView indicator). Enters WITH the trend when price tags the 5m 21-EMA (or the 8-EMA on steep trends) in a hard trend; rides to the 8/21-EMA cross or EOD with a wide backstop SL and no fixed TP. Default off — forward-test first.'
+                  >
+                    <WindowsEditor
+                      windows={getEmatag().allowed_windows ?? []}
+                      onChange={(allowed_windows) => updateEmatag({ allowed_windows })}
+                      pathPrefix='qualification.alert_types.ematag.allowed_windows'
+                    />
+                    <EmaTagDetection value={getEmatag()} onChange={updateEmatag} />
+                    <EmaTagRegimeGate
+                      value={getEmatag().regime_gate}
+                      onChange={(regime_gate) => updateEmatag({ regime_gate })}
+                    />
+                    <CloseMatrix
+                      sourceLabel='EMATAG'
+                      options={[
+                        {
+                          id: 'ematag_closes_fvgrev',
+                          label: 'FVGREV',
+                          path: 'qualification.alert_types.ematag.closes_fvgrev',
+                          checked: getEmatag().closes_fvgrev ?? false,
+                          onChange: (v) => updateEmatag({ closes_fvgrev: v }),
+                        },
+                        {
+                          id: 'ematag_closes_lrctag',
+                          label: 'LRCTAG',
+                          path: 'qualification.alert_types.ematag.closes_lrctag',
+                          checked: getEmatag().closes_lrctag ?? false,
+                          onChange: (v) => updateEmatag({ closes_lrctag: v }),
+                        },
+                        {
+                          id: 'ematag_closes_htfpvtswp',
+                          label: 'HTFPVTSWP',
+                          path: 'qualification.alert_types.ematag.closes_htfpvtswp',
+                          checked: getEmatag().closes_htfpvtswp ?? false,
+                          onChange: (v) => updateEmatag({ closes_htfpvtswp: v }),
+                        },
+                      ]}
+                    />
+                    <ExitSettingsEditor
+                      value={getEmatag().exit_settings ?? {}}
+                      onChange={(exit_settings) => updateEmatag({ exit_settings })}
+                      pathPrefix='qualification.alert_types.ematag.exit_settings'
+                      positionQty={positionQty}
+                      defaults={DEFAULT_EMATAG_EXIT}
+                    />
+                  </SourcePanel>
+
                   {/* LRCTAG */}
                   <SourcePanel
                     title='LRCTAG'
@@ -760,6 +831,7 @@ export function TradingProfiles() {
                     onToggle={(v) => updateLrctag({ enabled: v })}
                     enablePath='qualification.alert_types.lrctag.enabled'
                     info='Confirmed in-Pine. Default OFF until forward-tested.'
+                    defaultOpen={false}
                   >
                     <WindowsEditor
                       windows={getLrctag().allowed_windows ?? []}
@@ -808,6 +880,7 @@ export function TradingProfiles() {
                     onToggle={(v) => updateHtfpvtswp({ enabled: v })}
                     enablePath='qualification.alert_types.htfpvtswp.enabled'
                     info='Confirmed in-Pine. Default OFF until forward-tested.'
+                    defaultOpen={false}
                   >
                     <WindowsEditor
                       windows={getHtfpvtswp().allowed_windows ?? []}
@@ -913,17 +986,18 @@ export function TradingProfiles() {
 
 // One trade-opening source: a collapsible panel with its own enable toggle.
 function SourcePanel(
-  { title, subtitle, enabled, onToggle, enablePath, info, children }: {
+  { title, subtitle, enabled, onToggle, enablePath, info, defaultOpen = true, children }: {
     title: string
     subtitle?: string
     enabled: boolean
     onToggle: (v: boolean) => void
     enablePath: string
     info?: string
+    defaultOpen?: boolean
     children: React.ReactNode
   },
 ) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(defaultOpen)
   return (
     <div className='border rounded-lg overflow-hidden'>
       <div className='flex items-center gap-3 p-3 bg-muted/30'>
@@ -1044,6 +1118,199 @@ function HtfGates(
   )
 }
 
+type EMATagNumericKey =
+  | 'slope_pts'
+  | 'slope_lookback_bars'
+  | 'tag_dist'
+  | 'ema8_slope_tol'
+  | 'steep_slope_pts'
+  | 'cooldown_min'
+
+const EMATAG_DETECTION_FIELDS: Array<
+  { key: EMATagNumericKey; label: string; def: number; step: number; min: number; suffix: string }
+> = [
+  {
+    key: 'slope_pts',
+    label: 'Trend slope',
+    def: 50,
+    step: 5,
+    min: 0,
+    suffix: 'min |5m 21-EMA slope| over the lookback (hard trend)',
+  },
+  {
+    key: 'slope_lookback_bars',
+    label: 'Slope lookback',
+    def: 6,
+    step: 1,
+    min: 1,
+    suffix: '5m bars for the 21-EMA slope (6 = 30 min)',
+  },
+  {
+    key: 'tag_dist',
+    label: 'Tag distance',
+    def: 20,
+    step: 1,
+    min: 0,
+    suffix: 'pts — within this of the EMA counts as a tag',
+  },
+  {
+    key: 'ema8_slope_tol',
+    label: '8-EMA slope tol',
+    def: 10,
+    step: 1,
+    min: 0,
+    suffix: 'pts the 8-EMA may slope against the trend',
+  },
+  {
+    key: 'steep_slope_pts',
+    label: 'Steep slope',
+    def: 80,
+    step: 5,
+    min: 0,
+    suffix: 'pts — tag the 8-EMA instead of the 21 (0 = off)',
+  },
+  {
+    key: 'cooldown_min',
+    label: 'Cooldown',
+    def: 60,
+    step: 5,
+    min: 0,
+    suffix: 'min between EMATAG entries',
+  },
+]
+
+// EMATAG's entry-detection dials — the only source with native detection inputs.
+// Modeled on HtfGates (labeled numeric fields, each with its own PathTip).
+function EmaTagDetection(
+  { value, onChange }: {
+    value: EMATagAlertConfig
+    onChange: (u: Partial<EMATagAlertConfig>) => void
+  },
+) {
+  return (
+    <div className='space-y-2 border-t pt-3'>
+      <div className='text-sm font-semibold text-muted-foreground'>Detection</div>
+      {EMATAG_DETECTION_FIELDS.map((f) => (
+        <div key={f.key} className='flex items-center gap-2'>
+          <Label
+            path={`qualification.alert_types.ematag.${f.key}`}
+            className='text-sm text-muted-foreground min-w-[8rem]'
+          >
+            {f.label}
+          </Label>
+          <input
+            type='number'
+            step={f.step}
+            min={f.min}
+            value={(value[f.key] as number | undefined) ?? f.def}
+            onChange={(e) =>
+              onChange(
+                { [f.key]: Math.max(f.min, numOr(e.target.value, f.def)) } as Partial<
+                  EMATagAlertConfig
+                >,
+              )}
+            className={`w-20 ${NUM_FIELD_CLS}`}
+          />
+          <span className='text-sm text-muted-foreground'>{f.suffix}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// EMATAG's higher-TF regime gate (4H-200-SMA slope) — the validated headline
+// filter. Enable toggle + 4 fields; fields render only when enabled.
+function EmaTagRegimeGate(
+  { value, onChange }: {
+    value?: EMATagRegimeGateSettings
+    onChange: (next: EMATagRegimeGateSettings) => void
+  },
+) {
+  const rg: EMATagRegimeGateSettings = value ?? DEFAULT_EMATAG_REGIME_GATE
+  const patch = (p: Partial<EMATagRegimeGateSettings>) => onChange({ ...rg, ...p })
+  const prefix = 'qualification.alert_types.ematag.regime_gate'
+  return (
+    <div className='space-y-2 border-t pt-3'>
+      <div className='flex items-center gap-2'>
+        <input
+          type='checkbox'
+          checked={rg.enabled}
+          onChange={(e) => patch({ enabled: e.target.checked })}
+          className='h-4 w-4'
+        />
+        <Label path={`${prefix}.enabled`} className='text-sm font-semibold text-muted-foreground'>
+          Regime Gate
+        </Label>
+        <span className='text-xs text-muted-foreground'>
+          allow EMATAG only when the HTF is trending
+        </span>
+      </div>
+      {rg.enabled && (
+        <div className='ml-7 flex items-center gap-2 flex-wrap'>
+          <span className='text-sm text-muted-foreground'>Allow when the</span>
+          <PathTip path={`${prefix}.sma_period`}>
+            <input
+              type='number'
+              min='2'
+              value={rg.sma_period}
+              onChange={(e) =>
+                patch({
+                  sma_period: Math.max(
+                    2,
+                    parseInt(e.target.value) || DEFAULT_EMATAG_REGIME_GATE.sma_period,
+                  ),
+                })}
+              className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+            />
+          </PathTip>
+          <span className='text-sm text-muted-foreground'>-SMA on the</span>
+          <PathTip path={`${prefix}.sma_timeframe`}>
+            <input
+              type='text'
+              value={rg.sma_timeframe}
+              onChange={(e) => patch({ sma_timeframe: e.target.value })}
+              className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+            />
+          </PathTip>
+          <span className='text-sm text-muted-foreground'>slopes ≥</span>
+          <PathTip path={`${prefix}.min_slope_pts`}>
+            <input
+              type='number'
+              min='0'
+              value={rg.min_slope_pts}
+              onChange={(e) =>
+                patch({
+                  min_slope_pts: Math.max(
+                    0,
+                    numOr(e.target.value, DEFAULT_EMATAG_REGIME_GATE.min_slope_pts),
+                  ),
+                })}
+              className={`w-16 ${NUM_FIELD_CLS}`}
+            />
+          </PathTip>
+          <span className='text-sm text-muted-foreground'>pts over</span>
+          <PathTip path={`${prefix}.slope_lookback_bars`}>
+            <input
+              type='number'
+              min='1'
+              value={rg.slope_lookback_bars}
+              onChange={(e) =>
+                patch({
+                  slope_lookback_bars: Math.max(
+                    1,
+                    parseInt(e.target.value) || DEFAULT_EMATAG_REGIME_GATE.slope_lookback_bars,
+                  ),
+                })}
+              className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+            />
+          </PathTip>
+          <span className='text-sm text-muted-foreground'>bars</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // Reusable per-source exit editor: stop loss (+ tighter, + move-to on TP1),
 // take profit (key-level scan vs fixed two-target), and stale-trade BE.
 // Plain signed number field — native spinner hidden so it's a clean box you type
@@ -1067,6 +1334,12 @@ function ExitSettingsEditor(
     defaults: ExitSettings
   },
 ) {
+  // Render sections off the SAME source-of-truth as normalizeProfileExits: a source
+  // shows the TP / ema_cross controls iff its defaults carry that shape. So EMATAG
+  // (no take_profit default, has ema_cross) hides TP and shows the cross exit, with
+  // no per-call-site flags to drift out of sync with the persistence path.
+  const showTakeProfit = defaults.take_profit != null
+  const showEmaCross = defaults.ema_cross != null
   const sl = value.stop_loss
   // SL and TP are always present — every IBKR bracket requires a protective stop
   // and a take-profit. Fall back to this source's smart defaults so the controls
@@ -1183,324 +1456,414 @@ function ExitSettingsEditor(
           )}
       </div>
 
-      {/* Move stop on first TP (→ BE) */}
-      <div className='flex items-center gap-2'>
-        <input
-          type='checkbox'
-          checked={sl?.stop_on_tp_points != null}
-          onChange={(e) =>
-            patchSL({
-              stop_on_tp_points: e.target.checked ? (sl?.stop_on_tp_points ?? 0) : null,
-            })}
-          className='h-4 w-4'
-        />
-        {sl?.stop_on_tp_points != null
-          ? (
-            <>
-              <Label path={`${pathPrefix}.stop_loss.stop_on_tp_points`}>Move stop to</Label>
-              <input
-                type='number'
-                title='+ = stop in profit · 0 = breakeven · − = stop in loss'
-                value={sl.stop_on_tp_points ?? 0}
-                onChange={(e) =>
-                  patchSL({ stop_on_tp_points: numOr(e.target.value, sl.stop_on_tp_points ?? 0) })}
-                className={`w-14 ${NUM_FIELD_CLS}`}
-              />
-              <span className='text-sm text-muted-foreground'>pts at TP1</span>
-              <span className='text-xs text-muted-foreground/60'>· + profit / − loss</span>
-            </>
-          )
-          : (
-            <Label
-              path={`${pathPrefix}.stop_loss.stop_on_tp_points`}
-              className='text-sm text-muted-foreground/50'
-            >
-              Move stop when first take profit target is hit
-            </Label>
-          )}
-      </div>
-
-      {/* Take Profit — always present (every IBKR bracket requires a TP). */}
-      <div>
-        <div className='flex items-center gap-3 mb-2'>
-          <Label
-            path={`${pathPrefix}.take_profit`}
-            className='text-sm font-medium text-muted-foreground'
-          >
-            Take Profit
-          </Label>
+      {!showTakeProfit && (
+        <div className='text-xs text-muted-foreground/70'>
+          Rides to the 8/21-EMA cross or EOD; the wide stop is the catastrophe backstop, not a
+          profit cap.
         </div>
+      )}
 
-        <div className='ml-7 space-y-2'>
-          {/* TP strategy: Key Level vs Fixed two-target (mutually exclusive). */}
-          {(() => {
-            const ftpOn = tp.fixed_twotp?.enabled === true
-            const mode: 'key_level' | 'fixed_twotp' = ftpOn ? 'fixed_twotp' : 'key_level'
-            return (
-              <div className='flex items-center gap-4 pb-1 border-b border-muted'>
-                <span className='text-sm font-medium text-muted-foreground'>
-                  TP target source
-                </span>
-                <PathTip path={`${pathPrefix}.take_profit.key_level.enabled`}>
-                  <label className='flex items-center gap-1.5 text-sm'>
-                    <input
-                      type='radio'
-                      name={`tp-strategy-${pathPrefix}`}
-                      checked={mode === 'key_level'}
-                      onChange={() =>
-                        patchTP({
-                          key_level: tp.key_level
-                            ? { ...tp.key_level, enabled: true }
-                            : {
-                              enabled: true,
-                              max_targets: 1,
-                              distribution: [100],
-                              min_target_spacing: 15,
-                            },
-                          fixed_twotp: tp.fixed_twotp
-                            ? { ...tp.fixed_twotp, enabled: false }
-                            : undefined,
-                        })}
-                      className='h-4 w-4'
-                    />
-                    Key Level
-                  </label>
-                </PathTip>
-                <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.enabled`}>
-                  <label className='flex items-center gap-1.5 text-sm'>
-                    <input
-                      type='radio'
-                      name={`tp-strategy-${pathPrefix}`}
-                      checked={mode === 'fixed_twotp'}
-                      onChange={() =>
-                        patchTP({
-                          key_level: tp.key_level ? { ...tp.key_level, enabled: false } : undefined,
-                          remainder: tp.remainder ? { ...tp.remainder, enabled: false } : undefined,
-                          fixed_twotp: tp.fixed_twotp
-                            ? { ...tp.fixed_twotp, enabled: true }
-                            : { ...defaultFixedTwoTp, enabled: true },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    Fixed two-target
-                  </label>
-                </PathTip>
-              </div>
-            )
-          })()}
-
-          {/* Min level distance (Key Level only) */}
-          {!tp.fixed_twotp?.enabled && (
-            <div className='flex items-center gap-2'>
-              <Label path={`${pathPrefix}.take_profit.min_level_distance_points`}>
-                Consider levels at least
-              </Label>
-              <input
-                type='number'
-                min='1'
-                value={tp.min_level_distance_points ?? 20}
-                onChange={(e) =>
-                  patchTP({
-                    min_level_distance_points: Math.max(1, numOr(e.target.value, 20)),
-                  })}
-                className={`w-16 ${NUM_FIELD_CLS}`}
-              />
-              <span className='text-sm text-muted-foreground'>pts away</span>
-            </div>
-          )}
-
-          {/* Key Level settings */}
-          {tp.key_level?.enabled && (
-            <div className='space-y-2'>
-              <div className='flex items-center gap-2'>
-                <Label path={`${pathPrefix}.take_profit.key_level.max_targets`}>
-                  <span className='text-sm text-muted-foreground'>Targets:</span>
+      {showTakeProfit && (
+        <>
+          {/* Move stop on first TP (→ BE) */}
+          <div className='flex items-center gap-2'>
+            <input
+              type='checkbox'
+              checked={sl?.stop_on_tp_points != null}
+              onChange={(e) =>
+                patchSL({
+                  stop_on_tp_points: e.target.checked ? (sl?.stop_on_tp_points ?? 0) : null,
+                })}
+              className='h-4 w-4'
+            />
+            {sl?.stop_on_tp_points != null
+              ? (
+                <>
+                  <Label path={`${pathPrefix}.stop_loss.stop_on_tp_points`}>Move stop to</Label>
+                  <input
+                    type='number'
+                    title='+ = stop in profit · 0 = breakeven · − = stop in loss'
+                    value={sl.stop_on_tp_points ?? 0}
+                    onChange={(e) =>
+                      patchSL({
+                        stop_on_tp_points: numOr(e.target.value, sl.stop_on_tp_points ?? 0),
+                      })}
+                    className={`w-14 ${NUM_FIELD_CLS}`}
+                  />
+                  <span className='text-sm text-muted-foreground'>pts at TP1</span>
+                  <span className='text-xs text-muted-foreground/60'>· + profit / − loss</span>
+                </>
+              )
+              : (
+                <Label
+                  path={`${pathPrefix}.stop_loss.stop_on_tp_points`}
+                  className='text-sm text-muted-foreground/50'
+                >
+                  Move stop when first take profit target is hit
                 </Label>
-                <input
-                  type='number'
-                  min='1'
-                  max='2'
-                  value={tp.key_level.max_targets ?? 1}
-                  onChange={(e) => {
-                    const n = Math.max(1, Math.min(2, parseInt(e.target.value) || 1))
-                    const oldDist = tp.key_level?.distribution ?? [100]
-                    let newDist = n === 1 ? [100] : [70, 30]
-                    if (oldDist.length === n) newDist = oldDist
-                    patchTP({
-                      key_level: { ...tp.key_level!, max_targets: n, distribution: newDist },
-                    })
-                  }}
-                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                />
-                {(tp.key_level.max_targets ?? 1) >= 2
-                  ? (
-                    <>
-                      <span className='text-sm text-muted-foreground'>Distribution:</span>
-                      <button
-                        type='button'
-                        onClick={() => {
-                          const dist = tp.key_level?.distribution ?? [30, 70]
-                          const newFirst = Math.max(5, dist[0] - 5)
-                          patchTP({
-                            key_level: {
-                              ...tp.key_level!,
-                              distribution: [newFirst, 100 - newFirst],
-                            },
-                          })
-                        }}
-                        disabled={(tp.key_level.distribution?.[0] ?? 30) <= 5}
-                        className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
-                      >
-                        −
-                      </button>
-                      <PathTip path={`${pathPrefix}.take_profit.key_level.distribution`}>
-                        <span className='text-sm font-mono min-w-[4rem] text-center'>
-                          {(tp.key_level.distribution ?? [30, 70]).join('/')}%
-                        </span>
-                      </PathTip>
-                      <button
-                        type='button'
-                        onClick={() => {
-                          const dist = tp.key_level?.distribution ?? [30, 70]
-                          const newFirst = Math.min(95, dist[0] + 5)
-                          patchTP({
-                            key_level: {
-                              ...tp.key_level!,
-                              distribution: [newFirst, 100 - newFirst],
-                            },
-                          })
-                        }}
-                        disabled={(tp.key_level.distribution?.[0] ?? 30) >= 95}
-                        className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
-                      >
-                        +
-                      </button>
-                    </>
-                  )
-                  : <span className='text-sm text-muted-foreground'>Distribution: 100%</span>}
-              </div>
-              <div className='flex items-center gap-2'>
-                <Label path={`${pathPrefix}.take_profit.key_level.min_target_spacing`}>
-                  <span className='text-sm text-muted-foreground'>Min spacing:</span>
-                </Label>
-                <input
-                  type='number'
-                  min='5'
-                  value={tp.key_level.min_target_spacing ?? 15}
-                  onChange={(e) =>
-                    patchTP({
-                      key_level: {
-                        ...tp.key_level!,
-                        min_target_spacing: Math.max(5, numOr(e.target.value, 15)),
-                      },
-                    })}
-                  className={`w-16 ${NUM_FIELD_CLS}`}
-                />
-                <span className='text-sm text-muted-foreground'>pts between targets</span>
-              </div>
-            </div>
-          )}
+              )}
+          </div>
 
-          {/* Fallback TP (Key Level only) */}
-          {!tp.fixed_twotp?.enabled && (
-            <div className='mt-2 flex items-center gap-2'>
+          {/* Take Profit — always present (every IBKR bracket requires a TP). */}
+          <div>
+            <div className='flex items-center gap-3 mb-2'>
               <Label
-                path={`${pathPrefix}.take_profit.fallback_pts`}
-                className='text-sm text-muted-foreground'
+                path={`${pathPrefix}.take_profit`}
+                className='text-sm font-medium text-muted-foreground'
               >
-                TP1 fallback if no key levels within:
+                Take Profit
               </Label>
-              <input
-                type='number'
-                value={tp.fallback_pts ?? ''}
-                onChange={(e) =>
-                  patchTP({ fallback_pts: e.target.value ? parseFloat(e.target.value) : null })}
-                placeholder='off'
-                className={`w-20 ${NUM_FIELD_CLS}`}
-                min='0'
-              />
-              <span className='text-sm text-muted-foreground'>
-                pts (TP2 auto-sets to 1.4x based on backtesting)
-              </span>
             </div>
-          )}
 
-          {/* Fixed two-target TP */}
-          {tp.fixed_twotp?.enabled && (() => {
-            const ftp = tp.fixed_twotp!
-            const qtySum = ftp.tp1_qty + ftp.tp2_qty
-            const qtyMismatch = positionQty > 0 && qtySum !== positionQty
-            const update = (patch: Partial<typeof ftp>) =>
-              patchTP({ fixed_twotp: { ...ftp, ...patch } })
-            return (
-              <div className='space-y-2'>
-                <div className='flex items-center gap-2'>
-                  <Label path={`${pathPrefix}.take_profit.fixed_twotp.tp1_pts`}>
-                    <span className='text-sm text-muted-foreground'>TP1:</span>
-                  </Label>
-                  <input
-                    type='number'
-                    min='1'
-                    value={ftp.tp1_pts}
-                    onChange={(e) => update({ tp1_pts: Math.max(1, numOr(e.target.value, 60)) })}
-                    className={`w-16 ${NUM_FIELD_CLS}`}
-                  />
-                  <span className='text-sm text-muted-foreground'>pts ×</span>
-                  <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.tp1_qty`}>
-                    <input
-                      type='number'
-                      min='1'
-                      step='1'
-                      value={ftp.tp1_qty}
-                      onChange={(e) =>
-                        update({ tp1_qty: Math.max(1, parseInt(e.target.value) || 1) })}
-                      className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                    />
-                  </PathTip>
-                  <span className='text-sm text-muted-foreground'>contracts</span>
-                </div>
-                <div className='flex items-center gap-2'>
-                  <Label path={`${pathPrefix}.take_profit.fixed_twotp.tp2_pts`}>
-                    <span className='text-sm text-muted-foreground'>TP2:</span>
-                  </Label>
-                  <input
-                    type='number'
-                    min='1'
-                    value={ftp.tp2_pts}
-                    onChange={(e) => update({ tp2_pts: Math.max(1, numOr(e.target.value, 100)) })}
-                    className={`w-16 ${NUM_FIELD_CLS}`}
-                  />
-                  <span className='text-sm text-muted-foreground'>pts ×</span>
-                  <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.tp2_qty`}>
-                    <input
-                      type='number'
-                      min='1'
-                      step='1'
-                      value={ftp.tp2_qty}
-                      onChange={(e) =>
-                        update({ tp2_qty: Math.max(1, parseInt(e.target.value) || 1) })}
-                      className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                    />
-                  </PathTip>
-                  <span className='text-sm text-muted-foreground'>contracts</span>
-                </div>
-                {qtyMismatch && (
-                  <div className='text-xs text-amber-600 dark:text-amber-400'>
-                    TP1 qty + TP2 qty = {qtySum} but position quantity is {positionQty}.
-                    {qtySum < positionQty
-                      && " Remaining contracts won't have a take-profit target."}
-                    {qtySum > positionQty
-                      && ' Targets exceed position size — extras will be ignored.'}
+            <div className='ml-7 space-y-2'>
+              {/* TP strategy: Key Level vs Fixed two-target (mutually exclusive). */}
+              {(() => {
+                const ftpOn = tp.fixed_twotp?.enabled === true
+                const mode: 'key_level' | 'fixed_twotp' = ftpOn ? 'fixed_twotp' : 'key_level'
+                return (
+                  <div className='flex items-center gap-4 pb-1 border-b border-muted'>
+                    <span className='text-sm font-medium text-muted-foreground'>
+                      TP target source
+                    </span>
+                    <PathTip path={`${pathPrefix}.take_profit.key_level.enabled`}>
+                      <label className='flex items-center gap-1.5 text-sm'>
+                        <input
+                          type='radio'
+                          name={`tp-strategy-${pathPrefix}`}
+                          checked={mode === 'key_level'}
+                          onChange={() =>
+                            patchTP({
+                              key_level: tp.key_level
+                                ? { ...tp.key_level, enabled: true }
+                                : {
+                                  enabled: true,
+                                  max_targets: 1,
+                                  distribution: [100],
+                                  min_target_spacing: 15,
+                                },
+                              fixed_twotp: tp.fixed_twotp
+                                ? { ...tp.fixed_twotp, enabled: false }
+                                : undefined,
+                            })}
+                          className='h-4 w-4'
+                        />
+                        Key Level
+                      </label>
+                    </PathTip>
+                    <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.enabled`}>
+                      <label className='flex items-center gap-1.5 text-sm'>
+                        <input
+                          type='radio'
+                          name={`tp-strategy-${pathPrefix}`}
+                          checked={mode === 'fixed_twotp'}
+                          onChange={() =>
+                            patchTP({
+                              key_level: tp.key_level
+                                ? { ...tp.key_level, enabled: false }
+                                : undefined,
+                              remainder: tp.remainder
+                                ? { ...tp.remainder, enabled: false }
+                                : undefined,
+                              fixed_twotp: tp.fixed_twotp
+                                ? { ...tp.fixed_twotp, enabled: true }
+                                : { ...defaultFixedTwoTp, enabled: true },
+                            })}
+                          className='h-4 w-4'
+                        />
+                        Fixed two-target
+                      </label>
+                    </PathTip>
                   </div>
-                )}
-                <div className='text-xs text-muted-foreground'>
-                  Bypasses key-level scanning. SL falls back to <code>stop_loss.initial</code>.
+                )
+              })()}
+
+              {/* Min level distance (Key Level only) */}
+              {!tp.fixed_twotp?.enabled && (
+                <div className='flex items-center gap-2'>
+                  <Label path={`${pathPrefix}.take_profit.min_level_distance_points`}>
+                    Consider levels at least
+                  </Label>
+                  <input
+                    type='number'
+                    min='1'
+                    value={tp.min_level_distance_points ?? 20}
+                    onChange={(e) =>
+                      patchTP({
+                        min_level_distance_points: Math.max(1, numOr(e.target.value, 20)),
+                      })}
+                    className={`w-16 ${NUM_FIELD_CLS}`}
+                  />
+                  <span className='text-sm text-muted-foreground'>pts away</span>
                 </div>
+              )}
+
+              {/* Key Level settings */}
+              {tp.key_level?.enabled && (
+                <div className='space-y-2'>
+                  <div className='flex items-center gap-2'>
+                    <Label path={`${pathPrefix}.take_profit.key_level.max_targets`}>
+                      <span className='text-sm text-muted-foreground'>Targets:</span>
+                    </Label>
+                    <input
+                      type='number'
+                      min='1'
+                      max='2'
+                      value={tp.key_level.max_targets ?? 1}
+                      onChange={(e) => {
+                        const n = Math.max(1, Math.min(2, parseInt(e.target.value) || 1))
+                        const oldDist = tp.key_level?.distribution ?? [100]
+                        let newDist = n === 1 ? [100] : [70, 30]
+                        if (oldDist.length === n) newDist = oldDist
+                        patchTP({
+                          key_level: { ...tp.key_level!, max_targets: n, distribution: newDist },
+                        })
+                      }}
+                      className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                    />
+                    {(tp.key_level.max_targets ?? 1) >= 2
+                      ? (
+                        <>
+                          <span className='text-sm text-muted-foreground'>Distribution:</span>
+                          <button
+                            type='button'
+                            onClick={() => {
+                              const dist = tp.key_level?.distribution ?? [30, 70]
+                              const newFirst = Math.max(5, dist[0] - 5)
+                              patchTP({
+                                key_level: {
+                                  ...tp.key_level!,
+                                  distribution: [newFirst, 100 - newFirst],
+                                },
+                              })
+                            }}
+                            disabled={(tp.key_level.distribution?.[0] ?? 30) <= 5}
+                            className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
+                          >
+                            −
+                          </button>
+                          <PathTip path={`${pathPrefix}.take_profit.key_level.distribution`}>
+                            <span className='text-sm font-mono min-w-[4rem] text-center'>
+                              {(tp.key_level.distribution ?? [30, 70]).join('/')}%
+                            </span>
+                          </PathTip>
+                          <button
+                            type='button'
+                            onClick={() => {
+                              const dist = tp.key_level?.distribution ?? [30, 70]
+                              const newFirst = Math.min(95, dist[0] + 5)
+                              patchTP({
+                                key_level: {
+                                  ...tp.key_level!,
+                                  distribution: [newFirst, 100 - newFirst],
+                                },
+                              })
+                            }}
+                            disabled={(tp.key_level.distribution?.[0] ?? 30) >= 95}
+                            className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
+                          >
+                            +
+                          </button>
+                        </>
+                      )
+                      : <span className='text-sm text-muted-foreground'>Distribution: 100%</span>}
+                  </div>
+                  <div className='flex items-center gap-2'>
+                    <Label path={`${pathPrefix}.take_profit.key_level.min_target_spacing`}>
+                      <span className='text-sm text-muted-foreground'>Min spacing:</span>
+                    </Label>
+                    <input
+                      type='number'
+                      min='5'
+                      value={tp.key_level.min_target_spacing ?? 15}
+                      onChange={(e) =>
+                        patchTP({
+                          key_level: {
+                            ...tp.key_level!,
+                            min_target_spacing: Math.max(5, numOr(e.target.value, 15)),
+                          },
+                        })}
+                      className={`w-16 ${NUM_FIELD_CLS}`}
+                    />
+                    <span className='text-sm text-muted-foreground'>pts between targets</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Fallback TP (Key Level only) */}
+              {!tp.fixed_twotp?.enabled && (
+                <div className='mt-2 flex items-center gap-2'>
+                  <Label
+                    path={`${pathPrefix}.take_profit.fallback_pts`}
+                    className='text-sm text-muted-foreground'
+                  >
+                    TP1 fallback if no key levels within:
+                  </Label>
+                  <input
+                    type='number'
+                    value={tp.fallback_pts ?? ''}
+                    onChange={(e) =>
+                      patchTP({ fallback_pts: e.target.value ? parseFloat(e.target.value) : null })}
+                    placeholder='off'
+                    className={`w-20 ${NUM_FIELD_CLS}`}
+                    min='0'
+                  />
+                  <span className='text-sm text-muted-foreground'>
+                    pts (TP2 auto-sets to 1.4x based on backtesting)
+                  </span>
+                </div>
+              )}
+
+              {/* Fixed two-target TP */}
+              {tp.fixed_twotp?.enabled && (() => {
+                const ftp = tp.fixed_twotp!
+                const qtySum = ftp.tp1_qty + ftp.tp2_qty
+                const qtyMismatch = positionQty > 0 && qtySum !== positionQty
+                const update = (patch: Partial<typeof ftp>) =>
+                  patchTP({ fixed_twotp: { ...ftp, ...patch } })
+                return (
+                  <div className='space-y-2'>
+                    <div className='flex items-center gap-2'>
+                      <Label path={`${pathPrefix}.take_profit.fixed_twotp.tp1_pts`}>
+                        <span className='text-sm text-muted-foreground'>TP1:</span>
+                      </Label>
+                      <input
+                        type='number'
+                        min='1'
+                        value={ftp.tp1_pts}
+                        onChange={(e) =>
+                          update({ tp1_pts: Math.max(1, numOr(e.target.value, 60)) })}
+                        className={`w-16 ${NUM_FIELD_CLS}`}
+                      />
+                      <span className='text-sm text-muted-foreground'>pts ×</span>
+                      <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.tp1_qty`}>
+                        <input
+                          type='number'
+                          min='1'
+                          step='1'
+                          value={ftp.tp1_qty}
+                          onChange={(e) =>
+                            update({ tp1_qty: Math.max(1, parseInt(e.target.value) || 1) })}
+                          className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                        />
+                      </PathTip>
+                      <span className='text-sm text-muted-foreground'>contracts</span>
+                    </div>
+                    <div className='flex items-center gap-2'>
+                      <Label path={`${pathPrefix}.take_profit.fixed_twotp.tp2_pts`}>
+                        <span className='text-sm text-muted-foreground'>TP2:</span>
+                      </Label>
+                      <input
+                        type='number'
+                        min='1'
+                        value={ftp.tp2_pts}
+                        onChange={(e) =>
+                          update({ tp2_pts: Math.max(1, numOr(e.target.value, 100)) })}
+                        className={`w-16 ${NUM_FIELD_CLS}`}
+                      />
+                      <span className='text-sm text-muted-foreground'>pts ×</span>
+                      <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.tp2_qty`}>
+                        <input
+                          type='number'
+                          min='1'
+                          step='1'
+                          value={ftp.tp2_qty}
+                          onChange={(e) =>
+                            update({ tp2_qty: Math.max(1, parseInt(e.target.value) || 1) })}
+                          className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                        />
+                      </PathTip>
+                      <span className='text-sm text-muted-foreground'>contracts</span>
+                    </div>
+                    {qtyMismatch && (
+                      <div className='text-xs text-amber-600 dark:text-amber-400'>
+                        TP1 qty + TP2 qty = {qtySum} but position quantity is {positionQty}.
+                        {qtySum < positionQty
+                          && " Remaining contracts won't have a take-profit target."}
+                        {qtySum > positionQty
+                          && ' Targets exceed position size — extras will be ignored.'}
+                      </div>
+                    )}
+                    <div className='text-xs text-muted-foreground'>
+                      Bypasses key-level scanning. SL falls back to <code>stop_loss.initial</code>.
+                    </div>
+                  </div>
+                )
+              })()}
+            </div>
+          </div>
+        </>
+      )}
+
+      {showEmaCross && (() => {
+        const ec = value.ema_cross ?? defaults.ema_cross!
+        const patchEC = (patch: Partial<typeof ec>) =>
+          onChange({ ...value, ema_cross: { ...ec, ...patch } })
+        return (
+          <div className='space-y-2'>
+            <div className='flex items-center gap-2'>
+              <input
+                type='checkbox'
+                checked={ec.enabled}
+                onChange={(e) => patchEC({ enabled: e.target.checked })}
+                className='h-4 w-4'
+              />
+              <Label
+                path={`${pathPrefix}.ema_cross.enabled`}
+                className='text-sm font-medium text-muted-foreground'
+              >
+                8/21-EMA Cross Exit
+              </Label>
+            </div>
+            {ec.enabled && (
+              <div className='ml-7 flex items-center gap-2 flex-wrap'>
+                <span className='text-sm text-muted-foreground'>Close when the</span>
+                <PathTip path={`${pathPrefix}.ema_cross.ema_fast`}>
+                  <input
+                    type='number'
+                    min='1'
+                    value={ec.ema_fast}
+                    onChange={(e) =>
+                      patchEC({ ema_fast: Math.max(1, parseInt(e.target.value) || 8) })}
+                    className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                  />
+                </PathTip>
+                <span className='text-sm text-muted-foreground'>EMA crosses the</span>
+                <PathTip path={`${pathPrefix}.ema_cross.ema_slow`}>
+                  <input
+                    type='number'
+                    min='2'
+                    value={ec.ema_slow}
+                    onChange={(e) =>
+                      patchEC({ ema_slow: Math.max(2, parseInt(e.target.value) || 21) })}
+                    className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                  />
+                </PathTip>
+                <span className='text-sm text-muted-foreground'>EMA against the trade by</span>
+                <PathTip path={`${pathPrefix}.ema_cross.min_separation_pts`}>
+                  <input
+                    type='number'
+                    min='0'
+                    value={ec.min_separation_pts}
+                    onChange={(e) =>
+                      patchEC({ min_separation_pts: Math.max(0, numOr(e.target.value, 20)) })}
+                    className={`w-16 ${NUM_FIELD_CLS}`}
+                  />
+                </PathTip>
+                <span className='text-sm text-muted-foreground'>pts on the</span>
+                <PathTip path={`${pathPrefix}.ema_cross.timeframe`}>
+                  <input
+                    type='text'
+                    value={ec.timeframe}
+                    onChange={(e) => patchEC({ timeframe: e.target.value })}
+                    className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                  />
+                </PathTip>
+                <span className='text-sm text-muted-foreground'>timeframe</span>
               </div>
-            )
-          })()}
-        </div>
-      </div>
+            )}
+          </div>
+        )
+      })()}
 
       {/* Stale-Trade BE */}
       <div className='space-y-2'>
@@ -1508,10 +1871,9 @@ function ExitSettingsEditor(
           <input
             type='checkbox'
             checked={stale?.enabled ?? false}
-            onChange={(e) =>
-              e.target.checked
-                ? patchStale({ enabled: true })
-                : setStale(stale ? { ...stale, enabled: false } : null)}
+            onChange={(e) => e.target.checked
+              ? patchStale({ enabled: true })
+              : setStale(stale ? { ...stale, enabled: false } : null)}
             className='h-4 w-4'
           />
           <Label
