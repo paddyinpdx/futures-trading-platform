@@ -1007,14 +1007,6 @@ class TradeAlertTTSSubscriber:
                 )
                 await send_push(push_title, push_title, channel="alerts", priority=1)
 
-            # Push for SMCREV — 15m swing CHoCH in premium/discount half. P0.
-            if event.source == "SMCREV":
-                direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
-                push_title = (
-                    f"{direction_label} SMC reversal on {event.ticker} at {event.price:.2f}"
-                )
-                await send_push(push_title, push_title, channel="alerts")
-
             # Push for LRCTAG — linreg band tag/reversal. P1 to buzz the Apple
             # Watch. Title carries the tagged side (upper/lower) + price; body
             # shows the channel slope so the operator can tell with-trend

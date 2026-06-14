@@ -24,7 +24,6 @@ TRADE_ALERT_SOURCES: frozenset[str] = frozenset(
         "POCHVNTAG",
         "VMVTREV",
         "VMVTREG",
-        "SMCREV",
         "LRCTAG",
         "HTFPVTSWP",
         "ADZX",

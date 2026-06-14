@@ -7,7 +7,7 @@ Alert Categories:
     - TRADE: Sources stored in trade_alerts. May trigger trades when enabled
       on a profile (FVGREV, BBREV_CROSS) OR TTS-only / push-only and unable to
       open trades (NWC, BBREV_CROSS_SPX, BBREV_DIV_SPX, POCHVNTAG,
-      VMVTREV, VMVTREG, SMCREV, LRCTAG, ADZX — see TTS_ONLY_SOURCES in
+      VMVTREV, VMVTREG, LRCTAG, ADZX — see TTS_ONLY_SOURCES in
       services/data_availability.py). NWC ("noteworthy candle") is the single
       generic heads-up source from noteworthy-candles.pine; its formation type rides in
       the payload (SUBTYPE/LABEL), not in the source code.
@@ -27,7 +27,6 @@ TRADE_ALERT_SOURCES = {
     "POCHVNTAG",
     "VMVTREV",
     "VMVTREG",
-    "SMCREV",
     "LRCTAG",
     "HTFPVTSWP",
     "ADZX",

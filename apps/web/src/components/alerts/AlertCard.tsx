@@ -18,7 +18,6 @@ const TRADE_ALERT_SOURCES = new Set([
   'POCHVNTAG',
   'VMVTREV',
   'VMVTREG',
-  'SMCREV',
   'LRCTAG',
   'HTFPVTSWP',
 ])
@@ -412,7 +411,6 @@ export function AlertCard({ alert }: AlertCardProps) {
           'POCHVNTAG',
           'VMVTREV',
           'VMVTREG',
-          'SMCREV',
           'HTFPVTSWP',
           'FVGREV',
         ])

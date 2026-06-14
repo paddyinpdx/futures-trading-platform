@@ -133,17 +133,17 @@ countManageableAsScratch = input.bool(true, "Count losses as scratches that I co
     tooltip="When on (default), a manageable give-back loss — a stop-out that was in profit during your awake hours (05:59–21:59 PT) and that failed while you were awake (a loss while asleep is legit) — books as a $0 SCRATCH instead of a loss: out of P&L (assumed break-even under hand management), into the S bucket in the win/loss tally. The close chip turns yellow, marking where it would have ended unmanaged. Off = count it as a normal loss (chip not recolored). Win-rate % is unchanged (scratches sit in its denominator); P&L + W/S/L are what move.")
 showWorstTrades = input.bool(false, "  Show 20 worst-trades list", group="Display",
     tooltip="Append the 20 worst trades (sorted by loss, then most-recent) under the summary. Off by default so you can read the summary details without the per-trade rows. Requires the summary header above to be on.")
-// MARKET STRUCTURE (BOS / CHoCH) — detection engine + visuals ported from
-// smc-etf-combo.pine. Powered by the shared PBUtilsLib.market_structure() engine
+// MARKET STRUCTURE (BOS / CHoCH) — detection engine + visuals powered by the
+// shared PBUtilsLib.market_structure() engine
 // (chart-bar ta.pivot* internally → deterministic, no request.security).
 showStructure = input.bool(true, "Show market structure (BOS/CHoCH)", group="Display",
     tooltip="Draw BOS (Break of Structure) and CHoCH (Change of Character) lines + labels from the shared SMC engine, for both internal and swing structure. Detection is deterministic (chart-bar pivots, no request.security). Visual only — does not affect FVG detection or emitted alerts.")
 structSwingLen = input.int(50, "  Swing length", group="Display", minval=10,
-    tooltip="Pivot lookback (bars each side) for SWING structure. Larger = fewer, more significant swings. Mirrors smc-etf-combo's swing length (default 50).")
+    tooltip="Pivot lookback (bars each side) for SWING structure. Larger = fewer, more significant swings. Default 50.")
 structInternalLen = input.int(5, "  Internal length", group="Display", minval=3,
-    tooltip="Pivot lookback for INTERNAL (faster) structure. Mirrors smc-etf-combo's internal length (5).")
+    tooltip="Pivot lookback for INTERNAL (faster) structure. Default 5.")
 structConfluence = input.bool(false, "  Confluence filter (internal)", group="Display",
-    tooltip="When on, an internal BOS/CHoCH only counts when the breaking candle's wick confluence agrees with the direction. Mirrors smc-etf-combo's Confluence Filter.")
+    tooltip="When on, an internal BOS/CHoCH only counts when the breaking candle's wick confluence agrees with the direction.")
 showStructInternal = input.bool(true, "  Show internal structure", group="Display")
 showStructSwing = input.bool(true, "  Show swing structure", group="Display")
 showStructBull = input.bool(true, "  Show bullish breaks", group="Display")

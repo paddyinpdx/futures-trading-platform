@@ -41,17 +41,6 @@ _SOURCE_NAMES: dict[str, str] = {
     "HTFPVTSWP": "high timeframe pivot sweep",
 }
 
-# TTS-only sources get a bespoke, minimal phrasing — no "trade alert" prefix,
-# no follow-up disqualification. Spoken verbatim. The {direction} token is
-# substituted with "bullish "/"bearish "/"" via str.format; phrases without
-# the token are unaffected.
-#
-# NWC ("noteworthy candle") is handled separately below, NOT here: its spoken
-# phrase comes from the payload LABEL, so a new formation needs no API change.
-_TTS_ONLY_PHRASES: dict[str, str] = {
-    "SMCREV": "{direction}S M C reversal",
-}
-
 # Full colon-separated reasons are checked first, then base reason as fallback
 _SKIP_REASON_SPEECH: dict[str, str] = {
     "extended_hours_pre_on_skipped": "Pre-Overnight Session",
@@ -89,19 +78,16 @@ def format_trade_alert_for_tts(
         price: Alert price or None
         message: Raw pipe-delimited message
     """
-    # NWC + the _TTS_ONLY_PHRASES sources all speak a short phrase with the
-    # direction prepended and ticker + price appended. They differ only in where
-    # the phrase comes from: NWC reads the payload LABEL field (field 5 of
-    # NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C), so a new formation needs no code
-    # change here; the other TTS-only sources use a fixed {direction} template.
+    # NWC ("noteworthy candle") speaks a short phrase with the direction
+    # prepended and ticker + price appended. The phrase comes from the payload
+    # LABEL field (field 5 of NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C), so a
+    # new formation needs no code change here.
     direction_token = f"{direction} " if direction else ""
     spoken: str | None = None
     if source == "NWC":
         parts = message.split("|")
         label = parts[5].strip() if len(parts) > 5 else ""
         spoken = f"{direction_token}{label}".strip()
-    elif source in _TTS_ONLY_PHRASES:
-        spoken = _TTS_ONLY_PHRASES[source].format(direction=direction_token)
     if spoken is not None:
         spoken = spoken[:1].upper() + spoken[1:]
         price_str = f" {int(price)}" if price is not None else ""

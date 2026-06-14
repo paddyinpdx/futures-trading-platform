@@ -19,8 +19,8 @@
 // "Session Character Change Likely" banner row in RTH; the day's arc shows in
 // the Character cell tooltip.
 //
-// Structure detection is shared with smc-etf-combo via
-// PBUtilsLib.market_structure(). Chart drawing (optional vol bg tint, SL hint
+// Structure detection comes from the shared PBUtilsLib.market_structure()
+// engine. Chart drawing (optional vol bg tint, SL hint
 // bands, 1m focus warning) is inherited from the vol-regime indicator; the
 // Character half contributes table rows + its tooltip only.
 //

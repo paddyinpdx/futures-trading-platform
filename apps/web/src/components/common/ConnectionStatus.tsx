@@ -302,7 +302,6 @@ const INDICATOR_FILENAMES: Record<string, string> = {
   PB_FVG: 'fvg',
   PB_VPL: 'volume-profile-levels',
   PB_VMVT: 'volatility-momentum-volume-trend',
-  PB_SMC: 'smc-etf-combo',
   PB_LRC: 'linear-regression-channel',
   PB_PIVOT_REVERSAL: 'pivot-reversal',
   PB_DAYTRADER: 'daytrader',

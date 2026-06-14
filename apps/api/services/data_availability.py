@@ -701,7 +701,6 @@ TTS_ONLY_SOURCES: frozenset[str] = frozenset(
         "POCHVNTAG",
         "VMVTREV",
         "VMVTREG",
-        "SMCREV",
         "LRCTAG",
         "HTFPVTSWP",
         # PB Weighted AD zero-line cross — informational market-tone context.

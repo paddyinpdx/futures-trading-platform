@@ -382,8 +382,6 @@ _ALWAYS_SHOWN_PAIRS = {
     # VMVTREG retired 2026-06-13 (TTS + push dropped, lagged too much); TRC is
     # the sole "trend regime change" voice and takes its Alerts-page slot. VMVTREG
     # alerts still store but no longer surface here.
-    ("SMCREV", "MES"),
-    ("SMCREV", "MNQ"),
     ("TRC", "MNQ"),
 }
 

@@ -36,7 +36,6 @@ EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
     ("PB_FVG", "MNQ", "5", "06:35"),
     ("PB_VPL", "MNQ", "5", "06:35"),
     ("PB_VMVT", "MNQ", "5", "06:35"),
-    ("PB_SMC", "MNQ", "5", "06:35"),
     # LRC deploys on a 5m chart (determinism rebuild — channel + native EMA-2/2
     # kernel run on chart-aggregated CLOSED source bars, zero request.security).
     # Heartbeat emits timeframe.period = "5"; fire time matches the 5m indicators.
@@ -69,7 +68,6 @@ SOURCE_TO_INDICATOR: dict[str, str] = {
     "POCHVNTAG": "PB_VPL",
     "VMVTREV": "PB_VMVT",
     "VMVTREG": "PB_VMVT",
-    "SMCREV": "PB_SMC",
     "LRCTAG": "PB_LRC",
     "HTFPVTSWP": "PB_PIVOT_REVERSAL",
     "BBREV_CROSS_SPX": "PB_DAYTRADER",

@@ -885,22 +885,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["metadata"] = hb_meta
                 return result
 
-            elif result["source"] == "SMCREV" and len(p) >= 4:
-                # SMCREV format (after TVID extraction):
-                #   p[0]=TICKER, p[1]=DIR, p[2]=PRICE, p[3]=SOURCE_TF ("15")
-                # Informational only — 15m swing CHoCH inside the premium
-                # (bearish) or discount (bullish) half of the swing range.
-                result["direction"] = p[1].lower()
-                try:
-                    result["price"] = float(p[2])
-                except (ValueError, TypeError):
-                    pass
-                smc_meta: TradeAlertMetadataDict = {
-                    "source_tf": p[3] + "m" if p[3].isdigit() else p[3]
-                }
-                result["metadata"] = smc_meta
-                return result
-
             elif result["source"] in ("VMVTREV", "VMVTREG") and len(p) >= 3:
                 # VMVTREV / VMVTREG share format (after TVID extraction):
                 #   p[0]=TICKER, p[1]=DIR, p[2]=CLOSE_PRICE
