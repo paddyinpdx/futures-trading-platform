@@ -810,6 +810,101 @@ class TestUnprotectedPosition:
         assert f"unprotected_position:{str(tid_a)[:8]}" in sigs
         assert f"unprotected_position:{str(tid_b)[:8]}" in sigs
 
+    @pytest.mark.asyncio
+    async def test_no_flag_for_cancelled_entry_sibling_bracket(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        """LMT first-fill-wins leaves a cancelled-entry bracket — not naked.
+
+        Trade 77a83da6 (2026-06-15): a 2-contract LMT entry decomposed into two
+        qty=1 parents. Bracket A's entry filled and its stop stayed alive;
+        bracket B's entry was cancelled by first-fill-wins, taking its already-
+        placed SL/TP children Cancelled with it. Those child ids linger on the
+        bracket row, so before the entry-status carve-out the guard read
+        bracket B (both children dead) as naked and paged falsely. Bracket B
+        never opened a contract, so it holds nothing to protect.
+        """
+        tid = uuid4()
+        mock_trade_repo.get_active_trades.return_value = [
+            make_trade(trade_id=tid, quantity=2, remaining_quantity=1)
+        ]
+        bracket_a = {
+            "id": uuid4(),
+            "trade_id": tid,
+            "tp_rank": 1,
+            "quantity": 1,
+            "ibkr_entry_order_id": 1551,
+            "ibkr_stop_order_id": 1552,
+            "ibkr_tp_order_id": 1553,
+        }
+        bracket_b = {
+            "id": uuid4(),
+            "trade_id": tid,
+            "tp_rank": 2,
+            "quantity": 1,
+            "ibkr_entry_order_id": 1554,
+            "ibkr_stop_order_id": 1555,
+            "ibkr_tp_order_id": 1556,
+        }
+        mock_trade_repo.get_brackets_for_trades = AsyncMock(
+            return_value={tid: [bracket_a, bracket_b]}
+        )
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=1, avg_cost=30859, unrealized_pnl=0)
+        ]
+        mock_ibkr.get_open_orders.return_value = []
+
+        alive = {"status": "Submitted", "filled": 0, "remaining": 1, "avgFillPrice": 0}
+        filled = {"status": "Filled", "filled": 1, "remaining": 0, "avgFillPrice": 30859.75}
+        cancelled = {"status": "Cancelled", "filled": 0, "remaining": 0, "avgFillPrice": 0}
+        statuses = {1551: filled, 1552: alive, 1553: cancelled}
+        statuses.update({1554: cancelled, 1555: cancelled, 1556: cancelled})
+        mock_ibkr.get_order_status = AsyncMock(side_effect=lambda oid: statuses.get(oid))
+
+        issues = await service.run_once()
+        assert [i for i in issues if i.kind == "unprotected_position"] == []
+
+    @pytest.mark.asyncio
+    async def test_still_flags_when_entry_filled_but_children_dead(
+        self, service, mock_ibkr, mock_trade_repo
+    ):
+        """The genuine naked case survives the cancelled-entry carve-out.
+
+        Entry Filled (a contract is held) but both SL and TP went terminal —
+        the bdb706db shape. Suppression keys on a *cancelled* entry, so a
+        Filled entry with dead children still pages.
+        """
+        tid = uuid4()
+        mock_trade_repo.get_active_trades.return_value = [
+            make_trade(trade_id=tid, quantity=1, remaining_quantity=1)
+        ]
+        bracket = {
+            "id": uuid4(),
+            "trade_id": tid,
+            "tp_rank": 1,
+            "quantity": 1,
+            "ibkr_entry_order_id": 1601,
+            "ibkr_stop_order_id": 1602,
+            "ibkr_tp_order_id": 1603,
+        }
+        mock_trade_repo.get_brackets_for_trades = AsyncMock(return_value={tid: [bracket]})
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=1, avg_cost=27100, unrealized_pnl=0)
+        ]
+        mock_ibkr.get_open_orders.return_value = []
+
+        statuses = {
+            1601: {"status": "Filled", "filled": 1, "remaining": 0, "avgFillPrice": 27100},
+            1602: {"status": "Cancelled", "filled": 0, "remaining": 1, "avgFillPrice": 0},
+            1603: {"status": "Cancelled", "filled": 0, "remaining": 1, "avgFillPrice": 0},
+        }
+        mock_ibkr.get_order_status = AsyncMock(side_effect=lambda oid: statuses.get(oid))
+
+        issues = await service.run_once()
+        unprotected = [i for i in issues if i.kind == "unprotected_position"]
+        assert len(unprotected) == 1
+        assert unprotected[0].signature == f"unprotected_position:{str(tid)[:8]}"
+
 
 # =============================================================================
 # Check: rth_only_during_on (IBKR-mobile RTH-only order during overnight)

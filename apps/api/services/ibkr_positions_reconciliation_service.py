@@ -74,6 +74,9 @@ _ALIVE_STATUSES = ("Submitted", "PreSubmitted", "PendingSubmit", "ApiPending")
 # The terminal status that means a child actually executed (vs. Cancelled). A
 # Filled bracket child closed its contract; a Cancelled one may have left it naked.
 _FILLED_STATUS = "Filled"
+# Terminal statuses that mean an order never executed. An entry leg in one of
+# these never opened a contract, so its bracket holds nothing to protect.
+_TERMINAL_UNFILLED_STATUSES = ("Cancelled", "ApiCancelled", "Inactive")
 
 
 @dataclass
@@ -908,21 +911,44 @@ class IBKRPositionsReconciliationService:
                 )
                 continue
 
-            # Fetch each open bracket's SL+TP broker status in parallel.
-            oid_pairs = [
-                (b.get("ibkr_stop_order_id"), b.get("ibkr_tp_order_id")) for b in open_brackets
+            # Fetch each open bracket's entry+SL+TP broker status in parallel.
+            oid_triples = [
+                (
+                    b.get("ibkr_entry_order_id"),
+                    b.get("ibkr_stop_order_id"),
+                    b.get("ibkr_tp_order_id"),
+                )
+                for b in open_brackets
             ]
             status_results = await asyncio.gather(
                 *(
                     asyncio.gather(
+                        self._ibkr.get_order_status(int(entry_oid))
+                        if entry_oid
+                        else _none_status(),
                         self._ibkr.get_order_status(int(stop_oid)) if stop_oid else _none_status(),
                         self._ibkr.get_order_status(int(tp_oid)) if tp_oid else _none_status(),
                     )
-                    for stop_oid, tp_oid in oid_pairs
+                    for entry_oid, stop_oid, tp_oid in oid_triples
                 )
             )
             unprotected: list[dict[str, object]] = []
-            for b, (stop_status, tp_status) in zip(open_brackets, status_results, strict=True):
+            for b, (entry_status, stop_status, tp_status) in zip(
+                open_brackets, status_results, strict=True
+            ):
+                e_status = entry_status.get("status") if entry_status else None
+                # A bracket whose entry never executed holds no contract — its
+                # dead SL/TP are expected, not naked. This is the LMT
+                # first-fill-wins shape (trade 77a83da6, 2026-06-15): a
+                # multi-contract LMT entry decomposes into N qty=1 parents, and
+                # when the first fills the sibling parents are cancelled. Their
+                # already-placed SL/TP child ids linger on the bracket row, so
+                # both children read Cancelled and the bracket would otherwise
+                # look naked. Suppress only on positive "entry cancelled"
+                # evidence — an absent (None) or Filled entry still falls
+                # through to the genuine bdb706db naked-position detection.
+                if e_status in _TERMINAL_UNFILLED_STATUSES:
+                    continue
                 s_status = stop_status.get("status") if stop_status else None
                 t_status = tp_status.get("status") if tp_status else None
                 # A Filled SL/TP means this bracket's contract was already
