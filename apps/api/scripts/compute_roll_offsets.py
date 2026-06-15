@@ -30,6 +30,7 @@ ROLLS = [
     (date(2025, 9, 15), "U", 25),
     (date(2025, 12, 15), "Z", 25),
     (date(2026, 3, 16), "H", 26),
+    (date(2026, 6, 15), "M", 26),
 ]
 
 # Next quarter's month code
@@ -178,7 +179,7 @@ def main():
         print("=" * 60)
         for ticker, roll_date, old_sym, new_sym, offset in results:
             print(
-                f"UPDATE contract_rollovers SET offset = {offset}, "
+                f"UPDATE contract_rollovers SET offset_points = {offset}, "
                 f"notes = '{old_sym}→{new_sym} median spread from Databento' "
                 f"WHERE ticker = '{ticker}' AND roll_date = '{roll_date}';"
             )
@@ -187,7 +188,7 @@ def main():
         print("BEGIN;")
         for ticker, roll_date, old_sym, new_sym, offset in results:
             print(
-                f"UPDATE contract_rollovers SET offset = {offset}, "
+                f"UPDATE contract_rollovers SET offset_points = {offset}, "
                 f"notes = '{old_sym}→{new_sym} median spread from Databento' "
                 f"WHERE ticker = '{ticker}' AND roll_date = '{roll_date}';"
             )

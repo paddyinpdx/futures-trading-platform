@@ -258,7 +258,6 @@ CREATE TABLE public.contract_rollovers (
     expiry_year smallint NOT NULL,
     offset_points numeric(10,2),
     detected_at timestamp with time zone,
-    tv_converged_at timestamp with time zone,
     dismissed_at timestamp with time zone,
     notes text
 );

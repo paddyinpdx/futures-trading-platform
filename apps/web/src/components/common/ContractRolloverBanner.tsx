@@ -76,11 +76,9 @@ export function ContractRolloverBanner() {
   // MES & MNQ roll together — collapse to a single line keyed off the most urgent
   // state rather than one line per contract.
   const active = rollovers.filter((r) => r.detected_at && !r.dismissed_at)
-  const pending = active.filter((r) => !r.tv_converged_at)
-  const converged = active.filter((r) => r.tv_converged_at)
   const upcoming = rollovers.filter((r) => !r.detected_at)
 
-  const newContracts = (pending.length ? pending : converged.length ? converged : upcoming)
+  const newContracts = (active.length ? active : upcoming)
     .map((r) => contractSymbols(r).new)
     .join(' / ')
 
@@ -88,18 +86,10 @@ export function ContractRolloverBanner() {
   const bgColor = needsAction ? 'bg-amber-600 border-amber-700' : 'bg-indigo-600 border-indigo-700'
 
   let body: ReactNode = null
-  if (pending.length) {
+  if (active.length) {
     body = (
       <span className='text-amber-100'>
         Quarterly contract rollover detected from IBKR prices.
-        <WhatToDoNow newContracts={newContracts} />
-      </span>
-    )
-  } else if (converged.length) {
-    body = (
-      <span className='text-amber-100'>
-        Quarterly contract rollover — TV converged.
-        <strong className='ml-1 text-white'>Run CSV backfill for all indicators.</strong>
         <WhatToDoNow newContracts={newContracts} />
       </span>
     )

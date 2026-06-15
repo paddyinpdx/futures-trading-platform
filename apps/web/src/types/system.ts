@@ -51,7 +51,6 @@ export interface ContractRollover {
   expiry_year: number
   offset_points: number | null
   detected_at: string | null
-  tv_converged_at: string | null
   dismissed_at: string | null
   notes: string | null
 }

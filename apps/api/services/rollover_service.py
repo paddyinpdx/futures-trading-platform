@@ -132,45 +132,6 @@ def adjust_alert_price(ticker: str, price: float) -> tuple[float, Optional[float
     return adjusted, original
 
 
-async def check_convergence(
-    db_pool,
-    ticker: str,
-    alert_price: float,
-    ibkr_price: float,
-) -> bool:
-    """Check if TV has converged with IBKR (end of mismatch window).
-
-    Args:
-        db_pool: Database connection pool
-        ticker: Base ticker
-        alert_price: Raw (unadjusted) TV alert price
-        ibkr_price: Current IBKR price
-
-    Returns:
-        True if convergence detected and adjustment deactivated
-    """
-    adj = _active_adjustments.get(ticker)
-    if adj is None:
-        return False
-
-    # Convergence thresholds per ticker
-    threshold = 10.0 if "NQ" in ticker else 5.0
-
-    if abs(alert_price - ibkr_price) < threshold:
-        log_info(
-            f"TV convergence detected: {ticker} alert={alert_price:.2f} "
-            f"ibkr={ibkr_price:.2f} (diff={abs(alert_price - ibkr_price):.2f} < {threshold})"
-        )
-        # Mark convergence in DB
-        repo = ContractRolloverRepository(db_pool)
-        await repo.mark_tv_converged(ticker, adj.roll_date)
-        # Deactivate adjustment
-        del _active_adjustments[ticker]
-        return True
-
-    return False
-
-
 async def adjust_open_trades(
     trade_service,
     ticker: str,

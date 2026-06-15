@@ -82,18 +82,6 @@ class ContractRolloverRepository(BaseRepository):
         )
         return row["id"] if row else None
 
-    async def mark_tv_converged(self, ticker: str, roll_date: date) -> None:
-        """Mark TV alert prices as converged with new contract."""
-        await self.execute(
-            """
-            UPDATE contract_rollovers
-            SET tv_converged_at = now()
-            WHERE ticker = $1 AND roll_date = $2
-            """,
-            ticker,
-            roll_date,
-        )
-
     async def dismiss(self, ticker: str, roll_date: date) -> None:
         """Dismiss a rollover (backfill done, all clear)."""
         await self.execute(
