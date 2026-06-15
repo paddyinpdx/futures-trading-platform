@@ -34,7 +34,7 @@ function WhatToDoNow({ newContracts }: { newContracts: string }) {
         </TooltipTrigger>
         <TooltipContent
           side='bottom'
-          className='max-w-xs space-y-2 text-left text-popover-foreground'
+          className='max-w-xs space-y-2 border-blue-700 bg-blue-600 text-left text-white'
         >
           <ul className='list-disc space-y-1 pl-4'>
             <li>
