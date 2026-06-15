@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB Pivot Tracker", overlay=true, max_lines_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/10 as utils
+import paddyinpdx/PBUtilsLib/80 as utils
 import algotraderdev/polylineplus/1 as pp
 
 // === UDT DEFINITION ===
@@ -27,6 +27,7 @@ type HtfSweepPivot
     bool  is_swept = false
     int   detect_time = na
     int   anchor_time = na    // precise chart-TF swing time, captured at birth (AVWAP/Fib anchor + labels)
+    int   swept_time = na     // when this level was swept (born-swept = confirm bar); drives "last swept"
     line  htf_line  = na
     label htf_label = na
 
@@ -40,10 +41,14 @@ high_color = color.green
 low_color = color.red
 var TIMEZONE = "America/Los_Angeles"
 
-// HTF Pivot Detection — pivots sourced from request.security at the configured higher
-// timeframe (default 1H); these feed the sweep markers and the HTF AVWAP / Fib overlays.
-sweep_pivot_tf       = input.timeframe("60", title="Source Timeframe",          group="HTF Pivot Detection",
-     tooltip="HTF to source pivots from. Default 1H (60) with 8/8 lookback/lookahead = pivots confirm 8 hours after they form. The chart-TF pivots are detected separately (above) and no longer feed sweeps — they were too noisy on lower TFs.")
+// HTF Pivot Detection — pivots sourced from request.security at the resolved higher
+// timeframe (Auto-scales to the chart TF by default); these feed the sweep markers
+// and the HTF AVWAP / Fib overlays.
+sweep_pivot_tf_input = input.string("Auto", title="Source Timeframe", options=["Auto", "15", "30", "60", "120", "240"], group="HTF Pivot Detection",
+     tooltip="HTF the sweep / AVWAP / Fib pivots are sourced from. 'Auto' (default) scales it to the chart TF so the HTF pool stays ~one structural tier above what you're viewing: ≤5m→1H, 15m–1H→4H, 2H–4H→1D, ≥1D→1W. Pick an explicit TF (15/30/60/120/240) to override. With 8/8 lookback/lookahead a pivot confirms 8 source-bars after it forms (8h on a 1H source, 32h on 4H). The chart-TF pivots above are detected separately and don't feed this pool.")
+// "Auto" → one structural tier above the chart TF (≤5m→1H, ≤1H→4H, ≤4H→1D, else 1W).
+chart_sec_for_src = timeframe.in_seconds()
+sweep_pivot_tf = sweep_pivot_tf_input != "Auto" ? sweep_pivot_tf_input : chart_sec_for_src <= 300 ? "60" : chart_sec_for_src <= 3600 ? "240" : chart_sec_for_src <= 14400 ? "1D" : "1W"
 sweep_left_len       = input.int(8,        title="HTF Lookback Period",         group="HTF Pivot Detection", minval=1)
 sweep_right_len      = input.int(8,        title="HTF Lookahead Period",        group="HTF Pivot Detection", minval=1)
 // The HTFPVTSWP webhook + CSV live in pivot-reversal.pine (the 1m trade-alert
@@ -62,12 +67,21 @@ show_sweep_markers    = input.bool(true,   title="Show Sweep Markers",          
 // distance off the bar on both: MES (~6k price) gets 9pt, MNQ (~20k price) gets 25pt.
 // MNQ's empirical visual ratio is higher than price-ratio scaling would suggest.
 sweep_marker_offset  = syminfo.root == "MNQ" ? 25.0 : 9.0
-show_swept_levels     = input.bool(false,  title="Show Swept HTF Levels",                    group="Display",
-     tooltip="When off (default), any pivot level that has been swept is hidden — its line and label are removed once breached, leaving only live (unswept) levels on the chart. Covers both the HTF pivot lines/labels and the swept weekly chart-TF pivots (born-swept HTF pivots are never drawn). Turn on to keep swept levels drawn dimmed/dotted with a 🧹. The sweep broom markers are independent (toggled above).")
+show_swept_levels     = input.bool(true,   title="Show Swept HTF Levels",                    group="Display",
+     tooltip="Keep HTF levels visible after they're swept (breached), drawn dotted with a 🧹. Off hides every swept HTF level once breached, leaving only live (unswept) levels. Also governs swept weekly chart-TF pivots. Sweep broom markers are independent (toggled above).")
+show_only_last_swept  = input.bool(true,   title="Show Only the Last Swept HTF Level",       group="Display",
+     tooltip="Requires 'Show Swept HTF Levels'. When on (default), only the single most-recently-swept HTF level is drawn — as one dotted line — instead of every swept level, keeping the chart to the freshest swept liquidity. Live (unswept) HTF levels are unaffected.")
+// Swept-HTF visibility modes (HTF pool only; swept weekly chart-TF pivots still follow
+// show_swept_levels). only_last → just the latest-swept level via a dedicated line;
+// draw_all_swept_inline → the legacy "every swept level drawn dotted" rendering.
+only_last_swept_htf = show_only_last_swept and show_swept_levels
+draw_all_swept_inline = show_swept_levels and not show_only_last_swept
 show_avwap_chart      = input.bool(false,  title="Show AVWAP from Chart TF Pivots",          group="Display",
      tooltip="Anchored VWAP from the latest chart-TF pivot high and low. Off by default — the HTF-anchored AVWAP below is usually the more significant reference.")
 show_avwap_htf        = input.bool(true,   title="Show AVWAP from HTF Pivots",               group="Display",
      tooltip="Anchored VWAP from the latest HTF (Source Timeframe) pivot high and low — a higher-significance VWAP than the chart-TF version. Anchored at each pivot's formation bar.")
+show_avwap_ytd        = input.bool(true,   title="Show AVWAP from YTD High/Low",             group="Display",
+     tooltip="Anchored VWAP from the year-to-date highest high (green) and lowest low (red), re-anchoring when a new YTD extreme prints. Computed on the daily timeframe so the anchor holds even months back on an intraday chart.")
 show_fib_chart        = input.bool(false,  title="Show Key Fib Levels from Chart TF Pivots", group="Display",
      tooltip="38.2 / 50 / 61.8 retracement between the latest chart-TF pivot high and low. Off by default in favor of the HTF set below.")
 show_fib_htf          = input.bool(false,  title="Show Key Fib Levels from HTF Pivots",      group="Display",
@@ -278,7 +292,10 @@ update_pivot_visuals() =>
                 label.set_text(pivot.pivot_label, get_label_text(pivot))
 
             if pivot.is_swept
-                if not show_swept_levels
+                // Hide swept weekly chart-TF pivots when swept levels are off OR when
+                // "only the last swept HTF level" is on (the dedicated line is the single
+                // swept reference then — these would otherwise add dotted clutter).
+                if not show_swept_levels or only_last_swept_htf
                     swept_line  = pivot.pivot_line
                     swept_label = pivot.pivot_label
                     pivot.pivot_line  := na
@@ -364,7 +381,9 @@ cleanup_pivots() =>
 var date_week = 0
 [hour_tz, minute_tz] = utils.current_hour_and_minute()
 current_day_of_week = dayofweek(time, TIMEZONE)
-is_1500_reset = utils.is_1500_reset()
+// 3 PM PT session/weekly anchor. Was utils.is_1500_reset() in PBUtilsLib v10;
+// the helper was dropped by v80, so it's inlined here off the hour/minute above.
+is_1500_reset = hour_tz == 15 and minute_tz == 0
 
 var DAY_IN_MILLISECONDS = 23 * 60 * 60 * 1000
 var WEEK_IN_MILLISECONDS = DAY_IN_MILLISECONDS * 7
@@ -561,11 +580,11 @@ if barstate.isconfirmed
         born_swept_h = high >= htf_pivot_high_val
         matched_h = tag_matching_chart_pivot(htf_pivot_high_val, true, tf_label, show_htf_pivots)
         mcpt_h = matching_chart_pivot_time(htf_pivot_high_val, true)
-        new_high = HtfSweepPivot.new(price = htf_pivot_high_val, is_high = true, is_swept = born_swept_h, detect_time = htf_pivot_time, anchor_time = na(mcpt_h) ? htf_pivot_time : mcpt_h)
-        if show_htf_pivots and (show_swept_levels or not born_swept_h) and not matched_h
+        new_high = HtfSweepPivot.new(price = htf_pivot_high_val, is_high = true, is_swept = born_swept_h, detect_time = htf_pivot_time, anchor_time = na(mcpt_h) ? htf_pivot_time : mcpt_h, swept_time = born_swept_h ? time : na)
+        if show_htf_pivots and (draw_all_swept_inline or not born_swept_h) and not matched_h
             new_high.htf_line  := line.new(x1=htf_pivot_time, y1=htf_pivot_high_val, x2=time, y2=htf_pivot_high_val,
                  color=high_color, width=2, style=born_swept_h ? line.style_dotted : line.style_solid, xloc=xloc.bar_time)
-        if show_htf_pivots and (show_swept_levels or not born_swept_h) and not matched_h
+        if show_htf_pivots and (draw_all_swept_inline or not born_swept_h) and not matched_h
             new_high.htf_label := label.new(x=time, y=htf_pivot_high_val, text=htf_label_text(htf_pivot_high_val, htf_pivot_time, tf_label, born_swept_h),
                  style=label.style_label_left, color=color.new(color.white, 100), textcolor=high_color, size=size.small, xloc=xloc.bar_time)
         array.push(htf_sweep_pivots, new_high)
@@ -577,11 +596,11 @@ if barstate.isconfirmed
         born_swept_l = low <= htf_pivot_low_val
         matched_l = tag_matching_chart_pivot(htf_pivot_low_val, false, tf_label, show_htf_pivots)
         mcpt_l = matching_chart_pivot_time(htf_pivot_low_val, false)
-        new_low = HtfSweepPivot.new(price = htf_pivot_low_val, is_high = false, is_swept = born_swept_l, detect_time = htf_pivot_time, anchor_time = na(mcpt_l) ? htf_pivot_time : mcpt_l)
-        if show_htf_pivots and (show_swept_levels or not born_swept_l) and not matched_l
+        new_low = HtfSweepPivot.new(price = htf_pivot_low_val, is_high = false, is_swept = born_swept_l, detect_time = htf_pivot_time, anchor_time = na(mcpt_l) ? htf_pivot_time : mcpt_l, swept_time = born_swept_l ? time : na)
+        if show_htf_pivots and (draw_all_swept_inline or not born_swept_l) and not matched_l
             new_low.htf_line  := line.new(x1=htf_pivot_time, y1=htf_pivot_low_val, x2=time, y2=htf_pivot_low_val,
                  color=low_color, width=2, style=born_swept_l ? line.style_dotted : line.style_solid, xloc=xloc.bar_time)
-        if show_htf_pivots and (show_swept_levels or not born_swept_l) and not matched_l
+        if show_htf_pivots and (draw_all_swept_inline or not born_swept_l) and not matched_l
             new_low.htf_label := label.new(x=time, y=htf_pivot_low_val, text=htf_label_text(htf_pivot_low_val, htf_pivot_time, tf_label, born_swept_l),
                  style=label.style_label_left, color=color.new(color.white, 100), textcolor=low_color, size=size.small, xloc=xloc.bar_time)
         array.push(htf_sweep_pivots, new_low)
@@ -622,7 +641,8 @@ if barstate.isconfirmed and array.size(htf_sweep_pivots) > 0
                         sweep_bull_price := p.price
                         sweep_bull_time  := p.detect_time
                 p.is_swept := true
-                if not show_swept_levels
+                p.swept_time := time
+                if not draw_all_swept_inline
                     swept_line  = p.htf_line
                     swept_label = p.htf_label
                     p.htf_line  := na
@@ -638,6 +658,44 @@ if barstate.isconfirmed and array.size(htf_sweep_pivots) > 0
                 // marking + circle marker below are the visual heads-up only.
                 if enable_htf_logging
                     log.info(">>> HTF SWEEP dir=" + (p.is_high ? "BEAR" : "BULL") + " level=" + str.tostring(p.price, "#.##") + " breach_bar_extreme=" + str.tostring(p.is_high ? high : low, "#.##") + " time=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles"))
+
+// "Show Only the Last Swept HTF Level" — draw the single most-recently-swept HTF
+// pivot as one dedicated dotted line, independent of the inline swept rendering, so
+// the default config works regardless of that path. Cleared when the mode is off or
+// nothing has been swept yet.
+var line  last_swept_line  = na
+var label last_swept_label = na
+if barstate.isconfirmed
+    int ls_idx = na
+    int ls_time = na
+    if only_last_swept_htf and array.size(htf_sweep_pivots) > 0
+        for j = 0 to array.size(htf_sweep_pivots) - 1
+            p = array.get(htf_sweep_pivots, j)
+            if p.is_swept and not na(p.swept_time) and (na(ls_time) or p.swept_time >= ls_time)
+                ls_time := p.swept_time
+                ls_idx  := j
+    if not na(ls_idx)
+        lp = array.get(htf_sweep_pivots, ls_idx)
+        col = lp.is_high ? high_color : low_color
+        rx = time + timeframe.in_seconds() * 1000 * 2
+        txt = htf_label_text(lp.price, lp.detect_time, tf_label, true)
+        if na(last_swept_line)
+            last_swept_line  := line.new(lp.detect_time, lp.price, rx, lp.price, color=col, width=2, style=line.style_dotted, xloc=xloc.bar_time)
+            last_swept_label := label.new(rx, lp.price, txt, style=label.style_label_left, color=color.new(color.white, 100), textcolor=col, size=size.small, xloc=xloc.bar_time)
+        else
+            line.set_xy1(last_swept_line, lp.detect_time, lp.price)
+            line.set_xy2(last_swept_line, rx, lp.price)
+            line.set_color(last_swept_line, col)
+            label.set_xy(last_swept_label, rx, lp.price)
+            label.set_text(last_swept_label, txt)
+            label.set_textcolor(last_swept_label, col)
+    else
+        if not na(last_swept_line)
+            line.delete(last_swept_line)
+            last_swept_line := na
+        if not na(last_swept_label)
+            label.delete(last_swept_label)
+            last_swept_label := na
 
 if debug
     if bar_index % 5 == 0
@@ -812,6 +870,70 @@ if not na(plot_low_vwap)
 else if not na(avwap_low_label)
     label.delete(avwap_low_label)
     avwap_low_label := na
+
+
+// ============================================
+// YTD HIGH / LOW AVWAP (anchored at the year's highest high + lowest low)
+// ============================================
+// Computed on the CHART TF (ta.vwap is a cumulative running sum — no fixed-window
+// or 5000-bar limit), so it updates every bar and draws smooth, rather than the
+// once-a-day stair-step a request.security("D") source would give on an intraday
+// chart. A 4H chart loads 2+ years of bars, so the January anchor is in view; the
+// VWAP re-anchors whenever a new YTD extreme prints. (On a very low TF that can't
+// load back to Jan 1, the anchor would fall back to the start of loaded history.)
+f_ytd_anchored() =>
+    ny = barstate.isfirst or year(time, TIMEZONE) != year(time[1], TIMEZONE)
+    var float yHi = na
+    var float yLo = na
+    if ny
+        yHi := high
+        yLo := low
+    newHi = na(yHi) or high > yHi
+    newLo = na(yLo) or low < yLo
+    if newHi
+        yHi := high
+    if newLo
+        yLo := low
+    [ta.vwap(hlc3, ny or newHi), ta.vwap(hlc3, ny or newLo), ta.valuewhen(ny or newHi, time, 0), ta.valuewhen(ny or newLo, time, 0)]
+
+[ytd_hi_vwap, ytd_lo_vwap, ytd_hi_anchor, ytd_lo_anchor] = f_ytd_anchored()
+
+var avwap_ytd_high = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color.lime, lines_buffer_size = 5)
+var avwap_ytd_low  = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color.fuchsia, lines_buffer_size = 5)
+
+if not show_avwap_ytd
+    avwap_ytd_high.delete()
+    avwap_ytd_low.delete()
+else
+    if ta.change(ytd_hi_anchor) != 0
+        avwap_ytd_high.delete()
+    if ta.change(ytd_lo_anchor) != 0
+        avwap_ytd_low.delete()
+    if not na(ytd_hi_vwap)
+        avwap_ytd_high.push_point(chart.point.new(time, bar_index, ytd_hi_vwap))
+    if not na(ytd_lo_vwap)
+        avwap_ytd_low.push_point(chart.point.new(time, bar_index, ytd_lo_vwap))
+
+// Labels styled like rolling-vwap's MTD label (right-edge, dotted leader, price
+// prefix, bold) via the shared utils helpers — green/red instead of MTD purple.
+if not na(ytd_hi_vwap)
+    var label_ytd_high = utils.create_label(ytd_hi_vwap, color.lime)
+    if show_avwap_ytd
+        utils.update_label(label_ytd_high, ytd_hi_vwap, str.format("YTD High ({0}) VWAP", anchor_label(ytd_hi_anchor)), offset = 23)
+        utils.emphasize_label(label_ytd_high, color.new(color.lime, 70), color.lime)
+    else
+        utils.update_label(label_ytd_high, 0, "", offset = 23)
+
+if not na(ytd_lo_vwap)
+    var label_ytd_low = utils.create_label(ytd_lo_vwap, color.fuchsia)
+    if show_avwap_ytd
+        utils.update_label(label_ytd_low, ytd_lo_vwap, str.format("YTD Low ({0}) VWAP", anchor_label(ytd_lo_anchor)), offset = utils.price_too_close(ytd_hi_vwap, ytd_lo_vwap) ? 49 : 23)
+        utils.emphasize_label(label_ytd_low, color.new(color.fuchsia, 70), color.fuchsia)
+    else
+        utils.update_label(label_ytd_low, 0, "", offset = 23)
+
+plot(ytd_hi_vwap, "YTD High VWAP", color.lime, display = display.data_window)
+plot(ytd_lo_vwap, "YTD Low VWAP", color.fuchsia, display = display.data_window)
 
 
 // ============================================

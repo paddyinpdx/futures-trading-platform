@@ -408,11 +408,16 @@ t5 = time
 [u30_u, u30_d, t30, o30, h30, l30, c30, lb30, tO30, tH30, tL30, tC30, tB30, tT30, cov30, fop30, mbm30, mwp30, mba30] = request.security(syminfo.tickerid, "30", f_u_htf())
 [u60_u, u60_d, t60, o60, h60, l60, c60, lb60, tO60, tH60, tL60, tC60, tB60, tT60, cov60, fop60, mbm60, mwp60, mba60] = request.security(syminfo.tickerid, "60", f_u_htf())
 
-// Pulse gates — true on the chart bar where the HTF bar just closed.
+// Pulse gates — true on the chart bar where the HTF bar just closed. Each U TF
+// is also gated to >= the chart TF: a U-Turn from a source finer than the chart
+// you're viewing is noise, and the sub-chart-TF request.security reads are
+// degenerate anyway (a coarser chart can't resolve a finer bar). So on a 15m
+// chart U5 is suppressed; on a 30m chart U5+U15; on a 1H chart U5+U15+U30.
+chartSecU = timeframe.in_seconds()
 mtfG5  = useUturnTf5  and is5mChart
-mtfG15 = useUturnTf15 and not na(t15) and t15 != t15[1]
-mtfG30 = useUturnTf30 and not na(t30) and t30 != t30[1]
-mtfG60 = useUturnTf60 and not na(t60) and t60 != t60[1]
+mtfG15 = useUturnTf15 and 900  >= chartSecU and not na(t15) and t15 != t15[1]
+mtfG30 = useUturnTf30 and 1800 >= chartSecU and not na(t30) and t30 != t30[1]
+mtfG60 = useUturnTf60 and 3600 >= chartSecU and not na(t60) and t60 != t60[1]
 
 // Post-filter — final body symmetric to target body, mid bars near-flat.
 // Returns [pass, finalRatio, midRatio]. tB == 0 (no target body) → pass

@@ -23,7 +23,7 @@ type ZoneVis
 // SETTINGS
 // ---- FVG Zone Detection ----
 htfInput = input.timeframe("60", "Source Timeframe", options=["15", "30", "60", "120", "240"], group="FVG Zone Detection",
-    tooltip="HTF used for FVG detection. Match the chart you're trading from.")
+    tooltip="HTF used for FVG detection. Match the chart you're trading from. The source can't be finer than the chart (zones are built up from chart bars), so on a coarser chart it's auto-raised to the chart TF — e.g. a 4H chart uses a 4H source.")
 minZoneSize = input.float(2.5, "Min Zone Size (pts)", group="FVG Zone Detection", minval=0.0,
     tooltip="Minimum gap width (MNQ points).")
 fvgFillPct = input.float(94.0, "Fill Threshold (%)", group="FVG Zone Detection", minval=10.0, maxval=100.0,
@@ -159,7 +159,16 @@ logTradesOnly = input.bool(false, "Log trades only (clean trade log)", group="De
     tooltip="Emit ONLY the per-trade GAUGE CLOSE lines (one per closed gauge trade, every exit reason incl. flips) — no zone/event/fill debug spam, no CSV. Use this for a clean, easily-parsed trade log. Works whether or not Debug Logging is on; leave Debug Logging OFF to get trade lines only.")
 
 // ---- Derived values + colors (not inputs) ----
-htfLabel = htfInput == "60" ? "1H" : htfInput == "120" ? "2H" : htfInput == "240" ? "4H" : htfInput + "m"
+// Effective source TF. The zone engine builds HTF bars UP from chart bars (no
+// request.security — the determinism keystone), so it can't reconstruct a
+// source TF finer than the chart. On a chart coarser than the selected source
+// (e.g. a 4H chart with the 1H default) clamp the source up to the chart TF so
+// zones still render — a 4H chart defaults to a 4H source. Finer charts use the
+// selection as-is.
+htfSource = timeframe.in_seconds(htfInput) >= timeframe.in_seconds() ? htfInput : timeframe.period
+// Append "m" only for numeric (minute) sources; D/W/M periods (e.g. "1D" when
+// the chart itself is daily and the source clamps to it) render verbatim.
+htfLabel = htfSource == "60" ? "1H" : htfSource == "120" ? "2H" : htfSource == "240" ? "4H" : na(str.tonumber(htfSource)) ? htfSource : htfSource + "m"
 
 // Raw timeframe.period ("1"/"5"/"60") — payload's last field, lets Keryx
 // distinguish live (1m) vs backfill (5m) origin (parser accepts bare numerics).
@@ -247,7 +256,7 @@ if showSwingPoints and _msTop != 0
 if showSwingPoints and _msBtm != 0
     label.new(bar_index - structSwingLen, _msBtm, _msTxtBtm, color=#ffffff00, textcolor=structBullCss, style=label.style_label_up, size=size.tiny)
 
-htfSeconds = timeframe.in_seconds(htfInput)
+htfSeconds = timeframe.in_seconds(htfSource)
 // Chart bars per HTF period (e.g. 12 for 1H on a 5m chart). Used by the source-bar grid and
 // the compression-breakout b1-slope measure.
 formBars = math.max(1, int(htfSeconds / timeframe.in_seconds()))
@@ -255,7 +264,7 @@ formBars = math.max(1, int(htfSeconds / timeframe.in_seconds()))
 // HTF bars aggregated from CHART bars — the determinism keystone (NO request.security,
 // whose historical/replay/live extremes diverge). See README "Chart-State Divergence"
 // + plans/fvg-deterministic-redesign.md.
-[htfIsNew, htfH0p, htfL0p, htfC0p, htfOpenT0p, htfCurHi, htfCurLo, htfCurClose, htfCurOpenT] = utils.f_htf_bar(htfInput)
+[htfIsNew, htfH0p, htfL0p, htfC0p, htfOpenT0p, htfCurHi, htfCurLo, htfCurClose, htfCurOpenT] = utils.f_htf_bar(htfSource)
 
 // 3-deep CLOSED-HTF history (bar0 = most-recently-closed) for fvg detection, rolled on
 // each period roll. Per-period mean body (_bodyAvg0/1, the CBO "tight" measure) rides
@@ -864,7 +873,7 @@ if isNewHtfBar and barstate.isconfirmed
 
 // 5m zones — visual context only, not used for trade detection.
 // Suppressed when source TF == 5m (would duplicate the main HTF zones).
-if show5mZones and htfInput != "5" and isNew5mBar and barstate.isconfirmed
+if show5mZones and htfSource != "5" and isNew5mBar and barstate.isconfirmed
     expected5mSpanMs = 5 * 60 * 1000 * 3
     isSession5mGap = (m5Time0 - m5Time2) > expected5mSpanMs * 2
     if not isSession5mGap
@@ -902,7 +911,7 @@ if show5mZones and htfInput != "5" and isNew5mBar and barstate.isconfirmed
 
 // 15m zones — visual context only, not used for trade detection.
 // Suppressed when source TF == 15m (would duplicate the main HTF zones).
-if show15mZones and htfInput != "15" and isNew15mBar and barstate.isconfirmed
+if show15mZones and htfSource != "15" and isNew15mBar and barstate.isconfirmed
     expected15mSpanMs = 15 * 60 * 1000 * 3
     isSession15mGap = (m15Time0 - m15Time2) > expected15mSpanMs * 2
     if not isSession15mGap
@@ -995,7 +1004,7 @@ if isNew15mBar
 // ---- rolling 3-bar window tracking (for the source-bar role grid) ----
 // timeframe.change marks the first CHART bar of each source period — the clean,
 // lag-free boundary at which the roles roll forward: bar 0 -> bar 1 -> bar 2.
-isNewFormPeriod = timeframe.change(htfInput)
+isNewFormPeriod = timeframe.change(htfSource)
 if isNewFormPeriod and (na(periodB0Start) or time != periodB0Start)
     periodB2Start := periodB1Start
     periodB1Start := periodB0Start
@@ -1097,7 +1106,7 @@ if barstate.isconfirmed or barstate.islast
         gridBar2Box := f_clear_box(gridBar2Box)
 
     // ---- 5m overlay ----
-    if show5mZones and htfInput != "5"
+    if show5mZones and htfSource != "5"
         if not isNew5mBar
             bullGap5 = close - m5High1
             if not na(m5High1) and bullGap5 >= minZoneSize
@@ -1134,7 +1143,7 @@ if barstate.isconfirmed or barstate.islast
         pending5mBearDetectTime := na
 
     // ---- 15m overlay ----
-    if show15mZones and htfInput != "15"
+    if show15mZones and htfSource != "15"
         if not isNew15mBar
             bullGap15 = close - m15High1
             if not na(m15High1) and bullGap15 >= minZoneSize
@@ -1372,7 +1381,7 @@ if barstate.isconfirmed or barstate.islast
 // that input would itself trigger the reload we're trying to detect). See README
 // "Chart-State Divergence".
 if barstate.islast and not _runInitLogged
-    log.info(">>> SCRIPT RUN INIT runStartedAt=" + runStartIso + " latestBarTime=" + str.format_time(time, "yyyy-MM-dd HH:mm:ss", "America/Los_Angeles") + " barIndex=" + str.tostring(bar_index) + " ticker=" + syminfo.ticker + " chartTf=" + chartTfLabel + " htfInput=" + htfInput + " minZoneSize=" + str.tostring(minZoneSize, "#.##") + " fvgFillPct=" + str.tostring(fvgFillPct, "#.##") + " revZoneEntry=" + str.tostring(revZoneEntry, "#.##") + " alertOnPending=" + str.tostring(alertOnPending))
+    log.info(">>> SCRIPT RUN INIT runStartedAt=" + runStartIso + " latestBarTime=" + str.format_time(time, "yyyy-MM-dd HH:mm:ss", "America/Los_Angeles") + " barIndex=" + str.tostring(bar_index) + " ticker=" + syminfo.ticker + " chartTf=" + chartTfLabel + " htfInput=" + htfInput + " htfSource=" + htfSource + " minZoneSize=" + str.tostring(minZoneSize, "#.##") + " fvgFillPct=" + str.tostring(fvgFillPct, "#.##") + " revZoneEntry=" + str.tostring(revZoneEntry, "#.##") + " alertOnPending=" + str.tostring(alertOnPending))
     _runInitLogged := true
 
 

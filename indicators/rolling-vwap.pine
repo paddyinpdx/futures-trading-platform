@@ -89,16 +89,11 @@ var start_time = time
 var date_1d_vwap = 0
 var num_1d_resets = 0
 var date_weekly_vwap = 0
-var date_monthly_vwap = 0
-var date_quarterly_vwap = 0
-var date_yearly_vwap = 0
 
 [hour_tz, minute_tz] = utils.current_hour_and_minute()
 
 // This is always a number 1-6 corresponding to Sun-Fri
 current_day_of_week = dayofweek(time, time_zone)
-current_day_of_month = dayofmonth(time, time_zone)
-current_month = month(time, time_zone)
 
 is_midnight_reset = utils.is_midnight_reset()
 
@@ -111,19 +106,6 @@ is_1d_alternate_vwap_reset = is_1d_alternate_vwap_reset()
 // Reset weekly VWAP on the 1st or 2nd day (if holiday).
 is_weekly_vwap_reset() => is_midnight_reset and time - date_weekly_vwap > DAY_IN_MILLISECONDS * 3 and array.includes(array.from(1,2), current_day_of_week)
 is_weekly_vwap_reset = is_weekly_vwap_reset()
-
-// Reset monthly VWAP on the 1st-3rd day of month (if 1st fell on a weekend/holiday).
-// Uses same midnight + calendar + gap pattern as weekly (ta.change(time("M")) fires at session open, not midnight).
-is_monthly_vwap_reset() => timeframe.isdaily ? (barstate.isfirst or current_month != month(time[1], time_zone)) : (is_midnight_reset and current_day_of_month <= 3 and time - date_monthly_vwap > DAY_IN_MILLISECONDS * 25)
-is_monthly_vwap_reset = is_monthly_vwap_reset()
-
-// Reset quarterly VWAP at start of Jan, Apr, Jul, Oct.
-is_quarterly_vwap_reset() => is_monthly_vwap_reset and array.includes(array.from(1, 4, 7, 10), current_month)
-is_quarterly_vwap_reset = is_quarterly_vwap_reset()
-
-// Reset yearly VWAP at start of January.
-is_yearly_vwap_reset() => is_monthly_vwap_reset and current_month == 1
-is_yearly_vwap_reset = is_yearly_vwap_reset()
 
 if is_1d_vwap_reset
     date_1d_vwap := time
@@ -143,18 +125,6 @@ if is_weekly_vwap_reset
     date_weekly_vwap := time
     poly_weekly_vwap.delete()
 
-if is_monthly_vwap_reset
-    date_monthly_vwap := time
-    poly_monthly_vwap.delete()
-
-if is_quarterly_vwap_reset
-    date_quarterly_vwap := time
-    poly_quarterly_vwap.delete()
-
-if is_yearly_vwap_reset
-    date_yearly_vwap := time
-    poly_yearly_vwap.delete()
-
 [price_1d_vwap, price_1d_vwap_upper_dev1, price_1d_vwap_lower_dev1] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier1)
 [_, price_1d_vwap_upper_dev2, price_1d_vwap_lower_dev2] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier2)
 [_, price_1d_vwap_upper_dev3, price_1d_vwap_lower_dev3] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier3)
@@ -169,8 +139,9 @@ price_weekly_vwap = ta.vwap(hlc3, is_weekly_vwap_reset)
 // anchors — fall outside that window, leaving ta.vwap stuck on na all session.
 //
 // The reset conditions must be inlined as functions that use only Pine built-ins:
-// user-defined globals (e.g. is_monthly_vwap_reset) keep their host-TF values
-// inside request.security and would defeat the purpose.
+// a user-defined global computed on the host TF keeps its host-TF value inside
+// request.security and would defeat the purpose. The anchor dates are pulled the
+// same way (ta.valuewhen on the daily reset) so labels are correct on any TF.
 is_new_month_d() => barstate.isfirst or month(time, time_zone) != month(time[1], time_zone)
 is_new_quarter_d() => is_new_month_d() and array.includes(array.from(1, 4, 7, 10), month(time, time_zone))
 is_new_year_d() => is_new_month_d() and month(time, time_zone) == 1
@@ -180,6 +151,35 @@ price_monthly_vwap = request.security(syminfo.tickerid, "D", ta.vwap(hlc3, is_ne
 price_quarterly_vwap = request.security(syminfo.tickerid, "D", ta.vwap(hlc3, is_new_quarter_d()))
 
 price_yearly_vwap = request.security(syminfo.tickerid, "D", ta.vwap(hlc3, is_new_year_d()))
+
+// Anchor dates come from the same daily source as the prices. The host-TF reset
+// (is_midnight_reset) only lands on 5m/Daily charts — on 4H/1H no bar opens at
+// 00:00 PT, so the old date trackers stayed at epoch 0 and labels read "12/31".
+month_anchor_time = request.security(syminfo.tickerid, "D", ta.valuewhen(is_new_month_d(), time, 0))
+quarter_anchor_time = request.security(syminfo.tickerid, "D", ta.valuewhen(is_new_quarter_d(), time, 0))
+year_anchor_time = request.security(syminfo.tickerid, "D", ta.valuewhen(is_new_year_d(), time, 0))
+
+// Hybrid smoothing for the M/Q/Y *display*. The daily-sourced prices above step
+// once per day. When the period anchor actually sits inside the chart's loaded
+// bars (true on 4H/1H, where ~2+ years load), recompute the VWAP on the CHART TF
+// so it updates every bar and draws smooth; otherwise (e.g. a 5m chart that can't
+// load back to the quarter/year anchor) keep the daily value. ta.vwap is a
+// cumulative running sum, so the chart-TF version has no fixed-window/bar limit.
+// The webhook + CSV below still use the daily price_*_vwap — Keryx data unchanged.
+var int first_bar_time = time
+month_vwap_chart   = ta.vwap(hlc3, is_new_month_d())
+quarter_vwap_chart = ta.vwap(hlc3, is_new_quarter_d())
+year_vwap_chart    = ta.vwap(hlc3, is_new_year_d())
+month_disp   = (not na(month_anchor_time)   and month_anchor_time   >= first_bar_time) ? month_vwap_chart   : price_monthly_vwap
+quarter_disp = (not na(quarter_anchor_time) and quarter_anchor_time >= first_bar_time) ? quarter_vwap_chart : price_quarterly_vwap
+year_disp    = (not na(year_anchor_time)    and year_anchor_time    >= first_bar_time) ? year_vwap_chart    : price_yearly_vwap
+
+if ta.change(month_anchor_time) != 0
+    poly_monthly_vwap.delete()
+if ta.change(quarter_anchor_time) != 0
+    poly_quarterly_vwap.delete()
+if ta.change(year_anchor_time) != 0
+    poly_yearly_vwap.delete()
 
 if not na(price_1d_vwap)
     poly_1d_vwap.push_point(chart.point.new(time, bar_index, price_1d_vwap))
@@ -205,14 +205,14 @@ if not na(price_weekly_vwap)
     else
         utils.update_label(label_weekly_vwap, 0, "", offset = 23)
 
-if not na(price_monthly_vwap)
-    poly_monthly_vwap.push_point(chart.point.new(time, bar_index, price_monthly_vwap))
+if not na(month_disp)
+    poly_monthly_vwap.push_point(chart.point.new(time, bar_index, month_disp))
 
-if not na(price_quarterly_vwap)
-    poly_quarterly_vwap.push_point(chart.point.new(time, bar_index, price_quarterly_vwap))
+if not na(quarter_disp)
+    poly_quarterly_vwap.push_point(chart.point.new(time, bar_index, quarter_disp))
 
-if not na(price_yearly_vwap)
-    poly_yearly_vwap.push_point(chart.point.new(time, bar_index, price_yearly_vwap))
+if not na(year_disp)
+    poly_yearly_vwap.push_point(chart.point.new(time, bar_index, year_disp))
 
 if show_1d_vwap
     var label_1d_vwap = utils.create_label(price_1d_vwap, color_poly_1d_vwap)
@@ -257,15 +257,15 @@ if show_1d_vwap
         label_1d_vwap_lower3.delete()
 
 var label_monthly_vwap = utils.create_label(price_monthly_vwap, color_poly_monthly_vwap)
-utils.update_label(label_monthly_vwap, price_monthly_vwap, str.format("MTD VWAP ({0})", str.format_time(date_monthly_vwap, 'MM/dd')), offset = utils.price_too_close(price_monthly_vwap, price_weekly_vwap) ? 49: 23)
+utils.update_label(label_monthly_vwap, month_disp, str.format("MTD VWAP ({0})", str.format_time(month_anchor_time, 'MM/dd')), offset = utils.price_too_close(month_disp, price_weekly_vwap) ? 49: 23)
 utils.emphasize_label(label_monthly_vwap, color.new(color_poly_monthly_vwap, 70), color_poly_monthly_vwap)
 
 var label_quarterly_vwap = utils.create_label(price_quarterly_vwap, color_poly_quarterly_vwap)
-utils.update_label(label_quarterly_vwap, price_quarterly_vwap, str.format("Qtly VWAP ({0})", str.format_time(date_quarterly_vwap, 'MM/dd')), offset = utils.price_too_close(price_monthly_vwap, price_quarterly_vwap) ? 49: 23)
+utils.update_label(label_quarterly_vwap, quarter_disp, str.format("Qtly VWAP ({0})", str.format_time(quarter_anchor_time, 'MM/dd')), offset = utils.price_too_close(month_disp, quarter_disp) ? 49: 23)
 utils.emphasize_label(label_quarterly_vwap, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
 
 var label_yearly_vwap = utils.create_label(price_yearly_vwap, color_poly_yearly_vwap)
-utils.update_label(label_yearly_vwap, price_yearly_vwap, "YTD VWAP", offset = 0, bold = true)
+utils.update_label(label_yearly_vwap, year_disp, "YTD VWAP", offset = 0, bold = true)
 utils.emphasize_label(label_yearly_vwap, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
 
 // Add plots so that data shows up in the Data Window (only) and can be used as outputs to other indicators
