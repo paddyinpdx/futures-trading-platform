@@ -164,7 +164,7 @@ def is_inside_window(window: object | None, at: datetime | None = None) -> bool:
     `window` is typed as object to avoid importing schemas from a utils
     module; callers pass a TimeWindow (enabled / start "HH:MM" / end "HH:MM").
     Both bounds are inclusive. Disabled or missing windows return False.
-    Only same-day windows are supported (matches the rest of TimeWindow usage).
+    Wrapping windows (start > end, e.g. 15:00 -> 13:00) span midnight.
     """
     if window is None:
         return False
@@ -173,13 +173,31 @@ def is_inside_window(window: object | None, at: datetime | None = None) -> bool:
         return False
     start = getattr(window, "start", None)
     end = getattr(window, "end", None)
-    if not isinstance(start, str) or not start:
-        return False
-    if not isinstance(end, str) or not end:
+    start_min = _hhmm_to_minutes(start)
+    end_min = _hhmm_to_minutes(end)
+    if start_min is None or end_min is None:
         return False
     ref = (at or now_pt()).astimezone(PT_TZ)
-    hh_mm = ref.strftime("%H:%M")
-    return start <= hh_mm <= end
+    cur = ref.hour * 60 + ref.minute
+    if start_min <= end_min:
+        return start_min <= cur <= end_min
+    return cur >= start_min or cur <= end_min
+
+
+def _hhmm_to_minutes(value: object) -> int | None:
+    """Parse an "HH:MM" string to minutes-since-midnight; None if malformed."""
+    if not isinstance(value, str) or not value:
+        return None
+    parts = value.split(":")
+    if len(parts) != 2:
+        return None
+    try:
+        hh, mm = int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return None
+    return hh * 60 + mm
 
 
 def filter_ticks_rth(

@@ -77,3 +77,29 @@ class TestIsInsideWindow:
         # actually evaluates time-of-day instead of crashing or returning False.
         w_on = _Window(start="00:00", end="23:59", enabled=True)
         assert is_inside_window(w_on) is True
+
+    def test_wrapping_window_after_start_before_midnight(self) -> None:
+        # 15:00 -> 13:00 wraps midnight. 16:10 is in the evening leg.
+        w = _Window(start="15:00", end="13:00")
+        assert is_inside_window(w, at=_pt(16, 10)) is True
+
+    def test_wrapping_window_after_midnight_before_end(self) -> None:
+        w = _Window(start="15:00", end="13:00")
+        assert is_inside_window(w, at=_pt(1, 0)) is True
+
+    def test_wrapping_window_in_the_gap_returns_false(self) -> None:
+        # 14:00 sits in the closed gap between end (13:00) and start (15:00).
+        w = _Window(start="15:00", end="13:00")
+        assert is_inside_window(w, at=_pt(14, 0)) is False
+
+    def test_wrapping_window_start_boundary_inclusive(self) -> None:
+        w = _Window(start="15:00", end="13:00")
+        assert is_inside_window(w, at=_pt(15, 0)) is True
+
+    def test_wrapping_window_end_boundary_inclusive(self) -> None:
+        w = _Window(start="15:00", end="13:00")
+        assert is_inside_window(w, at=_pt(13, 0)) is True
+
+    def test_malformed_start_returns_false(self) -> None:
+        w = _Window(start="25:00", end="13:00")
+        assert is_inside_window(w, at=_pt(16, 10)) is False
