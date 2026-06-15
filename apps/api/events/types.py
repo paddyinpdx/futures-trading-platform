@@ -11,7 +11,7 @@ Naming convention: [Resource][PastTenseVerb]Event
 Keep in sync with apps/web/src/types/events.ts for WebSocket events.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
@@ -96,6 +96,10 @@ class TradePendingApprovalEvent:
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
     alert_source: Optional[str] = None  # Trade alert source (FVGREV, BBREV, PWR, etc.)
+    # Why approval is required (rendered into the TTS heads-up): any of
+    # "window" (approval_window), "bias" (directional_bias), "gated" (indicator).
+    approval_reasons: list[str] = field(default_factory=list)
+    approval_window_end: Optional[str] = None  # HH:MM PT, when "window" is a reason
 
 
 @dataclass

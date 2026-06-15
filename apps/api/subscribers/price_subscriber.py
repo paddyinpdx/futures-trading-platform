@@ -387,7 +387,12 @@ class TradePendingApprovalSubscriber:
 
             if await tts_enabled("tts_trade_opens", event.trade.get("ticker")):
                 announce(
-                    format_pending_approval_trade_for_tts(event.trade, event.alert_source),
+                    format_pending_approval_trade_for_tts(
+                        event.trade,
+                        event.alert_source,
+                        approval_reasons=event.approval_reasons,
+                        approval_window_end=event.approval_window_end,
+                    ),
                     icons="⚠",
                 )
 

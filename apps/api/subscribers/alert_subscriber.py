@@ -1393,7 +1393,37 @@ class TradeOpeningSubscriber:
             # the approval_window time gate.
             gated_requires_approval = gated and not is_backtest
 
-            if in_approval_window or gated_requires_approval:
+            # Directional bias (live-only): the favored side trades automatically;
+            # the counter side is held for approval or blocked outright. A block is
+            # the one skip worth a heads-up — it means this setting is on and a
+            # trade *would* have opened, so the operator may want to turn it off.
+            bias = settings.management.directional_bias if settings is not None else None
+            bias_policy = None
+            if bias is not None and bias.enabled and not is_backtest:
+                side = "long" if (event.direction or "bullish") in ("bullish", "long") else "short"
+                bias_policy = bias.long if side == "long" else bias.short
+
+            if bias_policy == "block":
+                await self._set_skip_reason(alert_id, "counter_bias", effective_backtest_run_id)
+                await self._announce_directional_bias_block(ticker, event.direction, event.source)
+                return {"action": "skip", "reason": "counter_bias", "trade": None}
+
+            bias_requires_approval = bias_policy == "approval"
+
+            approval_reasons: list[str] = []
+            if in_approval_window:
+                approval_reasons.append("window")
+            if bias_requires_approval:
+                approval_reasons.append("bias")
+            if gated_requires_approval:
+                approval_reasons.append("gated")
+            approval_window_end = (
+                settings.management.approval_window.end
+                if in_approval_window and settings and settings.management.approval_window
+                else None
+            )
+
+            if approval_reasons:
                 result = await trading_engine.create_limit_order_for_approval_required_trade_alert(
                     alert_id=alert_id,
                     alert=alert_data,
@@ -1404,6 +1434,8 @@ class TradeOpeningSubscriber:
                     position_config=effective_position_config,
                     exit_settings_config=effective_exit_settings,
                     extra_exit_settings=extra_exit_override,
+                    approval_reasons=approval_reasons,
+                    approval_window_end=approval_window_end,
                 )
             else:
                 result = await trading_engine.create_market_order_for_trade_alert(
@@ -1488,6 +1520,48 @@ class TradeOpeningSubscriber:
             await alert_repo.set_trade_skip_reason(alert_id, reason, backtest_run_uuid)
         except Exception as e:  # noqa: BLE001 - best-effort, don't crash handler
             log_warning(f"Failed to set trade_skip_reason for alert {alert_id}: {e}")
+
+    async def _announce_directional_bias_block(
+        self,
+        ticker: str,
+        direction: Optional[str],
+        source: Optional[str],
+    ) -> None:
+        """TTS + push heads-up when directional bias blocks a would-be trade.
+
+        Only directional-bias blocks announce — every other skip stays silent
+        (not actionable in the moment). This one tells the operator the setting
+        is on and a trade would have opened, so they can turn it off if their
+        read has changed. Live-only — the caller is already past the
+        not-backtest guard.
+        """
+        from utils.tts_formatters import (
+            format_directional_bias_block_for_push,
+            format_directional_bias_block_for_tts,
+        )
+
+        try:
+            from services.tts_preferences import tts_enabled
+            from services.tts_service import announce
+
+            if await tts_enabled("tts_trade_opens", ticker):
+                announce(
+                    format_directional_bias_block_for_tts(ticker, direction, source),
+                    icons="⚠",
+                )
+        except Exception:  # noqa: BLE001 - TTS must never break the skip path
+            log_error("Failed to announce directional-bias block (TTS)")
+
+        try:
+            from services.pushover_service import send_push
+
+            await send_push(
+                "Trade Blocked — Directional Bias",
+                format_directional_bias_block_for_push(ticker, direction, source),
+                channel="trades",
+            )
+        except Exception:  # noqa: BLE001 - push must never break the skip path
+            log_error("Failed to send directional-bias block push")
 
 
 def register_alert_subscribers(

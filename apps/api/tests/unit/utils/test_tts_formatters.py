@@ -15,6 +15,8 @@ import pytest
 from utils.tts_formatters import (
     aligned_candle_close_timeframes,
     format_candle_close_narrative_for_tts,
+    format_directional_bias_block_for_push,
+    format_directional_bias_block_for_tts,
     format_pending_approval_trade_for_tts,
     format_pending_trade_for_tts,
     format_qualification_result_for_tts,
@@ -287,6 +289,90 @@ class TestFormatPendingApprovalTradeForTts:
             alert_source="FVGREV",
         )
         assert "MNQH26 long" in msg
+
+
+class TestApprovalReasonPhrasing:
+    """The approval TTS names *why* approval is required (reasons can stack)."""
+
+    def _trade(self):
+        return {"ticker": "MNQ", "direction": "short", "entry_price": 21450, "limit_price": 21450}
+
+    def test_no_reasons_falls_back_to_generic(self):
+        msg = format_pending_approval_trade_for_tts(self._trade(), alert_source="FVGREV")
+        assert msg.endswith(". Approval is required.")
+
+    def test_window_reason_speaks_end_time_pacific(self):
+        msg = format_pending_approval_trade_for_tts(
+            self._trade(),
+            alert_source="FVGREV",
+            approval_reasons=["window"],
+            approval_window_end="07:30",
+        )
+        assert msg.endswith("Approval required: the approval window until 7:30 Pacific.")
+
+    def test_window_reason_without_end_omits_time(self):
+        msg = format_pending_approval_trade_for_tts(
+            self._trade(), alert_source="FVGREV", approval_reasons=["window"]
+        )
+        assert msg.endswith("Approval required: the approval window.")
+
+    def test_bias_reason(self):
+        msg = format_pending_approval_trade_for_tts(
+            self._trade(), alert_source="FVGREV", approval_reasons=["bias"]
+        )
+        assert msg.endswith("Approval required: directional bias.")
+
+    def test_gated_reason(self):
+        msg = format_pending_approval_trade_for_tts(
+            self._trade(), alert_source="FVGREV", approval_reasons=["gated"]
+        )
+        assert msg.endswith("Approval required: indicator gating.")
+
+    def test_window_and_bias_stack(self):
+        msg = format_pending_approval_trade_for_tts(
+            self._trade(),
+            alert_source="FVGREV",
+            approval_reasons=["window", "bias"],
+            approval_window_end="07:30",
+        )
+        assert msg.endswith(
+            "Approval required: the approval window until 7:30 Pacific and directional bias."
+        )
+
+    def test_three_reasons_use_oxford_comma(self):
+        msg = format_pending_approval_trade_for_tts(
+            self._trade(),
+            alert_source="FVGREV",
+            approval_reasons=["window", "bias", "gated"],
+            approval_window_end="07:30",
+        )
+        assert msg.endswith(
+            "the approval window until 7:30 Pacific, directional bias, and indicator gating."
+        )
+
+
+class TestDirectionalBiasBlockFormatting:
+    """Spoken + push heads-up when directional bias blocks a would-be trade."""
+
+    def test_tts_basic(self):
+        msg = format_directional_bias_block_for_tts("MNQ", "bearish", "FVGREV")
+        assert msg == "Blocked MNQ short for FVG reversal. Directional bias is on."
+
+    def test_tts_normalizes_direction(self):
+        msg = format_directional_bias_block_for_tts("MNQ", "bullish", "FVGREV")
+        assert "MNQ long" in msg
+        assert "bullish" not in msg
+
+    def test_tts_without_source(self):
+        msg = format_directional_bias_block_for_tts("MES", "short", None)
+        assert msg == "Blocked MES short. Directional bias is on."
+
+    def test_push_body_mentions_would_have_opened_and_how_to_disable(self):
+        body = format_directional_bias_block_for_push("MNQ", "bearish", "FVGREV")
+        assert "MNQ short" in body
+        assert "FVG reversal" in body
+        assert "would have opened" in body
+        assert "Turn off directional bias" in body
 
 
 class TestFormatPartialCloseForTts:

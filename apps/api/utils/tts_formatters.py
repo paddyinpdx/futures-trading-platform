@@ -232,18 +232,62 @@ def format_candle_close_narrative_for_tts(timeframes: list[str]) -> str:
     return f"{nums} {unit} {noun} closing, update your narrative, using levels as checkpoints."
 
 
-def format_pending_approval_trade_for_tts(trade: TradeRow, alert_source: str | None = None) -> str:
+def _speak_time(hhmm: str | None) -> str:
+    """Render a regex-validated "HH:MM" PT time for speech, dropping the leading
+    zero hour so Polly says "7:30" not "zero seven thirty"."""
+    if not hhmm or ":" not in hhmm:
+        return hhmm or ""
+    hh, mm = hhmm.split(":", 1)
+    return f"{int(hh)}:{mm}"
+
+
+def _approval_reason_phrase(reasons: list[str] | None, window_end: str | None) -> str:
+    """Render approval reason codes into a spoken phrase.
+
+    Codes: "window" (approval_window), "bias" (directional_bias),
+    "gated" (indicator). Reasons can stack — joined with "and".
+    """
+    if not reasons:
+        return ""
+    phrases: list[str] = []
+    for r in reasons:
+        if r == "window":
+            phrases.append(
+                f"the approval window until {_speak_time(window_end)} Pacific"
+                if window_end
+                else "the approval window"
+            )
+        elif r == "bias":
+            phrases.append("directional bias")
+        elif r == "gated":
+            phrases.append("indicator gating")
+    if not phrases:
+        return ""
+    if len(phrases) == 1:
+        return phrases[0]
+    if len(phrases) == 2:
+        return f"{phrases[0]} and {phrases[1]}"
+    return ", ".join(phrases[:-1]) + f", and {phrases[-1]}"
+
+
+def format_pending_approval_trade_for_tts(
+    trade: TradeRow,
+    alert_source: str | None = None,
+    approval_reasons: list[str] | None = None,
+    approval_window_end: str | None = None,
+) -> str:
     """
     Format approval-required pending trade for TTS.
 
-    Emitted when a qualified trade alert arrives inside the active profile's
-    approval window — the trade row is created in pending_approval and the
-    operator must approve before it goes to the broker. The TTS deliberately
-    differs from the normal "Opened ..." phrasing so the operator hears that
-    action is required.
+    Emitted when a qualified trade alert is held for operator approval — the
+    trade row is created in pending_approval and the operator must approve
+    before it goes to the broker. The TTS deliberately differs from the normal
+    "Opened ..." phrasing so the operator hears that action is required, and
+    names *why* (approval window, directional bias, and/or indicator gating).
 
     Returns:
-        e.g. "Pending MNQ long for FVG reversal at 21450. Approval is required."
+        e.g. "Pending MNQ short for FVG reversal at 21450. Approval required:
+        the approval window until 7:30 Pacific and directional bias."
     """
     ticker = trade.get("contract_ticker") or trade.get("ticker", "futures")
     direction = _direction_for_speech(trade.get("direction", ""))
@@ -258,7 +302,41 @@ def format_pending_approval_trade_for_tts(trade: TradeRow, alert_source: str | N
     if alert_source:
         name = _SOURCE_NAMES.get(alert_source, alert_source)
         source_text = f" for {name}"
-    return f"Pending {ticker} {direction}{source_text} at {limit_price}. Approval is required."
+    base = f"Pending {ticker} {direction}{source_text} at {limit_price}."
+    reason_phrase = _approval_reason_phrase(approval_reasons, approval_window_end)
+    if reason_phrase:
+        return f"{base} Approval required: {reason_phrase}."
+    return f"{base} Approval is required."
+
+
+def format_directional_bias_block_for_tts(
+    ticker: str, direction: str | None, source: str | None = None
+) -> str:
+    """Spoken heads-up when directional bias blocks a would-be trade.
+
+    Reminds the operator the setting is on and a trade would have opened, so
+    they can turn it off if their read has changed.
+
+    Returns:
+        e.g. "Blocked MNQ short for FVG reversal. Directional bias is on."
+    """
+    side = _direction_for_speech(direction)
+    source_text = ""
+    if source:
+        source_text = f" for {_SOURCE_NAMES.get(source, source)}"
+    return f"Blocked {ticker} {side}{source_text}. Directional bias is on."
+
+
+def format_directional_bias_block_for_push(
+    ticker: str, direction: str | None, source: str | None = None
+) -> str:
+    """Push-notification body for a directional-bias block."""
+    side = _direction_for_speech(direction)
+    src_name = _SOURCE_NAMES.get(source, source) if source else "?"
+    return (
+        f"{ticker} {side} ({src_name}) blocked — a trade would have opened. "
+        "Turn off directional bias if your read has changed."
+    )
 
 
 def format_partial_close_for_tts(

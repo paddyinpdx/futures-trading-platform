@@ -60,6 +60,31 @@ class TimeWindow(BaseModel):
     )
 
 
+DirectionPolicy = Literal["auto", "approval", "block"]
+
+
+class DirectionalBias(BaseModel):
+    """Live-only per-direction trading policy.
+
+    A tactical control the operator flips on when they have a directional read:
+    the favored direction keeps trading automatically while the counter
+    direction is either held for approval or blocked outright. Ignored in
+    backtests (like approval_window) — it is not a strategy parameter.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(
+        False, description="Master switch; off = both directions trade automatically"
+    )
+    long: DirectionPolicy = Field(
+        "auto", description="Policy for long (bullish) trade alerts: auto / approval / block"
+    )
+    short: DirectionPolicy = Field(
+        "auto", description="Policy for short (bearish) trade alerts: auto / approval / block"
+    )
+
+
 class AlertTypeConfig(BaseModel):
     """Configuration for a single alert type."""
 
@@ -906,6 +931,14 @@ class ManagementSettings(BaseModel):
             "PT window during which qualified trade alerts produce pending_approval "
             "trades that the operator must approve before submission to IBKR. "
             "Outside the window, behavior is unchanged. Live-only — ignored in backtests."
+        ),
+    )
+    directional_bias: Optional[DirectionalBias] = Field(
+        default=None,
+        description=(
+            "Live-only per-direction policy (auto / approval / block per side). "
+            "block → trade skipped (counter_bias) with a TTS + push heads-up; "
+            "approval → pending_approval. Ignored in backtests."
         ),
     )
     daily_loss_limit: Optional[float] = Field(

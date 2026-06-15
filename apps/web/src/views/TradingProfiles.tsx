@@ -25,6 +25,8 @@ import {
 } from '@/lib/profileExits'
 import { useSystemStore } from '@/stores/useSystemStore'
 import type {
+  DirectionalBias,
+  DirectionPolicy,
   EMATagAlertConfig,
   EMATagRegimeGateSettings,
   ExitSettings,
@@ -202,6 +204,18 @@ export function TradingProfiles() {
       management: { ...editedSettings.management, ...updates },
     })
     setHasChanges(true)
+  }
+
+  const updateDirectionalBias = (patch: Partial<DirectionalBias>) => {
+    const current = editedSettings?.management.directional_bias
+    updateManagement({
+      directional_bias: {
+        enabled: current?.enabled ?? false,
+        long: current?.long ?? 'auto',
+        short: current?.short ?? 'auto',
+        ...patch,
+      },
+    })
   }
 
   const updateQualification = (updates: Partial<TradingProfileSettings['qualification']>) => {
@@ -446,6 +460,50 @@ export function TradingProfiles() {
                       }}
                       className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
                     />
+                  </div>
+                  <div
+                    className='flex flex-col gap-2'
+                    title='Live-only per-direction policy. Block the counter-bias direction, or require approval for it, while the favored direction trades automatically. A block speaks and sends a push so you know the setting is on. Ignored in backtests.'
+                  >
+                    <div className='flex items-center gap-2'>
+                      <input
+                        type='checkbox'
+                        id='directional_bias_enabled'
+                        checked={editedSettings.management.directional_bias?.enabled ?? false}
+                        onChange={(e) => updateDirectionalBias({ enabled: e.target.checked })}
+                        className='h-4 w-4'
+                      />
+                      <Label
+                        htmlFor='directional_bias_enabled'
+                        path='management.directional_bias.enabled'
+                      >
+                        Directional Bias
+                      </Label>
+                    </div>
+                    {editedSettings.management.directional_bias?.enabled && (
+                      <div className='ml-6 flex items-center gap-4 flex-wrap'>
+                        {(['long', 'short'] as const).map((dir) => (
+                          <div key={dir} className='flex items-center gap-1'>
+                            <Label
+                              path={`management.directional_bias.${dir}`}
+                              className='text-xs'
+                            >
+                              {dir === 'long' ? 'Long:' : 'Short:'}
+                            </Label>
+                            <select
+                              value={editedSettings.management.directional_bias?.[dir] ?? 'auto'}
+                              onChange={(e) =>
+                                updateDirectionalBias({ [dir]: e.target.value as DirectionPolicy })}
+                              className='px-2 py-1 border rounded-md bg-background text-sm'
+                            >
+                              <option value='auto'>Auto</option>
+                              <option value='approval'>Approval</option>
+                              <option value='block'>Block</option>
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div
                     className='flex flex-col gap-2'

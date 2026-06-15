@@ -95,6 +95,14 @@ export interface TimeWindow {
   label?: string // Rationale for this window (shown in UI tooltip)
 }
 
+export type DirectionPolicy = 'auto' | 'approval' | 'block'
+
+export interface DirectionalBias {
+  enabled?: boolean // Master switch; off = both directions auto
+  long?: DirectionPolicy
+  short?: DirectionPolicy
+}
+
 // Configuration for a single alert type
 export interface AlertTypeConfig {
   enabled: boolean
@@ -185,6 +193,7 @@ export interface TradingProfileSettings {
     go_flat_friday?: boolean
     last_entry_time_during_rth?: string | null
     approval_window?: TimeWindow | null
+    directional_bias?: DirectionalBias | null
   }
 }
 

@@ -550,6 +550,8 @@ class TradeService:
         profile_name: Optional[str] = None,
         exit_settings_config: Optional[ExitSettings | ExitSettingsDict] = None,
         extra_exit_settings: Optional[dict[str, object]] = None,
+        approval_reasons: Optional[list[str]] = None,
+        approval_window_end: Optional[str] = None,
     ) -> TradeActionResultDict:
         """
         Create a pending_approval trade from a qualified alert.
@@ -688,6 +690,8 @@ class TradeService:
                 trade=trade,
                 timestamp=datetime.now(pytz.UTC),
                 alert_source=alert.get("source"),
+                approval_reasons=approval_reasons or [],
+                approval_window_end=approval_window_end,
             ),
         )
 
