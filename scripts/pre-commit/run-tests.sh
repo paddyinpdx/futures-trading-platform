@@ -582,7 +582,13 @@ for arg in "${PYTEST_ARGS[@]}"; do
 done
 
 if [ "$HAS_K_FILTER" = false ]; then
-    HASH=$(git -C "$PROJECT_ROOT" diff HEAD -- apps/ 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
+    # Hash STAGED changes only (--cached), matching run-tests-smart.sh's
+    # content_hash(): the pre-commit hook evaluates the marker against a
+    # staged-only tree (it stashes unstaged changes first), so the seed must be
+    # keyed the same way. Using `diff HEAD` here would fold in unstaged files
+    # (a stray edit, another session's work) that the hook never sees → marker
+    # miss → the whole suite re-runs inside the commit.
+    HASH=$(git -C "$PROJECT_ROOT" diff --cached -- apps/ 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
 
     # Merge with existing cached suites if hash matches
     EXISTING_SUITES=""

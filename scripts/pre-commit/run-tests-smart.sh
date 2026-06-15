@@ -18,9 +18,17 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
-# Content hash of all app changes relative to HEAD
+# Content hash of STAGED app changes relative to HEAD.
+#
+# Must be --cached (staged-only), not `diff HEAD` (staged+unstaged): pre-commit
+# stashes unstaged changes before hooks run, so by the time this executes the
+# only changes left are staged. The seeder (run-tests.sh) runs WITH unstaged
+# changes present. If both used `diff HEAD`, any unstaged file (a stray edit,
+# another session's work) would make the seeded hash differ from the hash seen
+# here → marker miss → full re-run inside the commit. Keying on the staged index
+# makes the two agree regardless of unstaged noise and of pre-commit's stashing.
 content_hash() {
-    git -C "$PROJECT_ROOT" diff HEAD -- apps/ 2>/dev/null | shasum -a 256 | cut -d' ' -f1
+    git -C "$PROJECT_ROOT" diff --cached -- apps/ 2>/dev/null | shasum -a 256 | cut -d' ' -f1
 }
 
 # Read cached suites from marker file for a given hash.
