@@ -8,8 +8,9 @@ import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import type { DirectionalBias, TimeWindow } from '@/types/profile'
 import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
-import { isInsideApprovalWindow, nowHHMMInPT } from '@/utils/approvalWindow'
+import { computeGateBanner, nowHHMMInPT } from '@/utils/approvalWindow'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { AlertTriangle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -79,9 +80,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const isToday = isGlobalDateToday()
 
   // Banner flips on PT minute boundaries; profile is refetched on date change.
-  const [approvalWindow, setApprovalWindow] = useState<
-    { enabled?: boolean; start: string; end: string } | null
-  >(null)
+  const [approvalWindow, setApprovalWindow] = useState<TimeWindow | null>(null)
+  const [directionalBias, setDirectionalBias] = useState<DirectionalBias | null>(null)
   const [nowPtMinute, setNowPtMinute] = useState(() => nowHHMMInPT())
   useEffect(() => {
     if (!isToday) return
@@ -89,11 +89,13 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     api.getActiveProfile()
       .then((p) => {
         if (cancelled) return
-        const aw = p.settings?.management?.approval_window ?? null
-        setApprovalWindow(aw)
+        setApprovalWindow(p.settings?.management?.approval_window ?? null)
+        setDirectionalBias(p.settings?.management?.directional_bias ?? null)
       })
       .catch(() => {
-        if (!cancelled) setApprovalWindow(null)
+        if (cancelled) return
+        setApprovalWindow(null)
+        setDirectionalBias(null)
       })
     return () => {
       cancelled = true
@@ -105,7 +107,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     const interval = setInterval(tick, 30_000)
     return () => clearInterval(interval)
   }, [approvalWindow?.enabled])
-  const inApprovalWindow = isToday && isInsideApprovalWindow(approvalWindow, nowPtMinute)
+  const gate = isToday
+    ? computeGateBanner(approvalWindow, directionalBias, nowPtMinute)
+    : null
 
   // Fetch stats and positions for any date (unified approach)
   const fetchData = useCallback(async () => {
@@ -337,15 +341,18 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         </Card>
       )}
 
-      {inApprovalWindow && (
+      {gate?.show && (
         <div
-          className='text-center font-bold text-red-500 mb-2 leading-none'
+          className={`text-center font-bold mb-2 leading-none ${
+            gate.severity === 'block' ? 'text-red-700' : 'text-red-500'
+          }`}
           style={{ fontSize: '2.625rem' }}
           role='alert'
-          aria-label='Trade approval required'
-          title='Active profile is inside its approval-required window — qualified alerts will create pending_approval trades.'
+          aria-label={gate.headline}
+          title={gate.detail}
         >
-          Trade Approval Required Until {approvalWindow?.end}
+          {gate.headline}
+          {gate.untilEnd ? ` until ${gate.untilEnd}` : ''}
         </div>
       )}
       {(() => {

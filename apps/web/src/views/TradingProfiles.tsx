@@ -507,7 +507,7 @@ export function TradingProfiles() {
                   </div>
                   <div
                     className='flex flex-col gap-2'
-                    title='PT window during which qualified trade alerts produce pending_approval trades that you must approve before they go to IBKR. Live-only — ignored in backtests.'
+                    title={'During these PT hours (live only), every trade that would otherwise open automatically is held as a pending_approval trade you must approve before it goes to IBKR. A blanket, time-boxed gate — direction-agnostic.\n\nComposes with Directional Bias (directional, always-on):\n• A bias "approval" side already needs approval at all hours — the window just adds to it.\n• A bias "block" side is skipped at all hours — the window never applies.\n• So the window’s real job is catching the favored/auto side during the hours you want eyes on everything.\n\nIgnored in backtests.'}
                   >
                     <div className='flex items-center gap-2'>
                       <input
@@ -536,7 +536,7 @@ export function TradingProfiles() {
                         htmlFor='approval_window_enabled'
                         path='management.approval_window.enabled'
                       >
-                        Approval Required Window
+                        Approval Required Window (time-boxed, all directions)
                       </Label>
                     </div>
                     {editedSettings.management.approval_window?.enabled && (
