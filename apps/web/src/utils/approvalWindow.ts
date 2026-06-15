@@ -33,57 +33,88 @@ export function isInsideApprovalWindow(
  */
 export type SideStatus = 'auto' | 'approval' | 'block'
 
+/**
+ * The status PLUS what's driving it — needed to annotate each side. A
+ * window-driven approval is time-boxed ("Until 0900"); a bias-driven approval
+ * (or block) is always-on ("All Times"). Bias dominates the window: a side
+ * set to bias `approval` needs approval after the window ends too.
+ */
+type SideDriver = 'auto' | 'approval-window' | 'approval-bias' | 'block'
+
 export interface GateBannerState {
   show: boolean
   long: SideStatus
   short: SideStatus
   headline: string
   detail: string
-  /** "HH:MM" suffix, set only when the gate is purely window-driven (no bias policy active). */
-  untilEnd: string | null
   /** 'block' when either side is blocked → deeper-red treatment. */
   severity: 'approval' | 'block'
 }
 
-function sideStatus(policy: DirectionPolicy, inWindow: boolean): SideStatus {
+function sideDriver(policy: DirectionPolicy, inWindow: boolean): SideDriver {
   if (policy === 'block') return 'block'
-  if (policy === 'approval') return 'approval'
-  return inWindow ? 'approval' : 'auto'
+  if (policy === 'approval') return 'approval-bias'
+  return inWindow ? 'approval-window' : 'auto'
 }
 
-function headlineFor(long: SideStatus, short: SideStatus): string {
-  const key = `${long}|${short}`
-  switch (key) {
-    case 'approval|approval':
-      return 'Trade Approval Required — Longs & Shorts'
-    case 'approval|auto':
-      return 'Long Trade Approval Required'
-    case 'auto|approval':
-      return 'Short Trade Approval Required'
-    case 'block|block':
-      return 'Trading Blocked — Longs & Shorts'
-    case 'block|auto':
-      return 'Longs Blocked'
-    case 'auto|block':
-      return 'Shorts Blocked'
-    case 'block|approval':
-      return 'Longs Blocked · Short Approval Required'
-    case 'approval|block':
-      return 'Shorts Blocked · Long Approval Required'
-    default:
-      return ''
+function driverToStatus(driver: SideDriver): SideStatus {
+  if (driver === 'block') return 'block'
+  if (driver === 'auto') return 'auto'
+  return 'approval'
+}
+
+function fmtEnd(end: string | null | undefined): string {
+  return end ? end.replace(':', '') : ''
+}
+
+interface GatedSide {
+  name: string
+  driver: SideDriver
+}
+
+function buildHeadline(sides: GatedSide[], end: string): string {
+  if (sides.length === 0) return ''
+
+  const hasBlock = sides.some((s) => s.driver === 'block')
+  const hasApproval = sides.some((s) => s.driver.startsWith('approval'))
+
+  if (hasBlock && !hasApproval) {
+    return `Trading Blocked — ${sides.map((s) => s.name).join(' & ')}`
   }
+
+  if (hasApproval && !hasBlock) {
+    const timing = (d: SideDriver) => (d === 'approval-window' ? `Until ${end}` : 'All Times')
+    if (sides.length === 2 && timing(sides[0].driver) === timing(sides[1].driver)) {
+      return `Trade Approval Required — ${sides[0].name} & ${sides[1].name} (${
+        timing(sides[0].driver)
+      })`
+    }
+    return `Trade Approval Required — ${
+      sides.map((s) => `${s.name} (${timing(s.driver)})`).join(' & ')
+    }`
+  }
+
+  const annotate = (d: SideDriver) =>
+    d === 'block'
+      ? 'Blocked'
+      : d === 'approval-window'
+      ? `Approval Until ${end}`
+      : 'Approval All Times'
+  return `Trade Gating Active — ${
+    sides.map((s) => `${s.name} (${annotate(s.driver)})`).join(' & ')
+  }`
 }
 
 function sideCause(
   label: string,
-  policy: DirectionPolicy,
-  status: SideStatus,
+  driver: SideDriver,
   window: TimeWindow | null | undefined,
 ): string {
-  if (status === 'auto') return `${label}: trading automatically.`
-  if (status === 'block') return `${label}: blocked by directional bias.`
-  if (policy === 'approval') return `${label}: approval required (directional bias).`
+  if (driver === 'auto') return `${label}: trading automatically.`
+  if (driver === 'block') return `${label}: blocked by directional bias.`
+  if (driver === 'approval-bias') {
+    return `${label}: approval required (directional bias, all times).`
+  }
   const range = window?.start && window?.end ? ` ${window.start}–${window.end}` : ''
   return `${label}: approval required (inside the${range} approval window).`
 }
@@ -103,25 +134,35 @@ export function computeGateBanner(
   const longPolicy: DirectionPolicy = biasOn ? (bias?.long ?? 'auto') : 'auto'
   const shortPolicy: DirectionPolicy = biasOn ? (bias?.short ?? 'auto') : 'auto'
 
-  const long = sideStatus(longPolicy, inWindow)
-  const short = sideStatus(shortPolicy, inWindow)
+  const longDriver = sideDriver(longPolicy, inWindow)
+  const shortDriver = sideDriver(shortPolicy, inWindow)
+  const long = driverToStatus(longDriver)
+  const short = driverToStatus(shortDriver)
 
-  const show = long !== 'auto' || short !== 'auto'
+  const sides: GatedSide[] = []
+  if (longDriver !== 'auto') sides.push({ name: 'Longs', driver: longDriver })
+  if (shortDriver !== 'auto') sides.push({ name: 'Shorts', driver: shortDriver })
+
+  const show = sides.length > 0
   const severity: 'approval' | 'block' = long === 'block' || short === 'block'
     ? 'block'
     : 'approval'
 
-  const biasDrivesGate = longPolicy !== 'auto' || shortPolicy !== 'auto'
-  const untilEnd = inWindow && !biasDrivesGate && window?.end ? window.end : null
-
   const detail = !show
     ? ''
     : [
-      sideCause('Longs', longPolicy, long, window),
-      sideCause('Shorts', shortPolicy, short, window),
+      sideCause('Longs', longDriver, window),
+      sideCause('Shorts', shortDriver, window),
     ].join(' ')
 
-  return { show, long, short, headline: headlineFor(long, short), detail, untilEnd, severity }
+  return {
+    show,
+    long,
+    short,
+    headline: buildHeadline(sides, fmtEnd(window?.end)),
+    detail,
+    severity,
+  }
 }
 
 // Cached at module scope — `Intl.DateTimeFormat` allocation is expensive and

@@ -117,13 +117,12 @@ describe('computeGateBanner', () => {
     expect(g.headline).toBe('')
   })
 
-  it('window only → both sides approval, with until-end suffix', () => {
+  it('window only → both sides approval, collapsed with shared until-end', () => {
     const g = computeGateBanner(win, null, '07:00')
     expect(g.show).toBe(true)
     expect(g.long).toBe('approval')
     expect(g.short).toBe('approval')
-    expect(g.headline).toBe('Trade Approval Required — Longs & Shorts')
-    expect(g.untilEnd).toBe('07:30')
+    expect(g.headline).toBe('Trade Approval Required — Longs & Shorts (Until 0730)')
     expect(g.severity).toBe('approval')
   })
 
@@ -132,33 +131,44 @@ describe('computeGateBanner', () => {
     expect(g.show).toBe(false)
   })
 
-  it('bias short=approval, outside window → short-only approval, no until-end', () => {
+  it('bias short=approval, outside window → short-only, all-times annotation', () => {
     const g = computeGateBanner(win, { enabled: true, long: 'auto', short: 'approval' }, '08:00')
     expect(g.long).toBe('auto')
     expect(g.short).toBe('approval')
-    expect(g.headline).toBe('Short Trade Approval Required')
-    expect(g.untilEnd).toBeNull()
+    expect(g.headline).toBe('Trade Approval Required — Shorts (All Times)')
   })
 
   it('bias long=block, outside window → longs blocked, deeper-red severity', () => {
     const g = computeGateBanner(null, { enabled: true, long: 'block', short: 'auto' }, '08:00')
     expect(g.long).toBe('block')
-    expect(g.headline).toBe('Longs Blocked')
+    expect(g.headline).toBe('Trading Blocked — Longs')
     expect(g.severity).toBe('block')
   })
 
-  it('block one side + approval other → combined headline', () => {
+  it('block one side + approval (bias) other → mixed "Trade Gating Active" headline', () => {
     const g = computeGateBanner(null, { enabled: true, long: 'block', short: 'approval' }, '08:00')
-    expect(g.headline).toBe('Longs Blocked · Short Approval Required')
+    expect(g.headline).toBe('Trade Gating Active — Longs (Blocked) & Shorts (Approval All Times)')
     expect(g.severity).toBe('block')
   })
 
-  it('window active + bias approval → bias suppresses until-end suffix', () => {
-    const g = computeGateBanner(win, { enabled: true, long: 'auto', short: 'approval' }, '07:00')
+  it('block one side + window-approval other → mixed headline names the window end', () => {
+    const g = computeGateBanner(win, { enabled: true, long: 'block', short: 'auto' }, '07:00')
+    expect(g.headline).toBe(
+      'Trade Gating Active — Longs (Blocked) & Shorts (Approval Until 0730)',
+    )
+    expect(g.severity).toBe('block')
+  })
+
+  it('long window-driven + short bias → distinct per-side annotations (the reported case)', () => {
+    const win0900 = { enabled: true, start: '06:30', end: '09:00' }
+    const g = computeGateBanner(
+      win0900,
+      { enabled: true, long: 'auto', short: 'approval' },
+      '07:00',
+    )
     expect(g.long).toBe('approval')
     expect(g.short).toBe('approval')
-    expect(g.headline).toBe('Trade Approval Required — Longs & Shorts')
-    expect(g.untilEnd).toBeNull()
+    expect(g.headline).toBe('Trade Approval Required — Longs (Until 0900) & Shorts (All Times)')
   })
 
   it('both sides blocked', () => {

@@ -352,7 +352,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           title={gate.detail}
         >
           {gate.headline}
-          {gate.untilEnd ? ` until ${gate.untilEnd}` : ''}
         </div>
       )}
       {(() => {
