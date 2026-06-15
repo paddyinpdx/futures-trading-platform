@@ -38,6 +38,40 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
+# Auto-retry a pytest invocation once on a transient/infra flake.
+#
+# The test containers (docker-compose stack + Python testcontainers) can lose a
+# cold-start race: the API /health returns 200 before the DB pool is warm, so
+# the first run can fail with a non-zero exit but NO actual test failures. A
+# second run against the now-warm stack passes. Without this, that flake forces
+# a manual re-run of the whole suite and doubles wall-clock.
+#
+# A failure is treated as transient ONLY when the output has no counted test
+# failures ("N failed" / "N error[s]"). Real test failures are returned
+# immediately and never retried. The function always returns 0; callers read
+# the result from RT_OUTPUT / RT_CODE (mirrors the existing set +e capture so
+# `set -e` never trips on a non-zero suite).
+run_pytest_with_retry() {
+    local label="$1"
+    shift
+    local attempt
+    for attempt in 1 2; do
+        set +e
+        RT_OUTPUT=$("$@" 2>&1)
+        RT_CODE=$?
+        set -e
+        [ "$RT_CODE" -eq 0 ] && return 0
+        if echo "$RT_OUTPUT" | grep -qE '[0-9]+ (failed|error)'; then
+            return 0
+        fi
+        if [ "$attempt" -eq 1 ]; then
+            printf "${YELLOW}%s: exit %s with no test failures — likely a cold-start container flake. Retrying once...${NC}\n" "$label" "$RT_CODE"
+            sleep 3
+        fi
+    done
+    return 0
+}
+
 # Parse arguments
 VERBOSE=false
 RUN_UNIT=false
@@ -199,10 +233,9 @@ if [ "$RUN_UNIT" = true ]; then
         UNIT_HTML="--html=tests/report-unit.html --self-contained-html"
     fi
 
-    set +e
-    UNIT_OUTPUT=$(python3 -m pytest tests/unit $PYTEST_OUTPUT $UNIT_HTML "${PYTEST_ARGS[@]}" 2>&1)
-    UNIT_EXIT_CODE=$?
-    set -e
+    run_pytest_with_retry "Unit tests" python3 -m pytest tests/unit $PYTEST_OUTPUT $UNIT_HTML "${PYTEST_ARGS[@]}"
+    UNIT_OUTPUT="$RT_OUTPUT"
+    UNIT_EXIT_CODE="$RT_CODE"
     echo "$UNIT_OUTPUT"
 
     # Extract counts from pytest output
@@ -252,14 +285,13 @@ if [ "$RUN_INTEGRATION" = true ]; then
     # standalone (`run-tests.sh --api tests/integration/test_pending_trade_deletion_race.py`)
     # until the integration harness is extracted into a session-scoped
     # conftest fixture.
-    set +e
-    INTEGRATION_OUTPUT=$(python3 -m pytest \
+    run_pytest_with_retry "Integration tests" python3 -m pytest \
         tests/integration/test_fake_ib_smoke.py \
         tests/integration/test_fake_ib_ibkr_client.py \
         tests/integration/test_trade_mgmt_suite.py \
-        $PYTEST_OUTPUT "${PYTEST_ARGS[@]}" 2>&1)
-    INTEGRATION_EXIT_CODE=$?
-    set -e
+        $PYTEST_OUTPUT "${PYTEST_ARGS[@]}"
+    INTEGRATION_OUTPUT="$RT_OUTPUT"
+    INTEGRATION_EXIT_CODE="$RT_CODE"
     echo "$INTEGRATION_OUTPUT"
 
     if echo "$INTEGRATION_OUTPUT" | grep -q "passed"; then
@@ -322,22 +354,22 @@ if [ "$RUN_API" = true ]; then
     # + a FakeIB substitute and run under --integration (some can't even share
     # a pytest session; see that block). Everything else in tests/integration/
     # is db_pool/testcontainer-backed and belongs with the --api stack.
-    set +e
-    API_OUTPUT=$(KERYX_API_URL="$TEST_API_URL" \
-    KERYX_DB_HOST="localhost" \
-    KERYX_DB_PORT="$TEST_DB_PORT" \
-    KERYX_DB_NAME="keryx_test" \
-    KERYX_DB_USER="keryx" \
-    KERYX_DB_PASSWORD="keryx_test" \
-    python3 -m pytest tests/api tests/integration \
-        --ignore=tests/integration/test_fake_ib_smoke.py \
-        --ignore=tests/integration/test_fake_ib_ibkr_client.py \
-        --ignore=tests/integration/test_trade_mgmt_suite.py \
-        --ignore=tests/integration/test_pending_trade_deletion_race.py \
-        --ignore=tests/integration/test_htfmr_e2e.py \
-        $PYTEST_OUTPUT $API_HTML "${PYTEST_ARGS[@]}" 2>&1)
-    API_EXIT_CODE=$?
-    set -e
+    run_pytest_with_retry "API tests" env \
+        KERYX_API_URL="$TEST_API_URL" \
+        KERYX_DB_HOST="localhost" \
+        KERYX_DB_PORT="$TEST_DB_PORT" \
+        KERYX_DB_NAME="keryx_test" \
+        KERYX_DB_USER="keryx" \
+        KERYX_DB_PASSWORD="keryx_test" \
+        python3 -m pytest tests/api tests/integration \
+            --ignore=tests/integration/test_fake_ib_smoke.py \
+            --ignore=tests/integration/test_fake_ib_ibkr_client.py \
+            --ignore=tests/integration/test_trade_mgmt_suite.py \
+            --ignore=tests/integration/test_pending_trade_deletion_race.py \
+            --ignore=tests/integration/test_htfmr_e2e.py \
+            $PYTEST_OUTPUT $API_HTML "${PYTEST_ARGS[@]}"
+    API_OUTPUT="$RT_OUTPUT"
+    API_EXIT_CODE="$RT_CODE"
     echo "$API_OUTPUT"
 
     # Extract counts from pytest output
@@ -409,10 +441,9 @@ if [ "$RUN_WEBHOOK" = true ]; then
         WEBHOOK_HTML="--html=tests/report-webhook.html --self-contained-html"
     fi
 
-    set +e
-    WEBHOOK_OUTPUT=$(python3 -m pytest tests $PYTEST_OUTPUT $WEBHOOK_HTML "${PYTEST_ARGS[@]}" 2>&1)
-    WEBHOOK_EXIT_CODE=$?
-    set -e
+    run_pytest_with_retry "Webhook tests" python3 -m pytest tests $PYTEST_OUTPUT $WEBHOOK_HTML "${PYTEST_ARGS[@]}"
+    WEBHOOK_OUTPUT="$RT_OUTPUT"
+    WEBHOOK_EXIT_CODE="$RT_CODE"
     echo "$WEBHOOK_OUTPUT"
 
     # Extract counts from pytest output
