@@ -31,6 +31,92 @@ def format_wick_alert_for_push(a: WickAlert) -> tuple[str, str]:
     return title, body
 
 
+# WYCKSWP (wyckoff-spring-upthrust.pine) — companion notification source.
+# Push priority by detecting timeframe: 5m/15m = 0 (normal), 30m/1H/4H = 1
+# (high). The detecting TF rides in the payload JSON (`tf`).
+WYCKSWP_PUSH_PRIORITY: dict[str, int] = {"5": 0, "15": 0, "30": 1, "60": 1, "240": 1}
+
+# Detecting TF → spoken form (TTS) and short label (push title).
+_WYCKSWP_TF_SPOKEN: dict[str, str] = {
+    "5": "five minute",
+    "15": "fifteen minute",
+    "30": "thirty minute",
+    "60": "one hour",
+    "240": "four hour",
+}
+_WYCKSWP_TF_LABEL: dict[str, str] = {
+    "5": "5m",
+    "15": "15m",
+    "30": "30m",
+    "60": "1H",
+    "240": "4H",
+}
+
+
+def wyckswp_push_priority(tf: str | None) -> int:
+    """Pushover priority for a WYCKSWP alert by its detecting timeframe.
+    5m/15m → 0 (normal); 30m/1H/4H → 1 (high). Unknown/missing TF → 0."""
+    return WYCKSWP_PUSH_PRIORITY.get(tf or "", 0)
+
+
+def _wyckswp_formation(subtype: str | None, is_bullish: bool) -> tuple[str, str]:
+    """(spoken, title) for a WYCKSWP formation. `terminal`/`st` are
+    direction-disambiguated (a terminal is a shakeout on the long side, an
+    upthrust on the short side)."""
+    sub = (subtype or "").lower()
+    if sub == "spring":
+        return "spring", "Spring"
+    if sub == "upthrust":
+        return "upthrust", "Upthrust"
+    if sub == "terminal":
+        return (
+            ("terminal shakeout", "Terminal Shakeout")
+            if is_bullish
+            else (
+                "terminal upthrust",
+                "Terminal Upthrust",
+            )
+        )
+    if sub == "st":
+        return ("spring test", "Spring Test") if is_bullish else ("upthrust test", "Upthrust Test")
+    return (sub or "reversal"), (sub.title() if sub else "Reversal")
+
+
+def format_wyckswp_for_tts(direction: str | None, subtype: str | None, tf: str | None) -> str:
+    """Spoken phrase for a WYCKSWP spring/upthrust: "{Bullish|Bearish}
+    {formation}, {tf-spoken}." e.g. "Bearish upthrust, one hour." The TF clause
+    is dropped when the timeframe is unknown."""
+    is_bullish = direction in ("long", "bullish")
+    bias = "Bullish" if is_bullish else "Bearish"
+    spoken, _ = _wyckswp_formation(subtype, is_bullish)
+    tf_spoken = _WYCKSWP_TF_SPOKEN.get(tf or "")
+    if tf_spoken:
+        return f"{bias} {spoken}, {tf_spoken}."
+    return f"{bias} {spoken}."
+
+
+def format_wyckswp_for_push(
+    ticker: str,
+    direction: str | None,
+    subtype: str | None,
+    tf: str | None,
+    price: float | None,
+    level: float | None,
+) -> tuple[str, str]:
+    """(title, body) for the WYCKSWP Pushover notification. Title names the
+    formation + TF + ticker; body is the spoken phrase plus the swept level."""
+    is_bullish = direction in ("long", "bullish")
+    _, title_formation = _wyckswp_formation(subtype, is_bullish)
+    tf_label = _WYCKSWP_TF_LABEL.get(tf or "")
+    title = (
+        f"{title_formation} {tf_label} — {ticker}" if tf_label else f"{title_formation} — {ticker}"
+    )
+    body = format_wyckswp_for_tts(direction, subtype, tf)
+    if level is not None:
+        body = f"{body} Level {level:.2f}."
+    return title, body
+
+
 _SOURCE_NAMES: dict[str, str] = {
     "FVGREV": "FVG reversal",
     "BBREV_CROSS": "B B reversal",

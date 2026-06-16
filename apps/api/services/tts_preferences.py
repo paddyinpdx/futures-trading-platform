@@ -25,6 +25,9 @@ TTS_DEFAULTS: dict[str, bool] = {
     # noteworthy-candles.pine "noteworthy candle" heads-up — one toggle for all
     # formations (type rides in the payload, not the source code).
     "tts_trade_alerts_nwc": True,
+    # wyckoff-spring-upthrust.pine spring/upthrust reversals — companion
+    # notification source (all TFs under one toggle; never opens a trade).
+    "tts_trade_alerts_wyckswp": True,
     "tts_trade_alerts_lrctag": True,
     "tts_trade_alerts_htfpvtswp": True,
     # PB Weighted AD zero-line cross (informational tone-change context)

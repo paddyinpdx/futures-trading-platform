@@ -31,3 +31,18 @@ TRADE_ALERT_SOURCES: frozenset[str] = frozenset(
         "TRC",
     }
 )
+
+# Companion notification sources — routed to the trade stream (so the API trade
+# consumer picks them up) and stored in trade_alerts for Alerts-page visibility,
+# but DELIBERATELY NOT in TRADE_ALERT_SOURCES so they never publish
+# TradeAlertStoredEvent and never reach the qualifier / trade-opening path.
+# handle_trade_alert routes these to a dedicated TTS-only branch that stores
+# with publish_event=False and fires TTS + push directly. Mirror of
+# ``TTS_ONLY_DISPLAY_SOURCES`` in ``apps/shared/alert_constants.py`` (same
+# rationale as the TRADE_ALERT_SOURCES duplication above).
+#   WYCKSWP — wyckoff-spring-upthrust.pine spring/upthrust reversals (companion)
+TTS_ONLY_DISPLAY_SOURCES: frozenset[str] = frozenset(
+    {
+        "WYCKSWP",
+    }
+)

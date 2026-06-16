@@ -70,6 +70,15 @@ def _in_quiet_window(at_hhmm: str | None = None) -> bool:
     return hhmm >= _quiet_start or hhmm <= _quiet_end
 
 
+def in_quiet_window(at_hhmm: str | None = None) -> bool:
+    """Public view of the night-time quiet window — the condition under which a
+    normal (priority-0) push would land silently on the device (Pushover's
+    per-app Quiet Hours). Callers gate desk-side TTS on ``not in_quiet_window()``
+    so they speak only when a P0 push would actually be heard. Returns False when
+    the downgrade is disabled (window always "open")."""
+    return _in_quiet_window(at_hhmm)
+
+
 def _effective_priority(priority: int, at_hhmm: str | None = None) -> int:
     """Resolve the priority actually sent, applying the quiet-window downgrade.
     Only P1 is downgraded (to P0); P2 emergency and P0/P−1 pass through."""

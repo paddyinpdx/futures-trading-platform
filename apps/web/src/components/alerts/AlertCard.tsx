@@ -21,7 +21,13 @@ const TRADE_ALERT_SOURCES = new Set([
   'LRCTAG',
   'HTFPVTSWP',
   'EMATAG',
+  // Companion (TTS/push only, never trades) — uses the source-based badge.
+  'WYCKSWP',
 ])
+
+// Alert/zone TVIDs are 6, 10 (yyMMddHHmm), or 12 digits (matches the backend
+// _TVID_RE). A bare 6-digit-only check mis-detects the real 10-digit ids.
+const isTvidSegment = (s: string | undefined): boolean => /^(\d{6}|\d{10}|\d{12})$/.test(s ?? '')
 
 function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason === 'outside_market_hours') {
@@ -380,13 +386,13 @@ export function AlertCard({ alert }: AlertCardProps) {
           }
         }
         const parts = messageBody.split('|')
-        const hasTvid = parts.length >= 2 && /^\d{6}$/.test(parts[1])
+        const hasTvid = parts.length >= 2 && isTvidSegment(parts[1])
         const isFvgrev = alert.source?.toUpperCase() === 'FVGREV'
 
         // Strip SOURCE, TVID (if present), and TICKER from the front
         const bodyParts = parts.slice(hasTvid ? 3 : 2)
         // For FVGREV: also strip the zone TVID from the last segment
-        if (isFvgrev && bodyParts.length > 0 && /^\d{6}$/.test(bodyParts[bodyParts.length - 1])) {
+        if (isFvgrev && bodyParts.length > 0 && isTvidSegment(bodyParts[bodyParts.length - 1])) {
           bodyParts.pop()
         }
         // For BBREV variants: strip direction + pattern text (both shown in badge)
@@ -406,6 +412,13 @@ export function AlertCard({ alert }: AlertCardProps) {
           const label = parts[hasTvid ? 5 : 4]
           if (label) bodyParts.push(label)
         }
+        // For WYCKSWP: arrow + bg carry direction. The useful body is the
+        // formation LABEL (WYCKSWP|TVID|TICKER|DIR|LABEL|O|H|L|C|{json}).
+        if (alert.source?.toUpperCase() === 'WYCKSWP') {
+          bodyParts.length = 0
+          const label = parts[hasTvid ? 4 : 3]
+          if (label) bodyParts.push(label)
+        }
         // Sources where bg color already conveys direction — drop the
         // leading direction token from the displayed body.
         const stripDirSources = new Set([
@@ -423,7 +436,7 @@ export function AlertCard({ alert }: AlertCardProps) {
         const alertTid = hasTvid ? parts[1] : null
         // FVGREV only: zone TVID (last segment)
         const displayTvid = isFvgrev
-          ? (parts.length > 0 && /^\d{6}$/.test(parts[parts.length - 1])
+          ? (parts.length > 0 && isTvidSegment(parts[parts.length - 1])
             ? parts[parts.length - 1]
             : null)
           : (hasTvid ? parts[1] : null)

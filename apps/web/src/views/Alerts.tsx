@@ -13,7 +13,17 @@ import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { Upload, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-const TRADE_OPENING_SOURCES = new Set(['FVGREV', 'FVGCBO', 'LRCTAG', 'HTFPVTSWP', 'EMATAG'])
+// Sources kept visible under the "Show Trade Alerts Only" display filter. WYCKSWP
+// is a TTS/push companion (NOT a trade-opening source) but the operator wants it
+// in this view — display-only inclusion, never added to the backend trade path.
+const TRADE_OPENING_SOURCES = new Set([
+  'FVGREV',
+  'FVGCBO',
+  'LRCTAG',
+  'HTFPVTSWP',
+  'EMATAG',
+  'WYCKSWP',
+])
 
 export function Alerts() {
   const { alerts, loading, fetchAlerts, sourceFilter } = useAlertsStore()

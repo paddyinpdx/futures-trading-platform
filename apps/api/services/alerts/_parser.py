@@ -24,7 +24,7 @@ import json
 import re
 from typing import Optional, cast
 
-from constants.alert_sources import TRADE_ALERT_SOURCES
+from constants.alert_sources import TRADE_ALERT_SOURCES, TTS_ONLY_DISPLAY_SOURCES
 from domain.types import (
     GapMetadataDict,
     HTFMeanReversionMetadataDict,
@@ -256,7 +256,11 @@ def is_context_alert(message: str) -> bool:
     parts = message.split("|")
     alert_type = parts[0].strip().upper()
 
-    if alert_type in TRADE_ALERT_SOURCES or alert_type == "HEARTBEAT":
+    if (
+        alert_type in TRADE_ALERT_SOURCES
+        or alert_type in TTS_ONLY_DISPLAY_SOURCES
+        or alert_type == "HEARTBEAT"
+    ):
         return False
 
     # Everything else is a context alert (MA, RVW, 2DVW, FVG, KDL, VPL, etc.)
@@ -1041,6 +1045,45 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["metadata"] = nwc_meta
                 except (ValueError, TypeError):
                     log_warning(f"NWC parse error: could not parse payload from {parts}")
+                return result  # Fully parsed
+
+            elif result["source"] == "WYCKSWP" and len(p) >= 7:
+                # WYCKSWP payload (after TVID extraction + trailing-JSON pop):
+                #   p[0]=TICKER, p[1]=DIR (long/short), p[2]=LABEL (spoken phrase),
+                #   p[3]=O, p[4]=H, p[5]=L, p[6]=C
+                #   trailing JSON: level, subtype (spring/upthrust/terminal/st),
+                #   tf ("5"/"15"/"30"/"60"/"240" — drives push priority), …
+                # wyckoff-spring-upthrust.pine spring/upthrust reversals. COMPANION
+                # notification source: NOT in TRADE_ALERT_SOURCES, so it never
+                # publishes TradeAlertStoredEvent / reaches the qualifier — handled
+                # by the dedicated TTS-only branch in handle_trade_alert. DIR is
+                # long/short on the wire; stored as bullish/bearish so the
+                # Alerts-page direction tint matches the other sources.
+                wyck_dir = p[1].lower()
+                result["direction"] = "bullish" if wyck_dir == "long" else "bearish"
+                result["pattern_type"] = str(trailing_meta.get("subtype") or "")
+                try:
+                    result["price"] = float(p[6])
+                    wyck_meta: TradeAlertMetadataDict = {
+                        "side": wyck_dir,
+                        "label": p[2],
+                        "subtype": str(trailing_meta.get("subtype") or ""),
+                        "tf": str(trailing_meta.get("tf") or ""),
+                        "alert_candle_open": float(p[3]),
+                        "alert_candle_high": float(p[4]),
+                        "alert_candle_low": float(p[5]),
+                        "alert_candle_close": float(p[6]),
+                    }
+                    lvl = trailing_meta.get("level")
+                    if isinstance(lvl, (int, float)):
+                        wyck_meta["level"] = float(lvl)
+                    if trailing_meta.get("terminal"):
+                        wyck_meta["terminal"] = True
+                    if tvid != "000000":
+                        wyck_meta["tvid"] = tvid
+                    result["metadata"] = wyck_meta
+                except (ValueError, TypeError):
+                    log_warning(f"WYCKSWP parse error: could not parse payload from {parts}")
                 return result  # Fully parsed
 
             elif result["source"] == "TRC" and len(p) >= 3:

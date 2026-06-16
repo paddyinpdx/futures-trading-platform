@@ -479,6 +479,12 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     chan_top: float  # Channel top boundary (mid + dev*devlen)
     chan_bottom: float  # Channel bottom boundary (mid - dev*devlen)
 
+    # WYCKSWP fields — wyckoff-spring-upthrust.pine spring/upthrust reversals
+    # (companion notification source, TTS + push only — never opens a trade).
+    tf: str  # detecting timeframe "5"/"15"/"30"/"60"/"240" — drives push priority
+    level: float  # swept range edge (support for springs, resistance for upthrusts)
+    terminal: bool  # True for the violent Terminal Shakeout / Upthrust variant
+
     # ADZX fields — PB Weighted AD zero-line cross (informational, TTS-only).
     line: str  # "weighted" | "unweighted" | "both" — which AD line(s) crossed
     weighted_ad: float  # weighted (histogram) AD value at the cross

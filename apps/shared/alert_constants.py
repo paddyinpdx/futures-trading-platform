@@ -52,6 +52,18 @@ CONTEXT_ALERT_SOURCES = {
     "PRICE",  # Price updates
 }
 
+# Companion notification sources — stored in trade_alerts for Alerts-page
+# visibility and announced via TTS + push, but DELIBERATELY NOT in
+# TRADE_ALERT_SOURCES so they never publish TradeAlertStoredEvent and never
+# reach the qualifier / trade-opening path. Routed to the trade stream (so the
+# API trade consumer picks them up) and handled by a dedicated TTS-only branch
+# in handle_trade_alert that stores with publish_event=False.
+#   WYCKSWP — wyckoff-spring-upthrust.pine spring/upthrust reversals (manual
+#             companion; TF rides in the payload JSON, driving push priority)
+TTS_ONLY_DISPLAY_SOURCES = {
+    "WYCKSWP",
+}
+
 # Backwards compatibility alias (will be removed in future)
 LEVEL_ALERT_SOURCES = CONTEXT_ALERT_SOURCES
 
@@ -82,7 +94,7 @@ def get_alert_type(message: str) -> str:
     # HEARTBEAT is a liveness ping handled inside handle_trade_alert
     # (short-circuits before any trade logic). Routed via the trade stream
     # so the API's trade consumer picks it up.
-    if source == "HEARTBEAT" or source in TRADE_ALERT_SOURCES:
+    if source == "HEARTBEAT" or source in TRADE_ALERT_SOURCES or source in TTS_ONLY_DISPLAY_SOURCES:
         return "trade"
     elif source in CONTEXT_ALERT_SOURCES:
         return "context"

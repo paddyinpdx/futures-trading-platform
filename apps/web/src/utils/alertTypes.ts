@@ -25,6 +25,10 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   LRCTAG: { textColor: 'text-indigo-500', icon: '📐', label: 'LRCTAG' },
   EMATAG: { textColor: 'text-lime-500', icon: '📈', label: 'EMATAG' },
   TRC: { textColor: 'text-sky-500', icon: '🔄', label: 'TRC' },
+  // wyckoff-spring-upthrust.pine — companion (TTS/push only, never trades).
+  // Icon is direction-driven in getAlertTypeBadgeClasses: ⬆️ spring (long) /
+  // ⬇️ upthrust (short). The ⬆️ here is the fallback when direction is absent.
+  WYCKSWP: { textColor: 'text-fuchsia-500', icon: '⬆️', label: 'WYCKSWP' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }
@@ -52,6 +56,11 @@ export function getAlertTypeBadgeClasses(
   const isLong = direction === 'long' || direction === 'bullish'
   const isNeutral = direction === 'neutral'
 
+  // WYCKSWP reads as a matched directional pair: ⬆️ spring (long) / ⬇️ upthrust
+  // (short), driven by direction (not subtype) so all spring/test/terminal
+  // variants share the arrow of their side.
+  const icon = upperSource === 'WYCKSWP' ? (isLong ? '⬆️' : '⬇️') : info.icon
+
   return {
     bgColor: isNeutral ? 'bg-slate-500/20' : isLong ? 'bg-green-500/20' : 'bg-red-500/20',
     textColor: info.textColor,
@@ -60,7 +69,7 @@ export function getAlertTypeBadgeClasses(
       : isLong
       ? 'border-green-500'
       : 'border-red-500',
-    icon: info.icon,
+    icon,
     label: info.label || (source ?? 'Alert'),
   }
 }

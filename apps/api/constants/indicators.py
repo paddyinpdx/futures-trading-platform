@@ -54,6 +54,10 @@ EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
     # PB Trend Regime Change — 1m-200-SMA regime flip on a 5m chart.
     # emit_heartbeat("PB_TREND_REGIME_CHANGE") fires on the 06:30 PT bar (5m → 06:35).
     ("PB_TREND_REGIME_CHANGE", "MNQ", "5", "06:35"),
+    # PB Wyckoff Spring/Upthrust — one 5m-hosted instance emits chart-native 5m +
+    # all HTF (15m/30m/1H/4H via request.security) alerts plus this heartbeat, so
+    # a SINGLE source covers every TF. emit_heartbeat fires on the 06:30 PT bar.
+    ("PB_WYCKOFF_SPRING_UPTHRUST", "MNQ", "5", "06:35"),
 ]
 
 # Alert source -> heartbeat indicator. Derived from each .pine file's alert()
@@ -74,6 +78,7 @@ SOURCE_TO_INDICATOR: dict[str, str] = {
     "BBREV_DIV_SPX": "PB_DAYTRADER",
     "ADZX": "PB_WEIGHTED_AD",
     "TRC": "PB_TREND_REGIME_CHANGE",
+    "WYCKSWP": "PB_WYCKOFF_SPRING_UPTHRUST",
 }
 
 # indicator_name -> (expected_ticker, expected_tf)

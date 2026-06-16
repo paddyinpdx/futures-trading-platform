@@ -30,7 +30,7 @@ from domain.types import (
     ProximityAlertResultDict,
 )
 
-from constants.alert_sources import TRADE_ALERT_SOURCES
+from constants.alert_sources import TRADE_ALERT_SOURCES, TTS_ONLY_DISPLAY_SOURCES
 from services.alerts._parser import (
     extract_price_from_message,
     parse_context_alert,
@@ -45,8 +45,13 @@ from services.alerts import (
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.rollover_service import adjust_alert_price, get_active_adjustment
 from utils.ticker import normalize_ticker
-from services.tts_preferences import tts_enabled
+from services.tts_preferences import tts_enabled, tts_key_for_source
 from services.tts_service import announce, select_icons
+from utils.tts_formatters import (
+    format_wyckswp_for_push,
+    format_wyckswp_for_tts,
+    wyckswp_push_priority,
+)
 from constants.indicators import (
     INDICATOR_REGISTRY,
     SOURCE_TO_INDICATOR,
@@ -262,6 +267,80 @@ async def handle_context_alert(
     return {"status": "ok", "type": parsed["type"]}
 
 
+async def _handle_tts_only_display_alert(
+    parsed: Mapping[str, object],
+    ticker: str,
+    source: str,
+    message: str,
+    icons: str,
+    db_pool,
+) -> dict[str, str]:
+    """Companion-notification path for TTS_ONLY_DISPLAY_SOURCES (WYCKSWP).
+
+    Stores the alert in trade_alerts for Alerts-page visibility but with
+    ``publish_event=False`` — so it NEVER publishes TradeAlertStoredEvent and
+    therefore never reaches the qualifier / trade-opening path. TTS + push are
+    fired directly here instead of via TradeAlertTTSSubscriber.
+
+    TTS speaks all timeframes but only when a normal (P0) push would be heard —
+    i.e. outside the night-time quiet window. Push always fires, at a per-TF
+    priority (5m/15m = P0, 30m/1H/4H = P1); the P1 highs bypass the quiet
+    downgrade so a high-timeframe reversal still buzzes the phone overnight.
+    """
+    from services.pushover_service import in_quiet_window, send_push
+
+    direction = cast("str | None", parsed.get("direction"))
+    price = parsed.get("price")
+    if direction not in ("bullish", "bearish") or not isinstance(price, (int, float)):
+        log_info(f"Skipping malformed {source} alert: {message}", "⚠️")
+        return {"action": "skipped", "reason": f"malformed {source} alert"}
+
+    metadata = cast(dict[str, object], parsed.get("metadata") or {})
+    alert_price = float(price)
+    adjusted_price, original_price = adjust_alert_price(ticker, alert_price)
+    if original_price is not None:
+        metadata["pre_roll_price"] = original_price
+
+    alert = TradeAlertRequest(
+        ticker=ticker,
+        source=source,
+        message=message,
+        direction=cast(Literal["bullish", "bearish"], direction),
+        price=adjusted_price,
+        icons=icons,
+        timestamp=cast(datetime | None, parsed.get("timestamp")),
+        metadata=metadata or None,
+        alert_tvid=cast(str | None, parsed.get("alert_tvid")),
+    )
+    alert_id, is_new = await TradeAlertService(db_pool).store_trade_alert(
+        alert, publish_event=False
+    )
+    if not is_new:
+        return {"action": "duplicate", "alert_id": str(alert_id)}
+
+    subtype = cast(str | None, metadata.get("subtype"))
+    tf = cast(str | None, metadata.get("tf"))
+    level = cast("float | None", metadata.get("level"))
+
+    if await tts_enabled(tts_key_for_source(source), ticker) and not in_quiet_window():
+        announce(format_wyckswp_for_tts(direction, subtype, tf), icons="💥")
+
+    priority = wyckswp_push_priority(tf)
+    push_title, push_body = format_wyckswp_for_push(
+        ticker, direction, subtype, tf, adjusted_price, level
+    )
+    await send_push(
+        push_title,
+        push_body,
+        channel="alerts",
+        priority=priority,
+        bypass_quiet_downgrade=priority == 1,
+    )
+
+    log_debug(f"Stored + announced {source} alert: {alert_id} (tf={tf}, push P{priority})")
+    return {"action": "stored", "alert_id": str(alert_id)}
+
+
 async def handle_trade_alert(
     message: str,
     payload,
@@ -402,6 +481,11 @@ async def handle_trade_alert(
                     priority=1,
                 )
             result = {"action": "announced", "reason": "manual TV alert"}
+
+        elif source.upper() in TTS_ONLY_DISPLAY_SOURCES:
+            result = await _handle_tts_only_display_alert(
+                parsed, ticker, source, message, icons, db_pool
+            )
 
         elif source.upper() in TRADE_ALERT_SOURCES:
             direction = parsed.get("direction")
