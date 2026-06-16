@@ -2,10 +2,10 @@
 -- PostgreSQL database dump
 --
 
-\restrict TBZKX9Gh1OYrhg3xmBRB3luoBMA9vgXghHA1q5iVOSt1opcRawFUMidjtNYjVR0
+\restrict bHVJfcQZ7rtfHPvWdfcS4nggCBa7ka8IaHGhQZozeUVdBoA22ODK1n5Y9Pj3tWS
 
--- Dumped from database version 16.13
--- Dumped by pg_dump version 16.13
+-- Dumped from database version 16.14
+-- Dumped by pg_dump version 16.14
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -1530,6 +1530,14 @@ ALTER TABLE ONLY public.trading_profiles
 
 
 --
+-- Name: prices underlying_prices_ticker_created_at_unique; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.prices
+    ADD CONSTRAINT underlying_prices_ticker_created_at_unique UNIQUE (ticker, created_at, source);
+
+
+--
 -- Name: zones zones_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -2231,5 +2239,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict TBZKX9Gh1OYrhg3xmBRB3luoBMA9vgXghHA1q5iVOSt1opcRawFUMidjtNYjVR0
+\unrestrict bHVJfcQZ7rtfHPvWdfcS4nggCBa7ka8IaHGhQZozeUVdBoA22ODK1n5Y9Pj3tWS
 
