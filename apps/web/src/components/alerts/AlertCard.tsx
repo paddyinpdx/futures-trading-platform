@@ -20,6 +20,7 @@ const TRADE_ALERT_SOURCES = new Set([
   'VMVTREG',
   'LRCTAG',
   'HTFPVTSWP',
+  'EMATAG',
 ])
 
 function getSkipReasonDisplay(reason: string): { text: string; color: string } {

@@ -23,6 +23,7 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   VMVTREV: { textColor: 'text-yellow-500', icon: '⭐', label: 'VMVTREV' },
   VMVTREG: { textColor: 'text-orange-500', icon: '🚦', label: 'VMVTREG' },
   LRCTAG: { textColor: 'text-indigo-500', icon: '📐', label: 'LRCTAG' },
+  EMATAG: { textColor: 'text-lime-500', icon: '📈', label: 'EMATAG' },
   TRC: { textColor: 'text-sky-500', icon: '🔄', label: 'TRC' },
 }
 

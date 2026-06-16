@@ -13,7 +13,7 @@ import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { Upload, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-const TRADE_OPENING_SOURCES = new Set(['FVGREV', 'FVGCBO', 'LRCTAG', 'HTFPVTSWP'])
+const TRADE_OPENING_SOURCES = new Set(['FVGREV', 'FVGCBO', 'LRCTAG', 'HTFPVTSWP', 'EMATAG'])
 
 export function Alerts() {
   const { alerts, loading, fetchAlerts, sourceFilter } = useAlertsStore()

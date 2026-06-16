@@ -27,7 +27,8 @@ from schemas.trading_profiles import EMATagAlertConfig, ProfileSettings
 from services.alerts.trade_alert_service import TradeAlertService
 from services.profile_config import ProfileConfigService
 from utils.indicators import build_candles_from_ticks, compute_ema
-from utils.logger import log_debug, log_error
+from utils.logger import log_error, log_info
+from utils.time import to_pt
 
 _EMA_FAST = 8
 _EMA_SLOW = 21
@@ -54,6 +55,10 @@ class _TickerState:
         "seeded",
         "last_fire_long",
         "last_fire_short",
+        "log_regime",
+        "log_tag_fast",
+        "log_armed_long",
+        "log_armed_short",
     )
 
     def __init__(self) -> None:
@@ -72,6 +77,11 @@ class _TickerState:
         # SQL can't see cache-only backtest trades, so we throttle at the source).
         self.last_fire_long: Optional[datetime] = None
         self.last_fire_short: Optional[datetime] = None
+        # Last-logged state, so INFO logging fires only on transitions (never per-tick).
+        self.log_regime: str = "flat"
+        self.log_tag_fast: bool = False
+        self.log_armed_long: bool = False
+        self.log_armed_short: bool = False
 
 
 class EMATagDetectorSubscriber:
@@ -167,7 +177,8 @@ class EMATagDetectorSubscriber:
             return
 
         # New 5m bucket → the previous bar closed at its last seen price.
-        if st.cur_bucket is not None and bucket != st.cur_bucket:
+        new_bucket = st.cur_bucket is not None and bucket != st.cur_bucket
+        if new_bucket:
             st.closes.append(st.cur_last)
             if len(st.closes) > _MAX_CLOSES:
                 del st.closes[:-_MAX_CLOSES]
@@ -215,6 +226,66 @@ class EMATagDetectorSubscriber:
                     st.last_fire_short = ts
                 await self._emit(event, ticker, price, ts, fire, st, use_fast)
 
+        self._log_state(
+            ticker, ts, price, st, cfg, hard_bull, hard_bear, use_fast, tag_level, new_bucket
+        )
+
+    def _log_state(
+        self,
+        ticker: str,
+        ts: datetime,
+        price: float,
+        st: _TickerState,
+        cfg: EMATagAlertConfig,
+        hard_bull: bool,
+        hard_bear: bool,
+        use_fast: bool,
+        tag_level: float,
+        new_bucket: bool,
+    ) -> None:
+        """INFO-level visibility into what EMATAG sees — for the human-in-the-loop
+        operator. Logs ONLY on state transitions (rare) plus a per-5m-bar heartbeat
+        that speaks only while in a trend or armed, so flat/ranging sessions stay
+        quiet. Never logs per tick. The 4H-200-SMA regime gate is a qualify-time
+        filter (not visible here); it's logged separately when an alert is emitted.
+        """
+        regime = "BULL" if hard_bull else "BEAR" if hard_bear else "flat"
+        tag = "8EMA" if use_fast else "21EMA"
+
+        if regime != st.log_regime:
+            if regime == "flat":
+                log_info(
+                    f"EMATAG {ticker} → trend ended (was {st.log_regime}, slope21 {st.slope21:+.0f})"
+                )
+            else:
+                log_info(
+                    f"EMATAG {ticker} → HARD {regime} (slope21 {st.slope21:+.0f}), tagging {tag}@{tag_level:.0f}"
+                )
+            st.log_regime = regime
+        elif regime != "flat" and use_fast != st.log_tag_fast:
+            log_info(
+                f"EMATAG {ticker} → tag switch to {tag}@{tag_level:.0f} (slope21 {st.slope21:+.0f})"
+            )
+        st.log_tag_fast = use_fast
+
+        if st.armed_long and not st.log_armed_long:
+            log_info(
+                f"EMATAG {ticker} armed LONG — price {price:.0f} cleared {tag_level:.0f}+{cfg.tag_dist:.0f}; awaiting pullback tag"
+            )
+        if st.armed_short and not st.log_armed_short:
+            log_info(
+                f"EMATAG {ticker} armed SHORT — price {price:.0f} broke {tag_level:.0f}-{cfg.tag_dist:.0f}; awaiting pullback tag"
+            )
+        st.log_armed_long, st.log_armed_short = st.armed_long, st.armed_short
+
+        if new_bucket and (regime != "flat" or st.armed_long or st.armed_short):
+            armed = "LONG" if st.armed_long else "SHORT" if st.armed_short else "no"
+            dist = price - tag_level if regime == "BULL" else tag_level - price
+            log_info(
+                f"EMATAG {ticker} {to_pt(ts):%H:%M} {regime} slope21 {st.slope21:+.0f} "
+                f"tag={tag}@{tag_level:.0f} price {price:.0f} ({dist:+.0f} to tag, need ≤{cfg.tag_dist:.0f}) armed={armed}"
+            )
+
     async def _emit(
         self,
         event: PriceUpdatedEvent,
@@ -254,8 +325,9 @@ class EMATagDetectorSubscriber:
                 backtest_run_id=event.backtest_run_id,
             )
             if is_new:
-                log_debug(
-                    f"EMATAG emit {direction} {ticker}@{price} (tag {tagged}EMA) -> {alert_id}"
+                log_info(
+                    f"EMATAG FIRED {direction} {ticker}@{price:.0f} "
+                    f"(tag {tagged}EMA, slope21 {st.slope21:+.0f}) -> {alert_id}"
                 )
         except Exception as e:  # noqa: BLE001 — detection must never break the price stream
             log_error(f"EMATAG emit failed: {e}")
