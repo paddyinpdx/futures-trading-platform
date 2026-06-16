@@ -1583,10 +1583,17 @@ class TradeService:
         """
         log_prefix = f"handle_{kind}_fill"
 
+        # A native bracket SL/TP fill is broker truth — the position closed at
+        # IBKR. Book it whether the trade is 'open' or transiently 'closing'
+        # (a Keryx-initiated Path-3 close racing the same tick flips status to
+        # 'closing'). Refusing to book during 'closing' dropped the second of
+        # two simultaneous stop fills in the 2026-06-16 trade 3fe0c2c8 incident,
+        # leaving remaining stuck and the trade unable to finalize. The
+        # per-orderId idempotency check below still prevents double-booking.
         trade = await self.trade_repo.get_trade_by_id(trade_id)
-        if not trade or trade.get("status") != "open":
+        if not trade or trade.get("status") not in ("open", "closing"):
             log_warning(
-                f"{log_prefix}: trade {trade_id} not open "
+                f"{log_prefix}: trade {trade_id} not open/closing "
                 f"(status={trade.get('status') if trade else 'not found'})"
             )
             return

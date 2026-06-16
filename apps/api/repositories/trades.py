@@ -2825,19 +2825,24 @@ class TradeRepository(BaseRepository):
 
     async def decrement_remaining_quantity(self, trade_id: UUID, slice_qty: int) -> Optional[int]:
         """
-        Atomically decrement remaining_quantity on an open trade.
+        Atomically decrement remaining_quantity on an open or closing trade.
 
         Returns the post-decrement value on success, or None when the
-        row does not match — i.e. the trade is no longer open or a
+        row does not match — i.e. the trade is terminal (closed/cancelled) or a
         concurrent caller has drained ``remaining_quantity`` below
         ``slice_qty``.
+
+        'closing' is accepted alongside 'open' so a native bracket SL/TP fill
+        (broker truth) still books when a Keryx-initiated Path-3 close has
+        flipped the trade to 'closing' on the same tick — the second-leg loss
+        in the 2026-06-16 trade 3fe0c2c8 incident.
         """
         if slice_qty <= 0:
             raise ValueError(f"slice_qty must be positive, got {slice_qty}")
 
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
-            if cached is None or cached.get("status") != "open":
+            if cached is None or cached.get("status") not in ("open", "closing"):
                 return None
             current = int(cached.get("remaining_quantity") or 0)
             if current < slice_qty:
@@ -2852,7 +2857,7 @@ class TradeRepository(BaseRepository):
                 UPDATE keryx_trades
                    SET remaining_quantity = remaining_quantity - $1
                  WHERE id = $2
-                   AND status = 'open'
+                   AND status IN ('open', 'closing')
                    AND remaining_quantity >= $1
              RETURNING remaining_quantity
                 """,

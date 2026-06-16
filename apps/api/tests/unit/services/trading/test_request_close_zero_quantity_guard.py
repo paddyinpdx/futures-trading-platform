@@ -153,6 +153,61 @@ async def test_request_close_short_circuits_when_remaining_zero(unit_db_pool):
 
 
 @pytest.mark.asyncio
+async def test_request_close_does_not_cancel_settled_brackets(unit_db_pool):
+    """A redundant Path-3 close that arrives AFTER every bracket has filled
+    and exited at IBKR must NOT cancel the (fully executed) trade.
+
+    Repro of 2026-06-16 trade 3fe0c2c8: both native bracket stops filled the
+    same tick. The price-tick monitor's keryx-side stop_loss safety net then
+    fired a redundant Path-3 close. By then both brackets derived 'closed',
+    so request_close's pre-fill branch (`not any(state == 'open')`) wrongly
+    routed to _cancel_pending_brackets, which marked a real round-trip
+    'cancelled' — hiding it from the dashboard.
+
+    request_close must recognize "all brackets terminal-closed = position
+    flat via native bracket" and return True without cancelling; the
+    fill-side bookkeeping + finalize close the trade.
+    """
+    trade_id = await _insert_trade(unit_db_pool, remaining_quantity=1)
+    try:
+        ibkr = _make_ibkr()
+        # Every bracket leg terminal at the broker: entry + stop Filled, TP
+        # Cancelled (native OCO). derive_state_for_bracket → 'closed'.
+        ibkr.get_order_status = AsyncMock(
+            side_effect=lambda oid: {
+                100: {"status": "Filled", "filled": 1.0, "remaining": 0.0},
+                200: {"status": "Filled", "filled": 1.0, "remaining": 0.0},
+                201: {"status": "Cancelled"},
+                110: {"status": "Filled", "filled": 1.0, "remaining": 0.0},
+                210: {"status": "Filled", "filled": 1.0, "remaining": 0.0},
+                211: {"status": "Cancelled"},
+            }.get(int(oid))
+        )
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "initial_quantity": 2,
+            "remaining_quantity": 1,
+            "status": "closing",
+        }
+
+        result = await ctrl.request_close(cast(TradeRow, snapshot), exit_reason="stop_loss")
+
+        assert result is True
+        # The trade row must NOT have been flipped to 'cancelled'.
+        async with unit_db_pool.acquire() as conn:
+            status = await conn.fetchval("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
+        assert status != "cancelled"
+        # No protective-order cancels (already terminal) and no market exit.
+        ibkr.cancel_order.assert_not_called()
+        ibkr.place_market_order.assert_not_called()
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
 async def test_request_close_short_circuits_when_remaining_none():
     """Defensive: remaining_quantity could be None on a malformed input dict
     (the DB schema enforces NOT NULL, but transient/test paths could pass a

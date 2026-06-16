@@ -1226,8 +1226,28 @@ class BracketController:
         for b in brackets:
             bracket_states[b["id"]] = await self.derive_state_for_bracket(b)
 
+        states = list(bracket_states.values())
+
+        # Position already flat via native bracket cleanup: at least one bracket
+        # filled-and-exited at IBKR and every bracket is now terminal
+        # (closed/cancelled). This is NOT a pre-fill trade to cancel — the
+        # round-trip executed at the broker, so cancelling it would falsely
+        # terminate a real trade and hide it from the dashboard. Return True and
+        # let the fill-side bookkeeping + finalize mark it 'closed'.
+        # Repro: 2026-06-16 trade 3fe0c2c8 — both bracket stops filled the same
+        # tick, a redundant Path-3 stop_loss reached request_close, saw no
+        # 'open' bracket, and the pre-fill branch cancelled a fully executed
+        # trade (remaining stuck at 1, only one of two SL exits booked).
+        if any(s == "closed" for s in states) and all(s in ("closed", "cancelled") for s in states):
+            log_info(
+                f"request_close: trade {trade_id} all brackets terminal "
+                f"(states={states}) — position flat via native bracket cleanup; "
+                f"not cancelling (finalize will close it)"
+            )
+            return True
+
         # Pre-fill case: no bracket has reached 'open' yet. Cancel parents only.
-        if trade_status == "pending" or not any(s == "open" for s in bracket_states.values()):
+        if trade_status == "pending" or not any(s == "open" for s in states):
             return await self._cancel_pending_brackets(trade, brackets, bracket_states)
 
         # Flip status to 'closing' via the repo CAS (open → closing).

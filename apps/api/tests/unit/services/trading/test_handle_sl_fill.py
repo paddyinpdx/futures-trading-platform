@@ -523,3 +523,92 @@ class TestHandleSlFill:
             ibkr.place_market_order.assert_not_called()
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_sl_fill_books_exit_while_trade_closing(self, unit_db_pool):
+        """A native bracket SL fill is broker truth — it must book even when a
+        racing Keryx-initiated close has flipped the trade to 'closing'.
+
+        Pre-fix the handler required status=='open' and silently dropped the
+        fill, leaving remaining stuck and the trade unable to finalize (the
+        second-leg loss in the 2026-06-16 trade 3fe0c2c8 incident).
+        """
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+        async with unit_db_pool.acquire() as conn:
+            await conn.execute("UPDATE keryx_trades SET status = 'closing' WHERE id = $1", trade_id)
+        try:
+            ibkr = _make_ibkr()
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await svc.handle_sl_fill(
+                trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1
+            )
+
+            after = await _trade(unit_db_pool, trade_id)
+            assert after["remaining_quantity"] == 1
+
+            async with unit_db_pool.acquire() as conn:
+                exit_rows = await conn.fetch(
+                    "SELECT * FROM trade_exits WHERE trade_id = $1", trade_id
+                )
+            assert len(exit_rows) == 1
+            assert exit_rows[0]["exit_reason"] == "stop_loss"
+            ibkr.place_market_order.assert_not_called()
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
+
+    @pytest.mark.asyncio
+    async def test_redundant_path3_close_during_native_bracket_does_not_cancel(self, unit_db_pool):
+        """End-to-end repro of 2026-06-16 trade 3fe0c2c8.
+
+        Both bracket stops fill the same tick. The first SL books (remaining
+        2→1). Before the second SL books, the price-tick monitor's keryx-side
+        stop_loss safety net fires a redundant Path-3 close. Both brackets
+        already derive 'closed' at the broker, so request_close must NOT cancel
+        the fully-executed trade, and the second SL fill must still book and
+        finalize the trade to 'closed'.
+
+        Pre-fix outcome: status='cancelled', remaining=1, 1 exit row (invisible
+        on the dashboard). Post-fix: 'closed', remaining=0, 2 exits.
+        """
+        trade_id = await _create_open_trade(unit_db_pool, quantity=2)
+        try:
+            ibkr = _make_ibkr()
+            # IBKR portfolio cache lags the bracket-STP settlement, so it still
+            # reports the open long while Keryx's remaining is 1 — the window
+            # that lets the redundant Path-3 close clear the position guard.
+            ibkr.get_positions = AsyncMock(return_value=[{"ticker": "MES", "quantity": 1}])
+            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
+
+            await svc.handle_sl_fill(
+                trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1
+            )
+            mid = await _trade(unit_db_pool, trade_id)
+            assert mid["remaining_quantity"] == 1
+            assert mid["status"] == "open"
+
+            # Redundant Path-3 stop_loss close races in (monitor safety net).
+            await svc.close_trade(trade_id, 6040.0, "stop_loss")
+            after_close = await _trade(unit_db_pool, trade_id)
+            assert after_close["status"] != "cancelled"
+
+            # Second bracket SL fills — must book, drain to 0, and finalize.
+            await svc.handle_sl_fill(
+                trade_id=trade_id, fill_price=6040.25, order_id="210", slice_qty=1
+            )
+
+            final = await _trade(unit_db_pool, trade_id)
+            assert final["status"] == "closed"
+            assert final["remaining_quantity"] == 0
+
+            async with unit_db_pool.acquire() as conn:
+                exit_rows = await conn.fetch(
+                    "SELECT * FROM trade_exits WHERE trade_id = $1", trade_id
+                )
+            assert len(exit_rows) == 2
+            assert all(r["exit_reason"] == "stop_loss" for r in exit_rows)
+
+            # IBKR's native bracket already closed the position — no MKT exit.
+            ibkr.place_market_order.assert_not_called()
+        finally:
+            await _cleanup_trade(unit_db_pool, trade_id)
