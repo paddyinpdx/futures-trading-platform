@@ -28,6 +28,9 @@ TTS_DEFAULTS: dict[str, bool] = {
     # wyckoff-spring-upthrust.pine spring/upthrust reversals — companion
     # notification source (all TFs under one toggle; never opens a trade).
     "tts_trade_alerts_wyckswp": True,
+    # quasimodo.pine over-and-under reversals — companion notification source
+    # (all TFs under one toggle; never opens a trade).
+    "tts_trade_alerts_qm": True,
     "tts_trade_alerts_lrctag": True,
     "tts_trade_alerts_htfpvtswp": True,
     # PB Weighted AD zero-line cross (informational tone-change context)

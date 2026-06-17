@@ -23,6 +23,7 @@ const TRADE_ALERT_SOURCES = new Set([
   'EMATAG',
   // Companion (TTS/push only, never trades) — uses the source-based badge.
   'WYCKSWP',
+  'QM',
 ])
 
 // Alert/zone TVIDs are 6, 10 (yyMMddHHmm), or 12 digits (matches the backend
@@ -412,9 +413,12 @@ export function AlertCard({ alert }: AlertCardProps) {
           const label = parts[hasTvid ? 5 : 4]
           if (label) bodyParts.push(label)
         }
-        // For WYCKSWP: arrow + bg carry direction. The useful body is the
-        // formation LABEL (WYCKSWP|TVID|TICKER|DIR|LABEL|O|H|L|C|{json}).
-        if (alert.source?.toUpperCase() === 'WYCKSWP') {
+        // For WYCKSWP/QM: arrow + bg carry direction. The useful body is the
+        // formation LABEL (SOURCE|TVID|TICKER|DIR|LABEL|O|H|L|C|{json}).
+        if (
+          alert.source?.toUpperCase() === 'WYCKSWP'
+          || alert.source?.toUpperCase() === 'QM'
+        ) {
           bodyParts.length = 0
           const label = parts[hasTvid ? 4 : 3]
           if (label) bodyParts.push(label)

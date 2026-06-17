@@ -117,6 +117,48 @@ def format_wyckswp_for_push(
     return title, body
 
 
+# QM (quasimodo.pine) — companion notification source, mirror of the WYCKSWP
+# wiring. Same per-TF push priority (5m/15m = 0 normal, 30m/1H/4H = 1 high) and
+# TF spoken/label maps. Spoken phrase is deliberately minimal — direction +
+# "Quasimodo" + TF; the qm/deep subtype and break/retrace trigger stay in the
+# stored payload for analysis, not in the notification (owner decision).
+QM_PUSH_PRIORITY: dict[str, int] = {"5": 0, "15": 0, "30": 1, "60": 1, "240": 1}
+
+
+def qm_push_priority(tf: str | None) -> int:
+    """Pushover priority for a QM alert by its detecting timeframe.
+    5m/15m → 0 (normal); 30m/1H/4H → 1 (high). Unknown/missing TF → 0."""
+    return QM_PUSH_PRIORITY.get(tf or "", 0)
+
+
+def format_qm_for_tts(direction: str | None, tf: str | None) -> str:
+    """Spoken phrase for a QM (quasimodo) reversal: "{Bullish|Bearish}
+    Quasimodo, {tf-spoken}." e.g. "Bullish Quasimodo, one hour." The TF clause
+    is dropped when the timeframe is unknown."""
+    bias = "Bullish" if direction in ("long", "bullish") else "Bearish"
+    tf_spoken = _WYCKSWP_TF_SPOKEN.get(tf or "")
+    if tf_spoken:
+        return f"{bias} Quasimodo, {tf_spoken}."
+    return f"{bias} Quasimodo."
+
+
+def format_qm_for_push(
+    ticker: str,
+    direction: str | None,
+    tf: str | None,
+    price: float | None,
+    level: float | None,
+) -> tuple[str, str]:
+    """(title, body) for the QM Pushover notification. Title "Quasimodo {TF} —
+    {ticker}"; body is the spoken phrase plus the QM (left-shoulder) level."""
+    tf_label = _WYCKSWP_TF_LABEL.get(tf or "")
+    title = f"Quasimodo {tf_label} — {ticker}" if tf_label else f"Quasimodo — {ticker}"
+    body = format_qm_for_tts(direction, tf)
+    if level is not None:
+        body = f"{body} Level {level:.2f}."
+    return title, body
+
+
 _SOURCE_NAMES: dict[str, str] = {
     "FVGREV": "FVG reversal",
     "BBREV_CROSS": "B B reversal",

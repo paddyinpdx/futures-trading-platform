@@ -60,8 +60,11 @@ CONTEXT_ALERT_SOURCES = {
 # in handle_trade_alert that stores with publish_event=False.
 #   WYCKSWP — wyckoff-spring-upthrust.pine spring/upthrust reversals (manual
 #             companion; TF rides in the payload JSON, driving push priority)
+#   QM      — quasimodo.pine over-and-under reversals (manual companion; same
+#             TF-in-payload → push-priority scheme)
 TTS_ONLY_DISPLAY_SOURCES = {
     "WYCKSWP",
+    "QM",
 }
 
 # Backwards compatibility alias (will be removed in future)

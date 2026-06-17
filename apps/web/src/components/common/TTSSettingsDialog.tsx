@@ -108,6 +108,12 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
                 onToggle={handleToggle}
               />
               <ToggleRow
+                label='Quasimodo (over / under)'
+                settingKey='tts_trade_alerts_qm'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
+              <ToggleRow
                 label='BBREV cross (SPX)'
                 settingKey='tts_trade_alerts_bbrev_cross_spx'
                 prefs={prefs}

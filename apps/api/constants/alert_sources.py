@@ -41,8 +41,10 @@ TRADE_ALERT_SOURCES: frozenset[str] = frozenset(
 # ``TTS_ONLY_DISPLAY_SOURCES`` in ``apps/shared/alert_constants.py`` (same
 # rationale as the TRADE_ALERT_SOURCES duplication above).
 #   WYCKSWP — wyckoff-spring-upthrust.pine spring/upthrust reversals (companion)
+#   QM      — quasimodo.pine over-and-under reversals (companion)
 TTS_ONLY_DISPLAY_SOURCES: frozenset[str] = frozenset(
     {
         "WYCKSWP",
+        "QM",
     }
 )

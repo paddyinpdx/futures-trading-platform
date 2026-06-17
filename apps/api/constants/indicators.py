@@ -58,6 +58,9 @@ EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
     # all HTF (15m/30m/1H/4H via request.security) alerts plus this heartbeat, so
     # a SINGLE source covers every TF. emit_heartbeat fires on the 06:30 PT bar.
     ("PB_WYCKOFF_SPRING_UPTHRUST", "MNQ", "5", "06:35"),
+    # PB Quasimodo — same single-5m-instance model as Wyckoff: chart-native 5m +
+    # all HTF (15m/30m/1H/4H) alerts plus this heartbeat from one source.
+    ("PB_QUASIMODO", "MNQ", "5", "06:35"),
 ]
 
 # Alert source -> heartbeat indicator. Derived from each .pine file's alert()
@@ -79,6 +82,7 @@ SOURCE_TO_INDICATOR: dict[str, str] = {
     "ADZX": "PB_WEIGHTED_AD",
     "TRC": "PB_TREND_REGIME_CHANGE",
     "WYCKSWP": "PB_WYCKOFF_SPRING_UPTHRUST",
+    "QM": "PB_QUASIMODO",
 }
 
 # indicator_name -> (expected_ticker, expected_tf)

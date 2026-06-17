@@ -29,6 +29,10 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   // Icon is direction-driven in getAlertTypeBadgeClasses: ⬆️ spring (long) /
   // ⬇️ upthrust (short). The ⬆️ here is the fallback when direction is absent.
   WYCKSWP: { textColor: 'text-fuchsia-500', icon: '⬆️', label: 'WYCKSWP' },
+  // quasimodo.pine — companion (TTS/push only, never trades). Icon is
+  // direction-driven in getAlertTypeBadgeClasses: ↗️ long / ↘️ short. The ↗️
+  // here is the fallback when direction is absent.
+  QM: { textColor: 'text-amber-500', icon: '↗️', label: 'QM' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }
@@ -56,10 +60,14 @@ export function getAlertTypeBadgeClasses(
   const isLong = direction === 'long' || direction === 'bullish'
   const isNeutral = direction === 'neutral'
 
-  // WYCKSWP reads as a matched directional pair: ⬆️ spring (long) / ⬇️ upthrust
-  // (short), driven by direction (not subtype) so all spring/test/terminal
-  // variants share the arrow of their side.
-  const icon = upperSource === 'WYCKSWP' ? (isLong ? '⬆️' : '⬇️') : info.icon
+  // WYCKSWP/QM read as matched directional pairs driven by direction (not
+  // subtype): WYCKSWP ⬆️/⬇️, QM ↗️/↘️ — distinct glyphs so the two companion
+  // reversal sources are visually separable.
+  const icon = upperSource === 'WYCKSWP'
+    ? (isLong ? '⬆️' : '⬇️')
+    : upperSource === 'QM'
+    ? (isLong ? '↗️' : '↘️')
+    : info.icon
 
   return {
     bgColor: isNeutral ? 'bg-slate-500/20' : isLong ? 'bg-green-500/20' : 'bg-red-500/20',

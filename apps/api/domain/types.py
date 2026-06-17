@@ -485,6 +485,11 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     level: float  # swept range edge (support for springs, resistance for upthrusts)
     terminal: bool  # True for the violent Terminal Shakeout / Upthrust variant
 
+    # QM fields — quasimodo.pine over-and-under reversals (companion notification
+    # source, TTS + push only). Shares tf/level/subtype above; level = the
+    # left-shoulder QM level. trigger is stored for analysis, not surfaced.
+    trigger: str  # "break" (broke the base) | "retrace" (tagged the QM level)
+
     # ADZX fields — PB Weighted AD zero-line cross (informational, TTS-only).
     line: str  # "weighted" | "unweighted" | "both" — which AD line(s) crossed
     weighted_ad: float  # weighted (histogram) AD value at the cross

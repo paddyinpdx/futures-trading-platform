@@ -14,8 +14,9 @@ import { Upload, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 // Sources kept visible under the "Show Trade Alerts Only" display filter. WYCKSWP
-// is a TTS/push companion (NOT a trade-opening source) but the operator wants it
-// in this view — display-only inclusion, never added to the backend trade path.
+// and QM are TTS/push companions (NOT trade-opening sources) but the operator
+// wants them in this view — display-only inclusion, never added to the backend
+// trade path.
 const TRADE_OPENING_SOURCES = new Set([
   'FVGREV',
   'FVGCBO',
@@ -23,6 +24,7 @@ const TRADE_OPENING_SOURCES = new Set([
   'HTFPVTSWP',
   'EMATAG',
   'WYCKSWP',
+  'QM',
 ])
 
 export function Alerts() {

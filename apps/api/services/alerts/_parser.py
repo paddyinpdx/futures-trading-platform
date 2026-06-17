@@ -1086,6 +1086,45 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     log_warning(f"WYCKSWP parse error: could not parse payload from {parts}")
                 return result  # Fully parsed
 
+            elif result["source"] == "QM" and len(p) >= 7:
+                # QM payload (after TVID extraction + trailing-JSON pop):
+                #   p[0]=TICKER, p[1]=DIR (long/short), p[2]=LABEL (spoken phrase),
+                #   p[3]=O, p[4]=H, p[5]=L, p[6]=C
+                #   trailing JSON: level (left-shoulder QM level), subtype (qm/deep),
+                #   trigger (break/retrace), tf ("5"/"15"/"30"/"60"/"240" — drives
+                #   push priority), head/base/head_ext_pts/retrace_bars (analysis), …
+                # quasimodo.pine over-and-under reversals. COMPANION notification
+                # source: NOT in TRADE_ALERT_SOURCES, so it never publishes
+                # TradeAlertStoredEvent / reaches the qualifier — handled by the
+                # dedicated TTS-only branch in handle_trade_alert. DIR is long/short
+                # on the wire; stored as bullish/bearish so the Alerts-page direction
+                # tint matches the other sources.
+                qm_dir = p[1].lower()
+                result["direction"] = "bullish" if qm_dir == "long" else "bearish"
+                result["pattern_type"] = str(trailing_meta.get("subtype") or "")
+                try:
+                    result["price"] = float(p[6])
+                    qm_meta: TradeAlertMetadataDict = {
+                        "side": qm_dir,
+                        "label": p[2],
+                        "subtype": str(trailing_meta.get("subtype") or ""),
+                        "trigger": str(trailing_meta.get("trigger") or ""),
+                        "tf": str(trailing_meta.get("tf") or ""),
+                        "alert_candle_open": float(p[3]),
+                        "alert_candle_high": float(p[4]),
+                        "alert_candle_low": float(p[5]),
+                        "alert_candle_close": float(p[6]),
+                    }
+                    lvl = trailing_meta.get("level")
+                    if isinstance(lvl, (int, float)):
+                        qm_meta["level"] = float(lvl)
+                    if tvid != "000000":
+                        qm_meta["tvid"] = tvid
+                    result["metadata"] = qm_meta
+                except (ValueError, TypeError):
+                    log_warning(f"QM parse error: could not parse payload from {parts}")
+                return result  # Fully parsed
+
             elif result["source"] == "TRC" and len(p) >= 3:
                 # TRC ("trend regime change") payload (after TVID extraction):
                 #   p[0]=TICKER, p[1]=DIR (bullish/bearish), p[2]=PRICE

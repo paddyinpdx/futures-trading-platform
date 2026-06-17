@@ -48,8 +48,11 @@ from utils.ticker import normalize_ticker
 from services.tts_preferences import tts_enabled, tts_key_for_source
 from services.tts_service import announce, select_icons
 from utils.tts_formatters import (
+    format_qm_for_push,
+    format_qm_for_tts,
     format_wyckswp_for_push,
     format_wyckswp_for_tts,
+    qm_push_priority,
     wyckswp_push_priority,
 )
 from constants.indicators import (
@@ -275,7 +278,7 @@ async def _handle_tts_only_display_alert(
     icons: str,
     db_pool,
 ) -> dict[str, str]:
-    """Companion-notification path for TTS_ONLY_DISPLAY_SOURCES (WYCKSWP).
+    """Companion-notification path for TTS_ONLY_DISPLAY_SOURCES (WYCKSWP, QM).
 
     Stores the alert in trade_alerts for Alerts-page visibility but with
     ``publish_event=False`` — so it NEVER publishes TradeAlertStoredEvent and
@@ -318,17 +321,30 @@ async def _handle_tts_only_display_alert(
     if not is_new:
         return {"action": "duplicate", "alert_id": str(alert_id)}
 
-    subtype = cast(str | None, metadata.get("subtype"))
     tf = cast(str | None, metadata.get("tf"))
     level = cast("float | None", metadata.get("level"))
 
-    if await tts_enabled(tts_key_for_source(source), ticker) and not in_quiet_window():
-        announce(format_wyckswp_for_tts(direction, subtype, tf), icons="💥")
+    # Per-source formatting for the companion reversals on this path: both are
+    # TF-priority driven but differ in payload (QM → trigger, minimal phrase;
+    # WYCKSWP → subtype/formation). A 3rd companion source would justify a
+    # source→(formatters, icon, priority) dispatch map — 2-way if/else fits today.
+    if source.upper() == "QM":
+        tts_text = format_qm_for_tts(direction, tf)
+        tts_icon = "🔄"
+        priority = qm_push_priority(tf)
+        push_title, push_body = format_qm_for_push(ticker, direction, tf, adjusted_price, level)
+    else:
+        subtype = cast(str | None, metadata.get("subtype"))
+        tts_text = format_wyckswp_for_tts(direction, subtype, tf)
+        tts_icon = "💥"
+        priority = wyckswp_push_priority(tf)
+        push_title, push_body = format_wyckswp_for_push(
+            ticker, direction, subtype, tf, adjusted_price, level
+        )
 
-    priority = wyckswp_push_priority(tf)
-    push_title, push_body = format_wyckswp_for_push(
-        ticker, direction, subtype, tf, adjusted_price, level
-    )
+    if await tts_enabled(tts_key_for_source(source), ticker) and not in_quiet_window():
+        announce(tts_text, icons=tts_icon)
+
     await send_push(
         push_title,
         push_body,
