@@ -477,7 +477,11 @@ if isFiveMin and barstate.islast and array.size(actPts) >= 2
     lastPt = array.get(actPts, array.size(actPts) - 1)
     if not na(avwapLbl)
         label.delete(avwapLbl)
-    avwapLbl := label.new(lastPt.index + 2, lastPt.price, "TRC AVWAP from " + (actDir == 1 ? "🐂 " : "🐻 ") + "regime change pivot", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
+    // lastPt.price is the AVWAP at the latest bar — ⚠️ when price sits on the
+    // failing side (below a long/lime AVWAP, above a short/red one).
+    wrongSideVwap = actDir == 1 ? close < lastPt.price : close > lastPt.price
+    avwapTxt = (wrongSideVwap ? "⚠️ " : "") + "TRC AVWAP from " + (actDir == 1 ? "🐂 " : "🐻 ") + "regime change pivot"
+    avwapLbl := label.new(lastPt.index + 2, lastPt.price, avwapTxt, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
 
 // Wrong-side shading: when a confirmed bar closes on the failing side of the active
 // line (below a long/lime line, above a short/red line) the bias is failing, so the
