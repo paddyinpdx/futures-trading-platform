@@ -555,7 +555,7 @@ export function AlertCard({ alert }: AlertCardProps) {
         )}
 
       {/* Trade Badge - shows trade status for qualified alerts */}
-      {/* Priority: 1. Skipped (skip reason), 2. Traded, 3. Error (qualified but no outcome) */}
+      {/* Priority: 1. Skipped, 2. Pending limit retrace, 3. Pending approval, 4. Pending LMT entry, 5. Traded, 6. Error (qualified but no outcome) */}
       {alert.trade_skip_reason === 'pending_retrace_limit'
         ? (
           <button
@@ -629,6 +629,21 @@ export function AlertCard({ alert }: AlertCardProps) {
             )}
           >
             <span className='text-yellow-400'>⚠</span> Trade (AR)
+          </button>
+        )
+        : alert.pending_entry
+        ? (
+          <button
+            onClick={() => hasQualTrace && setShowQualification(true)}
+            title='Approved — LMT entry order resting at IBKR, awaiting fill'
+            className={cn(
+              'px-2.5 py-1 rounded-full bg-sky-500/20 text-sky-700 dark:text-sky-400 border border-sky-500/30 text-xs font-bold whitespace-nowrap',
+              hasQualTrace
+                ? 'cursor-pointer hover:bg-sky-500/30 transition-colors'
+                : 'cursor-default',
+            )}
+          >
+            Trade (Pending)
           </button>
         )
         : (alert.has_trade || alert.traded)

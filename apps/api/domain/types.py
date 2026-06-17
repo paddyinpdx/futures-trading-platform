@@ -768,6 +768,8 @@ class TradeAlertWithQualification(TypedDict, total=False):
 
     # Computed fields (EXISTS checks)
     traded: bool
+    pending_approval: bool
+    pending_entry: bool
 
 
 class TradeAlertForBacktest(TypedDict, total=False):

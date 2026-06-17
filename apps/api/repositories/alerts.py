@@ -228,6 +228,11 @@ class AlertRepository(BaseRepository):
                     {traded_filter}
                       AND t.status = 'pending_approval'
                 ) as pending_approval,
+                EXISTS (
+                    SELECT 1 FROM keryx_trades t
+                    {traded_filter}
+                      AND t.status = 'pending'
+                ) as pending_entry,
                 -- For FVGREV alerts: resolve zone DB id from zone TVID
                 CASE WHEN a.source = 'FVGREV' AND a.zone_tvid IS NOT NULL THEN (
                     SELECT z.id FROM zones z

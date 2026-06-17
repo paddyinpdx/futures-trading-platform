@@ -1588,6 +1588,14 @@ class TradeAlertItem(BaseModel):
             "approval window and the operator has not yet approved)."
         ),
     )
+    pending_entry: Optional[bool] = Field(
+        default=False,
+        description=(
+            "True when the alert produced a trade that is currently in "
+            "'pending' status (operator approved, or a LMT entry was placed, "
+            "and the entry order is resting at IBKR awaiting fill)."
+        ),
+    )
     message: Optional[str] = Field(default=None, description="Alert message")
     alert_type: Optional[str] = Field(default=None, description="Alert type (trade/level)")
     timestamp: Optional[Any] = Field(default=None, description="Alert timestamp")

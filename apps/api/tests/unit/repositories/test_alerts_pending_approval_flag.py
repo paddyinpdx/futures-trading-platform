@@ -1,11 +1,12 @@
-"""Repo + response-model round-trip for the AR alert-side flag.
+"""Repo + response-model round-trip for the AR / pending-entry alert flags.
 
 Pins three things that have to stay in sync, end-to-end, to render the
-"⚠ Trade (AR)" badge on the Alerts page:
+"⚠ Trade (AR)" and "Trade (Pending)" badges on the Alerts page:
 
-  1. The repo SQL emits a `pending_approval` boolean alongside `traded`.
-  2. The router formatter passes it through with the right field name.
-  3. The `TradeAlertItem` Pydantic response model accepts the new field.
+  1. The repo SQL emits `pending_approval` + `pending_entry` booleans
+     alongside `traded`.
+  2. The router formatter passes them through with the right field names.
+  3. The `TradeAlertItem` Pydantic response model accepts the new fields.
 
 The third point regressed once already (extra="forbid" rejected the new
 field at response-validation time). This test exists specifically to
@@ -89,6 +90,22 @@ class TestAlertPendingApprovalRoundTrip:
         )
 
     @pytest.mark.asyncio
+    async def test_repo_emits_pending_entry_true_for_linked_pending_trade(self, db):
+        alert_id = await _insert_alert_with_qual_and_trade(db, trade_status="pending")
+        repo = AlertRepository(db)
+        rows = await repo.get_trade_alerts(limit=100, offset=0)
+        ours = [r for r in rows if str(r["id"]) == str(alert_id)]
+        assert len(ours) == 1, f"alert {alert_id} not in repo result (got {len(rows)} rows)"
+        row = ours[0]
+        assert row["pending_entry"] is True, (
+            f"repo SQL must set pending_entry=True for linked pending (resting LMT) trade; "
+            f"got {row.get('pending_entry')!r}"
+        )
+        # A resting entry is neither traded (open/closed) nor pending_approval.
+        assert row["traded"] is False
+        assert row["pending_approval"] is False
+
+    @pytest.mark.asyncio
     async def test_repo_emits_pending_approval_false_for_linked_open_trade(self, db):
         alert_id = await _insert_alert_with_qual_and_trade(db, trade_status="open")
         repo = AlertRepository(db)
@@ -149,4 +166,23 @@ class TestAlertPendingApprovalRoundTrip:
             f"TradeAlertItem.pending_approval must round-trip from repo through formatter; "
             f"got {item.pending_approval!r}"
         )
+        assert item.has_trade is False
+        assert item.pending_entry is False
+
+    @pytest.mark.asyncio
+    async def test_format_and_pydantic_round_trip_with_pending_entry(self, db):
+        """Same extra="forbid" guard for the resting-LMT 'pending' status."""
+        alert_id = await _insert_alert_with_qual_and_trade(db, trade_status="pending")
+        repo = AlertRepository(db)
+        rows = await repo.get_trade_alerts(limit=100, offset=0)
+        ours = [r for r in rows if str(r["id"]) == str(alert_id)]
+        assert len(ours) == 1
+        formatted = _format_trade_alert(dict(ours[0]))
+
+        item = TradeAlertItem(**formatted)
+        assert item.pending_entry is True, (
+            f"TradeAlertItem.pending_entry must round-trip from repo through formatter; "
+            f"got {item.pending_entry!r}"
+        )
+        assert item.pending_approval is False
         assert item.has_trade is False
