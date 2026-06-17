@@ -1,5 +1,5 @@
 //@version=6
-import paddyinpdx/PBUtilsLib/84 as utils
+import paddyinpdx/PBUtilsLib/86 as utils
 indicator('PB Pivot Reversal', overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500)
 
 // ============================================================================
@@ -33,9 +33,6 @@ reclaimWindowInput  = input.int(180, 'Reclaim Window (minutes)', minval = 1, max
 maxRunInput         = input.float(200.0, 'Sweep Run Invalidation (MNQ pts)', minval = 10, group = 'Reversal Detection', tooltip = 'If price runs this far past the swept pivot at ANY pre-confirm point, the candidate is invalidated permanently — a genuine breakout, not a failed sweep — regardless of any later reclaim, in MNQ points (scaled ÷2.5 to MES). Doubles as the max risk bound (the stop sits at the sweep extreme, which can never exceed this).')
 tradeDirection = input.string('Both', 'Trade Direction', options = ['Both', 'Longs only', 'Shorts only'], group = 'Reversal Detection', tooltip = 'Which HTFPVTSWP reversals can confirm + fire. Both (default) = either side; Longs only = pivot-low sweeps (long setups) only; Shorts only = pivot-high sweeps (short setups) only. Like LRC (and unlike fvg, where Trade Direction filters only the simulated take), this gates alert emission — a filtered side fires no HTFPVTSWP webhook at all. Shared Trade Direction concept across the fvg / LRC / pivot indicators.')
 alertOnPending    = input.bool(true, 'Fire pending alert on setup', group = 'Reversal Detection')
-allowReentryInput      = input.bool(false, 'Re-arm after stop (measured re-entry)', group = 'Reversal Detection', tooltip = 'After a fired reversal closes, keep watching the swept pivot: re-arm the SAME level once price reclaims back through it within the re-entry window AND the reclaim travels at least as far past the pivot as the prior overshoot above it (a measured failed re-test). On re-arm reclaim is pre-latched, but a fresh structure break still gates the re-fire. Bounded by Max re-entries; the counter resets on any brand-new sweep. DEFAULT OFF: re-arming the same level after a stop re-feeds chop (the whiplash); leave off unless you want the measured re-test.')
-reentryWindowBarsInput = input.int(12, 'Re-entry window (bars)', minval = 1, group = 'Reversal Detection', tooltip = 'How many chart bars after a fired trade closes the measured reclaim has to complete before the re-entry watch expires.')
-maxReentriesInput      = input.int(1, 'Max re-entries per pivot', minval = 1, group = 'Reversal Detection', tooltip = 'Cap on how many times a single swept pivot can re-arm after stop-outs before it is retired.')
 
 // ---- Trade Management ----
 slPoints     = input.float(130, 'Stop Loss (pts)', minval = 5, step = 5, group = 'Trade Management', tooltip = 'Fixed stop distance for the simulated HTFPVTSWP trade, in MNQ points (scaled ÷2.5 to MES). Seeded from LRCTAG. MEASUREMENT ONLY — the webhook payload still carries the extreme-anchored stop Keryx resolves from.')
@@ -50,18 +47,11 @@ showTable         = input.bool(false, 'Show Status Table', group = 'Display')
 tablePosInput     = input.string('Top Right', 'Main Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Display')
 showHistAlerts = input.bool(false, 'Show Historical Alerts', group = 'Display', tooltip = 'Add a second table listing the last 20 confirmed HTFPVTSWP reversals (time · direction@entry · TVID), newest first. Meant for the 1m chart, where the reversal feed is complete — the history is incomplete/unreliable on 1H+ charts for the same reason the outcome markers are (the 1m sub-bar feed is truncated above 1m).')
 histTablePosInput = input.string('Bottom Right', 'History Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Display')
-showOutcomeMarkers = input.bool(true, 'Show Outcome Markers', group = 'Display', tooltip = 'Per-sweep episode visuals AT the swept-pivot level (no dot above the bar): a LINE through the pivot + a small △/▽ icon, both evolving as the setup resolves. HOVER the icon to read the episode log (every lifecycle line — what happened and why it did/didn’t fire). The LINE (always dotted) encodes DIRECTION: green = long (pivot-low sweep), red = short (pivot-high sweep), light-blue = swept but no-trade (rejected: opposing break / cap / window expiry). It extends right while the episode is live and caps at the close/rejection bar. The TRIANGLE color encodes OUTCOME: dir-color while collecting/open → GREEN on a winning close, RED on a losing close (realized gauge P&L); light-blue if rejected. So line = long/short/no-trade, triangle = win/loss. Glyph △ = long, ▽ = short. Every swept pivot gets one — a 1H sweep dot can be drilled to here.')
+showOutcomeMarkers = input.bool(true, 'Show Outcome Markers', group = 'Display', tooltip = 'Per-sweep episode visuals AT the swept-pivot level (no dot above the bar): a LINE through the pivot + a small △/▽ icon, both evolving as the setup resolves. HOVER the icon to read the episode log (every lifecycle line — what happened and why it did/didn’t fire). The LINE (always dotted) encodes DIRECTION: green = long (pivot-low sweep), red = short (pivot-high sweep), light-blue = swept but no-trade (rejected: cap / window expiry). It extends right while the episode is live and caps at the close/rejection bar. The TRIANGLE color encodes OUTCOME: dir-color while collecting/open → GREEN on a winning close, RED on a losing close (realized gauge P&L); light-blue if rejected. So line = long/short/no-trade, triangle = win/loss. Glyph △ = long, ▽ = short. Every swept pivot gets one — a 1H sweep dot can be drilled to here.')
 
 upcol = color.green
 dncol = color.red
 
-// ---- Structure confirm (configurable market-structure gate on the kernel confirm) ----
-requireStructInput  = input.bool(true, 'Require structure confirm', group = 'Reversal Detection', tooltip = 'Require a same-direction market-structure break (CHoCH/BOS) beyond the swept pivot — below for a short, above for a long — as one of the two trigger criteria. The trade fires once BOTH this AND the EMA criterion (N closes beyond the 8-EMA) hold within the window, in either order; a break that prints during the turn, before the reclaim arms, still counts. Off = the reclaim itself is the structural criterion (pure EMA + reclaim).')
-acceptChochInput    = input.bool(true,  'CHoCH / MSS confirms', group = 'Reversal Detection', tooltip = 'A Change-of-Character (a structure break AGAINST the prior trend — the classic reversal break) satisfies the gate. An MSS is just a displaced CHoCH, so it counts here too; the MSS-vs-CHoCH distinction is chart-label only, not a separate gate.')
-acceptBosInput      = input.bool(true, 'BOS confirms', group = 'Reversal Detection', tooltip = 'A Break-of-Structure (a continuation break WITH the new direction) also satisfies the gate. Looser — catches setups where structure already flipped earlier and is now breaking its own lows/highs.')
-structScaleInput    = input.string('either', 'Structure scale', options = ['internal', 'swing', 'either'], group = 'Reversal Detection', tooltip = 'Which scale the break is read at. internal (responsive, short length) fires near the reversal; swing (stronger, longer length) is higher-conviction but later; either accepts a break at either scale (loosest).')
-structBufferInput   = input.float(60, 'Structure buffer (MNQ pts)', minval = 0, step = 5, group = 'Reversal Detection', tooltip = 'How far PAST the swept pivot the structure break is still allowed to confirm, in MNQ points (scaled ÷2.5 to MES). The structural criterion wants the break beyond the swept level (below for a short / above for a long), but a break that confirms a hair on the wrong side of the exact pivot (e.g. a BOS closing 1pt above a swept high) should still count. Default 60 gives that slack; 0 = strict (must close strictly beyond the pivot).')
-structMaxDistInput  = input.float(100, 'Structure break range (MNQ pts)', minval = 0, step = 5, group = 'Reversal Detection', tooltip = 'Max distance from the swept pivot, IN THE REVERSAL DIRECTION, at which the structure break may still confirm, in MNQ points (scaled ÷2.5 to MES). Caps how far the move can run before structure latches — a break that only confirms hundreds of points past the pivot (price already extended) is a momentum entry, not a reversal at the level, so it does not count. Default 100; 0 = no cap.')
 chochInternalLen    = input.int(5, 'Internal structure length', minval = 2, group = 'Reversal Detection')
 chochSwingLen       = input.int(7, 'Swing structure length', minval = 2, group = 'Reversal Detection')
 
@@ -90,9 +80,9 @@ kRejMaxOppWick  = input.float(0.20, 'Max Opposite Wick / Range', minval = 0.0, m
 kRejMinWickMnq  = input.float(20.0, 'Min Rejection Wick (MNQ pts)', minval = 0.0, step = 0.5, group = 'Rejection Candle (SFP)', tooltip = 'Absolute floor on the rejection wick, in MNQ points (scaled ÷2.5 to MES). Mirrors the noteworthy-candles PIN wick floor.')
 requireRejClose = input.bool(true, 'Require close back through swept level', group = 'Rejection Candle (SFP)', tooltip = 'When on (default), the bar must CLOSE back on the original side of the swept level (below a swept high / above a swept low) — the failed-breakout (SFP) confirmation. Off = geometry alone on the sweeping bar.')
 
-// ---- Market structure visuals (BOS / CHoCH / MSS) — same engine that drives the gate ----
-showStructure      = input.bool(true, 'Show market structure (BOS/CHoCH/MSS)', group = 'Display', tooltip = 'Draw BOS / CHoCH / MSS lines + labels from the shared SMC engine, for both internal and swing structure. A CHoCH whose break candle is displaced (the MSS test) is labelled MSS. Uses the SAME internal/swing lengths as the Structure Confirm gate above — what you see is what the gate latches on. Visual only; does not affect detection or emitted alerts.')
-structConfluence   = input.bool(false, 'Internal confluence filter', group = 'Reversal Detection', tooltip = 'When on, an internal BOS/CHoCH only counts when the breaking candle wick confluence agrees with the direction. NOTE: this also feeds the Structure Confirm gate (internal CHoCH), since both read the one engine.')
+// ---- Market structure visuals (BOS / CHoCH / MSS) — visuals only ----
+showStructure      = input.bool(true, 'Show market structure (BOS/CHoCH/MSS)', group = 'Display', tooltip = 'Draw BOS / CHoCH / MSS lines + labels from the shared SMC engine, for both internal and swing structure. A CHoCH whose break candle is displaced (the MSS test) is labelled MSS. Visual only; does not affect detection or emitted alerts.')
+structConfluence   = input.bool(false, 'Internal confluence filter', group = 'Reversal Detection', tooltip = 'When on, an internal BOS/CHoCH only counts when the breaking candle wick confluence agrees with the direction.')
 showStructInternal = input.bool(true, 'Show internal structure', group = 'Display')
 showStructSwing    = input.bool(true, 'Show swing structure', group = 'Display')
 showStructBull     = input.bool(true, 'Show bullish breaks', group = 'Display')
@@ -124,8 +114,6 @@ pointScale = isNQ ? 1.0 : 1 / 2.5
 // MNQ-base inputs, scaled ÷2.5 to MES (MES moves ~1/2.5 the points for the same %
 // move). Matches fvg / LRC's pts convention.
 maxRunPts        = maxRunInput * pointScale
-structBufferPts  = structBufferInput * pointScale
-structMaxDistPts = structMaxDistInput * pointScale
 gSlPtsEff        = slPoints * pointScale
 gTpPtsEff        = tpPoints * pointScale
 gBePtsEff        = beAfterInput * pointScale
@@ -138,40 +126,19 @@ sweepWindowMs = reclaimWindowInput * 60 * 1000
 htfLblOffMs      = 2 * timeframe.in_seconds() * 1000
 htfSweptExtraMs  = 3 * timeframe.in_seconds() * 1000
 
-// Structure confirm (CHoCH / MSS) — global scope so the ta.* inside market_structure
-// + ta.atr run on every bar (the kernel block below is gated by barstate.isconfirmed,
-// which would read ta.* inconsistently). chartEma8 is also hoisted here for the same
-// reason (CW10003). ONE market_structure call drives BOTH the gate (CHoCH flags below)
-// AND the visuals (the _ms* swing/BOS data) — so what's drawn is exactly what gates.
+// Market structure + EMA — global scope so the ta.* inside market_structure + ta.atr
+// run on every bar (the kernel block below is gated by barstate.isconfirmed, which would
+// read ta.* inconsistently). chartEma8 is hoisted here for the same reason (CW10003).
+// market_structure drives the _ms* swing/BOS VISUALS and the frozen-base counter-swing
+// reference (_msTrailUp/_msTrailDn); it no longer gates detection.
 chartEma8 = ta.ema(close, emaLenInput)
 [_msTrend, _msITrend, _msTop, _msBtm, _msTopX, _msTopY, _msBtmX, _msBtmY, _msITopX, _msITopY, _msIBtmX, _msIBtmY, _msTrailUp, _msTrailUpX, _msTrailDn, _msTrailDnX, _msTxtTop, _msTxtBtm, msBullBos, msBullChoch, msBearBos, msBearChoch, msBullIBos, msBullIChoch, msBearIBos, msBearIChoch] = utils.market_structure(chochSwingLen, chochInternalLen, structConfluence)
-bullIChoch = msBullIChoch
-bearIChoch = msBearIChoch
-bullSChoch = msBullChoch
-bearSChoch = msBearChoch
 msAtr = ta.atr(14)
 // MSS displacement test: a CHoCH break is MSS-grade when its candle is impulsive
 // (body > mult×ATR and body/range ≥ ratio). Drives the chart MSS label AND the
 // Chart MSS label only (a CHoCH whose break candle is displaced renders as MSS) —
 // not a gate, so the thresholds are hardcoded.
 isDisplaced = utils.displacement(msAtr, 0.3, 0.2)
-// CHoCH + BOS per the selected scale.
-bullChochRaw = structScaleInput == 'internal' ? bullIChoch : structScaleInput == 'swing' ? bullSChoch : (bullIChoch or bullSChoch)
-bearChochRaw = structScaleInput == 'internal' ? bearIChoch : structScaleInput == 'swing' ? bearSChoch : (bearIChoch or bearSChoch)
-bullBosRaw   = structScaleInput == 'internal' ? msBullIBos : structScaleInput == 'swing' ? msBullBos  : (msBullIBos or msBullBos)
-bearBosRaw   = structScaleInput == 'internal' ? msBearIBos : structScaleInput == 'swing' ? msBearBos  : (msBearIBos or msBearBos)
-// Gate "hit" = an enabled break type fires this bar (same direction). A CHoCH counts
-// whether or not it's displaced (MSS = a displaced CHoCH = still a CHoCH).
-bullStructHit = (acceptChochInput and bullChochRaw) or (acceptBosInput and bullBosRaw)
-bearStructHit = (acceptChochInput and bearChochRaw) or (acceptBosInput and bearBosRaw)
-
-// Log accepted same-direction breaks. The structural criterion itself is latched in the
-// episode-spanning block in §9 (watch OR armed phase) — a break that prints during the
-// TURN, before the reclaim arms, still counts toward the trigger.
-if bullStructHit and enableLogging
-    log.info('>>> STRUCT-HIT bull (accepted break) at ' + str.format_time(time, 'MM/dd HH:mm', TIMEZONE))
-if bearStructHit and enableLogging
-    log.info('>>> STRUCT-HIT bear (accepted break) at ' + str.format_time(time, 'MM/dd HH:mm', TIMEZONE))
 
 // Simulated-trade layer — one container the consumer owns; pends fill next bar at alertEntry.
 var utils.Gauge g = utils.new_gauge()
@@ -288,7 +255,7 @@ f_om_set(label lb, string txt, color txtcol, string tip = na) =>
 
 // ============================================================================
 // MARKET STRUCTURE VISUALS (BOS / CHoCH / MSS) — ported from fvg.pine, fed by the
-// same market_structure() call that drives the gate. A CHoCH on a displaced break
+// same market_structure() call (visuals only). A CHoCH on a displaced break
 // bar (the MSS test) renders as "MSS"; an undisplaced CHoCH as "CHoCH"; a
 // continuation break as "BOS". Visual only.
 // ============================================================================
@@ -453,39 +420,15 @@ var float bearSetupBase = na
 var float bullSetupBase = na
 
 // Window + criteria-set trigger state. emaStreak = consecutive closes beyond the 8-EMA,
-// tracked EVERY bar as a current state (resets on a close back across). structLatched /
-// reclaimLatched = the structural / reclaim criteria, each latched the bar it's first met
-// — any order, anywhere in the window. armDeadline = window expiry (sweep + sweepWindowMs).
+// tracked EVERY bar as a current state (resets on a close back across). reclaimLatched =
+// the reclaim criterion, latched the bar it's first met — any order within the window.
+// armDeadline = window expiry (sweep + sweepWindowMs).
 var int   bearEmaStreak      = 0
-var bool  bearStructLatched  = false
 var bool  bearReclaimLatched = false
 var int   bearArmDeadline    = na
 var int   bullEmaStreak      = 0
-var bool  bullStructLatched  = false
 var bool  bullReclaimLatched = false
 var int   bullArmDeadline    = na
-
-// Measured re-entry watch (post-close): a fired pivot stays watched so a measured failed
-// re-test (reclaim depth ≥ prior overshoot, within reentryWindowBars) re-arms the SAME level.
-// Independent of the episode (OmPhase) — lives while OmPhase is 0. See §9b.
-var bool  bearReentryWatch     = false
-var float bearReentryPivot     = na
-var int   bearReentryUntilBar  = na
-var float bearReentryOvershoot = na
-var int   bearReentryCount     = 0
-var bool  bullReentryWatch     = false
-var float bullReentryPivot     = na
-var int   bullReentryUntilBar  = na
-var float bullReentryOvershoot = na
-var int   bullReentryCount     = 0
-
-// Per-episode re-entry flag (persists for the live episode, unlike the loop-local
-// *ArmIsReentry). A re-entry is a continuation re-short — price has, by construction,
-// already given back ≥ the overshoot below/above the pivot — so the structure-break
-// distance cap (structMaxDist, measured from the pivot) must NOT gate it; the struct
-// break confirms wherever the continuation breaks.
-var bool  bearEpisodeReentry = false
-var bool  bullEpisodeReentry = false
 
 // Per-episode id (minted at watch-open / immediate-arm) that threads every lifecycle log
 // + the fire-marker tooltip for one sweep→watch→arm→fire/reject episode. Distinct from the
@@ -616,8 +559,6 @@ if barstate.isconfirmed
             float bullArmPivot    = na
             float bullArmExtreme  = na
             int   bullArmPivotTime = na
-            bool  bearArmIsReentry = false
-            bool  bullArmIsReentry = false
 
             // ---- Single-bar rejection geometry (shooting star / hammer) ----
             // Bar-level shape, evaluated per swept pivot in the loop below so it only
@@ -680,50 +621,13 @@ if barstate.isconfirmed
                                 bearArmExtreme   := bHigh
                                 bearArmPivotTime := p.detect_time
                                 bearEpisodeId    := utils.generate_tvid()
-                                bearReentryCount := 0
-                                bearReentryWatch := false
                             if not p.is_high and allowBull and (bullOmPhase != 1 or p.price < bullSetupSwept)
                                 bullArmNow       := true
                                 bullArmPivot     := p.price
                                 bullArmExtreme   := bLow
                                 bullArmPivotTime := p.detect_time
                                 bullEpisodeId    := utils.generate_tvid()
-                                bullReentryCount := 0
-                                bullReentryWatch := false
 
-
-            // ---- §9b measured re-entry watch — re-arm a fired pivot on a measured failed re-test ----
-            // A fired episode's swept pivot stays watched (OmPhase already 0). Overshoot = the peak
-            // distance price ran past the pivot; it freezes once price drops back through. Re-arm the
-            // SAME level when price reclaims (close back through) AND the reclaim reaches at least the
-            // overshoot past the pivot, within reentryWindowBars. A fresh same-bar sweep wins (not
-            // *ArmNow guard). The ARM block pre-latches reclaim for a re-entry; structure must re-break.
-            if bearReentryWatch and not bearArmNow
-                bearReentryOvershoot := math.max(nz(bearReentryOvershoot, 0.0), bHigh - bearReentryPivot)
-                if bClose < bearReentryPivot and bearReentryOvershoot > 0 and bearReentryPivot - bLow >= bearReentryOvershoot and allowBear
-                    bearArmNow       := true
-                    bearArmIsReentry := true
-                    bearArmPivot     := bearReentryPivot
-                    bearArmExtreme   := bearReentryPivot + bearReentryOvershoot
-                    bearArmPivotTime := bearSweptPivotTime
-                    bearEpisodeId    := utils.generate_tvid()
-                    bearReentryCount := bearReentryCount + 1
-                    bearReentryWatch := false
-                else if bar_index > bearReentryUntilBar
-                    bearReentryWatch := false
-            if bullReentryWatch and not bullArmNow
-                bullReentryOvershoot := math.max(nz(bullReentryOvershoot, 0.0), bullReentryPivot - bLow)
-                if bClose > bullReentryPivot and bullReentryOvershoot > 0 and bHigh - bullReentryPivot >= bullReentryOvershoot and allowBull
-                    bullArmNow       := true
-                    bullArmIsReentry := true
-                    bullArmPivot     := bullReentryPivot
-                    bullArmExtreme   := bullReentryPivot - bullReentryOvershoot
-                    bullArmPivotTime := bullSweptPivotTime
-                    bullEpisodeId    := utils.generate_tvid()
-                    bullReentryCount := bullReentryCount + 1
-                    bullReentryWatch := false
-                else if bar_index > bullReentryUntilBar
-                    bullReentryWatch := false
 
             // ---- §9 build the episode — the sweep opened the criteria window ----
             // Far edge = pivot ± maxRun (the wide hard cap); the stop is resolved extreme-
@@ -754,16 +658,14 @@ if barstate.isconfirmed
                 bearSetupArmBar      := bar_index
                 bearOmPhase   := 1
                 bearArmDeadline   := bTime + sweepWindowMs
-                bearStructLatched  := false
-                bearReclaimLatched := bearArmIsReentry
-                bearEpisodeReentry := bearArmIsReentry
+                bearReclaimLatched := false
                 if showOutcomeMarkers
                     if bearArmReanchor
                         bearOmLabel := f_del_label(bearOmLabel)
                         bearEpisodeLine := f_del_line(bearEpisodeLine)
                     bearOmLabel := label.new(bar_index, bearArmPivot, '▽', color = na, textcolor = dncol, style = label.style_label_down, size = size.large)
                     bearEpisodeLine := line.new(bar_index, bearArmPivot, bar_index + 1, bearArmPivot, color = color.new(dncol, 40), width = 2, style = line.style_dotted, extend = extend.right)
-                bearEpisodeLog := ev(na, bearOmLabel, '>>> ' + (bearArmIsReentry ? 'RE-ARM' : 'ARM') + ' bear at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' pivot=' + fp(bearArmPivot) + ' cap=' + fp(bearFar) + ' lookExtreme=' + fp(bearSetupLookExtreme) + (bearArmIsReentry ? ' [measured re-entry ' + str.tostring(bearReentryCount) + ': price reclaimed back below the swept pivot AND gave back ≥ the ' + fp(bearSetupLookExtreme - bearArmPivot) + 'pt overshoot — a measured failed re-test, so reclaim is pre-latched; a fresh bearish structure break still gates the re-fire]' : '') + '  (▽ = short reversal setup at a swept pivot high — solid red ▼ once it fires a trade, aqua ▼ if the setup was rejected / no trade)', bearEpisodeId)
+                bearEpisodeLog := ev(na, bearOmLabel, '>>> ' + 'ARM' + ' bear at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' pivot=' + fp(bearArmPivot) + ' cap=' + fp(bearFar) + ' lookExtreme=' + fp(bearSetupLookExtreme) + '  (▽ = short reversal setup at a swept pivot high — solid red ▼ once it fires a trade, aqua ▼ if the setup was rejected / no trade)', bearEpisodeId)
             if bullArmNow
                 bullArmReanchor = bullOmPhase == 1
                 bullNear = bullArmPivot
@@ -787,64 +689,46 @@ if barstate.isconfirmed
                 bullSetupArmBar      := bar_index
                 bullOmPhase   := 1
                 bullArmDeadline   := bTime + sweepWindowMs
-                bullStructLatched  := false
-                bullReclaimLatched := bullArmIsReentry
-                bullEpisodeReentry := bullArmIsReentry
+                bullReclaimLatched := false
                 if showOutcomeMarkers
                     if bullArmReanchor
                         bullOmLabel := f_del_label(bullOmLabel)
                         bullEpisodeLine := f_del_line(bullEpisodeLine)
                     bullOmLabel := label.new(bar_index, bullArmPivot, '△', color = na, textcolor = upcol, style = label.style_label_up, size = size.large)
                     bullEpisodeLine := line.new(bar_index, bullArmPivot, bar_index + 1, bullArmPivot, color = color.new(upcol, 40), width = 2, style = line.style_dotted, extend = extend.right)
-                bullEpisodeLog := ev(na, bullOmLabel, '>>> ' + (bullArmIsReentry ? 'RE-ARM' : 'ARM') + ' bull at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' pivot=' + fp(bullArmPivot) + ' cap=' + fp(bullFar) + ' lookExtreme=' + fp(bullSetupLookExtreme) + (bullArmIsReentry ? ' [measured re-entry ' + str.tostring(bullReentryCount) + ': price reclaimed back above the swept pivot AND gave back ≥ the ' + fp(bullArmPivot - bullSetupLookExtreme) + 'pt overshoot — a measured failed re-test, so reclaim is pre-latched; a fresh bullish structure break still gates the re-fire]' : '') + '  (△ = long reversal setup at a swept pivot low — solid green ▲ once it fires a trade, aqua ▲ if the setup was rejected / no trade)', bullEpisodeId)
+                bullEpisodeLog := ev(na, bullOmLabel, '>>> ' + 'ARM' + ' bull at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' pivot=' + fp(bullArmPivot) + ' cap=' + fp(bullFar) + ' lookExtreme=' + fp(bullSetupLookExtreme) + '  (△ = long reversal setup at a swept pivot low — solid green ▲ once it fires a trade, aqua ▲ if the setup was rejected / no trade)', bullEpisodeId)
 
-            // ---- §9 criteria latches (within the window, any order) ----
-            // Each enabled criterion latches the bar it's first met — order-independent (EMA
-            // is the global streak above; structure + reclaim latch here). Reclaim = a PLAIN
-            // close back through the swept pivot (no dynamic buffer); structure additionally
-            // needs a same-dir CHoCH/BOS. A pivot retake no longer ends the episode — only an
-            // opposing break / cap / timer does (the trigger block). The look-extreme (stop
-            // anchor) extends in the trigger.
+            // ---- §9 criteria latch (within the window) ----
+            // Reclaim latches the bar it's first met (EMA is the global streak above). Reclaim
+            // = a PLAIN close back through the swept pivot (no dynamic buffer). A pivot retake
+            // no longer ends the episode — only a run past the cap or the window timer does
+            // (the trigger block). The look-extreme (stop anchor) extends in the trigger.
             if bearOmPhase == 1 and not na(bearSetupSwept)
-                if requireStructInput and bearStructHit and not bearStructLatched and bClose < bearSetupSwept + structBufferPts and (structMaxDistPts <= 0 or bearEpisodeReentry or bClose > bearSetupSwept - structMaxDistPts)
-                    bearStructLatched := true
-                    bearEpisodeLog := ev(bearEpisodeLog, bearOmLabel, '>>> STRUCT-LATCH bear (break below swept pivot ' + fp(bearSetupSwept) + ', +' + fp(structBufferPts) + ' buf / ' + fp(structMaxDistPts) + ' range) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bearEpisodeId)
                 if requireReclaimInput and not bearReclaimLatched and bClose < bearSetupSwept
                     bearReclaimLatched := true
                     bearEpisodeLog := ev(bearEpisodeLog, bearOmLabel, '>>> RECLAIM-LATCH bear (close ' + fp(bClose) + ' < swept pivot ' + fp(bearSetupSwept) + ') at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bearEpisodeId)
             if bullOmPhase == 1 and not na(bullSetupSwept)
-                if requireStructInput and bullStructHit and not bullStructLatched and bClose > bullSetupSwept - structBufferPts and (structMaxDistPts <= 0 or bullEpisodeReentry or bClose < bullSetupSwept + structMaxDistPts)
-                    bullStructLatched := true
-                    bullEpisodeLog := ev(bullEpisodeLog, bullOmLabel, '>>> STRUCT-LATCH bull (break above swept pivot ' + fp(bullSetupSwept) + ', -' + fp(structBufferPts) + ' buf / ' + fp(structMaxDistPts) + ' range) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bullEpisodeId)
                 if requireReclaimInput and not bullReclaimLatched and bClose > bullSetupSwept
                     bullReclaimLatched := true
                     bullEpisodeLog := ev(bullEpisodeLog, bullOmLabel, '>>> RECLAIM-LATCH bull (close ' + fp(bClose) + ' > swept pivot ' + fp(bullSetupSwept) + ') at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bullEpisodeId)
 
-            // ---- BULL trigger (criteria set; pivot-low sweep → long) ----
-            // Collecting episode (OmPhase 1). FIRE when every ENABLED criterion holds at
-            // once: EMA met AND (reclaim off or reclaimLatched) AND (structure off or
-            // structLatched) — any order. An opposing bear break, a run past the cap, or the
-            // window timer ends it. Entry = the firing bar's close; stop = extreme-anchored.
+            // ---- BULL trigger (pivot-low sweep → long) ----
+            // Collecting episode (OmPhase 1). FIRE when the primary trigger (EMA-flip or
+            // frozen-base break) holds AND (reclaim off or reclaimLatched). A run past the cap
+            // or the window timer ends it. Entry = the firing bar's close; stop = extreme-anchored.
             if bullOmPhase == 1
                 bullSetupLookExtreme := na(bullSetupLookExtreme) ? bLow : math.min(bullSetupLookExtreme, bLow)
                 bullEmaMet = bullEmaStreak >= setupClosesInput
                 bullBaseBreak = revEntryModeInput == 'Frozen-base break' and not na(bullSetupBase) and bClose >= bullSetupBase + breakDepthPts
                 bullPrimaryMet = revEntryModeInput == 'EMA flip' ? bullEmaMet : bullBaseBreak
-                if bearStructHit
-                    array.clear(revBullZones)
-                    bullState.dir := 0
-                    bullOmPhase := 0
-                    f_om_set(bullOmLabel, '▲', OM_BLUE)
-                    bullEpisodeLine := f_rej_line(bullEpisodeLine)
-                    bullEpisodeLog := ev(bullEpisodeLog, bullOmLabel, '>>> OPPOSING-RESET bull (rejected — an opposing bearish CHoCH/BOS reset the window) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bullEpisodeId)
-                else if not na(bullSetupFarEdge) and bLow <= bullSetupFarEdge
+                if not na(bullSetupFarEdge) and bLow <= bullSetupFarEdge
                     array.clear(revBullZones)
                     bullState.dir := 0
                     bullOmPhase := 0
                     f_om_set(bullOmLabel, '▲', OM_BLUE)
                     bullEpisodeLine := f_rej_line(bullEpisodeLine)
                     bullEpisodeLog := ev(bullEpisodeLog, bullOmLabel, '>>> CAP-INVALIDATE bull (rejected — ran past the max-run cap ' + fp(bullSetupFarEdge) + ' before triggering, a real breakdown not a reversal) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bullEpisodeId)
-                else if bullPrimaryMet and (not requireReclaimInput or bullReclaimLatched) and (not requireStructInput or bullStructLatched)
+                else if bullPrimaryMet and (not requireReclaimInput or bullReclaimLatched)
                     bullState.dir := 0
                     bullState.alertActive := true
                     bullState.alertEntry := bClose
@@ -871,7 +755,7 @@ if barstate.isconfirmed
                     array.push(omPendLines, bullEpisodeLine)
                     bullOmPhase := 2
                     bullPend := true
-                    bullEpisodeLog := ev(bullEpisodeLog, bullOmLabel, '>>> FIRE bull entry=' + fp(bullState.alertEntry) + ' extreme=' + fp(bullState.alertExtreme) + ' trigger=' + revEntryModeInput + (revEntryModeInput == 'EMA flip' ? ' emaStreak=' + str.tostring(bullEmaStreak) : ' base=' + (na(bullSetupBase) ? 'na' : fp(bullSetupBase)) + '+' + fp(breakDepthPts)) + ' structLatched=' + str.tostring(bullStructLatched) + ' id=' + bullAlertId, bullEpisodeId)
+                    bullEpisodeLog := ev(bullEpisodeLog, bullOmLabel, '>>> FIRE bull entry=' + fp(bullState.alertEntry) + ' extreme=' + fp(bullState.alertExtreme) + ' trigger=' + revEntryModeInput + (revEntryModeInput == 'EMA flip' ? ' emaStreak=' + str.tostring(bullEmaStreak) : ' base=' + (na(bullSetupBase) ? 'na' : fp(bullSetupBase)) + '+' + fp(breakDepthPts)) + ' id=' + bullAlertId, bullEpisodeId)
                     array.clear(revBullZones)
                 else if bTime > bullArmDeadline
                     array.clear(revBullZones)
@@ -879,31 +763,23 @@ if barstate.isconfirmed
                     bullOmPhase := 0
                     f_om_set(bullOmLabel, '▲', OM_BLUE)
                     bullEpisodeLine := f_rej_line(bullEpisodeLine)
-                    bullEpisodeLog := ev(bullEpisodeLog, bullOmLabel, '>>> WINDOW-EXPIRED bull (rejected — criteria unmet: EMA ' + str.tostring(bullEmaMet) + ', reclaim ' + str.tostring(bullReclaimLatched) + ', structure ' + str.tostring(bullStructLatched) + ') at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bullEpisodeId)
-            // ---- BEAR trigger (criteria set; pivot-high sweep → short) ----
-            // Mirror of the long block: FIRE when every ENABLED criterion holds at once —
-            // EMA met AND (reclaim off or reclaimLatched) AND (structure off or structLatched),
-            // any order. Opposing bull break / run past the cap / window timer end it.
+                    bullEpisodeLog := ev(bullEpisodeLog, bullOmLabel, '>>> WINDOW-EXPIRED bull (rejected — criteria unmet: EMA ' + str.tostring(bullEmaMet) + ', reclaim ' + str.tostring(bullReclaimLatched) + ') at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bullEpisodeId)
+            // ---- BEAR trigger (pivot-high sweep → short) ----
+            // Mirror of the long block: FIRE when the primary trigger holds AND (reclaim off
+            // or reclaimLatched). A run past the cap or the window timer ends it.
             if bearOmPhase == 1
                 bearSetupLookExtreme := na(bearSetupLookExtreme) ? bHigh : math.max(bearSetupLookExtreme, bHigh)
                 bearEmaMet = bearEmaStreak >= setupClosesInput
                 bearBaseBreak = revEntryModeInput == 'Frozen-base break' and not na(bearSetupBase) and bClose <= bearSetupBase - breakDepthPts
                 bearPrimaryMet = revEntryModeInput == 'EMA flip' ? bearEmaMet : bearBaseBreak
-                if bullStructHit
-                    array.clear(revBearZones)
-                    bearState.dir := 0
-                    bearOmPhase := 0
-                    f_om_set(bearOmLabel, '▼', OM_BLUE)
-                    bearEpisodeLine := f_rej_line(bearEpisodeLine)
-                    bearEpisodeLog := ev(bearEpisodeLog, bearOmLabel, '>>> OPPOSING-RESET bear (rejected — an opposing bullish CHoCH/BOS reset the window) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bearEpisodeId)
-                else if not na(bearSetupFarEdge) and bHigh >= bearSetupFarEdge
+                if not na(bearSetupFarEdge) and bHigh >= bearSetupFarEdge
                     array.clear(revBearZones)
                     bearState.dir := 0
                     bearOmPhase := 0
                     f_om_set(bearOmLabel, '▼', OM_BLUE)
                     bearEpisodeLine := f_rej_line(bearEpisodeLine)
                     bearEpisodeLog := ev(bearEpisodeLog, bearOmLabel, '>>> CAP-INVALIDATE bear (rejected — ran past the max-run cap ' + fp(bearSetupFarEdge) + ' before triggering, a real breakout not a reversal) at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bearEpisodeId)
-                else if bearPrimaryMet and (not requireReclaimInput or bearReclaimLatched) and (not requireStructInput or bearStructLatched)
+                else if bearPrimaryMet and (not requireReclaimInput or bearReclaimLatched)
                     bearState.dir := 0
                     bearState.alertActive := true
                     bearState.alertEntry := bClose
@@ -930,7 +806,7 @@ if barstate.isconfirmed
                     array.push(omPendLines, bearEpisodeLine)
                     bearOmPhase := 2
                     bearPend := true
-                    bearEpisodeLog := ev(bearEpisodeLog, bearOmLabel, '>>> FIRE bear entry=' + fp(bearState.alertEntry) + ' extreme=' + fp(bearState.alertExtreme) + ' trigger=' + revEntryModeInput + (revEntryModeInput == 'EMA flip' ? ' emaStreak=' + str.tostring(bearEmaStreak) : ' base=' + (na(bearSetupBase) ? 'na' : fp(bearSetupBase)) + '-' + fp(breakDepthPts)) + ' structLatched=' + str.tostring(bearStructLatched) + ' id=' + bearAlertId, bearEpisodeId)
+                    bearEpisodeLog := ev(bearEpisodeLog, bearOmLabel, '>>> FIRE bear entry=' + fp(bearState.alertEntry) + ' extreme=' + fp(bearState.alertExtreme) + ' trigger=' + revEntryModeInput + (revEntryModeInput == 'EMA flip' ? ' emaStreak=' + str.tostring(bearEmaStreak) : ' base=' + (na(bearSetupBase) ? 'na' : fp(bearSetupBase)) + '-' + fp(breakDepthPts)) + ' id=' + bearAlertId, bearEpisodeId)
                     array.clear(revBearZones)
                 else if bTime > bearArmDeadline
                     array.clear(revBearZones)
@@ -938,7 +814,7 @@ if barstate.isconfirmed
                     bearOmPhase := 0
                     f_om_set(bearOmLabel, '▼', OM_BLUE)
                     bearEpisodeLine := f_rej_line(bearEpisodeLine)
-                    bearEpisodeLog := ev(bearEpisodeLog, bearOmLabel, '>>> WINDOW-EXPIRED bear (rejected — criteria unmet: EMA ' + str.tostring(bearEmaMet) + ', reclaim ' + str.tostring(bearReclaimLatched) + ', structure ' + str.tostring(bearStructLatched) + ') at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bearEpisodeId)
+                    bearEpisodeLog := ev(bearEpisodeLog, bearOmLabel, '>>> WINDOW-EXPIRED bear (rejected — criteria unmet: EMA ' + str.tostring(bearEmaMet) + ', reclaim ' + str.tostring(bearReclaimLatched) + ') at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE), bearEpisodeId)
             // ---- TRADE EXIT MONITOR — fixed SL/TP + optional break-even ----
             // BE: once the simulated trade has been +beAfter pts in profit, trail the stop to
             // entry via the slot's zoneStop (tighter-of with the fixed SL); a give-back then
@@ -967,20 +843,10 @@ if barstate.isconfirmed
                         bullEntryLine := f_del_line(bullEntryLine)
                         bullExtremeLine := f_del_line(bullExtremeLine)
                         bullOmPhase := 0
-                        if allowReentryInput and allowBull and bullReentryCount < maxReentriesInput and not na(bullSetupSwept)
-                            bullReentryWatch     := true
-                            bullReentryPivot     := bullSetupSwept
-                            bullReentryUntilBar  := bar_index + reentryWindowBarsInput
-                            bullReentryOvershoot := math.max(0.0, bullSetupSwept - math.min(nz(bullSetupLookExtreme, bLow), bLow))
                     else
                         bearEntryLine := f_del_line(bearEntryLine)
                         bearExtremeLine := f_del_line(bearExtremeLine)
                         bearOmPhase := 0
-                        if allowReentryInput and allowBear and bearReentryCount < maxReentriesInput and not na(bearSetupSwept)
-                            bearReentryWatch     := true
-                            bearReentryPivot     := bearSetupSwept
-                            bearReentryUntilBar  := bar_index + reentryWindowBarsInput
-                            bearReentryOvershoot := math.max(0.0, math.max(nz(bearSetupLookExtreme, bHigh), bHigh) - bearSetupSwept)
 
 // ============================================================================
 // SHARED CONFIRM-LEVEL + EMA STREAK (pending confirm visuals + status table)

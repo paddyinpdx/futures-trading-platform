@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", overlay=true, max_boxes_count=500, max_lines_count=100, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/84 as utils
+import paddyinpdx/PBUtilsLib/86 as utils
 
 // PB FVG — unified FVG indicator: zone detection (FVGNEW/FVGFILL) + reversal
 // alerts (FVGREV) + an on-chart single-slot gauge trade engine (FVGREV/FVGCBO).

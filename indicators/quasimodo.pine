@@ -44,7 +44,7 @@
 // Design: plans/quasimodo-qm-detector.md, plans/quasimodo-tts-push-notifications.md
 indicator("PB Quasimodo", shorttitle="PB QM", overlay=true, max_lines_count=300, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/84 as utils
+import paddyinpdx/PBUtilsLib/86 as utils
 
 PT = "America/Los_Angeles"
 

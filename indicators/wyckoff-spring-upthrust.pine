@@ -38,7 +38,7 @@
 // Design: plans/wyckoff-spring-upthrust-detector.md
 indicator("PB Wyckoff Spring / Upthrust", shorttitle="PB WyckSwp", overlay=true, max_lines_count=200, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/84 as utils
+import paddyinpdx/PBUtilsLib/86 as utils
 
 PT = "America/Los_Angeles"
 
