@@ -44,7 +44,7 @@
 // Design: plans/quasimodo-qm-detector.md, plans/quasimodo-tts-push-notifications.md
 indicator("PB Quasimodo", shorttitle="PB QM", overlay=true, max_lines_count=300, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/81 as utils
+import paddyinpdx/PBUtilsLib/84 as utils
 
 PT = "America/Los_Angeles"
 
@@ -100,9 +100,6 @@ countManageableAsScratch = input.bool(true, "Count losses as scratches that I co
      tooltip="Re-score losers that had an awake-hours moment at/above breakeven as $0 scratches, modeling a present operator. Off = raw mechanical P&L. Shared with the TRC / Wyckoff gauges.")
 gaugeRthOnly = input.bool(false, "Open Trades RTH Only", group=g_tm,
      tooltip="Only open simulated trades during RTH. Detection, chart marks, and alerts still fire in ON for awareness; only the gauge open is suppressed. A trade opened late in RTH still manages through ON.")
-earlyThresh = input.float(50, "Early-Win Threshold (pts)", minval=1, step=5, group=g_tm,
-     tooltip="A trade counts as an 'early win' if, within its FIRST HOUR open, MFE reached ≥ this many points AND drawdown stayed < this many points. The give-back diagnostic.")
-
 g_htf = "Higher-Timeframe Detection"
 useTf5     = input.bool(true, "Detect on 5m", group=g_htf, tooltip="Run QM detection on the 5m timeframe via request.security, labelled/alerted on the chart bar where the 5m bar closes. Surfaces 5m QMs on a sub-5m chart (e.g. 1m), where chart-native detection is disabled. Heads-up only — HTF signals are NOT gauged. Inactive on a 5m+ chart (there 5m is the chart-native job).")
 useTf15    = input.bool(true, "Detect on 15m", group=g_htf, tooltip="Run the same QM detection on the 15m timeframe via request.security and label/alert it on the chart bar where the 15m bar closes. Heads-up only — HTF signals are NOT gauged. Suppressed when the chart TF is ≥ this TF.")
@@ -596,7 +593,7 @@ if showGaugeSummary and barstate.islast and not na(g.firstTradeTime)
         table.delete(gaugeTable)
     gaugeTable := table.new(position.top_right, 2, 64, bgcolor=color.white, border_width=1, border_color=color.new(color.gray, 60), frame_width=1, frame_color=color.new(color.gray, 60))
     int rc = 0
-    rc := utils.render_summary(gaugeTable, rc, utils.gauge_stats(g.closed, countManageableAsScratch, earlyThresh), g.firstTradeTime, slPoints, tpPoints, false, earlyThresh)
+    rc := utils.render_summary(gaugeTable, rc, utils.gauge_stats(g.closed, countManageableAsScratch), g.firstTradeTime, slPoints, tpPoints, false)
     rc := utils.render_list(gaugeTable, rc, g.closed, 10, false, true, countManageableAsScratch)
     rc := utils.render_worst(gaugeTable, rc, g.closed, 10, false, countManageableAsScratch)
 

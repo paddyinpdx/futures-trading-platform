@@ -21,7 +21,7 @@
 // is a window rooted in ON that flips in RTH — that anchors to the ON extreme, handled
 // for free because get_retroactive_vwap() sums the buffer across 0630.
 indicator("PB Trend Regime Change", overlay = true, max_polylines_count = 100, max_labels_count = 500, max_lines_count = 500)
-import paddyinpdx/PBUtilsLib/81 as utils
+import paddyinpdx/PBUtilsLib/84 as utils
 
 g_det = "Trend Change Detection"
 lookback     = input.int(20, "Lookback (dots)", minval = 2, group = g_det, tooltip = "Size of the rolling window (in dots) the bias vote is measured over. The bias flips to whichever color holds at least the Stability Threshold % of these N dots, gated by the 3-dot confirm. Larger = steadier/slower; smaller = more responsive/noisier.")
