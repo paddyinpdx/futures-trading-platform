@@ -859,3 +859,42 @@ if barstate.islast and is_1m_chart
     else if not na(warn_table)
         table.delete(warn_table)
         warn_table := na
+
+// =================================================================
+// First-15m "wait to trade" warning (RTH + ON session opens)
+// =================================================================
+showWait15 = input.bool(true, 'Show First-15m Wait Warning', group='First 15m Wait Warning', tooltip='Bottom-center reminder during the first 15 minutes of the RTH and ON sessions to wait for the first 15-minute candle to close before trading.')
+WAIT15_MS = 15 * 60 * 1000
+
+int waitSessCode = inRthNow ? 1 : inOnNow ? 2 : 0
+var int waitSessStart = na
+if timeframe.isintraday and ta.change(waitSessCode) != 0 and waitSessCode != 0
+    waitSessStart := time
+
+// Banner is only useful on the trading TFs (1m + 5m) and clutters higher TFs, so
+// gate the DISPLAY to exactly those two. timeframe.in_seconds() is unambiguous (60 =
+// 1m, 300 = 5m); the wall-clock first-15m math below is bar-count-agnostic, so it
+// reads identically on both. Session tracking above stays on isintraday so ta.change
+// keeps updating every bar.
+is1mOr5m = timeframe.in_seconds() == 60 or timeframe.in_seconds() == 300
+show_wait15 = showWait15 and is1mOr5m and waitSessCode != 0 and not na(waitSessStart) and (time - waitSessStart) < WAIT15_MS
+
+var table wait15_table = na
+if barstate.islast
+    if show_wait15
+        if na(wait15_table)
+            wait15_table := table.new(position.bottom_center, 1, 2,
+                 bgcolor      = color.new(color.orange, 20),
+                 border_width = 2,
+                 border_color = color.orange)
+        table.cell(wait15_table, 0, 0,
+             text       = 'Wait to Trade Until 1st 15m Candle Closes!',
+             text_color = color.white,
+             text_size  = size.huge)
+        table.cell(wait15_table, 0, 1,
+             text       = 'HTF plan? Magnet levels? Opening sweeps? Let the market show its hand.',
+             text_color = color.blue,
+             text_size  = size.large)
+    else if not na(wait15_table)
+        table.delete(wait15_table)
+        wait15_table := na

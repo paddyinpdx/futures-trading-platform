@@ -2,7 +2,7 @@
 // © LonesomeTheBlue (linreg channel base) — reversal kernel + restructure by PB
 
 //@version=6
-import paddyinpdx/PBUtilsLib/80 as utils
+import paddyinpdx/PBUtilsLib/81 as utils
 indicator('PB Linear Regression Channel', overlay = true, max_bars_back = 5000, max_lines_count = 300, max_labels_count = 300)
 
 // ============================================================================
@@ -55,13 +55,13 @@ dncol = input.color(defval = color.red, title = '', inline = 'trcols', group = '
 widt = input(defval = 2, title = 'Line Width', group = 'Display')
 trigger_dot_width = input.int(defval = 2, title = 'Trigger Dot Size', minval = 1, group = 'Display')
 debug = input.bool(defval = true, title = 'Debug: show trigger dots', group = 'Display')
-showTable = input.bool(true, 'Show Status Table', group = 'Display')
+showTable = input.bool(false, 'Show Status Table', group = 'Display')
 tablePosInput = input.string('Top Right', 'Main Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Display')
 showHistAlerts = input.bool(false, 'Show Historical Alerts', group = 'Display', tooltip = 'Add a second table listing the last 20 confirmed LRCTAG reversals (time · direction@entry · TVID), newest first. Meant for the 1m chart, where the kernel runs at its finest granularity — the history is coarser on 5m–30m charts and suppressed entirely on 1H+ (visual-only), for the same reason the σ/Σ markers are.')
 histTablePosInput = input.string('Bottom Right', 'History Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Display')
 showOutcomeMarkers = input.bool(true, 'Show Outcome Markers', group = 'Display', tooltip = 'Per-trigger lifecycle markers at each setup. Position = direction (above bar = short, below = long). Case = lifecycle: lowercase σ = not yet confirmed, uppercase Σ = confirmed trade alert. Color: dim dir-color σ = triggered; bright dir-color Σ = confirmed (stays through a later far-edge invalidation); light-blue σ = invalidated before confirm. Trade outcome (win/loss pts) is shown by the gauge entry→exit line + P&L chip, not the marker.')
-showTradeVisuals = input.bool(true, 'Show trade-alert visuals (triangles / lines / chips)', group = 'Display', tooltip = 'Draw the simulated LRCTAG trades: active entry/SL/TP lines plus the dotted open-to-close line and signed-pts chip per closed trade. The σ/Σ outcome markers are the detection layer; this is the trade layer. Turn off if the chart gets busy.')
-showTradeSummary = input.bool(true, 'Show trade summary (P&L / win rate / exits)', group = 'Display', tooltip = 'Render the trade summary (P&L / win-rate / exit tally / peak-survival) + the 20 worst trades at the top of the status table (one combined table). Same block fvg renders for FVGREV.')
+showTradeVisuals = input.bool(false, 'Show trade-alert visuals (triangles / lines / chips)', group = 'Display', tooltip = 'Draw the simulated LRCTAG trades: active entry/SL/TP lines plus the dotted open-to-close line and signed-pts chip per closed trade. The σ/Σ outcome markers are the detection layer; this is the trade layer. Turn off if the chart gets busy.')
+showTradeSummary = input.bool(false, 'Show trade summary (P&L / win rate / exits)', group = 'Display', tooltip = 'Render the trade summary (P&L / win-rate / exit tally / peak-survival) + the 20 worst trades at the top of the status table (one combined table). Same block fvg renders for FVGREV.')
 countManageableAsScratch = input.bool(true, 'Count losses as scratches that I could have managed', group = 'Display', tooltip = 'When on (default), a manageable give-back loss — a stop-out that was in profit during your awake hours (05:59–21:59 PT) and that failed while you were awake (a loss while asleep is legit) — books as a $0 SCRATCH instead of a loss: out of P&L (assumed break-even under hand management), into the S bucket in the win/loss tally. The close chip turns yellow, marking where it would have ended unmanaged. Off = count it as a normal loss (chip not recolored). Win-rate % is unchanged (scratches sit in its denominator); P&L + W/S/L are what move.')
 
 // ---- Logging ----

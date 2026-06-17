@@ -21,7 +21,7 @@
 // is a window rooted in ON that flips in RTH — that anchors to the ON extreme, handled
 // for free because get_retroactive_vwap() sums the buffer across 0630.
 indicator("PB Trend Regime Change", overlay = true, max_polylines_count = 100, max_labels_count = 500, max_lines_count = 500)
-import paddyinpdx/PBUtilsLib/80 as utils
+import paddyinpdx/PBUtilsLib/81 as utils
 
 g_det = "Trend Change Detection"
 lookback     = input.int(20, "Lookback (dots)", minval = 2, group = g_det, tooltip = "Size of the rolling window (in dots) the bias vote is measured over. The bias flips to whichever color holds at least the Stability Threshold % of these N dots, gated by the 3-dot confirm. Larger = steadier/slower; smaller = more responsive/noisier.")
@@ -54,8 +54,8 @@ maxSameDirExtPts = input.float(165, "Max same dir extension to open trade (pts)"
 
 showBiasLabel    = input.bool(true, "Show bias label (top center)", group = "Display", tooltip = "Top-center 🐂 BULLISH / 🐻 BEARISH / ⚖️ NEUTRAL label reflecting the current trend regime — same style as PB Weekly Structure's bias label.")
 showSma          = input.bool(true, "Show 1m 200 SMA dots", group = "Display")
-showGaugeVisuals = input.bool(true, "Show trade visuals (lines / chips)", group = "Display", tooltip = "Draw each simulated trade's open->close dotted line and signed-pts chip.")
-showGaugeSummary = input.bool(true, "Show summary (P&L / win rate / exits)", group = "Display", tooltip = "Render the summary table: P&L, win rate, SL/TP, exit tally, peak-MFE survival, recent winners and worst trades.")
+showGaugeVisuals = input.bool(false, "Show trade visuals (lines / chips)", group = "Display", tooltip = "Draw each simulated trade's open->close dotted line and signed-pts chip.")
+showGaugeSummary = input.bool(false, "Show summary (P&L / win rate / exits)", group = "Display", tooltip = "Render the summary table: P&L, win rate, SL/TP, exit tally, peak-MFE survival, recent winners and worst trades.")
 countManageableAsScratch = input.bool(true, "Count losses as scratches that I could have managed", group = "Display", tooltip = "Re-score losers that had an awake-hours (05:59-21:59 PT) moment at/above breakeven as $0 scratches (overnight-underwater ones as the wake-up cut), modeling a present operator. Off = raw mechanical P&L.")
 
 allowLongGauge  = tradeDirection != "Shorts only"

@@ -1,5 +1,5 @@
 //@version=6
-import paddyinpdx/PBUtilsLib/80 as utils
+import paddyinpdx/PBUtilsLib/81 as utils
 indicator('PB Pivot Reversal', overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500)
 
 // ============================================================================
@@ -46,7 +46,7 @@ beAfterInput = input.float(0, 'Break-even after (pts, 0=off)', minval = 0, step 
 alertOnHtfPivotSweep = input.bool(true, 'Include alerts for HTF sweep', group = 'Alerts', tooltip = 'Include sweep alerts, not just reversal alerts.')
 use_csv_logging = input.bool(false, 'Generate CSV for Backfill', group = 'Alerts', tooltip = 'When on, every HTFPVTSWP fire (raw sweep AND confirmed reversal) is also written to Pine Logs in the Keryx CSV backfill format.')
 
-showTable         = input.bool(true, 'Show Status Table', group = 'Display')
+showTable         = input.bool(false, 'Show Status Table', group = 'Display')
 tablePosInput     = input.string('Top Right', 'Main Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Display')
 showHistAlerts = input.bool(false, 'Show Historical Alerts', group = 'Display', tooltip = 'Add a second table listing the last 20 confirmed HTFPVTSWP reversals (time · direction@entry · TVID), newest first. Meant for the 1m chart, where the reversal feed is complete — the history is incomplete/unreliable on 1H+ charts for the same reason the outcome markers are (the 1m sub-bar feed is truncated above 1m).')
 histTablePosInput = input.string('Bottom Right', 'History Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Display')
@@ -69,6 +69,18 @@ chochSwingLen       = input.int(7, 'Swing structure length', minval = 2, group =
 emaLenInput      = input.int(8, 'Reversal EMA length', minval = 1, group = 'Reversal Detection', tooltip = 'The MA the EMA criterion reads closes against (the "8 EMA").')
 setupClosesInput = input.int(2, 'Closes beyond EMA to fire', minval = 1, maxval = 5, group = 'Reversal Detection', tooltip = 'Consecutive closes beyond the EMA (below for a short / above for a long) that satisfy the EMA criterion. A *current* state — one close back across un-meets it. The trigger fires once this AND the structural/reclaim criterion both hold within the window. 1 = most tolerant of a slow rollover.')
 
+// ---- Single-bar rejection candle (SFP at a swept pivot) — shooting star / hammer ----
+// A rejection candle that sweeps a fresh HTF pivot and closes back through it in ONE
+// bar — the single-candle form of the sweep-and-reject thesis, distinct from the
+// multi-bar EMA-2/2 confirm. Step 1 is chart-only (★ marker + Pine log): no webhook,
+// no TTS, no Keryx wiring — deliberately rare because it requires a real swept level.
+enableRejCandle = input.bool(true, 'Mark single-bar rejection candles (shooting star / hammer)', group = 'Rejection Candle (SFP)', tooltip = 'On the bar that first sweeps a fresh HTF pivot, mark it when the bar is itself a rejection candle closing back through the swept level: shooting star at a swept high (short bias), hammer at a swept low (long bias). Chart marker + log only for now — no alert.')
+kRejTailRatio   = input.float(0.60, 'Min Rejection Wick / Range', minval = 0.40, maxval = 0.95, step = 0.05, group = 'Rejection Candle (SFP)', tooltip = 'The rejection wick (upper for a shooting star, lower for a hammer) must be at least this fraction of the bar range. Higher = a more dominant wick.')
+kRejMaxBody     = input.float(0.33, 'Max Body / Range', minval = 0.10, maxval = 0.60, step = 0.05, group = 'Rejection Candle (SFP)', tooltip = 'Body (|close−open|) must be at most this fraction of the bar range — keeps the body small relative to the rejection wick.')
+kRejMaxOppWick  = input.float(0.20, 'Max Opposite Wick / Range', minval = 0.0, maxval = 0.50, step = 0.05, group = 'Rejection Candle (SFP)', tooltip = 'The NON-rejection wick (lower for a shooting star, upper for a hammer) must be at most this fraction of the bar range — keeps the candle clean / one-sided.')
+kRejMinWickMnq  = input.float(20.0, 'Min Rejection Wick (MNQ pts)', minval = 0.0, step = 0.5, group = 'Rejection Candle (SFP)', tooltip = 'Absolute floor on the rejection wick, in MNQ points (scaled ÷2.5 to MES). Mirrors the noteworthy-candles PIN wick floor.')
+requireRejClose = input.bool(true, 'Require close back through swept level', group = 'Rejection Candle (SFP)', tooltip = 'When on (default), the bar must CLOSE back on the original side of the swept level (below a swept high / above a swept low) — the failed-breakout (SFP) confirmation. Off = geometry alone on the sweeping bar.')
+
 // ---- Market structure visuals (BOS / CHoCH / MSS) — same engine that drives the gate ----
 showStructure      = input.bool(true, 'Show market structure (BOS/CHoCH/MSS)', group = 'Display', tooltip = 'Draw BOS / CHoCH / MSS lines + labels from the shared SMC engine, for both internal and swing structure. A CHoCH whose break candle is displaced (the MSS test) is labelled MSS. Uses the SAME internal/swing lengths as the Structure Confirm gate above — what you see is what the gate latches on. Visual only; does not affect detection or emitted alerts.')
 structConfluence   = input.bool(false, 'Internal confluence filter', group = 'Reversal Detection', tooltip = 'When on, an internal BOS/CHoCH only counts when the breaking candle wick confluence agrees with the direction. NOTE: this also feeds the Structure Confirm gate (internal CHoCH), since both read the one engine.')
@@ -81,8 +93,8 @@ structBullCss = color.new(#089981, 0)
 structBearCss = color.new(#f23645, 0)
 
 // ---- Simulated-trade layer (single-slot sim + summary, shared utils — mirrors LRC) ----
-showTradeVisuals = input.bool(true, 'Show trade-alert visuals (triangles / lines / chips)', group = 'Display', tooltip = 'Draw the simulated HTFPVTSWP trades: active entry/SL/TP lines plus the dotted open-to-close line and signed-pts chip per closed trade. The ▲/▼ outcome markers are the detection layer; this is the trade layer.')
-showTradeSummary = input.bool(true, 'Show trade summary (P&L / win rate / exits)', group = 'Display', tooltip = 'Render the trade summary (P&L / win-rate / exit tally / peak-survival) + a 20-trade list at the top of the status table (one combined table). The list mode is set by "Trade list" below. Same block fvg / LRC render.')
+showTradeVisuals = input.bool(false, 'Show trade-alert visuals (triangles / lines / chips)', group = 'Display', tooltip = 'Draw the simulated HTFPVTSWP trades: active entry/SL/TP lines plus the dotted open-to-close line and signed-pts chip per closed trade. The ▲/▼ outcome markers are the detection layer; this is the trade layer.')
+showTradeSummary = input.bool(false, 'Show trade summary (P&L / win rate / exits)', group = 'Display', tooltip = 'Render the trade summary (P&L / win-rate / exit tally / peak-survival) + a 20-trade list at the top of the status table (one combined table). The list mode is set by "Trade list" below. Same block fvg / LRC render.')
 countManageableAsScratch = input.bool(true, 'Count losses as scratches that I could have managed', group = 'Display', tooltip = 'When on (default), a manageable give-back loss — a stop-out that was in profit during your awake hours (05:59–21:59 PT) and that failed while you were awake (a loss while asleep is legit) — books as a $0 SCRATCH instead of a loss: out of P&L (assumed break-even under hand management), into the S bucket in the win/loss tally. The close chip turns yellow, marking where it would have ended unmanaged. Off = count it as a normal loss (chip not recolored). Win-rate % is unchanged (scratches sit in its denominator); P&L + W/S/L are what move.')
 tradeListInput   = input.string('Worst (losers)', 'Trade list', options = ['Worst (losers)', 'Recent winners'], group = 'Display', tooltip = 'Which 20 trades to list under the summary (mutually exclusive). "Worst (losers)" = the 20 lowest-pts trades, most-recent-first (red header). "Recent winners" = the 20 most-recent profitable trades, recency-ordered — NOT the biggest wins (green header).')
 showEma          = input.bool(false, 'Show reversal EMA', group = 'Display', tooltip = 'Plot the kernel EMA — the line the EMA-N/confirm machine reads closes against.')
@@ -108,6 +120,7 @@ structMaxDistPts = structMaxDistInput * pointScale
 gSlPtsEff        = slPoints * pointScale
 gTpPtsEff        = tpPoints * pointScale
 gBePtsEff        = beAfterInput * pointScale
+rejMinWickPts    = kRejMinWickMnq * pointScale
 // Reclaim watch duration in ms (input is wall-clock minutes).
 sweepWindowMs = reclaimWindowInput * 60 * 1000
 // 2-chart-bar nudge (ms) so HTF pivot labels sit off the pivot bar; swept (🧹) labels get
@@ -519,6 +532,8 @@ if barstate.isconfirmed
 // ============================================================================
 float sweepBullPrice = na
 float sweepBearPrice = na
+bool  rejStarFire    = false
+bool  rejHammerFire  = false
 if barstate.isconfirmed
     if not visualOnly
         // Native chart-bar pass (replaces the sub-bar loop). bEma = the chart-bar
@@ -588,6 +603,16 @@ if barstate.isconfirmed
             bool  bearArmIsReentry = false
             bool  bullArmIsReentry = false
 
+            // ---- Single-bar rejection geometry (shooting star / hammer) ----
+            // Bar-level shape, evaluated per swept pivot in the loop below so it only
+            // counts as a signal where it sweeps a real HTF pivot.
+            rejRange  = bHigh - bLow
+            rejBody   = math.abs(bClose - open)
+            rejUpWick = bHigh - math.max(open, bClose)
+            rejLoWick = math.min(open, bClose) - bLow
+            isStarGeo   = rejRange > 0 and rejUpWick >= kRejTailRatio * rejRange and rejBody <= kRejMaxBody * rejRange and rejLoWick <= kRejMaxOppWick * rejRange and rejUpWick >= rejMinWickPts
+            isHammerGeo = rejRange > 0 and rejLoWick >= kRejTailRatio * rejRange and rejBody <= kRejMaxBody * rejRange and rejUpWick <= kRejMaxOppWick * rejRange and rejLoWick >= rejMinWickPts
+
             // ---- 1m-granular breach detection over the HTF pool ----
             // Each unswept pivot fires its raw sweep exactly once (first 1m bar
             // that reaches it) and opens a reclaim WATCH on the swept level (§9) —
@@ -619,6 +644,15 @@ if barstate.isconfirmed
                                 label.set_tooltip(p.htf_label, 'Swept at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
                                 label.set_x(p.htf_label, p.detect_time + htfLblOffMs + htfSweptExtraMs)
                             rlog('>>> HTF SWEEP dir=' + (p.is_high ? 'BEAR' : 'BULL') + ' level=' + str.tostring(p.price, '#.##') + ' time=' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE))
+                            // Single-bar SFP: the swept bar is itself a rejection candle
+                            // closing back through the level — the strongest one-bar form
+                            // of the sweep-and-reject thesis. Chart marker + log only.
+                            if enableRejCandle and p.is_high and isStarGeo and (not requireRejClose or bClose < p.price) and not rejStarFire
+                                rejStarFire := true
+                                rlog('>>> REJ CANDLE shooting-star @ swept high level=' + str.tostring(p.price, '#.##') + ' upWick=' + str.tostring(rejUpWick, '#.#') + ' body=' + str.tostring(rejBody, '#.#'))
+                            if enableRejCandle and not p.is_high and isHammerGeo and (not requireRejClose or bClose > p.price) and not rejHammerFire
+                                rejHammerFire := true
+                                rlog('>>> REJ CANDLE hammer @ swept low level=' + str.tostring(p.price, '#.##') + ' loWick=' + str.tostring(rejLoWick, '#.#') + ' body=' + str.tostring(rejBody, '#.#'))
                             // -- §9: the sweep opens the criteria window directly --
                             // No watch→reclaim→arm staging. The sweep arms the collecting
                             // window (OmPhase 1, built in the ARM block below); reclaim is now
@@ -1127,6 +1161,12 @@ if showTable and barstate.islast and not visualOnly
 // covers armed sweeps; the 🧹 pivot label covers all sweeps (armed or gated).
 plot(sweepBullPrice, 'Pivot Sweep Bull', color.lime, display = display.data_window)
 plot(sweepBearPrice, 'Pivot Sweep Bear', color.red, display = display.data_window)
+
+// Single-bar SFP rejection candles — shooting star at a swept pivot high (short bias,
+// ★ above) / hammer at a swept pivot low (long bias, ★ below). Chart-only heads-up
+// (step 1, no webhook). Distinct from the △/▽ outcome markers + 🧹 swept-pivot labels.
+plotchar(rejStarFire,   'Shooting Star (swept high)', '★', location.abovebar, color.new(color.red, 0),  size = size.tiny, display = display.all - display.price_scale)
+plotchar(rejHammerFire, 'Hammer (swept low)',         '★', location.belowbar, color.new(color.lime, 0), size = size.tiny, display = display.all - display.price_scale)
 
 // Reversal EMA — the line the EMA-N/confirm kernel reads closes against (toggle).
 plot(showEma ? chartEma8 : na, 'Reversal EMA', color = color.green, linewidth = 2, display = display.all - display.price_scale)
