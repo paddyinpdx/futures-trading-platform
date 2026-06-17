@@ -1127,7 +1127,9 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
 
             elif result["source"] == "TRC" and len(p) >= 3:
                 # TRC ("trend regime change") payload (after TVID extraction):
-                #   p[0]=TICKER, p[1]=DIR (bullish/bearish), p[2]=PRICE
+                #   p[0]=TICKER, p[1]=DIR (bullish/bearish), p[2]=PRICE,
+                #   p[3]=TRIGGER ("initial"=regime flip | "re-entry"=emergence
+                #   re-entry; absent on pre-trigger payloads → "initial").
                 # Informational — routed via TradeAlertService for Alerts-page
                 # visibility + TTS/push, but short-circuited to TTS_ONLY in the
                 # qualifier (never opens a trade). Price = confirmation-bar close.
@@ -1135,7 +1137,9 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 result["pattern_type"] = "trend_regime_change"
                 try:
                     result["price"] = float(p[2])
-                    trc_meta: TradeAlertMetadataDict = {}
+                    trc_meta: TradeAlertMetadataDict = {
+                        "trigger": p[3].lower() if len(p) >= 4 else "initial"
+                    }
                     if tvid != "000000":
                         trc_meta["tvid"] = tvid
                     result["metadata"] = trc_meta

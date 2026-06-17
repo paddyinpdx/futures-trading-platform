@@ -24,6 +24,9 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   VMVTREG: { textColor: 'text-orange-500', icon: '🚦', label: 'VMVTREG' },
   LRCTAG: { textColor: 'text-indigo-500', icon: '📐', label: 'LRCTAG' },
   EMATAG: { textColor: 'text-lime-500', icon: '📈', label: 'EMATAG' },
+  // trend-regime-change.pine — companion (TTS/push only, never trades). Icon is
+  // direction-driven in getAlertTypeBadgeClasses: 🐂 bullish / 🐻 bearish. The
+  // 🔄 here is the fallback when direction is absent.
   TRC: { textColor: 'text-sky-500', icon: '🔄', label: 'TRC' },
   // wyckoff-spring-upthrust.pine — companion (TTS/push only, never trades).
   // Icon is direction-driven in getAlertTypeBadgeClasses: ⬆️ spring (long) /
@@ -67,6 +70,8 @@ export function getAlertTypeBadgeClasses(
     ? (isLong ? '⬆️' : '⬇️')
     : upperSource === 'QM'
     ? (isLong ? '↗️' : '↘️')
+    : upperSource === 'TRC'
+    ? (isLong ? '🐂' : '🐻')
     : info.icon
 
   return {

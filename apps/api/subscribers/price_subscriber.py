@@ -944,6 +944,21 @@ def _dual_shape_meta(event: TradeAlertStoredEvent) -> tuple[Mapping[str, object]
 _DIRECTION_LABELS = {"bullish": "Bullish", "bearish": "Bearish", "neutral": "Neutral"}
 
 
+def _trc_event_phrase(event: TradeAlertStoredEvent, *, tts: bool = False) -> str:
+    """Noun phrase for a TRC alert by its trigger: the regime flip ("initial")
+    → "trend regime change"; the emergence re-entry ("re-entry") → "trend regime
+    re-entry". Absent trigger → the regime-change phrasing.
+
+    `tts=True` respells "regime" phonetically — the Polly generative engine says
+    "REH-jim" otherwise; "reh-jeem" yields the intended "ruh-JEEM". Same plain-text
+    pronunciation workaround used for "B B reversal" / "A.D." (no reliable SSML on
+    generative). The push (read on a phone screen) keeps the real spelling."""
+    meta = event.metadata or {}
+    word = "reh-jeem" if tts else "regime"
+    suffix = "re-entry" if meta.get("trigger") == "re-entry" else "change"
+    return f"trend {word} {suffix}"
+
+
 class TradeAlertTTSSubscriber:
     """Announces trade alerts via TTS + dispatches per-source push notifications."""
 
@@ -967,7 +982,7 @@ class TradeAlertTTSSubscriber:
                     )
                 elif event.source == "TRC":
                     msg = (
-                        f"{direction_label} trend regime change on "
+                        f"{direction_label} {_trc_event_phrase(event, tts=True)} on "
                         f"{event.ticker} at {event.price:.2f}"
                     )
                 elif event.source == "POCHVNTAG":
@@ -1008,7 +1023,8 @@ class TradeAlertTTSSubscriber:
             if event.source == "TRC":
                 direction_label = _DIRECTION_LABELS.get(event.direction or "", "Bearish")
                 push_title = (
-                    f"{direction_label} trend regime change on {event.ticker} at {event.price:.2f}"
+                    f"{direction_label} {_trc_event_phrase(event)} on "
+                    f"{event.ticker} at {event.price:.2f}"
                 )
                 await send_push(push_title, push_title, channel="alerts", priority=1)
 

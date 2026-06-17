@@ -24,6 +24,7 @@ const TRADE_ALERT_SOURCES = new Set([
   // Companion (TTS/push only, never trades) — uses the source-based badge.
   'WYCKSWP',
   'QM',
+  'TRC',
 ])
 
 // Alert/zone TVIDs are 6, 10 (yyMMddHHmm), or 12 digits (matches the backend
@@ -422,6 +423,16 @@ export function AlertCard({ alert }: AlertCardProps) {
           bodyParts.length = 0
           const label = parts[hasTvid ? 4 : 3]
           if (label) bodyParts.push(label)
+        }
+        // For TRC: icon (🐂/🐻) + bg carry direction. Show price + the trigger
+        // token (initial/re-entry) so re-entries are distinguishable on the row
+        // (TRC|TVID|TICKER|DIR|PRICE|TRIGGER).
+        if (alert.source?.toUpperCase() === 'TRC') {
+          bodyParts.length = 0
+          const price = parts[hasTvid ? 4 : 3]
+          const trigger = parts[hasTvid ? 5 : 4]
+          if (price) bodyParts.push(price)
+          if (trigger) bodyParts.push(trigger)
         }
         // Sources where bg color already conveys direction — drop the
         // leading direction token from the displayed body.

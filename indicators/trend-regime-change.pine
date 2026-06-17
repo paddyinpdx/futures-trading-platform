@@ -52,6 +52,7 @@ openOnEmergence = input.bool(true, "Open trade on emergence triangle", group = g
 maxWrongOpenPts = input.float(30, "Max pts on wrong side of 200 SMA", minval = 0, step = 5, group = g_tm, tooltip = "Don't open a trade more than this many points on the WRONG side of the 1m 200 SMA — blocks a short when price is >N pts ABOVE the SMA, a long when >N pts BELOW (those are counter-trend). 0 = entry must be on the right side; set high (e.g. 1000) to disable.")
 maxSameDirExtPts = input.float(165, "Max same dir extension to open trade (pts)", minval = 0, step = 5, group = g_tm, tooltip = "Don't open a trade whose entry is extended more than this many points PAST the 1m 200 SMA in the trade direction (a long well above the SMA, a short well below) — too stretched from the mean. When this gates a flip, a WATCH starts and the trade opens once price pulls back within range. Set high (e.g. 9999) to disable.")
 
+showBiasLabel    = input.bool(true, "Show bias label (top center)", group = "Display", tooltip = "Top-center 🐂 BULLISH / 🐻 BEARISH / ⚖️ NEUTRAL label reflecting the current trend regime — same style as PB Weekly Structure's bias label.")
 showSma          = input.bool(true, "Show 1m 200 SMA dots", group = "Display")
 showGaugeVisuals = input.bool(true, "Show trade visuals (lines / chips)", group = "Display", tooltip = "Draw each simulated trade's open->close dotted line and signed-pts chip.")
 showGaugeSummary = input.bool(true, "Show summary (P&L / win rate / exits)", group = "Display", tooltip = "Render the summary table: P&L, win rate, SL/TP, exit tally, peak-MFE survival, recent winners and worst trades.")
@@ -60,6 +61,9 @@ countManageableAsScratch = input.bool(true, "Count losses as scratches that I co
 allowLongGauge  = tradeDirection != "Shorts only"
 allowShortGauge = tradeDirection != "Longs only"
 runGauge = showGaugeSummary or showGaugeVisuals
+
+g_alert = "Alerts"
+alertOnEmergence = input.bool(false, "Alert on re-entry (emergence) triangles", group = g_alert, tooltip = "When on, emit a TRC alert (TTS + Priority-1 push + Alerts page) on each emergence triangle — price reclaiming the AVWAP after a failing stretch, a re-entry in the active bias direction. The regime-flip alert always fires; this adds the in-regime re-entries. Default off.")
 
 g_dbg = "Debug"
 enableLogging = input.bool(false, "Debug Logging", group = g_dbg, tooltip = "Emit log.info on each meaningful transition — session reset, trend flip (with window counts, anchor, AVWAP, cross-session verdict), bias failing/recovered, prior-line freeze, and a script-run init dump. Read it in the Pine Logs panel.")
@@ -172,6 +176,7 @@ var array<chart.point> actPts = array.new<chart.point>()
 var int      actAnchorBar = na
 var int      actDir        = na
 var polyline liveId        = na
+var label    avwapLbl      = na
 
 var utils.Gauge g = utils.new_gauge()
 
@@ -423,7 +428,7 @@ if isFiveMin and barstate.isconfirmed
 
         // Emit the TRC alert (Keryx: TTS + Priority-1 push + Alerts page). The TVID above
         // is shared by the alert payload and the gauge trade so the rows correlate.
-        alert("TRC|" + trcTvid + "|" + syminfo.ticker + "|" + (posFire ? "bullish" : "bearish") + "|" + str.tostring(close, format.mintick), alert.freq_once_per_bar_close)
+        alert("TRC|" + trcTvid + "|" + syminfo.ticker + "|" + (posFire ? "bullish" : "bearish") + "|" + str.tostring(close, format.mintick) + "|initial", alert.freq_once_per_bar_close)
 
         newDir = posFire ? 1 : -1
         if runGauge and not fridayFlat and (newDir == 1 ? allowLongGauge : allowShortGauge)
@@ -469,6 +474,10 @@ if isFiveMin and barstate.islast and array.size(actPts) >= 2
     if not na(liveId)
         polyline.delete(liveId)
     liveId := polyline.new(array.copy(actPts), closed = false, line_color = actDir == 1 ? colLong : colShort, line_width = 2)
+    lastPt = array.get(actPts, array.size(actPts) - 1)
+    if not na(avwapLbl)
+        label.delete(avwapLbl)
+    avwapLbl := label.new(lastPt.index + 2, lastPt.price, "TRC AVWAP from " + (actDir == 1 ? "🐂 " : "🐻 ") + "regime change pivot", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
 
 // Wrong-side shading: when a confirmed bar closes on the failing side of the active
 // line (below a long/lime line, above a short/red line) the bias is failing, so the
@@ -510,6 +519,12 @@ emergedShort = isFiveMin and barstate.isconfirmed and not biasFailing and biasFa
 plotshape(emergedLong, "Emerged from gray (long)", style = shape.triangleup, location = location.belowbar, color = colLong, size = size.tiny)
 plotshape(emergedShort, "Emerged from gray (short)", style = shape.triangledown, location = location.abovebar, color = colShort, size = size.tiny)
 
+// Re-entry alert: same TRC payload as a regime flip, fired on the emergence
+// triangle (price reclaiming the AVWAP in the active bias direction).
+if alertOnEmergence and (emergedLong or emergedShort)
+    emTvid = utils.generate_tvid()
+    alert("TRC|" + emTvid + "|" + syminfo.ticker + "|" + (emergedLong ? "bullish" : "bearish") + "|" + str.tostring(close, format.mintick) + "|re-entry", alert.freq_once_per_bar_close)
+
 // Optional second entry path: open a gauge trade on an emergence triangle when flat
 // (re-entry in the bias direction after the original trade closed during the gray).
 if openOnEmergence and runGauge and not fridayFlat and g.dir == 0 and (emergedLong or emergedShort)
@@ -530,6 +545,13 @@ if showGaugeSummary and isFiveMin and barstate.islast and not na(g.firstTradeTim
     rc := utils.render_summary(gaugeTable, rc, utils.gauge_stats(g.closed, countManageableAsScratch), g.firstTradeTime, slPoints, tpPoints, false)
     rc := utils.render_list(gaugeTable, rc, g.closed, 10, false, true, countManageableAsScratch)
     rc := utils.render_worst(gaugeTable, rc, g.closed, 10, false, countManageableAsScratch)
+
+// Top-center regime bias label — same style/size as PB Weekly Structure's.
+var table biasTable = table.new(position.top_center, 1, 1, border_width = 1, frame_color = color.new(color.black, 60))
+if showBiasLabel and isFiveMin and barstate.islast
+    biasLabel = trendDir == 1 ? "🐂 BULLISH" : trendDir == -1 ? "🐻 BEARISH" : "⚖️ NEUTRAL"
+    biasBg    = trendDir == 1 ? color.new(color.green, 20) : trendDir == -1 ? color.new(color.red, 20) : color.new(color.gray, 30)
+    table.cell(biasTable, 0, 0, biasLabel, bgcolor = biasBg, text_color = color.white, text_size = size.large, text_halign = text.align_center)
 
 if barstate.islast and not isFiveMin
     var table warn = table.new(position.middle_center, 1, 1, bgcolor = color.new(color.red, 10), border_width = 1)

@@ -488,7 +488,9 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     # QM fields — quasimodo.pine over-and-under reversals (companion notification
     # source, TTS + push only). Shares tf/level/subtype above; level = the
     # left-shoulder QM level. trigger is stored for analysis, not surfaced.
-    trigger: str  # "break" (broke the base) | "retrace" (tagged the QM level)
+    # TRC reuses `trigger` with "initial" (regime flip) | "re-entry" (emergence
+    # re-entry into the active bias) — QM and TRC never co-occur on one alert.
+    trigger: str  # QM: "break"|"retrace" — TRC: "initial"|"re-entry"
 
     # ADZX fields — PB Weighted AD zero-line cross (informational, TTS-only).
     line: str  # "weighted" | "unweighted" | "both" — which AD line(s) crossed
