@@ -299,6 +299,7 @@ async def get_db_pool():
                         _TradeRepo(db_pool),
                         executions_repo=_TradeExecsIBKR(db_pool),
                         trade_service=trading_engine,
+                        ibkr_orders_repo=_IbkrOrdersRepo(db_pool),
                     )
 
                     global ibkr_orders_reconciliation_service

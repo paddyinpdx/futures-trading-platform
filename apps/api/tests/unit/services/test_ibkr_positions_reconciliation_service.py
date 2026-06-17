@@ -68,6 +68,7 @@ def mock_ibkr():
     ibkr.get_positions = AsyncMock(return_value=[])
     ibkr.get_open_orders = AsyncMock(return_value=[])
     ibkr.get_order_status = AsyncMock(return_value=None)
+    ibkr.cancel_order = AsyncMock(return_value=True)
     return ibkr
 
 
@@ -1290,6 +1291,30 @@ def auto_close_service(mock_ibkr, mock_trade_repo, mock_executions_repo, mock_tr
     )
 
 
+@pytest.fixture
+def mock_ibkr_orders_repo():
+    repo = MagicMock()
+    repo.get_by_order_ids = AsyncMock(return_value={})
+    return repo
+
+
+@pytest.fixture
+def phantom_service(
+    mock_ibkr, mock_trade_repo, mock_executions_repo, mock_trade_service, mock_ibkr_orders_repo
+):
+    """Reconciler with the ibkr_orders mirror wired — the broker-truth source
+    the phantom-pending 'has position' check uses to tell a cancelled-entry
+    stuck-pending trade (the position is some other trade's) from a genuine
+    lost fill (the position may be ours)."""
+    return IBKRPositionsReconciliationService(
+        mock_ibkr,
+        mock_trade_repo,
+        executions_repo=mock_executions_repo,
+        trade_service=mock_trade_service,
+        ibkr_orders_repo=mock_ibkr_orders_repo,
+    )
+
+
 class TestAutoCloseOnFlat:
     @pytest.mark.asyncio
     async def test_first_sighting_does_not_trigger_close(
@@ -1694,6 +1719,66 @@ class TestPhantomPendingEntries:
         assert cand["id"] not in auto_close_service._phantom_first_seen_at
 
     @pytest.mark.asyncio
+    async def test_phantom_cancels_bound_broker_orders_before_db_flip(
+        self, auto_close_service, mock_ibkr, mock_trade_repo
+    ):
+        """Defense-in-depth for the dea8ba67 (2026-06-16) incident: before
+        flipping the trade to 'cancelled', the reconciler MUST cancel every
+        broker order bound to the phantom's brackets. Otherwise a
+        misclassification (a live resting bracket the open-orders fetch still
+        missed) is orphaned at IBKR — untracked and still able to fill.
+
+        Naked-safe: branch 2 already proved no position exists, so cancelling
+        the bound entry/children cannot strand a position. A true phantom has
+        nothing live, so the cancels are harmless no-ops."""
+        cand = make_pending_candidate(entry_oid=1718)
+        mock_trade_repo.get_pending_trades_older_than.return_value = [cand]
+        mock_ibkr.get_open_orders.return_value = []
+        mock_ibkr.get_positions.return_value = []
+        # The exact dea8ba67 leg set: two brackets, entry+SL+TP each.
+        mock_trade_repo.get_brackets_for_trade.side_effect = None
+        mock_trade_repo.get_brackets_for_trade.return_value = [
+            {
+                "id": uuid4(),
+                "ibkr_entry_order_id": 1718,
+                "ibkr_stop_order_id": 1719,
+                "ibkr_tp_order_id": 1720,
+            },
+            {
+                "id": uuid4(),
+                "ibkr_entry_order_id": 1721,
+                "ibkr_stop_order_id": 1722,
+                "ibkr_tp_order_id": 1723,
+            },
+        ]
+        auto_close_service._phantom_first_seen_at[cand["id"]] = datetime.now(
+            timezone.utc
+        ) - timedelta(seconds=16)
+
+        manager = MagicMock()
+        manager.attach_mock(mock_ibkr.cancel_order, "cancel")
+        manager.attach_mock(mock_trade_repo.cancel_trade, "flip")
+
+        with patch(
+            "services.ibkr_positions_reconciliation_service.send_push",
+            new_callable=AsyncMock,
+        ):
+            await auto_close_service.run_once()
+
+        # Every bound broker order was cancelled.
+        cancelled = {c.args[0] for c in mock_ibkr.cancel_order.await_args_list}
+        assert cancelled == {1718, 1719, 1720, 1721, 1722, 1723}
+        # And the DB flip still happened — exactly once.
+        mock_trade_repo.cancel_trade.assert_awaited_once_with(cand["id"])
+        # Ordering invariant: all broker cancels precede the DB flip, so a
+        # misclassification can never leave a live order orphaned.
+        kinds = [c[0] for c in manager.mock_calls if c[0] in ("cancel", "flip")]
+        assert "flip" in kinds
+        flip_idx = kinds.index("flip")
+        cancel_idxs = [i for i, k in enumerate(kinds) if k == "cancel"]
+        assert cancel_idxs and max(cancel_idxs) < flip_idx
+
+    @pytest.mark.asyncio
     async def test_working_entry_at_ibkr_is_spared(
         self, auto_close_service, mock_ibkr, mock_trade_repo
     ):
@@ -1741,6 +1826,131 @@ class TestPhantomPendingEntries:
         assert len(has_pos) == 1
         assert has_pos[0].signature == f"phantom_pending_has_position:{str(cand['id'])[:8]}"
         assert cand["id"] not in auto_close_service._phantom_first_seen_at
+
+    @pytest.mark.asyncio
+    async def test_cancelled_entry_with_unrelated_position_does_not_page(
+        self, phantom_service, mock_ibkr, mock_trade_repo, mock_ibkr_orders_repo
+    ):
+        """The 81310e52 (2026-06-16) false positive: a manual LMT the operator
+        cancelled — both entry legs Cancelled/filled 0 at IBKR — left stuck in
+        status='pending', while an UNRELATED trade held the ticker position.
+
+        Branch 2's position check is account/ticker-level, so it couldn't see
+        the position wasn't ours and paged 'phantom_pending_has_position' every
+        cadence. With the entry's broker truth (the durable ibkr_orders mirror)
+        the reconciler proves the entry never filled → the position is some
+        other trade's → reconcile the stuck row to 'cancelled' SILENTLY, no
+        page."""
+        cand = make_pending_candidate(entry_oid=1724)
+        mock_trade_repo.get_pending_trades_older_than.return_value = [cand]
+        mock_ibkr.get_open_orders.return_value = []  # cancelled → not live
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=30345.0, unrealized_pnl=0)
+        ]
+        # The prod shape: two-bracket manual LMT, both entries Cancelled.
+        mock_trade_repo.get_brackets_for_trade.side_effect = None
+        mock_trade_repo.get_brackets_for_trade.return_value = [
+            {
+                "id": uuid4(),
+                "ibkr_entry_order_id": 1724,
+                "ibkr_stop_order_id": 1725,
+                "ibkr_tp_order_id": 1726,
+            },
+            {
+                "id": uuid4(),
+                "ibkr_entry_order_id": 1727,
+                "ibkr_stop_order_id": 1728,
+                "ibkr_tp_order_id": 1729,
+            },
+        ]
+        mock_ibkr_orders_repo.get_by_order_ids.return_value = {
+            1724: {"ibkr_order_id": 1724, "status": "Cancelled", "filled_qty": 0.0},
+            1727: {"ibkr_order_id": 1727, "status": "Cancelled", "filled_qty": 0.0},
+        }
+        # Past the confirm window — branch 2 would have paged here.
+        phantom_service._phantom_first_seen_at[cand["id"]] = datetime.now(timezone.utc) - timedelta(
+            seconds=60
+        )
+
+        with patch(
+            "services.ibkr_positions_reconciliation_service.send_push",
+            new_callable=AsyncMock,
+        ) as mock_push:
+            issues = await phantom_service.run_once()
+
+        assert [i for i in issues if i.kind == "phantom_pending_has_position"] == []
+        # Stuck row reconciled away so it stops being a candidate next poll.
+        mock_trade_repo.cancel_trade.assert_awaited_once_with(cand["id"])
+        # Silent: the operator's own cancel just hadn't propagated to the DB.
+        assert mock_push.call_count == 0
+        assert cand["id"] not in phantom_service._phantom_first_seen_at
+
+    @pytest.mark.asyncio
+    async def test_filled_entry_with_position_still_pages(
+        self, phantom_service, mock_ibkr, mock_trade_repo, mock_ibkr_orders_repo
+    ):
+        """Safety net preserved: when the entry actually FILLED and a position
+        exists, the lost-promotion case is real — page, never cancel. The
+        cancelled-entry suppression must not extend to a filled entry."""
+        cand = make_pending_candidate(entry_oid=1730)
+        mock_trade_repo.get_pending_trades_older_than.return_value = [cand]
+        mock_ibkr.get_open_orders.return_value = []
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=30345.0, unrealized_pnl=0)
+        ]
+        mock_trade_repo.get_brackets_for_trade.side_effect = None
+        mock_trade_repo.get_brackets_for_trade.return_value = [
+            {
+                "id": uuid4(),
+                "ibkr_entry_order_id": 1730,
+                "ibkr_stop_order_id": 1731,
+                "ibkr_tp_order_id": 1732,
+            },
+        ]
+        mock_ibkr_orders_repo.get_by_order_ids.return_value = {
+            1730: {"ibkr_order_id": 1730, "status": "Filled", "filled_qty": 1.0},
+        }
+        phantom_service._phantom_first_seen_at[cand["id"]] = datetime.now(timezone.utc) - timedelta(
+            seconds=60
+        )
+
+        issues = await phantom_service.run_once()
+
+        assert len([i for i in issues if i.kind == "phantom_pending_has_position"]) == 1
+        mock_trade_repo.cancel_trade.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_position_with_no_entry_mirror_row_still_pages(
+        self, phantom_service, mock_ibkr, mock_trade_repo, mock_ibkr_orders_repo
+    ):
+        """Conservative on absence of evidence: a position exists but the entry
+        has NO mirror row, so we cannot PROVE it didn't fill (a true zombie's
+        fill event could have been lost alongside its order record) → still
+        page. Never silently cancel without positive proof the entry is dead."""
+        cand = make_pending_candidate(entry_oid=999)
+        mock_trade_repo.get_pending_trades_older_than.return_value = [cand]
+        mock_ibkr.get_open_orders.return_value = []
+        mock_ibkr.get_positions.return_value = [
+            BrokerPositionDict(ticker="MNQ", quantity=2, avg_cost=30345.0, unrealized_pnl=0)
+        ]
+        mock_trade_repo.get_brackets_for_trade.side_effect = None
+        mock_trade_repo.get_brackets_for_trade.return_value = [
+            {
+                "id": uuid4(),
+                "ibkr_entry_order_id": 999,
+                "ibkr_stop_order_id": None,
+                "ibkr_tp_order_id": None,
+            },
+        ]
+        mock_ibkr_orders_repo.get_by_order_ids.return_value = {}  # no broker record
+        phantom_service._phantom_first_seen_at[cand["id"]] = datetime.now(timezone.utc) - timedelta(
+            seconds=60
+        )
+
+        issues = await phantom_service.run_once()
+
+        assert len([i for i in issues if i.kind == "phantom_pending_has_position"]) == 1
+        mock_trade_repo.cancel_trade.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_null_entry_oid_with_no_footprint_is_phantom(

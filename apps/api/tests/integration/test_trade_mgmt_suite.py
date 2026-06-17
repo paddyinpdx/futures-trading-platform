@@ -955,6 +955,40 @@ class TestOrderCacheRecoveryAfterReconnect:
             assert status is not None, f"order {oid} not recovered into cache"
             assert status["status"] in ("Submitted", "PreSubmitted"), status
 
+    async def test_get_open_orders_sees_entry_dropped_from_narrow_feed(self, app):
+        """get_open_orders() must reflect the broker's FULL open-orders snapshot
+        (reqAllOpenOrders + ib.trades()), not just the narrow current-client
+        reqOpenOrders feed.
+
+        Pins the dea8ba67 (2026-06-16) false-phantom: a resting manual LMT
+        entry that IBKR still held had dropped out of the narrow reqOpenOrders
+        feed (post-reconnect / zombie-socket symptom, same shape as d6c0cad1).
+        The phantom-pending reconciler reads get_open_orders to decide whether
+        a pending entry is still working; when it went blind to the live entry,
+        it cancelled the trade in Keryx and orphaned the live bracket at IBKR.
+        """
+        client, fake, main = app
+        r = await _open_limit_trade(client, quantity=2)
+        assert r.status_code == 200, r.text
+        trade_id = r.json()["trade_id"]
+        entry_oids = await _order_ids(main, trade_id, "entry")
+        assert len(entry_oids) == 2
+
+        ibkr = main._get_ibkr_client()
+        before = {o["order_id"] for o in await ibkr.get_open_orders()}
+        assert set(entry_oids) <= before, "resting entry not visible even before age-out"
+
+        # Drop the entries from the narrow reqOpenOrders feed; they are still
+        # live at IBKR (status unchanged, returned by ib.trades()).
+        for oid in entry_oids:
+            fake.age_out_order(oid)
+
+        after = {o["order_id"] for o in await ibkr.get_open_orders()}
+        assert set(entry_oids) <= after, (
+            "get_open_orders went blind to a live resting entry dropped from the "
+            "narrow reqOpenOrders feed — the dea8ba67 false-phantom vector"
+        )
+
 
 # =====================================================================
 # MODIFY STOP LOSS — PATCH /trades/{id}/price-stop-loss
@@ -1815,6 +1849,7 @@ async def _unprotected_issues(main: Any, trade_id: str) -> list[Any]:
         contracts={"MNQ"},
         executions_repo=engine.repos.ibkr_executions,
         trade_service=engine,
+        ibkr_orders_repo=engine.repos.ibkr_orders,
     )
     open_trades = [
         t
@@ -1910,6 +1945,7 @@ def _build_stuck_closing_recon(main: Any) -> Any:
         contracts={"MNQ"},
         executions_repo=engine.repos.ibkr_executions,
         trade_service=engine,
+        ibkr_orders_repo=engine.repos.ibkr_orders,
     )
 
 
@@ -2380,10 +2416,15 @@ async def _backdate_pending(main: Any, trade_id: str, seconds: int = 150) -> Non
 
 class TestPhantomPendingReconciler:
     async def test_phantom_pending_never_reached_broker_is_cancelled(self, app):
-        """RED before fix: a pending trade whose entry never reached IBKR sits
-        forever. GREEN after: the reconciler verifies IBKR has no order, no
-        fill, no position, then auto-cancels after the confirm window —
-        WITHOUT any broker cancel call (there's nothing at the broker)."""
+        """A pending trade whose entry never reached IBKR (zombie socket) sits
+        forever otherwise. The reconciler verifies IBKR has no open order (the
+        broker truth from reqAllOpenOrders, NOT the local trades() cache that
+        still holds the never-acked order) and no position, then auto-cancels
+        after the confirm window.
+
+        Per Fix B (dea8ba67 defense-in-depth) it cancels the bound bracket legs
+        at the broker BEFORE the DB flip — a harmless no-op for a genuine zombie,
+        but it prevents orphaning if the phantom classification is ever wrong."""
         client, fake, main = app
         await _seed_price(client, "MNQ", 28937.00)
         r = await _open_market_trade(client, price=28937.00, quantity=2)
@@ -2394,9 +2435,11 @@ class TestPhantomPendingReconciler:
         assert entry_oids, "entry must be bound to an ibkr_order_id"
         assert await _trade_status(main, trade_id) == "pending"
 
-        # Zombie socket: the broker has no record of these orders.
+        # Zombie socket: the broker has no record of these orders (absent from
+        # reqAllOpenOrders broker truth, though the local trades() cache still
+        # holds them — the e7798dc5 shape get_open_orders must NOT be fooled by).
         for oid in entry_oids:
-            fake.age_out_order(oid)
+            fake.broker_forget_order(oid)
         await _backdate_pending(main, trade_id, seconds=150)
         fake.reset_call_counts()
 
@@ -2414,7 +2457,11 @@ class TestPhantomPendingReconciler:
         await recon.run_once()
 
         assert await _trade_status(main, trade_id) == "cancelled"
-        assert fake.calls["cancel"] == 0, ("no broker cancel — nothing was at IBKR", fake.calls)
+        # Fix B defense-in-depth: the bound bracket legs (2 brackets ×
+        # entry+SL+TP = 6) are cancelled at the broker before the DB flip.
+        # Harmless no-ops for a genuine zombie; the safety net is for a
+        # misclassified live bracket.
+        assert fake.calls["cancel"] == 6, fake.calls
 
     async def test_resting_limit_pending_is_not_cancelled(self, app):
         """The operator-LMT-pending safety repro: a non-marketable LMT resting
@@ -2461,10 +2508,11 @@ class TestPhantomPendingReconciler:
         trade_id = r.json()["trade_id"]
         entry_oids = await _order_ids(main, trade_id, "entry")
 
-        # Entry vanished from the broker's order book, but a real position
-        # exists — the dangerous case.
+        # Entry vanished from the broker's order book (no reqAllOpenOrders
+        # record), but a real position exists — the entry filled and the
+        # promotion event was lost. The dangerous case: page, never cancel.
         for oid in entry_oids:
-            fake.age_out_order(oid)
+            fake.broker_forget_order(oid)
         fake._positions["MNQ"] = {
             "qty": 2.0,
             "avg_cost": 28937.0,

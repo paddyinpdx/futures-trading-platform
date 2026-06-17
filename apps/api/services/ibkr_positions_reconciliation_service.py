@@ -16,10 +16,14 @@ Five classes of mismatch:
    agree on position size and there are no orders to flag)
 6. Phantom pending entry — Keryx stuck in status='pending' whose entry never
    acked at IBKR (no working order, no fill, no position). Auto-cancelled
-   after a confirm window; a position-present variant is paged, never
-   cancelled. This is a pure DB status flip (no broker action), so it is NOT
-   on the "permitted Keryx-initiated closes" list in CLAUDE.md — there is
-   nothing at the broker to close.
+   after a confirm window. A position-present variant is paged ("possible lost
+   fill"), never cancelled — UNLESS the durable ibkr_orders mirror proves every
+   entry leg is terminal/unfilled, in which case the position is another
+   trade's and the stuck row is reconciled to 'cancelled' silently (the
+   2026-06-16 81310e52 false page: a cancelled manual LMT whose DB status was
+   never flipped). All paths are pure DB status flips (no broker action), so
+   this check is NOT on the "permitted Keryx-initiated closes" list in
+   CLAUDE.md — there is nothing at the broker to close.
 
 Motivated by the Apr 24 orphan-TP leak that left a phantom −2 short for ~50
 minutes without Keryx noticing. Check #3 (orphan order) is the specific signal
@@ -46,9 +50,10 @@ from domain.types import (
 )
 from constants.market import RTH_CLOSE_TIME, RTH_OPEN_TIME
 from repositories.ibkr_executions import IbkrExecutionsRepository
+from repositories.ibkr_orders import IbkrOrdersRepository
 from repositories.trades import TradeRepository
 from services.pushover_service import send_push
-from utils.logger import log_error, log_info
+from utils.logger import log_error, log_info, log_warning
 from utils.time import now_pt
 
 if TYPE_CHECKING:
@@ -142,9 +147,11 @@ class IBKRPositionsReconciliationService:
         *,
         executions_repo: Optional[IbkrExecutionsRepository] = None,
         trade_service: Optional["TradeService"] = None,
+        ibkr_orders_repo: Optional[IbkrOrdersRepository] = None,
     ) -> None:
         self._ibkr = ibkr_client
         self._trade_repo = trade_repo
+        self._ibkr_orders_repo = ibkr_orders_repo
         self._contracts = set(contracts)
         self._last_alerted_at: dict[str, datetime] = {}
         self._consecutive_alert_count: dict[str, int] = {}
@@ -1190,8 +1197,14 @@ class IBKRPositionsReconciliationService:
         legit resting entry (operator LMT below market, unfilled MKT) is also
         status='pending', manual=False, bound to an oid:
           1. Entry oid live in get_open_orders → working, never a phantom.
-          2. A position exists for the contract → entry may have filled with a
-             lost promotion event. NEVER cancel; page (no-naked-cancel).
+          2. A position exists for the contract:
+             a. Entry NOT provably dead (filled / unknown in the mirror) → it
+                may have filled with a lost promotion event, so the position
+                could be ours. NEVER cancel; page (no-naked-cancel).
+             b. Every entry leg terminal/unfilled in the ibkr_orders mirror →
+                the entry never opened a contract, so the position is another
+                trade's. Reconcile the stuck row to 'cancelled' silently (no
+                page) — the operator's own cancel just never reached the DB.
           3. No working entry AND no position → phantom. After the confirm
              window, auto-cancel + priority-1 notify.
 
@@ -1230,29 +1243,62 @@ class IBKRPositionsReconciliationService:
                 continue
 
             if pos_by_ticker.get(ticker, 0) != 0:
-                self._phantom_first_seen_at.pop(tid, None)
-                issues.append(
-                    ReconciliationIssue(
-                        kind="phantom_pending_has_position",
-                        signature=f"phantom_pending_has_position:{tid_short}",
-                        summary=(
-                            f"Pending trade {tid_short} ({ticker}) has no working entry at "
-                            f"IBKR but a {ticker} position exists — possible lost fill"
-                        ),
-                        detail=(
-                            f"Trade {tid_short} is status=pending with entry "
-                            f"ibkr_order_id={entry_oid} not live at IBKR, yet IBKR holds a "
-                            f"{ticker} position ({pos_by_ticker.get(ticker)}). NOT cancelling: "
-                            f"the entry may have filled and the promotion event been lost. "
-                            f"Investigate and reconcile manually."
-                        ),
+                if not await self._entry_definitively_unfilled(tid, entry_oid):
+                    # Entry may have filled with a lost promotion event, so the
+                    # position could be ours. No-naked-cancel: page, never cancel.
+                    self._phantom_first_seen_at.pop(tid, None)
+                    issues.append(
+                        ReconciliationIssue(
+                            kind="phantom_pending_has_position",
+                            signature=f"phantom_pending_has_position:{tid_short}",
+                            summary=(
+                                f"Pending trade {tid_short} ({ticker}) has no working entry at "
+                                f"IBKR but a {ticker} position exists — possible lost fill"
+                            ),
+                            detail=(
+                                f"Trade {tid_short} is status=pending with entry "
+                                f"ibkr_order_id={entry_oid} not live at IBKR, yet IBKR holds a "
+                                f"{ticker} position ({pos_by_ticker.get(ticker)}). NOT cancelling: "
+                                f"the entry may have filled and the promotion event been lost. "
+                                f"Investigate and reconcile manually."
+                            ),
+                        )
                     )
-                )
+                    continue
+                # The durable ibkr_orders mirror proves every entry leg is
+                # terminal/unfilled at IBKR — the entry never opened a contract,
+                # so the ticker position belongs to a DIFFERENT trade. This is a
+                # manual LMT the operator cancelled whose DB status was never
+                # flipped (2026-06-16 81310e52, which paged every cadence).
+                # Reconcile the stuck row to 'cancelled' silently — it's the
+                # operator's own action, not an incident — and skip the page.
+                # Broker-order cancel runs first (a no-op here; the legs are
+                # already terminal) to keep the cancel-before-flip invariant. No
+                # confirm window: a terminal status cannot race an in-flight fill.
+                self._phantom_first_seen_at.pop(tid, None)
+                await self._cancel_phantom_broker_orders(tid, tid_short)
+                try:
+                    await self._trade_repo.cancel_trade(tid)
+                    log_info(
+                        f"Phantom-pending {tid_short} ({ticker}) reconciled to cancelled — "
+                        f"entry terminal/unfilled at IBKR; the open {ticker} position is "
+                        f"another trade's. No lost fill."
+                    )
+                except Exception as e:  # noqa: BLE001 — per-trade isolation
+                    log_error(f"phantom-pending reconcile-cancel failed for trade {tid_short}: {e}")
                 continue
 
             first_seen = self._phantom_first_seen_at.setdefault(tid, now)
             if (now - first_seen).total_seconds() < PHANTOM_PENDING_CONFIRM_SECONDS:
                 continue
+            # Cancel any broker orders still bound to this phantom BEFORE the DB
+            # flip. A true phantom has nothing live (no-op); but if the
+            # classification is wrong — a live resting bracket the open-orders
+            # fetch still missed — this prevents orphaning it at IBKR (the
+            # 2026-06-16 dea8ba67 incident, where the trade flipped to cancelled
+            # while two BUY LMT + their brackets stayed live). Naked-safe: the
+            # no-position branch above already ruled out a stranded position.
+            await self._cancel_phantom_broker_orders(tid, tid_short)
             try:
                 await self._trade_repo.cancel_trade(tid)
             except Exception as e:  # noqa: BLE001 — per-trade isolation
@@ -1261,6 +1307,74 @@ class IBKRPositionsReconciliationService:
             self._phantom_first_seen_at.pop(tid, None)
             await self._notify_phantom_cancelled(trade)
         return issues
+
+    async def _entry_definitively_unfilled(
+        self, trade_id: UUID, fallback_entry_oid: object
+    ) -> bool:
+        """True iff EVERY entry leg of the trade is terminal-unfilled at IBKR
+        (Cancelled / ApiCancelled / Inactive, filled_qty 0) per the durable
+        ibkr_orders mirror — proof the entry never opened a contract, so any
+        ticker position must belong to a different trade.
+
+        Reads the persisted mirror, NOT IBKRClient.get_order_status: the latter
+        reads the in-memory trades cache, which drops cancelled/filled orders
+        after a reconnect (the same blindness behind the dea8ba67 incident) and
+        so cannot distinguish 'Cancelled' from 'unknown'.
+
+        Conservative by construction — returns False whenever the proof is
+        incomplete (no mirror wired, no entry oids, an entry with no mirror row,
+        or any leg not terminal-unfilled). The caller keeps paging on False,
+        preserving the genuine lost-fill safety net.
+        """
+        if self._ibkr_orders_repo is None:
+            return False
+        entry_oids: set[int] = set()
+        try:
+            brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
+        except Exception as e:  # noqa: BLE001 — fall back to the candidate oid
+            log_warning(f"phantom-pending {str(trade_id)[:8]}: bracket fetch failed: {e}")
+            brackets = []
+        for b in brackets:
+            oid = b.get("ibkr_entry_order_id")
+            if oid:
+                entry_oids.add(int(oid))
+        if not entry_oids and isinstance(fallback_entry_oid, int):
+            entry_oids.add(fallback_entry_oid)
+        if not entry_oids:
+            return False
+        mirror = await self._ibkr_orders_repo.get_by_order_ids(sorted(entry_oids))
+        for oid in entry_oids:
+            row = mirror.get(oid)
+            if row is None:
+                return False
+            if str(row.get("status") or "") not in _TERMINAL_UNFILLED_STATUSES:
+                return False
+            if float(row.get("filled_qty") or 0) != 0:
+                return False
+        return True
+
+    async def _cancel_phantom_broker_orders(self, trade_id: UUID, tid_short: str) -> None:
+        """Best-effort cancel of every broker order bound to a phantom trade's
+        brackets (entry + SL + TP). Never raises — a cancel failure must not
+        block the DB cleanup, since a genuine phantom has nothing live anyway."""
+        if self._ibkr is None or not self._ibkr.is_connected():
+            return
+        try:
+            brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
+        except Exception as e:  # noqa: BLE001 — cleanup must not break the loop
+            log_warning(f"phantom-pending {tid_short}: bracket fetch failed: {e}")
+            return
+        oids: set[int] = set()
+        for b in brackets:
+            for key in ("ibkr_entry_order_id", "ibkr_stop_order_id", "ibkr_tp_order_id"):
+                oid = b.get(key)
+                if isinstance(oid, int):
+                    oids.add(oid)
+        for oid in sorted(oids):
+            try:
+                await self._ibkr.cancel_order(oid)
+            except Exception as e:  # noqa: BLE001 — per-order isolation
+                log_warning(f"phantom-pending {tid_short}: cancel_order({oid}) failed: {e}")
 
     async def _notify_phantom_cancelled(self, trade: TradeRow) -> None:
         """Priority-1 'Phantom pending auto-cancelled' push; never raises (a

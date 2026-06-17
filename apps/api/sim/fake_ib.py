@@ -21,7 +21,8 @@ Scenario knobs live on ``FakeIB`` itself; tests drive them imperatively:
     fake.fill_order(oid, price=28940.0)
     fake.push_price("MNQ", price=28938.25)
     fake.cancel_bracket_children(trade_id)
-    fake.age_out_order(oid)               # remove from open-orders cache
+    fake.age_out_order(oid)               # drop from narrow feed; broker still holds it
+    fake.broker_forget_order(oid)         # broker has no record (zombie placement)
     fake.drop_modify_silently(oid)        # ack the modify, never apply it
     fake.fail_cancel(oid)                 # cancelOrder raises → client returns False
 
@@ -200,7 +201,15 @@ class FakeIB:
         # IBKRClient.get_price() reads).
         self._last_prices: dict[str, float] = {}
         # Per-orderId knobs
+        # _aged_out: dropped from the NARROW current-client reqOpenOrders feed
+        #   but the broker still holds it — so reqAllOpenOrders (broker truth)
+        #   STILL returns it. Models the post-reconnect d6c0cad1 / dea8ba67 shape.
+        # _broker_forgotten: the broker has NO record of the order (zombie
+        #   socket — placeOrder consumed an id, nothing reached IBKR). Absent
+        #   from BOTH feeds, but still in the local trades() cache. Models
+        #   e7798dc5.
         self._aged_out: set[int] = set()
+        self._broker_forgotten: set[int] = set()
         self._drop_modify_silently_set: set[int] = set()
         self._fail_cancel_set: set[int] = set()
         # Artificial latency on reqOpenOrders, simulating a slow/unresponsive
@@ -460,7 +469,15 @@ class FakeIB:
             child.orderStatus.status = "Cancelled"
             self.orderStatusEvent.emit(child)
 
-    async def reqOpenOrdersAsync(self) -> list[IBTrade]:
+    async def _open_orders_snapshot(self, *, narrow: bool) -> list[IBTrade]:
+        """Shared open-orders query. ``narrow`` selects the feed:
+
+        - narrow=True  → current-client reqOpenOrders: also drops _aged_out.
+        - narrow=False → all-clients reqAllOpenOrders (broker truth): keeps
+          aged-out orders the broker still holds.
+
+        Both feeds omit _broker_forgotten (the broker has no record) and apply
+        the same inflight/delay tracking and broker-truth price overlay."""
         self._open_orders_inflight += 1
         self.open_orders_max_inflight = max(
             self.open_orders_max_inflight, self._open_orders_inflight
@@ -472,7 +489,9 @@ class FakeIB:
             self._open_orders_inflight -= 1
         out: list[IBTrade] = []
         for oid, t in self._trades.items():
-            if oid in self._aged_out or t.orderStatus.status not in _ALIVE_STATUSES:
+            if oid in self._broker_forgotten or t.orderStatus.status not in _ALIVE_STATUSES:
+                continue
+            if narrow and oid in self._aged_out:
                 continue
             # Real ib_async refreshes the local Order's fields from IBKR's
             # openOrder wire response on a re-request. Mirror that: overlay
@@ -487,8 +506,11 @@ class FakeIB:
             out.append(t)
         return out
 
+    async def reqOpenOrdersAsync(self) -> list[IBTrade]:
+        return await self._open_orders_snapshot(narrow=True)
+
     async def reqAllOpenOrdersAsync(self) -> list[IBTrade]:
-        return await self.reqOpenOrdersAsync()
+        return await self._open_orders_snapshot(narrow=False)
 
     async def reqCompletedOrdersAsync(self, apiOnly: bool = False) -> list[IBTrade]:
         _ = apiOnly
@@ -736,6 +758,7 @@ class FakeIB:
         self._trade_oids.clear()
         self._positions.clear()
         self._aged_out.clear()
+        self._broker_forgotten.clear()
         self._drop_modify_silently_set.clear()
         self._fail_cancel_set.clear()
         self._open_orders_delay_s = 0.0
@@ -786,11 +809,20 @@ class FakeIB:
             self.orderStatusEvent.emit(child)
 
     def age_out_order(self, order_id: int) -> None:
-        """Remove an order from the open-orders cache (without changing its
-        status). Mimics IBKR clearing aged orders from its in-memory open
-        list; subsequent reqOpenOrders won't return it. Used by
-        scenario "phantom exit from aged-out entry"."""
+        """Drop an order from the NARROW current-client reqOpenOrders feed
+        WITHOUT changing its status — the broker still holds it, so
+        reqAllOpenOrders (broker truth) and trades() still return it. Mimics
+        the post-reconnect d6c0cad1 / dea8ba67 shape where the narrow feed goes
+        partial while the order is genuinely live at IBKR."""
         self._aged_out.add(int(order_id))
+
+    def broker_forget_order(self, order_id: int) -> None:
+        """Model a zombie placement: the broker has NO record of the order
+        (placeOrder consumed an id but nothing reached IBKR — e7798dc5). It
+        vanishes from BOTH reqOpenOrders and reqAllOpenOrders, but the local
+        ib.trades() cache still holds it at its last client-side status. This
+        is the case the phantom-pending reconciler must still catch."""
+        self._broker_forgotten.add(int(order_id))
 
     def drop_modify_silently(self, order_id: int) -> None:
         """Make modifyOrder ack but never apply the change (transmit=False

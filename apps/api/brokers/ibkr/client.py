@@ -1028,22 +1028,41 @@ class IBKRClient:
         Get currently-live IBKR orders (Submitted/PreSubmitted/PendingSubmit).
 
         Used by the reconciliation poller to detect orphan orders that aren't
-        tracked by any Keryx open trade. Queries the gateway directly rather
-        than relying on the local _ibkr_trades_cache cache, since that cache can hold
-        stale entries for orders already filled or cancelled.
+        tracked by any Keryx open trade, and by the phantom-pending check to
+        decide whether a pending entry is still working at the broker.
+
+        Returns what the broker actually reports via reqAllOpenOrders (the
+        broad, all-clients query), NOT the narrow current-client reqOpenOrders
+        and NOT the local ib.trades() cache. Two failure modes bound this:
+
+        - The narrow reqOpenOrders silently returns partial/empty after a
+          reconnect (the 2026-05-25 d6c0cad1 outage; the same call
+          _recover_open_orders was switched off for), so a live resting entry
+          went invisible and was mis-flagged a phantom, orphaning its bracket
+          (2026-06-16 dea8ba67). reqAllOpenOrders is the documented cure — the
+          broker still reports a live resting order across all clients.
+
+        - ib.trades() is the local cache, which placeOrder populates at
+          PendingSubmit BEFORE any broker ack. Reading it would surface a
+          never-acked zombie (2026-06-04 e7798dc5) as "working" and mask the
+          exact phantom the reconciler exists to catch. The broker's reqAll
+          response never contains a zombie it never received.
+
+        So we read the reqAllOpenOrders RESULT — broker truth — which fixes the
+        narrow-feed blindness without trusting the stale local cache.
         """
         if not self.is_connected():
             return []
 
         live_statuses = {"Submitted", "PreSubmitted", "PendingSubmit"}
-        open_trades = await self._locked_bounded_open_orders(
-            self._ib.reqOpenOrdersAsync(), label="open-orders"
+        broker_open = await self._locked_bounded_open_orders(
+            self._ib.reqAllOpenOrdersAsync(), label="all-open-orders"
         )
-        if open_trades is None:
+        if broker_open is None:
             return []
         return [
             self._project_open_order(t)
-            for t in open_trades
+            for t in broker_open
             if t.orderStatus.status in live_statuses
         ]
 
