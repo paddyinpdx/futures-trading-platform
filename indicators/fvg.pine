@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", overlay=true, max_boxes_count=500, max_lines_count=100, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/80 as utils
+import paddyinpdx/PBUtilsLib/81 as utils
 
 // PB FVG — unified FVG indicator: zone detection (FVGNEW/FVGFILL) + reversal
 // alerts (FVGREV) + an on-chart single-slot gauge trade engine (FVGREV/FVGCBO).
@@ -404,6 +404,23 @@ var string cbPendZoneTvid  = na
 var float  cbPendStop      = na   // near boundary of the referenced zone (supply bottom / demand top) for the CBO stop
 var string cbPendTip       = na   // FVGCBO purple-marker tooltip (trade type + criteria met), built at detection
 
+// Gate verdict carried from confirm → next-bar fill, so the PENDING-FILL disposition
+// label and the orange marker tooltip can explain a blocked/silent fill (set alongside
+// pendBull/pendBear/cbPendDir at confirm; only read while those are true, so no reset needed).
+var bool   pendBullGated   = false
+var bool   pendBearGated   = false
+var bool   cbPendGated     = false
+var bool   pendBullMuted   = false  // FVGREV alert suppressed (same gated zone re-fire)
+var bool   pendBearMuted   = false
+// Same-zone gated-alert suppression memory (FVGREV only). A zone that keeps re-confirming
+// INTO the same opposing-band gate alerts ONCE, not on every re-entry; re-arms when the gate
+// clears (an ungated confirm) or a different zone sets up. Bounds = the zone's unique id
+// (tvid collides for same-hour zones — see the try_enter bounds-match notes).
+var float  bullGatedZoneLo = na
+var float  bullGatedZoneHi = na
+var float  bearGatedZoneLo = na
+var float  bearGatedZoneHi = na
+
 // The single-slot active trade's entry/SL/TP lines + right-edge labels, drawn from
 // the FILL (g.entry) — one set at a time, cleared on close.
 var line  tEntryLine = na
@@ -616,6 +633,16 @@ plot(showLrcEnvT and not na(lrcUpperBand) ? lrcUpperBand + revLrcThroughDist : n
 f_lrc_near(float d, float approachDist, float throughDist) =>
     na(d) ? false : (d >= 0 ? (approachDist > 0 and d <= approachDist) : (throughDist > 0 and -d <= throughDist))
 
+// True when (lo,hi) is the same zone as a stored gated-suppression key (bounds-identity).
+f_same_gated_zone(float lo, float hi, float refLo, float refHi) =>
+    not na(refLo) and lo == refLo and hi == refHi
+
+// Tooltip suffix for a BLOCKED (orange) fill marker, so a silent on-chart re-fire isn't a
+// mystery: muted = the same-zone gated suppression ate the alert; otherwise the alert WAS
+// sent (gated → Keryx approval-required) and only the gauge slot was declined here.
+f_blocked_alert_note(bool muted) =>
+    muted ? "\n\n🔕 No alert sent: this zone already fired a gated alert and keeps re-confirming into the same band. Re-arms when price clears the band (gate lifts) or a different zone sets up." : "\n\n🔔 Alert WAS sent, flagged gated → Keryx requires approval before taking it; the gauge just declines the slot here."
+
 // FVGCBO trailing-JSON builder — compression/breakout gate inputs + geometry +
 // volume conviction, all measured at the b0-close trigger bar.
 f_cbo_json(float zoneLow, float zoneHigh, bool gated, string gateReason, float b1Body, float b1Range, float breakAtr, float atr, float coilHigh, float coilLow, float b1Mid, float ema, float brkRelVol, float coilRelVol) =>
@@ -808,6 +835,7 @@ if isNewHtfBar and barstate.isconfirmed
                 // close (the alert's entry) instead of the sim fillPx. Alert always fires;
                 // gated only tells Keryx to require approval / skip in backtest.
                 cboBullGated = cboLrcOppGate and f_lrc_near(na(lrcUpperBand) ? float(na) : lrcUpperBand - close, revLrcApproachDist, revLrcThroughDist)
+                cbPendGated := cboBullGated
                 cboBullGateReason = cboBullGated ? "lrc_opp_band" : ""
                 fvgCboBullPayload = f_cbo_payload("bullish", cboTvid, tvid, close, bull.low, bull.high, cbB1Ratio, cbB1RangeRatio, cboBullBreakAtr, _h1, _l1, cbB1Mid, cboBullGated, cboBullGateReason)
                 alert(fvgCboBullPayload, alert.freq_once_per_bar)
@@ -854,6 +882,7 @@ if isNewHtfBar and barstate.isconfirmed
                 cbPendTip := "FVGCBO compression breakout · SHORT\nCoil b1 body " + str.tostring(cbB1Ratio, "#.##") + "× / range " + str.tostring(cbB1RangeRatio, "#.##") + "× ATR (caps " + str.tostring(compMaxRatio, "#.##") + " / " + str.tostring(compMaxRangeRatio, "#.##") + ")\nBroke b1 mid " + str.tostring(cbB1Mid, "#.##") + ", trend-side of the 8 EMA " + str.tostring(ema8, "#.##") + "\nFresh: " + str.tostring(cboBearBreakAtr, "#.##") + "× ATR past the coil low (cap " + str.tostring(compMaxBreakAtr, "#.##") + ")\nSupply zone behind the coil · stop @ " + str.tostring(bear.low, "#.##")
                 // Mirror of the bull gate — the SHORT opposing band is the lower.
                 cboBearGated = cboLrcOppGate and f_lrc_near(na(lrcLowerBand) ? float(na) : close - lrcLowerBand, revLrcApproachDist, revLrcThroughDist)
+                cbPendGated := cboBearGated
                 cboBearGateReason = cboBearGated ? "lrc_opp_band" : ""
                 fvgCboBearPayload = f_cbo_payload("bearish", cboTvid, tvid, close, bear.low, bear.high, cbB1Ratio, cbB1RangeRatio, cboBearBreakAtr, _h1, _l1, cbB1Mid, cboBearGated, cboBearGateReason)
                 alert(fvgCboBearPayload, alert.freq_once_per_bar)
@@ -1433,7 +1462,7 @@ if barstate.isconfirmed and not visualOnly
         blockedBear = str.length(blockReasonBear) > 0
         openedThisBar = false
         if pendBull
-            bullMarkerTip = blockedBull ? blockReasonBull : bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\nTracker seeded at the demand zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the demand direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · LONG\nPrice tagged the demand zone, then confirmed EMA 2/2"
+            bullMarkerTip = blockedBull ? blockReasonBull + f_blocked_alert_note(pendBullMuted) : bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\nTracker seeded at the demand zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the demand direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · LONG\nPrice tagged the demand zone, then confirmed EMA 2/2"
             g.marker(1, blockedBull ? color.orange : color.green, bullMarkerTip, showTradeVisuals)
             if takeableBull and not blockedBull and not utils.is_friday_flat()
                 flipped = g.open(1, fillPx, bar_index, bullAlertCommitTime, bullAlertId, bullAlertZoneTvid, "FVGREV", bullAlertWasEC, slPoints, showTradeVisuals)
@@ -1445,7 +1474,7 @@ if barstate.isconfirmed and not visualOnly
             else if enableLogging
                 log.info(">>> FILL SKIPPED dir=1 reason=" + (blockedBull ? (not takeableBull ? blockReasonBull + " [+same-dir]" : blockReasonBull) : "same-dir"))
         if pendBear
-            bearMarkerTip = blockedBear ? blockReasonBear : bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\nTracker seeded at the supply zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the supply direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · SHORT\nPrice tagged the supply zone, then confirmed EMA 2/2"
+            bearMarkerTip = blockedBear ? blockReasonBear + f_blocked_alert_note(pendBearMuted) : bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\nTracker seeded at the supply zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the supply direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · SHORT\nPrice tagged the supply zone, then confirmed EMA 2/2"
             g.marker(-1, blockedBear ? color.orange : color.red, bearMarkerTip, showTradeVisuals)
             if takeableBear and not blockedBear and not utils.is_friday_flat()
                 flipped = g.open(-1, fillPx, bar_index, bearAlertCommitTime, bearAlertId, bearAlertZoneTvid, "FVGREV", bearAlertWasEC, slPoints, showTradeVisuals)
@@ -1466,7 +1495,7 @@ if barstate.isconfirmed and not visualOnly
             cboLrcBlock = cboLrcOppGate and f_lrc_near(cboLrcDist, revLrcApproachDist, revLrcThroughDist)
             cboBlockReason = cboLrcBlock ? (cbPendDir == 1 ? "Blocked: into opposing LRC upper band" : "Blocked: into opposing LRC lower band") : ""
             cboBlocked = str.length(cboBlockReason) > 0
-            cboTip = cboBlocked ? cboBlockReason : (na(cbPendTip) ? "" : cbPendTip)
+            cboTip = cboBlocked ? cboBlockReason + f_blocked_alert_note(false) : (na(cbPendTip) ? "" : cbPendTip)
             g.marker(cbPendDir, cboBlocked ? color.orange : (cbPendDir == 1 ? color.green : color.red), cboTip, showTradeVisuals)
             if not openedThisBar and not cboBlocked and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts) and not utils.is_friday_flat()
                 cbZoneDist = cbPendDir == 1 ? fillPx - (cbPendStop - cbStopBuffer) : (cbPendStop + cbStopBuffer) - fillPx
@@ -1538,7 +1567,7 @@ if barstate.isconfirmed and not visualOnly
         evLbl = bullEvent == 1 ? "INVALIDATED" : bullEvent == 2 ? "SETUP" : "CONFIRM"
         log.info(">>> EVENT " + evLbl + " dir=1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " rawEvent=" + str.tostring(bullEvent) + " setupLevel=" + (na(bullState.setupLevel) ? "na" : str.tostring(bullState.setupLevel, "#.##")) + " confirmEntry=" + (na(bullState.confirmEntry) ? "na" : str.tostring(bullState.confirmEntry, "#.##")) + " extreme=" + (na(bullState.extreme) ? "na" : str.tostring(bullState.extreme, "#.##")))
 
-    if bullEvent == 2 and alertOnPending
+    if bullEvent == 2 and alertOnPending and not f_same_gated_zone(bullState.zoneLow, bullState.zoneHigh, bullGatedZoneLo, bullGatedZoneHi)
         alert("Pending " + syminfo.ticker + " FVGREV long, confirms above " + str.tostring(bullState.setupLevel, "#.##") + " from " + htfLabel + " demand zone.", alert.freq_once_per_bar)
 
     if bullEvent == 1 or bullEvent == 3
@@ -1611,12 +1640,20 @@ if barstate.isconfirmed and not visualOnly
         bullGateReason = str.length(bullGateReasonRaw) > 0 ? str.substring(bullGateReasonRaw, 0, str.length(bullGateReasonRaw) - 1) : ""
         bullRevJson = f_rev_json(1, bullState.alertEntry, bullState.alertZoneLow, bullState.alertZoneHigh, bullRevAgeMin, bullGated, bullGateReason, bullAlertWasEC, ecSlopeDeg, bullishZones, bearishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
         bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + bullRevJson
-        alert(bullRevPayload, alert.freq_once_per_bar)
-        utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bConfirmTime)
+        // Same-zone gated suppression: a demand zone that keeps re-confirming INTO the gate
+        // alerts ONCE; re-arms when the gate clears (ungated confirm) or the zone changes.
+        bullAlertMuted = bullGated and f_same_gated_zone(bullState.alertZoneLow, bullState.alertZoneHigh, bullGatedZoneLo, bullGatedZoneHi)
+        if not bullAlertMuted
+            alert(bullRevPayload, alert.freq_once_per_bar)
+            utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bConfirmTime)
+        bullGatedZoneLo := bullGated ? bullState.alertZoneLow : na
+        bullGatedZoneHi := bullGated ? bullState.alertZoneHigh : na
         // Mark a bull alert fired; the fill block (next bar) draws its triangle and
         // decides take/flip/marker-only against the single trade slot. A long confirm
         // closes any open short → drop the short's ACTIVE flag now (≤1 active).
         pendBull := true
+        pendBullGated := bullGated
+        pendBullMuted := bullAlertMuted
         if bearState.alertActive
             bearState.alertActive := false
         bullAlertZoneFillTime := na
@@ -1655,7 +1692,7 @@ if barstate.isconfirmed and not visualOnly
         evLblBear = bearEvent == 1 ? "INVALIDATED" : bearEvent == 2 ? "SETUP" : "CONFIRM"
         log.info(">>> EVENT " + evLblBear + " dir=-1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " rawEvent=" + str.tostring(bearEvent) + " setupLevel=" + (na(bearState.setupLevel) ? "na" : str.tostring(bearState.setupLevel, "#.##")) + " confirmEntry=" + (na(bearState.confirmEntry) ? "na" : str.tostring(bearState.confirmEntry, "#.##")) + " extreme=" + (na(bearState.extreme) ? "na" : str.tostring(bearState.extreme, "#.##")))
 
-    if bearEvent == 2 and alertOnPending
+    if bearEvent == 2 and alertOnPending and not f_same_gated_zone(bearState.zoneLow, bearState.zoneHigh, bearGatedZoneLo, bearGatedZoneHi)
         alert("Pending " + syminfo.ticker + " FVGREV short, confirms below " + str.tostring(bearState.setupLevel, "#.##") + " from " + htfLabel + " supply zone.", alert.freq_once_per_bar)
 
     if bearEvent == 1 or bearEvent == 3
@@ -1727,12 +1764,20 @@ if barstate.isconfirmed and not visualOnly
         bearGateReason = str.length(bearGateReasonRaw) > 0 ? str.substring(bearGateReasonRaw, 0, str.length(bearGateReasonRaw) - 1) : ""
         bearRevJson = f_rev_json(-1, bearState.alertEntry, bearState.alertZoneLow, bearState.alertZoneHigh, bearRevAgeMin, bearGated, bearGateReason, bearAlertWasEC, ecSlopeDeg, bearishZones, bullishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
         bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + bearRevJson
-        alert(bearRevPayload, alert.freq_once_per_bar)
-        utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bConfirmTime)
+        // Same-zone gated suppression: a supply zone that keeps re-confirming INTO the gate
+        // alerts ONCE; re-arms when the gate clears (ungated confirm) or the zone changes.
+        bearAlertMuted = bearGated and f_same_gated_zone(bearState.alertZoneLow, bearState.alertZoneHigh, bearGatedZoneLo, bearGatedZoneHi)
+        if not bearAlertMuted
+            alert(bearRevPayload, alert.freq_once_per_bar)
+            utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bConfirmTime)
+        bearGatedZoneLo := bearGated ? bearState.alertZoneLow : na
+        bearGatedZoneHi := bearGated ? bearState.alertZoneHigh : na
         // Mark a bear alert fired; the fill block (next bar) draws its triangle and
         // decides take/flip/marker-only against the single trade slot. A short confirm
         // closes any open long → drop the long's ACTIVE flag now (≤1 active).
         pendBear := true
+        pendBearGated := bearGated
+        pendBearMuted := bearAlertMuted
         if bullState.alertActive
             bullState.alertActive := false
         bearAlertZoneFillTime := na
@@ -2241,7 +2286,9 @@ if barstate.islast and not na(monitorTable) and not visualOnly
                 pfTvid = pendBull ? bullAlertId : pendBear ? bearAlertId : cbPendTvid
                 pfZoneTvid = pendBull ? bullAlertZoneTvid : pendBear ? bearAlertZoneTvid : cbPendZoneTvid
                 pfConfirmT = pendBull ? bullAlertCommitTime : pendBear ? bearAlertCommitTime : cbPendTime
-                pfDisp = g.dir == pfDir ? "marker only (same-dir)" : g.dir == -pfDir ? ("will flip → " + (pfDir == 1 ? "long" : "short")) : "will open"
+                pfGated = pendBull ? pendBullGated : pendBear ? pendBearGated : cbPendGated
+                pfMuted = pendBull ? pendBullMuted : pendBear ? pendBearMuted : false
+                pfDisp = pfGated ? (pfMuted ? "⛔ blocked · no alert (dup)" : "⛔ blocked · gated") : g.dir == pfDir ? "marker only (same-dir)" : g.dir == -pfDir ? ("will flip → " + (pfDir == 1 ? "long" : "short")) : "will open"
                 rowCursor := f_render_tvid(monitorTable, rowCursor, pfBg, pfZoneTvid)
                 table.cell(monitorTable, 0, rowCursor, "Alert Status", text_size=size.small)
                 table.cell(monitorTable, 1, rowCursor, "⏳ PENDING FILL", text_color=color.black, bgcolor=color.new(color.yellow, 30), text_size=size.small)
@@ -2250,7 +2297,7 @@ if barstate.islast and not na(monitorTable) and not visualOnly
                 table.cell(monitorTable, 0, rowCursor + 2, "Confirmed at", text_size=size.small)
                 table.cell(monitorTable, 1, rowCursor + 2, f_fmt_time(pfConfirmT), text_size=size.small)
                 table.cell(monitorTable, 0, rowCursor + 3, (pfDir == 1 ? "Long" : "Short") + " · " + pfSrc, text_size=size.small)
-                table.cell(monitorTable, 1, rowCursor + 3, pfDisp, text_color = g.dir == pfDir ? color.gray : (pfDir == 1 ? longEntryColor : shortEntryColor), text_size=size.small)
+                table.cell(monitorTable, 1, rowCursor + 3, pfDisp, text_color = pfGated ? color.orange : g.dir == pfDir ? color.gray : (pfDir == 1 ? longEntryColor : shortEntryColor), text_size=size.small)
                 rowCursor := rowCursor + 4
             else if sid == 2
                 closedDirBg = g.lastClosed.dir == 1 ? color.new(color.green, 60) : color.new(color.red, 60)
