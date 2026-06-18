@@ -36,9 +36,9 @@
 //   json.tf = detecting TF ("5" chart-native; "15"/"30"/"60"/"240" HTF) — drives push priority
 //
 // Design: plans/wyckoff-spring-upthrust-detector.md
-indicator("PB Wyckoff Spring / Upthrust", shorttitle="PB WyckSwp", overlay=true, max_lines_count=200, max_labels_count=500)
+indicator("PB Wyckoff Spring / Upthrust", shorttitle="↟ Wyckoff", overlay=true, max_lines_count=200, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/86 as utils
+import paddyinpdx/PBUtilsLib/99 as utils
 
 PT = "America/Los_Angeles"
 
@@ -121,6 +121,10 @@ showForming      = input.bool(true, "Show live 'forming' preview (◌)", group=g
 showLevels       = input.bool(false, "Show support/resistance level lines", group=g_disp)
 showGaugeVisuals = input.bool(false, "Show trade visuals (lines / chips)", group=g_disp)
 showGaugeSummary = input.bool(false, "Show summary (P&L / win rate / exits)", group=g_disp)
+tfTinyXoff = input.int(1, "  TF tiny-label: bars right", minval=1, group=g_disp,
+    tooltip="Wyckoff HTF experiment: horizontal gap (bars) from the glyph to the separate size.tiny TF label.")
+tfTinyYoff = input.float(12, "  TF tiny-label: raise (pts)", step=1, group=g_disp,
+    tooltip="Wyckoff HTF experiment: how far above the glyph baseline the TF label rides, so it reads upper-right like a superscript. MNQ points.")
 
 g_dbg = "Debug"
 enableLogging = input.bool(false, "Debug Logging", group=g_dbg, tooltip="Emit log.info on each confirmed Spring/Upthrust and gauge close. Read it in the Pine Logs panel.")
@@ -306,6 +310,16 @@ string upSub        = "upthrust"
 float  springLvl    = na
 float  upLvl        = na
 
+// ---- Alert-layer marker — grammar lives in utils (marker_cfg + alert_marker /
+// status_color). Wyckoff = ↟ long / ↡ short, lane 3; outcome stays on the gauge chip. Stack
+// order off the bar: fvg 0 · trc 1 · qm 2 · wyckoff 3 · pivot 4 · lrc 5.
+var array<label> almMarkers = array.new<label>()
+// HTF TF renders as a size.tiny label upper-right of the glyph (utils.alert_marker draws it
+// from cfg.tfXoff/tfYoff) — the superscript can't be shrunk uniformly. tfTiny* expose the
+// offsets on-chart so the sweet spot can be dialed here.
+var markerCfg = utils.marker_cfg("wyckoff", "↟", "↡", size.huge, "", tfTinyXoff, tfTinyYoff)
+f_alert_marker(int dir, color statusCol, string tip, bool show, string tfOverride = "") => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers, tfOverride)
+
 if barstate.isconfirmed
     // 1) Exits first (mirror TRC): SL/TP, then Friday force-flat. check_exit also
     // accrues the gauge's native first-hour MFE/MAE for the "1st Hour Worked" stat.
@@ -367,6 +381,8 @@ if barstate.isconfirmed
             gflip = g.open(1, close, bar_index, time_close, tvidS, tvidS, "WYCK", false, slPoints, showGaugeVisuals)
             if enableLogging and not na(gflip)
                 log.info(gauge_close_str(gflip))
+        if springSub != "st"
+            f_alert_marker(1, utils.status_color(false, 1), springSub == "terminal" ? "Terminal Shakeout (long)" : "Spring (long)", showLabels)
         if enableLogging
             log.info(">>> WYCK SPRING " + springSub + " tvid=" + tvidS + " lvl=" + str.tostring(springLvl, format.mintick) +
                  " pen=" + str.tostring(springLvl - low, "#.#") + " volR=" + (na(volRatio) ? "na" : str.tostring(volRatio, "#.##")) +
@@ -381,6 +397,8 @@ if barstate.isconfirmed
             gflip = g.open(-1, close, bar_index, time_close, tvidU, tvidU, "WYCK", false, slPoints, showGaugeVisuals)
             if enableLogging and not na(gflip)
                 log.info(gauge_close_str(gflip))
+        if upSub != "st"
+            f_alert_marker(-1, utils.status_color(false, -1), upSub == "terminal" ? "Terminal Upthrust (short)" : "Upthrust (short)", showLabels)
         if enableLogging
             log.info(">>> WYCK UPTHRUST " + upSub + " tvid=" + tvidU + " lvl=" + str.tostring(upLvl, format.mintick) +
                  " pen=" + str.tostring(high - upLvl, "#.#") + " volR=" + (na(volRatio) ? "na" : str.tostring(volRatio, "#.##")) +
@@ -411,18 +429,10 @@ if barstate.isconfirmed
 // ============================================================================
 // VISUALS — event glyphs (commit-on-close), live forming preview, level lines.
 // ============================================================================
-springGlyph = showLabels and fireSpring and springSub == "spring"
-termGlyph   = showLabels and fireSpring and springSub == "terminal"
 springStG   = showLabels and fireSpring and springSub == "st"
-upGlyph     = showLabels and fireUpthrust and upSub == "upthrust"
-termUpGlyph = showLabels and fireUpthrust and upSub == "terminal"
 upStG       = showLabels and fireUpthrust and upSub == "st"
 
-plotshape(springGlyph, title="Spring",  style=shape.labelup,   location=location.belowbar, color=color.new(color.lime, 0), text="Spring",   textcolor=color.black, size=size.small)
-plotshape(termGlyph,   title="Terminal Shakeout", style=shape.labelup, location=location.belowbar, color=color.new(#00c853, 0), text="TSO", textcolor=color.white, size=size.small)
 plotshape(springStG,   title="Spring Test", style=shape.triangleup, location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny)
-plotshape(upGlyph,     title="Upthrust", style=shape.labeldown, location=location.abovebar, color=color.new(color.red, 0),  text="Upthrust", textcolor=color.white, size=size.small)
-plotshape(termUpGlyph, title="Terminal Upthrust", style=shape.labeldown, location=location.abovebar, color=color.new(#d50000, 0), text="UTAD", textcolor=color.white, size=size.small)
 plotshape(upStG,       title="Upthrust Test", style=shape.triangledown, location=location.abovebar, color=color.new(color.red, 0), size=size.tiny)
 
 formingDn = showForming and barstate.isrealtime and not barstate.isconfirmed and springRaw
@@ -452,14 +462,23 @@ g30  = useTf30  and 1800  > chartSec and not na(tt30)  and tt30  != tt30[1]
 g60  = useTf60  and 3600  > chartSec and not na(tt60)  and tt60  != tt60[1]
 g240 = useTf240 and 14400 > chartSec and not na(tt240) and tt240 != tt240[1]
 
-plotshape(g15  and s15,  "Spring 15m",   style=shape.labelup,   location=location.belowbar, color=color.new(#26a69a, 0), text="Spr 15m", textcolor=color.white, size=size.tiny)
-plotshape(g15  and u15,  "Upthrust 15m", style=shape.labeldown, location=location.abovebar, color=color.new(#ef5350, 0), text="Up 15m",  textcolor=color.white, size=size.tiny)
-plotshape(g30  and s30,  "Spring 30m",   style=shape.labelup,   location=location.belowbar, color=color.new(#26a69a, 0), text="Spr 30m", textcolor=color.white, size=size.tiny)
-plotshape(g30  and u30,  "Upthrust 30m", style=shape.labeldown, location=location.abovebar, color=color.new(#ef5350, 0), text="Up 30m",  textcolor=color.white, size=size.tiny)
-plotshape(g60  and s60,  "Spring 1H",    style=shape.labelup,   location=location.belowbar, color=color.new(#26a69a, 0), text="Spr 1H",  textcolor=color.white, size=size.small)
-plotshape(g60  and u60,  "Upthrust 1H",  style=shape.labeldown, location=location.abovebar, color=color.new(#ef5350, 0), text="Up 1H",   textcolor=color.white, size=size.small)
-plotshape(g240 and s240, "Spring 4H",    style=shape.labelup,   location=location.belowbar, color=color.new(#1b5e20, 0), text="Spr 4H",  textcolor=color.white, size=size.small)
-plotshape(g240 and u240, "Upthrust 4H",  style=shape.labeldown, location=location.abovebar, color=color.new(#b71c1c, 0), text="Up 4H",   textcolor=color.white, size=size.small)
+// HTF spring/upthrust → grammar marker (Wyckoff lane), TF as a tiny label beside the ↟/↡ glyph.
+if g15 and s15
+    f_alert_marker(1, utils.status_color(false, 1), "Spring 15m", showLabels, "15m")
+if g15 and u15
+    f_alert_marker(-1, utils.status_color(false, -1), "Upthrust 15m", showLabels, "15m")
+if g30 and s30
+    f_alert_marker(1, utils.status_color(false, 1), "Spring 30m", showLabels, "30m")
+if g30 and u30
+    f_alert_marker(-1, utils.status_color(false, -1), "Upthrust 30m", showLabels, "30m")
+if g60 and s60
+    f_alert_marker(1, utils.status_color(false, 1), "Spring 1H", showLabels, "1H")
+if g60 and u60
+    f_alert_marker(-1, utils.status_color(false, -1), "Upthrust 1H", showLabels, "1H")
+if g240 and s240
+    f_alert_marker(1, utils.status_color(false, 1), "Spring 4H", showLabels, "4H")
+if g240 and u240
+    f_alert_marker(-1, utils.status_color(false, -1), "Upthrust 4H", showLabels, "4H")
 
 if alertOnHtf and (not alertRthOnly or inSess)
     if g15 and s15

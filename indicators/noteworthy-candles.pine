@@ -638,15 +638,21 @@ plotchar(isSldOnlyBear,  title="SOLDIERS Down (S)", char="𝗦", location=locati
 plotchar(isCmbOnlyBull,  title="CMB Up (C)",    char="𝗖", location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny, display = display.all - display.price_scale)
 plotchar(isCmbOnlyBear,  title="CMB Down (C)",  char="𝗖", location=location.abovebar, color=color.new(color.red,  0), size=size.tiny, display = display.all - display.price_scale)
 
-// Multi-TF U labels — render on the chart bar where each HTF bar just closed.
-plotshape(mtfFire5  and u5_u,  title="U5 Up",   style=shape.labelup,   location=location.belowbar, color=color.new(color.lime, 0), text="U5",  textcolor=color.black, size=size.small, display = display.all - display.price_scale)
-plotshape(mtfFire5  and u5_d,  title="U5 Down", style=shape.labeldown, location=location.abovebar, color=color.new(color.red,  0), text="U5",  textcolor=color.white, size=size.small, display = display.all - display.price_scale)
-plotshape(mtfFire15 and u15_u, title="U15 Up",  style=shape.labelup,   location=location.belowbar, color=color.new(color.lime, 0), text="U15", textcolor=color.black, size=size.small, display = display.all - display.price_scale)
-plotshape(mtfFire15 and u15_d, title="U15 Down",style=shape.labeldown, location=location.abovebar, color=color.new(color.red,  0), text="U15", textcolor=color.white, size=size.small, display = display.all - display.price_scale)
-plotshape(mtfFire30 and u30_u, title="U30 Up",  style=shape.labelup,   location=location.belowbar, color=color.new(color.lime, 0), text="U30", textcolor=color.black, size=size.small, display = display.all - display.price_scale)
-plotshape(mtfFire30 and u30_d, title="U30 Down",style=shape.labeldown, location=location.abovebar, color=color.new(color.red,  0), text="U30", textcolor=color.white, size=size.small, display = display.all - display.price_scale)
-plotshape(mtfFire60 and u60_u, title="U60 Up",  style=shape.labelup,   location=location.belowbar, color=color.new(color.lime, 0), text="U1H", textcolor=color.black, size=size.small, display = display.all - display.price_scale)
-plotshape(mtfFire60 and u60_d, title="U60 Down",style=shape.labeldown, location=location.abovebar, color=color.new(color.red,  0), text="U1H", textcolor=color.white, size=size.small, display = display.all - display.price_scale)
+// Multi-TF U labels — render on the chart bar where each HTF bar just closed. Plain colored
+// text (no box), like the E/V/P glyphs — but multi-char, so plotchar (single char only,
+// clips "U15"→"U") can't be used; a style_none label carries the full "U15"/"U1H" string.
+f_u_text(bool cond, string txt, bool up, color col) =>
+    if cond
+        label.new(bar_index, up ? low : high, txt, yloc = up ? yloc.belowbar : yloc.abovebar, style = label.style_none, textcolor = col, size = size.normal)
+if barstate.isconfirmed
+    f_u_text(mtfFire5  and u5_u,  "𝗨⁵",  true,  color.lime)
+    f_u_text(mtfFire5  and u5_d,  "𝗨⁵",  false, color.red)
+    f_u_text(mtfFire15 and u15_u, "𝗨¹⁵", true,  color.lime)
+    f_u_text(mtfFire15 and u15_d, "𝗨¹⁵", false, color.red)
+    f_u_text(mtfFire30 and u30_u, "𝗨³⁰", true,  color.lime)
+    f_u_text(mtfFire30 and u30_d, "𝗨³⁰", false, color.red)
+    f_u_text(mtfFire60 and u60_u, "𝗨¹ᴴ", true,  color.lime)
+    f_u_text(mtfFire60 and u60_d, "𝗨¹ᴴ", false, color.red)
 
 // ============================================================================
 // ALERTS — single generic "noteworthy candle" source

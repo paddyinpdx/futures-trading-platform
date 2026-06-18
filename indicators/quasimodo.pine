@@ -42,9 +42,9 @@
 //   json carries "tf" ("5"/"15"/"30"/"60"/"240") → drives push priority.
 //
 // Design: plans/quasimodo-qm-detector.md, plans/quasimodo-tts-push-notifications.md
-indicator("PB Quasimodo", shorttitle="PB QM", overlay=true, max_lines_count=300, max_labels_count=500)
+indicator("PB Quasimodo", shorttitle="♣ QM", overlay=true, max_lines_count=300, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/86 as utils
+import paddyinpdx/PBUtilsLib/99 as utils
 
 PT = "America/Los_Angeles"
 
@@ -121,6 +121,7 @@ showForming      = input.bool(true, "Show live 'forming' preview (◌)", group=g
 showGaugeVisuals = input.bool(false, "Show trade visuals (lines / chips)", group=g_disp)
 showGaugeSummary = input.bool(false, "Show summary (P&L / win rate / exits)", group=g_disp)
 
+
 g_dbg = "Debug"
 enableLogging = input.bool(false, "Debug Logging", group=g_dbg, tooltip="Emit log.info on each arm, fire, invalidation, and gauge close. Read it in the Pine Logs panel.")
 
@@ -143,6 +144,13 @@ phP = ta.pivothigh(high, pivotLen, pivotLen)
 plP = ta.pivotlow(low, pivotLen, pivotLen)
 qmVolMA    = ta.sma(volume, volLen)
 qmVolRatio = (not na(qmVolMA) and qmVolMA > 0) ? volume / qmVolMA : na
+
+// ---- Alert-layer marker — grammar lives in utils (marker_cfg + alert_marker /
+// status_color). QM = non-directional ♣ (same glyph both ways), lane 2. Stack order off the
+// bar: fvg 0 · trc 1 · qm 2 · wyckoff 3 · pivot 4 · lrc 5.
+var array<label> almMarkers = array.new<label>()
+var markerCfg = utils.marker_cfg("qm", "♣", "♣", size.large)
+f_alert_marker(int dir, color statusCol, string tip, bool show, string tfOverride = "") => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers, tfOverride)
 
 // ============================================================================
 // HIGHER-TIMEFRAME DETECTION — the same two-stage QM (arm on the confirmed head,
@@ -498,6 +506,7 @@ if barstate.isconfirmed
                 log.info(gauge_close_str(gflip))
         if enableLogging
             log.info(">>> QM SHORT FIRE " + shortSub + "/" + shortTrig + (shortVolSpike ? " VOLSPIKE" : "") + " volR=" + (na(shortVolR) ? "na" : str.tostring(shortVolR, "#.##")) + " tvid=" + tvidS + " lvl=" + str.tostring(shortLvl, format.mintick) + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
+        f_alert_marker(-1, utils.status_color(false, -1), "QM short" + (shortSub == "deep" ? " (deep)" : ""), showLabels)
 
     if fireLong
         tvidL = utils.generate_tvid()
@@ -510,19 +519,11 @@ if barstate.isconfirmed
                 log.info(gauge_close_str(gflip))
         if enableLogging
             log.info(">>> QM LONG FIRE " + longSub + "/" + longTrig + (longVolSpike ? " VOLSPIKE" : "") + " volR=" + (na(longVolR) ? "na" : str.tostring(longVolR, "#.##")) + " tvid=" + tvidL + " lvl=" + str.tostring(longLvl, format.mintick) + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
+        f_alert_marker(1, utils.status_color(false, 1), "QM long" + (longSub == "deep" ? " (deep)" : ""), showLabels)
 
 // ============================================================================
 // VISUALS — event glyphs (commit-on-close), live forming preview.
 // ============================================================================
-longGlyph     = showLabels and fireLong and longSub == "qm"
-longDeepGlyph = showLabels and fireLong and longSub == "deep"
-shortGlyph    = showLabels and fireShort and shortSub == "qm"
-shortDeepGlyph = showLabels and fireShort and shortSub == "deep"
-
-plotshape(longGlyph,     title="QM Long",  style=shape.labelup,   location=location.belowbar, color=color.new(color.green, 0),  text="QM",   textcolor=color.white, size=size.small)
-plotshape(longDeepGlyph, title="QM Long (deep)", style=shape.labelup, location=location.belowbar, color=color.new(#1b5e20, 0), text="QM↡", textcolor=color.white, size=size.small)
-plotshape(shortGlyph,    title="QM Short", style=shape.labeldown, location=location.abovebar, color=color.new(color.red, 0),    text="QM",   textcolor=color.white, size=size.small)
-plotshape(shortDeepGlyph, title="QM Short (deep)", style=shape.labeldown, location=location.abovebar, color=color.new(#b71c1c, 0), text="QM↟", textcolor=color.white, size=size.small)
 
 // Volume-confirmed grab marker (◆) — orthogonal to the deep glyph; flags QMs whose
 // break-of-structure bar cleared the volume spike. Visual only (showVolMark).
@@ -551,16 +552,27 @@ gtf30  = useTf30  and 1800  > chartSec and not na(tt30)  and tt30  != tt30[1]
 gtf60  = useTf60  and 3600  > chartSec and not na(tt60)  and tt60  != tt60[1]
 gtf240 = useTf240 and 14400 > chartSec and not na(tt240) and tt240 != tt240[1]
 
-plotshape(gtf5   and g5f,  "QM Long 5m",   style=shape.labelup,   location=location.belowbar, color=color.new(#26a69a, 0), text="QM L 5m",  textcolor=color.white, size=size.tiny)
-plotshape(gtf5   and s5,   "QM Short 5m",  style=shape.labeldown, location=location.abovebar, color=color.new(#ef5350, 0), text="QM S 5m",  textcolor=color.white, size=size.tiny)
-plotshape(gtf15  and g15f, "QM Long 15m",  style=shape.labelup,   location=location.belowbar, color=color.new(#26a69a, 0), text="QM L 15m", textcolor=color.white, size=size.tiny)
-plotshape(gtf15  and s15,  "QM Short 15m", style=shape.labeldown, location=location.abovebar, color=color.new(#ef5350, 0), text="QM S 15m", textcolor=color.white, size=size.tiny)
-plotshape(gtf30  and g30f, "QM Long 30m",  style=shape.labelup,   location=location.belowbar, color=color.new(#26a69a, 0), text="QM L 30m", textcolor=color.white, size=size.tiny)
-plotshape(gtf30  and s30,  "QM Short 30m", style=shape.labeldown, location=location.abovebar, color=color.new(#ef5350, 0), text="QM S 30m", textcolor=color.white, size=size.tiny)
-plotshape(gtf60  and g60f, "QM Long 1H",   style=shape.labelup,   location=location.belowbar, color=color.new(#26a69a, 0), text="QM L 1H",  textcolor=color.white, size=size.small)
-plotshape(gtf60  and s60,  "QM Short 1H",  style=shape.labeldown, location=location.abovebar, color=color.new(#ef5350, 0), text="QM S 1H",  textcolor=color.white, size=size.small)
-plotshape(gtf240 and g240f, "QM Long 4H",  style=shape.labelup,   location=location.belowbar, color=color.new(#1b5e20, 0), text="QM L 4H",  textcolor=color.white, size=size.small)
-plotshape(gtf240 and s240, "QM Short 4H",  style=shape.labeldown, location=location.abovebar, color=color.new(#b71c1c, 0), text="QM S 4H",  textcolor=color.white, size=size.small)
+// HTF QM → grammar marker (QM lane), TF appended next to the ♣ glyph. g*f = long, s* = short.
+if gtf5 and g5f
+    f_alert_marker(1, utils.status_color(false, 1), "QM long 5m", showLabels, "5m")
+if gtf5 and s5
+    f_alert_marker(-1, utils.status_color(false, -1), "QM short 5m", showLabels, "5m")
+if gtf15 and g15f
+    f_alert_marker(1, utils.status_color(false, 1), "QM long 15m", showLabels, "15m")
+if gtf15 and s15
+    f_alert_marker(-1, utils.status_color(false, -1), "QM short 15m", showLabels, "15m")
+if gtf30 and g30f
+    f_alert_marker(1, utils.status_color(false, 1), "QM long 30m", showLabels, "30m")
+if gtf30 and s30
+    f_alert_marker(-1, utils.status_color(false, -1), "QM short 30m", showLabels, "30m")
+if gtf60 and g60f
+    f_alert_marker(1, utils.status_color(false, 1), "QM long 1H", showLabels, "1H")
+if gtf60 and s60
+    f_alert_marker(-1, utils.status_color(false, -1), "QM short 1H", showLabels, "1H")
+if gtf240 and g240f
+    f_alert_marker(1, utils.status_color(false, 1), "QM long 4H", showLabels, "4H")
+if gtf240 and s240
+    f_alert_marker(-1, utils.status_color(false, -1), "QM short 4H", showLabels, "4H")
 
 if alertOnHtf and (not alertRthOnly or inSess)
     if gtf5 and s5

@@ -2,8 +2,8 @@
 // © LonesomeTheBlue (linreg channel base) — reversal kernel + restructure by PB
 
 //@version=6
-import paddyinpdx/PBUtilsLib/86 as utils
-indicator('PB Linear Regression Channel', overlay = true, max_bars_back = 5000, max_lines_count = 300, max_labels_count = 300)
+import paddyinpdx/PBUtilsLib/99 as utils
+indicator('PB Linear Regression Channel', shorttitle = '⮝ LRC', overlay = true, max_bars_back = 5000, max_lines_count = 300, max_labels_count = 300)
 
 // ============================================================================
 // PARADIGM (mirrors fvg.pine)
@@ -64,6 +64,7 @@ showTradeVisuals = input.bool(false, 'Show trade-alert visuals (triangles / line
 showTradeSummary = input.bool(false, 'Show trade summary (P&L / win rate / exits)', group = 'Display', tooltip = 'Render the trade summary (P&L / win-rate / exit tally / peak-survival) + the 20 worst trades at the top of the status table (one combined table). Same block fvg renders for FVGREV.')
 countManageableAsScratch = input.bool(true, 'Count losses as scratches that I could have managed', group = 'Display', tooltip = 'When on (default), a manageable give-back loss — a stop-out that was in profit during your awake hours (05:59–21:59 PT) and that failed while you were awake (a loss while asleep is legit) — books as a $0 SCRATCH instead of a loss: out of P&L (assumed break-even under hand management), into the S bucket in the win/loss tally. The close chip turns yellow, marking where it would have ended unmanaged. Off = count it as a normal loss (chip not recolored). Win-rate % is unchanged (scratches sit in its denominator); P&L + W/S/L are what move.')
 
+
 // ---- Logging ----
 enableLogging = input.bool(false, 'Debug Logging', group = 'Logging', tooltip = 'Emit log.info on every reversal state transition (tag→arm, setup, confirm, invalidate, slope-reject). Use the Pine Logs panel to see why a setup did or did not confirm.')
 logTradesOnly = input.bool(false, 'Log trades only (clean trade log)', group = 'Logging', tooltip = 'Emit a clean trade-close log line per simulated trade without the full Debug Logging firehose. For trade-by-trade audit.')
@@ -102,6 +103,12 @@ chartTfLabel = timeframe.period
 // would process coarse 1H+ bars and confirm late/unreliably — the canonical
 // alerting instance runs on the 1m chart. Mirrors fvg.pine's visualOnly.
 visualOnly = timeframe.in_seconds() >= 3600
+
+// ---- Alert-layer marker — grammar lives in utils (marker_cfg + alert_marker /
+// status_color). LRC glyph = arrow-blkhead ⮝ long / ⮟ short, lane 5.
+var array<label> almMarkers = array.new<label>()
+var markerCfg = utils.marker_cfg("lrc", "⮝", "⮟", size.normal, srcTfInput == timeframe.period ? "" : srcTfLabel)
+f_alert_marker(int dir, color statusCol, string tip, bool show) => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers)
 
 var fibo_ratios = array.new_float(0)
 var colors = array.new_color(2)
@@ -579,8 +586,8 @@ if barstate.isconfirmed
                 bullExtremeLine := f_del_line(bullExtremeLine)
                 bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry, color = upcol, width = 2, extend = extend.right)
                 bullExtremeLine := line.new(bar_index, bullState.alertExtreme, bar_index + 1, bullState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
-                // Outcome marker → confirmed: Σ, full (bright) dir color.
-                f_om_set(bullOmLabel, 'Σ', upcol, f_om_tip('long', 'CONFIRMED Σ', bullSetupDetectTime, bullSetupAlertPrice, bullSetupFarEdge, bullSetupSlopeDir, bullState.alertEntry, bullState.alertExtreme, bullAlertId, na, na))
+                // FIRE → grammar marker (σ arm label stays 'σ'; arrow = fired).
+                f_alert_marker(1, utils.status_color(false, 1), "LRCTAG long @ " + str.tostring(bullState.alertEntry, "#.##"), showOutcomeMarkers)
                 bullOmPhase := 2
                 bullOmEntry := bullState.alertEntry
                 bullGaugePend := true
@@ -641,7 +648,7 @@ if barstate.isconfirmed
                 bearExtremeLine := f_del_line(bearExtremeLine)
                 bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry, color = dncol, width = 2, extend = extend.right)
                 bearExtremeLine := line.new(bar_index, bearState.alertExtreme, bar_index + 1, bearState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
-                f_om_set(bearOmLabel, 'Σ', dncol, f_om_tip('short', 'CONFIRMED Σ', bearSetupDetectTime, bearSetupAlertPrice, bearSetupFarEdge, bearSetupSlopeDir, bearState.alertEntry, bearState.alertExtreme, bearAlertId, na, na))
+                f_alert_marker(-1, utils.status_color(false, -1), "LRCTAG short @ " + str.tostring(bearState.alertEntry, "#.##"), showOutcomeMarkers)
                 bearOmPhase := 2
                 bearOmEntry := bearState.alertEntry
                 bearGaugePend := true

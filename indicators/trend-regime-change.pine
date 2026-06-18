@@ -20,8 +20,8 @@
 // includes the post-close tail); 1500 is the daily reset. The sole cross-session case
 // is a window rooted in ON that flips in RTH — that anchors to the ON extreme, handled
 // for free because get_retroactive_vwap() sums the buffer across 0630.
-indicator("PB Trend Regime Change", overlay = true, max_polylines_count = 100, max_labels_count = 500, max_lines_count = 500)
-import paddyinpdx/PBUtilsLib/86 as utils
+indicator("PB Trend Regime Change", shorttitle = "⬟ TRC", overlay = true, max_polylines_count = 100, max_labels_count = 500, max_lines_count = 500)
+import paddyinpdx/PBUtilsLib/99 as utils
 
 g_det = "Trend Change Detection"
 lookback     = input.int(20, "Lookback (dots)", minval = 2, group = g_det, tooltip = "Size of the rolling window (in dots) the bias vote is measured over. The bias flips to whichever color holds at least the Stability Threshold % of these N dots, gated by the 3-dot confirm. Larger = steadier/slower; smaller = more responsive/noisier.")
@@ -75,6 +75,12 @@ need = int(math.ceil(lookback * stabilityPct / 100.0))
 // Friday weekend force-flat (gauge-only): close any open gauge trade by 13:55 PT Friday and
 // open none after — matching the live flat. Shared across all gauge consumers via the lib.
 fridayFlat = utils.is_friday_flat()
+
+// ---- Alert-layer marker — grammar lives in utils (marker_cfg + alert_marker /
+// status_color). trc = ⬟ pentagon (non-directional, same glyph both ways), lane 1.
+var array<label> almMarkers = array.new<label>()
+var markerCfg = utils.marker_cfg("trc", "⬟", "⬟", size.normal)
+f_alert_marker(int dir, color statusCol, string tip, bool show) => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers)
 
 // 1m 200 SMA pulled to the 5m chart exactly as PB Moving Averages does, so the dots
 // match what the operator already reads; slope compares consecutive 5m samples.
@@ -412,10 +418,12 @@ if isFiveMin and barstate.isconfirmed
         float aPrice = swingMode ? (posFire ? lastSwingLowPrice : lastSwingHighPrice) : (posFire ? (useOn ? onLow : segLow) : (useOn ? onHigh : segHigh))
         actAnchorBar := aBar
         actPts := anchor_curve(actAnchorBar)
-        col = posFire ? colLong : colShort
         trcTvid = utils.generate_tvid()
         flipTip = flipViaReclaim ? "Early reversal — price reclaimed the 1m 200 SMA by ≥ the ATR buffer with the dot(s) already turned, so the bias flipped at the reclaim instead of waiting for the rolling-window vote to fill." : flipViaPending ? "Delayed confirmation — the 3-dot setup formed, but the confirming candle's body was the wrong direction, so it waited (while the dots held) until a candle closed beyond the non-confirming candle at " + str.tostring(flipTrigger, format.mintick) + ". That's why this marker sits several dots past the setup." : "Confirmed on the 3rd dot."
-        label.new(bar_index, posFire ? low : high, posFire ? "▲" : "▼", xloc = xloc.bar_index, color = color.new(col, 15), textcolor = flipViaPending ? color.gray : (posFire ? color.black : color.white), style = posFire ? label.style_label_up : label.style_label_down, size = size.small, tooltip = flipTip)
+        flipDir = posFire ? 1 : -1
+        // Via-pending flips are lower-conviction (delayed confirmation) — same glyph, 50% faded.
+        flipCol = flipViaPending ? color.new(utils.status_color(false, flipDir), 50) : utils.status_color(false, flipDir)
+        f_alert_marker(flipDir, flipCol, flipTip, true)
 
         // Connector: the confirming-candle marker (▲/▼ at this bar's low/high, where the
         // flip label now sits) -> the AVWAP anchor pivot, so the eye links the trend change
@@ -520,8 +528,11 @@ fill(avwapAnchorP, highBoundP, color = biasFailing and actDir == -1 ? grayFill :
 // Guarded on actDir unchanged so a flip can't masquerade as an emergence.
 emergedLong  = isFiveMin and barstate.isconfirmed and not biasFailing and biasFailing[1] and actDir == 1 and actDir == actDir[1]
 emergedShort = isFiveMin and barstate.isconfirmed and not biasFailing and biasFailing[1] and actDir == -1 and actDir == actDir[1]
-plotshape(emergedLong, "Emerged from gray (long)", style = shape.triangleup, location = location.belowbar, color = colLong, size = size.tiny)
-plotshape(emergedShort, "Emerged from gray (short)", style = shape.triangledown, location = location.abovebar, color = colShort, size = size.tiny)
+// Emergence re-entries are lower-conviction than a regime flip — same ⬟ glyph, 50% faded.
+if emergedLong
+    f_alert_marker(1, color.new(utils.status_color(false, 1), 50), "TRC re-entry (emergence, long)", true)
+if emergedShort
+    f_alert_marker(-1, color.new(utils.status_color(false, -1), 50), "TRC re-entry (emergence, short)", true)
 
 // Re-entry alert: same TRC payload as a regime flip, fired on the emergence
 // triangle (price reclaiming the AVWAP in the active bias direction).
