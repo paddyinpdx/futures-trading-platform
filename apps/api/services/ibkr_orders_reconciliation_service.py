@@ -24,8 +24,9 @@ from uuid import UUID
 from brokers.ibkr.client import IBKRClient
 from repositories.ibkr_errors import IbkrErrorRepository
 from repositories.ibkr_orders import IbkrOrdersRepository
-from repositories.keryx_orders import KeryxOrdersRepository
-from services.ibkr_events import classify
+from repositories.keryx_orders import KeryxOrderRow, KeryxOrdersRepository
+from repositories.trades import TradeRepository
+from services.ibkr_events import IbkrEventClass, classify
 from services.pushover_service import send_push
 from utils.logger import log_error, log_info, log_warning
 
@@ -54,11 +55,13 @@ class IBKROrdersReconciliationService:
         keryx_orders_repo: KeryxOrdersRepository,
         ibkr_orders_repo: IbkrOrdersRepository,
         ibkr_errors_repo: IbkrErrorRepository,
+        trade_repo: TradeRepository,
     ) -> None:
         self._ibkr = ibkr_client
         self._keryx_orders = keryx_orders_repo
         self._ibkr_orders = ibkr_orders_repo
         self._ibkr_errors = ibkr_errors_repo
+        self._trade_repo = trade_repo
         self._stop_event = asyncio.Event()
         self._task: Optional[asyncio.Task[None]] = None
         # Dedup stuck-pending pushes across polls; pruned to active set each tick.
@@ -269,6 +272,7 @@ class IBKROrdersReconciliationService:
                     except Exception as e:  # noqa: BLE001
                         log_error(f"errorEvent: clear_pending failed leg={candidate_id}: {e}")
                     self._stuck_pending_pushed.discard(candidate_id)
+            await self._maybe_abandon_rejected_entry(row, int(error_code), error_string)
 
         try:
             await self._ibkr_errors.append(
@@ -317,3 +321,47 @@ class IBKROrdersReconciliationService:
             )
         except Exception as e:  # noqa: BLE001 — push failure must not lose the log row
             log_error(f"errorEvent: push send failed for reqId={req_id}: {e}")
+
+    async def _maybe_abandon_rejected_entry(
+        self, leg: KeryxOrderRow, error_code: int, error_string: str
+    ) -> None:
+        """Drop a rejected ENTRY bracket's quantity from its trade.
+
+        When IBKR rejects a bracket's entry (an order-rejection code, e.g. 201
+        insufficient margin), that contract never opened — but Keryx booked
+        ``initial_quantity`` from brackets *placed*. Left alone it becomes a
+        phantom long once the trade promotes to 'open' (incident a2ecf700).
+        Decrement via the idempotent ``abandon_bracket_entry`` CAS; if that
+        empties the trade (every entry died), cancel it rather than leaving a
+        zero-quantity 'pending' shell.
+
+        Idempotent and race-safe with the LMT first-fill-wins cancel path —
+        both route through the same per-bracket marker.
+        """
+        if classify(error_code, error_string).event_class != IbkrEventClass.ORDER_REJECTION:
+            return
+        if leg.get("order_role") != "entry":
+            return
+        trade_id = leg.get("trade_id")
+        bracket_id = leg.get("bracket_id")
+        if not isinstance(trade_id, UUID) or not isinstance(bracket_id, UUID):
+            return
+        try:
+            new_initial = await self._trade_repo.abandon_bracket_entry(trade_id, bracket_id)
+        except Exception as e:  # noqa: BLE001 — must not lose the rejection log/push
+            log_error(
+                f"errorEvent: abandon_bracket_entry failed trade={trade_id} "
+                f"bracket={bracket_id}: {e}"
+            )
+            return
+        if new_initial is None:
+            return
+        log_info(
+            f"Dropped rejected entry bracket {str(bracket_id)[:8]} from trade "
+            f"{str(trade_id)[:8]} (code {error_code}); initial_quantity → {new_initial}"
+        )
+        if new_initial == 0:
+            try:
+                await self._trade_repo.cancel_trade(trade_id, status="cancelled")
+            except Exception as e:  # noqa: BLE001
+                log_error(f"errorEvent: cancel empty trade {trade_id} failed: {e}")

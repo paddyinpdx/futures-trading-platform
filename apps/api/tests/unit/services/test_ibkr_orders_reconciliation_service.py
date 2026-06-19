@@ -283,6 +283,7 @@ class TestProcessErrorEventBranches:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         push = AsyncMock()
@@ -307,6 +308,7 @@ class TestProcessErrorEventBranches:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -330,6 +332,7 @@ class TestProcessErrorEventBranches:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -356,6 +359,7 @@ class TestProcessErrorEventBranches:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -383,6 +387,7 @@ class TestProcessErrorEventBranches:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -408,6 +413,7 @@ class TestProcessErrorEventBranches:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -435,6 +441,7 @@ class TestProcessErrorEventBranches:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -483,6 +490,7 @@ class TestProcessErrorEventBranches:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -514,6 +522,7 @@ class TestProcessErrorEventBranches:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         async def _raise(**_kwargs):
@@ -572,6 +581,7 @@ class TestSurfaceStuckPending:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -605,6 +615,7 @@ class TestSurfaceStuckPending:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -633,6 +644,7 @@ class TestSurfaceStuckPending:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -660,6 +672,7 @@ class TestSurfaceStuckPending:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
         push = AsyncMock()
         monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
@@ -697,6 +710,7 @@ class TestSurfaceStuckPending:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         async def _raise(**_kwargs):
@@ -805,6 +819,7 @@ class TestRefreshBrokerMirrorEndToEnd:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         refreshed = await reconciler._refresh_broker_mirror()
@@ -860,6 +875,7 @@ class TestRefreshBrokerMirrorEndToEnd:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         refreshed = await reconciler._refresh_broker_mirror()
@@ -905,6 +921,7 @@ class TestRefreshBrokerMirrorEndToEnd:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         refreshed = await reconciler._refresh_broker_mirror()
@@ -942,6 +959,7 @@ class TestRefreshBrokerMirrorEndToEnd:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         refreshed = await reconciler._refresh_broker_mirror()
@@ -972,6 +990,7 @@ class TestRefreshBrokerMirrorEndToEnd:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         refreshed = await reconciler._refresh_broker_mirror()
@@ -1001,6 +1020,7 @@ class TestSyncOnce:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         surface = AsyncMock(return_value=5)
@@ -1026,6 +1046,7 @@ class TestSyncOnce:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         call_order: list[str] = []
@@ -1103,6 +1124,7 @@ class TestIntentUnidirectionalInvariant:
             keryx_orders_repo=repos.keryx_orders,
             ibkr_orders_repo=repos.ibkr_orders,
             ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
         )
 
         await reconciler._refresh_broker_mirror()
@@ -1116,3 +1138,208 @@ class TestIntentUnidirectionalInvariant:
             f"Intent must stay at NEW_SL ({NEW_SL}); reconciler wrote broker "
             "truth back to intent — that violates the unidirectional invariant."
         )
+
+
+# ---------------------------------------------------------------------------
+# Partial bracket-entry rejection → phantom quantity (incident a2ecf700)
+# ---------------------------------------------------------------------------
+
+
+async def _place_brackets_only(db, ibkr) -> tuple[UUID, list[dict]]:
+    """Place a 2-bracket trade (status='pending') WITHOUT filling any entry.
+
+    Mirrors the live shape where IBKR has accepted both bracket parents but
+    neither has filled yet. Returns (trade_id, legs) where legs is one dict per
+    keryx_orders row: {bracket_id, order_role, ibkr_order_id}.
+    """
+    trade_id = await _insert_trade(db)
+    repos = Repositories(db)
+    controller = BracketController(
+        ibkr,
+        TradeRepository(db),
+        TradeLogger(repos),
+        exec_repo=repos.ibkr_executions,
+        keryx_orders_repo=repos.keryx_orders,
+        ibkr_orders_repo=repos.ibkr_orders,
+    )
+    trade = await _trade_state(db, trade_id)
+    assert trade is not None
+    await controller.submit_bracket(cast(TradeRow, trade), stop_price=5990.0)
+
+    rows = await db.fetch(
+        """
+        SELECT b.id AS bracket_id, ko.order_role, ko.ibkr_order_id
+        FROM keryx_brackets b
+        JOIN keryx_orders ko ON ko.bracket_id = b.id
+        WHERE b.trade_id = $1
+        ORDER BY b.tp_rank, ko.order_role
+        """,
+        trade_id,
+    )
+    return trade_id, [dict(r) for r in rows]
+
+
+def _entry_oid(legs: list[dict], *, bracket_index: int) -> int:
+    """The entry-leg ibkr_order_id for the Nth distinct bracket (0-based)."""
+    bracket_ids = sorted({r["bracket_id"] for r in legs}, key=str)
+    target_bracket = bracket_ids[bracket_index]
+    for r in legs:
+        if r["bracket_id"] == target_bracket and r["order_role"] == "entry":
+            return int(r["ibkr_order_id"])
+    raise AssertionError(f"no entry leg for bracket index {bracket_index}")
+
+
+class TestRejectedEntryAbandonment:
+    """A 201 (margin) rejection on ONE bracket of a multi-bracket trade must
+    drop that bracket's quantity — else the trade carries a phantom contract
+    that never opened at IBKR (the a2ecf700 ghost)."""
+
+    @pytest.mark.asyncio
+    async def test_rejected_entry_drops_trade_quantity(self, db, monkeypatch):
+        ibkr = _make_ibkr_for_modify()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
+        )
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", AsyncMock())
+        trade_id, legs = await _place_brackets_only(db, ibkr)
+        rejected_oid = _entry_oid(legs, bracket_index=1)
+
+        await reconciler._process_error_event(
+            req_id=rejected_oid,
+            error_code=201,
+            error_string="insufficient margin",
+        )
+
+        trade = await _trade_state(db, trade_id)
+        assert trade["initial_quantity"] == 1
+        assert trade["remaining_quantity"] == 1
+        abandoned = await db.fetchval(
+            "SELECT entry_abandoned_at FROM keryx_brackets b "
+            "JOIN keryx_orders ko ON ko.bracket_id = b.id "
+            "WHERE ko.ibkr_order_id = $1",
+            rejected_oid,
+        )
+        assert abandoned is not None
+
+    @pytest.mark.asyncio
+    async def test_rejection_is_idempotent(self, db, monkeypatch):
+        """A re-fired 201 (or the racing first-fill-wins cancel) must not
+        double-decrement — the per-bracket CAS makes the drop exactly-once."""
+        ibkr = _make_ibkr_for_modify()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
+        )
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", AsyncMock())
+        trade_id, legs = await _place_brackets_only(db, ibkr)
+        rejected_oid = _entry_oid(legs, bracket_index=1)
+
+        for _ in range(3):
+            await reconciler._process_error_event(
+                req_id=rejected_oid, error_code=201, error_string="insufficient margin"
+            )
+
+        trade = await _trade_state(db, trade_id)
+        assert trade["initial_quantity"] == 1
+        assert trade["remaining_quantity"] == 1
+
+    @pytest.mark.asyncio
+    async def test_non_entry_rejection_does_not_drop_quantity(self, db, monkeypatch):
+        """A rejection bound to a stop_loss / take_profit leg is not an entry
+        and must never resize the trade."""
+        ibkr = _make_ibkr_for_modify()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
+        )
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", AsyncMock())
+        trade_id, legs = await _place_brackets_only(db, ibkr)
+        stop_oid = next(int(r["ibkr_order_id"]) for r in legs if r["order_role"] == "stop_loss")
+
+        await reconciler._process_error_event(
+            req_id=stop_oid, error_code=201, error_string="some stop rejection"
+        )
+
+        trade = await _trade_state(db, trade_id)
+        assert trade["initial_quantity"] == 2
+        assert trade["remaining_quantity"] == 2
+
+    @pytest.mark.asyncio
+    async def test_one_rejected_one_filled_opens_at_real_quantity(self, db, monkeypatch):
+        """The a2ecf700 shape end-to-end: of a 2-bracket trade, IBKR rejects
+        one entry (201 margin) and fills the other. The trade must promote to
+        'open' at quantity 1 — no phantom long carried from the rejected leg."""
+        ibkr = _make_ibkr_for_modify()
+        repos = Repositories(db)
+        reconciler = IBKROrdersReconciliationService(
+            ibkr_client=ibkr,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
+        )
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", AsyncMock())
+        trade_id, legs = await _place_brackets_only(db, ibkr)
+
+        bracket_ids = sorted({r["bracket_id"] for r in legs}, key=str)
+        filled_bracket, rejected_bracket = bracket_ids[0], bracket_ids[1]
+        filled_entry = _entry_oid(legs, bracket_index=0)
+        rejected_entry = _entry_oid(legs, bracket_index=1)
+
+        status_by_oid: dict[int, dict] = {}
+        for r in legs:
+            oid = int(r["ibkr_order_id"])
+            if r["bracket_id"] == filled_bracket:
+                status_by_oid[oid] = (
+                    {"status": "Filled", "filled": 1.0, "remaining": 0.0}
+                    if r["order_role"] == "entry"
+                    else {"status": "Submitted", "filled": 0.0, "remaining": 1.0}
+                )
+            else:
+                status_by_oid[oid] = (
+                    {"status": "Inactive", "filled": 0.0, "remaining": 1.0}
+                    if r["order_role"] == "entry"
+                    else {"status": "Cancelled", "filled": 0.0, "remaining": 0.0}
+                )
+
+        async def _status(oid):
+            return status_by_oid.get(int(oid))
+
+        ibkr.get_order_status = AsyncMock(side_effect=_status)
+
+        # 1) Broker rejects the second bracket's entry.
+        await reconciler._process_error_event(
+            req_id=rejected_entry, error_code=201, error_string="insufficient margin"
+        )
+        # 2) The first bracket's entry fills → trade promotes.
+        controller = BracketController(
+            ibkr,
+            TradeRepository(db),
+            TradeLogger(repos),
+            exec_repo=repos.ibkr_executions,
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
+        )
+        await controller.on_entry_fill(trade_id, filled_entry, fill_qty=1, fill_price=6000.0)
+
+        trade = await _trade_state(db, trade_id)
+        assert trade["status"] == "open"
+        assert trade["initial_quantity"] == 1
+        assert trade["remaining_quantity"] == 1
+        rejected_abandoned = await db.fetchval(
+            "SELECT entry_abandoned_at FROM keryx_brackets WHERE id = $1", rejected_bracket
+        )
+        assert rejected_abandoned is not None

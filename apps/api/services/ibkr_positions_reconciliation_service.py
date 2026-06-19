@@ -50,7 +50,7 @@ from domain.types import (
 )
 from constants.market import RTH_CLOSE_TIME, RTH_OPEN_TIME
 from repositories.ibkr_executions import IbkrExecutionsRepository
-from repositories.ibkr_orders import IbkrOrdersRepository
+from repositories.ibkr_orders import IbkrOrderRow, IbkrOrdersRepository
 from repositories.trades import TradeRepository
 from services.pushover_service import send_push
 from utils.logger import log_error, log_info, log_warning
@@ -205,6 +205,12 @@ class IBKRPositionsReconciliationService:
         )
         issues.extend(await self._check_stale_references(open_trades, brackets_by_trade))
         issues.extend(await self._check_unprotected_positions(open_trades, brackets_by_trade))
+        # Drop phantom quantity from any open trade carrying a bracket whose
+        # entry was rejected/cancelled unfilled — backstop for the live
+        # rejection + promotion handlers when their events were missed
+        # (process restart). Runs before auto-close so a corrected trade can
+        # finalize this same tick.
+        await self._check_quantity_overbooked(open_trades, brackets_by_trade)
         # Ghost-fill recovery: a bracket SL/TP fill that landed in our ledger
         # but whose owning bracket never transitioned to terminal. Catches
         # missed execDetailsEvent on reconnect or callback wiring failures.
@@ -1308,6 +1314,77 @@ class IBKRPositionsReconciliationService:
             await self._notify_phantom_cancelled(trade)
         return issues
 
+    @staticmethod
+    def _entry_row_terminal_unfilled(row: Optional[IbkrOrderRow]) -> bool:
+        """True iff a durable ibkr_orders mirror row proves the entry is
+        terminal with zero fills (Cancelled / ApiCancelled / Inactive,
+        filled_qty 0) — i.e. it never opened a contract. False on a missing
+        row or any non-proof, so callers stay conservative."""
+        if row is None:
+            return False
+        if str(row.get("status") or "") not in _TERMINAL_UNFILLED_STATUSES:
+            return False
+        return float(row.get("filled_qty") or 0) == 0
+
+    async def _check_quantity_overbooked(
+        self,
+        open_trades: list[TradeRow],
+        brackets_by_trade: dict[UUID, list[BracketRow]],
+    ) -> None:
+        """Drop quantity for brackets whose entry is terminal-unfilled at IBKR.
+
+        Backstop for the reactive rejection handler
+        (``IBKROrdersReconciliationService._maybe_abandon_rejected_entry``) and
+        the promotion-time drop (``BracketController._maybe_promote_trade_to_open``):
+        if both missed the event (e.g. a process restart between the entry fill
+        and the rejection), an open trade keeps a phantom contract that never
+        opened. Resolve it from the durable ibkr_orders mirror — the same proof
+        source as the phantom-pending path — and abandon each still-unaccounted
+        dead entry. Idempotent (CAS marker), so it no-ops once handled.
+        """
+        if self._ibkr_orders_repo is None:
+            return
+        # Gather candidate dead brackets (entry not yet abandoned) across ALL
+        # open trades, then resolve their broker truth in ONE mirror query —
+        # one round-trip per tick, not one per open trade.
+        candidates: list[tuple[UUID, BracketRow, int]] = []
+        for trade in open_trades:
+            trade_id = trade.get("id")
+            if not isinstance(trade_id, UUID):
+                continue
+            for bracket in brackets_by_trade.get(trade_id, []):
+                oid = bracket.get("ibkr_entry_order_id")
+                if (
+                    bracket.get("entry_abandoned_at") is None
+                    and isinstance(bracket.get("id"), UUID)
+                    and isinstance(oid, int)
+                ):
+                    candidates.append((trade_id, bracket, oid))
+        if not candidates:
+            return
+        mirror = await self._ibkr_orders_repo.get_by_order_ids(
+            sorted({oid for _, _, oid in candidates})
+        )
+        for trade_id, bracket, oid in candidates:
+            if not self._entry_row_terminal_unfilled(mirror.get(oid)):
+                continue
+            try:
+                new_initial = await self._trade_repo.abandon_bracket_entry(trade_id, bracket["id"])
+            except Exception as e:  # noqa: BLE001 — per-bracket isolation
+                log_error(
+                    f"quantity_overbooked: abandon failed trade={trade_id} "
+                    f"bracket={bracket['id']}: {e}"
+                )
+                continue
+            if new_initial is None:
+                continue
+            log_info(
+                f"quantity_overbooked: dropped dead entry bracket "
+                f"{str(bracket['id'])[:8]} (oid={oid}) from open trade "
+                f"{str(trade_id)[:8]}; initial_quantity → {new_initial} — "
+                f"backstop for a missed rejection event"
+            )
+
     async def _entry_definitively_unfilled(
         self, trade_id: UUID, fallback_entry_oid: object
     ) -> bool:
@@ -1343,15 +1420,7 @@ class IBKRPositionsReconciliationService:
         if not entry_oids:
             return False
         mirror = await self._ibkr_orders_repo.get_by_order_ids(sorted(entry_oids))
-        for oid in entry_oids:
-            row = mirror.get(oid)
-            if row is None:
-                return False
-            if str(row.get("status") or "") not in _TERMINAL_UNFILLED_STATUSES:
-                return False
-            if float(row.get("filled_qty") or 0) != 0:
-                return False
-        return True
+        return all(self._entry_row_terminal_unfilled(mirror.get(oid)) for oid in entry_oids)
 
     async def _cancel_phantom_broker_orders(self, trade_id: UUID, tid_short: str) -> None:
         """Best-effort cancel of every broker order bound to a phantom trade's

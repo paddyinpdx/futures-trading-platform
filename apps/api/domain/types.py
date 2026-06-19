@@ -154,6 +154,7 @@ class BracketRow(TypedDict, total=False):
     ibkr_entry_order_id: Optional[int]
     ibkr_stop_order_id: Optional[int]
     ibkr_tp_order_id: Optional[int]
+    entry_abandoned_at: Optional[datetime]  # set when a dead-unfilled entry's qty was dropped
     created_at: datetime
     updated_at: datetime
 

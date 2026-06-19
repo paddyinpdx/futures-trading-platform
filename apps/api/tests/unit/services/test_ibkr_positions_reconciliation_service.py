@@ -1990,3 +1990,51 @@ class TestPhantomPendingEntries:
         await auto_close_service.run_once()
 
         assert stale_id not in auto_close_service._phantom_first_seen_at
+
+
+class TestQuantityOverbooked:
+    """Backstop for a missed partial bracket-entry rejection: an OPEN trade
+    carrying a bracket whose entry is terminal-unfilled at IBKR must have that
+    phantom quantity dropped (incident a2ecf700). Idempotent — only un-abandoned
+    dead brackets get dropped."""
+
+    @pytest.mark.asyncio
+    async def test_dead_entry_bracket_is_abandoned(
+        self, phantom_service, mock_trade_repo, mock_ibkr_orders_repo
+    ):
+        trade_id = uuid4()
+        trade = make_trade(trade_id=trade_id, status="open", quantity=2)
+        live_bracket = {"id": uuid4(), "ibkr_entry_order_id": 1801, "entry_abandoned_at": None}
+        dead_bracket = {"id": uuid4(), "ibkr_entry_order_id": 1804, "entry_abandoned_at": None}
+        mock_ibkr_orders_repo.get_by_order_ids.return_value = {
+            1801: {"ibkr_order_id": 1801, "status": "Filled", "filled_qty": 1.0},
+            1804: {"ibkr_order_id": 1804, "status": "Inactive", "filled_qty": 0.0},
+        }
+        mock_trade_repo.abandon_bracket_entry = AsyncMock(return_value=1)
+
+        await phantom_service._check_quantity_overbooked(
+            [trade], {trade_id: [live_bracket, dead_bracket]}
+        )
+
+        mock_trade_repo.abandon_bracket_entry.assert_awaited_once_with(trade_id, dead_bracket["id"])
+
+    @pytest.mark.asyncio
+    async def test_filled_and_already_abandoned_brackets_are_left_alone(
+        self, phantom_service, mock_trade_repo, mock_ibkr_orders_repo
+    ):
+        trade_id = uuid4()
+        trade = make_trade(trade_id=trade_id, status="open", quantity=2)
+        filled = {"id": uuid4(), "ibkr_entry_order_id": 1810, "entry_abandoned_at": None}
+        already = {
+            "id": uuid4(),
+            "ibkr_entry_order_id": 1813,
+            "entry_abandoned_at": datetime.now(timezone.utc),
+        }
+        mock_ibkr_orders_repo.get_by_order_ids.return_value = {
+            1810: {"ibkr_order_id": 1810, "status": "Filled", "filled_qty": 1.0},
+        }
+        mock_trade_repo.abandon_bracket_entry = AsyncMock(return_value=None)
+
+        await phantom_service._check_quantity_overbooked([trade], {trade_id: [filled, already]})
+
+        mock_trade_repo.abandon_bracket_entry.assert_not_awaited()

@@ -577,6 +577,26 @@ class BracketController:
             trade_id, fill_price=fill_price, is_lmt_entry=is_lmt
         )
 
+    async def _drop_bracket_quantity(self, trade_id: UUID, bracket: BracketRow) -> Optional[int]:
+        """Idempotently remove a dead-unfilled bracket's quantity from the trade.
+
+        Routes both the LMT first-fill-wins cancel and the rejected-entry
+        (terminal-unfilled) case through the same per-bracket CAS marker
+        (`abandon_bracket_entry`), so they can never double-decrement. Returns
+        the trade's new initial_quantity on the winning call, else None.
+        """
+        bracket_id = bracket.get("id")
+        if not isinstance(bracket_id, UUID):
+            return None
+        new_initial = await self._trade_repo.abandon_bracket_entry(trade_id, bracket_id)
+        if new_initial is not None:
+            await self._trade_logger.log(
+                trade_id,
+                f"BRACKET ENTRY ABANDONED: tp_rank={bracket.get('tp_rank')} "
+                f"qty={bracket.get('quantity')} dropped; initial_quantity → {new_initial}",
+            )
+        return new_initial
+
     async def _maybe_cancel_lmt_siblings(
         self, trade_id: UUID, *, this_bracket_id: UUID, is_lmt: bool
     ) -> None:
@@ -595,7 +615,6 @@ class BracketController:
         await asyncio.sleep(LMT_FIRST_FILL_CANCEL_DELAY_MS / 1000.0)
 
         siblings = await self._trade_repo.get_brackets_for_trade(trade_id)
-        cancelled_qty = 0
         for sib in siblings:
             if sib["id"] == this_bracket_id:
                 continue
@@ -629,15 +648,12 @@ class BracketController:
                 continue
             if not ok:
                 continue
-            cancelled_qty += int(sib.get("quantity") or 0)
             await self._trade_logger.log(
                 trade_id,
                 f"LMT FIRST-FILL: cancelled sibling parent oid={entry_oid} "
                 f"tp_rank={sib.get('tp_rank')} (parent never filled)",
             )
-
-        if cancelled_qty > 0:
-            await self._trade_repo.adjust_quantity_after_cancel(trade_id, cancelled_qty)
+            await self._drop_bracket_quantity(trade_id, sib)
 
     async def _maybe_promote_trade_to_open(
         self,
@@ -669,6 +685,14 @@ class BracketController:
         if not brackets:
             return
         states: list[BracketStateValue] = [await self.derive_state_for_bracket(b) for b in brackets]
+        # A bracket whose entry went terminal-unfilled (IBKR rejected the parent,
+        # e.g. code 201 margin) contributes zero contracts — drop its quantity
+        # before promoting so the trade opens at the count that actually filled,
+        # not the count placed (the a2ecf700 phantom-long fix). Idempotent CAS,
+        # so this is a no-op if the rejection handler already dropped it.
+        for bracket, state in zip(brackets, states, strict=True):
+            if state == "cancelled":
+                await self._drop_bracket_quantity(trade_id, bracket)
         any_live = any(s in AT_OR_PAST_OPEN_STATES for s in states)
         all_settled = all(s in AT_OR_PAST_OPEN_STATES or s == "cancelled" for s in states)
         if not (any_live and all_settled):

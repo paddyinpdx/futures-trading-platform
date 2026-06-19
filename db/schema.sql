@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 1BiKAzzmBTBAbwxVy5jiM8SC8R1pboeFumL0DYvNPbQq05EmHuLqqZZlKCPr81K
+\restrict aa3QSWaITFv02ADsZmOJjf9M3KdoQfWWaBREebjQGtbOl2bAkBVfOXzuzrEbEfy
 
 -- Dumped from database version 16.14
 -- Dumped by pg_dump version 16.14
@@ -579,6 +579,7 @@ CREATE TABLE public.keryx_brackets (
     quantity integer NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    entry_abandoned_at timestamp with time zone,
     CONSTRAINT trade_brackets_quantity_check CHECK ((quantity > 0)),
     CONSTRAINT trade_brackets_tp_rank_check CHECK ((tp_rank = ANY (ARRAY[1, 2])))
 );
@@ -605,6 +606,13 @@ COMMENT ON COLUMN public.keryx_brackets.tp_rank IS 'Which TP slot this bracket s
 --
 
 COMMENT ON COLUMN public.keryx_brackets.quantity IS 'Contracts on this bracket. parent_qty == sl_qty == tp_qty within a bracket.';
+
+
+--
+-- Name: COLUMN keryx_brackets.entry_abandoned_at; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.keryx_brackets.entry_abandoned_at IS 'Set once when this bracket''s entry went terminal-unfilled (rejected/cancelled before any fill) and its quantity was dropped from the trade. CAS NULL→now() makes the drop idempotent across the racing rejection/fill events.';
 
 
 --
@@ -2302,5 +2310,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 1BiKAzzmBTBAbwxVy5jiM8SC8R1pboeFumL0DYvNPbQq05EmHuLqqZZlKCPr81K
+\unrestrict aa3QSWaITFv02ADsZmOJjf9M3KdoQfWWaBREebjQGtbOl2bAkBVfOXzuzrEbEfy
 

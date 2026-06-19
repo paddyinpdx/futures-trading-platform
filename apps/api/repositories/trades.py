@@ -46,7 +46,7 @@ _bt_active_count: int = (
     0  # Count of open + pending trades (O(1) check for has_open_or_pending_trades)
 )
 
-# Trade statuses where adjust_quantity_after_cancel may resize the row.
+# Trade statuses where abandon_bracket_entry may resize the row.
 # Manual LMT trades are 'pending' until first fill promotes them; the
 # sibling-cancel that triggers a resize runs BEFORE that promotion.
 _ADJUST_QTY_STATUSES: tuple[str, ...] = ("open", "pending")
@@ -699,6 +699,7 @@ class TradeRepository(BaseRepository):
     # those denorm columns no longer exist.
     _BRACKET_SELECT = """
         SELECT b.id, b.trade_id, b.tp_rank, b.quantity, b.created_at, b.updated_at,
+               b.entry_abandoned_at,
                oe.ibkr_order_id AS ibkr_entry_order_id,
                os.ibkr_order_id AS ibkr_stop_order_id,
                ot.ibkr_order_id AS ibkr_tp_order_id
@@ -2866,40 +2867,60 @@ class TradeRepository(BaseRepository):
             ),
         )
 
-    async def adjust_quantity_after_cancel(self, trade_id: UUID, removed_qty: int) -> Optional[int]:
-        """Reduce ``initial_quantity`` and ``remaining_quantity`` by
-        ``removed_qty``. Used by the LMT first-fill-wins path when a
-        sibling parent is cancelled before fill.
+    async def abandon_bracket_entry(self, trade_id: UUID, bracket_id: UUID) -> Optional[int]:
+        """Idempotently drop a dead-unfilled bracket's quantity from its trade.
 
-        Returns the new ``remaining_quantity`` on success, or None if the
-        trade isn't in a resizeable status.
+        Used when a bracket's entry goes terminal-unfilled (IBKR rejection,
+        e.g. code 201, or a cancel before any fill). The drop is gated on a
+        compare-and-set of ``keryx_brackets.entry_abandoned_at`` (NULL → now()):
+        only the call that wins the CAS decrements
+        ``initial_quantity``/``remaining_quantity``. This makes the operation
+        exactly-once regardless of how the rejection event and the sibling's
+        fill race — either can land first.
+
+        Returns the trade's new ``initial_quantity`` when this call won the CAS
+        and decremented (0 means every bracket entry died → caller should
+        cancel the trade). Returns None if the bracket was already abandoned,
+        the trade isn't in a resizeable status, or the bracket doesn't exist.
         """
-        if removed_qty <= 0:
-            raise ValueError(f"removed_qty must be positive, got {removed_qty}")
-
         if _bt_cache is not None:
+            # Backtest never sees IBKR rejections (no broker); decrement the
+            # cached row directly without the per-bracket CAS.
             cached = _bt_cache.get(str(trade_id))
             if cached is None or cached.get("status") not in _ADJUST_QTY_STATUSES:
                 return None
-            cached["initial_quantity"] = max(
-                int(cached.get("initial_quantity") or 0) - removed_qty, 0
+            qty = await self.fetchval(
+                "SELECT quantity FROM keryx_brackets WHERE id = $1", bracket_id
             )
-            new_remaining = max(int(cached.get("remaining_quantity") or 0) - removed_qty, 0)
-            cached["remaining_quantity"] = new_remaining
-            return new_remaining
+            qty = int(qty or 0)
+            if qty <= 0:
+                return None
+            new_initial = max(int(cached.get("initial_quantity") or 0) - qty, 0)
+            cached["initial_quantity"] = new_initial
+            cached["remaining_quantity"] = max(int(cached.get("remaining_quantity") or 0) - qty, 0)
+            return new_initial
 
         return cast(
             Optional[int],
             await self.fetchval(
                 """
-                UPDATE keryx_trades
-                   SET initial_quantity = GREATEST(initial_quantity - $1, 0),
-                       remaining_quantity = GREATEST(remaining_quantity - $1, 0)
-                 WHERE id = $2
-                   AND status = ANY($3::text[])
-             RETURNING remaining_quantity
+                WITH won AS (
+                    UPDATE keryx_brackets
+                       SET entry_abandoned_at = now()
+                     WHERE id = $1
+                       AND trade_id = $2
+                       AND entry_abandoned_at IS NULL
+                 RETURNING quantity
+                )
+                UPDATE keryx_trades t
+                   SET initial_quantity = GREATEST(t.initial_quantity - won.quantity, 0),
+                       remaining_quantity = GREATEST(t.remaining_quantity - won.quantity, 0)
+                  FROM won
+                 WHERE t.id = $2
+                   AND t.status = ANY($3::text[])
+             RETURNING t.initial_quantity
                 """,
-                removed_qty,
+                bracket_id,
                 trade_id,
                 list(_ADJUST_QTY_STATUSES),
             ),

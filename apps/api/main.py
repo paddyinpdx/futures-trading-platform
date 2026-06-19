@@ -308,6 +308,7 @@ async def get_db_pool():
                         _KeryxOrdersRepo(db_pool),
                         _IbkrOrdersRepo(db_pool),
                         _IbkrErrorsRepo(db_pool),
+                        _TradeRepo(db_pool),
                     )
 
                     from services.missing_broker_pnl_detector import (
