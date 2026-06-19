@@ -58,9 +58,10 @@ EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
     # all HTF (15m/30m/1H/4H via request.security) alerts plus this heartbeat, so
     # a SINGLE source covers every TF. emit_heartbeat fires on the 06:30 PT bar.
     ("PB_WYCKOFF_SPRING_UPTHRUST", "MNQ", "5", "06:35"),
-    # PB Quasimodo — same single-5m-instance model as Wyckoff: chart-native 5m +
-    # all HTF (15m/30m/1H/4H) alerts plus this heartbeat from one source.
-    ("PB_QUASIMODO", "MNQ", "5", "06:35"),
+    # PB Quasimodo — a chart-native Classic-QM detector run on a 15m chart (no
+    # multi-TF). Heartbeat emits timeframe.period = "15"; the 06:30 PT bar confirms
+    # at 06:45.
+    ("PB_QUASIMODO", "MNQ", "15", "06:45"),
 ]
 
 # Alert source -> heartbeat indicator. Derived from each .pine file's alert()

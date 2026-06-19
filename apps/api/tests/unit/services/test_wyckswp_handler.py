@@ -70,7 +70,12 @@ class TestWyckswpTtsGating:
     async def test_speaks_outside_quiet_window(self, harness):
         _, announce, _, _, _ = harness
         await handle_trade_alert(_SPRING_5M, None, "fake_pool", None)
-        announce.assert_called_once_with("Bullish spring, five minute.", icons="💥")
+        # Price is back-adjusted from a DB rollover offset (env-dependent), so assert the
+        # stable shape — the exact spoken string is covered by the notify unit tests.
+        announce.assert_called_once()
+        spoken = announce.call_args.args[0]
+        assert spoken.startswith("MNQ five minute Bullish spring at ")
+        assert announce.call_args.kwargs == {"icons": "💥"}
 
     @pytest.mark.asyncio
     async def test_silent_inside_quiet_window_but_still_pushes(self, harness):

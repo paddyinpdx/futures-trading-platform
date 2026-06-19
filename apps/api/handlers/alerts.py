@@ -329,13 +329,13 @@ async def _handle_tts_only_display_alert(
     # WYCKSWP → subtype/formation). A 3rd companion source would justify a
     # source→(formatters, icon, priority) dispatch map — 2-way if/else fits today.
     if source.upper() == "QM":
-        tts_text = format_qm_for_tts(direction, tf)
+        tts_text = format_qm_for_tts(ticker, direction, tf, adjusted_price)
         tts_icon = "🔄"
         priority = qm_push_priority(tf)
         push_title, push_body = format_qm_for_push(ticker, direction, tf, adjusted_price, level)
     else:
         subtype = cast(str | None, metadata.get("subtype"))
-        tts_text = format_wyckswp_for_tts(direction, subtype, tf)
+        tts_text = format_wyckswp_for_tts(ticker, direction, subtype, tf, adjusted_price)
         tts_icon = "💥"
         priority = wyckswp_push_priority(tf)
         push_title, push_body = format_wyckswp_for_push(

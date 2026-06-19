@@ -2,9 +2,9 @@
 Unit tests for QM (quasimodo) TTS/push formatting + per-timeframe push priority.
 
 Mirror of the WYCKSWP wiring: push priority by detecting TF (5m/15m = 0 normal,
-30m/1H/4H = 1 high). Spoken phrase is deliberately minimal (owner decision) —
-"{Bullish|Bearish} Quasimodo, {tf-spoken}." — the qm/deep subtype and
-break/retrace trigger stay in the stored payload, not the notification.
+30m/1H/4H = 1 high). Spoken phrase carries ticker + TF + price (owner rule for
+multi-TF sources) — "{ticker} {tf-spoken} {Bullish|Bearish} Quasimodo at {price}."
+— the subtype and trigger stay in the stored payload, not the notification.
 """
 
 import pytest
@@ -41,27 +41,50 @@ class TestQmPushPriority:
 
 class TestQmTts:
     def test_bullish_5m(self):
-        assert format_qm_for_tts("bullish", "5") == "Bullish Quasimodo, five minute."
+        assert (
+            format_qm_for_tts("MNQ", "bullish", "5", 25490.0)
+            == "MNQ five minute Bullish Quasimodo at 25490.00."
+        )
 
     def test_bearish_1h(self):
-        assert format_qm_for_tts("bearish", "60") == "Bearish Quasimodo, one hour."
+        assert (
+            format_qm_for_tts("MNQ", "bearish", "60", 25490.0)
+            == "MNQ one hour Bearish Quasimodo at 25490.00."
+        )
 
     def test_long_direction_token_treated_as_bullish(self):
-        assert format_qm_for_tts("long", "15") == "Bullish Quasimodo, fifteen minute."
+        assert (
+            format_qm_for_tts("MNQ", "long", "15", 25490.0)
+            == "MNQ fifteen minute Bullish Quasimodo at 25490.00."
+        )
 
     def test_unknown_tf_drops_the_timeframe_clause(self):
-        assert format_qm_for_tts("bullish", None) == "Bullish Quasimodo."
+        assert (
+            format_qm_for_tts("MNQ", "bullish", None, 25490.0)
+            == "MNQ Bullish Quasimodo at 25490.00."
+        )
+
+    def test_missing_price_drops_the_price_clause(self):
+        assert (
+            format_qm_for_tts("MNQ", "bullish", "5", None) == "MNQ five minute Bullish Quasimodo."
+        )
+
+    def test_continuous_ticker_suffix_stripped_for_speech(self):
+        assert (
+            format_qm_for_tts("MNQ1!", "bearish", "5", 25490.0)
+            == "MNQ five minute Bearish Quasimodo at 25490.00."
+        )
 
 
 class TestQmPush:
     def test_title_and_body(self):
         title, body = format_qm_for_push("MNQ", "short", "60", 24110.0, 24150.0)
         assert title == "Quasimodo 1H — MNQ"
-        assert body == "Bearish Quasimodo, one hour. Level 24150.00."
+        assert body == "MNQ one hour Bearish Quasimodo at 24110.00. Level 24150.00."
 
     def test_body_without_level(self):
         _, body = format_qm_for_push("MNQ", "long", "5", 24120.0, None)
-        assert body == "Bullish Quasimodo, five minute."
+        assert body == "MNQ five minute Bullish Quasimodo at 24120.00."
 
     def test_title_without_tf(self):
         title, _ = format_qm_for_push("MNQ", "long", None, 24120.0, None)

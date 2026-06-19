@@ -88,7 +88,7 @@ g_tm = "Trade Management"
 tradeDirection = input.string("Both", "Trade Direction", options=["Both", "Longs only", "Shorts only"], group=g_tm,
      tooltip="Which side the gauge trades. Shared 'Trade Direction' concept across the FVG / LRC / pivot / Wyckoff indicators. Detection + alerts are unaffected — only the simulated trade is gated.")
 slPoints = input.float(130, "Stop Loss (pts)", minval=1, step=5, group=g_tm, tooltip="Fixed gauge stop distance. 130 = the validated FVGREV standard.")
-tpPoints = input.float(200, "Take Profit (pts)", minval=1, step=5, group=g_tm, tooltip="Fixed gauge take-profit distance.")
+tpPoints = input.float(160, "Take Profit (pts)", minval=1, step=5, group=g_tm, tooltip="Fixed gauge take-profit distance.")
 countManageableAsScratch = input.bool(true, "Count losses as scratches that I could have managed", group=g_tm,
      tooltip="Re-score losers that had an awake-hours moment at/above breakeven as $0 scratches, modeling a present operator. Off = raw mechanical P&L. Shared with the TRC / Wyckoff gauges.")
 gaugeWakingOnly = input.bool(true, "Open Trade Waking Hours Only", group=g_tm,
@@ -137,6 +137,9 @@ fridayFlat  = utils.is_friday_flat()
 inSess      = utils.is_rth_session()
 wakingHours = utils.awake_window(time)
 alertOk     = wakingHours
+// A fire whose gauge open is suppressed purely by the waking-hours gate — the marker
+// still renders (dimmed) so the setup is visible, with a tooltip note that no trade opened.
+tradeOffHours = runGauge and gaugeWakingOnly and not wakingHours
 
 var utils.Gauge g = utils.new_gauge()
 
@@ -412,8 +415,8 @@ if barstate.isconfirmed
                 log.info(gauge_close_str(gflip))
         if enableLogging
             log.info(">>> QM SHORT FIRE " + shortSub + "/" + shortTrig + (shortVolSpike ? " VOLSPIKE" : "") + " volR=" + (na(shortVolR) ? "na" : str.tostring(shortVolR, "#.##")) + " tvid=" + tvidS + " lvl=" + str.tostring(shortLvl, format.mintick) + " headExt=" + str.tostring(shortExt, "#.#") + " base=" + str.tostring(shortBase, format.mintick) + " barsArm=" + str.tostring(shortRetr) + " sess=" + (inSess ? "RTH" : "ON") + " tf=" + timeframe.period + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
-        shortMCol = shortTrig == "break" ? color.new(utils.status_color(false, -1), 50) : utils.status_color(false, -1)
-        shortMTip = "QM short" + (shortTrig == "break" ? " · momentum entry (break)" : shortTrig == "reclaim" ? " · reclaim entry (off head)" : " · classic QM retrace")
+        shortMCol = tradeOffHours ? color.new(utils.status_color(false, -1), 50) : (shortTrig == "break" ? color.new(utils.status_color(false, -1), 50) : utils.status_color(false, -1))
+        shortMTip = "QM short" + (shortTrig == "break" ? " · momentum entry (break)" : shortTrig == "reclaim" ? " · reclaim entry (off head)" : " · classic QM retrace") + (tradeOffHours ? "\nTrade not taken. Outside of Waking Hours" : "")
         f_alert_marker(-1, shortMCol, shortMTip, showLabels, "", showVolMark and shortVolSpike ? "Volume-confirmed grab" : "")
 
     if fireLong
@@ -428,8 +431,8 @@ if barstate.isconfirmed
                 log.info(gauge_close_str(gflip))
         if enableLogging
             log.info(">>> QM LONG FIRE " + longSub + "/" + longTrig + (longVolSpike ? " VOLSPIKE" : "") + " volR=" + (na(longVolR) ? "na" : str.tostring(longVolR, "#.##")) + " tvid=" + tvidL + " lvl=" + str.tostring(longLvl, format.mintick) + " headExt=" + str.tostring(longExt, "#.#") + " base=" + str.tostring(longBase, format.mintick) + " barsArm=" + str.tostring(longRetr) + " sess=" + (inSess ? "RTH" : "ON") + " tf=" + timeframe.period + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
-        longMCol = longTrig == "break" ? color.new(utils.status_color(false, 1), 50) : utils.status_color(false, 1)
-        longMTip = "QM long" + (longTrig == "break" ? " · momentum entry (break)" : longTrig == "reclaim" ? " · reclaim entry (off head)" : " · classic QM retrace")
+        longMCol = tradeOffHours ? color.new(utils.status_color(false, 1), 50) : (longTrig == "break" ? color.new(utils.status_color(false, 1), 50) : utils.status_color(false, 1))
+        longMTip = "QM long" + (longTrig == "break" ? " · momentum entry (break)" : longTrig == "reclaim" ? " · reclaim entry (off head)" : " · classic QM retrace") + (tradeOffHours ? "\nTrade not taken. Outside of Waking Hours" : "")
         f_alert_marker(1, longMCol, longMTip, showLabels, "", showVolMark and longVolSpike ? "Volume-confirmed grab" : "")
 
 // ============================================================================

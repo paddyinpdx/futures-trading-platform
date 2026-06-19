@@ -82,17 +82,29 @@ def _wyckswp_formation(subtype: str | None, is_bullish: bool) -> tuple[str, str]
     return (sub or "reversal"), (sub.title() if sub else "Reversal")
 
 
-def format_wyckswp_for_tts(direction: str | None, subtype: str | None, tf: str | None) -> str:
-    """Spoken phrase for a WYCKSWP spring/upthrust: "{Bullish|Bearish}
-    {formation}, {tf-spoken}." e.g. "Bearish upthrust, one hour." The TF clause
-    is dropped when the timeframe is unknown."""
+def _spoken_ticker(ticker: str) -> str:
+    """Strip the continuous-contract suffix for speech: "MNQ1!" -> "MNQ",
+    "MES2!" -> "MES". Clean tickers pass through unchanged."""
+    if ticker.endswith("!"):
+        return ticker.rstrip("!").rstrip("0123456789") or ticker
+    return ticker
+
+
+def format_wyckswp_for_tts(
+    ticker: str, direction: str | None, subtype: str | None, tf: str | None, price: float | None
+) -> str:
+    """Spoken phrase for a WYCKSWP spring/upthrust:
+    "{ticker} {tf-spoken} {Bullish|Bearish} {formation} at {price}." e.g.
+    "MNQ one hour Bearish upthrust at 25490.00." The TF clause is dropped when the
+    timeframe is unknown; the price clause when price is missing. Multi-TF sources
+    always carry ticker + TF + price in the spoken phrase (owner rule)."""
     is_bullish = direction in ("long", "bullish")
     bias = "Bullish" if is_bullish else "Bearish"
     spoken, _ = _wyckswp_formation(subtype, is_bullish)
     tf_spoken = _WYCKSWP_TF_SPOKEN.get(tf or "")
-    if tf_spoken:
-        return f"{bias} {spoken}, {tf_spoken}."
-    return f"{bias} {spoken}."
+    tf_clause = f"{tf_spoken} " if tf_spoken else ""
+    price_clause = f" at {price:.2f}" if price is not None else ""
+    return f"{_spoken_ticker(ticker)} {tf_clause}{bias} {spoken}{price_clause}."
 
 
 def format_wyckswp_for_push(
@@ -111,7 +123,7 @@ def format_wyckswp_for_push(
     title = (
         f"{title_formation} {tf_label} — {ticker}" if tf_label else f"{title_formation} — {ticker}"
     )
-    body = format_wyckswp_for_tts(direction, subtype, tf)
+    body = format_wyckswp_for_tts(ticker, direction, subtype, tf, price)
     if level is not None:
         body = f"{body} Level {level:.2f}."
     return title, body
@@ -131,15 +143,19 @@ def qm_push_priority(tf: str | None) -> int:
     return QM_PUSH_PRIORITY.get(tf or "", 0)
 
 
-def format_qm_for_tts(direction: str | None, tf: str | None) -> str:
-    """Spoken phrase for a QM (quasimodo) reversal: "{Bullish|Bearish}
-    Quasimodo, {tf-spoken}." e.g. "Bullish Quasimodo, one hour." The TF clause
-    is dropped when the timeframe is unknown."""
+def format_qm_for_tts(
+    ticker: str, direction: str | None, tf: str | None, price: float | None
+) -> str:
+    """Spoken phrase for a QM (quasimodo) reversal:
+    "{ticker} {tf-spoken} {Bullish|Bearish} Quasimodo at {price}." e.g.
+    "MNQ fifteen minute Bearish Quasimodo at 25490.00." The TF clause is dropped
+    when the timeframe is unknown; the price clause when price is missing. Multi-TF
+    sources always carry ticker + TF + price in the spoken phrase (owner rule)."""
     bias = "Bullish" if direction in ("long", "bullish") else "Bearish"
     tf_spoken = _WYCKSWP_TF_SPOKEN.get(tf or "")
-    if tf_spoken:
-        return f"{bias} Quasimodo, {tf_spoken}."
-    return f"{bias} Quasimodo."
+    tf_clause = f"{tf_spoken} " if tf_spoken else ""
+    price_clause = f" at {price:.2f}" if price is not None else ""
+    return f"{_spoken_ticker(ticker)} {tf_clause}{bias} Quasimodo{price_clause}."
 
 
 def format_qm_for_push(
@@ -153,7 +169,7 @@ def format_qm_for_push(
     {ticker}"; body is the spoken phrase plus the QM (left-shoulder) level."""
     tf_label = _WYCKSWP_TF_LABEL.get(tf or "")
     title = f"Quasimodo {tf_label} — {ticker}" if tf_label else f"Quasimodo — {ticker}"
-    body = format_qm_for_tts(direction, tf)
+    body = format_qm_for_tts(ticker, direction, tf, price)
     if level is not None:
         body = f"{body} Level {level:.2f}."
     return title, body

@@ -70,7 +70,10 @@ class TestQmTtsGating:
     async def test_speaks_outside_quiet_window(self, harness):
         _, announce, _, _, _ = harness
         await handle_trade_alert(_QM_LONG_5M, None, "fake_pool", None)
-        announce.assert_called_once_with("Bullish Quasimodo, five minute.", icons="🔄")
+        announce.assert_called_once()
+        spoken = announce.call_args.args[0]
+        assert spoken.startswith("MNQ five minute Bullish Quasimodo at ")
+        assert announce.call_args.kwargs["icons"] == "🔄"
 
     @pytest.mark.asyncio
     async def test_silent_inside_quiet_window_but_still_pushes(self, harness):
