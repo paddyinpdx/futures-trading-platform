@@ -1,50 +1,46 @@
 //@version=6
-// PB Quasimodo (QM / "Over-and-Under") — a failed break-of-structure reversal
-// built on confirmed swing pivots. Two directional mirrors:
-//   • QM SHORT (bearish, a top) — left-shoulder high H1, base low L1, a HIGHER high
-//     H2 (the "head"), then a break DOWN through L1 (break of structure). The "over
-//     and under": price went OVER the prior high, then UNDER the prior low.
-//   • QM LONG (bullish, a bottom) — mirror: L1 (LS low), base high H1, a LOWER low L2
-//     (head), then a break UP through H1.
-// The thesis: the head is a liquidity grab that traps breakout traders; the break of
-// structure confirms a real order-flow shift; the move's origin (the left shoulder)
-// is unmitigated supply/demand. (See CLAUDE.md — reversals at key levels.)
+// PB Quasimodo (QM / "Over-and-Under") — a liquidity-grab reversal built on confirmed
+// swing pivots. Chart-native only (runs on whatever TF the chart is). Detects both
+// directions:
+//   • QM SHORT (bearish, a top) — left-shoulder high, base low, a HIGHER high (the
+//     "head"). The "over and under": price went OVER the prior high (head), and a
+//     momentum break goes UNDER the prior low (base).
+//   • QM LONG (bullish, a bottom) — mirror: shoulder low, base high, a LOWER low (head);
+//     the momentum break goes OVER the base high.
+// The thesis: the head is a liquidity grab that traps breakout traders; the move's
+// origin (the left shoulder) is unmitigated supply/demand. (See CLAUDE.md.)
 //
-// TWO ENTRY STYLES (Entry Mode) — the key design choice:
-//   • BREAK   — fire when price breaks the base by the per-TF BOS depth. Catches
-//     runaway moves that never pull back (the EmreKb "QML" behavior). Worse entry
-//     price + wider stop, but it doesn't miss the waterfall.
-//   • RETRACE — the textbook QM: after the break, wait for price to retrace to the
-//     left-shoulder level and fire there (limit-at-origin). Better R:R when it pulls
-//     back; misses moves that run straight down.
-//   • EITHER (default) — fire on whichever comes first (usually the break on a
-//     runaway, the retrace on a pullback). One fire per setup.
+// ENTRY — CLASSIC QM only (the textbook post-break retrace): the base must break first
+// (the BOS that completes the over-and-under), THEN price retraces back to the shoulder —
+// long: low back DOWN to the shoulder; short: high back UP to it. A wick is enough (Reclaim
+// Tag Tolerance); the setup invalidates if price runs past the head. The head qualifies via
+// the signed Head-LS Distance (negative allows equal-high sweeps / double-tops & bottoms).
+//
+// ALL THRESHOLDS ARE IN POINTS (no ATR scaling) — tune per chart TF / instrument.
 //
 // NON-REPAINT CONTRACT (both stages causal):
-//   1. ARM   — the H1/L1/H2 structure is built from ta.pivothigh/pivotlow CONFIRMED
-//      pivots (each lags pivotLen bars, then frozen forever). Arm commits on the bar
-//      the HEAD pivot confirms.
-//   2. FIRE  — on a CONFIRMED bar: a break through the frozen base, OR a retrace-tag
-//      of the frozen left-shoulder level. No future reference, lookahead_off
-//      everywhere. The only repaint is the cosmetic "◌ forming" glyph on the live
-//      unconfirmed bar — it never opens a gauge trade or fires an alert.
+//   1. ARM   — the structure is built from ta.pivothigh/pivotlow CONFIRMED pivots (each
+//      lags pivotLen bars, then frozen). Arm commits on the bar the HEAD pivot confirms.
+//   2. FIRE  — on a CONFIRMED bar. The only repaint is the cosmetic "◌ forming" glyph on
+//      the live unconfirmed bar — it never opens a gauge trade or fires an alert.
 //
-// INVALIDATION: an armed setup dies if price reclaims the head before firing
-// (structure broken — no longer a QM) or the window expires. Single slot per side.
+// INVALIDATION: an armed setup dies if price runs past the head, pushes too far past the
+// base (Max Push Past Base), or the window expires. Single slot per side; each cue fires
+// once; the setup persists until invalidation/window.
 //
-// TRADE GAUGE: modeled on PB Wyckoff / PB Trend Regime Change — every confirmed fire
-// opens a simulated gauge trade (flip model, fixed SL/TP). Research surface only.
+// TRADE GAUGE: modeled on PB Wyckoff / PB Trend Regime Change — research surface only.
+// Single-slot flip model: opens on each Classic-QM fire.
 //
-// SOURCE — companion notification only (TTS + push; NEVER opens a trade). Parsed
-// by Keryx as a TTS_ONLY_DISPLAY_SOURCE (mirror of WYCKSWP):
+// SOURCE — companion notification only (TTS + push; NEVER opens a trade). Parsed by
+// Keryx as a TTS_ONLY_DISPLAY_SOURCE (mirror of WYCKSWP):
 //   QM|TVID|TICKER|DIR|LABEL|O|H|L|C|{json}
-//   DIR ∈ {long, short};  subtype ∈ {qm, deep};  trigger ∈ {break, retrace}
-//   json carries "tf" ("5"/"15"/"30"/"60"/"240") → drives push priority.
+//   DIR ∈ {long, short};  subtype = qm;  trigger = retrace
+//   json carries "tf" (the chart TF) → drives push priority.
 //
 // Design: plans/quasimodo-qm-detector.md, plans/quasimodo-tts-push-notifications.md
-indicator("PB Quasimodo", shorttitle="♣ QM", overlay=true, max_lines_count=300, max_labels_count=500)
+indicator("PB Quasimodo", shorttitle="♣ QM", overlay=true, max_lines_count=500, max_labels_count=500, max_boxes_count=500)
 
-import paddyinpdx/PBUtilsLib/99 as utils
+import paddyinpdx/PBUtilsLib/108 as utils
 
 PT = "America/Los_Angeles"
 
@@ -54,42 +50,39 @@ PT = "America/Los_Angeles"
 g_str = "Swing Structure"
 pivotLen = input.int(5, "Pivot Strength (bars each side)", minval=1, group=g_str,
      tooltip="Left/right bars for ta.pivothigh / ta.pivotlow. The swing engine. Larger = fewer, more significant pivots, but a longer confirmation lag (the head is unknowable until pivotLen bars after it forms — so the break entry can only fire ~pivotLen bars into the move).")
-atrLen   = input.int(14, "ATR Length", minval=1, group=g_str, tooltip="Scale unit for all ATR-relative gates. MNQ FVGREV uses 14.")
 
 g_geo = "QM Geometry"
-headMinAtr = input.float(0.5, "Min Head Extension (× ATR)", minval=0.0, step=0.1, group=g_geo,
-     tooltip="The head must exceed the left shoulder by at least this many ATRs (short: H2−H1; long: L1−L2). Rejects a 'head' that barely edges the shoulder. 0 = off.")
-deepBosAtr = input.float(2.0, "Deep-QM Head Extension (× ATR)", minval=0.1, step=0.1, group=g_geo,
-     tooltip="A QM whose head extension exceeds this many ATRs is graded subtype 'deep' (a more violent liquidity grab). Grades only — does not gate. NOTE: head-extension graded out as non-predictive in a log study; treat 'deep' as cosmetic and prefer the volume factor below.")
+// Head shape is fixed: the head must reach the shoulder (short: head high >= shoulder
+// high; long: head low <= shoulder low) — so equal-highs / double-tops & bottoms count.
+// Tested head min/max-extension + min-base-pullback dials; any non-zero value hurt the
+// Setup Quality / # of setups, so they were removed.
+headInvalBufPts = input.float(15, "Head Invalidation Buffer (pts)", minval=0.0, step=5, group=g_geo,
+     tooltip="An armed setup is invalidated when price runs PAST the head by more than this many pts (a small cushion so a one-tick poke past the head does not cancel the setup). To allow equal-high / double-top heads, set Head-LS Distance negative.")
 
 g_vol = "Volume Confirmation (the 'grab')"
-volLen = input.int(20, "Volume MA Length", minval=1, group=g_vol,
-     tooltip="SMA length for the volume baseline the break-of-structure ('grab') bar is measured against. Mirrors the Wyckoff terminal-shakeout grading.")
-volSpikeMult = input.float(1.5, "Grab Volume Spike (× MA)", minval=1.0, step=0.1, group=g_vol,
-     tooltip="The grab bar's volume must clear this multiple of its MA to count as a volume-confirmed grab. The canonical QM liquidity grab prints on a volume spike — the one quality cue head-depth grading lacks. ~1.5–2.0.")
-requireVolConfirm = input.bool(false, "Require volume-confirmed grab to fire", group=g_vol,
-     tooltip="OFF (default): volume is recorded + marked but never blocks a fire, so detection is unchanged and you can A/B it on the gauge by toggling this. ON: only QMs whose grab bar cleared the volume spike fire (gauge + alerts + glyph).")
-showVolMark = input.bool(true, "Mark volume-confirmed grabs (◆)", group=g_vol,
-     tooltip="Draw a small ◆ on a QM whose grab cleared the volume spike, so you can see which fires were volume-confirmed while evaluating. Visual only.")
+volLen = input.int(30, "Volume MA Length", minval=1, group=g_vol,
+     tooltip="SMA length for the volume baseline the 'grab' bar is measured against. Mirrors the Wyckoff terminal-shakeout grading.")
+volSpikeMult = input.float(2, "Grab Volume Spike (× MA)", minval=1.0, step=0.1, group=g_vol,
+     tooltip="The grab bar's volume must clear this multiple of its MA to count as a volume-confirmed grab. ~1.5–2.0.")
+requireVolMode = input.string("Off", "Require volume-confirmed grab", options=["Off", "Shorts only", "Both"], group=g_vol,
+     tooltip="Only let a QM fire if its grab bar (the BOS break bar) cleared the volume spike — the canonical liquidity grab prints on a spike. Default Off = volume is marked (★) but never blocks. 'Shorts only' requires the spike on shorts; 'Both' on both sides.")
+showVolMark = input.bool(true, "Mark volume-confirmed grabs (★)", group=g_vol,
+     tooltip="Add a ★ badge to the fire marker on a QM whose grab cleared the volume spike (the same shared marker-grammar ★ used for FVGCBO). Visual only.")
 
 g_trig = "Entry Trigger"
-entryMode = input.string("Either (break or retrace)", "Entry Mode", options=["Either (break or retrace)", "Break (catch runaways)", "Retrace (textbook limit)"], group=g_trig,
-     tooltip="Break = fire when price breaks the base by the per-TF BOS depth (catches runaways that never pull back). Retrace = the textbook QM, fire on the pullback to the left-shoulder level (better R:R, misses runaways). Either = whichever comes first.")
-tagTolAtr     = input.float(0.1, "Retrace Tag Tolerance (× ATR)", minval=0.0, step=0.05, group=g_trig,
-     tooltip="In Retrace/Either mode, fire when price comes within this many ATRs of the left-shoulder level (don't require an exact touch). 0 = exact touch.")
-retraceWindow = input.int(60, "Setup Window (bars)", minval=1, group=g_trig,
-     tooltip="Max bars from the arm (head confirmation) to a fire. If neither a break nor a retrace fires within this many bars, the setup expires.")
+// Classic QM is the only entry: the base must break (BOS) first, THEN price retraces back
+// to the shoulder — long: low back DOWN to the shoulder; short: high back UP to it. A wick
+// is enough (Reclaim Tag Tolerance); the setup invalidates if price runs past the head.
+tagTolPts     = input.float(5, "Reclaim Tag Tolerance (pts)", minval=0.0, step=5, group=g_trig,
+     tooltip="Fire the reclaim when price comes within this many pts of the shoulder level — don't require an exact touch. 0 = exact touch.")
+retraceWindow = input.int(50, "Setup Window (bars)", minval=1, group=g_trig,
+     tooltip="Max bars from the arm (head confirmation) to a fire. If nothing fires within this many bars, the setup expires.")
+maxPastBasePts = input.float(40, "Max Push Past Base (pts, 0=off)", minval=0.0, step=5, group=g_trig,
+     tooltip="Invalidate an armed setup once price pushes more than this many pts PAST the base on the break side (long: high above the base high; short: low below the base low). It blew clean through instead of reversing at the structure, so the shape stops being a QM (no pull-back to an HL) — the pattern + reclaim zone stop persisting and no stale reclaim fires later. 0 = off. Set it ABOVE your BOS Break Depth so a normal momentum break is not pre-empted.")
 
-g_bos = "BOS Break Depth (pts, per TF)"
-bos5   = input.float(4.0,  "5m (and lower)", minval=0.0, step=0.5, group=g_bos,
-     tooltip="How far (in POINTS) price must CLOSE beyond the base (short: below L1; long: above H1) to register the break-of-structure — ONE value PER TIMEFRAME, used for that TF whether it is the hosting chart OR detected as an HTF. The chart-native detection auto-picks the row matching the chart's TF (≤5m uses this row). Bigger = more decisive breaks only, fewer/later fires. NOTE: the shallow-break bucket (0-8 pt) loses in isolation, but flooring it out (tried 2x: 8/12/20/32/60) lowered gauge P&L AND win-rate ~5% — flip-model slot reshuffle, not a real filter. Left at original; don't re-bump on the post-hoc bucket alone.")
-bos15  = input.float(6.0,  "15m", minval=0.0, step=0.5, group=g_bos)
-bos30  = input.float(10.0, "30m", minval=0.0, step=0.5, group=g_bos)
-bos60  = input.float(16.0, "1H",  minval=0.0, step=0.5, group=g_bos)
-bos240 = input.float(30.0, "4H",  minval=0.0, step=0.5, group=g_bos)
-
-enableLong  = input.bool(true, "Detect QM Long (bottoms)",  group=g_trig)
-enableShort = input.bool(true, "Detect QM Short (tops)",    group=g_trig)
+g_bos = "BOS Break Depth"
+bosPts = input.float(5, "BOS Break Depth (pts)", minval=0.0, step=5, group=g_bos,
+     tooltip="How far (in POINTS) price must CLOSE beyond the base (short: close below the base low; long: close above the base high) to register the break-of-structure — the BOS that must complete before the Classic-QM retrace fires. Set per your chart TF (≈4 on 5m, 6 on 15m, 10 on 30m, 16 on 1H, 30 on 4H).")
 
 g_tm = "Trade Management"
 tradeDirection = input.string("Both", "Trade Direction", options=["Both", "Longs only", "Shorts only"], group=g_tm,
@@ -98,26 +91,17 @@ slPoints = input.float(130, "Stop Loss (pts)", minval=1, step=5, group=g_tm, too
 tpPoints = input.float(200, "Take Profit (pts)", minval=1, step=5, group=g_tm, tooltip="Fixed gauge take-profit distance.")
 countManageableAsScratch = input.bool(true, "Count losses as scratches that I could have managed", group=g_tm,
      tooltip="Re-score losers that had an awake-hours moment at/above breakeven as $0 scratches, modeling a present operator. Off = raw mechanical P&L. Shared with the TRC / Wyckoff gauges.")
-gaugeRthOnly = input.bool(false, "Open Trades RTH Only", group=g_tm,
-     tooltip="Only open simulated trades during RTH. Detection, chart marks, and alerts still fire in ON for awareness; only the gauge open is suppressed. A trade opened late in RTH still manages through ON.")
-g_htf = "Higher-Timeframe Detection"
-useTf5     = input.bool(true, "Detect on 5m", group=g_htf, tooltip="Run QM detection on the 5m timeframe via request.security, labelled/alerted on the chart bar where the 5m bar closes. Surfaces 5m QMs on a sub-5m chart (e.g. 1m), where chart-native detection is disabled. Heads-up only — HTF signals are NOT gauged. Inactive on a 5m+ chart (there 5m is the chart-native job).")
-useTf15    = input.bool(true, "Detect on 15m", group=g_htf, tooltip="Run the same QM detection on the 15m timeframe via request.security and label/alert it on the chart bar where the 15m bar closes. Heads-up only — HTF signals are NOT gauged. Suppressed when the chart TF is ≥ this TF.")
-useTf30    = input.bool(true, "Detect on 30m", group=g_htf)
-useTf60    = input.bool(true, "Detect on 1H",  group=g_htf)
-useTf240   = input.bool(true, "Detect on 4H",  group=g_htf)
-alertOnHtf = input.bool(true, "Fire QM alerts for HTF detections", group=g_htf, tooltip="HTF labels always render; this gates only their webhook alerts (and respects Alerts RTH-only).")
-showHtfTable = input.bool(true, "Show HTF Config Panel", group=g_htf, tooltip="Bottom-left panel listing each HTF's BOS-break depth (pts) + on/off, plus the SHARED gates (pivot strength, head ext, tag tol, entry mode) the HTF detections inherit from THIS chart. Only the BOS depth is per-TF; everything else comes from here.")
+gaugeWakingOnly = input.bool(true, "Open Trade Waking Hours Only", group=g_tm,
+     tooltip="Only open simulated trades during waking hours (06:00–22:00 PT) — the same awake window the manageable-scratch re-scoring uses. Detection and chart marks still render outside it for awareness; only the gauge open is suppressed. A trade opened late still manages through the night.")
 
 g_alert = "Alerts"
-alertOnLong  = input.bool(true, "Fire QM alert for Longs",  group=g_alert)
-alertOnShort = input.bool(true, "Fire QM alert for Shorts", group=g_alert)
-alertRthOnly = input.bool(false, "Alerts RTH-only", group=g_alert, tooltip="Off (default) fires in the overnight session too. Chart glyphs always render regardless.")
+alertOn      = input.bool(true, "Fire QM alerts (both sides)", group=g_alert, tooltip="Master toggle for QM webhook alerts — fires both long and short, but only during waking hours (06:00–22:00 PT). Chart glyphs always render regardless.")
 
 g_disp = "Display"
 showLabels       = input.bool(true, "Show event labels (QM)", group=g_disp)
 showStructure    = input.bool(true, "Draw the over-and-under structure on fire", group=g_disp, tooltip="On a confirmed fire, connect the left shoulder → base → head and extend the QM level to the entry bar. Non-repainting — drawn only at commit.")
-showForming      = input.bool(true, "Show live 'forming' preview (◌)", group=g_disp, tooltip="Cosmetic only — a hollow glyph on the live unconfirmed bar when an armed setup is breaking or being tagged intrabar. Never opens a trade or fires an alert.")
+showPattern      = input.bool(true, "Show the QM pattern (lines, labels & reclaim zone)", group=g_disp, tooltip="Draw the currently-armed setup(s) live, both directions: the three structure levels (head = invalidation, base = momentum/break entry, shoulder = reclaim entry), the over-and-under skeleton, and the shaded reclaim zone (head↔shoulder). The dashed shoulder and base lines are each price-labelled on the LIVE setup only. Fired setups leave the fire marker + the on-fire structure (separate toggle above) + the dashed lines & zone.")
+showForming      = input.bool(true, "Show live 'forming' preview (◌)", group=g_disp, tooltip="Cosmetic only — a hollow glyph on the live unconfirmed bar when an armed setup is breaking or being reclaimed intrabar. Never opens a trade or fires an alert.")
 showGaugeVisuals = input.bool(false, "Show trade visuals (lines / chips)", group=g_disp)
 showGaugeSummary = input.bool(false, "Show summary (P&L / win rate / exits)", group=g_disp)
 
@@ -128,140 +112,31 @@ enableLogging = input.bool(false, "Debug Logging", group=g_dbg, tooltip="Emit lo
 allowLongGauge  = tradeDirection != "Shorts only"
 allowShortGauge = tradeDirection != "Longs only"
 runGauge        = showGaugeSummary or showGaugeVisuals
-allowBreak      = entryMode != "Retrace (textbook limit)"
-allowRetrace    = entryMode != "Break (catch runaways)"
+reqVolShort     = requireVolMode != "Off"
+reqVolLong      = requireVolMode == "Both"
 
-chartSec  = timeframe.in_seconds()
-nativeBos = chartSec <= 300 ? bos5 : chartSec <= 900 ? bos15 : chartSec <= 1800 ? bos30 : chartSec <= 3600 ? bos60 : bos240
-// Chart-native QM detection runs only on a 5m+ chart. On sub-5m (1m/2m/3m/4m) the
-// 1m-grade swing structure is noise, so native detect/label/alert/gauge is disabled
-// (gates the two ARM blocks → no arm = no fire/label/alert/gauge) and 5m+ QMs are
-// surfaced via the HTF path instead. The sub-5m banner says so on-chart.
-nativeQmOk = chartSec >= 300
+nativeBos = bosPts
 
-atr = ta.atr(atrLen)
 phP = ta.pivothigh(high, pivotLen, pivotLen)
 plP = ta.pivotlow(low, pivotLen, pivotLen)
 qmVolMA    = ta.sma(volume, volLen)
 qmVolRatio = (not na(qmVolMA) and qmVolMA > 0) ? volume / qmVolMA : na
+
 
 // ---- Alert-layer marker — grammar lives in utils (marker_cfg + alert_marker /
 // status_color). QM = non-directional ♣ (same glyph both ways), lane 2. Stack order off the
 // bar: fvg 0 · trc 1 · qm 2 · wyckoff 3 · pivot 4 · lrc 5.
 var array<label> almMarkers = array.new<label>()
 var markerCfg = utils.marker_cfg("qm", "♣", "♣", size.large)
-f_alert_marker(int dir, color statusCol, string tip, bool show, string tfOverride = "") => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers, tfOverride)
-
-// ============================================================================
-// HIGHER-TIMEFRAME DETECTION — the same two-stage QM (arm on the confirmed head,
-// fire on break or retrace) run in 15m/30m/1H/4H contexts via request.security, for
-// heads-up labels + alerts (no gauge). MUST STAY IN SYNC with the chart-native
-// detection below.
-// ============================================================================
-f_qm_htf(bosPts) =>
-    atrH = ta.atr(atrLen)
-    phH  = ta.pivothigh(high, pivotLen, pivotLen)
-    plH  = ta.pivotlow(low, pivotLen, pivotLen)
-    var float hL = na
-    var int   hLb = na
-    var float hP = na
-    var int   hPb = na
-    var float lL = na
-    var int   lLb = na
-    var float lP = na
-    var int   lPb = na
-    if not na(phH)
-        hP := hL
-        hPb := hLb
-        hL := phH
-        hLb := bar_index - pivotLen
-    if not na(plH)
-        lP := lL
-        lPb := lLb
-        lL := plH
-        lLb := bar_index - pivotLen
-    var float sLs = na
-    var float sBase = na
-    var float sHead = na
-    var int   sArm = na
-    var bool  sBos = false
-    var float gLs = na
-    var float gBase = na
-    var float gHead = na
-    var int   gArm = na
-    var bool  gBos = false
-    if enableShort and not na(phH) and not na(hP) and not na(lL)
-        if hPb < lLb and lLb < hLb and hL > hP and (hL - hP) >= headMinAtr * atrH
-            sLs := hP
-            sBase := lL
-            sHead := hL
-            sArm := bar_index
-            sBos := false
-    if enableLong and not na(plH) and not na(lP) and not na(hL)
-        if lPb < hLb and hLb < lLb and lL < lP and (lP - lL) >= headMinAtr * atrH
-            gLs := lP
-            gBase := hL
-            gHead := lL
-            gArm := bar_index
-            gBos := false
-    bool  sFire = false
-    bool  gFire = false
-    bool  sBreak = false
-    bool  gBreak = false
-    float sLvlR = na
-    float gLvlR = na
-    float sExtR = na
-    float gExtR = na
-    if not na(sLs)
-        if high > sHead or bar_index - sArm > retraceWindow
-            sLs := na
-            sBos := false
-        else
-            brokeS = (sBase - close) >= bosPts
-            if brokeS
-                sBos := true
-            if allowBreak and brokeS
-                sFire := true
-                sBreak := true
-                sLvlR := sLs
-                sExtR := sHead - sLs
-                sLs := na
-            else if allowRetrace and sBos and high >= sLs - tagTolAtr * atrH and close < sLs
-                sFire := true
-                sBreak := false
-                sLvlR := sLs
-                sExtR := sHead - sLs
-                sLs := na
-    if not na(gLs)
-        if low < gHead or bar_index - gArm > retraceWindow
-            gLs := na
-            gBos := false
-        else
-            brokeG = (close - gBase) >= bosPts
-            if brokeG
-                gBos := true
-            if allowBreak and brokeG
-                gFire := true
-                gBreak := true
-                gLvlR := gLs
-                gExtR := gLs - gHead
-                gLs := na
-            else if allowRetrace and gBos and low <= gLs + tagTolAtr * atrH and close > gLs
-                gFire := true
-                gBreak := false
-                gLvlR := gLs
-                gExtR := gLs - gHead
-                gLs := na
-    sDeep = not na(sExtR) and sExtR >= deepBosAtr * atrH
-    gDeep = not na(gExtR) and gExtR >= deepBosAtr * atrH
-    [sFire, gFire, sDeep, gDeep, sLvlR, gLvlR, sBreak, gBreak, time, open, high, low, close]
+f_alert_marker(int dir, color statusCol, string tip, bool show, string tfOverride = "", string starMsg = "") => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers, tfOverride, starMsg)
 
 // ============================================================================
 // GAUGE + FIRE STATE
 // ============================================================================
-fridayFlat = utils.is_friday_flat()
-inSess     = utils.is_rth_session()
-alertOk    = not alertRthOnly or inSess
+fridayFlat  = utils.is_friday_flat()
+inSess      = utils.is_rth_session()
+wakingHours = utils.awake_window(time)
+alertOk     = wakingHours
 
 var utils.Gauge g = utils.new_gauge()
 
@@ -275,8 +150,8 @@ var int   lLb = na
 var float lP  = na
 var int   lPb = na
 
-// Arm slots (single per side). Short: LS high = QM level, base low = BOS level,
-// head high = invalidation. Long: mirror.
+// Arm slots (single per side). Short: shoulder high = QM/reclaim level, base low =
+// break level, head high = invalidation. Long: mirror.
 var float qmS_ls   = na
 var float qmS_base = na
 var float qmS_head = na
@@ -286,6 +161,11 @@ var int   qmS_lsB  = na
 var int   qmS_baseB = na
 var int   qmS_headB = na
 var float qmS_grabVol = na
+var bool  qmS_classicFired = false
+var bool  qmS_drawn = false
+var bool  qmS_lsHit = false
+var int   qmS_preB = na
+var float qmS_preP = na
 
 var float qmL_ls   = na
 var float qmL_base = na
@@ -296,10 +176,16 @@ var int   qmL_lsB  = na
 var int   qmL_baseB = na
 var int   qmL_headB = na
 var float qmL_grabVol = na
+var bool  qmL_classicFired = false
+var bool  qmL_drawn = false
+var bool  qmL_lsHit = false
+var int   qmL_preB = na
+var float qmL_preP = na
 
 f_json(level, head, base, headExt, trig, sub, retr, volR, volSpk) =>
+    em = trig == "break" ? "momentum" : trig == "reclaim" ? "spring" : "classic"
     '{"level":' + str.tostring(level, '#.##') + ',"head":' + str.tostring(head, '#.##') + ',"base":' + str.tostring(base, '#.##') +
-     ',"head_ext_pts":' + str.tostring(headExt, '#.##') + ',"trigger":"' + trig + '","entry_mode":"' + (allowBreak and allowRetrace ? 'either' : allowBreak ? 'break' : 'retrace') +
+     ',"head_ext_pts":' + str.tostring(headExt, '#.##') + ',"trigger":"' + trig + '","entry_mode":"' + em +
      '","subtype":"' + sub + '","retrace_bars":' + str.tostring(retr) +
      ',"vol_ratio":' + (na(volR) ? 'null' : str.tostring(volR, '#.##')) + ',"vol_spike":' + (volSpk ? 'true' : 'false') +
      ',"tf":"' + timeframe.period + '","gated":false}'
@@ -308,15 +194,7 @@ f_alert(tvid, dir, label, sub, level, head, base, headExt, trig, retr, volR, vol
     j   = f_json(level, head, base, headExt, trig, sub, retr, volR, volSpk)
     msg = "QM|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + label + "|" +
          str.tostring(open) + "|" + str.tostring(high) + "|" + str.tostring(low) + "|" + str.tostring(close) + "|" + j
-    alert(msg, alert.freq_once_per_bar)
-
-f_fire_htf(dir, label, sub, level, isBreak, tf, o, h, l, c) =>
-    tvid = utils.generate_tvid()
-    j = '{"level":' + str.tostring(level, '#.##') + ',"trigger":"' + (isBreak ? 'break' : 'retrace') +
-         '","subtype":"' + sub + '","entry_mode":"' + (allowBreak and allowRetrace ? 'either' : allowBreak ? 'break' : 'retrace') + '","tf":"' + tf + '","gated":false}'
-    msg = "QM|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + label + "|" +
-         str.tostring(o) + "|" + str.tostring(h) + "|" + str.tostring(l) + "|" + str.tostring(c) + "|" + j
-    alert(msg, alert.freq_once_per_bar)
+    alert(msg, alert.freq_once_per_bar_close)
 
 gauge_close_str(utils.ClosedTrade ct) =>
     durMin = int((ct.closeTime - ct.confirmTime) / 60000)
@@ -324,10 +202,30 @@ gauge_close_str(utils.ClosedTrade ct) =>
      " entry=" + str.tostring(ct.entry, "#.##") + " exit=" + str.tostring(ct.exit, "#.##") + " pts=" + str.tostring(ct.pts, "#.##") +
      " mfe=" + str.tostring(ct.peak, "#.##") + " held=" + str.tostring(durMin) + "m enteredAt=" + str.format_time(ct.confirmTime, "MM-dd HH:mm", PT)
 
-f_draw_struct(int b1, float y1, int b2, float y2, int b3, float y3, int bx, color col) =>
+// Permanent structure left at the first fire (shared by both directions): the pre-LS leg
+// (b0→LS, drawn only when the prior pivot precedes the LS) + LS→base→head zigzag +
+// the QM level extended, with "LS"/"H" labels. lblDown = labels above (shorts/highs).
+f_draw_struct(int b0, float y0, int b1, float y1, int b2, float y2, int b3, float y3, int bx, color col, bool lblDown) =>
+    if not na(b0) and b0 < b1
+        line.new(b0, y0, b1, y1, color=col, width=2)
     line.new(b1, y1, b2, y2, color=col, width=2)
     line.new(b2, y2, b3, y3, color=col, width=2)
     line.new(b1, y1, bx, y1, color=col, style=line.style_dashed, width=1)
+    lblStyle = lblDown ? label.style_label_down : label.style_label_up
+    label.new(b1, y1, "LS", style=lblStyle, color=color.new(col, 100), textcolor=col, size=size.tiny)
+    label.new(b3, y3, "H", style=lblStyle, color=color.new(col, 100), textcolor=col, size=size.tiny)
+
+// Permanent per-setup pattern left at the first fire (under showPattern): the shaded
+// head↔shoulder reclaim zone + the two dashed entry lines — shoulder (reclaim) and
+// base (momentum/break). NO price labels: those ride only the live armed overlay for
+// the active setup; for historical setups the dashed lines alone carry the levels.
+f_hist_pattern(bool isShort, int lsB, float ls, int baseB, float base, int headB, float head, bool shoulderHit) =>
+    col    = isShort ? color.red : color.green
+    boxTop = isShort ? head : ls
+    boxBot = isShort ? ls : head
+    box.new(headB, boxTop, bar_index, boxBot, border_color=color.new(col, 75), bgcolor=color.new(col, 93))
+    line.new(lsB, ls, bar_index, ls, color=color.new(col, 0), style=(shoulderHit ? line.style_solid : line.style_dashed), width=1)
+    line.new(baseB, base, bar_index, base, color=color.new(col, 0), style=line.style_dashed)
 
 bool   fireLong  = false
 bool   fireShort = false
@@ -364,6 +262,12 @@ if barstate.isconfirmed
             if enableLogging
                 log.info(gauge_close_str(gct))
 
+    // 1b) First-hour measurement — runs EVERY confirmed bar (not slot-gated) so each
+    // setup's setup-quality window spans 12 bars from entry regardless of when its trade
+    // exits. This is what makes Setup Quality exit-agnostic (SL/Cap-SL/TP/flip can't truncate it).
+    if runGauge
+        g.tick_h1(high, low, close)
+
     // 2) Roll confirmed pivots forward (last + prev of each type).
     if not na(phP)
         hP := hL
@@ -377,10 +281,10 @@ if barstate.isconfirmed
         lLb := bar_index - pivotLen
 
     // 3) ARM on the head — a new confirmed HIGH may complete a SHORT structure
-    // (LS high H1, base low L1, head H2 > H1); a new confirmed LOW may complete a
-    // LONG structure (LS low L1, base high H1, head L2 < L1).
-    if enableShort and nativeQmOk and not na(phP) and not na(hP) and not na(lL)
-        if hPb < lLb and lLb < hLb and hL > hP and (hL - hP) >= headMinAtr * atr
+    // (shoulder high, base low, head higher high); a new confirmed LOW may complete a
+    // LONG structure (shoulder low, base high, head lower low).
+    if not na(phP) and not na(hP) and not na(lL)
+        if hPb < lLb and lLb < hLb and hL >= hP
             qmS_ls := hP
             qmS_lsB := hPb
             qmS_base := lL
@@ -390,11 +294,16 @@ if barstate.isconfirmed
             qmS_arm := bar_index
             qmS_bos := false
             qmS_grabVol := na
+            qmS_classicFired := false
+            qmS_drawn := false
+            qmS_lsHit := false
+            qmS_preP := lP
+            qmS_preB := lPb
             if enableLogging
                 log.info(">>> QM SHORT ARM ls=" + str.tostring(hP, format.mintick) + " base=" + str.tostring(lL, format.mintick) + " head=" + str.tostring(hL, format.mintick) + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
 
-    if enableLong and nativeQmOk and not na(plP) and not na(lP) and not na(hL)
-        if lPb < hLb and hLb < lLb and lL < lP and (lP - lL) >= headMinAtr * atr
+    if not na(plP) and not na(lP) and not na(hL)
+        if lPb < hLb and hLb < lLb and lL <= lP
             qmL_ls := lP
             qmL_lsB := lPb
             qmL_base := hL
@@ -404,39 +313,36 @@ if barstate.isconfirmed
             qmL_arm := bar_index
             qmL_bos := false
             qmL_grabVol := na
+            qmL_classicFired := false
+            qmL_drawn := false
+            qmL_lsHit := false
+            qmL_preP := hP
+            qmL_preB := hPb
             if enableLogging
                 log.info(">>> QM LONG ARM ls=" + str.tostring(lP, format.mintick) + " base=" + str.tostring(hL, format.mintick) + " head=" + str.tostring(lL, format.mintick) + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
 
-    // 4) FIRE — break through the base, OR retrace-tag of the LS level (or invalidate).
+    // 4) FIRE — Classic QM: the base broke, now price retraces back to the shoulder.
+    // Fires once; setup persists until invalidation/window. SHORT:
     if not na(qmS_ls)
-        if high > qmS_head or bar_index - qmS_arm > retraceWindow
+        if high > qmS_head + headInvalBufPts or bar_index - qmS_arm > retraceWindow or (maxPastBasePts > 0 and low < qmS_base - maxPastBasePts)
             if enableLogging
-                log.info(">>> QM SHORT INVALID " + (high > qmS_head ? "head-reclaim" : "window") + " ls=" + str.tostring(qmS_ls, format.mintick))
+                log.info(">>> QM SHORT INVALID " + (high > qmS_head ? "head-reclaim" : "window/past-base") + " ls=" + str.tostring(qmS_ls, format.mintick))
             qmS_ls := na
             qmS_bos := false
+            qmS_classicFired := false
+            qmS_drawn := false
+            qmS_lsHit := false
         else
+            qmS_lsHit := qmS_lsHit or low <= qmS_ls + tagTolPts
             brokeS = (qmS_base - close) >= nativeBos
             if brokeS and not qmS_bos
                 qmS_grabVol := qmVolRatio
             if brokeS
                 qmS_bos := true
-            bool sVolSpike = not na(qmS_grabVol) and qmS_grabVol >= volSpikeMult
-            bool sVolOk    = not requireVolConfirm or sVolSpike
-            if allowBreak and brokeS and sVolOk
-                fireShort := true
-                shortTrig := "break"
-                shortLvl := qmS_ls
-                shortHead := qmS_head
-                shortBase := qmS_base
-                shortExt := qmS_head - qmS_ls
-                shortRetr := bar_index - qmS_arm
-                shortSub := (qmS_head - qmS_ls) >= deepBosAtr * atr ? "deep" : "qm"
-                shortVolR := qmS_grabVol
-                shortVolSpike := sVolSpike
-                if showStructure and showLabels
-                    f_draw_struct(qmS_lsB, qmS_ls, qmS_baseB, qmS_base, qmS_headB, qmS_head, bar_index, color.new(color.red, 0))
-                qmS_ls := na
-            else if allowRetrace and qmS_bos and sVolOk and high >= qmS_ls - tagTolAtr * atr and close < qmS_ls
+            sBrkVolSpike  = not na(qmS_grabVol) and qmS_grabVol >= volSpikeMult
+            sBrkVolOk     = not reqVolShort or sBrkVolSpike
+            // Classic QM — the base broke; now price retraces back UP to the shoulder.
+            if qmS_bos and high >= qmS_ls - tagTolPts and sBrkVolOk and not qmS_classicFired
                 fireShort := true
                 shortTrig := "retrace"
                 shortLvl := qmS_ls
@@ -444,42 +350,38 @@ if barstate.isconfirmed
                 shortBase := qmS_base
                 shortExt := qmS_head - qmS_ls
                 shortRetr := bar_index - qmS_arm
-                shortSub := (qmS_head - qmS_ls) >= deepBosAtr * atr ? "deep" : "qm"
                 shortVolR := qmS_grabVol
-                shortVolSpike := sVolSpike
+                shortVolSpike := sBrkVolSpike
+                qmS_classicFired := true
+            // Permanent structure + pattern, drawn ONCE on the first fire of this setup.
+            if fireShort and not qmS_drawn
                 if showStructure and showLabels
-                    f_draw_struct(qmS_lsB, qmS_ls, qmS_baseB, qmS_base, qmS_headB, qmS_head, bar_index, color.new(color.red, 0))
-                qmS_ls := na
+                    f_draw_struct(qmS_preB, qmS_preP, qmS_lsB, qmS_ls, qmS_baseB, qmS_base, qmS_headB, qmS_head, bar_index, color.new(color.red, 0), true)
+                if showPattern
+                    f_hist_pattern(true, qmS_lsB, qmS_ls, qmS_baseB, qmS_base, qmS_headB, qmS_head, qmS_lsHit)
+                qmS_drawn := true
 
+    // LONG:
     if not na(qmL_ls)
-        if low < qmL_head or bar_index - qmL_arm > retraceWindow
+        if low < qmL_head - headInvalBufPts or bar_index - qmL_arm > retraceWindow or (maxPastBasePts > 0 and high > qmL_base + maxPastBasePts)
             if enableLogging
-                log.info(">>> QM LONG INVALID " + (low < qmL_head ? "head-reclaim" : "window") + " ls=" + str.tostring(qmL_ls, format.mintick))
+                log.info(">>> QM LONG INVALID " + (low < qmL_head ? "head-reclaim" : "window/past-base") + " ls=" + str.tostring(qmL_ls, format.mintick))
             qmL_ls := na
             qmL_bos := false
+            qmL_classicFired := false
+            qmL_drawn := false
+            qmL_lsHit := false
         else
+            qmL_lsHit := qmL_lsHit or high >= qmL_ls - tagTolPts
             brokeL = (close - qmL_base) >= nativeBos
             if brokeL and not qmL_bos
                 qmL_grabVol := qmVolRatio
             if brokeL
                 qmL_bos := true
-            bool lVolSpike = not na(qmL_grabVol) and qmL_grabVol >= volSpikeMult
-            bool lVolOk    = not requireVolConfirm or lVolSpike
-            if allowBreak and brokeL and lVolOk
-                fireLong := true
-                longTrig := "break"
-                longLvl := qmL_ls
-                longHead := qmL_head
-                longBase := qmL_base
-                longExt := qmL_ls - qmL_head
-                longRetr := bar_index - qmL_arm
-                longSub := (qmL_ls - qmL_head) >= deepBosAtr * atr ? "deep" : "qm"
-                longVolR := qmL_grabVol
-                longVolSpike := lVolSpike
-                if showStructure and showLabels
-                    f_draw_struct(qmL_lsB, qmL_ls, qmL_baseB, qmL_base, qmL_headB, qmL_head, bar_index, color.new(color.green, 0))
-                qmL_ls := na
-            else if allowRetrace and qmL_bos and lVolOk and low <= qmL_ls + tagTolAtr * atr and close > qmL_ls
+            lBrkVolSpike  = not na(qmL_grabVol) and qmL_grabVol >= volSpikeMult
+            lBrkVolOk     = not reqVolLong or lBrkVolSpike
+            // Classic QM — the base broke; now price retraces back DOWN to the shoulder.
+            if qmL_bos and low <= qmL_ls + tagTolPts and lBrkVolOk and not qmL_classicFired
                 fireLong := true
                 longTrig := "retrace"
                 longLvl := qmL_ls
@@ -487,114 +389,152 @@ if barstate.isconfirmed
                 longBase := qmL_base
                 longExt := qmL_ls - qmL_head
                 longRetr := bar_index - qmL_arm
-                longSub := (qmL_ls - qmL_head) >= deepBosAtr * atr ? "deep" : "qm"
                 longVolR := qmL_grabVol
-                longVolSpike := lVolSpike
+                longVolSpike := lBrkVolSpike
+                qmL_classicFired := true
+            if fireLong and not qmL_drawn
                 if showStructure and showLabels
-                    f_draw_struct(qmL_lsB, qmL_ls, qmL_baseB, qmL_base, qmL_headB, qmL_head, bar_index, color.new(color.green, 0))
-                qmL_ls := na
+                    f_draw_struct(qmL_preB, qmL_preP, qmL_lsB, qmL_ls, qmL_baseB, qmL_base, qmL_headB, qmL_head, bar_index, color.new(color.green, 0), false)
+                if showPattern
+                    f_hist_pattern(false, qmL_lsB, qmL_ls, qmL_baseB, qmL_base, qmL_headB, qmL_head, qmL_lsHit)
+                qmL_drawn := true
 
-    // 5) Act — alert (always, respecting toggles) + gauge open (Trade-Direction gated, flip model).
+    // 5) Act — alert (respecting toggles) + gauge open (Trade-Direction gated, flip model).
     if fireShort
         tvidS = utils.generate_tvid()
-        lblS  = (shortSub == "deep" ? "QM short (deep)" : "QM short") + (shortTrig == "break" ? " · break" : " · retrace")
-        if alertOnShort and alertOk
+        sTrigLbl = shortTrig == "break" ? " · break" : shortTrig == "reclaim" ? " · reclaim" : " · retrace"
+        lblS  = "QM short" + sTrigLbl
+        if alertOn and alertOk
             f_alert(tvidS, "short", lblS, shortSub, shortLvl, shortHead, shortBase, shortExt, shortTrig, shortRetr, shortVolR, shortVolSpike)
-        if runGauge and not fridayFlat and allowShortGauge and g.dir != -1 and (not gaugeRthOnly or inSess)
+        if runGauge and not fridayFlat and allowShortGauge and g.dir != -1 and (not gaugeWakingOnly or wakingHours)
             gflip = g.open(-1, close, bar_index, time_close, tvidS, tvidS, "QM", false, slPoints, showGaugeVisuals)
             if enableLogging and not na(gflip)
                 log.info(gauge_close_str(gflip))
         if enableLogging
-            log.info(">>> QM SHORT FIRE " + shortSub + "/" + shortTrig + (shortVolSpike ? " VOLSPIKE" : "") + " volR=" + (na(shortVolR) ? "na" : str.tostring(shortVolR, "#.##")) + " tvid=" + tvidS + " lvl=" + str.tostring(shortLvl, format.mintick) + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
-        f_alert_marker(-1, utils.status_color(false, -1), "QM short" + (shortSub == "deep" ? " (deep)" : ""), showLabels)
+            log.info(">>> QM SHORT FIRE " + shortSub + "/" + shortTrig + (shortVolSpike ? " VOLSPIKE" : "") + " volR=" + (na(shortVolR) ? "na" : str.tostring(shortVolR, "#.##")) + " tvid=" + tvidS + " lvl=" + str.tostring(shortLvl, format.mintick) + " headExt=" + str.tostring(shortExt, "#.#") + " base=" + str.tostring(shortBase, format.mintick) + " barsArm=" + str.tostring(shortRetr) + " sess=" + (inSess ? "RTH" : "ON") + " tf=" + timeframe.period + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
+        shortMCol = shortTrig == "break" ? color.new(utils.status_color(false, -1), 50) : utils.status_color(false, -1)
+        shortMTip = "QM short" + (shortTrig == "break" ? " · momentum entry (break)" : shortTrig == "reclaim" ? " · reclaim entry (off head)" : " · classic QM retrace")
+        f_alert_marker(-1, shortMCol, shortMTip, showLabels, "", showVolMark and shortVolSpike ? "Volume-confirmed grab" : "")
 
     if fireLong
         tvidL = utils.generate_tvid()
-        lblL  = (longSub == "deep" ? "QM long (deep)" : "QM long") + (longTrig == "break" ? " · break" : " · retrace")
-        if alertOnLong and alertOk
+        lTrigLbl = longTrig == "break" ? " · break" : longTrig == "reclaim" ? " · reclaim" : " · retrace"
+        lblL  = "QM long" + lTrigLbl
+        if alertOn and alertOk
             f_alert(tvidL, "long", lblL, longSub, longLvl, longHead, longBase, longExt, longTrig, longRetr, longVolR, longVolSpike)
-        if runGauge and not fridayFlat and allowLongGauge and g.dir != 1 and (not gaugeRthOnly or inSess)
+        if runGauge and not fridayFlat and allowLongGauge and g.dir != 1 and (not gaugeWakingOnly or wakingHours)
             gflip = g.open(1, close, bar_index, time_close, tvidL, tvidL, "QM", false, slPoints, showGaugeVisuals)
             if enableLogging and not na(gflip)
                 log.info(gauge_close_str(gflip))
         if enableLogging
-            log.info(">>> QM LONG FIRE " + longSub + "/" + longTrig + (longVolSpike ? " VOLSPIKE" : "") + " volR=" + (na(longVolR) ? "na" : str.tostring(longVolR, "#.##")) + " tvid=" + tvidL + " lvl=" + str.tostring(longLvl, format.mintick) + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
-        f_alert_marker(1, utils.status_color(false, 1), "QM long" + (longSub == "deep" ? " (deep)" : ""), showLabels)
+            log.info(">>> QM LONG FIRE " + longSub + "/" + longTrig + (longVolSpike ? " VOLSPIKE" : "") + " volR=" + (na(longVolR) ? "na" : str.tostring(longVolR, "#.##")) + " tvid=" + tvidL + " lvl=" + str.tostring(longLvl, format.mintick) + " headExt=" + str.tostring(longExt, "#.#") + " base=" + str.tostring(longBase, format.mintick) + " barsArm=" + str.tostring(longRetr) + " sess=" + (inSess ? "RTH" : "ON") + " tf=" + timeframe.period + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
+        longMCol = longTrig == "break" ? color.new(utils.status_color(false, 1), 50) : utils.status_color(false, 1)
+        longMTip = "QM long" + (longTrig == "break" ? " · momentum entry (break)" : longTrig == "reclaim" ? " · reclaim entry (off head)" : " · classic QM retrace")
+        f_alert_marker(1, longMCol, longMTip, showLabels, "", showVolMark and longVolSpike ? "Volume-confirmed grab" : "")
 
 // ============================================================================
-// VISUALS — event glyphs (commit-on-close), live forming preview.
+// PATTERN VISUALS — draw the live ARMED setup before it fires (3 levels +
+// over-and-under skeleton + shaded reclaim zone + entry-price labels), so a forming
+// setup is visible. Last-bar redraw = the currently-pending setup only; fired/expired
+// setups leave the fire marker + on-fire structure + dashed lines & zone.
 // ============================================================================
+f_del_line(line l) =>
+    if not na(l)
+        line.delete(l)
+    line(na)
+f_del_label(label l) =>
+    if not na(l)
+        label.delete(l)
+    label(na)
+f_del_box(box b) =>
+    if not na(b)
+        box.delete(b)
+    box(na)
 
-// Volume-confirmed grab marker (◆) — orthogonal to the deep glyph; flags QMs whose
-// break-of-structure bar cleared the volume spike. Visual only (showVolMark).
-plotchar(showVolMark and fireShort and shortVolSpike, title="QM short vol-grab", char="◆", location=location.abovebar, color=color.new(color.orange, 0), size=size.tiny)
-plotchar(showVolMark and fireLong  and longVolSpike,  title="QM long vol-grab",  char="◆", location=location.belowbar, color=color.new(color.orange, 0), size=size.tiny)
+var line  dbgS_head = na
+var line  dbgS_base = na
+var line  dbgS_sh   = na
+var line  dbgS_sk0  = na
+var line  dbgS_sk1  = na
+var line  dbgS_sk2  = na
+var label dbgS_retrLbl = na
+var label dbgS_momLbl  = na
+var label dbgS_lsLbl = na
+var label dbgS_hLbl  = na
+var box   dbgS_zone = na
+var line  dbgL_head = na
+var line  dbgL_base = na
+var line  dbgL_sh   = na
+var line  dbgL_sk0  = na
+var line  dbgL_sk1  = na
+var line  dbgL_sk2  = na
+var label dbgL_retrLbl = na
+var label dbgL_momLbl  = na
+var label dbgL_lsLbl = na
+var label dbgL_hLbl  = na
+var box   dbgL_zone = na
 
-formingShort = showForming and barstate.isrealtime and not barstate.isconfirmed and not na(qmS_ls) and high <= qmS_head and ((allowBreak and (qmS_base - close) >= nativeBos) or (allowRetrace and qmS_bos and high >= qmS_ls - tagTolAtr * atr))
-formingLong  = showForming and barstate.isrealtime and not barstate.isconfirmed and not na(qmL_ls) and low  >= qmL_head and ((allowBreak and (close - qmL_base) >= nativeBos) or (allowRetrace and qmL_bos and low  <= qmL_ls + tagTolAtr * atr))
+// Shoulder line = the Classic QM retrace entry; base line = the break (BOS) level.
+reclaimLbl = "Classic QM Retrace "
+
+if showPattern and barstate.islast
+    dbgS_head := f_del_line(dbgS_head)
+    dbgS_base := f_del_line(dbgS_base)
+    dbgS_sh   := f_del_line(dbgS_sh)
+    dbgS_sk0  := f_del_line(dbgS_sk0)
+    dbgS_sk1  := f_del_line(dbgS_sk1)
+    dbgS_sk2  := f_del_line(dbgS_sk2)
+    dbgS_retrLbl := f_del_label(dbgS_retrLbl)
+    dbgS_momLbl  := f_del_label(dbgS_momLbl)
+    dbgS_lsLbl := f_del_label(dbgS_lsLbl)
+    dbgS_hLbl  := f_del_label(dbgS_hLbl)
+    dbgS_zone := f_del_box(dbgS_zone)
+    if not na(qmS_ls)
+        dbgS_zone := box.new(qmS_headB, qmS_head, bar_index, qmS_ls, border_color=color.new(color.red, 75), bgcolor=color.new(color.red, 93))
+        dbgS_head := line.new(qmS_headB, qmS_head, bar_index, qmS_head, color=color.new(color.red, 25), style=line.style_dotted)
+        dbgS_base := line.new(qmS_baseB, qmS_base, bar_index, qmS_base, color=color.new(color.red, 0), style=line.style_dashed)
+        dbgS_sh   := line.new(qmS_lsB, qmS_ls, bar_index, qmS_ls, color=color.new(color.red, 0), style=((qmS_lsHit or low <= qmS_ls + tagTolPts) ? line.style_solid : line.style_dashed), width=1)
+        if not na(qmS_preB) and qmS_preB < qmS_lsB
+            dbgS_sk0 := line.new(qmS_preB, qmS_preP, qmS_lsB, qmS_ls, color=color.new(color.red, 45), width=1)
+        dbgS_sk1  := line.new(qmS_lsB, qmS_ls, qmS_baseB, qmS_base, color=color.new(color.red, 45), width=1)
+        dbgS_sk2  := line.new(qmS_baseB, qmS_base, qmS_headB, qmS_head, color=color.new(color.red, 45), width=1)
+        dbgS_lsLbl := label.new(qmS_lsB, qmS_ls, "LS", style=label.style_label_down, color=color.new(color.red, 100), textcolor=color.red, size=size.tiny)
+        dbgS_hLbl  := label.new(qmS_headB, qmS_head, "H", style=label.style_label_down, color=color.new(color.red, 100), textcolor=color.red, size=size.tiny)
+        dbgS_retrLbl := label.new(bar_index, qmS_ls, reclaimLbl + str.tostring(qmS_ls, format.mintick), color=color.new(color.red, 80), textcolor=color.black, style=label.style_label_left, size=size.small)
+        dbgS_momLbl  := label.new(bar_index, qmS_base, "Break level " + str.tostring(qmS_base, format.mintick), color=color.new(color.red, 80), textcolor=color.black, style=label.style_label_left, size=size.small)
+    dbgL_head := f_del_line(dbgL_head)
+    dbgL_base := f_del_line(dbgL_base)
+    dbgL_sh   := f_del_line(dbgL_sh)
+    dbgL_sk0  := f_del_line(dbgL_sk0)
+    dbgL_sk1  := f_del_line(dbgL_sk1)
+    dbgL_sk2  := f_del_line(dbgL_sk2)
+    dbgL_retrLbl := f_del_label(dbgL_retrLbl)
+    dbgL_momLbl  := f_del_label(dbgL_momLbl)
+    dbgL_lsLbl := f_del_label(dbgL_lsLbl)
+    dbgL_hLbl  := f_del_label(dbgL_hLbl)
+    dbgL_zone := f_del_box(dbgL_zone)
+    if not na(qmL_ls)
+        dbgL_zone := box.new(qmL_headB, qmL_ls, bar_index, qmL_head, border_color=color.new(color.green, 75), bgcolor=color.new(color.green, 93))
+        dbgL_head := line.new(qmL_headB, qmL_head, bar_index, qmL_head, color=color.new(color.green, 25), style=line.style_dotted)
+        dbgL_base := line.new(qmL_baseB, qmL_base, bar_index, qmL_base, color=color.new(color.green, 0), style=line.style_dashed)
+        dbgL_sh   := line.new(qmL_lsB, qmL_ls, bar_index, qmL_ls, color=color.new(color.green, 0), style=((qmL_lsHit or high >= qmL_ls - tagTolPts) ? line.style_solid : line.style_dashed), width=1)
+        if not na(qmL_preB) and qmL_preB < qmL_lsB
+            dbgL_sk0 := line.new(qmL_preB, qmL_preP, qmL_lsB, qmL_ls, color=color.new(color.green, 45), width=1)
+        dbgL_sk1  := line.new(qmL_lsB, qmL_ls, qmL_baseB, qmL_base, color=color.new(color.green, 45), width=1)
+        dbgL_sk2  := line.new(qmL_baseB, qmL_base, qmL_headB, qmL_head, color=color.new(color.green, 45), width=1)
+        dbgL_lsLbl := label.new(qmL_lsB, qmL_ls, "LS", style=label.style_label_up, color=color.new(color.green, 100), textcolor=color.green, size=size.tiny)
+        dbgL_hLbl  := label.new(qmL_headB, qmL_head, "H", style=label.style_label_up, color=color.new(color.green, 100), textcolor=color.green, size=size.tiny)
+        dbgL_retrLbl := label.new(bar_index, qmL_ls, reclaimLbl + str.tostring(qmL_ls, format.mintick), color=color.new(color.green, 80), textcolor=color.black, style=label.style_label_left, size=size.small)
+        dbgL_momLbl  := label.new(bar_index, qmL_base, "Break level " + str.tostring(qmL_base, format.mintick), color=color.new(color.green, 80), textcolor=color.black, style=label.style_label_left, size=size.small)
+
+// ============================================================================
+// FORMING PREVIEW — hollow glyph on the live unconfirmed bar when an armed setup is
+// breaking or being reclaimed intrabar. Cosmetic only (no trade, no alert).
+// ============================================================================
+formingShort = showForming and barstate.isrealtime and not barstate.isconfirmed and not na(qmS_ls) and high <= qmS_head + headInvalBufPts and not qmS_classicFired and qmS_bos and high >= qmS_ls - tagTolPts
+formingLong  = showForming and barstate.isrealtime and not barstate.isconfirmed and not na(qmL_ls) and low  >= qmL_head - headInvalBufPts and not qmL_classicFired and qmL_bos and low <= qmL_ls + tagTolPts
 plotchar(formingShort, title="QM short forming", char="◌", location=location.abovebar, color=color.new(color.red, 40),   size=size.tiny)
 plotchar(formingLong,  title="QM long forming",  char="◌", location=location.belowbar, color=color.new(color.green, 40), size=size.tiny)
-
-// ============================================================================
-// HIGHER-TIMEFRAME RENDER — detect on 15m/30m/1H/4H, label + alert on the chart
-// bar where each HTF bar closes. Each TF is gated > chart TF and pulse-gated
-// (t != t[1]) so it fires once per HTF close.
-// ============================================================================
-[s5,   g5f,   ds5,   dg5,   sl5,   gl5,   sbk5,   gbk5,   tt5,   o5,   h5,   l5,   c5  ] = request.security(syminfo.tickerid, "5",   f_qm_htf(bos5),   barmerge.gaps_off, barmerge.lookahead_off)
-[s15,  g15f,  ds15,  dg15,  sl15,  gl15,  sbk15,  gbk15,  tt15,  o15,  h15,  l15,  c15 ] = request.security(syminfo.tickerid, "15",  f_qm_htf(bos15),  barmerge.gaps_off, barmerge.lookahead_off)
-[s30,  g30f,  ds30,  dg30,  sl30,  gl30,  sbk30,  gbk30,  tt30,  o30,  h30,  l30,  c30 ] = request.security(syminfo.tickerid, "30",  f_qm_htf(bos30),  barmerge.gaps_off, barmerge.lookahead_off)
-[s60,  g60f,  ds60,  dg60,  sl60,  gl60,  sbk60,  gbk60,  tt60,  o60,  h60,  l60,  c60 ] = request.security(syminfo.tickerid, "60",  f_qm_htf(bos60),  barmerge.gaps_off, barmerge.lookahead_off)
-[s240, g240f, ds240, dg240, sl240, gl240, sbk240, gbk240, tt240, o240, h240, l240, c240] = request.security(syminfo.tickerid, "240", f_qm_htf(bos240), barmerge.gaps_off, barmerge.lookahead_off)
-
-gtf5   = useTf5   and 300   > chartSec and not na(tt5)   and tt5   != tt5[1]
-gtf15  = useTf15  and 900   > chartSec and not na(tt15)  and tt15  != tt15[1]
-gtf30  = useTf30  and 1800  > chartSec and not na(tt30)  and tt30  != tt30[1]
-gtf60  = useTf60  and 3600  > chartSec and not na(tt60)  and tt60  != tt60[1]
-gtf240 = useTf240 and 14400 > chartSec and not na(tt240) and tt240 != tt240[1]
-
-// HTF QM → grammar marker (QM lane), TF appended next to the ♣ glyph. g*f = long, s* = short.
-if gtf5 and g5f
-    f_alert_marker(1, utils.status_color(false, 1), "QM long 5m", showLabels, "5m")
-if gtf5 and s5
-    f_alert_marker(-1, utils.status_color(false, -1), "QM short 5m", showLabels, "5m")
-if gtf15 and g15f
-    f_alert_marker(1, utils.status_color(false, 1), "QM long 15m", showLabels, "15m")
-if gtf15 and s15
-    f_alert_marker(-1, utils.status_color(false, -1), "QM short 15m", showLabels, "15m")
-if gtf30 and g30f
-    f_alert_marker(1, utils.status_color(false, 1), "QM long 30m", showLabels, "30m")
-if gtf30 and s30
-    f_alert_marker(-1, utils.status_color(false, -1), "QM short 30m", showLabels, "30m")
-if gtf60 and g60f
-    f_alert_marker(1, utils.status_color(false, 1), "QM long 1H", showLabels, "1H")
-if gtf60 and s60
-    f_alert_marker(-1, utils.status_color(false, -1), "QM short 1H", showLabels, "1H")
-if gtf240 and g240f
-    f_alert_marker(1, utils.status_color(false, 1), "QM long 4H", showLabels, "4H")
-if gtf240 and s240
-    f_alert_marker(-1, utils.status_color(false, -1), "QM short 4H", showLabels, "4H")
-
-if alertOnHtf and (not alertRthOnly or inSess)
-    if gtf5 and s5
-        f_fire_htf("short", ds5 ? "QM short (deep) 5m" : "QM short 5m", ds5 ? "deep" : "qm", sl5, sbk5, "5", o5, h5, l5, c5)
-    if gtf5 and g5f
-        f_fire_htf("long",  dg5 ? "QM long (deep) 5m"  : "QM long 5m",  dg5 ? "deep" : "qm", gl5, gbk5, "5", o5, h5, l5, c5)
-    if gtf15 and s15
-        f_fire_htf("short", ds15 ? "QM short (deep) 15m" : "QM short 15m", ds15 ? "deep" : "qm", sl15, sbk15, "15", o15, h15, l15, c15)
-    if gtf15 and g15f
-        f_fire_htf("long",  dg15 ? "QM long (deep) 15m"  : "QM long 15m",  dg15 ? "deep" : "qm", gl15, gbk15, "15", o15, h15, l15, c15)
-    if gtf30 and s30
-        f_fire_htf("short", ds30 ? "QM short (deep) 30m" : "QM short 30m", ds30 ? "deep" : "qm", sl30, sbk30, "30", o30, h30, l30, c30)
-    if gtf30 and g30f
-        f_fire_htf("long",  dg30 ? "QM long (deep) 30m"  : "QM long 30m",  dg30 ? "deep" : "qm", gl30, gbk30, "30", o30, h30, l30, c30)
-    if gtf60 and s60
-        f_fire_htf("short", ds60 ? "QM short (deep) 1H" : "QM short 1H", ds60 ? "deep" : "qm", sl60, sbk60, "60", o60, h60, l60, c60)
-    if gtf60 and g60f
-        f_fire_htf("long",  dg60 ? "QM long (deep) 1H"  : "QM long 1H",  dg60 ? "deep" : "qm", gl60, gbk60, "60", o60, h60, l60, c60)
-    if gtf240 and s240
-        f_fire_htf("short", ds240 ? "QM short (deep) 4H" : "QM short 4H", ds240 ? "deep" : "qm", sl240, sbk240, "240", o240, h240, l240, c240)
-    if gtf240 and g240f
-        f_fire_htf("long",  dg240 ? "QM long (deep) 4H"  : "QM long 4H",  dg240 ? "deep" : "qm", gl240, gbk240, "240", o240, h240, l240, c240)
 
 // ============================================================================
 // GAUGE SUMMARY TABLE (mirror Wyckoff / TRC)
@@ -608,55 +548,5 @@ if showGaugeSummary and barstate.islast and not na(g.firstTradeTime)
     rc := utils.render_summary(gaugeTable, rc, utils.gauge_stats(g.closed, countManageableAsScratch), g.firstTradeTime, slPoints, tpPoints, false)
     rc := utils.render_list(gaugeTable, rc, g.closed, 10, false, true, countManageableAsScratch)
     rc := utils.render_worst(gaugeTable, rc, g.closed, 10, false, countManageableAsScratch)
-
-// ============================================================================
-// HTF CONFIG PANEL — per-TF BOS break depth (pts) + the shared gates inherited here.
-// ============================================================================
-f_pen_row(table t, int row, string tf, float penv, bool isChartTf, bool htfOn) =>
-    string stat = isChartTf ? "◀ chart" : htfOn ? "HTF" : "—"
-    color  cc   = isChartTf ? color.yellow : htfOn ? color.lime : color.gray
-    table.cell(t, 0, row, tf, text_color=color.white, text_size=size.small)
-    table.cell(t, 1, row, str.tostring(penv), text_color=color.white, text_size=size.small)
-    table.cell(t, 2, row, stat, text_color=cc, text_size=size.small)
-
-var table htfTbl = na
-if showHtfTable and barstate.islast
-    if not na(htfTbl)
-        table.delete(htfTbl)
-    htfTbl := table.new(position.bottom_left, 3, 12, bgcolor=color.new(color.black, 10), border_width=1, border_color=color.new(color.gray, 60), frame_width=1, frame_color=color.new(color.gray, 60))
-    table.cell(htfTbl, 0, 0, "TF", text_color=color.white, text_size=size.small, bgcolor=color.new(color.blue, 50))
-    table.cell(htfTbl, 1, 0, "bos", text_color=color.white, text_size=size.small, bgcolor=color.new(color.blue, 50))
-    table.cell(htfTbl, 2, 0, "role", text_color=color.white, text_size=size.small, bgcolor=color.new(color.blue, 50))
-    f_pen_row(htfTbl, 1, "5m",  bos5,   chartSec == 300,                       useTf5   and 300   > chartSec)
-    f_pen_row(htfTbl, 2, "15m", bos15,  chartSec > 300  and chartSec <= 900,   useTf15  and 900   > chartSec)
-    f_pen_row(htfTbl, 3, "30m", bos30,  chartSec > 900  and chartSec <= 1800,  useTf30  and 1800  > chartSec)
-    f_pen_row(htfTbl, 4, "1H",  bos60,  chartSec > 1800 and chartSec <= 3600,  useTf60  and 3600  > chartSec)
-    f_pen_row(htfTbl, 5, "4H",  bos240, chartSec > 3600,                       useTf240 and 14400 > chartSec)
-    table.cell(htfTbl, 0, 6, "pivotLen", text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 1, 6, str.tostring(pivotLen), text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 2, 6, "shared", text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 0, 7, "headMin", text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 1, 7, str.tostring(headMinAtr) + "x", text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 2, 7, "shared", text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 0, 8, "tagTol", text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 1, 8, str.tostring(tagTolAtr) + "x", text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 2, 8, "shared", text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 0, 9, "entry", text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 1, 9, allowBreak and allowRetrace ? "either" : allowBreak ? "break" : "retrace", text_color=color.gray, text_size=size.small)
-    table.cell(htfTbl, 2, 9, "shared", text_color=color.gray, text_size=size.small)
-
-// ============================================================================
-// SUB-5m BANNER — on a sub-5m chart (1m/2m/3m/4m) chart-native QM detection is
-// disabled (1m-grade structure is noise), so only HTF QMs (5m+) are shown.
-// ============================================================================
-var table subFiveBanner = na
-if barstate.islast
-    if chartSec < 300
-        if na(subFiveBanner)
-            subFiveBanner := table.new(position.bottom_center, 1, 1, bgcolor=color.new(color.red, 20), border_width=2, border_color=color.red)
-        table.cell(subFiveBanner, 0, 0, "Only QM alerts from TF ≥ 5m are shown", text_color=color.white, text_size=size.large)
-    else if not na(subFiveBanner)
-        table.delete(subFiveBanner)
-        subFiveBanner := na
 
 utils.emit_heartbeat("PB_QUASIMODO")
