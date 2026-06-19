@@ -24,7 +24,8 @@ class ContractRolloverRepository(BaseRepository):
         if ticker:
             return await self.fetch(
                 """
-                SELECT * FROM contract_rollovers
+                SELECT *, (detected_at IS NOT NULL AND offset_points IS NULL) AS needs_backfill
+                FROM contract_rollovers
                 WHERE ticker = $1
                   AND (
                     (detected_at IS NOT NULL AND dismissed_at IS NULL)
@@ -36,7 +37,8 @@ class ContractRolloverRepository(BaseRepository):
             )
         return await self.fetch(
             """
-            SELECT * FROM contract_rollovers
+            SELECT *, (detected_at IS NOT NULL AND offset_points IS NULL) AS needs_backfill
+            FROM contract_rollovers
             WHERE (detected_at IS NOT NULL AND dismissed_at IS NULL)
                OR roll_date BETWEEN CURRENT_DATE AND CURRENT_DATE + interval '3 days'
             ORDER BY roll_date DESC

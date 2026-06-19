@@ -36,6 +36,17 @@ ROLL_Z25_TO_H26 = {
     "expiry_year": 25,
     "offset_points": 250.75,
 }
+# The June-2026 roll: M6 becomes a BACK contract needing a nonzero offset, and
+# IBKR tags its prices with the 1-digit localSymbol "MNQM6". This is the roll
+# that exposed the 2-digit-only key bug.
+ROLL_M6_TO_U6 = {
+    "ticker": "MNQ",
+    "roll_date": date(2026, 6, 15),
+    "expiration_date": date(2026, 6, 19),
+    "expiry_month": "M",
+    "expiry_year": 26,
+    "offset_points": 301.25,
+}
 
 
 async def _insert_roll(db, roll: dict) -> None:
@@ -137,6 +148,20 @@ class TestOffsetMap:
         assert offset_map.get("MNQM6", 0.0) == 0.0
 
     @pytest.mark.asyncio
+    async def test_dual_key_one_and_two_digit_registered(self, db):
+        """Each roll registers BOTH year conventions, so a lookup matches the
+        IBKR 1-digit (MNQM6) or Databento 2-digit (MNQM26) contract_ticker.
+        Regression for the June-2026 roll: M6 (1-digit, IBKR) became a back
+        contract needing a nonzero offset, but a 2-digit-only key missed it."""
+        await _insert_roll(db, ROLL_M6_TO_U6)
+        svc = _make_service(db)
+
+        offset_map = await svc._load_offset_map(db, "MNQ")
+
+        assert offset_map["MNQM26"] == pytest.approx(301.25)  # Databento 2-digit
+        assert offset_map["MNQM6"] == pytest.approx(301.25)  # IBKR 1-digit
+
+    @pytest.mark.asyncio
     async def test_no_rolls(self, db):
         """No rollover records → empty map (all offsets 0)."""
         svc = _make_service(db)
@@ -189,6 +214,22 @@ class TestGetContinuousPrices:
 
         assert len(prices) == 1
         assert prices[0][1] == pytest.approx(24214.50)
+
+    @pytest.mark.asyncio
+    async def test_one_digit_back_contract_offset_applied(self, db):
+        """IBKR-sourced 1-digit back contract (MNQM6 after the June roll) must
+        get its offset. THE production bug: before the dual-key fix the offset
+        map keyed only 'MNQM26', so a 'MNQM6'-tagged price resolved to 0 and
+        every pre-roll continuous price came out ~301pt too low."""
+        await _insert_roll(db, ROLL_M6_TO_U6)
+        ts = datetime(2026, 3, 10, 16, 0, 0, tzinfo=UTC)
+        await _insert_price(db, "MNQ", ts, 24000.00, "MNQM6")  # 1-digit, IBKR style
+
+        svc = _make_service(db)
+        prices = await svc.get_continuous_prices("MNQ", date(2026, 3, 10), "US/Pacific")
+
+        assert len(prices) == 1
+        assert prices[0][1] == pytest.approx(24301.25)  # 24000 + 301.25, NOT 24000
 
     @pytest.mark.asyncio
     async def test_two_rolls_back(self, db):

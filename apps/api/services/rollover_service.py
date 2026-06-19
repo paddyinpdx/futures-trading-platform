@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Optional, cast
 
 from repositories.contract_rollovers import ContractRolloverRepository
-from utils.logger import log_info, log_warning
+from utils.logger import log_error, log_info, log_warning
 
 
 # Per-ticker rollover adjustment state (module-level singleton)
@@ -83,9 +83,11 @@ async def detect_rollover(
             f"offset={offset} pts ({old_price:.2f}→{new_price:.2f})"
         )
     else:
-        log_warning(
+        log_error(
             f"Rollover detected but cannot compute offset: {ticker} "
-            f"{old_contract}→{new_contract} (old_price={old_price}, new_price={new_price})"
+            f"{old_contract}→{new_contract} (old_price={old_price}, new_price={new_price}). "
+            f"offset_points left NULL — backfill via compute_roll_offsets.py; historical "
+            f"continuous prices will be wrong until then."
         )
 
     # Find and update the nearest undetected schedule row
@@ -101,6 +103,8 @@ async def detect_rollover(
     notes = f"{old_contract}→{new_contract}"
     if offset is not None:
         notes += f" offset={offset} from IBKR prices"
+    else:
+        notes += " — OFFSET CAPTURE FAILED; backfill via compute_roll_offsets.py"
 
     row_id = await repo.mark_detected(ticker, roll_date_val, offset, notes)
 
