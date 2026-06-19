@@ -1100,7 +1100,7 @@ export function Backtest() {
 
             {/* Run Button */}
             <Button
-              onClick={runAllBacktests}
+              onClick={() => runAllBacktests()}
               disabled={loading || isRehydrating || !selectedProfile || !startDate || !endDate}
               className="bg-green-600 hover:bg-green-700 px-6"
             >

@@ -227,9 +227,12 @@ export interface EmatagPrimeStale {
 }
 
 export class EmatagPrimeStaleError extends Error {
-  constructor(public payload: EmatagPrimeStale) {
+  payload: EmatagPrimeStale
+
+  constructor(payload: EmatagPrimeStale) {
     super('ematag_prime_stale')
     this.name = 'EmatagPrimeStaleError'
+    this.payload = payload
   }
 }
 
