@@ -7,7 +7,12 @@ disabled, or when force_stale_ematag is set. Design: plans/ematag-backtest-prime
 
 import pytest
 
-_WINDOW = {"date_range": {"start": "2026-06-15", "end": "2026-06-19"}}
+# A fixed PAST window. Must not include today: /trades/open switches to a backtest
+# run's trades when one exists for today_pt() (date in [date_range_start, end]), so a
+# today-covering run here would poison concurrent live-trade tests. Other backtest
+# tests use yesterday/last-week ranges for the same reason. See
+# plans/flaky-api-trade-lifecycle-tests.md.
+_WINDOW = {"date_range": {"start": "2025-11-03", "end": "2025-11-07"}}
 _ENABLE_EMATAG = {"qualification": {"alert_types": {"ematag": {"enabled": True}}}}
 _DISABLE_EMATAG = {"qualification": {"alert_types": {"ematag": {"enabled": False}}}}
 
