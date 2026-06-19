@@ -204,6 +204,33 @@ export interface BacktestRequest {
   instrument_type?: string
   quantity?: number
   group_id?: string
+  // Run a backfill backtest despite a stale/missing EMATAG prime (deliberate A/B).
+  force_stale_ematag?: boolean
+}
+
+// === EMATAG prime staleness guard (POST /backtest 409 payload) ===
+// See plans/ematag-backtest-prime-guard.md.
+export interface EmatagPrimeCause {
+  kind: 'profile_setting' | 'rollover_offsets' | 'detector_code'
+  path?: string // dotted profile path, only for kind === 'profile_setting'
+  label: string
+  primed?: unknown
+  current?: unknown
+}
+
+export interface EmatagPrimeStale {
+  error: 'ematag_prime_stale'
+  status: 'missing' | 'stale' | 'window_mismatch'
+  primed: { window: [string, string]; backfilled_at: string } | null
+  causes: EmatagPrimeCause[]
+  skill_hint: string
+}
+
+export class EmatagPrimeStaleError extends Error {
+  constructor(public payload: EmatagPrimeStale) {
+    super('ematag_prime_stale')
+    this.name = 'EmatagPrimeStaleError'
+  }
 }
 
 export interface RunSlot {

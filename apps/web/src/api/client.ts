@@ -64,20 +64,29 @@ class KeryxAPI {
 
       if (!response.ok) {
         let detail = ''
+        let parsed: unknown = undefined
         try {
-          const body = await response.json()
-          const raw = body.detail ?? body.message ?? body
+          parsed = await response.json()
+          const body = parsed as { detail?: unknown; message?: unknown }
+          const raw = body.detail ?? body.message ?? parsed
           detail = typeof raw === 'string' ? raw : JSON.stringify(raw)
         } catch { /* no body */ }
+        // The EMATAG prime guard is surfaced by a dedicated modal, not the toast.
+        const handledByCaller = response.status === 409
+          && ((parsed as { detail?: { error?: string } } | undefined)?.detail?.error
+            === 'ematag_prime_stale')
         const errorMsg = `HTTP ${response.status}: ${response.statusText}`
-        if (!silent) {
+        if (!silent && !handledByCaller) {
           // Always surface API errors — persist until manually dismissed
           toast.error(detail ? `${errorMsg}\n${detail}` : errorMsg, { duration: Infinity })
         }
-        if (detail) {
+        if (detail && !handledByCaller) {
           console.error(`Response detail: ${detail}`)
         }
-        throw new Error(errorMsg)
+        const err = new Error(errorMsg) as Error & { status?: number; body?: unknown }
+        err.status = response.status
+        err.body = parsed
+        throw err
       }
 
       const data = await response.json()
@@ -586,11 +595,23 @@ class KeryxAPI {
     context_data?: Array<import('@/types/backtest').ContextDataDay>
     summary?: import('@/types/backtest').BacktestSummary
   }> {
-    return this.request('/backtest', {
-      method: 'POST',
-      body: JSON.stringify(config),
-      signal,
-    })
+    try {
+      return await this.request('/backtest', {
+        method: 'POST',
+        body: JSON.stringify(config),
+        signal,
+      })
+    } catch (e) {
+      const err = e as {
+        status?: number
+        body?: { detail?: import('@/types/backtest').EmatagPrimeStale }
+      }
+      if (err?.status === 409 && err.body?.detail?.error === 'ematag_prime_stale') {
+        const { EmatagPrimeStaleError } = await import('@/types/backtest')
+        throw new EmatagPrimeStaleError(err.body.detail)
+      }
+      throw e
+    }
   }
 
   /**

@@ -13,8 +13,10 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { useBacktestStore } from '@/stores/useBacktestStore'
 import { BacktestRunPanel } from '@/components/backtest/BacktestRunPanel'
 import { ComparePanel } from '@/components/backtest/ComparePanel'
+import { EmatagPrimeStaleModal } from '@/components/backtest/EmatagPrimeStaleModal'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
-import type { BacktestResult, BacktestSummary, CircuitBreakerInfo, RunSlot } from '@/types/backtest'
+import type { BacktestResult, BacktestSummary, CircuitBreakerInfo, EmatagPrimeStale, RunSlot } from '@/types/backtest'
+import { EmatagPrimeStaleError } from '@/types/backtest'
 import { RthDateLabel } from '@/components/common/RthDateLabel'
 import {
   addDays,
@@ -264,6 +266,9 @@ export function Backtest() {
   const [availabilityResult, setAvailabilityResult] = useState<DataAvailabilityResponse | null>(null)
   const [availabilityLoading, setAvailabilityLoading] = useState(false)
   const [availabilityCheckedAt, setAvailabilityCheckedAt] = useState<string | null>(null)
+  // EMATAG prime guard: when POST /backtest 409s, this holds the payload and opens
+  // the read-only modal. See plans/ematag-backtest-prime-guard.md.
+  const [primeStale, setPrimeStale] = useState<EmatagPrimeStale | null>(null)
 
   const variationErrors = runs.slice(1).map(slot => {
     if (!slot.overrideText.trim()) return null
@@ -597,7 +602,8 @@ export function Backtest() {
     }
   }
 
-  const runAllBacktests = async () => {
+  const runAllBacktests = async (opts?: { forceStaleEmatag?: boolean }) => {
+    const forceStaleEmatag = opts?.forceStaleEmatag === true
     if (!startDate || !endDate) {
       setError('Please select start and end dates')
       return
@@ -663,6 +669,7 @@ export function Backtest() {
           settings_override: effectiveOverride,
           alert_origin: alertOrigin,
           group_id: groupId,
+          ...(forceStaleEmatag ? { force_stale_ematag: true } : {}),
         }
 
         const data = await api.runBacktest(requestBody, controller.signal)
@@ -697,6 +704,14 @@ export function Backtest() {
         })
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') {
+          store.setRunSlot(i, { status: 'idle' })
+          return
+        }
+        // EMATAG prime is stale/missing — surface the read-only guard modal and
+        // leave the run un-launched (the slot returns to idle). The operator runs
+        // /backfill-ematag, then Run again.
+        if (err instanceof EmatagPrimeStaleError) {
+          setPrimeStale(err.payload)
           store.setRunSlot(i, { status: 'idle' })
           return
         }
@@ -1417,6 +1432,19 @@ export function Backtest() {
           )}
       </div>
 
+      {primeStale && (
+        <EmatagPrimeStaleModal
+          open={!!primeStale}
+          onOpenChange={(o) => {
+            if (!o) setPrimeStale(null)
+          }}
+          payload={primeStale}
+          onRunAnyway={() => {
+            setPrimeStale(null)
+            void runAllBacktests({ forceStaleEmatag: true })
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -36,6 +36,12 @@ _EMA8_SLOPE_BARS = 3  # 8-EMA flatness slope lookback (sniff default)
 _BUCKET_MIN = 5
 _MAX_CLOSES = 300  # rolling cap; 21-EMA is fully converged well within this
 
+# Bump on ANY change to the detection logic below (tag/arm/slope rules, bar
+# building, warmup). The EMATAG prime fingerprint includes this, so a code change
+# correctly invalidates every primed backtest batch. See services/ematag_prime.py
+# and plans/ematag-backtest-prime-guard.md.
+EMATAG_DETECTOR_VERSION = 1
+
 
 def _bucket_start(ts: datetime) -> datetime:
     return ts.replace(minute=(ts.minute // _BUCKET_MIN) * _BUCKET_MIN, second=0, microsecond=0)
@@ -296,6 +302,14 @@ class EMATagDetectorSubscriber:
         st: _TickerState,
         use_fast: bool,
     ) -> None:
+        # In a backtest replay the detector runs off the DOWNSAMPLED price stream
+        # and emits unreliably, so backtest EMATAG must come from a primed backfill
+        # batch (prime_ematag.py), never from here. Suppress emission whenever this
+        # is a replayed event. Live (backtest_run_id is None) and the offline prime
+        # path (also None — it drives handle() directly) still emit normally.
+        # See plans/ematag-backtest-prime-guard.md.
+        if event.backtest_run_id is not None:
+            return
         pool = self.get_db_pool()
         if pool is None:
             return

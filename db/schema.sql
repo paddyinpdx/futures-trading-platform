@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict bHVJfcQZ7rtfHPvWdfcS4nggCBa7ka8IaHGhQZozeUVdBoA22ODK1n5Y9Pj3tWS
+\restrict 1BiKAzzmBTBAbwxVy5jiM8SC8R1pboeFumL0DYvNPbQq05EmHuLqqZZlKCPr81K
 
 -- Dumped from database version 16.14
 -- Dumped by pg_dump version 16.14
@@ -66,7 +66,9 @@ CREATE TABLE public.backfill_history (
     data_range_end date NOT NULL,
     backfilled_at timestamp with time zone DEFAULT now(),
     row_count integer,
-    filename text
+    filename text,
+    config_fingerprint text,
+    config_detail jsonb
 );
 
 
@@ -322,6 +324,45 @@ ALTER SEQUENCE public.daily_closes_id_seq OWNER TO keryx;
 --
 
 ALTER SEQUENCE public.daily_closes_id_seq OWNED BY public.daily_closes.id;
+
+
+--
+-- Name: ematag_prime_requests; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.ematag_prime_requests (
+    id integer NOT NULL,
+    ticker text NOT NULL,
+    window_start date NOT NULL,
+    window_end date NOT NULL,
+    profile_name text,
+    requested_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_at timestamp with time zone
+);
+
+
+ALTER TABLE public.ematag_prime_requests OWNER TO keryx;
+
+--
+-- Name: ematag_prime_requests_id_seq; Type: SEQUENCE; Schema: public; Owner: keryx
+--
+
+CREATE SEQUENCE public.ematag_prime_requests_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+ALTER SEQUENCE public.ematag_prime_requests_id_seq OWNER TO keryx;
+
+--
+-- Name: ematag_prime_requests_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: keryx
+--
+
+ALTER SEQUENCE public.ematag_prime_requests_id_seq OWNED BY public.ematag_prime_requests.id;
 
 
 --
@@ -1260,6 +1301,13 @@ ALTER TABLE ONLY public.daily_closes ALTER COLUMN id SET DEFAULT nextval('public
 
 
 --
+-- Name: ematag_prime_requests id; Type: DEFAULT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.ematag_prime_requests ALTER COLUMN id SET DEFAULT nextval('public.ematag_prime_requests_id_seq'::regclass);
+
+
+--
 -- Name: levels id; Type: DEFAULT; Schema: public; Owner: keryx
 --
 
@@ -1327,6 +1375,14 @@ ALTER TABLE ONLY public.daily_closes
 
 ALTER TABLE ONLY public.daily_closes
     ADD CONSTRAINT daily_closes_ticker_trading_date_key UNIQUE (ticker, trading_date);
+
+
+--
+-- Name: ematag_prime_requests ematag_prime_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.ematag_prime_requests
+    ADD CONSTRAINT ematag_prime_requests_pkey PRIMARY KEY (id);
 
 
 --
@@ -1599,6 +1655,13 @@ CREATE UNIQUE INDEX idx_conditions_backfill_unique ON public.conditions USING bt
 --
 
 CREATE INDEX idx_daily_closes_ticker_date ON public.daily_closes USING btree (ticker, trading_date);
+
+
+--
+-- Name: idx_ematag_prime_requests_open; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_ematag_prime_requests_open ON public.ematag_prime_requests USING btree (ticker, requested_at DESC) WHERE (resolved_at IS NULL);
 
 
 --
@@ -2239,5 +2302,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict bHVJfcQZ7rtfHPvWdfcS4nggCBa7ka8IaHGhQZozeUVdBoA22ODK1n5Y9Pj3tWS
+\unrestrict 1BiKAzzmBTBAbwxVy5jiM8SC8R1pboeFumL0DYvNPbQq05EmHuLqqZZlKCPr81K
 

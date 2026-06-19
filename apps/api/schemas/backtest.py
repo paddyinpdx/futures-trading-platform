@@ -94,6 +94,15 @@ class BacktestRequest(BaseModel):
         description="Replay 'backfill' (default) or 'live' alerts. Rare override.",
     )
 
+    # Escape hatch for the EMATAG prime staleness guard. When the primed EMATAG
+    # set is stale/missing for a backfill run, POST /backtest returns 409; set this
+    # to run anyway against the existing (stale) batch — a deliberate A/B. Does NOT
+    # resolve the breadcrumb. See plans/ematag-backtest-prime-guard.md.
+    force_stale_ematag: bool = Field(
+        default=False,
+        description="Run a backfill backtest despite a stale/missing EMATAG prime (deliberate A/B).",
+    )
+
     @model_validator(mode="after")
     def validate_date_params(self) -> "BacktestRequest":
         """Ensure date and date_range are mutually exclusive."""

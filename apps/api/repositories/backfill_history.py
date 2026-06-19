@@ -64,3 +64,19 @@ class BackfillHistoryRepository(BaseRepository):
             """,
             ticker,
         )
+
+    async def get_latest_ematag_batch(self, ticker: str) -> Optional[dict[str, object]]:
+        """The active primed EMATAG batch for a ticker (most recent fingerprinted
+        backfill row). Drives the backtest prime staleness guard — returns None when
+        nothing has been primed. See plans/ematag-backtest-prime-guard.md."""
+        return await self.fetchrow(
+            """
+            SELECT id, data_range_start, data_range_end, backfilled_at,
+                   config_fingerprint, config_detail
+            FROM backfill_history
+            WHERE ticker = $1 AND source = 'EMATAG' AND config_fingerprint IS NOT NULL
+            ORDER BY backfilled_at DESC
+            LIMIT 1
+            """,
+            ticker,
+        )

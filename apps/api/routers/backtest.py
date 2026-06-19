@@ -6,7 +6,7 @@ Handles backtesting operations for historical trading analysis.
 
 import time
 from typing import Optional, cast
-from datetime import date as dt_date, timedelta
+from datetime import date as dt_date, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -147,6 +147,12 @@ async def run_backtest(
         date_end = body.date
 
     resolved_ticker = run_config.position.ticker
+
+    # Guard: a backfill run with EMATAG enabled must replay a FRESH primed batch.
+    # Raises 409 (and drops a breadcrumb) if the primed EMATAG set is stale/missing.
+    await _enforce_ematag_prime_guard(
+        body, run_config, resolved_ticker, date_start, date_end, resolved_profile_name, db
+    )
 
     # Create backtest run record (always saved for trade linkage)
     # DA check removed — TimeContext loads prices anyway and reports coverage via [TIMING] logs.
@@ -380,6 +386,84 @@ def _validate_backtest_request(
                 "errors": errors,
             },
         )
+
+
+async def _enforce_ematag_prime_guard(
+    body: BacktestRequest,
+    run_config: ProfileSettings,
+    ticker: str,
+    date_start: dt_date,
+    date_end: dt_date,
+    profile_name: str | None,
+    db,
+) -> None:
+    """Block a backfill backtest whose primed EMATAG set is stale or missing.
+
+    EMATAG can't be trusted from the in-backtest dynamic detector, so a backfill
+    run replays a primed batch. If that batch's fingerprint doesn't match the run's
+    resolved settings (or its window doesn't cover the run), raise 409 with the
+    cause, and drop a breadcrumb so the /backfill-ematag skill knows the window.
+
+    No-ops for live mode, EMATAG-disabled profiles, or force_stale_ematag.
+    See plans/ematag-backtest-prime-guard.md.
+    """
+    import json
+
+    from repositories.backfill_history import BackfillHistoryRepository
+    from repositories.contract_rollovers import ContractRolloverRepository
+    from repositories.ematag_prime_requests import EmatagPrimeRequestRepository
+    from services.ematag_prime import build_causes, compute_ematag_payload
+
+    if body.force_stale_ematag or body.alert_origin != "backfill":
+        return
+    ematag = getattr(run_config.qualification.alert_types, "ematag", None)
+    if not (ematag and ematag.enabled):
+        return
+
+    current_fp, current_payload = await compute_ematag_payload(
+        run_config, ticker, ContractRolloverRepository(db)
+    )
+    batch = await BackfillHistoryRepository(db).get_latest_ematag_batch(ticker)
+
+    causes: list[dict[str, object]] = []
+    if batch is None:
+        status = "missing"
+    elif batch["config_fingerprint"] == current_fp:
+        batch_start = cast(dt_date, batch["data_range_start"])
+        batch_end = cast(dt_date, batch["data_range_end"])
+        if batch_start <= date_start and date_end <= batch_end:
+            return  # fresh batch covers this run
+        status = "window_mismatch"
+    else:
+        status = "stale"
+        primed = batch["config_detail"]
+        if isinstance(primed, str):
+            primed = json.loads(primed)
+        causes = build_causes(
+            cast("dict[str, object]", primed) if isinstance(primed, dict) else {}, current_payload
+        )
+
+    await EmatagPrimeRequestRepository(db).insert_if_absent(
+        ticker, date_start, date_end, profile_name
+    )
+
+    primed_info = None
+    if batch is not None:
+        primed_info = {
+            "window": [str(batch["data_range_start"]), str(batch["data_range_end"])],
+            "backfilled_at": cast(datetime, batch["backfilled_at"]).isoformat(),
+        }
+
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "error": "ematag_prime_stale",
+            "status": status,
+            "primed": primed_info,
+            "causes": causes,
+            "skill_hint": f"/backfill-ematag {ticker} {date_start} {date_end}",
+        },
+    )
 
 
 # === Run History Endpoints ===
