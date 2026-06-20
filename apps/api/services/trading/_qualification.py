@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, tzinfo
 from typing import Callable, Literal, Optional, cast
 
-from constants.market import GLOBEX_MAINTENANCE_END, PT_TZ, RTH_CLOSE_TIME, RTH_OPEN_TIME
+from constants.market import GLOBEX_MAINTENANCE_END, PT_TZ, RTH_CLOSE_TIME
 from utils.instruments import is_market_open
 
 from domain.types import (
@@ -27,122 +27,11 @@ from domain.types import (
 )
 from utils.trace_builder import QualificationTrace
 
-from ._level_tag import get_on_session_start, is_on_session
-from ._level_tiers import distance_multiplier_for_ticker
-from utils.indicators import build_candles_ohlc_from_ticks
-
 
 def _format_time_pt(dt: datetime) -> str:
     """Format datetime as 'HH:MM PT' for display."""
     pt_time = dt.astimezone(PT_TZ)
     return pt_time.strftime("%H:%M PT")
-
-
-# --- FVGREV Power Candle Negation (hardcoded constants) ---
-_NEG_MIN_BODY_MES = 36.0  # MES base points; scaled 2.5x for NQ/MNQ
-_NEG_LOOKBACK_BARS = 10
-_NEG_MIN_MULTIPLE = 1.5  # power candle body must be >= this × avg body of lookback
-
-
-def _check_power_candle_negation(
-    price_series: list[tuple[datetime, float]],
-    alert_time: datetime,
-    direction: str,
-    ticker: str,
-) -> Optional[str]:
-    """Check if a power candle negation blocks this FVGREV direction.
-
-    Returns a description string if blocked, None if no negation found.
-    """
-    min_body = _NEG_MIN_BODY_MES * distance_multiplier_for_ticker(ticker)
-
-    candles = build_candles_ohlc_from_ticks(price_series, interval_minutes=60)
-    if len(candles) < 3:
-        return None
-
-    completed = [(t, o, h, l, c) for t, o, h, l, c in candles if t <= alert_time]
-    if len(completed) < 3:
-        return None
-
-    alert_pt = alert_time.astimezone(PT_TZ)
-    in_on = is_on_session(alert_pt.hour, alert_pt.minute)
-    if in_on:
-        session_start = get_on_session_start(alert_pt)
-    else:
-        session_start = alert_pt.replace(
-            hour=RTH_OPEN_TIME.hour, minute=RTH_OPEN_TIME.minute, second=0, microsecond=0
-        )
-
-    # Scan completed candles for negation pattern (most recent first).
-    # The negation must complete in the current session, but the power candle
-    # can be in the prior session (cross-session spanning).
-    bars_past_session = 0
-    for i in range(len(completed) - 1, 1, -1):
-        candle_time = completed[i][0].astimezone(PT_TZ)
-
-        if candle_time < session_start:
-            bars_past_session += 1
-            if bars_past_session > 2:
-                break
-
-        pc_time, pc_open, _, _, pc_close = completed[i - 1]  # potential power candle
-        pc_body = abs(pc_close - pc_open)
-        pc_is_bull = pc_close > pc_open
-
-        if pc_body < min_body:
-            continue
-
-        # Compute avg body of lookback bars before the power candle
-        lookback_start = max(0, i - 1 - _NEG_LOOKBACK_BARS)
-        lookback_end = i - 1  # exclusive of power candle itself
-        if lookback_end <= lookback_start:
-            continue
-        body_sum = sum(
-            abs(completed[j][4] - completed[j][1])  # abs(close - open)
-            for j in range(lookback_start, lookback_end)
-        )
-        avg_body = body_sum / (lookback_end - lookback_start)
-        if avg_body > 0 and pc_body < avg_body * _NEG_MIN_MULTIPLE:
-            continue
-
-        # Case A: single bar negation (bar at index i)
-        neg_time, neg_open, _, _, neg_close = completed[i]
-        neg_body = abs(neg_close - neg_open)
-        neg_is_bull = neg_close > neg_open
-        if neg_is_bull != pc_is_bull and neg_body >= pc_body:
-            block_dir = "bullish" if pc_is_bull else "bearish"
-            if block_dir == direction:
-                pc_pt = pc_time.astimezone(PT_TZ).strftime("%H:%M")
-                neg_pt = neg_time.astimezone(PT_TZ).strftime("%H:%M")
-                return (
-                    f"{'Green' if pc_is_bull else 'Red'} power candle @{pc_pt} "
-                    f"(body={pc_body:.1f}) negated by @{neg_pt} "
-                    f"(body={neg_body:.1f}) — blocks {block_dir}"
-                )
-
-        # Case B: two-bar negation (bars at i and i+1)
-        # The second negation bar must be in the current session
-        if i + 1 < len(completed) and completed[i + 1][0].astimezone(PT_TZ) >= session_start:
-            _, neg2_open, _, _, neg2_close = completed[i + 1]
-            neg2_body = abs(neg2_close - neg2_open)
-            neg2_is_bull = neg2_close > neg2_open
-            # Sum opposing-direction bodies only
-            opp_body = 0.0
-            if neg_is_bull != pc_is_bull:
-                opp_body += neg_body
-            if neg2_is_bull != pc_is_bull:
-                opp_body += neg2_body
-            if opp_body >= pc_body:
-                block_dir = "bullish" if pc_is_bull else "bearish"
-                if block_dir == direction:
-                    pc_pt = pc_time.astimezone(PT_TZ).strftime("%H:%M")
-                    return (
-                        f"{'Green' if pc_is_bull else 'Red'} power candle @{pc_pt} "
-                        f"(body={pc_body:.1f}) negated over 2 bars "
-                        f"(opp_body={opp_body:.1f}) — blocks {block_dir}"
-                    )
-
-    return None
 
 
 @dataclass
@@ -241,7 +130,6 @@ class TradeAlertQualifier:
         get_price_func: Optional[Callable[[str], Optional[float]]] = None,
         alert_time: Optional[datetime] = None,
         gating_context: Optional[TradeGatingContext] = None,
-        price_series: Optional[list[tuple[datetime, float]]] = None,
         bb_pctb_series: Optional[list[tuple[datetime, float]]] = None,
         trend_ma: Optional[float] = None,
     ) -> TradeAlertQualificationResult:
@@ -297,7 +185,6 @@ class TradeAlertQualifier:
             nearest_resistance=nearest_resistance,
             alert_source=alert_source,
             alert_time=alert_time,
-            price_series=price_series,
             qual_logs=qual_logs,
             bb_pctb_series=bb_pctb_series,
             current_price=current_price,
@@ -389,7 +276,6 @@ class TradeAlertQualifier:
         nearest_resistance: Optional[NearestLevelDict],
         alert_source: str,
         alert_time: Optional[datetime],
-        price_series: Optional[list[tuple[datetime, float]]] = None,
         qual_logs: list[str] | None = None,
         bb_pctb_series: Optional[list[tuple[datetime, float]]] = None,
         current_price: Optional[float] = None,
@@ -412,34 +298,6 @@ class TradeAlertQualifier:
                 nearest_support=nearest_support,
                 nearest_resistance=nearest_resistance,
                 qualification_trace=trace.build("disqualified"),
-            )
-
-        # --- FVGREV Power Candle Negation (hardcoded, always on) ---
-        if alert_source == "FVGREV" and price_series and alert_time:
-            negation_reason = _check_power_candle_negation(
-                price_series, alert_time, direction, level_ticker
-            )
-            if negation_reason:
-                tags.append("gate:fvgrev_negation:blocked")
-                trace.add_blocker(
-                    "FVGREV Power Candle Negation",
-                    negation_reason,
-                    against=f"{level_ticker}:1h_candles",
-                )
-                if qual_logs is not None:
-                    qual_logs.append(f"FVGREV negation gate: BLOCKED — {negation_reason}")
-                return _make_blocked("fvgrev_negation:power_candle_negated")
-            else:
-                trace.add_step(
-                    "FVGREV Power Candle Negation",
-                    "Pass (no negation pattern in current session)",
-                    against=f"{level_ticker}:1h_candles",
-                )
-        elif alert_source == "FVGREV":
-            trace.add_step(
-                "FVGREV Power Candle Negation",
-                "Pass (no price data available)",
-                against=f"{level_ticker}:1h_candles",
             )
 
         # --- BB %B Trend Gate (FVGREV only) ---

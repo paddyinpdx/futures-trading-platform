@@ -57,7 +57,6 @@ from events import (
     get_event_bus,
 )
 from repositories.levels import LevelRepository
-from repositories.prices import PriceRepository
 from repositories.zones import ZoneRepository
 from services.price_provider import PriceProvider
 from schemas.trading_profiles import (
@@ -793,7 +792,6 @@ class AlertQualifierSubscriber:
                 level_ticker=context_ticker,
                 gating_context=gating_context,
                 alert_time=qdata.alert_time,
-                price_series=qdata.price_series,
                 bb_pctb_series=qdata.bb_pctb_series,
                 trend_ma=trend_ma,
             )
@@ -967,7 +965,6 @@ class AlertQualifierSubscriber:
         QualificationData structure. This typed contract prevents drift —
         mypy catches missing fields if one path is updated without the other.
         """
-        price_series: Optional[list[tuple[datetime, float]]] = None
         alert_time_val: Optional[datetime] = None
 
         if event.time_context:
@@ -980,7 +977,6 @@ class AlertQualifierSubscriber:
                     context_ticker, excluded_ids=get_excluded_zone_ids(context_ticker)
                 ),
             )
-            price_series = event.time_context.prices
             alert_time_val = event.time_context.current_time
             bb_pctb_series: Optional[list[tuple[datetime, float]]] = (
                 event.time_context.bb_pctb or None
@@ -992,8 +988,6 @@ class AlertQualifierSubscriber:
 
             # Inject computed daily MAs into levels (live mode)
             from context.time import _load_daily_closes, compute_daily_ma_levels
-
-            from datetime import timedelta
 
             from utils.time import session_start_pt, today_pt
 
@@ -1024,20 +1018,7 @@ class AlertQualifierSubscriber:
                 }
                 for z in zones
             ]
-            price_repo = PriceRepository(db_pool)
-
-            yesterday = today - timedelta(days=1)
-            yesterday_rows = await price_repo.get_prices_for_date(context_ticker, yesterday)
-            today_rows = await price_repo.get_prices_for_date(context_ticker, today)
-            price_series = [(row["timestamp"], row["price"]) for row in yesterday_rows] + [
-                (row["timestamp"], row["price"]) for row in today_rows
-            ]
             alert_time_val = event.timestamp
-
-            if alert_time_val and price_series:
-                from utils.time import filter_ticks_rth
-
-                price_series = filter_ticks_rth(price_series, alert_time_val)
 
             # BB %B for trend gate (live path)
             bb_pctb_series = None
@@ -1054,7 +1035,6 @@ class AlertQualifierSubscriber:
         return QualificationData(
             levels=levels,
             fvg_zones=fvg_zones,
-            price_series=price_series,
             alert_time=alert_time_val,
             market_conditions=None,
             bb_pctb_series=bb_pctb_series,

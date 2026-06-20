@@ -2,7 +2,7 @@
 Unit tests for TradeAlertQualifier.
 
 Tests the trade alert qualification pipeline that processes all trade alerts
-through toggleable binary gates (BB %B trend, FVGREV power-candle negation).
+through toggleable binary gates (e.g. BB %B trend).
 """
 
 from datetime import datetime

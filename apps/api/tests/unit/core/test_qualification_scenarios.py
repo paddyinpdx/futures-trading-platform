@@ -43,7 +43,6 @@ def _qualify(
     fvg_zones: list[Any] | None = None,
     alert_source: str = "",
     level_ticker: str = "MES",
-    price_series: list[tuple[datetime, float]] | None = None,
 ) -> TradeAlertQualificationResult:
     """Run qualification with sensible defaults."""
     alert: dict[str, Any] = {"direction": direction, "price": price, "source": alert_source}
@@ -57,7 +56,6 @@ def _qualify(
         if market_conditions
         else None,
         alert_time=ALERT_TIME,
-        price_series=price_series,
     )
 
 

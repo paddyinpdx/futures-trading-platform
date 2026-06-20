@@ -200,7 +200,6 @@ _SKIP_REASON_SPEECH: dict[str, str] = {
 # Matches frontend logic: qualificationDetails.action === 'skip' → Blocked, else → Ignored.
 _GATE_REASONS: frozenset[str] = frozenset(
     {
-        "fvgrev_negation",
         "bb_pctb_trend",
     }
 )
@@ -265,7 +264,7 @@ def format_qualification_result_for_tts(
     if qualified:
         return f"{name}{dir_str} trade alert qualified."
 
-    # Check full reason first (e.g. "fvgrev_negation:..."), then base
+    # Check full reason first (e.g. "bb_pctb_trend:..."), then base
     base_reason = reason.split(":")[0] if reason else "unknown"
     spoken = _SKIP_REASON_SPEECH.get(reason) or _SKIP_REASON_SPEECH.get(base_reason, base_reason)
     verb = "blocked" if base_reason in _GATE_REASONS else "ignored"

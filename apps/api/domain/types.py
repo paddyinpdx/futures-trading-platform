@@ -1948,7 +1948,6 @@ class QualificationData:
 
     levels: Mapping[str, LevelValue]
     fvg_zones: list[FVGZoneDict]
-    price_series: Optional[list[tuple[datetime, float]]]
     alert_time: Optional[datetime]
     market_conditions: Optional[MarketConditionsDict]
     bb_pctb_series: Optional[list[tuple[datetime, float]]]
