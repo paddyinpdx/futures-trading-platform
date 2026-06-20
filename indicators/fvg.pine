@@ -74,7 +74,7 @@ lrcAgainstSigma = input.float(3.0, "  LRC counter-trend σ", group="Gates", minv
     tooltip="σ multiple for the COUNTER-TREND band (the pullback side — lower in an uptrend, upper in a downtrend). Wide by default (3.0): a counter-trend extreme has to stretch further to count. Tunes independently of the with-trend σ.")
 revLrcLenInput = input.int(0, "  LRC channel length (0=ticker default)", group="Gates", minval=0,
     tooltip="Regression length in source-TF bars. 0 = default 100, matching the standalone LRC.")
-showLrcBands = input.bool(true, "Show LRC Bands", group="Gates",
+showLrcBands = input.bool(true, "Show LRC Bands", group="Display",
     tooltip="Plot the merged LRC σ-bands (green = lower/long-bias, red = upper/short-bias) so you can confirm they sit on top of the standalone LRC indicator's bands before trusting the gate. When an approach/through distance is set, also draws the kill-zone envelope: the approaching-side edge (brighter) and through-side edge (fainter) of each band — a fill landing between a band and its lit edge is skipped.")
 zoneDistGate = input.bool(true, "Zone-distance gate (gauge, FVGREV only): skip late confirms", group="Gates",
     tooltip="Gauge-only: a reversal that confirms too far from its ORIGIN zone's near edge (short confirming far BELOW the supply zone bottom / long confirming far ABOVE the demand zone top) shows its marker but is NOT taken — the reversal already gave up too much room before confirming. Distance measured at the fill (next-open) against the zone edge captured at commit. FVGREV reversals ONLY — FVGCBO (compression-breakout) bypasses every reversal gate (it has its own compression/structure gates + zone stop). Does not change detection / emitted alerts.")

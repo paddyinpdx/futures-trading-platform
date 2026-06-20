@@ -1,0 +1,161 @@
+//@version=6
+indicator("PB Daily/Weekly Levels", "PB D/W Levels", overlay=true, max_lines_count=500, max_labels_count=500)
+
+// Visual-only swing-trading aid: previous (and developing) daily & weekly highs/lows.
+// Built for cash-session symbols (stocks/ETFs) but works on any symbol. Periods are
+// anchored off timeframe.change("D")/("W") rather than a wall-clock hour, so it works
+// on intraday AND daily charts without the RTH-only bar gaps that break hour-anchored
+// logic. No alerts, no CSV, no Keryx webhook — purely on-chart levels.
+
+indicator_version = input.string("v1.0", "Indicator Version", tooltip="Version tag for this indicator configuration")
+
+grp_daily = "Daily Levels"
+input_show_daily   = input.bool(true, "Show Daily High/Low", group=grp_daily)
+input_show_dev_day = input.bool(true, "Show Developing (current) Day", group=grp_daily)
+input_prior_days   = input.int(2, "Prior Days to Show", minval=0, maxval=20, group=grp_daily)
+
+grp_weekly = "Weekly Levels"
+input_show_weekly   = input.bool(true, "Show Weekly High/Low", group=grp_weekly)
+input_show_dev_week = input.bool(true, "Show Developing (current) Week", group=grp_weekly)
+input_prior_weeks   = input.int(2, "Prior Weeks to Show", minval=0, maxval=20, group=grp_weekly)
+
+grp_style = "Style"
+input_day_high_color  = input.color(color.green,   "Day High",  group=grp_style, inline="day")
+input_day_low_color   = input.color(color.red,     "Day Low",   group=grp_style, inline="day")
+input_week_high_color = input.color(color.teal,    "Week High", group=grp_style, inline="week")
+input_week_low_color  = input.color(color.maroon,  "Week Low",  group=grp_style, inline="week")
+input_label_offset    = input.int(23, "Label Right Offset (bars)", minval=0, maxval=50, group=grp_style)
+
+day_off  = input_label_offset
+week_off = input_label_offset + 26
+
+type PeriodLevel
+    float high = na
+    int   bar_high = na
+    float low = na
+    int   bar_low = na
+    line  line_high
+    line  line_low
+    label label_high
+    label label_low
+
+mk_line(float price, int bar_x, color col, int width, int off) =>
+    line.new(x1=bar_x, y1=price, x2=bar_index + off, y2=price, color=col, width=width, style=line.style_dotted)
+
+mk_label(color col, int off) =>
+    label.new(bar_index + off, na, "", style=label.style_label_left, color=color.new(col, 80), textcolor=col, size=size.small)
+
+// idx 0 = most recent completed period; unit = "d"/"w"; hl = "Day High" etc.
+hist_text(int idx, string unit, string hl, float price) =>
+    prefix = idx == 0 ? "Prev " : str.tostring(idx + 1) + unit + " ago "
+    prefix + hl + " " + str.tostring(price, format.mintick)
+
+dev_text(string name, float price) => name + " " + str.tostring(price, format.mintick)
+
+upd_dev_line(line ln, float price, int bar_x, int off) =>
+    line.set_xy1(ln, bar_x, price)
+    line.set_xy2(ln, bar_index + off, price)
+
+upd_label(label lb, float price, string txt, int off) =>
+    label.set_xy(lb, bar_index + off, price)
+    label.set_text(lb, txt)
+
+tf_sec = timeframe.in_seconds()
+can_daily  = tf_sec <= timeframe.in_seconds("D")
+can_weekly = tf_sec <= timeframe.in_seconds("W")
+
+track_period(string period, bool enabled, int max_prior, color high_col, color low_col, int line_width, int off, array<PeriodLevel> hist) =>
+    var float cur_high = na
+    var int   cur_bar_high = na
+    var float cur_low = na
+    var int   cur_bar_low = na
+
+    is_new = timeframe.change(period)
+    if enabled
+        if is_new and not na(cur_high)
+            pl = PeriodLevel.new()
+            pl.high := cur_high
+            pl.bar_high := cur_bar_high
+            pl.low := cur_low
+            pl.bar_low := cur_bar_low
+            pl.line_high := mk_line(cur_high, cur_bar_high, high_col, line_width, off)
+            pl.line_low := mk_line(cur_low, cur_bar_low, low_col, line_width, off)
+            pl.label_high := mk_label(high_col, off)
+            pl.label_low := mk_label(low_col, off)
+            array.unshift(hist, pl)
+            while array.size(hist) > max_prior
+                old = array.pop(hist)
+                line.delete(old.line_high)
+                line.delete(old.line_low)
+                label.delete(old.label_high)
+                label.delete(old.label_low)
+
+        if is_new or na(cur_high)
+            cur_high := high
+            cur_bar_high := bar_index
+            cur_low := low
+            cur_bar_low := bar_index
+        else
+            if high > cur_high
+                cur_high := high
+                cur_bar_high := bar_index
+            if low < cur_low
+                cur_low := low
+                cur_bar_low := bar_index
+    [cur_high, cur_bar_high, cur_low, cur_bar_low]
+
+var array<PeriodLevel> day_hist  = array.new<PeriodLevel>()
+var array<PeriodLevel> week_hist = array.new<PeriodLevel>()
+
+[day_high, day_bar_high, day_low, day_bar_low]     = track_period("D", can_daily and input_show_daily, input_prior_days, input_day_high_color, input_day_low_color, 1, day_off, day_hist)
+[week_high, week_bar_high, week_low, week_bar_low] = track_period("W", can_weekly and input_show_weekly, input_prior_weeks, input_week_high_color, input_week_low_color, 2, week_off, week_hist)
+
+refresh_hist(array<PeriodLevel> hist, string unit, string hl_high, string hl_low, int off) =>
+    if array.size(hist) > 0
+        for i = 0 to array.size(hist) - 1
+            pl = array.get(hist, i)
+            line.set_x2(pl.line_high, bar_index + off)
+            line.set_x2(pl.line_low, bar_index + off)
+            upd_label(pl.label_high, pl.high, hist_text(i, unit, hl_high, pl.high), off)
+            upd_label(pl.label_low,  pl.low,  hist_text(i, unit, hl_low,  pl.low), off)
+
+var line  dev_day_high_line = na
+var line  dev_day_low_line = na
+var label dev_day_high_label = na
+var label dev_day_low_label = na
+var line  dev_week_high_line = na
+var line  dev_week_low_line = na
+var label dev_week_high_label = na
+var label dev_week_low_label = na
+
+if barstate.islast
+    refresh_hist(day_hist, "d", "Day High", "Day Low", day_off)
+    refresh_hist(week_hist, "w", "Week High", "Week Low", week_off)
+
+    if can_daily and input_show_daily and input_show_dev_day and not na(day_high)
+        if na(dev_day_high_line)
+            dev_day_high_line := mk_line(day_high, day_bar_high, input_day_high_color, 1, day_off)
+            dev_day_low_line := mk_line(day_low, day_bar_low, input_day_low_color, 1, day_off)
+            dev_day_high_label := mk_label(input_day_high_color, day_off)
+            dev_day_low_label := mk_label(input_day_low_color, day_off)
+        upd_dev_line(dev_day_high_line, day_high, day_bar_high, day_off)
+        upd_dev_line(dev_day_low_line, day_low, day_bar_low, day_off)
+        upd_label(dev_day_high_label, day_high, dev_text("Day High", day_high), day_off)
+        upd_label(dev_day_low_label, day_low, dev_text("Day Low", day_low), day_off)
+
+    if can_weekly and input_show_weekly and input_show_dev_week and not na(week_high)
+        if na(dev_week_high_line)
+            dev_week_high_line := mk_line(week_high, week_bar_high, input_week_high_color, 2, week_off)
+            dev_week_low_line := mk_line(week_low, week_bar_low, input_week_low_color, 2, week_off)
+            dev_week_high_label := mk_label(input_week_high_color, week_off)
+            dev_week_low_label := mk_label(input_week_low_color, week_off)
+        upd_dev_line(dev_week_high_line, week_high, week_bar_high, week_off)
+        upd_dev_line(dev_week_low_line, week_low, week_bar_low, week_off)
+        upd_label(dev_week_high_label, week_high, dev_text("Week High", week_high), week_off)
+        upd_label(dev_week_low_label, week_low, dev_text("Week Low", week_low), week_off)
+
+// Data Window outputs
+plot(day_high,  "Developing Day High",   color=input_day_high_color,  display=display.data_window)
+plot(day_low,   "Developing Day Low",    color=input_day_low_color,   display=display.data_window)
+plot(week_high, "Developing Week High",  color=input_week_high_color, display=display.data_window)
+plot(week_low,  "Developing Week Low",   color=input_week_low_color,  display=display.data_window)
