@@ -56,9 +56,9 @@ cbMinZoneHeight = input.float(10, "  CBO: min zone height (pts)", group="FVG Rev
 // ---- Gates ----
 oppZoneGate = input.bool(true, "Opp-zone gate (gauge, FVGREV only): skip into opposing zone", group="Gates",
     tooltip="Gauge-only: a reversal whose fill is within 'proximity' pts of a deep OPPOSING-direction zone in its path (short into a demand zone below / long into a supply zone above) shows its marker but is NOT taken. Mirrors the planned Keryx opposing-zone gate. FVGREV reversals ONLY — FVGCBO (compression-breakout) bypasses every reversal gate (it has its own compression/structure gates + zone stop). Does not change detection / emitted alerts.")
-oppZoneProximity = input.float(35, "  Opp-zone proximity (pts)", group="Gates", minval=0)
-oppZoneMinDepth = input.float(15, "  Opp-zone min depth (pts)", group="Gates", minval=0)
-oppZoneMaxTags = input.int(2, "  Opp-zone max tags (block only if zone tagged ≤ this)", group="Gates", minval=0,
+oppZoneProximity = input.float(35, "  Opp-zone proximity (pts)", group="Gates", minval=0, step=5)
+oppZoneMinDepth = input.float(15, "  Opp-zone min depth (pts)", group="Gates", minval=0, step=5)
+oppZoneMaxTags = input.int(4, "  Opp-zone max tags (block only if zone tagged ≤ this)", group="Gates", minval=0,
     tooltip="The opp-zone gate only blocks if the opposing zone's prior tag count is ≤ this. Default 2 = block while the zone's prior tag count is 0/1/2; a zone tagged more than that is treated as worn and no longer blocks. 0 = block only on the zone's FIRST tag (never tagged before); 1 = first or second. Set high (e.g. 99) for the old always-apply behavior. Sweep to test whether the gate should only apply on fresh opposing zones.")
 revLrcOppGate = input.bool(true, "LRC opp-band gate (gauge, FVGREV only): skip into opposing LRC band", group="Gates",
     tooltip="Gauge-only: skip a reversal whose fill sits within 'min distance' of the OPPOSING LRC σ-band (short into the lower/long-bias band, long into the upper/short-bias band) — a HTF mean-reversion extreme it would fight. Default off. FVGREV reversals ONLY (FVGCBO has its own LRC opp-band toggle below). Raw channel geometry (mid/dev/slope) is emitted on the FVGREV payload regardless, so Keryx can sweep the gate without a redeploy. Does not change detection / emitted alerts.")
@@ -480,6 +480,12 @@ var bool   pendBearGated   = false
 var bool   cbPendGated     = false
 var bool   pendBullMuted   = false  // FVGREV alert suppressed (same gated zone re-fire)
 var bool   pendBearMuted   = false
+// Human block-reason captured AT CONFIRM (same basis as the payload's `gated`) so the
+// next-bar fill marker/take read the confirm-time verdict instead of recomputing at
+// fillPx — the gauge can no longer disagree with the emitted `gated`.
+var string pendBullBlockReason = ""
+var string pendBearBlockReason = ""
+var string cbPendBlockReason    = ""
 // Session directional-bias latch (gate 2): +1 bull / -1 bear / 0 none. A strong impulse
 // anywhere in a session latches it; opposing FVG* confirms gate until the next RTH/ON open
 // clears it. RTH and ON are independent — no carryover across the boundary.
@@ -619,12 +625,34 @@ f_nearest_opp(int dir, float entry, array<utils.FvgZone> oppZones) =>
                     bestDepth := z.high - z.low
     [bestDist, bestDepth]
 
+// Diagnostic twin of f_nearest_opp: distance to the nearest opposing zone's UNTESTED-
+// remainder edge (effNear = deepest penetration, or the raw edge if never poked) — what
+// f_opp_zone_block actually gates on — plus that zone's tag count. f_nearest_opp gives the
+// chart-visible box edge; this gives the gate's true input, so the payload carries both.
+f_nearest_opp_untested(int dir, float anchor, array<utils.FvgZone> oppZones) =>
+    bestDist     = float(na)
+    int bestTags = na
+    if array.size(oppZones) > 0
+        for i = 0 to array.size(oppZones) - 1
+            z = array.get(oppZones, i)
+            if not z.filled
+                effNear = dir == 1 ? (na(z.deepest) ? z.low : z.deepest) : (na(z.deepest) ? z.high : z.deepest)
+                rel = dir == 1 ? (effNear >= anchor ? effNear - anchor : float(na)) : (effNear <= anchor ? anchor - effNear : float(na))
+                if not na(rel) and (na(bestDist) or rel < bestDist)
+                    bestDist := rel
+                    bestTags := z.tagCount
+    [bestDist, bestTags]
+
 // FVGREV trailing-JSON builder (DRY across bull/bear). dir=1 long (demand), -1 short
-// (supply). same/oppZones feed the zone-distance + opp-zone keys, measured AT CONFIRM.
-f_rev_json(int dir, float entry, float zoneLow, float zoneHigh, float zoneAge, bool gated, string gateReason, bool wasEc, float slopeDeg, array<utils.FvgZone> sameZones, array<utils.FvgZone> oppZones, float lrcMid, float lrcDev, float lrcSlope, float lrcLowerBand, float lrcUpperBand) =>
-    zoneDist = dir == 1 ? entry - zoneHigh : zoneLow - entry
-    [oppDist, oppDepth] = f_nearest_opp(dir, entry, oppZones)
-    nearSame = f_zone_dist(dir, entry, sameZones)
+// (supply). All distances are measured from `anchor` = the confirm-bar close (bClose),
+// the SAME basis the in-Pine gates + the realistic next-bar fill use — NOT the stated
+// alertEntry (the setup-trigger level the payload's entry field carries). So a payload
+// distance reproduces what the gate actually evaluated.
+f_rev_json(int dir, float anchor, float zoneLow, float zoneHigh, float zoneAge, bool gated, string gateReason, bool wasEc, float slopeDeg, array<utils.FvgZone> sameZones, array<utils.FvgZone> oppZones, float lrcMid, float lrcDev, float lrcSlope, float lrcLowerBand, float lrcUpperBand) =>
+    zoneDist = dir == 1 ? anchor - zoneHigh : zoneLow - anchor
+    [oppDist, oppDepth] = f_nearest_opp(dir, anchor, oppZones)
+    [oppUntDist, oppTags] = f_nearest_opp_untested(dir, anchor, oppZones)
+    nearSame = f_zone_dist(dir, anchor, sameZones)
     confirmRelVol = na(volBase) or volBase == 0 ? float(na) : volume / volBase
     "{" + f_jkv_n("zone_low", zoneLow, "#.##") +
        "," + f_jkv_n("zone_high", zoneHigh, "#.##") +
@@ -636,13 +664,15 @@ f_rev_json(int dir, float entry, float zoneLow, float zoneHigh, float zoneAge, b
        "," + f_jkv_n("nearest_same_dist", nearSame, "#.##") +
        "," + f_jkv_n("nearest_opp_dist", oppDist, "#.##") +
        "," + f_jkv_n("nearest_opp_depth", oppDepth, "#.##") +
+       "," + f_jkv_n("nearest_opp_untested_dist", oppUntDist, "#.##") +
+       "," + f_jkv_n("nearest_opp_tags", oppTags, "#") +
        "," + f_jkv_n("slope_deg", slopeDeg, "#.##") +
        "," + f_jkv_n("confirm_rel_vol", confirmRelVol, "#.###") +
        "," + f_jkv_n("lrc_mid", lrcMid, "#.##") +
        "," + f_jkv_n("lrc_dev", lrcDev, "#.##") +
        "," + f_jkv_n("lrc_slope", lrcSlope, "#.####") +
-       "," + f_jkv_n("lrc_lower_dist", na(lrcLowerBand) ? float(na) : entry - lrcLowerBand, "#.##") +
-       "," + f_jkv_n("lrc_upper_dist", na(lrcUpperBand) ? float(na) : lrcUpperBand - entry, "#.##") +
+       "," + f_jkv_n("lrc_lower_dist", na(lrcLowerBand) ? float(na) : anchor - lrcLowerBand, "#.##") +
+       "," + f_jkv_n("lrc_upper_dist", na(lrcUpperBand) ? float(na) : lrcUpperBand - anchor, "#.##") +
        "," + f_jkv_n("session_bias", sessionBias, "#") +
        "," + f_jkv_n("session_impulse_pts", sessionBiasPts, "#.##") +
        "," + f_jkv_n("neg_pc_body", negPcBody == 0 ? float(na) : negPcBody, "#.##") +
@@ -923,14 +953,16 @@ if isNewHtfBar and barstate.isconfirmed
                 // edge for the structural stop). breakAtr = close above coil high.
                 cboBullBreakAtr = na(atr14) or atr14 == 0 ? float(na) : (close - _h1) / atr14
                 cbPendTip := "FVGCBO compression breakout · LONG\nCoil b1 body " + str.tostring(cbB1Ratio, "#.##") + "× / range " + str.tostring(cbB1RangeRatio, "#.##") + "× ATR (caps " + str.tostring(compMaxRatio, "#.##") + " / " + str.tostring(compMaxRangeRatio, "#.##") + ")\nBroke b1 mid " + str.tostring(cbB1Mid, "#.##") + ", trend-side of the 8 EMA " + str.tostring(ema8, "#.##") + "\nFresh: " + str.tostring(cboBullBreakAtr, "#.##") + "× ATR past the coil high (cap " + str.tostring(compMaxBreakAtr, "#.##") + ")\nDemand zone behind the coil · stop @ " + str.tostring(bull.high, "#.##")
-                // Indicator gate verdict → payload `gated` (the LONG opposing band is the
-                // upper). Same f_lrc_near as the gauge's cboLrcBlock, evaluated at the b0
-                // close (the alert's entry) instead of the sim fillPx. Alert always fires;
-                // gated only tells Keryx to require approval / skip in backtest.
+                // Indicator gate verdict → payload `gated` AND (pinned via cbPendGated /
+                // cbPendBlockReason) the next-bar gauge marker + take, so display can't
+                // diverge from the payload. LONG opposing band is the upper; evaluated at
+                // the b0 close. Alert always fires; gated only tells Keryx to require
+                // approval / skip in backtest.
                 cboBullLrc = cboLrcOppGate and f_lrc_near(na(lrcUpperBand) ? float(na) : lrcUpperBand - close, revLrcApproachDist, revLrcThroughDist)
                 cboBullSession = sessionBiasGate and sessionBias == -1
                 cboBullGated = cboBullLrc or cboBullSession
                 cbPendGated := cboBullGated
+                cbPendBlockReason := cboBullLrc ? "Blocked: into opposing LRC upper band" : cboBullSession ? "Blocked: opposing a bearish session bias" : ""
                 cboBullGateReasonRaw = (cboBullLrc ? "lrc_opp_band," : "") + (cboBullSession ? "session_bias," : "")
                 cboBullGateReason = str.length(cboBullGateReasonRaw) > 0 ? str.substring(cboBullGateReasonRaw, 0, str.length(cboBullGateReasonRaw) - 1) : ""
                 fvgCboBullPayload = f_cbo_payload("bullish", cboTvid, tvid, close, bull.low, bull.high, cbB1Ratio, cbB1RangeRatio, cboBullBreakAtr, _h1, _l1, cbB1Mid, cboBullGated, cboBullGateReason)
@@ -981,6 +1013,7 @@ if isNewHtfBar and barstate.isconfirmed
                 cboBearSession = sessionBiasGate and sessionBias == 1
                 cboBearGated = cboBearLrc or cboBearSession
                 cbPendGated := cboBearGated
+                cbPendBlockReason := cboBearLrc ? "Blocked: into opposing LRC lower band" : cboBearSession ? "Blocked: opposing a bullish session bias" : ""
                 cboBearGateReasonRaw = (cboBearLrc ? "lrc_opp_band," : "") + (cboBearSession ? "session_bias," : "")
                 cboBearGateReason = str.length(cboBearGateReasonRaw) > 0 ? str.substring(cboBearGateReasonRaw, 0, str.length(cboBearGateReasonRaw) - 1) : ""
                 fvgCboBearPayload = f_cbo_payload("bearish", cboTvid, tvid, close, bear.low, bear.high, cbB1Ratio, cbB1RangeRatio, cboBearBreakAtr, _h1, _l1, cbB1Mid, cboBearGated, cboBearGateReason)
@@ -1550,40 +1583,17 @@ if barstate.isconfirmed and not visualOnly
     // market fill). Take/flip decided on the state AT FILL.
     if pendBull or pendBear or cbPendDir != 0
         fillPx = open
-        oppBlockBull = oppZoneGate and f_opp_zone_block(1, fillPx, bearishZones, oppZoneProximity, oppZoneMinDepth)
-        oppBlockBear = oppZoneGate and f_opp_zone_block(-1, fillPx, bullishZones, oppZoneProximity, oppZoneMinDepth)
-        // LRC opp-band gate. Opposing band: long → upper (short-bias), short → lower
-        // (long-bias). Signed dist (+ = approaching side / − = through side) feeds
-        // f_lrc_near with a per-side reach. Signed dists ride the payload.
-        lrcBullDist = na(lrcUpperBand) ? float(na) : lrcUpperBand - fillPx
-        lrcBearDist = na(lrcLowerBand) ? float(na) : fillPx - lrcLowerBand
-        lrcBlockBull = revLrcOppGate and f_lrc_near(lrcBullDist, revLrcApproachDist, revLrcThroughDist)
-        lrcBlockBear = revLrcOppGate and f_lrc_near(lrcBearDist, revLrcApproachDist, revLrcThroughDist)
-        if enableLogging and revLrcOppGate and (pendBull or pendBear)
-            log.info(">>> LRC GATE fillPx=" + str.tostring(fillPx, "#.##") + " mid=" + (na(lrcMid) ? "na" : str.tostring(lrcMid, "#.##")) + " dev=" + (na(lrcDev) ? "na" : str.tostring(lrcDev, "#.##")) + " slope=" + (na(lrcSlope) ? "na" : str.tostring(lrcSlope, "#.####")) + " lowerBand=" + (na(lrcLowerBand) ? "na" : str.tostring(lrcLowerBand, "#.##")) + " upperBand=" + (na(lrcUpperBand) ? "na" : str.tostring(lrcUpperBand, "#.##")) + " approachDist=" + str.tostring(revLrcApproachDist, "#") + " throughDist=" + str.tostring(revLrcThroughDist, "#") + " sigWith=" + str.tostring(lrcWithSigma, "#.#") + " sigAgainst=" + str.tostring(lrcAgainstSigma, "#.#") + " | bull upperDist=" + (na(lrcUpperBand) ? "na" : str.tostring(lrcUpperBand - fillPx, "#.#")) + " block=" + str.tostring(lrcBlockBull) + " | bear lowerDist=" + (na(lrcLowerBand) ? "na" : str.tostring(fillPx - lrcLowerBand, "#.#")) + " block=" + str.tostring(lrcBlockBear))
-        // Zone-distance gate — distance to the NEAREST same-side zone (live scan). Applies to
-        // every trade (no EC exemption); na (no near zone) → blocked as unanchored.
-        distRefBull = zoneDistGate ? f_zone_dist(1, fillPx, bullishZones) : 0.0
-        distRefBear = zoneDistGate ? f_zone_dist(-1, fillPx, bearishZones) : 0.0
-        distBlockBull = zoneDistGate and (na(distRefBull) or distRefBull > zoneDistMax)
-        distBlockBear = zoneDistGate and (na(distRefBear) or distRefBear > zoneDistMax)
-        sessBlockBull = sessionBiasGate and sessionBias == -1
-        sessBlockBear = sessionBiasGate and sessionBias == 1
-        negBlkBull = negGate and negBlockBull
-        negBlkBear = negGate and negBlockBear
-        negReason = "Blocked: reversal into a failed 1h power-candle thrust (body " + str.tostring(negPcBody, "#.#") + " negated by " + str.tostring(negNegBody, "#.#") + ")"
-        distReasonBull = na(distRefBull) ? "Blocked: no demand zone near confirm" : "Blocked: confirmed " + str.tostring(distRefBull, "#.#") + " pts past nearest demand zone (max " + str.tostring(zoneDistMax, "#") + ")"
-        distReasonBear = na(distRefBear) ? "Blocked: no supply zone near confirm" : "Blocked: confirmed " + str.tostring(distRefBear, "#.#") + " pts past nearest supply zone (max " + str.tostring(zoneDistMax, "#") + ")"
-        // "Would otherwise be taken" — slot + window + Trade Direction allow it; the quality gates below may still block.
+        // Take/skip + marker read the CONFIRM-time gate verdict (pinned alongside
+        // pendBull/pendBear at confirm, the SAME basis as the emitted `gated`) so the
+        // gauge can no longer disagree with the payload. Only `takeable` is fill-time —
+        // the single trade slot is only known now. ADD A NEW GATE at the confirm sites
+        // (it folds into pendBull/BearGated + pendBull/BearBlockReason), not here.
         takeableBull = g.dir != 1 and allowLongs
         takeableBear = g.dir != -1 and allowShorts
-        // Block-reason resolution (precedence top→down), evaluated for EVERY confirmed
-        // reversal so a block always shows (orange + tooltip) even under an active same-dir
-        // trade. The TAKE decision still respects takeable. ADD A NEW GATE as a ternary branch.
-        blockReasonBull = oppBlockBull ? "Blocked: into opposing supply zone in path" : lrcBlockBull ? "Blocked: into opposing LRC upper band" : distBlockBull ? distReasonBull : sessBlockBull ? "Blocked: opposing a bearish session bias" : negBlkBull ? negReason : ""
-        blockReasonBear = oppBlockBear ? "Blocked: into opposing demand zone in path" : lrcBlockBear ? "Blocked: into opposing LRC lower band" : distBlockBear ? distReasonBear : sessBlockBear ? "Blocked: opposing a bullish session bias" : negBlkBear ? negReason : ""
-        blockedBull = str.length(blockReasonBull) > 0
-        blockedBear = str.length(blockReasonBear) > 0
+        blockedBull = pendBullGated
+        blockedBear = pendBearGated
+        blockReasonBull = pendBullBlockReason
+        blockReasonBear = pendBearBlockReason
         openedThisBar = false
         if pendBull
             bullMarkerTip = blockedBull ? blockReasonBull + f_blocked_alert_note(pendBullMuted, bullAlertId) : bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\nTracker seeded at the demand zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the demand direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · LONG\nPrice tagged the demand zone, then confirmed EMA 2/2"
@@ -1614,15 +1624,13 @@ if barstate.isconfirmed and not visualOnly
             else if enableLogging
                 log.info(">>> FILL SKIPPED dir=-1 reason=" + (blockedBear ? (not takeableBear ? blockReasonBear + " [+same-dir]" : blockReasonBear) : "same-dir"))
         // Compression-breakout (Phase A) fill — single-slot, green/red (long/short) triangle,
-        // orange when LRC-blocked; the FVGCBO type lives in the tooltip (cbPendTip). Keeps its own
+        // orange when the confirm-time gate blocked it (cbPendGated); the FVGCBO type lives in the tooltip (cbPendTip). Keeps its own
         // compression/structure gates + zone stop; the optional LRC opp-band gate (cboLrcOppGate)
         // is the one reversal gate it can share. Takes only if the slot is free this bar (a reversal
         // fill takes precedence) and Trade Direction allows it.
         if cbPendDir != 0
-            cboLrcDist = cbPendDir == 1 ? lrcBullDist : lrcBearDist
-            cboLrcBlock = cboLrcOppGate and f_lrc_near(cboLrcDist, revLrcApproachDist, revLrcThroughDist)
-            cboBlockReason = cboLrcBlock ? (cbPendDir == 1 ? "Blocked: into opposing LRC upper band" : "Blocked: into opposing LRC lower band") : ""
-            cboBlocked = str.length(cboBlockReason) > 0
+            cboBlocked = cbPendGated
+            cboBlockReason = cbPendBlockReason
             cboTip = cboBlocked ? cboBlockReason + f_blocked_alert_note(false, cbPendTvid) : (na(cbPendTip) ? "" : cbPendTip)
             f_alert_marker(cbPendDir, f_status_col(cboBlocked, cbPendDir), cboTip, showTradeVisuals, "FVGCBO")
             if not openedThisBar and not cboBlocked and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts) and not utils.is_friday_flat()
@@ -1775,7 +1783,12 @@ if barstate.isconfirmed and not visualOnly
         bullGated = bullGateOpp or bullGateLrc or bullGateDist or bullGateSession or bullGateNeg
         bullGateReasonRaw = (bullGateOpp ? "opp_zone," : "") + (bullGateLrc ? "lrc_opp_band," : "") + (bullGateDist ? "zone_dist," : "") + (bullGateSession ? "session_bias," : "") + (bullGateNeg ? "power_candle_neg," : "")
         bullGateReason = str.length(bullGateReasonRaw) > 0 ? str.substring(bullGateReasonRaw, 0, str.length(bullGateReasonRaw) - 1) : ""
-        bullRevJson = f_rev_json(1, bullState.alertEntry, bullState.alertZoneLow, bullState.alertZoneHigh, bullRevAgeMin, bullGated, bullGateReason, bullAlertWasEC, ecSlopeDeg, bullishZones, bearishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
+        // Human reason (marker tooltip), captured now so next-bar fill needn't recompute.
+        bullDistReasonH = na(bullDistRef) ? "Blocked: no demand zone near confirm" : "Blocked: confirmed " + str.tostring(bullDistRef, "#.#") + " pts past nearest demand zone (max " + str.tostring(zoneDistMax, "#") + ")"
+        bullNegReasonH = "Blocked: reversal into a failed 1h power-candle thrust (body " + str.tostring(negPcBody, "#.#") + " negated by " + str.tostring(negNegBody, "#.#") + ")"
+        pendBullBlockReason := bullGateOpp ? "Blocked: into opposing supply zone in path" : bullGateLrc ? "Blocked: into opposing LRC upper band" : bullGateDist ? bullDistReasonH : bullGateSession ? "Blocked: opposing a bearish session bias" : bullGateNeg ? bullNegReasonH : ""
+        // JSON distances anchor on bClose (gate/fill basis), NOT the stated alertEntry.
+        bullRevJson = f_rev_json(1, bClose, bullState.alertZoneLow, bullState.alertZoneHigh, bullRevAgeMin, bullGated, bullGateReason, bullAlertWasEC, ecSlopeDeg, bullishZones, bearishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
         bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + bullRevJson
         // Same-zone gated suppression: a demand zone that keeps re-confirming INTO the gate
         // alerts ONCE; re-arms when the gate clears (ungated confirm) or the zone changes.
@@ -1910,7 +1923,12 @@ if barstate.isconfirmed and not visualOnly
         bearGated = bearGateOpp or bearGateLrc or bearGateDist or bearGateSession or bearGateNeg
         bearGateReasonRaw = (bearGateOpp ? "opp_zone," : "") + (bearGateLrc ? "lrc_opp_band," : "") + (bearGateDist ? "zone_dist," : "") + (bearGateSession ? "session_bias," : "") + (bearGateNeg ? "power_candle_neg," : "")
         bearGateReason = str.length(bearGateReasonRaw) > 0 ? str.substring(bearGateReasonRaw, 0, str.length(bearGateReasonRaw) - 1) : ""
-        bearRevJson = f_rev_json(-1, bearState.alertEntry, bearState.alertZoneLow, bearState.alertZoneHigh, bearRevAgeMin, bearGated, bearGateReason, bearAlertWasEC, ecSlopeDeg, bearishZones, bullishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
+        // Human reason (marker tooltip), captured now so next-bar fill needn't recompute.
+        bearDistReasonH = na(bearDistRef) ? "Blocked: no supply zone near confirm" : "Blocked: confirmed " + str.tostring(bearDistRef, "#.#") + " pts past nearest supply zone (max " + str.tostring(zoneDistMax, "#") + ")"
+        bearNegReasonH = "Blocked: reversal into a failed 1h power-candle thrust (body " + str.tostring(negPcBody, "#.#") + " negated by " + str.tostring(negNegBody, "#.#") + ")"
+        pendBearBlockReason := bearGateOpp ? "Blocked: into opposing demand zone in path" : bearGateLrc ? "Blocked: into opposing LRC lower band" : bearGateDist ? bearDistReasonH : bearGateSession ? "Blocked: opposing a bullish session bias" : bearGateNeg ? bearNegReasonH : ""
+        // JSON distances anchor on bClose (gate/fill basis), NOT the stated alertEntry.
+        bearRevJson = f_rev_json(-1, bClose, bearState.alertZoneLow, bearState.alertZoneHigh, bearRevAgeMin, bearGated, bearGateReason, bearAlertWasEC, ecSlopeDeg, bearishZones, bullishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
         bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + bearRevJson
         // Same-zone gated suppression: a supply zone that keeps re-confirming INTO the gate
         // alerts ONCE; re-arms when the gate clears (ungated confirm) or the zone changes.
