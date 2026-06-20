@@ -117,7 +117,6 @@ class TestGhostBracketFills:
         assert kwargs["fill_price"] == 6040.0
         assert kwargs["order_id"] == "200"
         assert kwargs["slice_qty"] == 1
-        assert kwargs["is_final"] is True
 
     @pytest.mark.asyncio
     async def test_stale_tp_fill_auto_recovers_silently(

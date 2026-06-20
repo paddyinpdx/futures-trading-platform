@@ -322,9 +322,7 @@ async def test_inv2_handle_sl_fill_never_calls_place_market_order_partial(unit_d
         ibkr = _make_ibkr()
         svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-        await svc.handle_sl_fill(
-            trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1, is_final=True
-        )
+        await svc.handle_sl_fill(trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1)
 
         # The whole point: NO order to IBKR.
         ibkr.place_market_order.assert_not_called()
@@ -352,9 +350,7 @@ async def test_inv2_handle_sl_fill_never_calls_place_market_order_finalize(unit_
         ibkr = _make_ibkr()
         svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-        await svc.handle_sl_fill(
-            trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1, is_final=True
-        )
+        await svc.handle_sl_fill(trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1)
 
         async with unit_db_pool.acquire() as conn:
             row = await conn.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
@@ -411,9 +407,7 @@ async def test_inv2_handle_tp_fill_never_calls_place_market_order_partial(unit_d
         ibkr = _make_ibkr()
         svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-        await svc.handle_tp_fill(
-            trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1, is_final=True
-        )
+        await svc.handle_tp_fill(trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1)
 
         ibkr.place_market_order.assert_not_called()
         ibkr.cancel_order.assert_not_called()
@@ -439,9 +433,7 @@ async def test_inv2_handle_tp_fill_never_calls_place_market_order_finalize(unit_
         ibkr = _make_ibkr()
         svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
-        await svc.handle_tp_fill(
-            trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1, is_final=True
-        )
+        await svc.handle_tp_fill(trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1)
 
         async with unit_db_pool.acquire() as conn:
             row = await conn.fetchrow("SELECT status FROM keryx_trades WHERE id = $1", trade_id)

@@ -59,15 +59,15 @@ _MODIFY_CONFIRMABLE_STATUSES = frozenset({"Submitted", "PreSubmitted"})
 
 # finalize_close(trade_id, fill_price) -> Optional[TradeRow]
 FinalizeCallback = Callable[[UUID, float], Awaitable[object]]
-# TP limit fill: (trade_id, fill_price, order_id, slice_qty, is_final) -> None
-TpFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
-# SL stop fill (per-bracket): (trade_id, fill_price, order_id, slice_qty, is_final) -> None
+# TP limit fill: (trade_id, fill_price, order_id, slice_qty) -> None
+TpFillCallback = Callable[[UUID, float, str, int], Awaitable[object]]
+# SL stop fill (per-bracket): (trade_id, fill_price, order_id, slice_qty) -> None
 # CRITICAL: this callback must NEVER send a market order to IBKR. The native
 # bracket has already closed its chunk and auto-cancelled the sibling TP. The
 # callback only updates Keryx bookkeeping (decrement remaining_quantity, insert
 # trade_exits row, CAS bracket→closed, finalize trade if remaining=0). See the
 # 2026-05-08 trade 3dc801cd incident.
-StopFillCallback = Callable[[UUID, float, str, int, bool], Awaitable[object]]
+StopFillCallback = Callable[[UUID, float, str, int], Awaitable[object]]
 # Entry parent fill: (trade_id, entry_order_id, fill_qty, fill_price) -> None
 EntryFillCallback = Callable[[UUID, int, int, float], Awaitable[object]]
 # Manual close fill from IBKR app: (trade_id, fill_price, slice_qty, ibkr_order_id) -> None
@@ -438,21 +438,15 @@ class IBKREventService:
                     )
                     return
 
-                is_final = await self._is_order_done(order_id)
-                if is_final is None:
-                    is_final = planned_qty > 0 and cum_qty >= planned_qty
-
                 tp_vwap_computed = await self._compute_order_vwap(order_id, trade_id=trade_id)
                 tp_vwap = tp_vwap_computed or (avg_price if avg_price > 0 else fill_price)
                 log_info(
                     f"TP fill slice for trade {trade_id}: orderId={order_id}, "
                     f"tp_rank={bracket.get('tp_rank')}, "
                     f"slice_qty={effective_slice}, cum_qty={cum_qty}, "
-                    f"price=${tp_vwap:.2f}, final={is_final}"
+                    f"price=${tp_vwap:.2f}"
                 )
-                await self._tp_fill_callback(
-                    trade_id, tp_vwap, order_id_str, effective_slice, is_final
-                )
+                await self._tp_fill_callback(trade_id, tp_vwap, order_id_str, effective_slice)
                 return
 
             # Per-bracket SL fill — symmetric to the TP path. CRITICAL fix for
@@ -479,21 +473,15 @@ class IBKREventService:
                     )
                     return
 
-                is_final = await self._is_order_done(order_id)
-                if is_final is None:
-                    is_final = planned_qty > 0 and cum_qty >= planned_qty
-
                 sl_vwap_computed = await self._compute_order_vwap(order_id, trade_id=trade_id)
                 sl_vwap = sl_vwap_computed or (avg_price if avg_price > 0 else fill_price)
                 log_info(
                     f"SL fill slice for trade {trade_id}: orderId={order_id}, "
                     f"tp_rank={bracket.get('tp_rank')}, "
                     f"slice_qty={effective_slice}, cum_qty={cum_qty}, "
-                    f"price=${sl_vwap:.2f}, final={is_final}"
+                    f"price=${sl_vwap:.2f}"
                 )
-                await self._sl_fill_callback(
-                    trade_id, sl_vwap, order_id_str, effective_slice, is_final
-                )
+                await self._sl_fill_callback(trade_id, sl_vwap, order_id_str, effective_slice)
                 return
 
             # Manual close fill from the IBKR app: eagerly-attributed (no
@@ -564,16 +552,23 @@ class IBKREventService:
                 # per contract; if the second event is dropped or arrives
                 # with a stale cumQty, the trade stays stuck in 'closing'
                 # forever with the fill row present but no finalize call.
-                # Mirrors the TP/SL pattern at lines 378/419 — those got
-                # this fallback in d2a3559c; this branch was missed.
                 raw_remaining = keryx_trade.get("remaining_quantity")
                 remaining = (
                     raw_remaining
                     if raw_remaining is not None
                     else keryx_trade.get("initial_quantity", 1)
                 )
+                # A full cumulative fill from execDetails is authoritative: a
+                # definite-but-stale "not done" must never veto it. The
+                # 2026-06-18 beee1aa5 orphan filled cum_qty=2/2 but its Filled
+                # orderStatus never arrived (mirror stuck PreSubmitted), so
+                # _is_order_done returned False and finalize was skipped — the
+                # trade stuck in 'closing', then got cancelled with no exit row.
+                # Falling back on False (not just None) keeps multi-contract
+                # safety: an early per-contract execDetails has cum_qty<remaining
+                # so it still won't finalize early.
                 is_final = await self._is_order_done(order_id)
-                if is_final is None:
+                if not is_final:
                     is_final = cum_qty >= remaining
                 if is_final and self._finalize_callback:
                     log_info(

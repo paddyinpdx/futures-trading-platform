@@ -318,6 +318,65 @@ class TestReconcileExitFillClosing:
 
         finalize.assert_called_once_with(trade_id, 6060.00)
 
+    @pytest.mark.asyncio
+    async def test_full_fill_finalizes_when_order_status_stale(self, service):
+        """A full cumulative MKT-exit fill finalizes even when _is_order_done
+        returns False from a stale/undelivered orderStatus.
+
+        Regression for the 2026-06-18 beee1aa5 orphan: the exit's execDetails
+        carried cum_qty=2/2, but the Filled orderStatus never arrived (mirror
+        stuck PreSubmitted), so _is_order_done returned False and vetoed the
+        authoritative cum_qty. finalize was never called, the trade stuck in
+        'closing', and was later cancelled with no exit row / no P&L. A
+        definite-but-stale 'not done' must NOT override a full cumulative fill.
+        """
+        trade_id = uuid4()
+        trade = make_trade_row(
+            trade_id=trade_id,
+            status="closing",
+            ibkr_stop_order_id=None,
+            exit_order_ids=["200"],
+            quantity=2,
+            remaining_quantity=2,
+        )
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6060.00, "total_qty": 2.0}
+        )
+        service._is_order_done = AsyncMock(return_value=False)
+        finalize = AsyncMock()
+        service.set_finalize_callback(finalize)
+
+        await service._reconcile_exit_fill(trade_id, 200, 6060.00, cum_qty=2.0, avg_price=6060.00)
+
+        finalize.assert_called_once_with(trade_id, 6060.00)
+
+    @pytest.mark.asyncio
+    async def test_partial_fill_with_stale_status_does_not_finalize(self, service):
+        """Guard: a partial fill must still not finalize when _is_order_done
+        returns False. cum_qty < remaining keeps the trade open even though the
+        stale-status fallback now also fires on a definite 'not done'."""
+        trade_id = uuid4()
+        trade = make_trade_row(
+            trade_id=trade_id,
+            status="closing",
+            ibkr_stop_order_id=None,
+            exit_order_ids=["200"],
+            quantity=2,
+            remaining_quantity=2,
+        )
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6060.00, "total_qty": 1.0}
+        )
+        service._is_order_done = AsyncMock(return_value=False)
+        finalize = AsyncMock()
+        service.set_finalize_callback(finalize)
+
+        await service._reconcile_exit_fill(trade_id, 200, 6060.00, cum_qty=1.0, avg_price=6060.00)
+
+        finalize.assert_not_called()
+
 
 # =============================================================================
 # Per-bracket SL fill routing (the parallel-native-brackets fix)
@@ -353,74 +412,21 @@ class TestReconcileBracketSlFill:
         service.set_sl_fill_callback(sl_callback)
         service.set_finalize_callback(finalize)
 
-        # slice_qty=1, bracket.quantity=1 → fully filled bracket, is_final=True
         await service._reconcile_exit_fill(
             trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.25, slice_qty=1.0
         )
 
-        # SL callback receives (trade_id, vwap_or_fill, order_id_str, slice, is_final)
+        # SL callback receives (trade_id, vwap_or_fill, order_id_str, slice)
         sl_callback.assert_called_once()
         args = sl_callback.call_args[0]
         assert args[0] == trade_id
         assert args[1] == 6035.25  # VWAP wins over avg_price/fill_price
         assert args[2] == "101"
         assert args[3] == 1  # slice_qty as passed (rounded)
-        assert args[4] is True  # is_final: cum_qty >= bracket.quantity
         # CRITICAL: legacy finalize path is NEVER taken on a bracket SL fill.
         finalize.assert_not_called()
         service._trade_repo.set_closing.assert_not_called()
         service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_partial_sl_slice_marked_not_final(self, service):
-        """cum_qty < bracket.quantity → is_final=False on callback (multi-slice fill)."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id,
-            status="open",
-            ibkr_stop_order_id=101,
-            remaining_quantity=3,
-            quantity=3,
-        )
-        # Override the fixture's synthesized bracket to have quantity=3.
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._exec_repo.get_order_vwap = AsyncMock(
-            return_value={"vwap": 6035.00, "total_qty": 1.0}
-        )
-        sl_callback = AsyncMock()
-        service.set_sl_fill_callback(sl_callback)
-
-        # cum_qty=1, bracket qty=3 → not final
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
-
-        sl_callback.assert_called_once()
-        args = sl_callback.call_args[0]
-        # is_final positional arg index 4
-        assert args[4] is False, f"expected is_final=False for cum_qty<qty, got args={args}"
-
-    @pytest.mark.asyncio
-    async def test_full_sl_slice_marked_final(self, service):
-        """cum_qty >= bracket.quantity → is_final=True (terminal slice)."""
-        trade_id = uuid4()
-        trade = make_trade_row(
-            trade_id=trade_id,
-            status="open",
-            ibkr_stop_order_id=101,
-            remaining_quantity=1,
-            quantity=1,
-        )
-        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._exec_repo.get_order_vwap = AsyncMock(
-            return_value={"vwap": 6035.00, "total_qty": 1.0}
-        )
-        sl_callback = AsyncMock()
-        service.set_sl_fill_callback(sl_callback)
-
-        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
-
-        sl_callback.assert_called_once()
-        args = sl_callback.call_args[0]
-        assert args[4] is True
 
     @pytest.mark.asyncio
     async def test_bracket_sl_fill_with_no_callback_logs_error_no_oversell(self, service):

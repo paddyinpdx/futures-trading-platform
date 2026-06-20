@@ -1517,6 +1517,52 @@ class TestCancelTrade:
         assert updated["status"] == "cancelled"
         assert updated["closed_at"] is not None
 
+    @pytest.mark.asyncio
+    async def test_warns_when_cancelling_open_or_closing_trade(self, db, monkeypatch):
+        """Cancelling a filled trade ('open'/'closing') logs a warning with the
+        prior status so the silent transition that orphaned beee1aa5 on
+        2026-06-18 is self-diagnosing next time."""
+        repo = TradeRepository(db)
+        warnings: list[str] = []
+        monkeypatch.setattr("repositories.trades.log_warning", warnings.append)
+
+        for status in ("open", "closing"):
+            warnings.clear()
+            row = await db.fetchrow(
+                """
+                INSERT INTO keryx_trades (ticker, trading_account, direction,
+                    entry_price, status, opened_at)
+                VALUES ('MES', 'Test', 'long', 6000.00, $1, NOW())
+                RETURNING id
+                """,
+                status,
+            )
+
+            await repo.cancel_trade(row["id"])
+
+            assert len(warnings) == 1, f"expected one warning for status={status}"
+            assert f"status={status}" in warnings[0]
+            assert str(row["id"]) in warnings[0]
+
+    @pytest.mark.asyncio
+    async def test_no_warning_when_cancelling_pending_trade(self, db, monkeypatch):
+        """The normal case — cancelling an unfilled 'pending' entry — must stay
+        quiet so the open/closing warning is a real signal."""
+        repo = TradeRepository(db)
+        warnings: list[str] = []
+        monkeypatch.setattr("repositories.trades.log_warning", warnings.append)
+
+        row = await db.fetchrow("""
+            INSERT INTO keryx_trades (ticker, trading_account, direction,
+                entry_price, status, opened_at)
+            VALUES ('MES', 'Test', 'long', 6000.00, 'pending', NOW())
+            RETURNING id
+        """)
+
+        await repo.cancel_trade(row["id"])
+
+        assert warnings == []
+
 
 class TestUpdateTradeTargets:
     """Tests for update_trade_targets method."""

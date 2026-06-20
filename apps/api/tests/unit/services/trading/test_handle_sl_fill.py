@@ -241,7 +241,6 @@ class TestHandleSlFill:
                 fill_price=6040.0,
                 order_id="200",  # bracket A's ibkr_stop_order_id
                 slice_qty=1,
-                is_final=True,
             )
 
             after = await _trade(unit_db_pool, trade_id)
@@ -410,7 +409,7 @@ class TestHandleSlFill:
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
             await svc.handle_sl_fill(
-                trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=5, is_final=True
+                trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=5
             )
 
             async with unit_db_pool.acquire() as conn:
@@ -445,7 +444,7 @@ class TestHandleSlFill:
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
             await svc.handle_sl_fill(
-                trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1, is_final=True
+                trade_id=trade_id, fill_price=6040.0, order_id="200", slice_qty=1
             )
 
             after = await _trade(unit_db_pool, trade_id)
@@ -518,7 +517,6 @@ class TestHandleSlFill:
                     fill_price=6040.0,
                     order_id="200",
                     slice_qty=1,
-                    is_final=True,
                 )
             ibkr.place_market_order.assert_not_called()
         finally:

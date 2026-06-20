@@ -830,7 +830,6 @@ class IBKRPositionsReconciliationService:
                         fill_price=fill_price,
                         order_id=order_id_str,
                         slice_qty=bracket_qty,
-                        is_final=True,
                     )
                 else:
                     await self._trade_service.handle_tp_fill(
@@ -838,7 +837,6 @@ class IBKRPositionsReconciliationService:
                         fill_price=fill_price,
                         order_id=order_id_str,
                         slice_qty=bracket_qty,
-                        is_final=True,
                     )
                 log_info(
                     f"_check_ghost_bracket_fills: auto-recovered {role.upper()} fill "

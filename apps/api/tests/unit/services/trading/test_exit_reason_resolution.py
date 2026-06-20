@@ -292,7 +292,6 @@ class TestBracketExitFillReadsColumn:
                 fill_price=6040.0,
                 order_id=str(oids["stop_loss"]),
                 slice_qty=1,
-                is_final=True,
             )
 
             async with unit_db_pool.acquire() as conn:
@@ -315,7 +314,6 @@ class TestBracketExitFillReadsColumn:
                 fill_price=6040.0,
                 order_id=str(oids["stop_loss"]),
                 slice_qty=1,
-                is_final=True,
             )
 
             async with unit_db_pool.acquire() as conn:
@@ -344,7 +342,6 @@ class TestBracketExitFillReadsColumn:
                 fill_price=6060.0,
                 order_id=str(oids["take_profit"]),
                 slice_qty=1,
-                is_final=True,
             )
 
             async with unit_db_pool.acquire() as conn:
@@ -388,7 +385,6 @@ class TestBracketExitFillReadsColumn:
                 fill_price=6060.0,
                 order_id=str(oids["take_profit"]),
                 slice_qty=1,
-                is_final=True,
             )
 
             async with unit_db_pool.acquire() as conn:

@@ -3,8 +3,9 @@
 handle_tp_fill is called per-slice by IBKREventService when a TP
 limit order on one of the trade's native brackets fills. Each fill:
 - triggers partial_close_trade (Keryx-side accounting)
-- on the final slice (is_final=True) marks the bracket row 'closed';
-  IBKR auto-cancels the bracket's SL via native cleanup-on-fill.
+- when the slice consumes the bracket's remaining qty, the bracket
+  row derives to 'closed'; IBKR auto-cancels the bracket's SL via
+  native cleanup-on-fill.
 """
 
 from __future__ import annotations
@@ -270,7 +271,6 @@ class TestHandleTpFill:
                 fill_price=6060.0,
                 order_id="201",
                 slice_qty=1,
-                is_final=True,
             )
 
             after = await _trade(unit_db_pool, trade_id)
@@ -310,14 +310,12 @@ class TestHandleTpFill:
                     fill_price=6060.0,
                     order_id="201",
                     slice_qty=1,
-                    is_final=True,
                 ),
                 svc.handle_tp_fill(
                     trade_id=trade_id,
                     fill_price=6060.25,
                     order_id="202",
                     slice_qty=1,
-                    is_final=True,
                 ),
             )
 
@@ -342,21 +340,21 @@ class TestHandleTpFill:
 
     @pytest.mark.asyncio
     async def test_final_slice_marks_bracket_closed(self, unit_db_pool):
-        """is_final=True → bracket row transitions to 'closed'. Other brackets untouched."""
+        """Slice consuming the bracket's qty → bracket row transitions to 'closed'. Other brackets untouched."""
         trade_id = await _create_open_trade(unit_db_pool, quantity=2)
         try:
             ibkr = _make_ibkr()
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
             await svc.handle_tp_fill(
-                trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1, is_final=True
+                trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1
             )
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)
 
     @pytest.mark.asyncio
     async def test_partial_slice_keeps_bracket_open(self, unit_db_pool):
-        """is_final=False (partial slice of a multi-contract TP) → bracket stays 'open'."""
+        """Partial slice of a multi-contract TP (slice < bracket qty) → bracket stays 'open'."""
         trade_id = await _create_open_trade(
             unit_db_pool,
             quantity=4,
@@ -377,7 +375,7 @@ class TestHandleTpFill:
 
             # First slice of a 2-contract TP fill — another slice coming.
             await svc.handle_tp_fill(
-                trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1, is_final=False
+                trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1
             )
             after = await _trade(unit_db_pool, trade_id)
             assert after["remaining_quantity"] == 3  # 4 - 1
@@ -400,7 +398,7 @@ class TestHandleTpFill:
 
             # IBKR-reported slice is 5 (impossible), should cap at 1.
             await svc.handle_tp_fill(
-                trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=5, is_final=True
+                trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=5
             )
 
             async with unit_db_pool.acquire() as conn:
@@ -426,7 +424,7 @@ class TestHandleTpFill:
             svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=ibkr, ibkr_mode="live")
 
             await svc.handle_tp_fill(
-                trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1, is_final=True
+                trade_id=trade_id, fill_price=6060.0, order_id="201", slice_qty=1
             )
 
             async with unit_db_pool.acquire() as conn:

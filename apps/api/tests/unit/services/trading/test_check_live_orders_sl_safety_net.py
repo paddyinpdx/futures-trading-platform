@@ -198,7 +198,6 @@ class TestCheckLiveOrdersSlSafetyNet:
             assert call_kwargs["fill_price"] == 6040.0
             assert call_kwargs["order_id"] == "200"
             assert call_kwargs["slice_qty"] == 1
-            assert call_kwargs["is_final"] is True
             # No market order ever sent.
             ibkr.place_market_order.assert_not_called()
         finally:

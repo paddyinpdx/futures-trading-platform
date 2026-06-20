@@ -1565,7 +1565,6 @@ class TradeService:
         fill_price: float,
         order_id: str,
         slice_qty: int,
-        is_final: bool,
     ) -> None:
         """Per-bracket exit fill handler shared by handle_tp_fill / handle_sl_fill.
 
@@ -1713,7 +1712,6 @@ class TradeService:
         fill_price: float,
         order_id: str,
         slice_qty: int,
-        is_final: bool = True,
     ) -> None:
         """Handle a TP limit order fill slice from IBKR.
 
@@ -1727,7 +1725,6 @@ class TradeService:
             fill_price=fill_price,
             order_id=order_id,
             slice_qty=slice_qty,
-            is_final=is_final,
         )
 
     async def handle_sl_fill(
@@ -1736,7 +1733,6 @@ class TradeService:
         fill_price: float,
         order_id: str,
         slice_qty: int,
-        is_final: bool = True,
     ) -> None:
         """Handle a per-bracket stop-loss fill from IBKR.
 
@@ -1755,7 +1751,6 @@ class TradeService:
             fill_price=fill_price,
             order_id=order_id,
             slice_qty=slice_qty,
-            is_final=is_final,
         )
 
     async def handle_manual_close_fill(
@@ -2874,7 +2869,6 @@ class TradeService:
                         fill_price=float(stop_fill_price),
                         order_id=str(stop_oid),
                         slice_qty=bracket_qty,
-                        is_final=True,
                     )
                 except Exception as e:  # noqa: BLE001 — safety net must not crash poll loop
                     log_warning(

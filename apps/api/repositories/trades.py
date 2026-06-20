@@ -5,6 +5,7 @@ Handles all database operations for trades (positions).
 """
 
 import json
+import traceback
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -28,6 +29,7 @@ from domain.types import (
     TradeRowWithContext,
 )
 from .base import BaseRepository
+from utils.logger import log_warning
 
 OPEN_STATUSES = ["open"]
 CLOSED_STATUSES = ["closed"]
@@ -1221,7 +1223,16 @@ class TradeRepository(BaseRepository):
                 _bump_generation()
             return "UPDATE 1"
 
-        # Live path
+        # Live path. Cancelling a trade currently 'open' or 'closing' is
+        # anomalous — normal cancels target unfilled 'pending'/
+        # 'pending_approval' entries. Such a silent transition orphaned trade
+        # beee1aa5 on 2026-06-18 (a filled, 'closing' trade whose exit fill had
+        # not yet finalized was flipped to 'cancelled' with no trace, leaving
+        # the stuck-closing reconciler blind to it). Log loudly with the caller
+        # stack so any recurrence is self-diagnosing. We log, not block:
+        # recover_on_startup legitimately cancels 'closing' trades whose
+        # brackets are all terminal-cancelled.
+        prev_status = await self.fetchval("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
         if closed_at is not None:
             query = """
                 UPDATE keryx_trades
@@ -1236,6 +1247,13 @@ class TradeRepository(BaseRepository):
                 WHERE id = $1
             """
             result = await self.execute(query, trade_id, status)
+        if prev_status in ("open", "closing"):
+            stack = "".join(traceback.format_stack(limit=8)[:-1])
+            log_warning(
+                f"cancel_trade: trade {trade_id} cancelled from status="
+                f"{prev_status} — unexpected for a filled/closing trade "
+                f"(the 2026-06-18 beee1aa5 orphan shape). Caller stack:\n{stack}"
+            )
         return result
 
     async def update_trade_targets(
