@@ -504,8 +504,10 @@ if isFiveMin and barstate.isconfirmed
         regimeStartTime := time
         lastFireTime := time
         flipDir = posFire ? 1 : -1
-        // Via-pending flips are lower-conviction (delayed confirmation) — same glyph, 50% faded.
-        flipCol = flipViaPending ? color.new(utils.status_color(false, flipDir), 50) : utils.status_color(false, flipDir)
+        // A regime flip is always solid — the 50% fade is reserved for emergence re-entries.
+        // A delayed (via-pending) flip is still a full regime change, so it must NOT read as a
+        // faded re-fire; the "delayed confirmation" nuance lives in the tooltip + viaPending log.
+        flipCol = utils.status_color(false, flipDir)
         f_alert_marker(flipDir, flipCol, flipTip, true)
 
         // Connector: the confirming-candle marker (▲/▼ at this bar's low/high, where the
