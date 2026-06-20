@@ -1596,6 +1596,14 @@ class TradeAlertItem(BaseModel):
             "and the entry order is resting at IBKR awaiting fill)."
         ),
     )
+    cancelled: Optional[bool] = Field(
+        default=False,
+        description=(
+            "True when the alert produced a trade that was cancelled before it "
+            "filled (e.g. a pending_approval trade the operator did not approve, "
+            "or a cancelled LMT entry). No position was ever held."
+        ),
+    )
     message: Optional[str] = Field(default=None, description="Alert message")
     alert_type: Optional[str] = Field(default=None, description="Alert type (trade/level)")
     timestamp: Optional[Any] = Field(default=None, description="Alert timestamp")

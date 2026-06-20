@@ -153,7 +153,18 @@ class AlertRepository(BaseRepository):
                 " OR (a.created_at AT TIME ZONE 'America/Los_Angeles')::time >= '13:00')"
             )
 
-        date_conditions.append("a.replaced_by_backfill_id IS NULL")
+        if backtest_run_id is None:
+            # Actual mode: show only alerts received live (created_by_backfill_id
+            # IS NULL), INCLUDING live rows later soft-replaced by a backfill prime
+            # — those were still received live, so they belong in the Actual view.
+            # Mirrors get_trade_alerts_for_backtest(alert_origin="live"). Backfill-
+            # primed rows (e.g. EMATAG backtest priming) are excluded; they belong
+            # to the Backtest view.
+            date_conditions.append("a.created_by_backfill_id IS NULL")
+        else:
+            # Backtest mode: active rows only (latest backfill batch + any live
+            # row not yet soft-replaced).
+            date_conditions.append("a.replaced_by_backfill_id IS NULL")
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
         # Build effective_quals CTE based on mode
@@ -233,6 +244,11 @@ class AlertRepository(BaseRepository):
                     {traded_filter}
                       AND t.status = 'pending'
                 ) as pending_entry,
+                EXISTS (
+                    SELECT 1 FROM keryx_trades t
+                    {traded_filter}
+                      AND t.status = 'cancelled'
+                ) as cancelled,
                 -- For FVGREV alerts: resolve zone DB id from zone TVID
                 CASE WHEN a.source = 'FVGREV' AND a.zone_tvid IS NOT NULL THEN (
                     SELECT z.id FROM zones z

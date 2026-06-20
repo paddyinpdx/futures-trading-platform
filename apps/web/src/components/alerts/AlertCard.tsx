@@ -371,9 +371,34 @@ export function AlertCard({ alert }: AlertCardProps) {
 
       {/* Message body + ID badges for trade alerts */}
       {(() => {
-        if (!isTradeAlert || !alert.message?.includes('|')) {return (
-            <span className='flex-1 min-w-0 font-medium'>{alert.message}</span>
-          )}
+        const badgeClass =
+          'px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground/50 whitespace-nowrap hover:text-muted-foreground transition-colors cursor-pointer'
+        const alertIdBadge = (
+          <button
+            onClick={() => navigator.clipboard.writeText(alert.id)}
+            className={badgeClass}
+            title={`Click to copy: ${alert.id}`}
+          >
+            Alert ID: {alert.id.split('-')[0]}
+          </button>
+        )
+        if (!isTradeAlert) {
+          return <span className='flex-1 min-w-0 font-medium'>{alert.message}</span>
+        }
+        if (!alert.message?.includes('|')) {
+          // Native trade-alert messages (EMATAG) aren't pipe-delimited. Drop the
+          // source+direction prefix (already shown in the badge + bg tint) and
+          // still expose the copyable Alert ID.
+          const body = alert.source?.toUpperCase() === 'EMATAG'
+            ? (alert.message || '').replace(/^EMATAG\s+(?:bullish|bearish)\s+—\s+tag\s+/i, '')
+            : alert.message
+          return (
+            <>
+              <span className='flex-1 min-w-0 font-medium'>{body}</span>
+              <span className='flex items-center gap-1.5 shrink-0'>{alertIdBadge}</span>
+            </>
+          )
+        }
         // Split off the trailing JSON metadata blob (FVGREV/FVGCBO structural
         // payload) so it renders behind a hover badge instead of as raw text.
         let jsonMeta: Record<string, unknown> | null = null
@@ -457,8 +482,6 @@ export function AlertCard({ alert }: AlertCardProps) {
           : (hasTvid ? parts[1] : null)
 
         const zoneIdDisplay = alert.zone_id != null ? String(alert.zone_id) : 'NULL'
-        const badgeClass =
-          'px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground/50 whitespace-nowrap hover:text-muted-foreground transition-colors cursor-pointer'
 
         return (
           <>
@@ -521,13 +544,7 @@ export function AlertCard({ alert }: AlertCardProps) {
                   Zone TVID: {displayTvid}
                 </button>
               )}
-              <button
-                onClick={() => navigator.clipboard.writeText(alert.id)}
-                className={badgeClass}
-                title={`Click to copy: ${alert.id}`}
-              >
-                Alert ID: {alert.id.split('-')[0]}
-              </button>
+              {alertIdBadge}
             </span>
           </>
         )
@@ -566,7 +583,7 @@ export function AlertCard({ alert }: AlertCardProps) {
         )}
 
       {/* Trade Badge - shows trade status for qualified alerts */}
-      {/* Priority: 1. Skipped, 2. Pending limit retrace, 3. Pending approval, 4. Pending LMT entry, 5. Traded, 6. Error (qualified but no outcome) */}
+      {/* Priority: 1. Skipped, 2. Pending limit retrace, 3. Pending approval, 4. Pending LMT entry, 5. Traded, 6. Cancelled, 7. Error (qualified but no outcome) */}
       {alert.trade_skip_reason === 'pending_retrace_limit'
         ? (
           <button
@@ -669,6 +686,21 @@ export function AlertCard({ alert }: AlertCardProps) {
             )}
           >
             ✓ Trade
+          </button>
+        )
+        : alert.cancelled
+        ? (
+          <button
+            onClick={() => hasQualTrace && setShowQualification(true)}
+            title='A trade opened from this alert but was cancelled before filling (e.g. approval not granted, or a pending entry cancelled) — no position was held'
+            className={cn(
+              'px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold whitespace-nowrap',
+              hasQualTrace
+                ? 'cursor-pointer hover:bg-rose-500/30 transition-colors'
+                : 'cursor-default',
+            )}
+          >
+            Trade (Cancelled)
           </button>
         )
         : (qualificationDetails?.action === 'trade')

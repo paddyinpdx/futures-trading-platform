@@ -773,6 +773,7 @@ class TradeAlertWithQualification(TypedDict, total=False):
     traded: bool
     pending_approval: bool
     pending_entry: bool
+    cancelled: bool
 
 
 class TradeAlertForBacktest(TypedDict, total=False):
