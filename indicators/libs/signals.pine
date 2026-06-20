@@ -60,6 +60,14 @@ export type SignalConfig
     // Default 20% — keeps the reversal "tight" against the target's
     // closing extreme rather than starting from a much pulled-back level.
     float kUturnFinalOpenPct  = 20.0
+    // Post-filter (was indicator-side; folded in so the lib owns the full
+    // accept/reject and can report which gate killed a candidate). Symmetry of
+    // the reversal bar vs the target body, and a body-relative middle-bar cap
+    // (tighter than the range-based kUturnConsP). Applied in uturn_detail only,
+    // NOT in detect_signals' raw uturnUp/uturnDn (those stay pre-post-filter).
+    float kUturnMaxMidBody    = 0.15  // max middle body / target body
+    float kUturnMinFinalBody  = 0.75  // min final body / target body
+    float kUturnMaxFinalBody  = 1.75  // max final body / target body
     // PIN
     bool  enablePin      = true
     float kPinTail       = 0.60
@@ -76,6 +84,88 @@ export type SignalConfig
     bool  enableSoldiers       = true
     float kSoldiersMinBodyMes  = 5.0   // per-bar body floor in MES points
     float kSoldiersWickPct     = 55.0  // per-bar (upper+lower wick) / body must be <
+
+// ============================================================================
+// f_uturn_dir — one-direction U-Turn scan with diagnostics. SINGLE SOURCE of the
+// U detection loop (detect_signals delegates here for its raw verdict; uturn_detail
+// adds the post-filter on top). sign=1 bull reversal (up bar reclaiming a bearish
+// target), sign=-1 bear, sign=0 → no scan. Returns the matched target's geometry +
+// gate values, or — when nothing matches — the NEAREST size-valid candidate's
+// first-failing gate, so callers can log exactly why an "obvious" U was rejected.
+//   firstFail: "" = matched; else no_target | mid_body | mid_wick | final_open | coverage
+// ============================================================================
+f_uturn_dir(SignalConfig cfg, int sign, float minTgPts, float body) =>
+    matched   = false
+    candFound = false
+    capLb     = 0
+    capTO     = 0.0
+    capTH     = 0.0
+    capTL     = 0.0
+    capTC     = 0.0
+    capTB     = 0.0
+    capTime   = int(na)
+    capCov    = 0.0
+    capFop    = 0.0
+    capMbr    = 0.0
+    capMwp    = 0.0
+    capMba    = 0.0
+    ff        = "no_target"
+    UTURN_TGT_FR = 0.5
+    for lookback = 2 to cfg.kUturnLb
+        if not matched
+            tOpen  = open[lookback]
+            tClose = close[lookback]
+            tBody  = math.abs(tClose - tOpen)
+            tRange = high[lookback] - low[lookback]
+            dirOk  = sign == 1 ? tClose < tOpen : sign == -1 ? tClose > tOpen : false
+            if dirOk and tRange >= body * UTURN_TGT_FR and tBody >= minTgPts
+                slackAbs = (cfg.kUturnMidWickSlackPct / 100.0) * tBody
+                mbr  = 0.0
+                mwp  = 0.0
+                mba  = 0.0
+                gate = ""
+                for j = 1 to lookback - 1
+                    iBody = math.abs(close[j] - open[j])
+                    if iBody > mba
+                        mba := iBody
+                    consPct = tRange > 0 ? (iBody / tRange) * 100.0 : 100.0
+                    if consPct > mbr
+                        mbr := consPct
+                    pierce = sign == 1 ? high[j] - tOpen : tOpen - low[j]
+                    piercePct = tBody > 0 ? (math.max(0.0, pierce) / tBody) * 100.0 : 0.0
+                    if piercePct > mwp
+                        mwp := piercePct
+                    if gate == "" and consPct > cfg.kUturnConsP
+                        gate := "mid_body"
+                    if gate == "" and pierce > slackAbs
+                        gate := "mid_wick"
+                finalOpenDelta = math.abs(open - tClose)
+                finalOpenOk = tBody == 0 ? true : finalOpenDelta <= (cfg.kUturnFinalOpenPct / 100.0) * tBody
+                cov = tBody > 0 ? (sign == 1 ? (close - tClose) : (tClose - close)) / tBody * 100.0 : 0.0
+                fop = tBody > 0 ? (finalOpenDelta / tBody) * 100.0 : 0.0
+                if gate == "" and not finalOpenOk
+                    gate := "final_open"
+                if gate == "" and cov < cfg.kUturnReclP
+                    gate := "coverage"
+                if gate == "" or not candFound
+                    capLb   := lookback
+                    capTO   := tOpen
+                    capTH   := high[lookback]
+                    capTL   := low[lookback]
+                    capTC   := tClose
+                    capTB   := tBody
+                    capTime := time[lookback]
+                    capCov  := cov
+                    capFop  := fop
+                    capMbr  := mbr
+                    capMwp  := mwp
+                    capMba  := mba
+                    ff      := gate
+                    if gate == ""
+                        matched := true
+                    else
+                        candFound := true
+    [matched, capLb, capTO, capTH, capTL, capTC, capTB, capTime, capCov, capFop, capMbr, capMwp, capMba, ff]
 
 // ============================================================================
 // detect_signals(cfg) — Returns a tuple of 17 values:
@@ -180,93 +270,13 @@ export detect_signals(SignalConfig cfg) =>
     isVrevUp = cfg.enableVrev and (vrevBbBull or vrevSwBull)
     isVrevDn = cfg.enableVrev and (vrevBbBear or vrevSwBear)
 
-    // UTURN
-    uturnBull = false
-    uturnBear = false
-    if cfg.enableUturn and isUp
-        for lookback = 2 to cfg.kUturnLb
-            tOpen  = open[lookback]
-            tClose = close[lookback]
-            tBody  = math.abs(tClose - tOpen)
-            tRange = high[lookback] - low[lookback]
-            tIsBear = tClose < tOpen
-            if not tIsBear
-                continue
-            if tRange < body * UTURN_TGT_FR
-                continue
-            if tBody < kUturnMinTgPts
-                continue
-            // Combined consol + middle-wick containment scan over middle bars.
-            // For bull reversal, target is bearish (open > close, open is the
-            // TOP of target body) — middle high may exceed tOpen by up to
-            // kUturnMidWickSlackPct% of target body, no further.
-            midWickMax = tOpen + (cfg.kUturnMidWickSlackPct / 100.0) * tBody
-            allConsol = true
-            for j = 1 to lookback - 1
-                iBody = math.abs(close[j] - open[j])
-                consPct = tRange > 0 ? (iBody / tRange) * 100.0 : 100.0
-                if consPct > cfg.kUturnConsP
-                    allConsol := false
-                    break
-                if high[j] > midWickMax
-                    allConsol := false
-                    break
-            if not allConsol
-                continue
-            // Final-open proximity to target close (within X% of target body).
-            finalOpenDelta = math.abs(open - tClose)
-            finalOpenOk = tBody == 0 ? true : finalOpenDelta <= (cfg.kUturnFinalOpenPct / 100.0) * tBody
-            if not finalOpenOk
-                continue
-            // Price-based reclaim: how far the current close has retraced
-            // into the target's bear body, expressed as % of target body.
-            // 100% = close has reached target.open (full reclaim).
-            cov = tBody > 0 ? ((close - tClose) / tBody) * 100.0 : 0.0
-            if cov >= cfg.kUturnReclP
-                uturnBull := true
-                break
-    if cfg.enableUturn and isDn and not uturnBull
-        for lookback = 2 to cfg.kUturnLb
-            tOpen  = open[lookback]
-            tClose = close[lookback]
-            tBody  = math.abs(tClose - tOpen)
-            tRange = high[lookback] - low[lookback]
-            tIsBull = tClose > tOpen
-            if not tIsBull
-                continue
-            if tRange < body * UTURN_TGT_FR
-                continue
-            if tBody < kUturnMinTgPts
-                continue
-            // Combined consol + middle-wick containment scan over middle bars.
-            // For bear reversal, target is bullish (close > open, open is the
-            // BOTTOM of target body) — middle low may drop below tOpen by up
-            // to kUturnMidWickSlackPct% of target body, no further.
-            midWickMin = tOpen - (cfg.kUturnMidWickSlackPct / 100.0) * tBody
-            allConsol = true
-            for j = 1 to lookback - 1
-                iBody = math.abs(close[j] - open[j])
-                consPct = tRange > 0 ? (iBody / tRange) * 100.0 : 100.0
-                if consPct > cfg.kUturnConsP
-                    allConsol := false
-                    break
-                if low[j] < midWickMin
-                    allConsol := false
-                    break
-            if not allConsol
-                continue
-            // Final-open proximity to target close (within X% of target body).
-            finalOpenDelta = math.abs(open - tClose)
-            finalOpenOk = tBody == 0 ? true : finalOpenDelta <= (cfg.kUturnFinalOpenPct / 100.0) * tBody
-            if not finalOpenOk
-                continue
-            // Price-based reclaim: how far the current close has retraced
-            // into the target's bull body, expressed as % of target body.
-            // 100% = close has reached target.open (full reclaim).
-            cov = tBody > 0 ? ((tClose - close) / tBody) * 100.0 : 0.0
-            if cov >= cfg.kUturnReclP
-                uturnBear := true
-                break
+    // UTURN — delegated to f_uturn_dir (single source). uturnUp/uturnDn stay RAW
+    // (no post-filter) for the E/VREV/RCLM funnel + downstream consumers; the
+    // post-filter lives in uturn_detail. sign=0 when disabled → no match.
+    uSign = cfg.enableUturn ? (isUp ? 1 : isDn ? -1 : 0) : 0
+    [uMatched, _uLb, _uTO, _uTH, _uTL, _uTC, _uTB, _uTt, _uCov, _uFop, _uMbr, _uMwp, _uMba, _uFf] = f_uturn_dir(cfg, uSign, kUturnMinTgPts, body)
+    uturnBull = uMatched and isUp
+    uturnBear = uMatched and isDn
 
     // ENGULFING (E) — back-to-back full reclaim.
     // E is U with no middle bars: target at offset 1, opposite direction,
@@ -427,3 +437,40 @@ export detect_signals(SignalConfig cfg) =>
     _prevAnyBearSig := currentAnyBearSig
 
     [pwrUp_, pwrDn_, finalVrevUp, finalVrevDn, finalUturnUp, finalUturnDn, finalEUp, finalEDn, pinConfirmBull, pinConfirmBear, finalRclmUp, finalRclmDn, soldiersUp, soldiersDn, negationUp, negationDn, time]
+
+// ============================================================================
+// uturn_detail(cfg) — full U-Turn verdict + diagnostics for the CURRENT bar's
+// direction, including the post-filter (final-body symmetry + body-relative
+// middle-bar cap) folded in, and the first-failing gate when nothing fires.
+// Lets a consumer render the U + log exactly why a candidate was rejected
+// (lib-stage OR post-filter) — no indicator-side mirror needed.
+// Returns a tuple of 19:
+//   [firedBull, firedBear, rawBull, rawBear, lb, tO, tH, tL, tC, tB, tTime,
+//    cov, finalOpenPct, midBodyRangePct, midWickPct, midBodyAbs,
+//    finalRatio, midRatio, firstFail]
+//   firstFail: "" = fired; lib gates no_target|mid_body|mid_wick|final_open|
+//   coverage; post-filter gates mid_body_ratio|final_body_min|final_body_max.
+// ============================================================================
+export uturn_detail(SignalConfig cfg) =>
+    mnqMult        = syminfo.root == "MNQ" ? 2.5 : 1.0
+    tfMult         = math.pow(timeframe.in_seconds() / 300.0, 0.41)
+    kUturnMinTgPts = cfg.kUturnMinTgMes * mnqMult * tfMult
+    body           = math.abs(close - open)
+    sign           = cfg.enableUturn ? (close > open ? 1 : close < open ? -1 : 0) : 0
+    [m, lb, tO, tH, tL, tC, tB, tTime, cov, fop, mbr, mwp, mba, ffRaw] = f_uturn_dir(cfg, sign, kUturnMinTgPts, body)
+    finalBody  = math.abs(close - open)
+    finalRatio = tB == 0 ? 0.0 : finalBody / tB
+    midRatio   = tB == 0 ? 0.0 : mba / tB
+    fired = m
+    ff    = ffRaw
+    if m
+        if midRatio > cfg.kUturnMaxMidBody
+            fired := false
+            ff    := "mid_body_ratio"
+        else if finalRatio < cfg.kUturnMinFinalBody
+            fired := false
+            ff    := "final_body_min"
+        else if finalRatio > cfg.kUturnMaxFinalBody
+            fired := false
+            ff    := "final_body_max"
+    [fired and sign == 1, fired and sign == -1, m and sign == 1, m and sign == -1, lb, tO, tH, tL, tC, tB, tTime, cov, fop, mbr, mwp, mba, finalRatio, midRatio, ff]

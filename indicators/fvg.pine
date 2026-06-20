@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", shorttitle="↥ FVG", overlay=true, max_boxes_count=500, max_lines_count=100, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/99 as utils
+import paddyinpdx/PBUtilsLib/108 as utils
 
 // PB FVG — unified FVG indicator: zone detection (FVGNEW/FVGFILL) + reversal
 // alerts (FVGREV) + an on-chart single-slot gauge trade engine (FVGREV/FVGCBO).
@@ -80,6 +80,22 @@ zoneDistGate = input.bool(true, "Zone-distance gate (gauge, FVGREV only): skip l
     tooltip="Gauge-only: a reversal that confirms too far from its ORIGIN zone's near edge (short confirming far BELOW the supply zone bottom / long confirming far ABOVE the demand zone top) shows its marker but is NOT taken — the reversal already gave up too much room before confirming. Distance measured at the fill (next-open) against the zone edge captured at commit. FVGREV reversals ONLY — FVGCBO (compression-breakout) bypasses every reversal gate (it has its own compression/structure gates + zone stop). Does not change detection / emitted alerts.")
 zoneDistMax = input.float(190, "  Zone-distance max (pts)", group="Gates", minval=0, step=5)
 
+// Session directional-bias gate (FVG*): a strong impulse latches a session bias and
+// blocks opposing reversals until the next session open.
+sessionBiasGate = input.bool(true, "Session-bias gate (FVG*): block opposing a strong session", group="Gates",
+    tooltip="When a strong directional impulse fires ANYWHERE in a session (esp. the open), latch a session bias and block opposing FVGREV/FVGCBO until the session resets. Impulse = net move over 'impulse window'; ≥ 'impulse min' latches bullish (blocks shorts), ≤ −'impulse min' latches bearish (blocks longs); the most-recent strong move wins. RTH and ON are independent — the latch clears at each open, no carryover. Sets the payload `gated` flag (reason 'session_bias') + orange gauge glyph; the alert still fires. session_bias / session_impulse_pts ride the payload regardless for Keryx sweeps. Default on.")
+sessionImpulseWindowMin = input.int(15, "  Impulse window (min)", group="Gates", minval=1, step=5)
+sessionImpulseMinPts = input.float(250, "  Impulse min (pts, directional)", group="Gates", minval=0, step=10)
+
+// Power-candle negation gate (FVGREV): block a reversal in the direction of a recent
+// 1h thrust that immediately reversed (a failed power move). Ported from Keryx.
+negGate = input.bool(true, "Power-candle negation gate (FVGREV): block into a failed thrust", group="Gates",
+    tooltip="On 1h candles, find a POWER candle (body ≥ 'power-candle body' AND ≥ 'vs-avg multiple' × the avg body of the prior 'avg lookback' bars) immediately REVERSED — negated by the next 1 or 2 bars closing the opposite way with cumulative body ≥ the power body. Block a reversal in the SAME direction as that failed thrust: green-power-then-red blocks LONGS, red-power-then-green blocks SHORTS (the move in your direction just failed). Only a negation within 'recency' closed 1h bars counts. 1h bars via request.security (causal). Sets the payload `gated` flag (reason 'power_candle_neg') + orange gauge glyph; the alert still fires. neg_pc_body / neg_neg_body ride the payload regardless for Keryx sweeps. Default on (preserves the old hardcoded Keryx gate).")
+negMinBody = input.float(90, "  Power-candle body (pts)", group="Gates", minval=0, step=5)
+negLookback = input.int(10, "  Avg-body lookback (1h bars)", group="Gates", minval=1, step=1)
+negMinMultiple = input.float(1.5, "  Power-candle vs-avg multiple", group="Gates", minval=1, step=0.1)
+negRecencyBars = input.int(3, "  Negation recency (1h bars)", group="Gates", minval=1, step=1)
+
 // ---- Trade Management ----
 tradeDirection = input.string("Both", "Trade Direction", options=["Both", "Longs only", "Shorts only"], group="Trade Management",
     tooltip="Which directions the GAUGE takes (FVGREV + FVGCBO). 'Both' (default) takes longs and shorts; 'Longs only' / 'Shorts only' skip the other side (marker still drawn, not taken). Gauge filter only — does NOT change emitted FVGREV/FVGCBO alerts. Shared 'Trade Direction' concept across the FVG / LRC / pivot indicators.")
@@ -145,11 +161,11 @@ structInternalLen = input.int(5, "  Internal length", group="Display", minval=3,
     tooltip="Pivot lookback for INTERNAL (faster) structure. Default 5.")
 structConfluence = input.bool(false, "  Confluence filter (internal)", group="Display",
     tooltip="When on, an internal BOS/CHoCH only counts when the breaking candle's wick confluence agrees with the direction.")
-showStructInternal = input.bool(true, "  Show internal structure", group="Display")
-showStructSwing = input.bool(true, "  Show swing structure", group="Display")
-showStructBull = input.bool(true, "  Show bullish breaks", group="Display")
-showStructBear = input.bool(true, "  Show bearish breaks", group="Display")
-showSwingPoints = input.bool(true, "  Show swing-point labels (HH/HL/LH/LL)", group="Display")
+showStructInternal = input.bool(false, "  Show internal structure", group="Display")
+showStructSwing = input.bool(false, "  Show swing structure", group="Display")
+showStructBull = input.bool(false, "  Show bullish breaks", group="Display")
+showStructBear = input.bool(false, "  Show bearish breaks", group="Display")
+showSwingPoints = input.bool(false, "  Show swing-point labels (HH/HL/LH/LL)", group="Display")
 showFvgDebug = input.bool(true, "Show formation lens + source-bar grid (bar 2/1/0)", group="Display",
     tooltip="Replay/live: draw the rolling 3-source-bar FVG lens as it forms from CLOSED chart bars — bar 2 (anchor: the gap wall), bar 1 (impulse: the displacement), bar 0 (forming: the developed low/high being confirmed early) — plus the shaded source-bar grid + role labels behind it. Shows the developing gap vs the minZoneSize threshold band and a live gap/qualify/progress status, so you can see WHERE early confirmation is decided. Deterministic; visual only — does not affect detection or alerts.")
 
@@ -158,6 +174,8 @@ enableLogging = input.bool(false, "Debug Logging", group="Debug",
     tooltip="Emit log.info messages on every state transition (zone detection, entry, setup, confirm, invalidation, commit, fill). Use the Pine Logs panel.")
 logTradesOnly = input.bool(false, "Log trades only (clean trade log)", group="Debug",
     tooltip="Emit ONLY the per-trade GAUGE CLOSE lines (one per closed gauge trade, every exit reason incl. flips) — no zone/event/fill debug spam, no CSV. Use this for a clean, easily-parsed trade log. Works whether or not Debug Logging is on; leave Debug Logging OFF to get trade lines only.")
+logGatedRevs = input.bool(false, "Log gated FVGREVs (clean gate log)", group="Debug",
+    tooltip="Emit ONE '🚫 GATED FVGREV' line per FVGREV confirm that gated (would have alerted but its gate flag is set → Keryx requires approval live / skips in backtest). Independent of Debug Logging. Filter the Pine Logs panel by 'GATED' to scan every gated reversal and click to jump to its bar — the quick way to eyeball which setups a new gate is catching.")
 
 // ---- Derived values + colors (not inputs) ----
 // Effective source TF. The zone engine builds HTF bars UP from chart bars (no
@@ -333,6 +351,53 @@ isNew5mBar = not na(m5Time0) and m5Time0 != m5Time0[1]
 
 isNew15mBar = not na(m15Time0) and m15Time0 != m15Time0[1]
 
+// Power-candle negation (gate, FVGREV). Helpers are evaluated INSIDE the "60" security
+// context below, so close/open resolve to 1h bars and [idx] steps true 1h bars ([1]=last
+// closed). f_neg_verdict scans the last `recency` closed bars for a power candle (body ≥
+// minBody and ≥ mult × avg of the `lb` bars before it) reversed by the next 1–2 bars, and
+// blocks a reversal in the power candle's direction. Returns [blockBull, blockBear, pcBody, negBody].
+f_neg_body(int idx) => math.abs(close[idx] - open[idx])
+f_neg_bull(int idx) => close[idx] > open[idx]
+f_neg_avg(int startIdx, simple int n) =>
+    s = 0.0
+    for j = startIdx to startIdx + n - 1
+        s += math.abs(close[j] - open[j])
+    s / n
+f_neg_verdict(simple float minBody, simple int lb, simple float mult, simple int recency) =>
+    bBull = false
+    bBear = false
+    pcB = 0.0
+    nB = 0.0
+    for n = 1 to recency
+        if not bBull and not bBear
+            pcA = n + 1
+            pcBodyA = f_neg_body(pcA)
+            avgA = f_neg_avg(pcA + 1, lb)
+            if pcBodyA >= minBody and (avgA <= 0 or pcBodyA >= avgA * mult)
+                negBodyA = f_neg_body(n)
+                if (f_neg_bull(n) != f_neg_bull(pcA)) and negBodyA >= pcBodyA
+                    bBull := f_neg_bull(pcA)
+                    bBear := not f_neg_bull(pcA)
+                    pcB := pcBodyA
+                    nB := negBodyA
+            if not bBull and not bBear
+                pcBx = n + 2
+                pcBodyB = f_neg_body(pcBx)
+                avgB = f_neg_avg(pcBx + 1, lb)
+                if pcBodyB >= minBody and (avgB <= 0 or pcBodyB >= avgB * mult)
+                    opp = 0.0
+                    if f_neg_bull(n + 1) != f_neg_bull(pcBx)
+                        opp += f_neg_body(n + 1)
+                    if f_neg_bull(n) != f_neg_bull(pcBx)
+                        opp += f_neg_body(n)
+                    if opp >= pcBodyB
+                        bBull := f_neg_bull(pcBx)
+                        bBear := not f_neg_bull(pcBx)
+                        pcB := pcBodyB
+                        nB := opp
+    [bBull, bBear, pcB, nB]
+[negBlockBull, negBlockBear, negPcBody, negNegBody] = request.security(syminfo.tickerid, "60", f_neg_verdict(negMinBody, negLookback, negMinMultiple, negRecencyBars), lookahead=barmerge.lookahead_off)
+
 // Committed zone TVID is seeded off the source bar's CLOSE (one period after htfTime0's
 // open), matching the FVGNEW/isconfirmed convention (07:00–08:00 zone → ...0800).
 htfCloseTime = htfTime0 + htfSeconds * 1000
@@ -415,6 +480,11 @@ var bool   pendBearGated   = false
 var bool   cbPendGated     = false
 var bool   pendBullMuted   = false  // FVGREV alert suppressed (same gated zone re-fire)
 var bool   pendBearMuted   = false
+// Session directional-bias latch (gate 2): +1 bull / -1 bear / 0 none. A strong impulse
+// anywhere in a session latches it; opposing FVG* confirms gate until the next RTH/ON open
+// clears it. RTH and ON are independent — no carryover across the boundary.
+var int    sessionBias     = 0
+var float  sessionBiasPts  = na
 // Same-zone gated-alert suppression memory (FVGREV only). A zone that keeps re-confirming
 // INTO the same opposing-band gate alerts ONCE, not on every re-entry; re-arms when the gate
 // clears (an ungated confirm) or a different zone sets up. Bounds = the zone's unique id
@@ -572,7 +642,11 @@ f_rev_json(int dir, float entry, float zoneLow, float zoneHigh, float zoneAge, b
        "," + f_jkv_n("lrc_dev", lrcDev, "#.##") +
        "," + f_jkv_n("lrc_slope", lrcSlope, "#.####") +
        "," + f_jkv_n("lrc_lower_dist", na(lrcLowerBand) ? float(na) : entry - lrcLowerBand, "#.##") +
-       "," + f_jkv_n("lrc_upper_dist", na(lrcUpperBand) ? float(na) : lrcUpperBand - entry, "#.##") + "}"
+       "," + f_jkv_n("lrc_upper_dist", na(lrcUpperBand) ? float(na) : lrcUpperBand - entry, "#.##") +
+       "," + f_jkv_n("session_bias", sessionBias, "#") +
+       "," + f_jkv_n("session_impulse_pts", sessionBiasPts, "#.##") +
+       "," + f_jkv_n("neg_pc_body", negPcBody == 0 ? float(na) : negPcBody, "#.##") +
+       "," + f_jkv_n("neg_neg_body", negNegBody == 0 ? float(na) : negNegBody, "#.##") + "}"
 
 // ── LRC channel — least-squares over CLOSED source bars (deterministic, no
 // request.security). Drives the FVGREV opp-band gate (revLrcOppGate). Local copy
@@ -643,8 +717,10 @@ f_same_gated_zone(float lo, float hi, float refLo, float refHi) =>
 // Tooltip suffix for a BLOCKED (orange) fill marker, so a silent on-chart re-fire isn't a
 // mystery: muted = the same-zone gated suppression ate the alert; otherwise the alert WAS
 // sent (gated → Keryx approval-required) and only the gauge slot was declined here.
-f_blocked_alert_note(bool muted) =>
-    muted ? "\n\n🔕 No alert sent: this zone already fired a gated alert and keeps re-confirming into the same band. Re-arms when price clears the band (gate lifts) or a different zone sets up." : "\n\n🔔 Alert WAS sent, flagged gated → Keryx requires approval before taking it; the gauge just declines the slot here."
+f_blocked_alert_note(bool muted, string alertId) =>
+    sentTxt  = na(alertId) ? "Alert WAS sent" : "Alert " + alertId + " was sent"
+    mutedTxt = na(alertId) ? "No alert sent"  : "Alert " + alertId + " not sent"
+    muted ? "\n\n🔕 " + mutedTxt + ": this zone already fired a gated alert and keeps re-confirming into the same band. Re-arms when price clears the band (gate lifts) or a different zone sets up." : "\n\n🔔 " + sentTxt + ", flagged gated → Keryx requires approval before taking it; the gauge just declines the slot here."
 
 // ---- Alert-layer marker — grammar lives in utils (marker_cfg + alert_marker /
 // status_color / del_marker). fvg = arrow-from-bar ↥/↧, lane 0; outcome stays on the gauge
@@ -652,8 +728,10 @@ f_blocked_alert_note(bool muted) =>
 // pivot 4 · lrc 5.
 var array<label> almMarkers = array.new<label>()
 var markerCfg = utils.marker_cfg("fvg", "↥", "↧", size.huge, htfSource == timeframe.period ? "" : htfLabel)
-f_alert_marker(int dir, color statusCol, string tip, bool show) => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers)
-f_status_col(bool gated, int dir) => utils.status_color(gated, dir)
+f_alert_marker(int dir, color statusCol, string tip, bool show, string starMsg = "") => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers, "", starMsg)
+// Gated reversals draw a dimmed orange glyph (50% transp, quasimodo-style); the gate
+// reason rides the marker tooltip. Taken reversals keep the solid lime/red glyph.
+f_status_col(bool gated, int dir) => gated ? color.new(color.orange, 50) : utils.status_color(false, dir)
 f_del(label a) => utils.del_marker(a)
 
 // FVGCBO trailing-JSON builder — compression/breakout gate inputs + geometry +
@@ -672,7 +750,9 @@ f_cbo_json(float zoneLow, float zoneHigh, bool gated, string gateReason, float b
        "," + f_jkv_n("b1_mid", b1Mid, "#.##") +
        "," + f_jkv_n("ema8", ema, "#.##") +
        "," + f_jkv_n("brk_rel_vol", brkRelVol, "#.###") +
-       "," + f_jkv_n("coil_rel_vol", coilRelVol, "#.###") + "}"
+       "," + f_jkv_n("coil_rel_vol", coilRelVol, "#.###") +
+       "," + f_jkv_n("session_bias", sessionBias, "#") +
+       "," + f_jkv_n("session_impulse_pts", sessionBiasPts, "#.##") + "}"
 // Carry the prior LTF 1m close across chart-bar boundaries. update_tracking()
 // needs prevClose for the "2 consecutive 1m closes above/below EMA" rule.
 // Direction-agnostic — both states use the same prev close.
@@ -847,9 +927,12 @@ if isNewHtfBar and barstate.isconfirmed
                 // upper). Same f_lrc_near as the gauge's cboLrcBlock, evaluated at the b0
                 // close (the alert's entry) instead of the sim fillPx. Alert always fires;
                 // gated only tells Keryx to require approval / skip in backtest.
-                cboBullGated = cboLrcOppGate and f_lrc_near(na(lrcUpperBand) ? float(na) : lrcUpperBand - close, revLrcApproachDist, revLrcThroughDist)
+                cboBullLrc = cboLrcOppGate and f_lrc_near(na(lrcUpperBand) ? float(na) : lrcUpperBand - close, revLrcApproachDist, revLrcThroughDist)
+                cboBullSession = sessionBiasGate and sessionBias == -1
+                cboBullGated = cboBullLrc or cboBullSession
                 cbPendGated := cboBullGated
-                cboBullGateReason = cboBullGated ? "lrc_opp_band" : ""
+                cboBullGateReasonRaw = (cboBullLrc ? "lrc_opp_band," : "") + (cboBullSession ? "session_bias," : "")
+                cboBullGateReason = str.length(cboBullGateReasonRaw) > 0 ? str.substring(cboBullGateReasonRaw, 0, str.length(cboBullGateReasonRaw) - 1) : ""
                 fvgCboBullPayload = f_cbo_payload("bullish", cboTvid, tvid, close, bull.low, bull.high, cbB1Ratio, cbB1RangeRatio, cboBullBreakAtr, _h1, _l1, cbB1Mid, cboBullGated, cboBullGateReason)
                 alert(fvgCboBullPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgCboBullPayload, time_close)
@@ -894,9 +977,12 @@ if isNewHtfBar and barstate.isconfirmed
                 cboBearBreakAtr = na(atr14) or atr14 == 0 ? float(na) : (_l1 - close) / atr14
                 cbPendTip := "FVGCBO compression breakout · SHORT\nCoil b1 body " + str.tostring(cbB1Ratio, "#.##") + "× / range " + str.tostring(cbB1RangeRatio, "#.##") + "× ATR (caps " + str.tostring(compMaxRatio, "#.##") + " / " + str.tostring(compMaxRangeRatio, "#.##") + ")\nBroke b1 mid " + str.tostring(cbB1Mid, "#.##") + ", trend-side of the 8 EMA " + str.tostring(ema8, "#.##") + "\nFresh: " + str.tostring(cboBearBreakAtr, "#.##") + "× ATR past the coil low (cap " + str.tostring(compMaxBreakAtr, "#.##") + ")\nSupply zone behind the coil · stop @ " + str.tostring(bear.low, "#.##")
                 // Mirror of the bull gate — the SHORT opposing band is the lower.
-                cboBearGated = cboLrcOppGate and f_lrc_near(na(lrcLowerBand) ? float(na) : close - lrcLowerBand, revLrcApproachDist, revLrcThroughDist)
+                cboBearLrc = cboLrcOppGate and f_lrc_near(na(lrcLowerBand) ? float(na) : close - lrcLowerBand, revLrcApproachDist, revLrcThroughDist)
+                cboBearSession = sessionBiasGate and sessionBias == 1
+                cboBearGated = cboBearLrc or cboBearSession
                 cbPendGated := cboBearGated
-                cboBearGateReason = cboBearGated ? "lrc_opp_band" : ""
+                cboBearGateReasonRaw = (cboBearLrc ? "lrc_opp_band," : "") + (cboBearSession ? "session_bias," : "")
+                cboBearGateReason = str.length(cboBearGateReasonRaw) > 0 ? str.substring(cboBearGateReasonRaw, 0, str.length(cboBearGateReasonRaw) - 1) : ""
                 fvgCboBearPayload = f_cbo_payload("bearish", cboTvid, tvid, close, bear.low, bear.high, cbB1Ratio, cbB1RangeRatio, cboBearBreakAtr, _h1, _l1, cbB1Mid, cboBearGated, cboBearGateReason)
                 alert(fvgCboBearPayload, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, fvgCboBearPayload, time_close)
@@ -1438,6 +1524,26 @@ if barstate.isconfirmed and not visualOnly
     bTime  = time
     bConfirmTime = time_close  // chart-bar close (any TF); confirm known at bar close
 
+    // First-hour measurement — every confirmed bar, slot-independent (lib tick_h1).
+    // 108 decoupled this from check_exit, so it must be called explicitly.
+    g.tick_h1(bHigh, bLow, bClose)
+
+    // Session-bias latch (gate 2). Clear at each RTH/ON open, then re-latch on a strong
+    // rolling impulse (most-recent strong move wins). Runs before the confirm sites read it.
+    sbIsRth = utils.is_rth_session()
+    sbIsOn  = utils.is_on_session()
+    if (sbIsRth and not sbIsRth[1]) or (sbIsOn and not sbIsOn[1])
+        sessionBias := 0
+        sessionBiasPts := na
+    sbWindowBars = math.max(1, int(sessionImpulseWindowMin * 60 / timeframe.in_seconds()))
+    sbMove = bClose - bClose[sbWindowBars]
+    if sbMove >= sessionImpulseMinPts
+        sessionBias := 1
+        sessionBiasPts := sbMove
+    else if sbMove <= -sessionImpulseMinPts
+        sessionBias := -1
+        sessionBiasPts := sbMove
+
     prevClose = na(prevLtfClose) ? bClose : prevLtfClose
 
     // Deferred fill — last bar's confirm fills HERE at this bar's open (≈ Keryx's
@@ -1461,6 +1567,11 @@ if barstate.isconfirmed and not visualOnly
         distRefBear = zoneDistGate ? f_zone_dist(-1, fillPx, bearishZones) : 0.0
         distBlockBull = zoneDistGate and (na(distRefBull) or distRefBull > zoneDistMax)
         distBlockBear = zoneDistGate and (na(distRefBear) or distRefBear > zoneDistMax)
+        sessBlockBull = sessionBiasGate and sessionBias == -1
+        sessBlockBear = sessionBiasGate and sessionBias == 1
+        negBlkBull = negGate and negBlockBull
+        negBlkBear = negGate and negBlockBear
+        negReason = "Blocked: reversal into a failed 1h power-candle thrust (body " + str.tostring(negPcBody, "#.#") + " negated by " + str.tostring(negNegBody, "#.#") + ")"
         distReasonBull = na(distRefBull) ? "Blocked: no demand zone near confirm" : "Blocked: confirmed " + str.tostring(distRefBull, "#.#") + " pts past nearest demand zone (max " + str.tostring(zoneDistMax, "#") + ")"
         distReasonBear = na(distRefBear) ? "Blocked: no supply zone near confirm" : "Blocked: confirmed " + str.tostring(distRefBear, "#.#") + " pts past nearest supply zone (max " + str.tostring(zoneDistMax, "#") + ")"
         // "Would otherwise be taken" — slot + window + Trade Direction allow it; the quality gates below may still block.
@@ -1469,13 +1580,13 @@ if barstate.isconfirmed and not visualOnly
         // Block-reason resolution (precedence top→down), evaluated for EVERY confirmed
         // reversal so a block always shows (orange + tooltip) even under an active same-dir
         // trade. The TAKE decision still respects takeable. ADD A NEW GATE as a ternary branch.
-        blockReasonBull = oppBlockBull ? "Blocked: into opposing supply zone in path" : lrcBlockBull ? "Blocked: into opposing LRC upper band" : distBlockBull ? distReasonBull : ""
-        blockReasonBear = oppBlockBear ? "Blocked: into opposing demand zone in path" : lrcBlockBear ? "Blocked: into opposing LRC lower band" : distBlockBear ? distReasonBear : ""
+        blockReasonBull = oppBlockBull ? "Blocked: into opposing supply zone in path" : lrcBlockBull ? "Blocked: into opposing LRC upper band" : distBlockBull ? distReasonBull : sessBlockBull ? "Blocked: opposing a bearish session bias" : negBlkBull ? negReason : ""
+        blockReasonBear = oppBlockBear ? "Blocked: into opposing demand zone in path" : lrcBlockBear ? "Blocked: into opposing LRC lower band" : distBlockBear ? distReasonBear : sessBlockBear ? "Blocked: opposing a bullish session bias" : negBlkBear ? negReason : ""
         blockedBull = str.length(blockReasonBull) > 0
         blockedBear = str.length(blockReasonBear) > 0
         openedThisBar = false
         if pendBull
-            bullMarkerTip = blockedBull ? blockReasonBull + f_blocked_alert_note(pendBullMuted) : bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\nTracker seeded at the demand zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the demand direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · LONG\nPrice tagged the demand zone, then confirmed EMA 2/2"
+            bullMarkerTip = blockedBull ? blockReasonBull + f_blocked_alert_note(pendBullMuted, bullAlertId) : bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\nTracker seeded at the demand zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the demand direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · LONG\nPrice tagged the demand zone, then confirmed EMA 2/2"
             f_del(bullArmedC)
             bullArmedC := na
             f_alert_marker(1, f_status_col(blockedBull, 1), bullMarkerTip, showTradeVisuals)
@@ -1489,7 +1600,7 @@ if barstate.isconfirmed and not visualOnly
             else if enableLogging
                 log.info(">>> FILL SKIPPED dir=1 reason=" + (blockedBull ? (not takeableBull ? blockReasonBull + " [+same-dir]" : blockReasonBull) : "same-dir"))
         if pendBear
-            bearMarkerTip = blockedBear ? blockReasonBear + f_blocked_alert_note(pendBearMuted) : bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\nTracker seeded at the supply zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the supply direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · SHORT\nPrice tagged the supply zone, then confirmed EMA 2/2"
+            bearMarkerTip = blockedBear ? blockReasonBear + f_blocked_alert_note(pendBearMuted, bearAlertId) : bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\nTracker seeded at the supply zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the supply direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · SHORT\nPrice tagged the supply zone, then confirmed EMA 2/2"
             f_del(bearArmedC)
             bearArmedC := na
             f_alert_marker(-1, f_status_col(blockedBear, -1), bearMarkerTip, showTradeVisuals)
@@ -1512,8 +1623,8 @@ if barstate.isconfirmed and not visualOnly
             cboLrcBlock = cboLrcOppGate and f_lrc_near(cboLrcDist, revLrcApproachDist, revLrcThroughDist)
             cboBlockReason = cboLrcBlock ? (cbPendDir == 1 ? "Blocked: into opposing LRC upper band" : "Blocked: into opposing LRC lower band") : ""
             cboBlocked = str.length(cboBlockReason) > 0
-            cboTip = cboBlocked ? cboBlockReason + f_blocked_alert_note(false) : (na(cbPendTip) ? "" : cbPendTip)
-            f_alert_marker(cbPendDir, f_status_col(cboBlocked, cbPendDir), cboTip, showTradeVisuals)
+            cboTip = cboBlocked ? cboBlockReason + f_blocked_alert_note(false, cbPendTvid) : (na(cbPendTip) ? "" : cbPendTip)
+            f_alert_marker(cbPendDir, f_status_col(cboBlocked, cbPendDir), cboTip, showTradeVisuals, "FVGCBO")
             if not openedThisBar and not cboBlocked and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts) and not utils.is_friday_flat()
                 cbZoneDist = cbPendDir == 1 ? fillPx - (cbPendStop - cbStopBuffer) : (cbPendStop + cbStopBuffer) - fillPx
                 cbSl = (not cbUseSpecificStop or na(cbPendStop) or cbZoneDist <= 0) ? slPoints : math.min(slPoints, cbZoneDist)
@@ -1659,14 +1770,18 @@ if barstate.isconfirmed and not visualOnly
         bullGateOpp  = oppZoneGate and f_opp_zone_block(1, bClose, bearishZones, oppZoneProximity, oppZoneMinDepth)
         bullGateLrc  = revLrcOppGate and f_lrc_near(na(lrcUpperBand) ? float(na) : lrcUpperBand - bClose, revLrcApproachDist, revLrcThroughDist)
         bullGateDist = zoneDistGate and (na(bullDistRef) or bullDistRef > zoneDistMax)
-        bullGated = bullGateOpp or bullGateLrc or bullGateDist
-        bullGateReasonRaw = (bullGateOpp ? "opp_zone," : "") + (bullGateLrc ? "lrc_opp_band," : "") + (bullGateDist ? "zone_dist," : "")
+        bullGateSession = sessionBiasGate and sessionBias == -1
+        bullGateNeg = negGate and negBlockBull
+        bullGated = bullGateOpp or bullGateLrc or bullGateDist or bullGateSession or bullGateNeg
+        bullGateReasonRaw = (bullGateOpp ? "opp_zone," : "") + (bullGateLrc ? "lrc_opp_band," : "") + (bullGateDist ? "zone_dist," : "") + (bullGateSession ? "session_bias," : "") + (bullGateNeg ? "power_candle_neg," : "")
         bullGateReason = str.length(bullGateReasonRaw) > 0 ? str.substring(bullGateReasonRaw, 0, str.length(bullGateReasonRaw) - 1) : ""
         bullRevJson = f_rev_json(1, bullState.alertEntry, bullState.alertZoneLow, bullState.alertZoneHigh, bullRevAgeMin, bullGated, bullGateReason, bullAlertWasEC, ecSlopeDeg, bullishZones, bearishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
         bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + bullRevJson
         // Same-zone gated suppression: a demand zone that keeps re-confirming INTO the gate
         // alerts ONCE; re-arms when the gate clears (ungated confirm) or the zone changes.
         bullAlertMuted = bullGated and f_same_gated_zone(bullState.alertZoneLow, bullState.alertZoneHigh, bullGatedZoneLo, bullGatedZoneHi)
+        if logGatedRevs and bullGated
+            log.info("🚫 GATED FVGREV LONG @" + bullRevConfirmTs + " entry=" + str.tostring(bullState.alertEntry, "#.##") + " extreme=" + str.tostring(bullState.alertExtreme, "#.##") + " reason=" + bullGateReason + (bullAlertMuted ? " [muted: same-zone re-fire, no alert sent]" : " [alert sent, gated]") + " tvid=" + bullState.alertTvid)
         if not bullAlertMuted
             alert(bullRevPayload, alert.freq_once_per_bar)
             utils.log_trade_alert(use_csv_logging, "All", 0, 0, bullRevPayload, bConfirmTime)
@@ -1790,14 +1905,18 @@ if barstate.isconfirmed and not visualOnly
         bearGateOpp  = oppZoneGate and f_opp_zone_block(-1, bClose, bullishZones, oppZoneProximity, oppZoneMinDepth)
         bearGateLrc  = revLrcOppGate and f_lrc_near(na(lrcLowerBand) ? float(na) : bClose - lrcLowerBand, revLrcApproachDist, revLrcThroughDist)
         bearGateDist = zoneDistGate and (na(bearDistRef) or bearDistRef > zoneDistMax)
-        bearGated = bearGateOpp or bearGateLrc or bearGateDist
-        bearGateReasonRaw = (bearGateOpp ? "opp_zone," : "") + (bearGateLrc ? "lrc_opp_band," : "") + (bearGateDist ? "zone_dist," : "")
+        bearGateSession = sessionBiasGate and sessionBias == 1
+        bearGateNeg = negGate and negBlockBear
+        bearGated = bearGateOpp or bearGateLrc or bearGateDist or bearGateSession or bearGateNeg
+        bearGateReasonRaw = (bearGateOpp ? "opp_zone," : "") + (bearGateLrc ? "lrc_opp_band," : "") + (bearGateDist ? "zone_dist," : "") + (bearGateSession ? "session_bias," : "") + (bearGateNeg ? "power_candle_neg," : "")
         bearGateReason = str.length(bearGateReasonRaw) > 0 ? str.substring(bearGateReasonRaw, 0, str.length(bearGateReasonRaw) - 1) : ""
         bearRevJson = f_rev_json(-1, bearState.alertEntry, bearState.alertZoneLow, bearState.alertZoneHigh, bearRevAgeMin, bearGated, bearGateReason, bearAlertWasEC, ecSlopeDeg, bearishZones, bullishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
         bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + bearRevJson
         // Same-zone gated suppression: a supply zone that keeps re-confirming INTO the gate
         // alerts ONCE; re-arms when the gate clears (ungated confirm) or the zone changes.
         bearAlertMuted = bearGated and f_same_gated_zone(bearState.alertZoneLow, bearState.alertZoneHigh, bearGatedZoneLo, bearGatedZoneHi)
+        if logGatedRevs and bearGated
+            log.info("🚫 GATED FVGREV SHORT @" + bearRevConfirmTs + " entry=" + str.tostring(bearState.alertEntry, "#.##") + " extreme=" + str.tostring(bearState.alertExtreme, "#.##") + " reason=" + bearGateReason + (bearAlertMuted ? " [muted: same-zone re-fire, no alert sent]" : " [alert sent, gated]") + " tvid=" + bearState.alertTvid)
         if not bearAlertMuted
             alert(bearRevPayload, alert.freq_once_per_bar)
             utils.log_trade_alert(use_csv_logging, "All", 0, 0, bearRevPayload, bConfirmTime)
