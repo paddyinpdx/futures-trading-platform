@@ -168,6 +168,14 @@ usePinAtrGate   = input.bool(true, "Session-ATR Wick Gate", group="PIN",
 kPinAtrWickMult = input.float(1.0, "Min Signal Wick / Session ATR", minval=0.0, step=0.1, group="PIN")
 kPinAtrMinBars  = input.int(5, "Session ATR Min Bars", minval=1, group="PIN",
      tooltip="Bars required in the current session before the ATR gate activates. Below this the gate is inactive (early-session fallback to the library's fixed point floor).")
+usePinLocationGate = input.bool(true, "Require rejection at swept extreme (location gate)", group="PIN",
+     tooltip="OFF = current behavior (shape-only, fires anywhere). ON = a pin must sweep the prior-N-bar extreme and (optionally) close back inside it — kills mid-leg pins. Toggle to compare before/after on any chart TF.")
+pinSwingLb      = input.int(6, "PIN Swing Lookback (N)", minval=2, group="PIN",
+     tooltip="Prior-N-bar window the rejection wick is tested against. Bull pin must poke below the lowest low of the prior N bars; bear pin above the highest high.")
+kPinSweepMargin = input.float(0.3, "Min Sweep Beyond Extreme / Session ATR", minval=0.0, step=0.1, group="PIN",
+     tooltip="How far past the prior-N extreme the rejection wick must protrude, as a fraction of session ATR. 0 = the wick need only reach the extreme; higher demands a genuine protrusion (liquidity grab). Falls back to 0 (reach-only) before the session ATR has enough bars.")
+requirePinReclaim = input.bool(true, "Require Close Back Inside Swept Extreme", group="PIN",
+     tooltip="ON (strict) = after sweeping the extreme the bar must close back inside it (a true rejection/reclaim). OFF (loose) = sweeping the extreme is enough, regardless of close.")
 
 // SOLDIERS (S) — Three Roman Soldiers / Three Black Crows (continuation)
 enableSoldiers      = input.bool(true,  "Enable SOLDIERS path", group="SOLDIERS")
@@ -178,7 +186,7 @@ kSoldiersWickPct    = input.float(55.0, "Max Wick %% of Body (per bar)",      mi
 alertOnSoldiers     = input.bool(true,  "Fire webhook/CSV alerts for SOLDIERS", group="SOLDIERS")
 
 // CMB — local-only, not in PBSignalLib (continuation breakout, not a reversal)
-enableCmb  = input.bool(true, "Enable CMB path", group="CMB")
+enableCmb  = input.bool(false, "Enable CMB path", group="CMB")
 kCmbBody   = input.float(0.40, "Combi Bar Max Body/Range", minval=0.10, maxval=0.60, step=0.05, group="CMB")
 alertOnCmb = input.bool(true, "Fire webhook/CSV alerts for CMB", group="CMB")
 
@@ -401,8 +409,25 @@ pinLoWick    = math.min(open, close) - low
 pinSigWick   = pinUp ? pinLoWick : pinDn ? pinUpWick : 0.0
 pinAtrActive = usePinAtrGate and sessTrCnt >= kPinAtrMinBars and not na(sessAtr)
 pinAtrOk     = not pinAtrActive or pinSigWick >= kPinAtrWickMult * sessAtr
-pinFireUp = pinUp and pinAtrOk
-pinFireDn = pinDn and pinAtrOk
+pinShapeUp = pinUp and pinAtrOk
+pinShapeDn = pinDn and pinAtrOk
+
+// PIN location context — a meaningful pin sweeps the prior-N extreme and closes
+// back inside it; a mid-leg pin's wick never reaches that extreme (sweep <= 0).
+// The gate sits behind usePinLocationGate as a before/after A/B scaffold (rip the
+// toggle out once validated, leaving the gate hardwired).
+pinPriorHi = ta.highest(high[1], pinSwingLb)
+pinPriorLo = ta.lowest(low[1], pinSwingLb)
+pinSweep   = pinShapeUp ? pinPriorLo - low : pinShapeDn ? high - pinPriorHi : 0.0
+pinReclaim = pinShapeUp ? close > pinPriorLo : pinShapeDn ? close < pinPriorHi : false
+pinSweepMarginAbs = not na(sessAtr) ? kPinSweepMargin * sessAtr : 0.0
+pinLocOk   = not usePinLocationGate or (pinSweep >= pinSweepMarginAbs and (not requirePinReclaim or pinReclaim))
+pinLocFail = pinSweep < pinSweepMarginAbs ? "no_sweep" : (requirePinReclaim and not pinReclaim) ? "no_reclaim" : ""
+
+pinFireUp  = pinShapeUp and pinLocOk
+pinFireDn  = pinShapeDn and pinLocOk
+pinBlockUp = pinShapeUp and usePinLocationGate and not pinLocOk
+pinBlockDn = pinShapeDn and usePinLocationGate and not pinLocOk
 
 isPwrSignal   = pwrUp or pwrDn
 isVrevSignal  = vrevUp or vrevDn
@@ -673,6 +698,27 @@ if barstate.isconfirmed and enableLogging
         f_log_u_dbg("U60", "FIRE",  lb60, tO60, tH60, tL60, tC60, tB60, tT60, o60, h60, l60, c60, cov60, fop60, mbm60, mwp60, fr60, mr60, ff60)
     else if mtfBlock60
         f_log_u_dbg("U60", "BLOCK", lb60, tO60, tH60, tL60, tC60, tB60, tT60, o60, h60, l60, c60, cov60, fop60, mbm60, mwp60, fr60, mr60, ff60)
+
+// PIN diagnostics — one line per pin that passes shape+ATR, tagged FIRE (survived
+// the location gate, or gate off) or BLOCK (gate on, rejected) with the reason and
+// the sweep/reclaim values. ctx= echoes the toggle so an A/B capture is self-labeling.
+if barstate.isconfirmed and enableLogging and (pinFireUp or pinFireDn or pinBlockUp or pinBlockDn)
+    pinStatus  = (pinFireUp or pinFireDn) ? "FIRE" : "BLOCK"
+    pinDirStr  = pinShapeUp ? "bull" : "bear"
+    pinRng     = high - low
+    pinTailW   = pinShapeUp ? (math.min(open, close) - low) : (high - math.max(open, close))
+    pinTailPct = pinRng > 0 ? pinTailW / pinRng * 100.0 : 0.0
+    log.info("PIN " + pinStatus + (pinStatus == "BLOCK" ? " (" + pinLocFail + ")" : "") + " " + pinDirStr +
+             " bar=" + str.tostring(bar_index) +
+             " t=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles") +
+             " O=" + str.tostring(open, "#.##") + " H=" + str.tostring(high, "#.##") +
+             " L=" + str.tostring(low, "#.##") + " C=" + str.tostring(close, "#.##") +
+             " tail=" + str.tostring(pinTailPct, "#.#") + "%" +
+             " prior" + (pinShapeUp ? "Lo" : "Hi") + "=" + str.tostring(pinShapeUp ? pinPriorLo : pinPriorHi, "#.##") + "/" + str.tostring(pinSwingLb) +
+             " sweep=" + str.tostring(pinSweep, "#.##") + "/" + str.tostring(pinSweepMarginAbs, "#.##") +
+             " reclaim=" + (pinReclaim ? "Y" : "N") +
+             " rth=" + (inRth ? "Y" : "N") +
+             " ctx=" + (usePinLocationGate ? "on" : "off"))
 
 // Rebuild alert table once per tick on the live bar
 if barstate.islast
