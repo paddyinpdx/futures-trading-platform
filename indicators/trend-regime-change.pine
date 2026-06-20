@@ -1,16 +1,26 @@
 //@version=6
 // Trend Regime Change (TRC) — 5m directional-bias indicator. The 1m 200-SMA dot color
 // (rising=green, falling=red, flat=yellow, same as PB Moving Averages) drives the bias.
-// The bias flips on either of two paths, OR'd (both gated by trendDir hysteresis):
+// The bias flips on one of four paths. The gap path outranks the rest and bypasses
+// hysteresis; the other three are OR'd and gated by trendDir hysteresis:
+//   • Gap (highest) — at a session-segment boundary (ON 1500-0630 / RTH 0630-1500), if
+//     price opened > a points threshold from the prior bar's close, the bias is forced in
+//     the gap's direction (gap up = bull, gap down = bear), overriding the prior regime and
+//     re-anchoring fresh. Catches the weekend gap (Sunday's ON reopen) — too abrupt a move
+//     to keep carrying the pre-gap bias. (utils.session_gap.)
+//   • Run — confirmRun new-color dots IN A ROW. The fast clean-trend path; flips before the
+//     vote fills. A run can't form from a scattered majority, so it rejects chop.
 //   • Window vote — over the last N dots, flip to whichever color holds ≥ D% (stabilityPct)
-//     of the window, gated by a 3-dot confirm. Robust and never stuck, but late (waits for
-//     the count to fill). This is the fallback.
-//   • Early reclaim — price closes back across the 1m 200 SMA by an ATR buffer with the
-//     recent dot(s) already turned. Fires at the visible reclaim event, so a real reversal
-//     (or a gap opening across the line) flips early instead of waiting for the vote. The
-//     ATR buffer + dot agreement + hysteresis keep it from whipsawing on the line. (Earlier
-//     a single "prior-trend-dominant + 3 counter dots" gate did both jobs and did neither
-//     well — it flipped on shallow pullbacks yet wedged when a gap eroded the prior trend.)
+//     of the window, gated by a 3-dot confirm. Tolerates scattered accumulation; robust and
+//     never stuck, but late (waits for the count to fill). This is the fallback.
+//   • Early reclaim (DEFAULT OFF, optional) — price closes back across the 1m 200 SMA by an
+//     ATR buffer with the recent dot(s) already turned. Once the responsive path, but the
+//     run + gap paths now cover the timely clean reversals; what it adds is low-quality
+//     residue (gauge: ~15% more setups at ~half the Setup Quality for ~3% more P&L), so it's
+//     off by default. Toggle on only to A/B.
+//   (Earlier a single "prior-trend-dominant + 3 counter dots" gate did both jobs and did
+//   neither well — it flipped on shallow pullbacks yet wedged when a gap eroded the prior
+//   trend. The vote floor is forward-only, so it can't wedge that way again.)
 // Yellow is neutral — it counts toward neither color, so it raises the bar but never
 // flips the bias. A flip anchors a VWAP at the session low on a positive turn (lime,
 // lean long) or the session high on a negative turn (red, lean short). Prior lines are
@@ -21,18 +31,24 @@
 // is a window rooted in ON that flips in RTH — that anchors to the ON extreme, handled
 // for free because get_retroactive_vwap() sums the buffer across 0630.
 indicator("PB Trend Regime Change", shorttitle = "⬟ TRC", overlay = true, max_polylines_count = 100, max_labels_count = 500, max_lines_count = 500)
-import paddyinpdx/PBUtilsLib/108 as utils
+import paddyinpdx/PBUtilsLib/109 as utils
 
 g_det = "Trend Change Detection"
-lookback     = input.int(20, "Lookback (dots)", minval = 2, group = g_det, tooltip = "Size of the rolling window (in dots) the bias vote is measured over. The bias flips to whichever color holds at least the Stability Threshold % of these N dots, gated by the 3-dot confirm. Larger = steadier/slower; smaller = more responsive/noisier.")
-stabilityPct = input.int(60, "Lookback Stability Threshold %", minval = 50, maxval = 100, step = 1, group = g_det, tooltip = "The rolling-window vote threshold: the bias flips to a color once it holds at least this share of the last `lookback` dots (gated by the 3-dot confirm). Yellow/flat dots are neutral — they count toward neither, so they dilute the count and raise the bar. Hysteresis: once flipped, the opposite color must itself reach this share to flip back. e.g. 60% of 20 = 12 same-color dots.")
+lookback     = input.int(20, "Lookback (dots)", minval = 2, group = g_det, tooltip = "Size of the rolling window (in dots) the bias VOTE is measured over — the never-stuck fallback path. The vote flips to whichever color holds at least the Stability Threshold % of these N dots, gated by the 3-dot confirm. Larger = steadier/slower; smaller = more responsive/noisier. (The consecutive-run fast path and the cross-session gap path flip independently of this window.)")
+stabilityPct = input.int(55, "Lookback Stability Threshold %", minval = 50, maxval = 100, step = 1, group = g_det, tooltip = "The rolling-window vote threshold: the bias flips to a color once it holds at least this share of the last `lookback` dots (gated by the 3-dot confirm). Yellow/flat dots are neutral — they count toward neither, so they dilute the count and raise the bar. Hysteresis: once flipped, the opposite color must itself reach this share to flip back. e.g. 55% of 20 = 11 same-color dots. A clean run of 'Fast-path consecutive dots' flips before this vote fills — this vote is the slower, scatter-tolerant fallback.")
 slopeThresh  = input.float(0.05, "1m 200 SMA Slope Color Threshold", minval = 0.0, group = g_det, tooltip = "Dot color: green (rising), red (falling), yellow (flat). Higher = more bars classified flat. Mirrors the threshold in PB Moving Averages.")
-confirmCandleDir = input.bool(false, "Confirming candle must close in new direction", group = g_det, tooltip = "Require the confirming candle's body to match the flip — green (close > open) for a long, red (close < open) for a short.")
+confirmCandleDir = input.bool(true, "Confirming candle must close in new direction", group = g_det, tooltip = "Require the confirming candle's body to match the flip — green (close > open) for a long, red (close < open) for a short.")
+confirmRun   = input.int(6, "Fast-path consecutive dots", minval = 3, group = g_det, tooltip = "Fast path on top of the rolling-window vote: flip as soon as this many of the most-recent dots are the new color IN A ROW, without waiting for the slower 'N of Lookback' vote to fill. A clean run is a truer regime change than a scattered majority, so it flips earlier. STRICT — any yellow or opposite dot resets the run. Keep this comfortably above a normal 3-dot pullback (≈6-10) to avoid false flips, and ≤ Lookback. The window vote stays as the never-stuck fallback.")
+cooldownMin  = input.int(30, "Re-entry cooldown (min)", minval = 0, group = g_det, tooltip = "After any fire (a regime flip OR a re-entry), suppress the next same-direction RE-ENTRY for this many minutes. When price keeps failing the AVWAP and closing back in the bias direction, this throttles those emergence re-fires to once per window (marker + alert + gauge re-entry all gated). Regime flips themselves are NOT cooled — only the in-regime re-entries. 0 = no cooldown.")
 // Confirmation is always the 3 most-recent dots of the new color (hardcoded by design).
 confirmBars  = 3
 
+g_gap = "Cross-Session Gap"
+gapResetEnabled = input.bool(true, "Force bias in gap direction on a session-open gap", group = g_gap, tooltip = "Highest-priority flip path: on the first bar of a new session segment (ON 1500-0630 / RTH 0630-1500), if price opened more than the threshold away from the prior bar's close, set the bias in the gap's direction immediately — gap up = bullish, gap down = bearish — regardless of the prior regime. Catches the weekend gap (Sunday's ON reopen vs Friday's close) and large news gaps at a session open; near-silent on continuous nightly/morning rollovers. Bypasses hysteresis and re-anchors fresh, since a gap of this size invalidates the pre-gap context.")
+gapResetPts = input.float(50, "Min gap size (pts)", minval = 0, step = 5, group = g_gap, tooltip = "Minimum |open − prior close| at a session boundary to count as a cross-session gap and force the bias in the gap direction. Tune on-chart for the instrument (default 50 ≈ a meaningful MNQ weekend gap).")
+
 g_rev = "Early Reversal Confirm"
-earlyReclaimEnabled = input.bool(true, "Early flip on 200 SMA reclaim", group = g_rev, tooltip = "Adds an EARLY flip path on top of the rolling-window vote: when price closes back across the 1m 200 SMA (the dots' own line) by the ATR buffer below, with the most-recent dot(s) already the new color, the bias flips immediately instead of waiting for the vote to fill. The responsive path for a genuine reversal (and for a gap that opens across the line); the window vote stays as the no-stuck fallback. Off = pure window vote only.")
+earlyReclaimEnabled = input.bool(false, "Early flip on 200 SMA reclaim", group = g_rev, tooltip = "Optional flip path: when price closes back across the 1m 200 SMA (the dots' own line) by the ATR buffer below, with the most-recent dot(s) already the new color, the bias flips immediately instead of waiting for the vote to fill. DEFAULT OFF — superseded by the run fast-path + cross-session gap path, which now catch the timely clean reversals. The residue this path adds is low-quality: on the gauge, enabling it adds ~15% more setups at ~half the avg Setup Quality (≈1.5 vs ≈2.8) for only ~3% more P&L, and tightening its dots/buffer didn't separate the good reclaims from the chop. Toggle on only to A/B. Run fast-path, window vote, and gap path all still flip with this off.")
 earlyReclaimDots = input.int(1, "Reclaim confirming dots", minval = 1, maxval = 10, group = g_rev, tooltip = "How many of the most-recent dots must already be the new color for an early reclaim flip. 1 (default, the recommended lean) = price reclaims the SMA and the current dot agrees, keeping the flip marker on a new-color dot. Higher = require more slope agreement (safer, but later — and may rarely fire, since the 1m 200 SMA slope lags a reclaim).")
 earlyAtrLen = input.int(10, "Reclaim buffer ATR length", minval = 1, group = g_rev, tooltip = "ATR length (in 5m bars) for the reclaim buffer.")
 earlyAtrMult = input.float(0.5, "Reclaim buffer ATR multiplier", minval = 0.0, step = 0.1, group = g_rev, tooltip = "Anti-whipsaw buffer: price must close beyond the 200 SMA by this many ATRs to count as a reclaim, so price grazing the line doesn't flip the bias. buffer = mult × ATR(length). 0 = any close across the line counts (no buffer).")
@@ -139,6 +155,15 @@ segChanged = seg != seg[1]
 var int trendDir = 0
 var int priorG   = 0
 var int priorR   = 0
+
+// Start time of the currently-active regime, so a flip can report how long the regime it
+// just ended lasted. na until the first flip.
+var int regimeStartTime = na
+
+// Time of the last fire — a regime flip OR an emergence re-entry. The re-entry cooldown
+// measures against this so repeated AVWAP fail/recover re-fires are throttled. Emergences
+// are always the active-regime direction, as is the flip that set it, so one anchor suffices.
+var int lastFireTime = na
 
 // Pending-confirmation state: a setup whose confirming candle failed the body-direction
 // check waits here until a later candle closes beyond it (while the dots hold) or the
@@ -279,8 +304,22 @@ if isFiveMin and barstate.isconfirmed
     negFire = false
     bool  flipViaPending = false
     bool  flipViaReclaim = false
+    bool  flipViaRun     = false
+    bool  flipViaGap     = false
+    int   flipRunLen     = na
     float flipTrigger    = na
-    if bar_index >= lookback + confirmBars
+
+    // Gap path (highest priority): a cross-session gap forces the bias in the gap's
+    // direction, bypassing hysteresis and the window — a gap of this size makes the
+    // pre-gap regime stale, so we re-anchor fresh on whichever way it gapped.
+    [gapDir, gapPts] = utils.session_gap(gapResetPts)
+    if gapResetEnabled and gapDir != "none"
+        posFire := gapDir == "up"
+        negFire := gapDir == "down"
+        flipViaGap := true
+        pendDir := 0
+
+    if not flipViaGap and bar_index >= lookback + confirmBars
         bool allGreen = true
         bool allRed   = true
         for i = 0 to confirmBars - 1
@@ -298,6 +337,22 @@ if isFiveMin and barstate.isconfirmed
         priorG := wg
         priorR := wr
 
+        // Consecutive same-color run at the most-recent end (strict — any yellow or
+        // opposite dot stops the count). Powers the run fast-path: a clean run is a
+        // truer regime change than a scattered majority, so it flips before the vote fills.
+        int greenRun = 0
+        for i = 0 to lookback - 1
+            if dotDir[i] == 1
+                greenRun += 1
+            else
+                break
+        int redRun = 0
+        for i = 0 to lookback - 1
+            if dotDir[i] == -1
+                redRun += 1
+            else
+                break
+
         // Early-confirm dot agreement: the most-recent earlyReclaimDots dots already the new color.
         bool earlyGreen = true
         bool earlyRed   = true
@@ -305,20 +360,24 @@ if isFiveMin and barstate.isconfirmed
             earlyGreen := earlyGreen and dotDir[i] == 1
             earlyRed   := earlyRed and dotDir[i] == -1
 
-        // Two flip paths, OR'd (trendDir hysteresis on both — opposite regime required to flip):
+        // Three flip paths, OR'd (trendDir hysteresis on all three — opposite regime required):
+        //   run   — confirmRun new-color dots IN A ROW. The fast, clean-trend path; flips before
+        //           the vote fills. A run can't form from a scattered majority, so it rejects chop.
         //   vote  — the rolling window holds ≥ need (stabilityPct) of the new color, gated by the
-        //           3-dot confirm. Robust/no-whipsaw but late (waits for the count to fill); also
-        //           the no-stuck fallback.
+        //           3-dot confirm. Tolerates scattered accumulation; the never-stuck fallback (late).
         //   early — price reclaims the 200 SMA by the ATR buffer with the dot(s) already turned.
         //           Fires at the visible reclaim event, so a genuine reversal (or a gap that opens
         //           across the line) flips immediately instead of waiting for the vote. Buffer +
         //           dot agreement + hysteresis are what keep it from whipsawing on the line.
+        // (The gap path above outranks all three and bypasses hysteresis.)
+        runLong    = greenRun >= confirmRun
+        runShort   = redRun >= confirmRun
         voteLong   = allGreen and wg >= need
         voteShort  = allRed and wr >= need
         earlyLong  = earlyReclaimEnabled and reclaimedUp and earlyGreen
         earlyShort = earlyReclaimEnabled and reclaimedDn and earlyRed
-        posSetup = trendDir != 1 and (voteLong or earlyLong)
-        negSetup = trendDir != -1 and (voteShort or earlyShort)
+        posSetup = trendDir != 1 and (runLong or voteLong or earlyLong)
+        negSetup = trendDir != -1 and (runShort or voteShort or earlyShort)
         posBodyOk = not confirmCandleDir or close > open
         negBodyOk = not confirmCandleDir or close < open
 
@@ -351,7 +410,10 @@ if isFiveMin and barstate.isconfirmed
             if posSetup
                 if posBodyOk
                     posFire := true
-                    flipViaReclaim := earlyLong and not voteLong
+                    flipViaRun := runLong
+                    flipViaReclaim := earlyLong and not voteLong and not runLong
+                    if runLong
+                        flipRunLen := greenRun
                 else
                     pendDir := 1
                     pendHigh := high
@@ -360,19 +422,24 @@ if isFiveMin and barstate.isconfirmed
             else if negSetup
                 if negBodyOk
                     negFire := true
-                    flipViaReclaim := earlyShort and not voteShort
+                    flipViaRun := runShort
+                    flipViaReclaim := earlyShort and not voteShort and not runShort
+                    if runShort
+                        flipRunLen := redRun
                 else
                     pendDir := -1
                     pendLow := low
                     if enableLogging
                         log.info(">>> PENDING short set — confirm body not red (c=" + str.tostring(close, format.mintick) + " o=" + str.tostring(open, format.mintick) + "), need close < " + str.tostring(low, format.mintick) + " bar=" + str.tostring(bar_index))
 
-        if posFire
-            trendDir := 1
-        else if negFire
-            trendDir := -1
         if enableLogging and logVerbose
             log.info(">>> WINDOW g=" + str.tostring(wg) + " r=" + str.tostring(wr) + " y=" + str.tostring(lookback - wg - wr) + " need=" + str.tostring(need) + " confirm=" + (allGreen ? "GREEN" : allRed ? "RED" : "none") + " trend=" + regimeName(trendDir) + " bar=" + str.tostring(bar_index))
+
+    // trendDir set for every fire path — the gap path above and run/vote/early in the window block.
+    if posFire
+        trendDir := 1
+    else if negFire
+        trendDir := -1
 
     if enableLogging and segChanged and not na(seg[1])
         log.info(">>> SEGMENT " + segName(seg[1]) + " -> " + segName(seg) + " reset anchors  time=" + str.format_time(time, "MM-dd HH:mm", "America/Los_Angeles") + " bar=" + str.tostring(bar_index) + " low=" + str.tostring(low, format.mintick) + " high=" + str.tostring(high, format.mintick))
@@ -419,13 +486,23 @@ if isFiveMin and barstate.isconfirmed
             liveId := na
 
         swingMode = useSwingAnchor and (posFire ? not na(lastSwingLowBar) : not na(lastSwingHighBar))
+        endedDir = actDir
         actDir := posFire ? 1 : -1
         int aBar = swingMode ? (posFire ? lastSwingLowBar : lastSwingHighBar) : (posFire ? (useOn ? onLowBar : segLowBar) : (useOn ? onHighBar : segHighBar))
         float aPrice = swingMode ? (posFire ? lastSwingLowPrice : lastSwingHighPrice) : (posFire ? (useOn ? onLow : segLow) : (useOn ? onHigh : segHigh))
         actAnchorBar := aBar
         actPts := anchor_curve(actAnchorBar)
         trcTvid = utils.generate_tvid()
-        flipTip = flipViaReclaim ? "Early reversal — price reclaimed the 1m 200 SMA by ≥ the ATR buffer with the dot(s) already turned, so the bias flipped at the reclaim instead of waiting for the rolling-window vote to fill." : flipViaPending ? "Delayed confirmation — the 3-dot setup formed, but the confirming candle's body was the wrong direction, so it waited (while the dots held) until a candle closed beyond the non-confirming candle at " + str.tostring(flipTrigger, format.mintick) + ". That's why this marker sits several dots past the setup." : "Confirmed on the 3rd dot."
+        voteCount = posFire ? priorG : priorR
+        flipTip = flipViaGap ? "Gap flip — price opened " + str.tostring(gapPts, "#.#") + " pts " + gapDir + " across the session break (≥ the " + str.tostring(gapResetPts, "#.#") + " pt threshold), so the bias was set " + (posFire ? "bullish" : "bearish") + " immediately, overriding the prior regime." : flipViaReclaim ? "Early reversal — price reclaimed the 1m 200 SMA by ≥ the ATR buffer with the dot(s) already turned, so the bias flipped at the reclaim instead of waiting for the rolling-window vote to fill." : flipViaPending ? "Delayed confirmation — the 3-dot setup formed, but the confirming candle's body was the wrong direction, so it waited (while the dots held) until a candle closed beyond the non-confirming candle at " + str.tostring(flipTrigger, format.mintick) + ". That's why this marker sits several dots past the setup." : flipViaRun ? "Clean run — " + str.tostring(flipRunLen) + " new-color dots in a row hit the fast-path threshold (" + str.tostring(confirmRun) + "), flipping early instead of waiting for the rolling-window vote to fill." : voteCount > confirmBars ? "Window vote — the rolling window reached " + str.tostring(voteCount) + "/" + str.tostring(lookback) + " same-color dots (need " + str.tostring(need) + "), gated by the 3-dot confirm. The marker sits where the vote filled, which is why it's several dots past the first confirming dot." : "Confirmed on the 3rd dot."
+        if not na(endedDir) and not na(regimeStartTime)
+            durMin = int((time - regimeStartTime) / 60000)
+            hh = int(durMin / 60)
+            mm = int(durMin % 60)
+            durStr = str.tostring(hh) + "h " + str.tostring(mm) + "m"
+            flipTip := flipTip + " Ended " + (endedDir == 1 ? "bull" : "bear") + " regime that lasted " + durStr + "."
+        regimeStartTime := time
+        lastFireTime := time
         flipDir = posFire ? 1 : -1
         // Via-pending flips are lower-conviction (delayed confirmation) — same glyph, 50% faded.
         flipCol = flipViaPending ? color.new(utils.status_color(false, flipDir), 50) : utils.status_color(false, flipDir)
@@ -438,7 +515,7 @@ if isFiveMin and barstate.isconfirmed
         line.new(bar_index, posFire ? low : high, aBar, aPrice, xloc = xloc.bar_index, color = color.new(color.gray, 30), style = line.style_dotted, width = 2)
 
         if enableLogging
-            log.info(">>> TREND FLIP " + (posFire ? "POSITIVE lean LONG (lime)" : "NEGATIVE lean SHORT (red)") + "  tvid=" + trcTvid + " confirm=" + str.tostring(confirmBars) + (posFire ? " green" : " red") + (flipViaPending ? " viaPending(trigger=" + str.tostring(flipTrigger, format.mintick) + ")" : "") + (flipViaReclaim ? " viaReclaim(dist=" + str.tostring(distFromSma, "#.#") + " buf=" + str.tostring(reclaimBuf, "#.#") + ")" : "") + " window g=" + str.tostring(priorG) + " r=" + str.tostring(priorR) + " y=" + str.tostring(lookback - priorG - priorR) + "/" + str.tostring(lookback) + " need=" + str.tostring(need) + " windowStartSeg=" + segName(windowStartSeg) + " nowSeg=" + segName(seg) + " crossSession=" + str.tostring(useOn) + " | anchorMode=" + (swingMode ? "swing" : "session") + " anchorSeg=" + segName(useOn ? 1 : seg) + " anchorBar=" + str.tostring(actAnchorBar) + " (" + str.tostring(bar_index - actAnchorBar) + " bars back) extreme=" + str.tostring(aPrice, format.mintick) + " avwap=" + str.tostring(retro_vwap(actAnchorBar), format.mintick) + " confirmDot=" + str.tostring(sma200, format.mintick) + " seedPts=" + str.tostring(array.size(actPts)) + "  time=" + str.format_time(time, "MM-dd HH:mm", "America/Los_Angeles"))
+            log.info(">>> TREND FLIP " + (posFire ? "POSITIVE lean LONG (lime)" : "NEGATIVE lean SHORT (red)") + "  tvid=" + trcTvid + " confirm=" + str.tostring(confirmBars) + (posFire ? " green" : " red") + (flipViaGap ? " viaGap(" + gapDir + " " + str.tostring(gapPts, "#.#") + "pts)" : "") + (flipViaRun ? " viaRun(len=" + str.tostring(flipRunLen) + "/" + str.tostring(confirmRun) + ")" : "") + (flipViaPending ? " viaPending(trigger=" + str.tostring(flipTrigger, format.mintick) + ")" : "") + (flipViaReclaim ? " viaReclaim(dist=" + str.tostring(distFromSma, "#.#") + " buf=" + str.tostring(reclaimBuf, "#.#") + ")" : "") + " window g=" + str.tostring(priorG) + " r=" + str.tostring(priorR) + " y=" + str.tostring(lookback - priorG - priorR) + "/" + str.tostring(lookback) + " need=" + str.tostring(need) + " windowStartSeg=" + segName(windowStartSeg) + " nowSeg=" + segName(seg) + " crossSession=" + str.tostring(useOn) + " | anchorMode=" + (swingMode ? "swing" : "session") + " anchorSeg=" + segName(useOn ? 1 : seg) + " anchorBar=" + str.tostring(actAnchorBar) + " (" + str.tostring(bar_index - actAnchorBar) + " bars back) extreme=" + str.tostring(aPrice, format.mintick) + " avwap=" + str.tostring(retro_vwap(actAnchorBar), format.mintick) + " confirmDot=" + str.tostring(sma200, format.mintick) + " seedPts=" + str.tostring(array.size(actPts)) + "  time=" + str.format_time(time, "MM-dd HH:mm", "America/Los_Angeles"))
 
         // Emit the TRC alert (Keryx: TTS + Priority-1 push + Alerts page). The TVID above
         // is shared by the alert payload and the gauge trade so the rows correlate.
@@ -536,24 +613,32 @@ fill(avwapAnchorP, highBoundP, color = biasFailing and actDir == -1 ? grayFill :
 // Guarded on actDir unchanged so a flip can't masquerade as an emergence.
 emergedLong  = isFiveMin and barstate.isconfirmed and not biasFailing and biasFailing[1] and actDir == 1 and actDir == actDir[1]
 emergedShort = isFiveMin and barstate.isconfirmed and not biasFailing and biasFailing[1] and actDir == -1 and actDir == actDir[1]
+// Re-entry cooldown: throttle repeated same-direction emergence re-fires to once per
+// cooldownMin (measured against the last flip or re-entry). 0 = no throttle. A fire stamps
+// the anchor; suppressed ones draw no marker, fire no alert, and open no gauge trade.
+reentryReady = cooldownMin == 0 or na(lastFireTime) or (time - lastFireTime) >= cooldownMin * 60000
+emFireLong  = emergedLong and reentryReady
+emFireShort = emergedShort and reentryReady
+if emFireLong or emFireShort
+    lastFireTime := time
 // Emergence re-entries are lower-conviction than a regime flip — same ⬟ glyph, 50% faded.
-if emergedLong
+if emFireLong
     f_alert_marker(1, color.new(utils.status_color(false, 1), 50), "TRC re-entry (emergence, long)", true)
-if emergedShort
+if emFireShort
     f_alert_marker(-1, color.new(utils.status_color(false, -1), 50), "TRC re-entry (emergence, short)", true)
 
 // Re-entry alert: same TRC payload as a regime flip, fired on the emergence
 // triangle (price reclaiming the AVWAP in the active bias direction).
-if alertOnEmergence and (emergedLong or emergedShort)
+if alertOnEmergence and (emFireLong or emFireShort)
     emTvid = utils.generate_tvid()
-    emMsg = "TRC|" + emTvid + "|" + syminfo.ticker + "|" + (emergedLong ? "bullish" : "bearish") + "|" + str.tostring(close, format.mintick) + "|re-entry"
+    emMsg = "TRC|" + emTvid + "|" + syminfo.ticker + "|" + (emFireLong ? "bullish" : "bearish") + "|" + str.tostring(close, format.mintick) + "|re-entry"
     alert(emMsg, alert.freq_once_per_bar_close)
     utils.log_trade_alert(use_csv_logging, "All", 0, 0, emMsg)
 
 // Optional second entry path: open a gauge trade on an emergence triangle when flat
 // (re-entry in the bias direction after the original trade closed during the gray).
-if openOnEmergence and runGauge and not fridayFlat and g.dir == 0 and (emergedLong or emergedShort)
-    edir = emergedLong ? 1 : -1
+if openOnEmergence and runGauge and not fridayFlat and g.dir == 0 and (emFireLong or emFireShort)
+    edir = emFireLong ? 1 : -1
     if (edir == 1 ? allowLongGauge : allowShortGauge) and openOk(edir)
         etvid = utils.generate_tvid()
         g.open(edir, close, bar_index, time_close, etvid, etvid, "TRC", false, slPoints, showGaugeVisuals)
@@ -588,7 +673,7 @@ if barstate.islast and not isFiveMin
 varip string _lastInitDump = na
 if barstate.islast and enableLogging
     if isFiveMin
-        initDump = ">>> SCRIPT RUN INIT runStartedAt=" + runStartIso + " latestBar=" + str.format_time(time, "yyyy-MM-dd HH:mm:ss", "America/Los_Angeles") + " bar=" + str.tostring(bar_index) + " ticker=" + syminfo.ticker + " tf=" + timeframe.period + " | lookback=" + str.tostring(lookback) + " confirmBars=" + str.tostring(confirmBars) + " stabilityPct=" + str.tostring(stabilityPct) + " need=" + str.tostring(need) + " slopeThresh=" + str.tostring(slopeThresh, "#.###") + " anchorFrom=" + anchorMode + (useSwingAnchor ? "/" + str.tostring(pivotLen) : "") + " | trend=" + regimeName(trendDir) + " window g=" + str.tostring(priorG) + " r=" + str.tostring(priorR) + " y=" + str.tostring(lookback - priorG - priorR) + " seg=" + segName(seg) + " | active=" + biasName(actDir) + " anchorBar=" + str.tostring(actAnchorBar) + (na(actAnchorBar) ? "" : " avwap=" + str.tostring(retro_vwap(actAnchorBar), format.mintick)) + " | segLow=" + str.tostring(segLow, format.mintick) + " segHigh=" + str.tostring(segHigh, format.mintick) + " onLow=" + str.tostring(onLow, format.mintick) + " onHigh=" + str.tostring(onHigh, format.mintick) + " buf=" + str.tostring(array.size(idxBuf))
+        initDump = ">>> SCRIPT RUN INIT runStartedAt=" + runStartIso + " latestBar=" + str.format_time(time, "yyyy-MM-dd HH:mm:ss", "America/Los_Angeles") + " bar=" + str.tostring(bar_index) + " ticker=" + syminfo.ticker + " tf=" + timeframe.period + " | lookback=" + str.tostring(lookback) + " confirmBars=" + str.tostring(confirmBars) + " confirmRun=" + str.tostring(confirmRun) + " cooldownMin=" + str.tostring(cooldownMin) + " stabilityPct=" + str.tostring(stabilityPct) + " need=" + str.tostring(need) + " gapReset=" + (gapResetEnabled ? str.tostring(gapResetPts, "#.#") + "pts" : "off") + " slopeThresh=" + str.tostring(slopeThresh, "#.###") + " anchorFrom=" + anchorMode + (useSwingAnchor ? "/" + str.tostring(pivotLen) : "") + " | trend=" + regimeName(trendDir) + " window g=" + str.tostring(priorG) + " r=" + str.tostring(priorR) + " y=" + str.tostring(lookback - priorG - priorR) + " seg=" + segName(seg) + " | active=" + biasName(actDir) + " anchorBar=" + str.tostring(actAnchorBar) + (na(actAnchorBar) ? "" : " avwap=" + str.tostring(retro_vwap(actAnchorBar), format.mintick)) + " | segLow=" + str.tostring(segLow, format.mintick) + " segHigh=" + str.tostring(segHigh, format.mintick) + " onLow=" + str.tostring(onLow, format.mintick) + " onHigh=" + str.tostring(onHigh, format.mintick) + " buf=" + str.tostring(array.size(idxBuf))
         if initDump != _lastInitDump
             log.info(initDump)
             _lastInitDump := initDump
