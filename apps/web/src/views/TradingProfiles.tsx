@@ -39,7 +39,7 @@ import type {
   TakeProfitSettings,
   TimeWindow,
 } from '@/types/profile'
-import { Check, ChevronDown, Copy, Info, Play, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Copy, Info, Play, Plus, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -1248,6 +1248,34 @@ function EmaTagDetection(
   return (
     <div className='space-y-2 border-t pt-3'>
       <div className='text-sm font-semibold text-muted-foreground'>Detection</div>
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className='inline-flex items-center gap-1.5 text-xs text-orange-500 cursor-help'>
+              <AlertTriangle size={13} className='shrink-0' />
+              Do not use backtest setting overrides for these — edit + re-prime instead
+            </span>
+          </TooltipTrigger>
+          <TooltipContent
+            side='top'
+            className='max-w-xs bg-blue-600 text-white border-blue-600 text-xs'
+          >
+            <span className='flex items-start gap-1.5'>
+              <AlertTriangle size={13} className='shrink-0 mt-0.5' />
+              <span>
+                These EMATAG <strong>detection</strong>{' '}
+                dials are baked into the primed alert batch, so a backtest{' '}
+                <code>settings_override</code>{' '}
+                on them is silently ignored — a backfill backtest replays alerts primed from THIS
+                profile. To test a different value, change it here, save, then re-prime via{' '}
+                <code>/backfill-ematag</code>{' '}
+                before backtesting. (The Regime Gate below is exempt — it's a qualify-time filter
+                that does respond to overrides.)
+              </span>
+            </span>
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
       {EMATAG_DETECTION_FIELDS.map((f) => (
         <div key={f.key} className='flex items-center gap-2'>
           <Label

@@ -1,5 +1,5 @@
 //@version=6
-import paddyinpdx/PBUtilsLib/99 as utils
+import paddyinpdx/PBUtilsLib/108 as utils
 indicator('PB Pivot Reversal', shorttitle = '⬆ Pivot Reversal', overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500)
 
 // ============================================================================
@@ -42,7 +42,7 @@ alertOnPending    = input.bool(true, 'Fire pending alert on setup', group = 'Rev
 // bar — the single-candle form of the sweep-and-reject thesis, distinct from the
 // frozen-base break confirm. Step 1 is chart-only (★ marker + Pine log): no webhook,
 // no TTS, no Keryx wiring — deliberately rare because it requires a real swept level.
-enableRejCandle = input.bool(true, 'Mark single-bar rejection candles (shooting star / hammer)', group = 'Rejection Candle (SFP)', tooltip = 'On the bar that first sweeps a fresh HTF pivot, mark it when the bar is itself a rejection candle closing back through the swept level: shooting star at a swept high (short bias), hammer at a swept low (long bias). Chart marker + log only for now — no alert.')
+enableRejCandle = input.bool(true, 'Mark rejection / engulfing candles at swept pivot (★)', group = 'Rejection Candle (SFP)', tooltip = 'Add the ★ confluence badge to a reversal-fire marker when the firing bar is also a sweep-and-reject candle at the swept HTF pivot: a single-bar rejection (shooting star at a swept high / hammer at a swept low) OR a two-bar engulfing reclaim (bearish engulf at a swept high / bullish engulf at a swept low). Requires the rejection/engulf to land on the SAME bar as the reversal fire.')
 kRejTailRatio   = input.float(0.60, 'Min Rejection Wick / Range', minval = 0.40, maxval = 0.95, step = 0.05, group = 'Rejection Candle (SFP)', tooltip = 'The rejection wick (upper for a shooting star, lower for a hammer) must be at least this fraction of the bar range. Higher = a more dominant wick.')
 kRejMaxBody     = input.float(0.33, 'Max Body / Range', minval = 0.10, maxval = 0.60, step = 0.05, group = 'Rejection Candle (SFP)', tooltip = 'Body (|close−open|) must be at most this fraction of the bar range — keeps the body small relative to the rejection wick.')
 kRejMaxOppWick  = input.float(0.20, 'Max Opposite Wick / Range', minval = 0.0, maxval = 0.50, step = 0.05, group = 'Rejection Candle (SFP)', tooltip = 'The NON-rejection wick (lower for a shooting star, upper for a hammer) must be at most this fraction of the bar range — keeps the candle clean / one-sided.')
@@ -115,7 +115,7 @@ htfSweptExtraMs  = 3 * timeframe.in_seconds() * 1000
 // status_color). pivot = arrow-heavy ⬆/⬇ large, lane 4; outcome stays on the gauge chip.
 var array<label> almMarkers = array.new<label>()
 var markerCfg = utils.marker_cfg("pivot", "⬆", "⬇", size.large, sweepTfInput == timeframe.period ? "" : (sweepTfInput == '60' ? '1H' : '4H'))
-f_alert_marker(int dir, color statusCol, string tip, bool show) => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers)
+f_alert_marker(int dir, color statusCol, string tip, bool show, string starMsg = "") => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers, "", starMsg)
 
 // Market structure — global scope so the ta.* inside market_structure + ta.atr
 // run on every bar (the kernel block below is gated by barstate.isconfirmed, which would
@@ -468,6 +468,8 @@ float sweepBullPrice = na
 float sweepBearPrice = na
 bool  rejStarFire    = false
 bool  rejHammerFire  = false
+bool  engBullFire    = false
+bool  engBearFire    = false
 if barstate.isconfirmed
     if not visualOnly
         // Native chart-bar pass (replaces the sub-bar loop).
@@ -545,6 +547,13 @@ if barstate.isconfirmed
             isStarGeo   = rejRange > 0 and rejUpWick >= kRejTailRatio * rejRange and rejBody <= kRejMaxBody * rejRange and rejLoWick <= kRejMaxOppWick * rejRange and rejUpWick >= rejMinWickPts
             isHammerGeo = rejRange > 0 and rejLoWick >= kRejTailRatio * rejRange and rejBody <= kRejMaxBody * rejRange and rejUpWick <= kRejMaxOppWick * rejRange and rejLoWick >= rejMinWickPts
 
+            // ---- Two-bar engulfing geometry (the other reclaim shape) ----
+            // Bullish engulf = an up bar whose body fully covers the prior down bar's
+            // body (long bias at a swept low); bearish engulf = mirror at a swept high.
+            // OR'd with the single-bar rejection shape into the same-bar ★ below.
+            isBullEngulfGeo = bClose > open and close[1] < open[1] and open <= close[1] and bClose >= open[1]
+            isBearEngulfGeo = bClose < open and close[1] > open[1] and open >= close[1] and bClose <= open[1]
+
             // ---- 1m-granular breach detection over the HTF pool ----
             // Each unswept pivot fires its raw sweep exactly once (first 1m bar
             // that reaches it) and arms the frozen-base-break setup on the swept
@@ -585,6 +594,12 @@ if barstate.isconfirmed
                             if enableRejCandle and not p.is_high and isHammerGeo and (not requireRejClose or bClose > p.price) and not rejHammerFire
                                 rejHammerFire := true
                                 rlog('>>> REJ CANDLE hammer @ swept low level=' + str.tostring(p.price, '#.##') + ' loWick=' + str.tostring(rejLoWick, '#.#') + ' body=' + str.tostring(rejBody, '#.#'))
+                            if enableRejCandle and p.is_high and isBearEngulfGeo and (not requireRejClose or bClose < p.price) and not engBearFire
+                                engBearFire := true
+                                rlog('>>> ENGULF bearish @ swept high level=' + str.tostring(p.price, '#.##') + ' body=' + str.tostring(rejBody, '#.#'))
+                            if enableRejCandle and not p.is_high and isBullEngulfGeo and (not requireRejClose or bClose > p.price) and not engBullFire
+                                engBullFire := true
+                                rlog('>>> ENGULF bullish @ swept low level=' + str.tostring(p.price, '#.##') + ' body=' + str.tostring(rejBody, '#.#'))
                             // -- §9: the sweep arms the frozen-base-break setup directly --
                             // The sweep opens the setup window (OmPhase 1, built in the ARM
                             // block below); the break fires it. A fresh, more-extreme sweep
@@ -700,7 +715,8 @@ if barstate.isconfirmed
                     bullExtremeLine := line.new(bar_index, bullState.alertExtreme, bar_index + 1, bullState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
                     if showOutcomeMarkers
                         bullTip = 'Long @ ' + str.tostring(bullState.alertEntry, '#.##') + '  (HTFPVTSWP ' + htfLabel + ')\nswept pivot ' + str.tostring(bullSetupSwept, '#.##') + '  ·  stop ' + str.tostring(bullState.alertExtreme, '#.##') + '\n' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE)
-                        f_alert_marker(1, utils.status_color(false, 1), bullTip, showOutcomeMarkers)
+                        bullStarMsg = rejHammerFire and engBullFire ? 'Hammer + bullish engulfing at swept pivot' : rejHammerFire ? 'Hammer at swept pivot' : engBullFire ? 'Bullish engulfing at swept pivot' : ''
+                        f_alert_marker(1, utils.status_color(false, 1), bullTip, showOutcomeMarkers, bullStarMsg)
                         bullOmLabel := na
                     bullEpisodeLine := f_fire_line(bullEpisodeLine, upcol)
                     array.push(omPendIds, bullAlertId)
@@ -749,7 +765,8 @@ if barstate.isconfirmed
                     bearExtremeLine := line.new(bar_index, bearState.alertExtreme, bar_index + 1, bearState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
                     if showOutcomeMarkers
                         bearTip = 'Short @ ' + str.tostring(bearState.alertEntry, '#.##') + '  (HTFPVTSWP ' + htfLabel + ')\nswept pivot ' + str.tostring(bearSetupSwept, '#.##') + '  ·  stop ' + str.tostring(bearState.alertExtreme, '#.##') + '\n' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE)
-                        f_alert_marker(-1, utils.status_color(false, -1), bearTip, showOutcomeMarkers)
+                        bearStarMsg = rejStarFire and engBearFire ? 'Shooting star + bearish engulfing at swept pivot' : rejStarFire ? 'Shooting star at swept pivot' : engBearFire ? 'Bearish engulfing at swept pivot' : ''
+                        f_alert_marker(-1, utils.status_color(false, -1), bearTip, showOutcomeMarkers, bearStarMsg)
                         bearOmLabel := na
                     bearEpisodeLine := f_fire_line(bearEpisodeLine, dncol)
                     array.push(omPendIds, bearAlertId)
@@ -797,6 +814,10 @@ if barstate.isconfirmed
                         bearEntryLine := f_del_line(bearEntryLine)
                         bearExtremeLine := f_del_line(bearExtremeLine)
                         bearOmPhase := 0
+
+            // First-hour measurement — every confirmed bar, slot-independent (lib tick_h1).
+            // 108 decoupled this from check_exit, so it must be called explicitly.
+            g.tick_h1(bHigh, bLow, bClose)
 
 // ============================================================================
 // SHARED CONFIRM LEVEL (pending confirm visuals + status table)
@@ -992,11 +1013,9 @@ if showTable and barstate.islast and not visualOnly
 plot(sweepBullPrice, 'Pivot Sweep Bull', color.lime, display = display.data_window)
 plot(sweepBearPrice, 'Pivot Sweep Bear', color.red, display = display.data_window)
 
-// Single-bar SFP rejection candles — shooting star at a swept pivot high (short bias,
-// ★ above) / hammer at a swept pivot low (long bias, ★ below). Chart-only heads-up
-// (step 1, no webhook). Distinct from the △/▽ outcome markers + 🧹 swept-pivot labels.
-plotchar(rejStarFire,   'Shooting Star (swept high)', '★', location.abovebar, color.new(color.red, 0),  size = size.tiny, display = display.all - display.price_scale)
-plotchar(rejHammerFire, 'Hammer (swept low)',         '★', location.belowbar, color.new(color.lime, 0), size = size.tiny, display = display.all - display.price_scale)
+// Single-bar SFP rejection candles (shooting star at a swept high / hammer at a swept low)
+// no longer draw a standalone ★ — the star now appears ONLY as the confluence badge on a
+// reversal fire that lands on the same bar (rejHammerFire/rejStarFire → f_alert_marker starMsg).
 
 // ============================================================================
 // HISTORICAL ALERTS — optional second table, newest-first, last 20 confirms.

@@ -162,6 +162,12 @@ async def run_backtest(
 
     # Build config snapshot, preserving the original override for UI re-display
     snapshot = run_config.model_dump()
+    # Persist the request-level guard-bypass dimensions so a run that replayed a
+    # stale/overridden EMATAG batch is diagnosable after the fact (the EMATAG prime
+    # guard no-ops on non-backfill origin or force_stale_ematag — without these on
+    # the snapshot, "how did this pass the guard?" is unanswerable).
+    snapshot["_alert_origin"] = body.alert_origin
+    snapshot["_force_stale_ematag"] = body.force_stale_ematag
     effective_override: dict[str, JsonValue] = {}
     if body.settings_override:
         effective_override = deep_merge(

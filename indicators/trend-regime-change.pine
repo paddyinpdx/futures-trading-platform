@@ -21,7 +21,7 @@
 // is a window rooted in ON that flips in RTH — that anchors to the ON extreme, handled
 // for free because get_retroactive_vwap() sums the buffer across 0630.
 indicator("PB Trend Regime Change", shorttitle = "⬟ TRC", overlay = true, max_polylines_count = 100, max_labels_count = 500, max_lines_count = 500)
-import paddyinpdx/PBUtilsLib/99 as utils
+import paddyinpdx/PBUtilsLib/108 as utils
 
 g_det = "Trend Change Detection"
 lookback     = input.int(20, "Lookback (dots)", minval = 2, group = g_det, tooltip = "Size of the rolling window (in dots) the bias vote is measured over. The bias flips to whichever color holds at least the Stability Threshold % of these N dots, gated by the 3-dot confirm. Larger = steadier/slower; smaller = more responsive/noisier.")
@@ -64,6 +64,7 @@ runGauge = showGaugeSummary or showGaugeVisuals
 
 g_alert = "Alerts"
 alertOnEmergence = input.bool(false, "Alert on re-entry (emergence) triangles", group = g_alert, tooltip = "When on, emit a TRC alert (TTS + Priority-1 push + Alerts page) on each emergence triangle — price reclaiming the AVWAP after a failing stretch, a re-entry in the active bias direction. The regime-flip alert always fires; this adds the in-regime re-entries. Default off.")
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group = g_alert, tooltip = "When on, every TRC alert (each regime flip, plus the re-entry emergences when those are enabled above) is also written to Pine Logs in the Keryx CSV backfill format, so a history window can be ingested into Keryx.")
 
 g_dbg = "Debug"
 enableLogging = input.bool(false, "Debug Logging", group = g_dbg, tooltip = "Emit log.info on each meaningful transition — session reset, trend flip (with window counts, anchor, AVWAP, cross-session verdict), bias failing/recovered, prior-line freeze, and a script-run init dump. Read it in the Pine Logs panel.")
@@ -269,6 +270,11 @@ if isFiveMin and barstate.isconfirmed
             if enableLogging
                 log.info(gauge_close_str(gct))
 
+    // First-hour measurement — runs EVERY confirmed bar (not slot-gated) so each setup's
+    // setup-quality window spans its full 12 bars regardless of when its trade exits.
+    if runGauge
+        g.tick_h1(high, low, close)
+
     posFire = false
     negFire = false
     bool  flipViaPending = false
@@ -436,7 +442,9 @@ if isFiveMin and barstate.isconfirmed
 
         // Emit the TRC alert (Keryx: TTS + Priority-1 push + Alerts page). The TVID above
         // is shared by the alert payload and the gauge trade so the rows correlate.
-        alert("TRC|" + trcTvid + "|" + syminfo.ticker + "|" + (posFire ? "bullish" : "bearish") + "|" + str.tostring(close, format.mintick) + "|initial", alert.freq_once_per_bar_close)
+        trcMsg = "TRC|" + trcTvid + "|" + syminfo.ticker + "|" + (posFire ? "bullish" : "bearish") + "|" + str.tostring(close, format.mintick) + "|initial"
+        alert(trcMsg, alert.freq_once_per_bar_close)
+        utils.log_trade_alert(use_csv_logging, "All", 0, 0, trcMsg)
 
         newDir = posFire ? 1 : -1
         if runGauge and not fridayFlat and (newDir == 1 ? allowLongGauge : allowShortGauge)
@@ -538,7 +546,9 @@ if emergedShort
 // triangle (price reclaiming the AVWAP in the active bias direction).
 if alertOnEmergence and (emergedLong or emergedShort)
     emTvid = utils.generate_tvid()
-    alert("TRC|" + emTvid + "|" + syminfo.ticker + "|" + (emergedLong ? "bullish" : "bearish") + "|" + str.tostring(close, format.mintick) + "|re-entry", alert.freq_once_per_bar_close)
+    emMsg = "TRC|" + emTvid + "|" + syminfo.ticker + "|" + (emergedLong ? "bullish" : "bearish") + "|" + str.tostring(close, format.mintick) + "|re-entry"
+    alert(emMsg, alert.freq_once_per_bar_close)
+    utils.log_trade_alert(use_csv_logging, "All", 0, 0, emMsg)
 
 // Optional second entry path: open a gauge trade on an emergence triangle when flat
 // (re-entry in the bias direction after the original trade closed during the gray).

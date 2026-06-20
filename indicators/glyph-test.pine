@@ -19,6 +19,15 @@ bandGap    = input.float(80, "Bottom band: gap below anchor (pts)", minval = 0, 
 candleBottomExtra = input.float(5, "At-candle: extra gap below low (pts)", minval = 0, step = 1)
 stackGap   = input.float(40, "Latest-candle stack spacing (pts)", minval = 5, step = 5)
 
+// TF + star embellishment (the live alert_marker model): TF rides the RIGHT, star mirrored
+// LEFT, same height. Dodge the fat arrowhead — bullish/long (head up) sits at the base
+// (down-off), bearish/short (head down) rides up (up-off).
+showTfStar = input.bool(true, "TF + star: show on each glyph", group = "TF / Star")
+tfText     = input.string("1H", "TF label", group = "TF / Star")
+tfXoff     = input.int(1, "TF/star: bars right (star mirrors left)", minval = 0, group = "TF / Star")
+tfUpOff    = input.float(12, "Up offset — bearish/short (pts)", step = 1, group = "TF / Star")
+tfDownOff  = input.float(0, "Base offset — bullish/long (pts)", step = 1, group = "TF / Star")
+
 bgcolor(color.white)
 // Session low = REGULAR-session (09:30–16:00 ET) low, held overnight, reset each RTH open
 // (the full daily low would include the Globex overnight, which sits well below RTH).
@@ -35,6 +44,14 @@ var table gTbl = na
 f_lab(int x, float y, string txt, color tc, string sz, string tip) =>
     l = label.new(x, y, txt, yloc = yloc.price, color = na, textcolor = tc, style = label.style_none, size = sz, tooltip = tip)
     array.push(gLabels, l)
+
+// TF (right) + star (mirrored left) at one height, dodging the fat arrowhead: long/up sits at
+// the base (tfDownOff), short/down rides up (tfUpOff). isLong picks the height; tf is the label.
+f_embellish(int x, float yg, bool isLong, color col, string tf) =>
+    if showTfStar
+        ly = isLong ? tfDownOff : tfUpOff
+        f_lab(x + tfXoff, yg + ly, tf, col, size.tiny, "TF " + tf)
+        f_lab(x - tfXoff, yg + ly, "★", col, size.tiny, "star")
 
 if barstate.islast
     // Clear the prior draw so the strip re-seats on scroll/zoom (viewport changes recalc this).
@@ -83,7 +100,9 @@ if barstate.islast
         cg = array.get(cOff, i)
         if atCandle
             f_lab(bar_index, high + cg + k * stackGap, array.get(below, i), color.red, array.get(bSize, i), nm + " short")
+            f_embellish(bar_index, high + cg + k * stackGap, false, color.red, tfText)
             f_lab(bar_index, low - cg - candleBottomExtra - k * stackGap, array.get(above, i), color.lime, array.get(aSize, i), nm + " long")
+            f_embellish(bar_index, low - cg - candleBottomExtra - k * stackGap, true, color.lime, tfText)
         if bottom
             f_lab(bar_index, loRef - bandGap - k * stackGap + array.get(vOff, i), array.get(above, i), color.lime, array.get(aSize, i), nm)
 
@@ -96,9 +115,22 @@ if barstate.islast
         cg = array.get(cOff, i)
         if atCandle
             f_lab(bx, high[off] + cg, array.get(below, i), color.red, array.get(bSize, i), nm + " short")
+            f_embellish(bx, high[off] + cg, false, color.red, tfText)
             f_lab(bx, low[off] - cg - candleBottomExtra, array.get(above, i), color.lime, array.get(aSize, i), nm + " long")
+            f_embellish(bx, low[off] - cg - candleBottomExtra, true, color.lime, tfText)
         if bottom
             f_lab(bx, loRef - bandGap + array.get(vOff, i), array.get(above, i), color.lime, array.get(aSize, i), nm)
+
+    // ---- Dedicated 4H STARRED reversal samples: the real composite (arrow + 4H TF + ★) ----
+    if atCandle
+        f_lab(bar_index - 20, low[20] - 15 - candleBottomExtra, "⬆", color.lime, size.large, "pivot 4H bull reversal ★")
+        f_embellish(bar_index - 20, low[20] - 15 - candleBottomExtra, true, color.lime, "4H")
+        f_lab(bar_index - 25, high[25] + 15, "⬇", color.red, size.large, "pivot 4H bear reversal ★")
+        f_embellish(bar_index - 25, high[25] + 15, false, color.red, "4H")
+        f_lab(bar_index - 30, low[30] - 15 - candleBottomExtra, "↥", color.lime, size.huge, "fvg 4H bull reversal ★")
+        f_embellish(bar_index - 30, low[30] - 15 - candleBottomExtra, true, color.lime, "4H")
+        f_lab(bar_index - 35, high[35] + 15, "↧", color.red, size.huge, "fvg 4H bear reversal ★")
+        f_embellish(bar_index - 35, high[35] + 15, false, color.red, "4H")
 
     usedCount = 0
     for i = 0 to array.size(useFor) - 1

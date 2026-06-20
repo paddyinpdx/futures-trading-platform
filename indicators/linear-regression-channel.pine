@@ -2,7 +2,7 @@
 // © LonesomeTheBlue (linreg channel base) — reversal kernel + restructure by PB
 
 //@version=6
-import paddyinpdx/PBUtilsLib/99 as utils
+import paddyinpdx/PBUtilsLib/108 as utils
 indicator('PB Linear Regression Channel', shorttitle = '⮝ LRC', overlay = true, max_bars_back = 5000, max_lines_count = 300, max_labels_count = 300)
 
 // ============================================================================
@@ -64,6 +64,21 @@ showTradeVisuals = input.bool(false, 'Show trade-alert visuals (triangles / line
 showTradeSummary = input.bool(false, 'Show trade summary (P&L / win rate / exits)', group = 'Display', tooltip = 'Render the trade summary (P&L / win-rate / exit tally / peak-survival) + the 20 worst trades at the top of the status table (one combined table). Same block fvg renders for FVGREV.')
 countManageableAsScratch = input.bool(true, 'Count losses as scratches that I could have managed', group = 'Display', tooltip = 'When on (default), a manageable give-back loss — a stop-out that was in profit during your awake hours (05:59–21:59 PT) and that failed while you were awake (a loss while asleep is legit) — books as a $0 SCRATCH instead of a loss: out of P&L (assumed break-even under hand management), into the S bucket in the win/loss tally. The close chip turns yellow, marking where it would have ended unmanaged. Off = count it as a normal loss (chip not recolored). Win-rate % is unchanged (scratches sit in its denominator); P&L + W/S/L are what move.')
 
+
+// ---- Length Advisory ----
+// `len` regresses the 1H SOURCE channel, which the determinism rebuild reproduces
+// identically on every chart TF — so this nudge reads the same whether you are on
+// the 5m alerting chart or any visual instance. Nothing auto-adjusts: a SUGGESTED
+// length is derived from the recent directional efficiency of the source closes,
+// and when it diverges from the active Length for several source bars a passive
+// top-center banner appears. You decide whether to change the input + re-create
+// the alert. Low priority by design — no push, no TTS, no Keryx delivery.
+showLenAdvisory   = input.bool(true, 'Show length advisory banner', group = 'Length Advisory', tooltip = 'Passive consider-adjusting-Length nudge. When recent price action implies a materially different LRC Length than the one set, a banner appears top-center. Nothing changes automatically — you edit Length and re-create the alert if you agree.')
+lenAdvErWindow    = input.int(100, 'Efficiency window (source bars)', minval = 10, group = 'Length Advisory', tooltip = 'How many CLOSED source-TF bars the Kaufman efficiency ratio reads to gauge how trend-dominated the current window is. High efficiency (clean one-way move) suggests a longer Length so the channel is not dominated by the impulse; choppy maps to the lower bound.')
+lenAdvMinLen      = input.int(100, 'Suggested length — min', minval = 10, group = 'Length Advisory', tooltip = 'Lower bound of the suggested-Length band (choppy/ranging efficiency maps here).')
+lenAdvMaxLen      = input.int(200, 'Suggested length — max', minval = 10, group = 'Length Advisory', tooltip = 'Upper bound of the suggested-Length band (strong-trend efficiency maps here).')
+lenAdvThreshPct   = input.float(20, 'Nudge threshold (% difference)', minval = 1, step = 1, group = 'Length Advisory', tooltip = 'The banner only appears once the suggested Length differs from the active Length by at least this percent. Keeps the nudge conservative so it stays trustworthy.')
+lenAdvPersistBars = input.int(5, 'Persist for (source bars)', minval = 1, group = 'Length Advisory', tooltip = 'The divergence must hold for this many consecutive CLOSED source bars before the banner shows (debounce / hysteresis). Prevents flicker on a single noisy bar.')
 
 // ---- Logging ----
 enableLogging = input.bool(false, 'Debug Logging', group = 'Logging', tooltip = 'Emit log.info on every reversal state transition (tag→arm, setup, confirm, invalidate, slope-reject). Use the Pine Logs panel to see why a setup did or did not confirm.')
@@ -162,6 +177,21 @@ f_lin_channel(array<float> a, int chanLen) =>
         d := math.sqrt(ss / n)
     [yOld, yNew, d, sl]
 
+// Kaufman efficiency ratio over CLOSED source closes (index 0 = most recent):
+// |netChange| / Σ|barChange| ∈ [0,1]. 1 = perfectly directional, 0 = pure chop.
+// Drives the length advisory's suggested Length — a trend-dominated window maps
+// toward the longer end so the channel is not swamped by a single impulse leg.
+f_efficiency_ratio(array<float> a, int w) =>
+    n = math.min(w, array.size(a))
+    float er = na
+    if n >= 2
+        change = math.abs(array.get(a, 0) - array.get(a, n - 1))
+        float vol = 0.0
+        for i = 0 to n - 2
+            vol := vol + math.abs(array.get(a, i) - array.get(a, i + 1))
+        er := vol > 0 ? change / vol : 0.0
+    er
+
 [srcIsNew, srcH0, srcL0, srcC0, srcOpenT0, srcCurH, srcCurL, srcCurC, srcCurOpenT] = utils.f_htf_bar(srcTfInput)
 // Rolling len-deep history of CLOSED source-bar `src` (index 0 = most recent) —
 // push the just-closed bar's `src` (src[1] on the period roll) each new source bar.
@@ -174,6 +204,22 @@ if srcIsNew and not na(srcH0)
 srcTime = srcCurOpenT
 srcSecs = timeframe.in_seconds(srcTfInput)
 isNewSrcBar = srcIsNew and not na(srcH0)
+
+// ============================================================================
+// LENGTH ADVISORY — passive suggested-Length tracker (banner rendered at EOF).
+// ============================================================================
+// Recompute only on a closed source bar (the suggestion cannot move intra-source-
+// bar) and count how many consecutive source bars the suggestion has stayed
+// materially apart from the active `len`. Nothing here changes `len` — it only
+// recommends. Same 1H source on every chart TF → identical nudge everywhere.
+var int suggestedLen = na
+var int lenAdvStreak  = 0
+if isNewSrcBar
+    er = f_efficiency_ratio(srcCloses, lenAdvErWindow)
+    if not na(er)
+        suggestedLen := int(math.round(lenAdvMinLen + er * (lenAdvMaxLen - lenAdvMinLen)))
+        divergent = math.abs(suggestedLen - len) / float(len) * 100.0 >= lenAdvThreshPct
+        lenAdvStreak := divergent ? lenAdvStreak + 1 : 0
 
 // ============================================================================
 // CHANNEL VISUALS — anchored by bar_time so they render on a 1m chart.
@@ -704,6 +750,10 @@ if barstate.isconfirmed
                     tSlLine := f_del_line(tSlLine)
                     tTpLine := f_del_line(tTpLine)
 
+            // First-hour measurement — every confirmed bar, slot-independent (lib tick_h1).
+            // 108 decoupled this from check_exit, so it must be called explicitly.
+            g.tick_h1(bHigh, bLow, bClose)
+
 // ============================================================================
 // SHARED CONFIRM-LEVEL + EMA STREAK (pending confirm visuals + status table)
 // ============================================================================
@@ -918,6 +968,24 @@ var table htfNoticeTable = na
 if notOnFiveMin and barstate.islast
     htfNoticeTable := table.new(position.bottom_left, 1, 1, bgcolor = color.new(color.gray, 10), frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
     table.cell(htfNoticeTable, 0, 0, 'LRC reversals run on the 5m chart.\nSwitch to 5m for live σ/Σ markers + history.', text_color = color.white, text_size = size.normal)
+
+// ============================================================================
+// LENGTH ADVISORY BANNER — passive top-center "consider adjusting Length" nudge.
+// ============================================================================
+// Same 1H-source computation on every chart TF, so it reads identically whether
+// you are on the 5m alerting chart or any visual instance. NOT gated by visualOnly
+// (the channel + suggestion exist on all TFs). Deleted + redrawn each last bar.
+var table lenAdvTable = na
+lenAdvShow = showLenAdvisory and not na(suggestedLen) and lenAdvStreak >= lenAdvPersistBars
+if barstate.islast
+    if not na(lenAdvTable)
+        table.delete(lenAdvTable)
+        lenAdvTable := na
+    if lenAdvShow
+        adjWord = suggestedLen > len ? 'lengthen' : 'shorten'
+        msg = '⚙ Consider Length ≈ ' + str.tostring(suggestedLen) + '  (current ' + str.tostring(len) + ', ' + adjWord + ')\nUpdate the Length input + re-create the alert if you agree.'
+        lenAdvTable := table.new(position.top_center, 1, 1, bgcolor = color.new(color.orange, 10), frame_color = color.orange, frame_width = 2, border_color = color.orange, border_width = 1)
+        table.cell(lenAdvTable, 0, 0, msg, text_color = color.black, text_size = size.normal)
 
 // ============================================================================
 // HEARTBEAT — 1m-compatible (06:30 PT bar close, Mon-Fri).

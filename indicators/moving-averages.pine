@@ -37,8 +37,10 @@ var ema_hourly_8_color = color.new(#b39ddb, 0)
 
 // Chart minutes via in_seconds() (NOT timeframe.multiplier, which reports 1 for a 1H chart
 // — same as 1m — and would leak the 5m EMAs onto 1H). Matches the hourly/5DMA gates below.
+// Visible on sub-hourly intraday charts (1/5/15/30m) — matches the 15m-MA window below;
+// 1H+ still excluded so the LTF MAs never leak onto an hourly+ chart.
 chart_min_5m = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
-show_5m_mas = timeframe.isseconds or chart_min_5m == 1 or chart_min_5m == 5
+show_5m_mas = timeframe.isseconds or chart_min_5m == 1 or chart_min_5m == 5 or chart_min_5m == 15 or chart_min_5m == 30
 // LTF MA master toggle gates the 5m 8/21 EMA + 1m 200 SMA (the 1m 50 SMA keeps its own).
 show_ltf_mas = show_5m_mas and input_show_ltf_mas
 
