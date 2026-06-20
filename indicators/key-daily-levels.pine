@@ -60,6 +60,7 @@ if barstate.isfirst
 is_initial_balance_period() => not na(time_close(timeframe.period, "0630-0730", time_zone))
 is_london_close() => not na(time_close(timeframe.period, "0745-0830", time_zone))
 is_avoid_trading_period() => not na(time_close(timeframe.period, "0900-1030", time_zone))
+is_asleep() => not na(time_close(timeframe.period, "2200-0600", time_zone))
 
 [_hour_tz, _minute_tz] = utils.current_hour_and_minute()
 is_on = utils.is_on_session()
@@ -68,6 +69,7 @@ is_ext = utils.is_ext_session()
 is_london_close = is_london_close()
 is_initial_balance_period = is_initial_balance_period()
 is_avoid_trading_period = is_avoid_trading_period()
+is_asleep = is_asleep()
 is_futures = utils.is_futures()
 is_settlement_time = utils.is_settlement_time()
 // HTF chart guard — on 1H+ timeframes, hide all horizontal lines and most labels for
@@ -78,6 +80,7 @@ is_htf_chart = timeframe.in_seconds() >= 3600
 // Background default colors
 var BG_TRANSPARENCY = 90
 var color on_color = color.new(#2962FF, BG_TRANSPARENCY)
+var color asleep_color = color.new(color.purple, BG_TRANSPARENCY)
 var color rth_color = color.new(color.green, BG_TRANSPARENCY)
 var color ext_color = color.new(#FF9800, BG_TRANSPARENCY)
 var color initial_balance_color = color.new(color.purple, BG_TRANSPARENCY)
@@ -116,6 +119,7 @@ new_initial_balance = not is_initial_balance_period[1] and is_initial_balance_pe
 new_london_close = not is_london_close[1] and is_london_close
 new_avoid_trading_period = not is_avoid_trading_period[1] and is_avoid_trading_period
 new_ext = not is_ext[1] and is_ext
+new_asleep = not is_asleep[1] and is_asleep
 new_session = new_on or new_rth or new_ext
 
 // Session color based on current time
@@ -159,6 +163,7 @@ var rth = Session.new()
 var array<SessionHighLow> rth_history = array.new<SessionHighLow>()
 
 var on = Session.new()
+var asleep = Session.new()
 var ib = Session.new()
 var lc = Session.new()
 var at = Session.new()
@@ -172,6 +177,11 @@ if new_on
     on.close := close
     on.hb_curr := calculate_halfback(high, low)
     on.high_low_box := create_session_box(bar_index, high, bar_index, low, na, session_color)
+
+if new_asleep
+    asleep.high_curr := high
+    asleep.low_curr := low
+    asleep.high_low_box := create_session_box(bar_index, high, bar_index, low, na, asleep_color)
 
 if new_rth
     rth.bar_index_start := bar_index
@@ -306,6 +316,13 @@ if is_on
     on.high_low_box.set_top(on.high_curr)
     on.high_low_box.set_bottom(on.low_curr)
     on.high_low_box.set_right(bar_index)
+
+if is_asleep
+    asleep.high_curr := math.max(high, nz(asleep.high_curr, high))
+    asleep.low_curr := math.min(low, nz(asleep.low_curr, low))
+    asleep.high_low_box.set_top(asleep.high_curr)
+    asleep.high_low_box.set_bottom(asleep.low_curr)
+    asleep.high_low_box.set_right(bar_index)
 
 if is_rth and (timeframe.isseconds or timeframe.isminutes)
     rth.open := nz(rth.open, open)
