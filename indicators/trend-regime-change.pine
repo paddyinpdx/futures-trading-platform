@@ -31,7 +31,7 @@
 // is a window rooted in ON that flips in RTH — that anchors to the ON extreme, handled
 // for free because get_retroactive_vwap() sums the buffer across 0630.
 indicator("PB Trend Regime Change", shorttitle = "⬟ TRC", overlay = true, max_polylines_count = 100, max_labels_count = 500, max_lines_count = 500)
-import paddyinpdx/PBUtilsLib/109 as utils
+import paddyinpdx/PBUtilsLib/110 as utils
 
 g_det = "Trend Change Detection"
 lookback     = input.int(20, "Lookback (dots)", minval = 2, group = g_det, tooltip = "Size of the rolling window (in dots) the bias VOTE is measured over — the never-stuck fallback path. The vote flips to whichever color holds at least the Stability Threshold % of these N dots, gated by the 3-dot confirm. Larger = steadier/slower; smaller = more responsive/noisier. (The consecutive-run fast path and the cross-session gap path flip independently of this window.)")
@@ -70,7 +70,7 @@ maxSameDirExtPts = input.float(165, "Max same dir extension to open trade (pts)"
 
 showBiasLabel    = input.bool(true, "Show bias label (top center)", group = "Display", tooltip = "Top-center 🐂 BULLISH / 🐻 BEARISH / ⚖️ NEUTRAL label reflecting the current trend regime — same style as PB Weekly Structure's bias label.")
 showSma          = input.bool(true, "Show 1m 200 SMA dots", group = "Display")
-showGaugeVisuals = input.bool(false, "Show trade visuals (lines / chips)", group = "Display", tooltip = "Draw each simulated trade's open->close dotted line and signed-pts chip.")
+showGaugeVisuals = input.bool(false, "Show trade lines and chips", group = "Display", tooltip = "Draw each simulated trade's open->close dotted line and signed-pts chip. The regime-flip glyphs are always on; this only adds the trade-layer lines/chips.")
 showGaugeSummary = input.bool(false, "Show summary (P&L / win rate / exits)", group = "Display", tooltip = "Render the summary table: P&L, win rate, SL/TP, exit tally, peak-MFE survival, recent winners and worst trades.")
 countManageableAsScratch = input.bool(true, "Count losses as scratches that I could have managed", group = "Display", tooltip = "Re-score losers that had an awake-hours (05:59-21:59 PT) moment at/above breakeven as $0 scratches (overnight-underwater ones as the wake-up cut), modeling a present operator. Off = raw mechanical P&L.")
 
@@ -576,7 +576,7 @@ if isFiveMin and barstate.islast and array.size(actPts) >= 2
     // failing side (below a long/lime AVWAP, above a short/red one).
     wrongSideVwap = actDir == 1 ? close < lastPt.price : close > lastPt.price
     avwapTxt = (wrongSideVwap ? "⚠️ " : "") + "TRC AVWAP from " + (actDir == 1 ? "🐂 " : "🐻 ") + "regime change pivot"
-    avwapLbl := label.new(lastPt.index + 2, lastPt.price, avwapTxt, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
+    avwapLbl := label.new(lastPt.index + 1, lastPt.price, avwapTxt, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
 
 // Wrong-side shading: when a confirmed bar closes on the failing side of the active
 // line (below a long/lime line, above a short/red line) the bias is failing, so the

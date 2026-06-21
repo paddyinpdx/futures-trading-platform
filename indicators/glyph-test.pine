@@ -17,7 +17,20 @@ onlyUsed   = input.bool(true, "Only show in-service glyphs")
 anchorMode = input.string("Visible bottom", "Band anchor", options = ["Visible bottom", "Session low"])
 bandGap    = input.float(80, "Bottom band: gap below anchor (pts)", minval = 0, step = 10)
 candleBottomExtra = input.float(5, "At-candle: extra gap below low (pts)", minval = 0, step = 1)
-stackGap   = input.float(40, "Latest-candle stack spacing (pts)", minval = 5, step = 5)
+stackGap   = input.float(20, "Latest-candle stack spacing (pts @ baseline TF)", minval = 5, step = 5)
+
+// TF-scaled stack spacing prototype (porting target: utils.pine marker_cfg laneStep).
+// effStackGap = stackGap + bumpPts × ((chartTF − baselineTF) / bumpStep) — a linear
+// additive bump (default +5pt per 30m above the 5m base). Load on 1m/5m/15m/1H to tune,
+// then lift the chosen base + bump into marker_cfg.
+grpTf        = "Stack TF Scale"
+tfScaleStack = input.bool(true, "TF-scale stack spacing", group = grpTf, tooltip = "ON: spacing grows linearly with chart TF (+bump per step above the baseline). OFF: use the fixed 'Latest-candle stack spacing' as-is.")
+stackBaseTf  = input.string("5", "Baseline TF (min)", options = ["1", "5", "15"], group = grpTf, tooltip = "TF at which spacing equals the raw base; the linear bump is measured from here.")
+bumpPts      = input.float(5, "Bump per TF step (pts)", minval = 0, step = 1, group = grpTf, tooltip = "Points added per TF step above the baseline. Default 5pt per 30m.")
+bumpStepMin  = input.float(30, "TF step size (min)", minval = 1, step = 5, group = grpTf, tooltip = "TF increment one bump covers. Default 30m → +5pt every 30m of chart TF.")
+baselineMin  = str.tonumber(stackBaseTf)
+chartMin     = timeframe.in_seconds() / 60.0
+effStackGap  = tfScaleStack ? math.max(5.0, stackGap + bumpPts * ((chartMin - baselineMin) / bumpStepMin)) : stackGap
 
 // TF + star embellishment (the live alert_marker model): TF rides the RIGHT, star mirrored
 // LEFT, same height. Dodge the fat arrowhead — bullish/long (head up) sits at the base
@@ -40,6 +53,7 @@ else if sessInRth
 
 var array<label> gLabels = array.new<label>()
 var table gTbl = na
+var table tfInfo = na
 
 f_lab(int x, float y, string txt, color tc, string sz, string tip) =>
     l = label.new(x, y, txt, yloc = yloc.price, color = na, textcolor = tc, style = label.style_none, size = sz, tooltip = tip)
@@ -99,12 +113,12 @@ if barstate.islast
         nm = array.get(name, i)
         cg = array.get(cOff, i)
         if atCandle
-            f_lab(bar_index, high + cg + k * stackGap, array.get(below, i), color.red, array.get(bSize, i), nm + " short")
-            f_embellish(bar_index, high + cg + k * stackGap, false, color.red, tfText)
-            f_lab(bar_index, low - cg - candleBottomExtra - k * stackGap, array.get(above, i), color.lime, array.get(aSize, i), nm + " long")
-            f_embellish(bar_index, low - cg - candleBottomExtra - k * stackGap, true, color.lime, tfText)
+            f_lab(bar_index, high + cg + k * effStackGap, array.get(below, i), color.red, array.get(bSize, i), nm + " short")
+            f_embellish(bar_index, high + cg + k * effStackGap, false, color.red, tfText)
+            f_lab(bar_index, low - cg - candleBottomExtra - k * effStackGap, array.get(above, i), color.lime, array.get(aSize, i), nm + " long")
+            f_embellish(bar_index, low - cg - candleBottomExtra - k * effStackGap, true, color.lime, tfText)
         if bottom
-            f_lab(bar_index, loRef - bandGap - k * stackGap + array.get(vOff, i), array.get(above, i), color.lime, array.get(aSize, i), nm)
+            f_lab(bar_index, loRef - bandGap - k * effStackGap + array.get(vOff, i), array.get(above, i), color.lime, array.get(aSize, i), nm)
 
     // OLDER candles: ONE symbol each. Band = single row.
     for k = 0 to n - 1
@@ -162,3 +176,11 @@ if barstate.islast
             table.cell(gTbl, 5, r, str.tostring(array.get(vOff, i)), text_color = color.gray, text_size = size.normal)
             table.cell(gTbl, 6, r, str.tostring(array.get(cOff, i)), text_color = color.gray, text_size = size.normal)
             table.cell(gTbl, 7, r, array.get(useFor, i), text_color = color.new(color.green, 0), text_size = size.normal)
+
+    // Live spacing readout — what the current chart TF resolves to, so the formula is
+    // legible while tuning across 1m/5m/15m/1H. Port the winning base+exp into marker_cfg.
+    tfInfoTxt = "TF " + timeframe.period + "  ·  stack " + str.tostring(effStackGap, "#.#") + "pt  " +
+         (tfScaleStack ? "(" + str.tostring(stackGap, "#") + "@" + stackBaseTf + "m +" + str.tostring(bumpPts, "#") + "/" + str.tostring(bumpStepMin, "#") + "m)" : "(fixed)")
+    if na(tfInfo)
+        tfInfo := table.new(position.top_right, 1, 1, bgcolor = color.new(color.black, 80), frame_color = color.gray, frame_width = 1)
+    table.cell(tfInfo, 0, 0, tfInfoTxt, text_color = color.white, text_size = size.normal)

@@ -1,5 +1,5 @@
 //@version=6
-import paddyinpdx/PBUtilsLib/108 as utils
+import paddyinpdx/PBUtilsLib/110 as utils
 indicator('PB Pivot Reversal', shorttitle = '⬆ Pivot Reversal', overlay = true, max_bars_back = 5000, max_lines_count = 500, max_labels_count = 500)
 
 // ============================================================================
@@ -73,8 +73,7 @@ showTable         = input.bool(false, 'Show Status Table', group = 'Display')
 tablePosInput     = input.string('Top Right', 'Main Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Display')
 showHistAlerts = input.bool(false, 'Show Historical Alerts', group = 'Display', tooltip = 'Add a second table listing the last 20 confirmed HTFPVTSWP reversals (time · direction@entry · TVID), newest first. Meant for the 1m chart, where the reversal feed is complete — the history is incomplete/unreliable on 1H+ charts for the same reason the outcome markers are (the 1m sub-bar feed is truncated above 1m).')
 histTablePosInput = input.string('Bottom Right', 'History Table Position', options = ['Top Left', 'Top Center', 'Top Right', 'Middle Left', 'Middle Center', 'Middle Right', 'Bottom Left', 'Bottom Center', 'Bottom Right'], group = 'Display')
-showOutcomeMarkers = input.bool(true, 'Show Outcome Markers', group = 'Display', tooltip = 'Per-sweep episode visuals at the swept-pivot level: a triangle marker + a dotted line through the pivot, plus a P&L $ at close. Hover a marker to read its episode log (every lifecycle line — what happened and why it did/didn\'t fire).')
-showTradeVisuals = input.bool(false, 'Show trade-alert visuals (triangles / lines / chips)', group = 'Display', tooltip = 'Draw the simulated HTFPVTSWP trades: active entry/SL/TP lines plus the dotted open-to-close line and signed-pts chip per closed trade. The ▲/▼ outcome markers are the detection layer; this is the trade layer.')
+showTradeVisuals = input.bool(false, 'Show trade lines and chips', group = 'Display', tooltip = 'Draw the simulated HTFPVTSWP trades: active entry/SL/TP lines plus the dotted open-to-close line and signed-pts chip per closed trade. The ▲/▼ sweep-episode glyphs (detection layer) are always on; this only adds the trade-layer lines/chips.')
 showTradeSummary = input.bool(false, 'Show trade summary (P&L / win rate / exits)', group = 'Display', tooltip = 'Render the trade summary (P&L / win-rate / exit tally / peak-survival) + a 20-trade list at the top of the status table (one combined table). The list mode is set by "Trade list" below. Same block fvg / LRC render.')
 countManageableAsScratch = input.bool(true, 'Count losses as scratches that I could have managed', group = 'Display', tooltip = 'When on (default), a manageable give-back loss — a stop-out that was in profit during your awake hours (05:59–21:59 PT) and that failed while you were awake (a loss while asleep is legit) — books as a $0 SCRATCH instead of a loss: out of P&L (assumed break-even under hand management), into the S bucket in the win/loss tally. The close chip turns yellow, marking where it would have ended unmanaged. Off = count it as a normal loss (chip not recolored). Win-rate % is unchanged (scratches sit in its denominator); P&L + W/S/L are what move.')
 tradeListInput   = input.string('Worst (losers)', 'Trade list', options = ['Worst (losers)', 'Recent winners'], group = 'Display', tooltip = 'Which 20 trades to list under the summary (mutually exclusive). "Worst (losers)" = the 20 lowest-pts trades, most-recent-first (red header). "Recent winners" = the 20 most-recent profitable trades, recency-ordered — NOT the biggest wins (green header).')
@@ -387,9 +386,8 @@ var label bullPendingLbl = na
 
 // Outcome markers — one per direction, born at ARM, mutated in place as the
 // setup resolves. `*OmPhase`: 0 = none/resolved, 1 = triggered (armed, pre-
-// confirm), 2 = confirmed/MFE-watch. Tracked INDEPENDENT of showOutcomeMarkers
-// because it gates arming (one setup per episode). See
-// feedback_reversal_outcome_markers.
+// confirm), 2 = confirmed/MFE-watch. Tracks episode arming (one setup per episode).
+// See feedback_reversal_outcome_markers.
 var label bearOmLabel   = na
 var int   bearOmPhase   = 0
 var label bullOmLabel   = na
@@ -646,11 +644,10 @@ if barstate.isconfirmed
                 bearSetupArmBar      := bar_index
                 bearOmPhase   := 1
                 bearArmDeadline   := bTime + sweepWindowMs
-                if showOutcomeMarkers
-                    if bearArmReanchor
-                        bearEpisodeLine := f_del_line(bearEpisodeLine)
-                    bearOmLabel := na
-                    bearEpisodeLine := line.new(bar_index, bearArmPivot, bar_index + 1, bearArmPivot, color = color.new(dncol, 40), width = 2, style = line.style_dotted, extend = extend.right)
+                if bearArmReanchor
+                    bearEpisodeLine := f_del_line(bearEpisodeLine)
+                bearOmLabel := na
+                bearEpisodeLine := line.new(bar_index, bearArmPivot, bar_index + 1, bearArmPivot, color = color.new(dncol, 40), width = 2, style = line.style_dotted, extend = extend.right)
                 bearEpisodeLog := ev(na, bearOmLabel, '>>> ' + 'ARM' + ' bear at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' pivot=' + fp(bearArmPivot) + ' cap=' + fp(bearFar) + ' lookExtreme=' + fp(bearSetupLookExtreme), bearEpisodeId)
             if bullArmNow
                 bullArmReanchor = bullOmPhase == 1
@@ -674,11 +671,10 @@ if barstate.isconfirmed
                 bullSetupArmBar      := bar_index
                 bullOmPhase   := 1
                 bullArmDeadline   := bTime + sweepWindowMs
-                if showOutcomeMarkers
-                    if bullArmReanchor
-                        bullEpisodeLine := f_del_line(bullEpisodeLine)
-                    bullOmLabel := na
-                    bullEpisodeLine := line.new(bar_index, bullArmPivot, bar_index + 1, bullArmPivot, color = color.new(upcol, 40), width = 2, style = line.style_dotted, extend = extend.right)
+                if bullArmReanchor
+                    bullEpisodeLine := f_del_line(bullEpisodeLine)
+                bullOmLabel := na
+                bullEpisodeLine := line.new(bar_index, bullArmPivot, bar_index + 1, bullArmPivot, color = color.new(upcol, 40), width = 2, style = line.style_dotted, extend = extend.right)
                 bullEpisodeLog := ev(na, bullOmLabel, '>>> ' + 'ARM' + ' bull at ' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE) + ' pivot=' + fp(bullArmPivot) + ' cap=' + fp(bullFar) + ' lookExtreme=' + fp(bullSetupLookExtreme), bullEpisodeId)
 
             // ---- BULL trigger (pivot-low sweep → long) ----
@@ -713,11 +709,10 @@ if barstate.isconfirmed
                     bullExtremeLine := f_del_line(bullExtremeLine)
                     bullEntryLine := line.new(bar_index, bullState.alertEntry, bar_index + 1, bullState.alertEntry, color = upcol, width = 2, extend = extend.right)
                     bullExtremeLine := line.new(bar_index, bullState.alertExtreme, bar_index + 1, bullState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
-                    if showOutcomeMarkers
-                        bullTip = 'Long @ ' + str.tostring(bullState.alertEntry, '#.##') + '  (HTFPVTSWP ' + htfLabel + ')\nswept pivot ' + str.tostring(bullSetupSwept, '#.##') + '  ·  stop ' + str.tostring(bullState.alertExtreme, '#.##') + '\n' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE)
-                        bullStarMsg = rejHammerFire and engBullFire ? 'Hammer + bullish engulfing at swept pivot' : rejHammerFire ? 'Hammer at swept pivot' : engBullFire ? 'Bullish engulfing at swept pivot' : ''
-                        f_alert_marker(1, utils.status_color(false, 1), bullTip, showOutcomeMarkers, bullStarMsg)
-                        bullOmLabel := na
+                    bullTip = 'Long @ ' + str.tostring(bullState.alertEntry, '#.##') + '  (HTFPVTSWP ' + htfLabel + ')\nswept pivot ' + str.tostring(bullSetupSwept, '#.##') + '  ·  stop ' + str.tostring(bullState.alertExtreme, '#.##') + '\n' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE)
+                    bullStarMsg = rejHammerFire and engBullFire ? 'Hammer + bullish engulfing at swept pivot' : rejHammerFire ? 'Hammer at swept pivot' : engBullFire ? 'Bullish engulfing at swept pivot' : ''
+                    f_alert_marker(1, utils.status_color(false, 1), bullTip, true, bullStarMsg)
+                    bullOmLabel := na
                     bullEpisodeLine := f_fire_line(bullEpisodeLine, upcol)
                     array.push(omPendIds, bullAlertId)
                     array.push(omPendLabels, bullOmLabel)
@@ -763,11 +758,10 @@ if barstate.isconfirmed
                     bearExtremeLine := f_del_line(bearExtremeLine)
                     bearEntryLine := line.new(bar_index, bearState.alertEntry, bar_index + 1, bearState.alertEntry, color = dncol, width = 2, extend = extend.right)
                     bearExtremeLine := line.new(bar_index, bearState.alertExtreme, bar_index + 1, bearState.alertExtreme, color = color.orange, width = 2, extend = extend.right)
-                    if showOutcomeMarkers
-                        bearTip = 'Short @ ' + str.tostring(bearState.alertEntry, '#.##') + '  (HTFPVTSWP ' + htfLabel + ')\nswept pivot ' + str.tostring(bearSetupSwept, '#.##') + '  ·  stop ' + str.tostring(bearState.alertExtreme, '#.##') + '\n' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE)
-                        bearStarMsg = rejStarFire and engBearFire ? 'Shooting star + bearish engulfing at swept pivot' : rejStarFire ? 'Shooting star at swept pivot' : engBearFire ? 'Bearish engulfing at swept pivot' : ''
-                        f_alert_marker(-1, utils.status_color(false, -1), bearTip, showOutcomeMarkers, bearStarMsg)
-                        bearOmLabel := na
+                    bearTip = 'Short @ ' + str.tostring(bearState.alertEntry, '#.##') + '  (HTFPVTSWP ' + htfLabel + ')\nswept pivot ' + str.tostring(bearSetupSwept, '#.##') + '  ·  stop ' + str.tostring(bearState.alertExtreme, '#.##') + '\n' + str.format_time(bTime, 'MM/dd HH:mm', TIMEZONE)
+                    bearStarMsg = rejStarFire and engBearFire ? 'Shooting star + bearish engulfing at swept pivot' : rejStarFire ? 'Shooting star at swept pivot' : engBearFire ? 'Bearish engulfing at swept pivot' : ''
+                    f_alert_marker(-1, utils.status_color(false, -1), bearTip, true, bearStarMsg)
+                    bearOmLabel := na
                     bearEpisodeLine := f_fire_line(bearEpisodeLine, dncol)
                     array.push(omPendIds, bearAlertId)
                     array.push(omPendLabels, bearOmLabel)

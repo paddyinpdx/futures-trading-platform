@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", shorttitle="↥ FVG", overlay=true, max_boxes_count=500, max_lines_count=100, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/108 as utils
+import paddyinpdx/PBUtilsLib/110 as utils
 
 // PB FVG — unified FVG indicator: zone detection (FVGNEW/FVGFILL) + reversal
 // alerts (FVGREV) + an on-chart single-slot gauge trade engine (FVGREV/FVGCBO).
@@ -141,9 +141,11 @@ showFvgConfirmCandle = input.bool(true, "Color FVG-confirming candle (lime / mag
     tooltip="Recolor the whole candle whose close completes a 3-candle FVG ON THE CHART TIMEFRAME — lime for a bullish gap (its low clears the high 2 bars back), magenta for a bearish gap (its high sits under the low 2 bars back) — i.e. the candle that leaves a fair-value gap in its wake. Chart-TF only (NOT the HTF source-zone confirmation); works on any chart TF, though true 3-bar gaps are rarer on higher TFs.")
 showReversalEma = input.bool(false, "Show Reversal EMA Line", group="Display",
     tooltip="Show the chart-bar 8 EMA (green) that the reversal kernel reads — EMA-2/2 measures close vs this line. Off by default to keep the chart clean; detection is unaffected either way.")
-// ---- Trade-alert visuals (the on-chart gauge layer) ----
-showTradeVisuals = input.bool(false, "Show trade-alert visuals (markers / lines / chips)", group="Display",
-    tooltip="On-chart trade-alert visuals: the per-alert direction markers (fvg = ↥ long / ↧ short — the glyph identifies the indicator and, for the arrow glyphs, its up/down points the direction; POSITION below/above the bar is the always-on direction cue), the active trade's entry/SL/TP lines + labels, and the open→close dotted lines with P&L chips. The chip owns OUTCOME (signed pts: green win / red loss; yellow = scratch); the marker is never recolored for outcome. COLOR is the alert STATUS: lime/red = fired & clean, orange = GATED (blocked, approval-required). The alert TYPE (FVGREV / early-confirm / FVGCBO) is in each marker's tooltip. Turn off for a clean chart — the monitor table, trade summary, and the P&L / worst-20 gauge are separate and still compute underneath. Visual only.")
+// ---- Trade lines and chips (the on-chart gauge layer) ----
+// The per-alert direction glyphs (fvg = ↥ long / ↧ short) are ALWAYS drawn and have no
+// toggle; this input governs only the simulated-trade lines + P&L chips drawn from them.
+showTradeVisuals = input.bool(false, "Show trade lines and chips", group="Display",
+    tooltip="The simulated trade's lines and chips: the active trade's entry/SL/TP lines + labels, and the open→close dotted lines with signed-pts P&L chips (green win / red loss; yellow = scratch). The direction glyphs themselves are always on — this only adds the trade-layer lines/chips behind them. Turn off for a clean chart — the monitor table, trade summary, and the P&L / worst-20 gauge are separate and still compute underneath. Visual only.")
 showTradeSummary = input.bool(false, "Show trade summary header (P&L / win rate / exits)", group="Display",
     tooltip="Show/hide the top summary block — P&L since, win rate, SL/TP, the exit-reason breakdown, and the BE counterfactual — that sits above the first zone section. The 20 worst-trades list is a separate toggle below.")
 showWorstTrades = input.bool(false, "  Show 20 worst-trades list", group="Display",
@@ -1599,7 +1601,7 @@ if barstate.isconfirmed and not visualOnly
             bullMarkerTip = blockedBull ? blockReasonBull + f_blocked_alert_note(pendBullMuted, bullAlertId) : bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\nTracker seeded at the demand zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the demand direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · LONG\nPrice tagged the demand zone, then confirmed EMA 2/2"
             f_del(bullArmedC)
             bullArmedC := na
-            f_alert_marker(1, f_status_col(blockedBull, 1), bullMarkerTip, showTradeVisuals)
+            f_alert_marker(1, f_status_col(blockedBull, 1), bullMarkerTip, true)
             if takeableBull and not blockedBull and not utils.is_friday_flat()
                 flipped = g.open(1, fillPx, bar_index, bullAlertCommitTime, bullAlertId, bullAlertZoneTvid, "FVGREV", bullAlertWasEC, slPoints, showTradeVisuals)
                 if not na(flipped) and (enableLogging or logTradesOnly)
@@ -1613,7 +1615,7 @@ if barstate.isconfirmed and not visualOnly
             bearMarkerTip = blockedBear ? blockReasonBear + f_blocked_alert_note(pendBearMuted, bearAlertId) : bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\nTracker seeded at the supply zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the supply direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · SHORT\nPrice tagged the supply zone, then confirmed EMA 2/2"
             f_del(bearArmedC)
             bearArmedC := na
-            f_alert_marker(-1, f_status_col(blockedBear, -1), bearMarkerTip, showTradeVisuals)
+            f_alert_marker(-1, f_status_col(blockedBear, -1), bearMarkerTip, true)
             if takeableBear and not blockedBear and not utils.is_friday_flat()
                 flipped = g.open(-1, fillPx, bar_index, bearAlertCommitTime, bearAlertId, bearAlertZoneTvid, "FVGREV", bearAlertWasEC, slPoints, showTradeVisuals)
                 if not na(flipped) and (enableLogging or logTradesOnly)
@@ -1632,7 +1634,7 @@ if barstate.isconfirmed and not visualOnly
             cboBlocked = cbPendGated
             cboBlockReason = cbPendBlockReason
             cboTip = cboBlocked ? cboBlockReason + f_blocked_alert_note(false, cbPendTvid) : (na(cbPendTip) ? "" : cbPendTip)
-            f_alert_marker(cbPendDir, f_status_col(cboBlocked, cbPendDir), cboTip, showTradeVisuals, "FVGCBO")
+            f_alert_marker(cbPendDir, f_status_col(cboBlocked, cbPendDir), cboTip, true, "FVGCBO")
             if not openedThisBar and not cboBlocked and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts) and not utils.is_friday_flat()
                 cbZoneDist = cbPendDir == 1 ? fillPx - (cbPendStop - cbStopBuffer) : (cbPendStop + cbStopBuffer) - fillPx
                 cbSl = (not cbUseSpecificStop or na(cbPendStop) or cbZoneDist <= 0) ? slPoints : math.min(slPoints, cbZoneDist)
@@ -1706,9 +1708,9 @@ if barstate.isconfirmed and not visualOnly
     if bullEvent == 2 and alertOnPending and not f_same_gated_zone(bullState.zoneLow, bullState.zoneHigh, bullGatedZoneLo, bullGatedZoneHi)
         alert("Pending " + syminfo.ticker + " FVGREV long, confirms above " + str.tostring(bullState.setupLevel, "#.##") + " from " + htfLabel + " demand zone.", alert.freq_once_per_bar)
 
-    if bullEvent == 2 and showTradeVisuals
+    if bullEvent == 2
         f_del(bullArmedC)
-        bullArmedC := f_alert_marker(1, color.gray, "FVGREV setup armed · LONG — awaiting EMA 2/2 confirm above " + str.tostring(bullState.setupLevel, "#.##"), showTradeVisuals)
+        bullArmedC := f_alert_marker(1, color.gray, "FVGREV setup armed · LONG — awaiting EMA 2/2 confirm above " + str.tostring(bullState.setupLevel, "#.##"), true)
     if bullEvent == 1
         f_del(bullArmedC)
         bullArmedC := na
@@ -1847,9 +1849,9 @@ if barstate.isconfirmed and not visualOnly
     if bearEvent == 2 and alertOnPending and not f_same_gated_zone(bearState.zoneLow, bearState.zoneHigh, bearGatedZoneLo, bearGatedZoneHi)
         alert("Pending " + syminfo.ticker + " FVGREV short, confirms below " + str.tostring(bearState.setupLevel, "#.##") + " from " + htfLabel + " supply zone.", alert.freq_once_per_bar)
 
-    if bearEvent == 2 and showTradeVisuals
+    if bearEvent == 2
         f_del(bearArmedC)
-        bearArmedC := f_alert_marker(-1, color.gray, "FVGREV setup armed · SHORT — awaiting EMA 2/2 confirm below " + str.tostring(bearState.setupLevel, "#.##"), showTradeVisuals)
+        bearArmedC := f_alert_marker(-1, color.gray, "FVGREV setup armed · SHORT — awaiting EMA 2/2 confirm below " + str.tostring(bearState.setupLevel, "#.##"), true)
     if bearEvent == 1
         f_del(bearArmedC)
         bearArmedC := na

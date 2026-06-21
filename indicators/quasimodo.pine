@@ -40,7 +40,7 @@
 // Design: plans/quasimodo-qm-detector.md, plans/quasimodo-tts-push-notifications.md
 indicator("PB Quasimodo", shorttitle="♣ QM", overlay=true, max_lines_count=500, max_labels_count=500, max_boxes_count=500)
 
-import paddyinpdx/PBUtilsLib/108 as utils
+import paddyinpdx/PBUtilsLib/110 as utils
 
 PT = "America/Los_Angeles"
 
@@ -102,7 +102,7 @@ showLabels       = input.bool(true, "Show event labels (QM)", group=g_disp)
 showStructure    = input.bool(true, "Draw the over-and-under structure on fire", group=g_disp, tooltip="On a confirmed fire, connect the left shoulder → base → head and extend the QM level to the entry bar. Non-repainting — drawn only at commit.")
 showPattern      = input.bool(true, "Show the QM pattern (lines, labels & reclaim zone)", group=g_disp, tooltip="Draw the currently-armed setup(s) live, both directions: the three structure levels (head = invalidation, base = momentum/break entry, shoulder = reclaim entry), the over-and-under skeleton, and the shaded reclaim zone (head↔shoulder). The dashed shoulder and base lines are each price-labelled on the LIVE setup only. Fired setups leave the fire marker + the on-fire structure (separate toggle above) + the dashed lines & zone.")
 showForming      = input.bool(true, "Show live 'forming' preview (◌)", group=g_disp, tooltip="Cosmetic only — a hollow glyph on the live unconfirmed bar when an armed setup is breaking or being reclaimed intrabar. Never opens a trade or fires an alert.")
-showGaugeVisuals = input.bool(false, "Show trade visuals (lines / chips)", group=g_disp)
+showGaugeVisuals = input.bool(false, "Show trade lines and chips", group=g_disp)
 showGaugeSummary = input.bool(false, "Show summary (P&L / win rate / exits)", group=g_disp)
 
 
@@ -417,7 +417,7 @@ if barstate.isconfirmed
             log.info(">>> QM SHORT FIRE " + shortSub + "/" + shortTrig + (shortVolSpike ? " VOLSPIKE" : "") + " volR=" + (na(shortVolR) ? "na" : str.tostring(shortVolR, "#.##")) + " tvid=" + tvidS + " lvl=" + str.tostring(shortLvl, format.mintick) + " headExt=" + str.tostring(shortExt, "#.#") + " base=" + str.tostring(shortBase, format.mintick) + " barsArm=" + str.tostring(shortRetr) + " sess=" + (inSess ? "RTH" : "ON") + " tf=" + timeframe.period + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
         shortMCol = tradeOffHours ? color.new(utils.status_color(false, -1), 50) : (shortTrig == "break" ? color.new(utils.status_color(false, -1), 50) : utils.status_color(false, -1))
         shortMTip = "QM short" + (shortTrig == "break" ? " · momentum entry (break)" : shortTrig == "reclaim" ? " · reclaim entry (off head)" : " · classic QM retrace") + (tradeOffHours ? "\nTrade not taken. Outside of Waking Hours" : "")
-        f_alert_marker(-1, shortMCol, shortMTip, showLabels, "", showVolMark and shortVolSpike ? "Volume-confirmed grab" : "")
+        f_alert_marker(-1, shortMCol, shortMTip, true, "", showVolMark and shortVolSpike ? "Volume-confirmed grab" : "")
 
     if fireLong
         tvidL = utils.generate_tvid()
@@ -433,7 +433,7 @@ if barstate.isconfirmed
             log.info(">>> QM LONG FIRE " + longSub + "/" + longTrig + (longVolSpike ? " VOLSPIKE" : "") + " volR=" + (na(longVolR) ? "na" : str.tostring(longVolR, "#.##")) + " tvid=" + tvidL + " lvl=" + str.tostring(longLvl, format.mintick) + " headExt=" + str.tostring(longExt, "#.#") + " base=" + str.tostring(longBase, format.mintick) + " barsArm=" + str.tostring(longRetr) + " sess=" + (inSess ? "RTH" : "ON") + " tf=" + timeframe.period + " time=" + str.format_time(time, "MM-dd HH:mm", PT))
         longMCol = tradeOffHours ? color.new(utils.status_color(false, 1), 50) : (longTrig == "break" ? color.new(utils.status_color(false, 1), 50) : utils.status_color(false, 1))
         longMTip = "QM long" + (longTrig == "break" ? " · momentum entry (break)" : longTrig == "reclaim" ? " · reclaim entry (off head)" : " · classic QM retrace") + (tradeOffHours ? "\nTrade not taken. Outside of Waking Hours" : "")
-        f_alert_marker(1, longMCol, longMTip, showLabels, "", showVolMark and longVolSpike ? "Volume-confirmed grab" : "")
+        f_alert_marker(1, longMCol, longMTip, true, "", showVolMark and longVolSpike ? "Volume-confirmed grab" : "")
 
 // ============================================================================
 // PATTERN VISUALS — draw the live ARMED setup before it fires (3 levels +

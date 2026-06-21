@@ -147,9 +147,11 @@ wired.**
 
 ## On-chart visuals
 
-- **Outcome markers** (`Show Outcome Markers`) — one evolving triangle per
+- **Outcome markers** (always on — no toggle) — one evolving triangle per
   reversal episode, born at the sweep/arm, restyled in place as it resolves. This
-  is the PVT identity (triangles), the analog of LRC's σ/Σ:
+  is the PVT identity (triangles), the analog of LRC's σ/Σ. The `Show trade lines
+  and chips` toggle governs only the simulated-trade lines + P&L chips, never
+  these glyphs:
 
   | State | Glyph | Color |
   |---|---|---|
