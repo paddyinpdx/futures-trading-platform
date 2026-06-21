@@ -42,6 +42,9 @@ showGaps          = input.bool(true, "Show RTH Gap Boxes",                group=
 showBiasTable     = input.bool(true, "Show Bias Label",                   group="Display",
      tooltip="Top-right composite bias label. BULLISH only when POC trend (last 3 sessions, using developing POC during RTH) AND position (close vs current POC) both agree on direction. Otherwise NEUTRAL — including transitions where structure and positioning disagree (early rollover signal).")
 
+useFullsizeVol    = input.bool(true, "Use full-size (NQ/ES) volume",       group="Volume Source",
+     tooltip="On an MNQ/MES chart, build the POC profile from the full-size sibling (NQ/ES) — deeper volume, sharper POC — to match the PB Volume Profile Levels indicator. Full-size prices are frame-corrected back to the chart's contract across rollovers. Profile only: RTH detection and precise H/L/open stay on the chart symbol. No effect on a full-size chart.")
+
 bullColor  = input.color(color.new(color.green,  60), "Bull Background",  group="Colors")
 bearColor  = input.color(color.new(color.red,    60), "Bear Background",  group="Colors")
 mixedColor = input.color(color.new(color.yellow, 60), "Mixed Background", group="Colors")
@@ -56,6 +59,20 @@ mixedColor = input.color(color.new(color.yellow, 60), "Mixed Background", group=
 // a limited window; older chart bars return empty and fall back to coarse
 // chart-TF distribution for POC (gap detection is skipped without sub-bars).
 [ltf_opens, ltf_highs, ltf_lows, ltf_vols, ltf_times] = request.security_lower_tf(syminfo.tickerid, "1", [open, high, low, volume, time], ignore_invalid_timeframe=true)
+
+// Full-size sibling for a deeper-volume POC (MNQ->NQ, MES->ES), matching PB Volume
+// Profile Levels. Profile-ONLY — the chart-symbol sub-bars above still drive RTH
+// detection + precise H/L/open, so the session machinery is untouched. fs_src_close
+// anchors the frame-offset correction: the full-size continuous contract is back-
+// adjusted differently than the chart's, so pre-rollover sessions arrive shifted by
+// ~a roll gap; MNQ/NQ quote the same index, so (chart close − full-size close) IS
+// that gap. Add it to every full-size price before binning. Zero (no-op) when
+// profile_symbol == the chart symbol.
+is_micro = str.startswith(syminfo.ticker, "MNQ") or str.startswith(syminfo.ticker, "MES")
+profile_symbol = useFullsizeVol and is_micro ? syminfo.prefix + ":" + str.substring(syminfo.ticker, 1) : syminfo.tickerid
+[fs_lows, fs_highs, fs_vols, fs_times] = request.security_lower_tf(profile_symbol, "1", [low, high, volume, time], ignore_invalid_timeframe=true)
+[fs_src_low, fs_src_high, fs_src_vol, fs_src_close] = request.security(profile_symbol, timeframe.period, [low, high, volume, close])
+frame_offset = na(fs_src_close) ? 0.0 : close - fs_src_close
 
 // =============================================================================
 // WEEK SEPARATOR — vertical line at Sun 15:00 PT (CME Globex week start)
@@ -145,24 +162,24 @@ if is_rth_start
     developing_poc := na
 
 if is_rth
-    int m = array.size(ltf_vols)
+    int m = array.size(fs_vols)
     if m > 0
         float bar_total = 0.0
         for k = 0 to m - 1
-            t = array.get(ltf_times, k)
+            t = array.get(fs_times, k)
             if not na(t)
                 mins_pt = hour(t, PT) * 60 + minute(t, PT)
                 if mins_pt >= 390 and mins_pt < 780
-                    float bl = array.get(ltf_lows, k)
-                    float bh = array.get(ltf_highs, k)
-                    float v  = array.get(ltf_vols, k)
+                    float bl = array.get(fs_lows, k)
+                    float bh = array.get(fs_highs, k)
+                    float v  = array.get(fs_vols, k)
                     if not na(v) and not na(bl) and not na(bh)
-                        add_bar_to_profile(bl, bh, v)
+                        add_bar_to_profile(bl + frame_offset, bh + frame_offset, v)
                         bar_total += v
         total_vol += bar_total
-    else if not na(volume) and not na(low) and not na(high)
-        add_bar_to_profile(low, high, volume)
-        total_vol += volume
+    else if not na(fs_src_vol) and not na(fs_src_low) and not na(fs_src_high)
+        add_bar_to_profile(fs_src_low + frame_offset, fs_src_high + frame_offset, fs_src_vol)
+        total_vol += fs_src_vol
 
     // Developing POC: rescan vol_map for current max-vol price. On 1H chart
     // this fires once per confirmed RTH bar (~6-7/day) plus on every tick of
