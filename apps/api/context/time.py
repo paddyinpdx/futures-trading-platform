@@ -978,7 +978,10 @@ async def _load_contract_offset_map(
     current (latest) contract. The current contract has offset 0.
 
     Example for MNQ with rolls Z25→H26 (+250.75) and H26→M6 (+214.50):
-        {"MNQZ25": 465.25, "MNQH26": 214.50, "MNQM6": 0.0}
+        {"MNQZ25": 465.25, "MNQZ5": 465.25, "MNQH26": 214.50, "MNQH6": 214.50}
+    Both year conventions are registered (Databento 2-digit, IBKR 1-digit
+    localSymbol) so the lookup matches whichever form prices.contract_ticker holds.
+    The current contract is absent, so .get(contract_ticker, 0.0) returns 0.0 for it.
 
     Cached in module-level dict — roll schedule doesn't change during a session.
     """
@@ -1002,11 +1005,13 @@ async def _load_contract_offset_map(
     for row in reversed(rolls_with_offsets):
         expiry_month = cast(str, row["expiry_month"]).strip()
         expiry_year = cast(int, row["expiry_year"])
-        # The expiring contract symbol: e.g., "MNQH26"
-        contract_sym = f"{ticker}{expiry_month}{expiry_year}"
         offset = float(cast(float, row["offset_points"]))
         cumulative += offset
-        contract_offsets[contract_sym] = cumulative
+        # Register both year conventions so the lookup matches whichever form
+        # prices.contract_ticker holds: Databento writes 2-digit (MNQM26),
+        # IBKR writes the canonical 1-digit localSymbol (MNQM6).
+        contract_offsets[f"{ticker}{expiry_month}{expiry_year}"] = cumulative
+        contract_offsets[f"{ticker}{expiry_month}{expiry_year % 10}"] = cumulative
 
     # The current contract (after all rolls) has offset 0.
     # We don't know its symbol from the schedule alone, but any contract_ticker

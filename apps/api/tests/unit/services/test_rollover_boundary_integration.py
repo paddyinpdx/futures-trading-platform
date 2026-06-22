@@ -18,7 +18,6 @@ import pytz
 from services.price_fetch_service import (
     PriceFetchService,
     init_price_fetch_service,
-    invalidate_offset_cache,
 )
 
 UTC = pytz.UTC
@@ -98,8 +97,13 @@ async def _insert_prices_for_day(
 @pytest.fixture(autouse=True)
 async def _clean_state(db):
     """Clean DB and caches before every test."""
+    from context.time import invalidate_roll_offset_cache
+
     await _clean(db)
-    invalidate_offset_cache()
+    # Clears both the price_fetch_service map cache and time.py's separate
+    # _roll_offset_cache — without the latter, a prior test's roll schedule
+    # leaks into the next (the two caches are independent module globals).
+    invalidate_roll_offset_cache()
     yield
 
 
@@ -428,6 +432,65 @@ class TestLoadTimeContextAcrossRoll:
             # March 23 close (post-roll, M6): 24400 + 0 = 24400
             if date(2026, 3, 23) in close_dict:
                 assert close_dict[date(2026, 3, 23)] == pytest.approx(24400.00)
+
+    @pytest.mark.asyncio
+    async def test_prior_single_digit_contract_offset_applied(self, db):
+        """A prior contract stored with IBKR's 1-digit localSymbol (MNQM6) must
+        still get its offset in the backtester's TimeContext.
+
+        Regression for the offset-map key-format bug: the schedule builds 2-digit
+        keys (MNQM26) but live IBKR prices store 1-digit (MNQM6). When MNQM6 is the
+        *current* contract (offset 0), a lookup miss is harmless — which is why the
+        single-roll tests above never caught it. With a *later* roll (M6→U6) MNQM6
+        becomes a prior contract needing +301.25; the missed lookup silently used
+        the raw contract price ~301pt below the TV frame the alerts/levels live in.
+        """
+        from context.time import load_time_context
+
+        await _insert_roll(db, ROLL_H26_M6)
+        await _insert_roll(
+            db,
+            {
+                "ticker": "MNQ",
+                "roll_date": date(2026, 6, 15),
+                "expiration_date": date(2026, 6, 18),
+                "expiry_month": "M",
+                "expiry_year": 26,
+                "offset_points": 301.25,
+            },
+        )
+
+        # May 19 sits between the two rolls — MNQM6 era, single-digit localSymbol.
+        await _insert_prices_for_day(
+            db,
+            "MNQ",
+            date(2026, 5, 19),
+            base_price=29074.25,
+            contract_ticker="MNQM6",
+            count=100,
+        )
+        await db.execute(
+            """
+            INSERT INTO levels (ticker, name, display_name, price, source, created_at)
+            VALUES ('MNQ', 'settlement', 'Settlement', 29375.00, 'KDL', $1)
+            """,
+            PT.localize(datetime(2026, 5, 19, 14, 0, 0)).astimezone(UTC),
+        )
+
+        ctx = await load_time_context(
+            db_pool=db,
+            backtest_date=date(2026, 5, 19),
+            ticker="MNQ",
+            tz=PT,
+        )
+
+        assert len(ctx.prices) > 0
+        # MNQM6 is now a prior contract: 29074.25 + 301.25 = 29375.50 (TV frame).
+        for _ts, price in ctx.prices:
+            assert price == pytest.approx(29375.50), (
+                f"Price {price:.2f} should be 29375.50 (29074.25 + 301.25 offset); "
+                "a 0 offset means the single-digit contract_ticker missed the map."
+            )
 
 
 # =============================================================================
