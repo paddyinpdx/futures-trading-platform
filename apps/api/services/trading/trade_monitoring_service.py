@@ -261,6 +261,11 @@ class TradeMonitoringService:
             and close_trades_before_on_session
             and PRE_ON_FLAT_TIME <= check_time_of_day < GLOBEX_MAINTENANCE_END
         )
+        # Keyed to weekday()==4 (Friday) and tick-driven. KNOWN, ACCEPTED limitation:
+        # on a full-day Friday market holiday (e.g. Good Friday) there are no Friday
+        # ticks, so this never fires and a Thursday position carries the long weekend
+        # to the Sunday reopen. Not fixed by design — it's ~1 trade/yr, the position
+        # still has its GTC stop at IBKR (not naked), and the operator manages it live.
         is_friday_close = (
             not suppress_time_exits
             and go_flat_friday

@@ -531,15 +531,19 @@ def _build_trades_sheet(
         heat_sources: list[str] = []
         heat_hours: list[str] = []
         hour_source_pnl: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+        hour_source_count: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
         for trade in trades:
             opened_at = trade.get("opened_at")
             if not opened_at:
                 continue
             opened_pt_dt = opened_at.astimezone(pt)
-            hour_str = opened_pt_dt.strftime("%H:00")
+            # Half-hour buckets so session-edge slices (e.g. the 06:30 RTH-open chop)
+            # show as their own row instead of hiding under the hour label.
+            hour_str = f"{opened_pt_dt:%H}:{'00' if opened_pt_dt.minute < 30 else '30'}"
             src = _get_trade_source(trade)
             pnl = get_trade_pnl_dollars(trade)
             hour_source_pnl[hour_str][src] += pnl
+            hour_source_count[hour_str][src] += 1
 
         if hour_source_pnl:
             heat_sources = sorted({s for hrs in hour_source_pnl.values() for s in hrs})
@@ -553,7 +557,7 @@ def _build_trades_sheet(
             heat_col = dur_col + len(dur_headers) + 1 if durations else stats_col
             heat_row = dur_start_row
             title_cell = ws.cell(
-                row=heat_row, column=heat_col, value="P&L ($) by Trade Open Hour x Source"
+                row=heat_row, column=heat_col, value="P&L ($) by Trade Open Half-Hour x Source"
             )
             title_cell.font = Font(size=_SZ, bold=True)
             merge_end_col = get_column_letter(heat_col + min(len(heat_sources), 3))
@@ -561,7 +565,7 @@ def _build_trades_sheet(
             heat_row += 1
 
             ws.column_dimensions[get_column_letter(heat_col)].width = 10
-            ws.cell(row=heat_row, column=heat_col, value="Hour").font = bold
+            ws.cell(row=heat_row, column=heat_col, value="Time").font = bold
             for j, src in enumerate(heat_sources):
                 ws.cell(row=heat_row, column=heat_col + 1 + j, value=src).font = bold
 
@@ -595,6 +599,26 @@ def _build_trades_sheet(
                             else Font(size=_SZ, color="C62828")
                         )
 
+            # --- Trade Count by Half-Hour × Source (same layout, beneath the P&L heatmap) ---
+            # Mirrors the P&L grid cell-for-cell so a slot's sample size is readable at
+            # the same position: a big $ on n=1-2 is an outlier; on n=20+ it's structural.
+            count_row = heat_row + 1 + len(heat_hours) + 1
+            ws.cell(
+                row=count_row, column=heat_col, value="Trade Count by Half-Hour x Source"
+            ).font = Font(size=_SZ, bold=True)
+            ws.merge_cells(f"{get_column_letter(heat_col)}{count_row}:{merge_end_col}{count_row}")
+            count_row += 1
+            ws.cell(row=count_row, column=heat_col, value="Time").font = bold
+            for j, src in enumerate(heat_sources):
+                ws.cell(row=count_row, column=heat_col + 1 + j, value=src).font = bold
+            for i, hour in enumerate(heat_hours):
+                ws.cell(row=count_row + 1 + i, column=heat_col, value=hour).font = _DEFAULT_FONT
+                for j, src in enumerate(heat_sources):
+                    n = hour_source_count[hour].get(src, 0)
+                    cell = ws.cell(row=count_row + 1 + i, column=heat_col + 1 + j)
+                    cell.value = n if n else "—"
+                    cell.font = _DEFAULT_FONT
+
         # Auto-width all stats + duration + heatmap columns
         max_heat_col = (heat_col + 1 + len(heat_sources)) if hour_source_pnl else stats_col
         max_side_col = max(
@@ -603,7 +627,8 @@ def _build_trades_sheet(
         )
         max_rows = dur_start_row + max(
             len(buckets) + 1 if durations else 0,
-            len(heat_hours) + 2 if hour_source_pnl else 0,
+            # P&L heatmap + the count matrix stacked beneath it (2 blocks + titles/gap)
+            len(heat_hours) * 2 + 5 if hour_source_pnl else 0,
         )
         for ci in range(stats_col, max_side_col):
             if ci == heat_col:
