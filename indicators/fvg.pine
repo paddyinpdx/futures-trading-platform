@@ -766,6 +766,22 @@ f_alert_marker(int dir, color statusCol, string tip, bool show, string starMsg =
 f_status_col(bool gated, int dir) => gated ? color.new(color.orange, 50) : utils.status_color(false, dir)
 f_del(label a) => utils.del_marker(a)
 
+// Glyph tooltip 2nd line for a taken/marker-only FVGREV: how deep price drove into the
+// origin zone, the candle that printed the extreme, and how long until the reversal
+// confirmed. Penetration % is measured from the boundary on the side price ENTERED
+// (demand top / supply bottom) toward the far edge; clamped at 0 so a within-buffer tag
+// that never truly entered reads as 0%.
+f_rev_detail(int dir, string zoneTvid, float zoneLow, float zoneHigh, float extreme, int extremeTime, int commitTime, bool wasEC) =>
+    height = zoneHigh - zoneLow
+    depth = dir == 1 ? zoneHigh - extreme : extreme - zoneLow
+    pct = na(height) or height <= 0 ? float(na) : math.max(0, depth / height * 100)
+    zoneName = dir == 1 ? "demand" : "supply"
+    extLbl = dir == 1 ? "low" : "high"
+    candleStr = na(extremeTime) ? "?" : str.format_time(extremeTime, "HH:mm", "America/Los_Angeles")
+    minsLater = na(extremeTime) or na(commitTime) ? int(na) : int(math.floor((commitTime - extremeTime) / 60000))
+    criteria = wasEC ? "early-confirm (tracker seeded at zone formation) then EMA 2/2" : "EMA 2/2 reclaim + setup-level break"
+    "Price penetrated " + zoneName + " zone " + zoneTvid + " " + (na(pct) ? "?" : str.tostring(pct, "#")) + "% (" + extLbl + " " + str.tostring(extreme, "#.##") + ") during the " + candleStr + " candle before reversing and confirming with " + criteria + " " + (na(minsLater) ? "?" : str.tostring(minsLater)) + " min later"
+
 // FVGCBO trailing-JSON builder — compression/breakout gate inputs + geometry +
 // volume conviction, all measured at the b0-close trigger bar.
 f_cbo_json(float zoneLow, float zoneHigh, bool gated, string gateReason, float b1Body, float b1Range, float breakAtr, float atr, float coilHigh, float coilLow, float b1Mid, float ema, float brkRelVol, float coilRelVol) =>
@@ -835,6 +851,11 @@ var int bullAlertDetectTime    = na
 var int bullAlertFormTime      = na
 var int bullAlertCommitTime    = na
 var int bullTrackingStartBar   = na
+// Open time of the candle that printed the current tracking extreme (the deepest
+// zone penetration), captured live and pinned to the alert at commit — drives the
+// glyph tooltip's "penetrated … during the HH:mm candle … N min later" line.
+var int bullExtremeTime        = na
+var int bullAlertExtremeTime   = na
 
 var int bearTrackingDetectTime = na
 var int bearTrackingFormTime   = na
@@ -842,6 +863,8 @@ var int bearAlertDetectTime    = na
 var int bearAlertFormTime      = na
 var int bearAlertCommitTime    = na
 var int bearTrackingStartBar   = na
+var int bearExtremeTime        = na
+var int bearAlertExtremeTime   = na
 
 
 // Gap-formation timestamps — chart bar where each pending zone first reached
@@ -1598,7 +1621,7 @@ if barstate.isconfirmed and not visualOnly
         blockReasonBear = pendBearBlockReason
         openedThisBar = false
         if pendBull
-            bullMarkerTip = blockedBull ? blockReasonBull + f_blocked_alert_note(pendBullMuted, bullAlertId) : bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\nTracker seeded at the demand zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the demand direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · LONG\nPrice tagged the demand zone, then confirmed EMA 2/2"
+            bullMarkerTip = blockedBull ? blockReasonBull + f_blocked_alert_note(pendBullMuted, bullAlertId) : (bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\n" : "FVGREV reversal · LONG\n") + f_rev_detail(1, bullAlertZoneTvid, bullState.alertZoneLow, bullState.alertZoneHigh, bullState.alertExtreme, bullAlertExtremeTime, bullAlertCommitTime, bullAlertWasEC)
             f_del(bullArmedC)
             bullArmedC := na
             f_alert_marker(1, f_status_col(blockedBull, 1), bullMarkerTip, true)
@@ -1612,7 +1635,7 @@ if barstate.isconfirmed and not visualOnly
             else if enableLogging
                 log.info(">>> FILL SKIPPED dir=1 reason=" + (blockedBull ? (not takeableBull ? blockReasonBull + " [+same-dir]" : blockReasonBull) : "same-dir"))
         if pendBear
-            bearMarkerTip = blockedBear ? blockReasonBear + f_blocked_alert_note(pendBearMuted, bearAlertId) : bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\nTracker seeded at the supply zone's formation — 8-EMA slope ≥ " + str.tostring(ecMinDeg, "#") + "° in the supply direction (steep-enough rollover) — then confirmed EMA 2/2" : "FVGREV reversal · SHORT\nPrice tagged the supply zone, then confirmed EMA 2/2"
+            bearMarkerTip = blockedBear ? blockReasonBear + f_blocked_alert_note(pendBearMuted, bearAlertId) : (bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\n" : "FVGREV reversal · SHORT\n") + f_rev_detail(-1, bearAlertZoneTvid, bearState.alertZoneLow, bearState.alertZoneHigh, bearState.alertExtreme, bearAlertExtremeTime, bearAlertCommitTime, bearAlertWasEC)
             f_del(bearArmedC)
             bearArmedC := na
             f_alert_marker(-1, f_status_col(blockedBear, -1), bearMarkerTip, true)
@@ -1701,6 +1724,13 @@ if barstate.isconfirmed and not visualOnly
                     break
 
     bullEvent = bullState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index, 2, -1)
+    // Stamp the candle that owns the running extreme (new low ties to this bar's open
+    // time). Cleared when tracking isn't active so a stale time can't leak to a new alert.
+    if bullState.dir == 1
+        if na(bullExtremeTime) or bLow <= bullState.extreme
+            bullExtremeTime := bTime
+    else
+        bullExtremeTime := na
     if bullEvent != 0 and enableLogging
         evLbl = bullEvent == 1 ? "INVALIDATED" : bullEvent == 2 ? "SETUP" : "CONFIRM"
         log.info(">>> EVENT " + evLbl + " dir=1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " rawEvent=" + str.tostring(bullEvent) + " setupLevel=" + (na(bullState.setupLevel) ? "na" : str.tostring(bullState.setupLevel, "#.##")) + " confirmEntry=" + (na(bullState.confirmEntry) ? "na" : str.tostring(bullState.confirmEntry, "#.##")) + " extreme=" + (na(bullState.extreme) ? "na" : str.tostring(bullState.extreme, "#.##")))
@@ -1763,6 +1793,7 @@ if barstate.isconfirmed and not visualOnly
         bullAlertDetectTime := bullTrackingDetectTime
         bullAlertFormTime := bullTrackingFormTime
         bullAlertCommitTime := bConfirmTime
+        bullAlertExtremeTime := bullExtremeTime
         bullAlertZoneTvid := bullState.alertTvid
         bullAlertWasEC := bullSeededEC
         bullTrackingDetectTime := na
@@ -1842,6 +1873,11 @@ if barstate.isconfirmed and not visualOnly
                     break
 
     bearEvent = bearState.update_tracking(bLow, bHigh, bClose, prevClose, bEma, bar_index, 2, -1)
+    if bearState.dir == -1
+        if na(bearExtremeTime) or bHigh >= bearState.extreme
+            bearExtremeTime := bTime
+    else
+        bearExtremeTime := na
     if bearEvent != 0 and enableLogging
         evLblBear = bearEvent == 1 ? "INVALIDATED" : bearEvent == 2 ? "SETUP" : "CONFIRM"
         log.info(">>> EVENT " + evLblBear + " dir=-1 ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " rawEvent=" + str.tostring(bearEvent) + " setupLevel=" + (na(bearState.setupLevel) ? "na" : str.tostring(bearState.setupLevel, "#.##")) + " confirmEntry=" + (na(bearState.confirmEntry) ? "na" : str.tostring(bearState.confirmEntry, "#.##")) + " extreme=" + (na(bearState.extreme) ? "na" : str.tostring(bearState.extreme, "#.##")))
@@ -1904,6 +1940,7 @@ if barstate.isconfirmed and not visualOnly
         bearAlertDetectTime := bearTrackingDetectTime
         bearAlertFormTime := bearTrackingFormTime
         bearAlertCommitTime := bConfirmTime
+        bearAlertExtremeTime := bearExtremeTime
         bearAlertZoneTvid := bearState.alertTvid
         bearAlertWasEC := bearSeededEC
         bearTrackingDetectTime := na
