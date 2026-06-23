@@ -6,7 +6,6 @@ import { create } from 'zustand'
 type TabType =
   | 'dashboard'
   | 'alerts'
-  | 'levels'
   | 'zones'
   | 'gaps'
   | 'backtest'

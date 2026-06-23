@@ -57,7 +57,6 @@ from domain.types import (
 )
 from events import TradeOpenedEvent, get_event_bus
 from services.pushover_service import send_push
-from services.trading._key_level_tp import distribute_contracts
 from services.trading.bracket_state_derivation import (
     BracketIntent,
     BracketStateValue,
@@ -820,13 +819,6 @@ class BracketController:
             return
         direction = trade["direction"]
         is_long = direction in ("long", "bullish")
-        tp_cfg = exit_settings.get("take_profit")
-        tp_dict = tp_cfg if isinstance(tp_cfg, dict) else {}
-        min_dist = float(tp_dict.get("min_level_distance_points", 0))
-        kl_cfg = tp_dict.get("key_level")
-        kl_distribution: list[int] = (
-            kl_cfg.get("distribution", [100]) if isinstance(kl_cfg, dict) else [100]
-        )
         changed = False
         dropped: list[TargetDict] = []
         for t in targets_list:
@@ -839,7 +831,7 @@ class BracketController:
                     if is_long
                     else (new_price - float(level_price))
                 )
-                if new_pts > 0 and new_pts >= min_dist:
+                if new_pts > 0:
                     t["points"] = round(new_pts, 2)
                     changed = True
                 elif t.get("level") != "remainder":
@@ -849,32 +841,13 @@ class BracketController:
             targets_list.remove(d)
         if not changed:
             return
-        kl_targets = [
-            t
-            for t in targets_list
-            if isinstance(t, dict) and t.get("origin") == "auto" and t.get("level") != "remainder"
-        ]
-        if dropped and kl_targets:
-            total_qty = int(trade.get("initial_quantity", 0) or 0)
-            new_qtys = distribute_contracts(total_qty, kl_distribution, len(kl_targets))
-            for kt, nq in zip(kl_targets, new_qtys, strict=False):
-                kt["quantity"] = nq
         targets_list.sort(key=lambda x: float(x.get("points", 0)))
         await self._trade_repo.update_trade_targets(trade_id, targets_list)
         for d in dropped:
             await self._trade_logger.log(
                 trade_id,
                 f"TARGET DROPPED: {d.get('level')} @ {d.get('level_price')} "
-                f"now only {abs(float(d.get('level_price', 0)) - new_price):.1f} pts "
-                f"(min {min_dist:.0f} pts)",
-            )
-        for i, lt in enumerate(kl_targets, 1):
-            lp = lt.get("level_price")
-            price_str = f" (${lp:.2f})" if lp else ""
-            await self._trade_logger.log(
-                trade_id,
-                f"TARGET {i} CORRECTED: {lt['level']} @ {lt['points']:.1f} pts"
-                f"{price_str}, qty={lt.get('quantity', '?')}",
+                f"now {abs(float(d.get('level_price', 0)) - new_price):.1f} pts past entry",
             )
 
     # ------------------------------------------------------------------

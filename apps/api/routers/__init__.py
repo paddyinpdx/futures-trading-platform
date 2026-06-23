@@ -7,7 +7,6 @@ Current routers:
 - settings: Runtime settings (require-approval toggle)
 - trading: Trade CRUD operations, open/closed trades, stats, manual trades
 - alerts: Alert queries, skipped alerts, indicator versions, and flowcharts
-- levels: Key levels (static and dynamic price levels)
 - zones: FVG zones
 - gaps: Open and Gap data
 - health: Status and health checks
@@ -18,7 +17,6 @@ from .alerts import router as alerts_router
 from .backtest import router as backtest_router
 from .gaps import router as gaps_router
 from .health import router as health_router
-from .levels import router as levels_router
 from .settings import router as settings_router
 from .trading import router as trading_router
 from .zones import router as zones_router
@@ -27,7 +25,6 @@ __all__ = [
     "settings_router",
     "trading_router",
     "alerts_router",
-    "levels_router",
     "zones_router",
     "gaps_router",
     "health_router",

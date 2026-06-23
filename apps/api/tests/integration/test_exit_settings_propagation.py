@@ -207,7 +207,7 @@ class TestAllExitTypesPropagate:
 
         Exit types:
         - stop_loss.initial (float, positive = points against trade)
-        - take_profit (TakeProfitSettings - key level TP, remainder)
+        - take_profit (TakeProfitSettings - fixed two-target TP)
         - time_based (TimeBasedExitSettings - early adverse exit)
         """
         profile_name = f"test_all_exits_{uuid4().hex[:8]}"
@@ -225,10 +225,10 @@ class TestAllExitTypesPropagate:
                 },
             },
             "take_profit": {
-                "min_level_distance_points": 20.0,
-                "remainder": {
+                "fixed_twotp": {
                     "enabled": True,
-                    "points": 15.0,
+                    "tp1_pts": 100.0,
+                    "tp2_pts": 100.0,
                 },
             },
             "time_based": {
@@ -309,8 +309,8 @@ class TestAllExitTypesPropagate:
             # 5. Verify actual values (not just existence)
             # initial=10 resolved to price=6040 for bullish entry at 6050
             assert resolved["stop_loss"]["price"] == 6040.0
-            assert resolved["take_profit"]["min_level_distance_points"] == 20.0
-            assert resolved["take_profit"]["remainder"]["points"] == 15.0
+            assert resolved["take_profit"]["fixed_twotp"]["enabled"] is True
+            assert resolved["take_profit"]["fixed_twotp"]["tp1_pts"] == 100.0
             assert resolved["stop_loss"]["tighter"]["trigger_points"] == 10.0
             assert "time_based" in resolved, "time_based missing"
             assert resolved["time_based"]["early_adverse_exit"]["adverse_points"] == 10.0
@@ -350,8 +350,8 @@ class TestAllExitTypesPropagate:
 
             # Verify ALL types persisted correctly
             assert db_exit_settings["stop_loss"]["price"] == 6040.0
-            assert db_exit_settings["take_profit"]["min_level_distance_points"] == 20.0
-            assert db_exit_settings["take_profit"]["remainder"]["points"] == 15.0
+            assert db_exit_settings["take_profit"]["fixed_twotp"]["enabled"] is True
+            assert db_exit_settings["take_profit"]["fixed_twotp"]["tp1_pts"] == 100.0
             assert db_exit_settings["stop_loss"]["tighter"]["trigger_points"] == 10.0
             assert db_exit_settings["time_based"]["early_adverse_exit"]["adverse_points"] == 10.0
             assert db_exit_settings["ema_cross"]["min_separation_pts"] == 20.0

@@ -1397,7 +1397,7 @@ class TestPnlDollarsInvariant:
             1,
             5,
             exit_price,
-            "tp:key_level",
+            "tp:fixed_tp1",
             Decimal("10.00"),
             exit_time,
         )

@@ -123,18 +123,10 @@ function ExitRow(
  * reads the same before and after it fills. Mirrors the structural-level /
  * tentative / placeholder / custom styling from the old Targets block. */
 function TargetLabel({ target }: { target: Target }) {
-  const showTvid = isZoneLevel(target.level.name) && target.level.tvid
-    && target.level.tvid !== '000000'
-
   if (target.from_ibkr) return <span className='text-green-600'>Custom (from IBKR)</span>
   if (target.origin === 'placeholder') return <PlaceholderTpLabel />
   if (target.origin === 'tentative') {
-    return (
-      <span className='text-yellow-500 whitespace-nowrap'>
-        Tentative: {formatExitReason(`tp:${target.level.name}`)}
-        {showTvid && <TvidBadge tvid={target.level.tvid!} />}
-      </span>
-    )
+    return <span className='text-yellow-500 whitespace-nowrap'>Tentative</span>
   }
   // Fixed two-target TP — render as "Fixed +60pts" using the target's points
   // field rather than the slot label ("fixed_tp1" / "fixed_tp2"), which is
@@ -143,21 +135,6 @@ function TargetLabel({ target }: { target: Target }) {
     return (
       <span className='text-green-600'>
         Fixed +{Math.round(target.points)}pts
-      </span>
-    )
-  }
-  if (
-    target.level.name && target.level.name !== 'custom' && target.level.name !== 'remainder'
-  ) {
-    return (
-      <span className='text-green-600'>
-        {formatExitReason(`tp:${target.level.name}`)}
-        {showTvid && <TvidBadge tvid={target.level.tvid!} />}
-        {SHORT_PERIOD_VWAP_LEVELS.has(target.level.name) && target.level.updated_at && (
-          <span className='text-muted-foreground ml-1'>
-            {formatLevelUpdateTime(target.level.updated_at)}
-          </span>
-        )}
       </span>
     )
   }

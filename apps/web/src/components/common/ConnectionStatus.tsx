@@ -1,12 +1,10 @@
 import { api } from '@/api/client'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn, LEVEL_DISPLAY_NAMES } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { AlertsHealth, IBKRHealth, IndicatorsHealth, WebhookHealth } from '@/types/system'
+import type { IBKRHealth, IndicatorsHealth, WebhookHealth } from '@/types/system'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-
-type DataStatus = 'ok' | 'warning' | 'degraded' | 'error' | 'unknown'
 
 export function StatusDot({ status }: { status: string }) {
   return (
@@ -83,113 +81,6 @@ function IBKRHealthTooltip({ health }: { health: IBKRHealth | null }) {
           </div>
         </div>
       )}
-    </div>
-  )
-}
-
-function DataHealthTooltip(
-  { health, isMarketOpen, status }: {
-    health: AlertsHealth | null
-    isMarketOpen: boolean | null
-    status: DataStatus
-  },
-) {
-  if (isMarketOpen === false) {
-    return <p className='text-xs text-blue-200'>Market closed</p>
-  }
-  if (!health) {
-    return (
-      <p className='text-xs text-blue-200'>
-        {status === 'error' ? 'Unavailable — check API logs' : 'Loading...'}
-      </p>
-    )
-  }
-
-  return (
-    <div className='space-y-1.5'>
-      {/* Header */}
-      <div className='text-xs font-medium'>
-        {health.profile} · {health.position_ticker}
-      </div>
-
-      {/* Levels - individual rows */}
-      <div>
-        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300 mb-0.5'>
-          Levels
-        </div>
-        <div className='space-y-0.5'>
-          {Object.entries(health.levels).flatMap(([source, check]) => {
-            const items: {
-              name: string
-              displayName: string
-              source: string
-              status: string
-              detail?: string
-            }[] = []
-            for (const name of check.expected ?? []) {
-              const isMissing = check.missing?.includes(name)
-              const isStale = check.stale?.includes(name)
-              const staleDetail = isStale
-                ? (check.stale_minutes != null && check.stale_minutes > 0
-                  ? `${check.stale_minutes}m stale`
-                  : 'stale')
-                : undefined
-              items.push({
-                name,
-                displayName: LEVEL_DISPLAY_NAMES[name] ?? name,
-                source,
-                status: isMissing ? 'error' : (isStale ? 'warning' : 'ok'),
-                detail: isMissing ? 'missing' : staleDetail,
-              })
-            }
-            for (const name of check.auto_calculated ?? []) {
-              items.push({
-                name,
-                displayName: LEVEL_DISPLAY_NAMES[name] ?? name,
-                source: 'auto-calculated',
-                status: 'ok',
-              })
-            }
-            return items
-          }).map(item => (
-            <div key={item.name} className='flex items-center justify-between gap-3 text-xs'>
-              <div className='flex items-center gap-1.5 min-w-0'>
-                <StatusDot status={item.status} />
-                <span
-                  className={item.status === 'ok'
-                    ? 'text-blue-200'
-                    : item.status === 'warning'
-                    ? 'text-warning'
-                    : 'text-destructive'}
-                >
-                  {item.displayName}
-                </span>
-                {item.detail && (
-                  <span
-                    className={item.status === 'error'
-                      ? 'text-[10px] text-destructive/80'
-                      : 'text-[10px] text-warning/70'}
-                  >
-                    ({item.detail})
-                  </span>
-                )}
-              </div>
-              <span className='text-blue-300/50 text-[10px] shrink-0'>{item.source}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Zones */}
-      <div className='space-y-0.5'>
-        <div className='flex items-center justify-between gap-3 text-xs'>
-          <div className='flex items-center gap-1.5'>
-            <StatusDot status={health.zones.status} />
-            <span className='text-blue-200'>Zones</span>
-          </div>
-          <span className='text-blue-300/50 text-[10px]'>FVG</span>
-        </div>
-      </div>
     </div>
   )
 }
@@ -404,10 +295,7 @@ export function ConnectionStatus() {
   const [ibkrConnected, setIbkrConnected] = useState(false)
   const [ibkrHealth, setIbkrHealth] = useState<IBKRHealth | null>(null)
   const [webhookHealth, setWebhookHealth] = useState<WebhookHealth | null>(null)
-  const [dataStatus, setDataStatus] = useState<DataStatus>('unknown')
-  const [dataHealth, setDataHealth] = useState<AlertsHealth | null>(null)
   const [indicatorsHealth, setIndicatorsHealth] = useState<IndicatorsHealth | null>(null)
-  const [isMarketOpen, setIsMarketOpen] = useState<boolean | null>(null)
   const prevConnected = useRef(connected)
 
   // Dismiss all error toasts when API reconnects
@@ -421,36 +309,17 @@ export function ConnectionStatus() {
   useEffect(() => {
     const checkHealth = async () => {
       // Check IBKR health + market status (from /health endpoint)
-      let marketOpen = false
       try {
         const status = await api.getStatus(true)
         setApiHealthy(true)
         setIbkrConnected(status.ibkr_connected === true)
         setIbkrHealth(status.ibkr ?? null)
         setWebhookHealth(status.webhook ?? null)
-        marketOpen = status.is_market_open === true
-        setIsMarketOpen(marketOpen)
       } catch {
         setApiHealthy(false)
         setIbkrConnected(false)
         setIbkrHealth(null)
         setWebhookHealth(null)
-        setIsMarketOpen(null)
-      }
-
-      // Check qualification data availability (only when market is open)
-      if (!marketOpen) {
-        setDataStatus('unknown')
-        setDataHealth(null)
-        return
-      }
-      try {
-        const qualData = await api.getAlertsQualDataAvailability(true)
-        setDataStatus(qualData.overall_status)
-        setDataHealth(qualData)
-      } catch {
-        setDataStatus('error')
-        setDataHealth(null)
       }
 
       // Alerts Data — indicator heartbeats (not gated on market hours; heartbeats
@@ -556,38 +425,6 @@ export function ConnectionStatus() {
             className='w-64 p-3 bg-blue-600 text-white border-blue-700'
           >
             <WebhookHealthTooltip health={webhookHealth} />
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-
-      {/* Qualification Data Availability */}
-      <TooltipProvider delayDuration={200}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div className='flex items-center gap-2 cursor-default'>
-              <div
-                className={cn(
-                  'h-2 w-2 rounded-full',
-                  dataStatus === 'ok' && 'bg-success animate-pulse',
-                  dataStatus === 'warning' && 'bg-warning',
-                  dataStatus === 'degraded' && 'bg-degraded',
-                  dataStatus === 'error' && 'bg-destructive',
-                  dataStatus === 'unknown' && 'bg-muted',
-                )}
-              />
-              <span className='text-xs text-muted-foreground'>Levels Data</span>
-            </div>
-          </TooltipTrigger>
-          <TooltipContent
-            side='bottom'
-            align='end'
-            className='w-72 p-3 bg-blue-600 text-white border-blue-700'
-          >
-            <DataHealthTooltip
-              health={dataHealth}
-              isMarketOpen={isMarketOpen}
-              status={dataStatus}
-            />
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>

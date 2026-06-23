@@ -9,7 +9,6 @@ import type {
   Candle,
   DataAvailabilityResponse,
   IndicatorsHealth,
-  Level,
   MarketStatus,
   Position,
   SourceFilterInfo,
@@ -514,25 +513,6 @@ class KeryxAPI {
     return res.items
   }
 
-  async getLevels(
-    ticker: string,
-    date?: string,
-    opts?: { source?: string; before?: string },
-  ): Promise<Level[]> {
-    let path = `/levels/current?ticker=${ticker}`
-    if (date) {
-      path += `&date=${date}`
-    }
-    if (opts?.source) {
-      path += `&source=${opts.source}`
-    }
-    if (opts?.before) {
-      path += `&before=${encodeURIComponent(opts.before)}`
-    }
-    const response = await this.request<{ items: Level[]; count: number }>(path)
-    return response.items
-  }
-
   async getZones(
     ticker: string,
     startDate?: string,
@@ -551,19 +531,6 @@ class KeryxAPI {
     }
     const response = await this.request<{ items: Zone[]; count: number }>(path)
     return response.items
-  }
-
-  async getLevelTimeSeries(
-    ticker: string,
-    date: string,
-    names: string[],
-  ): Promise<{ name: string; price: number; time: string }[]> {
-    const res = await this.request<
-      { items: { name: string; price: number; time: string }[]; count: number }
-    >(
-      `/levels/time-series?ticker=${ticker}&date=${date}&names=${names.join(',')}`,
-    )
-    return res.items
   }
 
   async getZonesByTvids(tvids: string[]): Promise<Zone[]> {
@@ -652,36 +619,6 @@ class KeryxAPI {
 
   async getTradingProfile(name: string): Promise<TradingProfile> {
     return this.request(`/trading-profiles/${encodeURIComponent(name)}`)
-  }
-
-  async previewTPTargets(
-    profileName: string,
-    direction: 'long' | 'short',
-    entryPrice: number,
-  ): Promise<{
-    targets: Array<{
-      level_name: string
-      level_price: number
-      target_price: number
-      target_points: number
-      tier: number
-      quantity: number
-      zone_health?: number
-    }>
-    remainder?: { points: number; quantity: number; level: string }
-    entry_price: number
-    direction: string
-    ticker: string
-    distribution: number[]
-    initial_quantity: number
-  }> {
-    const params = new URLSearchParams({
-      direction,
-      entry_price: String(entryPrice),
-    })
-    return this.request(
-      `/trading-profiles/${encodeURIComponent(profileName)}/tp-preview?${params}`,
-    )
   }
 
   async createTradingProfile(profile: TradingProfileCreate): Promise<TradingProfile> {

@@ -19,7 +19,6 @@ export const DEFAULT_STALE_BE: StaleTradeBESettings = {
 export const DEFAULT_FVGREV_EXIT: ExitSettings = {
   stop_loss: { initial: 50 },
   take_profit: {
-    min_level_distance_points: 20,
     fixed_twotp: { enabled: true, tp1_pts: 100, tp1_qty: 1, tp2_pts: 100, tp2_qty: 1 },
   },
   time_based: { enabled: true, stale_trade_be: { ...DEFAULT_STALE_BE } },
@@ -28,7 +27,6 @@ export const DEFAULT_FVGREV_EXIT: ExitSettings = {
 export const DEFAULT_FVGCBO_EXIT: ExitSettings = {
   stop_loss: { initial: 50 },
   take_profit: {
-    min_level_distance_points: 20,
     fixed_twotp: { enabled: true, tp1_pts: 100, tp1_qty: 1, tp2_pts: 100, tp2_qty: 1 },
   },
 }
@@ -36,7 +34,6 @@ export const DEFAULT_FVGCBO_EXIT: ExitSettings = {
 export const DEFAULT_LRCTAG_EXIT: ExitSettings = {
   stop_loss: { initial: 80 },
   take_profit: {
-    min_level_distance_points: 20,
     fixed_twotp: { enabled: true, tp1_pts: 120, tp1_qty: 1, tp2_pts: 260, tp2_qty: 1 },
   },
 }
@@ -44,7 +41,6 @@ export const DEFAULT_LRCTAG_EXIT: ExitSettings = {
 export const DEFAULT_HTFPVTSWP_EXIT: ExitSettings = {
   stop_loss: { initial: 80 },
   take_profit: {
-    min_level_distance_points: 20,
     fixed_twotp: { enabled: true, tp1_pts: 150, tp1_qty: 1, tp2_pts: 300, tp2_qty: 1 },
   },
 }

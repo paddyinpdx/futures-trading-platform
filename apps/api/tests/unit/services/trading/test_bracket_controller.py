@@ -357,7 +357,7 @@ class TestSubmitBracket:
         For MKT entries the bracket must resolve TP absolute price against
         the trade's stored entry_price (alert price), not 0.
         """
-        # Points-only targets — no level_price. Mirrors fallback_pts profile path.
+        # Points-only targets — no level_price. Mirrors the fixed_twotp profile path.
         targets = [
             {"level": "fallback", "points": 100.0, "quantity": 1, "status": "pending"},
             {"level": "fallback", "points": 140.0, "quantity": 1, "status": "pending"},

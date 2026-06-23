@@ -12,7 +12,6 @@ deleted once those trades close out.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -23,7 +22,6 @@ from domain.types import BracketRow, TradeRow
 from schemas.system_config import SystemConfig
 from services.trading.trade_logger import disable_skip_mode, enable_skip_mode
 from services.trading.trade_service import TradeService, _legacy_compute_exit_reason
-from utils.time import now_pt, session_range_utc, trading_date_for
 
 
 @pytest.fixture(autouse=True)
@@ -326,11 +324,10 @@ class TestBracketExitFillReadsColumn:
             await _cleanup_trade(unit_db_pool, trade_id)
 
     @pytest.mark.asyncio
-    async def test_tp_fill_override_supersedes_column_value(self, unit_db_pool):
-        # TP fills always re-resolve from the levels table at fill time,
-        # so the intent-time keryx_orders.exit_reason is ignored. Test DB
-        # has no levels rows for the trade's trading date, so the override
-        # resolves to bare "tp:custom".
+    async def test_tp_fill_uses_column_value_unchanged(self, unit_db_pool):
+        # Fill-time level re-attribution was removed with the levels-from-
+        # production strip. The intent-time keryx_orders.exit_reason now flows
+        # through to trade_exits unchanged.
         trade_id, oids = await _insert_trade_with_sl_bracket(
             unit_db_pool, sl_exit_reason=None, tp_exit_reason="tp:D8EMA"
         )
@@ -349,53 +346,6 @@ class TestBracketExitFillReadsColumn:
                     "SELECT exit_reason FROM trade_exits WHERE trade_id = $1", trade_id
                 )
             assert exit_row is not None
-            assert exit_row["exit_reason"] == "tp:custom"
-        finally:
-            await _cleanup_trade(unit_db_pool, trade_id)
-
-    @pytest.mark.asyncio
-    async def test_tp_fill_override_matches_nearest_level(self, unit_db_pool):
-        # Insert a level at exactly the fill price; the override should
-        # produce "tp:<level> (+0.00)".
-        trade_id, oids = await _insert_trade_with_sl_bracket(
-            unit_db_pool, sl_exit_reason=None, tp_exit_reason="tp:D8EMA"
-        )
-        try:
-            # Insert a level visible to get_levels_for_date for the trade's
-            # trading session. The handler resolves the session from
-            # trading_date_for(opened_at); a literal NOW() created_at lands
-            # outside that window on weekends (trading_date_for skips Sat/Sun
-            # forward to Monday, whose session starts Sunday 15:00 PT). Anchor
-            # the level inside the resolved session window so the test is
-            # day-of-week independent.
-            session_start, _ = session_range_utc(trading_date_for(now_pt()))
-            level_ts = session_start + timedelta(hours=1)
-            async with unit_db_pool.acquire() as conn:
-                await conn.execute(
-                    """
-                    INSERT INTO levels (ticker, name, price, display_name, created_at)
-                    VALUES ('MES', 'D8EMA', 6060.0, 'D8EMA', $1)
-                    """,
-                    level_ts,
-                )
-
-            svc = TradeService(unit_db_pool, SystemConfig(), ibkr_client=_make_ibkr())
-            await svc.handle_tp_fill(
-                trade_id=trade_id,
-                fill_price=6060.0,
-                order_id=str(oids["take_profit"]),
-                slice_qty=1,
-            )
-
-            async with unit_db_pool.acquire() as conn:
-                exit_row = await conn.fetchrow(
-                    "SELECT exit_reason FROM trade_exits WHERE trade_id = $1", trade_id
-                )
-                # Clean up the inserted level so other tests in this module
-                # aren't affected.
-                await conn.execute("DELETE FROM levels WHERE ticker = 'MES' AND name = 'D8EMA'")
-
-            assert exit_row is not None
-            assert exit_row["exit_reason"] == "tp:D8EMA (+0.00)"
+            assert exit_row["exit_reason"] == "tp:D8EMA"
         finally:
             await _cleanup_trade(unit_db_pool, trade_id)

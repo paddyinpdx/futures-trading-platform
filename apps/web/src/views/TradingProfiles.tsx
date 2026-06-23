@@ -1432,7 +1432,7 @@ function ExitSettingsEditor(
   // render with sensible values even on a freshly-built config.
   const slInitial = sl?.initial ?? defaults.stop_loss?.initial ?? 50
   const tp: TakeProfitSettings = value.take_profit ?? defaults.take_profit
-    ?? { min_level_distance_points: 20 }
+    ?? { fixed_twotp: { enabled: true, tp1_pts: 100, tp1_qty: 1, tp2_pts: 100, tp2_qty: 1 } }
   const defaultFixedTwoTp = defaults.take_profit?.fixed_twotp
     ?? { enabled: true, tp1_pts: 100, tp1_qty: 1, tp2_pts: 100, tp2_qty: 1 }
   const stale = value.time_based?.stale_trade_be
@@ -1602,210 +1602,18 @@ function ExitSettingsEditor(
             </div>
 
             <div className='ml-7 space-y-2'>
-              {/* TP strategy: Key Level vs Fixed two-target (mutually exclusive). */}
+              {
+                /* Fixed two-target TP — the only production TP mode. Key-level
+                  TP is experiment-only (set via backtest settings_override). */
+              }
               {(() => {
-                const ftpOn = tp.fixed_twotp?.enabled === true
-                const mode: 'key_level' | 'fixed_twotp' = ftpOn ? 'fixed_twotp' : 'key_level'
-                return (
-                  <div className='flex items-center gap-4 pb-1 border-b border-muted'>
-                    <span className='text-sm font-medium text-muted-foreground'>
-                      TP target source
-                    </span>
-                    <PathTip path={`${pathPrefix}.take_profit.key_level.enabled`}>
-                      <label className='flex items-center gap-1.5 text-sm'>
-                        <input
-                          type='radio'
-                          name={`tp-strategy-${pathPrefix}`}
-                          checked={mode === 'key_level'}
-                          onChange={() =>
-                            patchTP({
-                              key_level: tp.key_level
-                                ? { ...tp.key_level, enabled: true }
-                                : {
-                                  enabled: true,
-                                  max_targets: 1,
-                                  distribution: [100],
-                                  min_target_spacing: 15,
-                                },
-                              fixed_twotp: tp.fixed_twotp
-                                ? { ...tp.fixed_twotp, enabled: false }
-                                : undefined,
-                            })}
-                          className='h-4 w-4'
-                        />
-                        Key Level
-                      </label>
-                    </PathTip>
-                    <PathTip path={`${pathPrefix}.take_profit.fixed_twotp.enabled`}>
-                      <label className='flex items-center gap-1.5 text-sm'>
-                        <input
-                          type='radio'
-                          name={`tp-strategy-${pathPrefix}`}
-                          checked={mode === 'fixed_twotp'}
-                          onChange={() =>
-                            patchTP({
-                              key_level: tp.key_level
-                                ? { ...tp.key_level, enabled: false }
-                                : undefined,
-                              remainder: tp.remainder
-                                ? { ...tp.remainder, enabled: false }
-                                : undefined,
-                              fixed_twotp: tp.fixed_twotp
-                                ? { ...tp.fixed_twotp, enabled: true }
-                                : { ...defaultFixedTwoTp, enabled: true },
-                            })}
-                          className='h-4 w-4'
-                        />
-                        Fixed two-target
-                      </label>
-                    </PathTip>
-                  </div>
-                )
-              })()}
-
-              {/* Min level distance (Key Level only) */}
-              {!tp.fixed_twotp?.enabled && (
-                <div className='flex items-center gap-2'>
-                  <Label path={`${pathPrefix}.take_profit.min_level_distance_points`}>
-                    Consider levels at least
-                  </Label>
-                  <input
-                    type='number'
-                    min='1'
-                    value={tp.min_level_distance_points ?? 20}
-                    onChange={(e) =>
-                      patchTP({
-                        min_level_distance_points: Math.max(1, numOr(e.target.value, 20)),
-                      })}
-                    className={`w-16 ${NUM_FIELD_CLS}`}
-                  />
-                  <span className='text-sm text-muted-foreground'>pts away</span>
-                </div>
-              )}
-
-              {/* Key Level settings */}
-              {tp.key_level?.enabled && (
-                <div className='space-y-2'>
-                  <div className='flex items-center gap-2'>
-                    <Label path={`${pathPrefix}.take_profit.key_level.max_targets`}>
-                      <span className='text-sm text-muted-foreground'>Targets:</span>
-                    </Label>
-                    <input
-                      type='number'
-                      min='1'
-                      max='2'
-                      value={tp.key_level.max_targets ?? 1}
-                      onChange={(e) => {
-                        const n = Math.max(1, Math.min(2, parseInt(e.target.value) || 1))
-                        const oldDist = tp.key_level?.distribution ?? [100]
-                        let newDist = n === 1 ? [100] : [70, 30]
-                        if (oldDist.length === n) newDist = oldDist
-                        patchTP({
-                          key_level: { ...tp.key_level!, max_targets: n, distribution: newDist },
-                        })
-                      }}
-                      className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                    />
-                    {(tp.key_level.max_targets ?? 1) >= 2
-                      ? (
-                        <>
-                          <span className='text-sm text-muted-foreground'>Distribution:</span>
-                          <button
-                            type='button'
-                            onClick={() => {
-                              const dist = tp.key_level?.distribution ?? [30, 70]
-                              const newFirst = Math.max(5, dist[0] - 5)
-                              patchTP({
-                                key_level: {
-                                  ...tp.key_level!,
-                                  distribution: [newFirst, 100 - newFirst],
-                                },
-                              })
-                            }}
-                            disabled={(tp.key_level.distribution?.[0] ?? 30) <= 5}
-                            className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
-                          >
-                            −
-                          </button>
-                          <PathTip path={`${pathPrefix}.take_profit.key_level.distribution`}>
-                            <span className='text-sm font-mono min-w-[4rem] text-center'>
-                              {(tp.key_level.distribution ?? [30, 70]).join('/')}%
-                            </span>
-                          </PathTip>
-                          <button
-                            type='button'
-                            onClick={() => {
-                              const dist = tp.key_level?.distribution ?? [30, 70]
-                              const newFirst = Math.min(95, dist[0] + 5)
-                              patchTP({
-                                key_level: {
-                                  ...tp.key_level!,
-                                  distribution: [newFirst, 100 - newFirst],
-                                },
-                              })
-                            }}
-                            disabled={(tp.key_level.distribution?.[0] ?? 30) >= 95}
-                            className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
-                          >
-                            +
-                          </button>
-                        </>
-                      )
-                      : <span className='text-sm text-muted-foreground'>Distribution: 100%</span>}
-                  </div>
-                  <div className='flex items-center gap-2'>
-                    <Label path={`${pathPrefix}.take_profit.key_level.min_target_spacing`}>
-                      <span className='text-sm text-muted-foreground'>Min spacing:</span>
-                    </Label>
-                    <input
-                      type='number'
-                      min='5'
-                      value={tp.key_level.min_target_spacing ?? 15}
-                      onChange={(e) =>
-                        patchTP({
-                          key_level: {
-                            ...tp.key_level!,
-                            min_target_spacing: Math.max(5, numOr(e.target.value, 15)),
-                          },
-                        })}
-                      className={`w-16 ${NUM_FIELD_CLS}`}
-                    />
-                    <span className='text-sm text-muted-foreground'>pts between targets</span>
-                  </div>
-                </div>
-              )}
-
-              {/* Fallback TP (Key Level only) */}
-              {!tp.fixed_twotp?.enabled && (
-                <div className='mt-2 flex items-center gap-2'>
-                  <Label
-                    path={`${pathPrefix}.take_profit.fallback_pts`}
-                    className='text-sm text-muted-foreground'
-                  >
-                    TP1 fallback if no key levels within:
-                  </Label>
-                  <input
-                    type='number'
-                    value={tp.fallback_pts ?? ''}
-                    onChange={(e) =>
-                      patchTP({ fallback_pts: e.target.value ? parseFloat(e.target.value) : null })}
-                    placeholder='off'
-                    className={`w-20 ${NUM_FIELD_CLS}`}
-                    min='0'
-                  />
-                  <span className='text-sm text-muted-foreground'>
-                    pts (TP2 auto-sets to 1.4x based on backtesting)
-                  </span>
-                </div>
-              )}
-
-              {/* Fixed two-target TP */}
-              {tp.fixed_twotp?.enabled && (() => {
-                const ftp = tp.fixed_twotp!
+                const ftp = tp.fixed_twotp ?? defaultFixedTwoTp
                 const qtySum = ftp.tp1_qty + ftp.tp2_qty
                 const qtyMismatch = positionQty > 0 && qtySum !== positionQty
                 const update = (patch: Partial<typeof ftp>) =>
-                  patchTP({ fixed_twotp: { ...ftp, ...patch } })
+                  patchTP({
+                    fixed_twotp: { ...ftp, enabled: true, ...patch },
+                  })
                 return (
                   <div className='space-y-2'>
                     <div className='flex items-center gap-2'>
@@ -1869,9 +1677,6 @@ function ExitSettingsEditor(
                           && ' Targets exceed position size — extras will be ignored.'}
                       </div>
                     )}
-                    <div className='text-xs text-muted-foreground'>
-                      Bypasses key-level scanning. SL falls back to <code>stop_loss.initial</code>.
-                    </div>
                   </div>
                 )
               })()}

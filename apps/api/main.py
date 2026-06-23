@@ -26,7 +26,6 @@ from routers.backtest import router as backtest_router
 from routers.broker import router as broker_router
 from routers.candles import router as candles_router
 from routers.gaps import router as gaps_router
-from routers.levels import router as levels_router
 from routers.settings import router as settings_router
 from routers.health import router as health_router
 from routers.trading import router as trading_router
@@ -554,7 +553,6 @@ app.include_router(trading_router)
 app.include_router(alerts_router)
 app.include_router(broker_router)
 app.include_router(candles_router)
-app.include_router(levels_router)
 app.include_router(zones_router)
 app.include_router(gaps_router)
 app.include_router(health_router)

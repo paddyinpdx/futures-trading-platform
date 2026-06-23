@@ -48,9 +48,7 @@ _DEFAULT_PROFILE_SETTINGS = json.dumps(
                     "tighter": {"enabled": True, "stop_points": 5.0, "trigger_points": 15.0},
                 },
                 "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": False, "max_targets": 1, "distribution": [100]},
-                    "remainder": {"enabled": True, "points": 40.0},
+                    "fixed_twotp": {"enabled": True, "tp1_pts": 100.0, "tp2_pts": 100.0},
                 },
             },
         },

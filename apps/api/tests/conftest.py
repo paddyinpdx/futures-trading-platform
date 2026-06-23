@@ -106,7 +106,7 @@ async def client():
 
     Usage:
         async def test_example(client):
-            response = await client.get("/api/levels/current")
+            response = await client.get("/api/zones/current")
             assert response.status_code == 200
     """
     async with AsyncClient(base_url=API_BASE_URL, timeout=30.0) as client:

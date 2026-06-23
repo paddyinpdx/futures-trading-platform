@@ -122,61 +122,36 @@ class TestDataCompletenessAssessment:
     def _run_trace(
         self,
         qualifier: TradeAlertQualifier,
-        levels: LevelsDict,
         conditions: Optional[MarketConditionsDict],
         zones: Optional[list[FVGZoneDict]],
     ) -> str:
         """Run _trace_data_completeness and return the effect string from the trace step."""
         trace = QualificationTrace(direction="bullish")
-        qualifier._trace_data_completeness(levels, conditions, zones, "MES", trace)
+        qualifier._trace_data_completeness(conditions, zones, "MES", trace)
         assert len(trace.steps) == 1
         return trace.steps[0]["effect"]
 
     def test_all_data_present(self, qualifier: TradeAlertQualifier):
-        """Trace shows all data available when all data present."""
-        levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}, "poc": {"price": 6050.0}}
+        """Trace shows all data available when conditions present."""
         conditions: MarketConditionsDict = {"placeholder": True}
 
-        effect = self._run_trace(qualifier, levels, conditions, [])
+        effect = self._run_trace(qualifier, conditions, [])
 
         assert "✓" in effect
         assert "Missing" not in effect
 
-    def test_missing_levels(self, qualifier: TradeAlertQualifier):
-        """Reports missing levels when none provided."""
-        conditions: MarketConditionsDict = {"placeholder": True}
-        effect = self._run_trace(qualifier, {}, conditions, [])
-
-        assert "Missing" in effect
-        assert "levels" in effect
-
-    def test_missing_static_levels(self, qualifier: TradeAlertQualifier):
-        """Reports missing static levels when only EMAs present."""
-        levels: LevelsDict = {
-            "5m8EMA": {"price": 6100.0},
-            "D21EMA": {"price": 6050.0},
-        }
-        conditions: MarketConditionsDict = {"placeholder": True}
-        effect = self._run_trace(qualifier, levels, conditions, [])
-
-        assert "Missing" in effect
-        assert "static_levels" in effect
-
     def test_missing_conditions(self, qualifier: TradeAlertQualifier):
         """Reports missing conditions when None provided."""
-        levels: LevelsDict = {"settlement": {"price": 6100.0}}
-
-        effect = self._run_trace(qualifier, levels, None, [])
+        effect = self._run_trace(qualifier, None, [])
 
         assert "Missing" in effect
         assert "conditions" in effect
 
     def test_zones_optional(self, qualifier: TradeAlertQualifier):
         """Zones are optional - not reported as missing when empty."""
-        levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}}
         conditions: MarketConditionsDict = {"placeholder": True}
 
-        effect = self._run_trace(qualifier, levels, conditions, [])
+        effect = self._run_trace(qualifier, conditions, [])
 
         assert "Missing" not in effect
 

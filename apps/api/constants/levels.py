@@ -37,9 +37,6 @@ COMPUTED_MA_LEVELS: frozenset[str] = frozenset({"5m8EMA", "5m21EMA"})
 # All daily MAs are now DB-sourced from TradingView. No seeds needed.
 DAILY_EMA_SEEDS: dict[str, list[tuple[date, float]]] = {}
 
-# Short-period VWAPs that update every 5-min bar (eligible for dynamic trade updates)
-SHORT_PERIOD_VWAP_LEVELS: frozenset[str] = frozenset({"rvw_d", "2dvw"})
-
 # Source classification for overall severity
 PRIMARY_SOURCES: frozenset[str] = frozenset({"KDL", "VPL"})
 SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW", "2DVW"})
@@ -48,40 +45,6 @@ SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW", "2DVW"})
 # D/W VWAPs and 2DVW stream every 5m bar from TV, but M/Q/Y update once daily.
 # Mixed cadence makes a single staleness threshold inappropriate for RVW.
 DYNAMIC_SOURCES: frozenset[str] = frozenset()
-
-# Level tiers for KL TP resolution
-TIER_1_LEVELS: frozenset[str] = frozenset(
-    {
-        "D8EMA",
-        "D21EMA",
-        "D50SMA",
-        "D200SMA",
-    }
-)
-TIER_2_LEVELS: frozenset[str] = frozenset(
-    {
-        "prior_rth_high",
-        "prior_rth_low",
-        "settlement",
-        "poc",
-        "vah",
-        "val",
-    }
-)
-TIER_3_LEVELS: frozenset[str] = frozenset(
-    {
-        "on_high",
-        "on_low",
-        "prior_halfback",
-        "rvw_w",
-        "rvw_m",
-        "rvw_q",
-        "rvw_y",
-        "2dvw",
-    }
-)
-TIER_4_LEVELS: frozenset[str] = frozenset({"rvw_d"})
-ALL_TIERED_LEVELS: frozenset[str] = TIER_1_LEVELS | TIER_2_LEVELS | TIER_3_LEVELS | TIER_4_LEVELS
 
 # Overnight-session levels — require a preceding overnight session.
 # Sunday Globex open has no overnight (market closed Saturday), so these
@@ -110,16 +73,3 @@ PRIOR_DAY_LEVELS: frozenset[str] = frozenset(
         "rvw_y",
     }
 )
-
-# Import-time validation: every tiered level must be in a registered source OR computed set
-_all_registered = (
-    {name for names in LEVEL_SOURCES.values() for name in names}
-    | {name for names in COMPUTED_LEVELS_BY_SOURCE.values() for name in names}
-    | COMPUTED_MA_LEVELS
-)
-_unregistered = ALL_TIERED_LEVELS - _all_registered
-if _unregistered:
-    raise RuntimeError(
-        f"Levels in tier system but not in LEVEL_SOURCES/COMPUTED_*_LEVELS: {_unregistered}. "
-        f"Add them to the appropriate source in constants/levels.py"
-    )

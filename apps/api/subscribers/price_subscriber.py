@@ -1303,13 +1303,6 @@ def register_subscribers(
         "TradePartialCloseEvent", trade_partial_close.handle, skip_during_backtest=True
     )
 
-    # Level cross detection — TTS when 1m candle closes through structural levels
-    if get_db_pool:
-        from subscribers.level_cross_subscriber import LevelCrossSubscriber
-
-        level_cross = LevelCrossSubscriber(get_db_pool=get_db_pool)
-        event_bus.subscribe("PriceUpdatedEvent", level_cross.handle, skip_during_backtest=True)
-
     # SPX 0DTE BB %B detection — signals for manual options trading
     if get_db_pool:
         from services.detection.spx_bb_detector import SPXBBDetector
@@ -1358,16 +1351,6 @@ def register_subscribers(
     event_bus.subscribe(
         "ProfileConfigChangedEvent", profile_config.handle, skip_during_backtest=True
     )
-
-    # Dynamic level updates (VWAP → open trade targets/stops) — live only
-    if get_db_pool and get_trading_engine:
-        from subscribers.dynamic_level_subscriber import DynamicLevelSubscriber
-
-        dynamic_level = DynamicLevelSubscriber(
-            get_db_pool=get_db_pool,
-            get_trading_engine=get_trading_engine,
-        )
-        event_bus.subscribe("LevelUpdatedEvent", dynamic_level.handle, skip_during_backtest=True)
 
     # Market event subscribers (skip_during_backtest — not fired during backtest)
     gap_detected = GapDetectedSubscriber()

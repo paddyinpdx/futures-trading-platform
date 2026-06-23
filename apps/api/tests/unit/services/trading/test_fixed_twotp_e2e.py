@@ -66,13 +66,10 @@ def _fvgrev_alert(direction: str, price: float) -> ParsedTradeAlertDict:
 
 
 def _fixed_twotp_exit_settings(tp1_pts: float = 60.0, tp2_pts: float = 100.0) -> dict:
-    """Profile exit_settings dict with fixed_twotp enabled (KL TP disabled)."""
+    """Profile exit_settings dict with fixed_twotp enabled."""
     return {
         "stop_loss": {"initial": 130.0},
         "take_profit": {
-            "min_level_distance_points": 30.0,
-            "key_level": {"enabled": False, "max_targets": 1, "distribution": [100]},
-            "remainder": {"enabled": False, "points": 40.0},
             "fixed_twotp": {
                 "enabled": True,
                 "tp1_pts": tp1_pts,

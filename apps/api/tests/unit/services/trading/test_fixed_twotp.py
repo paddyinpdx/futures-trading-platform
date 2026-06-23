@@ -3,15 +3,13 @@ Tests for fixed two-target take-profit resolution.
 
 When `take_profit.fixed_twotp.enabled` is true, two TP targets are placed at
 fixed point distances from entry (entry ± tp1_pts / tp2_pts) with explicit
-per-leg quantities. Mutually exclusive with key_level scanning.
+per-leg quantities. Fixed two-target TP is the only TP mode.
 """
 
 import pytest
-from pydantic import ValidationError
 
 from schemas.trading_profiles import (
     FixedTwoTpSettings,
-    KeyLevelSettings,
     TakeProfitSettings,
 )
 from services.trading._fixed_twotp import (
@@ -70,8 +68,7 @@ class TestGetFixedTwotpCfg:
         assert get_fixed_twotp_cfg(tp) is None
 
     def test_returns_none_when_absent(self):
-        tp = {"key_level": {"enabled": True}}
-        assert get_fixed_twotp_cfg(tp) is None
+        assert get_fixed_twotp_cfg({}) is None
 
     def test_returns_none_when_take_profit_not_dict(self):
         assert get_fixed_twotp_cfg(None) is None
@@ -79,28 +76,11 @@ class TestGetFixedTwotpCfg:
 
 
 class TestFixedTwotpSchemaValidation:
-    def test_rejects_both_kl_and_fixed_enabled(self):
-        with pytest.raises(
-            ValidationError, match="key_level and fixed_twotp cannot both be enabled"
-        ):
-            TakeProfitSettings(
-                key_level=KeyLevelSettings(enabled=True),
-                fixed_twotp=FixedTwoTpSettings(enabled=True),
-            )
-
     def test_allows_only_fixed_enabled(self):
         tp = TakeProfitSettings(
-            key_level=KeyLevelSettings(enabled=False),
             fixed_twotp=FixedTwoTpSettings(enabled=True),
         )
         assert tp.fixed_twotp is not None and tp.fixed_twotp.enabled is True
-
-    def test_allows_only_kl_enabled(self):
-        tp = TakeProfitSettings(
-            key_level=KeyLevelSettings(enabled=True),
-            fixed_twotp=FixedTwoTpSettings(enabled=False),
-        )
-        assert tp.key_level is not None and tp.key_level.enabled is True
 
     def test_defaults_are_safe(self):
         ftp = FixedTwoTpSettings()

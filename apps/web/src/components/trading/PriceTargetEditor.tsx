@@ -228,7 +228,7 @@ export function PriceTargetEditor({
   const [selections, setSelections] = useState<SelectedTarget[]>([])
   const [customSelected, setCustomSelected] = useState(false)
   const [quantities, setQuantities] = useState<number[]>([])
-  const [distribution, setDistribution] = useState<number[]>([100])
+  const distribution = [100]
   const [remainderEnabled, setRemainderEnabled] = useState(false)
   const [remainderQty, setRemainderQty] = useState(1)
   const [remainderPts, setRemainderPts] = useState(40)
@@ -393,31 +393,19 @@ export function PriceTargetEditor({
     setLoading(true)
     try {
       const needsPrice = !openPrice && !useSystemStore.getState().tickerPrices[ticker]?.current
-      const globalDate = useSystemStore.getState().globalDate
-      const [levelsData, zonesData, priceData, profileData] = await Promise.all([
-        api.getLevels(ticker, globalDate),
+      // Levels were removed from production; the editor no longer offers
+      // level-anchored targets. Existing trades hydrate from stored points
+      // (price fallback below) and zones still hydrate via zonesData.
+      const levelsData: Level[] = []
+      const [zonesData, priceData] = await Promise.all([
         api.getZones(ticker),
         needsPrice ? api.getTickerPrice(ticker).catch(() => null) : null,
-        api.getActiveProfile().catch(() => null),
       ])
       setLevels(levelsData)
       setZones(zonesData)
       if (priceData?.price) {
         setOpenPrice(priceData.price)
         setLivePrice(priceData.price)
-      }
-
-      // Extract profile distribution and remainder defaults
-      const fvgrev = profileData?.settings?.qualification?.alert_types?.fvgrev
-      const fvgrevExit = typeof fvgrev === 'object' && fvgrev !== null
-        ? fvgrev.exit_settings
-        : undefined
-      const klSettings = fvgrevExit?.take_profit?.key_level
-      const remSettings = fvgrevExit?.take_profit?.remainder
-      const dist = klSettings?.distribution ?? [100]
-      setDistribution(dist)
-      if (remSettings?.points) {
-        setRemainderPts(Math.floor(remSettings.points))
       }
 
       // Hydrate from initialTargets if editing existing trade
@@ -516,55 +504,6 @@ export function PriceTargetEditor({
         }
         if (!hasRemainder) {
           setRemainderEnabled(false)
-        }
-      } else if (onSelect && initialMode === 'target' && profileData?.name) {
-        // Preview mode: pre-populate with resolver suggestions for new trades
-        const entry = entryPrice ?? effectivePrice ?? openPrice
-        if (entry > 0) {
-          try {
-            const preview = await api.previewTPTargets(profileData.name, direction, entry)
-            if (preview.targets.length > 0) {
-              const previewSelections: SelectedTarget[] = []
-              const previewQtys: number[] = []
-
-              for (const t of preview.targets) {
-                let displayName = t.level_name
-                let price = t.target_price
-
-                // Match to fetched levels/zones for display name and exact price
-                const matchedLevel = levelsData.find(l => l.name === t.level_name)
-                if (matchedLevel) {
-                  displayName = matchedLevel.display_name || matchedLevel.name
-                  price = matchedLevel.price
-                } else if (t.level_name.startsWith('fvg_')) {
-                  const zoneDir = t.level_name.slice(4).split('_')[0]
-                  displayName = formatFvgLevelName(t.level_name)
-                  const matchedZone = zonesData.find(z => z.direction === zoneDir)
-                  if (matchedZone) {
-                    // Use the edge nearest to entry
-                    price = Math.abs(matchedZone.top - entry) < Math.abs(matchedZone.bottom - entry)
-                      ? matchedZone.top
-                      : matchedZone.bottom
-                  }
-                }
-
-                previewSelections.push({ price, level: t.level_name, displayName })
-                previewQtys.push(t.quantity)
-              }
-
-              setSelections(previewSelections)
-              setQuantities(previewQtys)
-            }
-
-            // Pre-populate remainder from preview
-            if (preview.remainder) {
-              setRemainderEnabled(true)
-              setRemainderQty(preview.remainder.quantity)
-              setRemainderPts(Math.floor(preview.remainder.points))
-            }
-          } catch {
-            // Preview failed — fall through to empty state (user selects manually)
-          }
         }
       } else if (isReprice && repriceSlot && repriceSlot.level !== 'placeholder') {
         // Preselect the slot's current TP so the operator sees where it sits.

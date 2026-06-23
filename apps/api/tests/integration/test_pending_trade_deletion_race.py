@@ -422,8 +422,7 @@ class TestPendingTradeDeletionRace:
              "intent declared" reading.
 
         If you ever want ``trade_has_brackets`` to also catch the
-        race-window, audit the other callers in
-        ``routers/trading.py`` / ``dynamic_level_subscriber.py`` —
+        race-window, audit the other callers in ``routers/trading.py`` —
         they're using the "bound at IBKR" reading to gate modify /
         close paths that need the orderId.
         """

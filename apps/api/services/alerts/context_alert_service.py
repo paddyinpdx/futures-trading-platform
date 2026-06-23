@@ -98,23 +98,6 @@ class ContextAlertService:
         await self.alert_repo.store_level(ticker, name, price, source, display_name, message)
         log_debug(f"Stored {source} level: {display_name or name} = {price}")
 
-        # Publish LevelUpdatedEvent for short-period VWAPs so open trades can update
-        from constants.levels import SHORT_PERIOD_VWAP_LEVELS
-
-        if name in SHORT_PERIOD_VWAP_LEVELS:
-            from events import LevelUpdatedEvent, get_event_bus
-
-            await get_event_bus().publish(
-                "LevelUpdatedEvent",
-                LevelUpdatedEvent(
-                    ticker=ticker,
-                    level_name=name,
-                    new_price=price,
-                    source=source,
-                    timestamp=datetime.now(pytz.UTC),
-                ),
-            )
-
         return {"status": "ok", "type": "level", "name": name, "price": price}
 
     async def store_levels_batch(

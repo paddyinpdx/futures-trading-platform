@@ -3,20 +3,6 @@ export interface PositionSettings {
   quantity: number // Number of contracts/shares
 }
 
-// Unified take profit settings
-export interface KeyLevelSettings {
-  enabled: boolean
-  max_targets: number // Max key level targets to resolve (1-5)
-  distribution: number[] // Percentage per target position, must sum to 100
-  min_target_spacing: number // Min points between consecutive targets (MES baseline)
-}
-
-export interface RemainderSettings {
-  enabled: boolean
-  points: number // Close remaining at X pts from open
-  quantity?: number // Contracts to close. Omit = all remaining
-}
-
 export interface TighterStopSettings {
   enabled: boolean
   stop_points: number // Signed pts from entry: + = stop in profit, 0 = breakeven, − = in loss
@@ -39,11 +25,7 @@ export interface FixedTwoTpSettings {
 }
 
 export interface TakeProfitSettings {
-  min_level_distance_points: number
-  key_level?: KeyLevelSettings
-  remainder?: RemainderSettings
-  fallback_pts?: number | null // If no KL target within this distance, use as fixed TP
-  fixed_twotp?: FixedTwoTpSettings // Mutually exclusive with key_level
+  fixed_twotp: FixedTwoTpSettings // Fixed two-target TP is the only TP mode
 }
 
 // Move stop to break-even if the trade stalls (per-source, lives in time_based)

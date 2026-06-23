@@ -91,6 +91,34 @@ class PriceFetchService:
 
         return all_prices
 
+    async def get_continuous_prices_with_volume(
+        self,
+        ticker: str,
+        target_date: date,
+        timezone: str,
+        warmup_days: int = 0,
+    ) -> list[tuple[datetime, float, int]]:
+        """Same as get_continuous_prices but also returns per-tick volume (the rollover
+        offset shifts price only, never volume). For anchored-VWAP analysis."""
+        from datetime import timedelta
+
+        db_pool = self._get_db_pool()
+        price_repo = PriceRepository(db_pool)
+        offset_map = await self._load_offset_map(db_pool, ticker)
+
+        out: list[tuple[datetime, float, int]] = []
+        start_date = target_date - timedelta(days=warmup_days)
+        current = start_date
+        while current <= target_date:
+            rows = await price_repo.get_prices_for_date(ticker, current, timezone)
+            for row in rows:
+                ct = row.get("contract_ticker")
+                offset = offset_map.get(ct or "", 0.0)
+                out.append((row["timestamp"], row["price"] + offset, row.get("volume") or 0))
+            current += timedelta(days=1)
+
+        return out
+
     async def get_continuous_hourly_closes(
         self, ticker: str, start_date: date, end_date: date
     ) -> list[tuple[datetime, float]]:

@@ -56,7 +56,6 @@ from events import (
     TradeAlertDisqualifiedEvent,
     get_event_bus,
 )
-from repositories.levels import LevelRepository
 from repositories.zones import ZoneRepository
 from services.price_provider import PriceProvider
 from schemas.trading_profiles import (
@@ -966,9 +965,12 @@ class AlertQualifierSubscriber:
         mypy catches missing fields if one path is updated without the other.
         """
         alert_time_val: Optional[datetime] = None
+        # Levels are no longer consumed by qualification (production reads no
+        # levels). Kept on the contract as an empty dict for the inert
+        # nearest-support/resistance metadata fields.
+        levels: dict[str, LevelLookupDict] = {}
 
         if event.time_context:
-            levels = event.time_context.get_levels(context_ticker)
             from services.trading._zone_health_tracker import get_excluded_zone_ids
 
             fvg_zones = cast(
@@ -982,31 +984,7 @@ class AlertQualifierSubscriber:
                 event.time_context.bb_pctb or None
             )
         else:
-            level_repo = LevelRepository(db_pool)
             zone_repo = ZoneRepository(db_pool)
-            levels = await level_repo.get_levels_as_dict(context_ticker)
-
-            # Inject computed daily MAs into levels (live mode)
-            from context.time import _load_daily_closes, compute_daily_ma_levels
-
-            from utils.time import session_start_pt, today_pt
-
-            today = today_pt()
-            pt_tz = pytz.timezone(TIMEZONE_PT)
-            daily_closes = await _load_daily_closes(db_pool, context_ticker, today, pt_tz)
-            if daily_closes:
-                session_start = session_start_pt(today)
-                daily_ma_levels = compute_daily_ma_levels(
-                    daily_closes, session_start, context_ticker
-                )
-                for ma_level in daily_ma_levels:
-                    levels[ma_level["name"]] = LevelLookupDict(
-                        price=ma_level["price"],
-                        display_name=ma_level["display_name"] or ma_level["name"],
-                        created_at=ma_level["timestamp"],
-                        ticker=context_ticker,
-                    )
-
             zones = await zone_repo.get_current_zones(context_ticker)
             fvg_zones = [
                 {

@@ -95,9 +95,7 @@ class TestProfileWithExitSettings:
                     },
                 },
                 "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
-                    "remainder": {"enabled": True, "points": 40.0},
+                    "fixed_twotp": {"enabled": True, "tp1_pts": 100.0, "tp2_pts": 100.0},
                 },
             },
         )
@@ -112,9 +110,8 @@ class TestProfileWithExitSettings:
         exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
 
         assert exit_settings["stop_loss"]["initial"] == 15.0
-        assert exit_settings["take_profit"]["min_level_distance_points"] == 20.0
-        assert exit_settings["take_profit"]["key_level"]["enabled"] is True
-        assert exit_settings["take_profit"]["remainder"]["points"] == 40.0
+        assert exit_settings["take_profit"]["fixed_twotp"]["enabled"] is True
+        assert exit_settings["take_profit"]["fixed_twotp"]["tp1_pts"] == 100.0
         assert exit_settings["stop_loss"]["tighter"]["trigger_points"] == 15.0
 
         # Cleanup
@@ -129,8 +126,7 @@ class TestProfileWithExitSettings:
             exit_settings={
                 "stop_loss": {"initial": 10},
                 "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "remainder": {"enabled": True, "points": 30.0},
+                    "fixed_twotp": {"enabled": True, "tp1_pts": 80.0, "tp2_pts": 80.0},
                 },
             },
         )
@@ -152,8 +148,11 @@ class TestProfileWithExitSettings:
                             "exit_settings": {
                                 "stop_loss": {"initial": 20.0},  # Changed
                                 "take_profit": {
-                                    "min_level_distance_points": 25.0,  # Changed
-                                    "remainder": {"enabled": True, "points": 50.0},  # Changed
+                                    "fixed_twotp": {
+                                        "enabled": True,
+                                        "tp1_pts": 125.0,  # Changed
+                                        "tp2_pts": 125.0,
+                                    },
                                 },
                             },
                         }
@@ -170,8 +169,7 @@ class TestProfileWithExitSettings:
         exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
 
         assert exit_settings["stop_loss"]["initial"] == 20.0
-        assert exit_settings["take_profit"]["min_level_distance_points"] == 25.0
-        assert exit_settings["take_profit"]["remainder"]["points"] == 50.0
+        assert exit_settings["take_profit"]["fixed_twotp"]["tp1_pts"] == 125.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_update_exits")
@@ -264,8 +262,7 @@ class TestExitSettingsIntegration:
                     },
                 },
                 "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
+                    "fixed_twotp": {"enabled": True, "tp1_pts": 100.0, "tp2_pts": 100.0},
                 },
             },
         )
@@ -293,7 +290,7 @@ class TestExitSettingsIntegration:
 
         exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
         assert exit_settings["stop_loss"]["initial"] == 12.0
-        assert exit_settings["take_profit"]["key_level"]["enabled"] is True
+        assert exit_settings["take_profit"]["fixed_twotp"]["enabled"] is True
 
         # Reactivate DEFAULT and cleanup
         await client.post("/trading-profiles/DEFAULT/activate")
@@ -307,8 +304,7 @@ class TestExitSettingsIntegration:
             exit_settings={
                 "stop_loss": {"initial": 10.0},
                 "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "remainder": {"enabled": True, "points": 40.0},
+                    "fixed_twotp": {"enabled": True, "tp1_pts": 90.0, "tp2_pts": 90.0},
                 },
             },
         )
@@ -333,8 +329,8 @@ class TestExitSettingsIntegration:
 
         exit_settings = data["settings"]["qualification"]["alert_types"]["fvgrev"]["exit_settings"]
         assert exit_settings["stop_loss"]["initial"] == 10.0
-        assert exit_settings["take_profit"]["remainder"]["enabled"] is True
-        assert exit_settings["take_profit"]["remainder"]["points"] == 40.0
+        assert exit_settings["take_profit"]["fixed_twotp"]["enabled"] is True
+        assert exit_settings["take_profit"]["fixed_twotp"]["tp1_pts"] == 90.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_original_exits")
@@ -372,9 +368,7 @@ class TestShortPositionExitSettings:
                     },
                 },
                 "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
-                    "remainder": {"enabled": True, "points": 40.0},
+                    "fixed_twotp": {"enabled": True, "tp1_pts": 100.0, "tp2_pts": 100.0},
                 },
             },
         )
@@ -389,7 +383,7 @@ class TestShortPositionExitSettings:
 
         # Verify settings are stored correctly
         assert exit_settings["stop_loss"]["initial"] == 10.0
-        assert exit_settings["take_profit"]["key_level"]["enabled"] is True
+        assert exit_settings["take_profit"]["fixed_twotp"]["enabled"] is True
         assert exit_settings["stop_loss"]["tighter"]["enabled"] is True
 
         await client.delete("/trading-profiles/test_short_exits")
@@ -403,8 +397,7 @@ class TestShortPositionExitSettings:
             exit_settings={
                 "stop_loss": {"initial": 10.0},
                 "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "remainder": {"enabled": True, "points": 30.0},
+                    "fixed_twotp": {"enabled": True, "tp1_pts": 100.0, "tp2_pts": 100.0},
                 },
             },
         )
@@ -432,13 +425,11 @@ class TestShortPositionExitSettings:
                                     },
                                 },
                                 "take_profit": {
-                                    "min_level_distance_points": 15.0,
-                                    "key_level": {
+                                    "fixed_twotp": {
                                         "enabled": True,
-                                        "max_targets": 1,
-                                        "distribution": [100],
+                                        "tp1_pts": 60.0,
+                                        "tp2_pts": 60.0,
                                     },
-                                    "remainder": {"enabled": True, "points": 25.0},
                                 },
                             },
                         }
@@ -456,8 +447,8 @@ class TestShortPositionExitSettings:
 
         # Verify updated settings
         assert exit_settings["stop_loss"]["initial"] == 8.0
-        assert exit_settings["take_profit"]["key_level"]["enabled"] is True
-        assert exit_settings["take_profit"]["remainder"]["points"] == 25.0
+        assert exit_settings["take_profit"]["fixed_twotp"]["enabled"] is True
+        assert exit_settings["take_profit"]["fixed_twotp"]["tp1_pts"] == 60.0
         assert exit_settings["stop_loss"]["tighter"]["enabled"] is True
 
         await client.delete("/trading-profiles/test_long_to_short")

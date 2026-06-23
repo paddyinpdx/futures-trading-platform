@@ -188,12 +188,12 @@ class TestEmptyStateHandling:
         assert "pending_trades" in data
 
     @pytest.mark.asyncio
-    async def test_no_levels(self, client):
-        """GET levels/current when no levels exist for ticker"""
-        response = await client.get("levels/current", params={"ticker": "UNKNOWN"})
+    async def test_no_zones(self, client):
+        """GET zones/current when no zones exist for ticker"""
+        response = await client.get("zones/current", params={"ticker": "UNKNOWN"})
         assert response.status_code == 200
         data = response.json()
-        # Response is now wrapped with items/count
+        # Response is wrapped with items/count
         assert "items" in data
         assert data["items"] == []
 
@@ -203,17 +203,17 @@ class TestSpecialCharactersInParams:
 
     @pytest.mark.asyncio
     async def test_ticker_with_special_chars(self, client):
-        """GET levels/current with special ticker formats"""
+        """GET zones/current with special ticker formats"""
         tickers = ["MES!", "ES1!", "SPX$", "SPX.X"]
         for ticker in tickers:
-            response = await client.get("levels/current", params={"ticker": ticker})
+            response = await client.get("zones/current", params={"ticker": ticker})
             assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_url_encoded_params(self, client):
         """GET with URL encoded parameters"""
         response = await client.get(
-            "levels/current",
+            "zones/current",
             params={"ticker": "MES%21"},  # MES!
         )
         assert response.status_code == 200

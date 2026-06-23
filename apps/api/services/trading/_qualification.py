@@ -165,7 +165,7 @@ class TradeAlertQualifier:
         level_price = current_price
 
         # === Stage 0: Data Requirements Check ===
-        self._trace_data_completeness(levels, market_conditions, fvg_zones, level_ticker, trace)
+        self._trace_data_completeness(market_conditions, fvg_zones, level_ticker, trace)
 
         # Find nearest support/resistance for result metadata
         nearest_support = self._find_nearest_level(level_price, levels, "support")
@@ -220,7 +220,6 @@ class TradeAlertQualifier:
 
     def _trace_data_completeness(
         self,
-        levels: LevelsDict,
         market_conditions: Optional[MarketConditionsDict],
         fvg_zones: Optional[list[FVGZoneDict]],
         level_ticker: str,
@@ -228,19 +227,6 @@ class TradeAlertQualifier:
     ) -> None:
         """Log data availability as the first step in the trace."""
         missing: list[str] = []
-
-        if not levels:
-            missing.append("levels")
-        else:
-            static_level_names = [
-                "prior_rth_high",
-                "prior_rth_low",
-                "settlement",
-                "poc",
-            ]
-            has_static = any(name in levels for name in static_level_names)
-            if not has_static:
-                missing.append("static_levels")
 
         if not market_conditions:
             missing.append("conditions")
@@ -253,8 +239,6 @@ class TradeAlertQualifier:
             )
         else:
             available = []
-            if levels:
-                available.append("levels")
             if market_conditions:
                 available.append("conditions")
             if fvg_zones:

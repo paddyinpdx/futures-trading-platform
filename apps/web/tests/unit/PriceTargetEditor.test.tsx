@@ -74,8 +74,7 @@ function installHandlers(levels = MOCK_LEVELS) {
           management: {
             exit_settings: {
               take_profit: {
-                key_level: { enabled: true, max_targets: 2, distribution: [30, 70] },
-                remainder: { enabled: true, points: 40 },
+                fixed_twotp: { enabled: true, tp1_pts: 100, tp1_qty: 1, tp2_pts: 100, tp2_qty: 1 },
               },
             },
           },
@@ -108,90 +107,6 @@ function renderEditor(overrides: Partial<Parameters<typeof PriceTargetEditor>[0]
 
 // --- Tests ------------------------------------------------------------------
 
-describe('PriceTargetEditor level filtering', () => {
-  it('target mode shows only profit-side levels for long', async () => {
-    installHandlers()
-    renderEditor({ direction: 'long', initialMode: 'target' })
-
-    // Long target: only levels above price (Prior RTH High +40, D 8 EMA +25)
-    await waitFor(() => {
-      expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
-      expect(screen.getByText('D 8 EMA')).toBeInTheDocument()
-    })
-
-    // Levels below price should be filtered out
-    expect(screen.queryByText('Prior RTH Low')).not.toBeInTheDocument()
-    expect(screen.queryByText('Daily VWAP')).not.toBeInTheDocument()
-    expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
-    expect(screen.getByText('Levels (2)')).toBeInTheDocument()
-  })
-
-  it('target mode shows only profit-side levels for short', async () => {
-    installHandlers()
-    renderEditor({ direction: 'short', initialMode: 'target' })
-
-    // Short target: only levels below price (Prior RTH Low -30, Daily VWAP -10)
-    await waitFor(() => {
-      expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
-      expect(screen.getByText('Daily VWAP')).toBeInTheDocument()
-    })
-
-    // Levels above price should be filtered out
-    expect(screen.queryByText('Prior RTH High')).not.toBeInTheDocument()
-    expect(screen.queryByText('D 8 EMA')).not.toBeInTheDocument()
-    // D 200 EMA is 100 pts below — within 2% window (120 pts)
-    expect(screen.getByText('D 200 EMA')).toBeInTheDocument()
-    // D 50 EMA is 150 pts below — outside 2% window
-    expect(screen.queryByText('D 50 EMA')).not.toBeInTheDocument()
-    expect(screen.getByText('Levels (3)')).toBeInTheDocument()
-  })
-
-  it('stop mode shows only stop-side levels for long', async () => {
-    installHandlers()
-    renderEditor({ direction: 'long', initialMode: 'stop' })
-
-    // Long stop: only levels below price (Prior RTH Low -30, Daily VWAP -10, D 200 EMA -100)
-    await waitFor(() => {
-      expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
-      expect(screen.getByText('Daily VWAP')).toBeInTheDocument()
-    })
-
-    expect(screen.queryByText('Prior RTH High')).not.toBeInTheDocument()
-    expect(screen.queryByText('D 8 EMA')).not.toBeInTheDocument()
-    // D 200 EMA is 100 pts below — within 2% window
-    expect(screen.getByText('D 200 EMA')).toBeInTheDocument()
-    // D 50 EMA is 150 pts below — outside 2% window
-    expect(screen.queryByText('D 50 EMA')).not.toBeInTheDocument()
-  })
-
-  it('stop mode shows only stop-side levels for short', async () => {
-    installHandlers()
-    renderEditor({ direction: 'short', initialMode: 'stop' })
-
-    // Short stop: only levels above price (Prior RTH High +40, D 8 EMA +25)
-    await waitFor(() => {
-      expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
-      expect(screen.getByText('D 8 EMA')).toBeInTheDocument()
-    })
-
-    expect(screen.queryByText('Prior RTH Low')).not.toBeInTheDocument()
-    expect(screen.queryByText('Daily VWAP')).not.toBeInTheDocument()
-    expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
-  })
-
-  it('excludes levels beyond 2% window from open price', async () => {
-    installHandlers()
-    renderEditor({ direction: 'long', initialMode: 'target' })
-
-    await waitFor(() => {
-      expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
-    })
-
-    // Weekly High is 150 pts above — excluded by 2% window (120 pts at $6000)
-    expect(screen.queryByText('Weekly High')).not.toBeInTheDocument()
-  })
-})
-
 describe('PriceTargetEditor price validation', () => {
   it('validates custom price entry for long stop', async () => {
     installHandlers()
@@ -202,7 +117,7 @@ describe('PriceTargetEditor price validation', () => {
     renderEditor({ direction: 'long', initialMode: 'stop', currentPrice: OPEN_PRICE })
 
     await waitFor(() => {
-      expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
+      expect(screen.getByText('Custom Price')).toBeInTheDocument()
     })
 
     // Enter a custom price above current — should trigger validation for long stop
@@ -230,7 +145,7 @@ describe('PriceTargetEditor price validation', () => {
     renderEditor({ direction: 'short', initialMode: 'stop', currentPrice: OPEN_PRICE })
 
     await waitFor(() => {
-      expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
+      expect(screen.getByText('Custom Price')).toBeInTheDocument()
     })
 
     const input = screen.getByRole('spinbutton')
@@ -250,107 +165,6 @@ describe('PriceTargetEditor price validation', () => {
 })
 
 describe('PriceTargetEditor onSelect callback', () => {
-  it('emits {stopPrice, stopLevel, stopDisplayName} when stop level chosen', async () => {
-    installHandlers()
-    const onSelect = vi.fn()
-    const onClose = vi.fn()
-
-    renderEditor({
-      direction: 'long',
-      initialMode: 'stop',
-      currentPrice: OPEN_PRICE,
-      onSelect,
-      onClose,
-    })
-
-    await waitFor(() => {
-      expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
-    })
-
-    // Click the Prior RTH Low card to select the stop
-    screen.getByText('Prior RTH Low').closest('button')!.click()
-
-    // Then click Set Stop
-    await waitFor(() => {
-      const setBtn = screen.getByRole('button', { name: /set stop/i })
-      expect(setBtn).not.toBeDisabled()
-    })
-    screen.getByRole('button', { name: /set stop/i }).click()
-
-    await waitFor(() => {
-      expect(onSelect).toHaveBeenCalledTimes(1)
-    })
-    expect(onSelect).toHaveBeenCalledWith({
-      stopPrice: 5970,
-      stopLevel: 'prior_rth_low',
-      stopDisplayName: 'Prior RTH Low',
-    })
-    expect(onClose).toHaveBeenCalled()
-  })
-
-  it('funds both targets when the profile distribution covers only one', async () => {
-    // Reproduces the prod bug on trade d6c0cad1: the DEFAULT profile is
-    // distribution [100] / max_targets 1. Selecting two targets used to give
-    // target 1 the whole position and target 2 qty 0, so the backend dropped
-    // target 2 and re-padded it with a placeholder. An even-split fallback now
-    // funds every selected target.
-    installHandlers()
-    server.use(
-      http.get('*/trading-profiles/active', () =>
-        HttpResponse.json({
-          name: 'test',
-          settings: {
-            management: {
-              exit_settings: {
-                take_profit: {
-                  key_level: { enabled: true, max_targets: 1, distribution: [100] },
-                  remainder: { enabled: false, points: 40 },
-                },
-              },
-            },
-          },
-          is_active: true,
-          is_system: false,
-          description: null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })),
-      http.get('*/trading-profiles/*/tp-preview*', () =>
-        HttpResponse.json({
-          targets: [],
-          entry_price: OPEN_PRICE,
-          direction: 'long',
-          ticker: 'MES',
-          distribution: [100],
-          initial_quantity: 2,
-        })),
-    )
-
-    const onSelect = vi.fn()
-    renderEditor({ direction: 'long', initialMode: 'target', remainingQuantity: 2, onSelect })
-
-    await waitFor(() => {
-      expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
-    })
-
-    screen.getByText('Prior RTH High').closest('button')!.click()
-    screen.getByText('D 8 EMA').closest('button')!.click()
-
-    await waitFor(() => {
-      const setBtn = screen.getByRole('button', { name: /set target/i })
-      expect(setBtn).not.toBeDisabled()
-    })
-    screen.getByRole('button', { name: /set target/i }).click()
-
-    await waitFor(() => {
-      expect(onSelect).toHaveBeenCalledTimes(1)
-    })
-    const { targets } = onSelect.mock.calls[0][0]
-    expect(targets).toHaveLength(2)
-    expect(targets.every((t: { quantity: number }) => t.quantity === 1)).toBe(true)
-    expect(targets.reduce((sum: number, t: { quantity: number }) => sum + t.quantity, 0)).toBe(2)
-  })
-
   it('Set Target button is disabled when nothing selected and no remainder', async () => {
     installHandlers()
     server.use(
@@ -361,8 +175,13 @@ describe('PriceTargetEditor onSelect callback', () => {
             management: {
               exit_settings: {
                 take_profit: {
-                  key_level: { enabled: true, max_targets: 2, distribution: [50, 50] },
-                  remainder: { enabled: false, points: 40 },
+                  fixed_twotp: {
+                    enabled: true,
+                    tp1_pts: 100,
+                    tp1_qty: 1,
+                    tp2_pts: 100,
+                    tp2_qty: 1,
+                  },
                 },
               },
             },
@@ -378,7 +197,7 @@ describe('PriceTargetEditor onSelect callback', () => {
     renderEditor({ direction: 'long', initialMode: 'target' })
 
     await waitFor(() => {
-      expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /set target/i })).toBeInTheDocument()
     })
 
     const setTargetBtn = screen.getByRole('button', { name: /set target/i })

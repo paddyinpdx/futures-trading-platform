@@ -14,7 +14,6 @@ import { Alerts } from './Alerts'
 import { Backtest } from './Backtest'
 import { Dashboard } from './Dashboard'
 import { Gaps } from './Gaps'
-import { Levels } from './Levels'
 import { TradingProfiles } from './TradingProfiles'
 import { Zones } from './Zones'
 
@@ -138,12 +137,6 @@ export function MainView() {
                   )}
                 </TabsTrigger>
                 <TabsTrigger
-                  active={activeTab === 'levels'}
-                  onClick={() => setActiveTab('levels')}
-                >
-                  Levels
-                </TabsTrigger>
-                <TabsTrigger
                   active={activeTab === 'zones'}
                   onClick={() => setActiveTab('zones')}
                 >
@@ -198,7 +191,6 @@ export function MainView() {
 
       {activeTab === 'dashboard' && <Dashboard onEditPendingOrder={handleEditPendingOrder} />}
       {activeTab === 'alerts' && <Alerts />}
-      {activeTab === 'levels' && <Levels />}
       {activeTab === 'zones' && <Zones />}
       {activeTab === 'gaps' && <Gaps />}
       {activeTab === 'backtest' && <Backtest />}

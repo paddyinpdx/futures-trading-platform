@@ -19,8 +19,7 @@ pydantic = pytest.importorskip("pydantic", reason="pydantic required")
 
 from schemas.trading_profiles import (
     ExitSettings,
-    KeyLevelSettings,
-    RemainderSettings,
+    FixedTwoTpSettings,
     StopLossSettings,
     TakeProfitSettings,
     TighterStopSettings,
@@ -89,21 +88,16 @@ class TestResolveExitSettingsFromConfig:
                 tighter=TighterStopSettings(enabled=True, trigger_points=15.0, stop_points=5.0),
             ),
             take_profit=TakeProfitSettings(
-                min_level_distance_points=20.0,
-                key_level=KeyLevelSettings(enabled=True, max_targets=3, distribution=[30, 60, 10]),
-                remainder=RemainderSettings(enabled=True, points=40.0),
+                fixed_twotp=FixedTwoTpSettings(enabled=True, tp1_pts=100.0, tp2_pts=100.0),
             ),
         )
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
         assert "take_profit" in result
-        assert result["take_profit"]["min_level_distance_points"] == 20.0
-        assert result["take_profit"]["key_level"]["enabled"] is True
-        assert result["take_profit"]["key_level"]["max_targets"] == 3
-        assert result["take_profit"]["key_level"]["distribution"] == [30, 60, 10]
-        assert result["take_profit"]["remainder"]["enabled"] is True
-        assert result["take_profit"]["remainder"]["points"] == 40.0
+        assert result["take_profit"]["fixed_twotp"]["enabled"] is True
+        assert result["take_profit"]["fixed_twotp"]["tp1_pts"] == 100.0
+        assert result["take_profit"]["fixed_twotp"]["tp2_pts"] == 100.0
         assert result["stop_loss"]["tighter"]["enabled"] is True
         assert result["stop_loss"]["tighter"]["trigger_points"] == 15.0
         assert result["stop_loss"]["tighter"]["stop_points"] == 5.0
@@ -116,9 +110,7 @@ class TestResolveExitSettingsFromConfig:
                 tighter=TighterStopSettings(enabled=True, trigger_points=15.0, stop_points=5.0),
             ),
             take_profit=TakeProfitSettings(
-                min_level_distance_points=20.0,
-                key_level=KeyLevelSettings(enabled=True, max_targets=3, distribution=[30, 60, 10]),
-                remainder=RemainderSettings(enabled=True, points=40.0),
+                fixed_twotp=FixedTwoTpSettings(enabled=True, tp1_pts=100.0, tp2_pts=100.0),
             ),
         )
 
@@ -156,16 +148,14 @@ class TestResolveExitSettingsFromConfig:
                 },
             },
             "take_profit": {
-                "min_level_distance_points": 20.0,
-                "key_level": {"enabled": True, "max_targets": 3, "distribution": [30, 60, 10]},
-                "remainder": {"enabled": True, "points": 40.0},
+                "fixed_twotp": {"enabled": True, "tp1_pts": 100.0, "tp2_pts": 100.0},
             },
         }
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
-        assert result["take_profit"]["min_level_distance_points"] == 20.0
-        assert result["take_profit"]["key_level"]["enabled"] is True
+        assert result["take_profit"]["fixed_twotp"]["enabled"] is True
+        assert result["take_profit"]["fixed_twotp"]["tp1_pts"] == 100.0
         assert result["stop_loss"]["tighter"]["trigger_points"] == 15.0
 
     # =========================================================================
@@ -341,13 +331,11 @@ class TestResolveExitSettings:
                                     },
                                 },
                                 "take_profit": {
-                                    "min_level_distance_points": 20.0,
-                                    "key_level": {
+                                    "fixed_twotp": {
                                         "enabled": True,
-                                        "max_targets": 3,
-                                        "distribution": [30, 60, 10],
+                                        "tp1_pts": 100.0,
+                                        "tp2_pts": 100.0,
                                     },
-                                    "remainder": {"enabled": True, "points": 40.0},
                                 },
                             },
                         }
@@ -372,8 +360,8 @@ class TestResolveExitSettings:
         assert "take_profit" in result
 
         # Verify take_profit sub-settings are passed through
-        assert result["take_profit"]["key_level"]["enabled"] is True
-        assert result["take_profit"]["remainder"]["points"] == 40.0
+        assert result["take_profit"]["fixed_twotp"]["enabled"] is True
+        assert result["take_profit"]["fixed_twotp"]["tp1_pts"] == 100.0
         assert result["stop_loss"]["tighter"]["trigger_points"] == 15.0
 
 

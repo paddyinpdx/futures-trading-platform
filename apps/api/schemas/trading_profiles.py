@@ -609,43 +609,6 @@ def _htfpvtswp_default() -> "HTFPVTSWPAlertConfig":
     )
 
 
-class KeyLevelSettings(BaseModel):
-    """Key level take profit sub-settings within TakeProfitSettings."""
-
-    enabled: bool = False
-    max_targets: int = Field(1, ge=1, le=5, description="Max key level targets to resolve")
-    distribution: list[int] = Field(
-        default=[100],
-        description="Percentage distribution per target position (must sum to 100)",
-    )
-    min_target_spacing: float = Field(
-        15.0, ge=5.0, description="Min points between consecutive targets (MES baseline)"
-    )
-
-    @model_validator(mode="after")
-    def validate_distribution(self) -> "KeyLevelSettings":
-        if len(self.distribution) != self.max_targets:
-            msg = f"distribution length ({len(self.distribution)}) must equal max_targets ({self.max_targets})"
-            raise ValueError(msg)
-        if any(v <= 0 for v in self.distribution):
-            msg = "all distribution values must be positive"
-            raise ValueError(msg)
-        if sum(self.distribution) > 100:
-            msg = f"distribution must sum to at most 100, got {sum(self.distribution)}"
-            raise ValueError(msg)
-        return self
-
-
-class RemainderSettings(BaseModel):
-    """Remainder take profit — close contracts at fixed points from entry."""
-
-    enabled: bool = False
-    points: float = Field(40.0, ge=1, description="Close remaining at X pts from open")
-    quantity: Optional[int] = Field(
-        None, ge=1, description="Contracts to close. None = all remaining"
-    )
-
-
 class AtrScaleConfig(BaseModel):
     """ATR-based scaling for stop distances.
 
@@ -737,8 +700,7 @@ class StopLossSettings(BaseModel):
 class FixedTwoTpSettings(BaseModel):
     """Two fixed-point take-profit targets with explicit per-leg quantity.
 
-    Mutually exclusive with key_level scanning. When enabled, key_level is
-    ignored and targets are placed at exactly entry ± tp1_pts and entry ± tp2_pts.
+    Targets are placed at exactly entry ± tp1_pts and entry ± tp2_pts.
 
     Defaults (100/100, qty 1+1) reflect the FVGREV BT peak across the
     2025-11 → 2026-05 IS + OOS windows: +11.7% IS / +25.3% OOS vs KL TP.
@@ -756,37 +718,30 @@ class FixedTwoTpSettings(BaseModel):
 
 
 class TakeProfitSettings(BaseModel):
-    """Unified take profit configuration — replaces old breakeven, trailing."""
+    """Take profit configuration — fixed two-target TP (the only TP mode)."""
 
-    min_level_distance_points: float = Field(
-        20.0, ge=1, description="Only consider levels at least this far from entry"
-    )
-    key_level: Optional[KeyLevelSettings] = Field(
-        None, description="Partial close at nearest structural key level"
-    )
-    remainder: Optional[RemainderSettings] = Field(
-        None, description="Close remaining contracts at fixed points from entry"
-    )
-    fallback_pts: Optional[float] = Field(
-        100.0,
-        description="If no KL target within this distance, use as fixed TP. "
-        "Prevents trades from running without any profit target.",
-    )
-    fixed_twotp: Optional[FixedTwoTpSettings] = Field(
-        None,
-        description="Fixed two-target TP mode (mutually exclusive with key_level).",
-    )
+    @model_validator(mode="before")
+    @classmethod
+    def strip_removed_kl_fields(cls, data: Any) -> Any:
+        """Drop the removed key-level-TP keys from stored JSONB.
 
-    @model_validator(mode="after")
-    def validate_mutually_exclusive_kl_twotp(self) -> "TakeProfitSettings":
-        if (
-            self.fixed_twotp
-            and self.fixed_twotp.enabled
-            and self.key_level
-            and self.key_level.enabled
-        ):
-            raise ValueError("key_level and fixed_twotp cannot both be enabled")
-        return self
+        The key-level TP mechanism was removed (fixed TPs are the only mode);
+        stored profiles still carry these keys. Strip them, and force
+        fixed_twotp on (it's now the sole TP, and every IBKR bracket needs one)
+        so an old key-level-mode profile resolves to a valid fixed TP.
+        """
+        if isinstance(data, dict):
+            for k in ("key_level", "remainder", "min_level_distance_points", "fallback_pts"):
+                data.pop(k, None)
+            ftp = data.get("fixed_twotp")
+            if isinstance(ftp, dict):
+                ftp["enabled"] = True
+        return data
+
+    fixed_twotp: FixedTwoTpSettings = Field(
+        default_factory=lambda: FixedTwoTpSettings(enabled=True),
+        description="Fixed two-target TP (the only TP mode).",
+    )
 
 
 class StaleTradeBESettings(BaseModel):

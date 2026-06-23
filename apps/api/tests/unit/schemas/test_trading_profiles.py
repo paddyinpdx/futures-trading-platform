@@ -9,7 +9,7 @@ from schemas.trading_profiles import (
     AlertTypesSettings,
     QualificationSettings,
     ProfileSettings,
-    RemainderSettings,
+    TakeProfitSettings,
     TimeWindow,
 )
 
@@ -345,10 +345,28 @@ class TestProfileSettingsIntegration:
         assert not hasattr(settings.qualification.alert_types, "bbrev")
 
 
-class TestRemainderSettings:
-    """Tests for RemainderSettings schema."""
+class TestTakeProfitStrip:
+    """TakeProfitSettings now carries ONLY fixed_twotp. Old stored JSONB may
+    still hold key_level/remainder/min_level_distance_points/fallback_pts;
+    strip_removed_kl_fields drops them on load and forces fixed_twotp.enabled
+    True so existing profiles keep working."""
 
-    def test_remainder_quantity_none_means_all_remaining(self):
-        """quantity=None should mean 'close all remaining contracts'."""
-        r = RemainderSettings(enabled=True, points=100.0, quantity=None)
-        assert r.quantity is None
+    def test_old_shape_kl_remainder_keys_stripped_and_fixed_forced_on(self):
+        tp = TakeProfitSettings.model_validate(
+            {
+                "min_level_distance_points": 20,
+                "key_level": {"enabled": True, "max_targets": 2, "distribution": [50, 50]},
+                "remainder": {"enabled": True, "points": 40},
+                "fallback_pts": 100,
+            }
+        )
+
+        assert not hasattr(tp, "key_level")
+        assert not hasattr(tp, "remainder")
+        assert not hasattr(tp, "min_level_distance_points")
+        assert not hasattr(tp, "fallback_pts")
+        assert tp.fixed_twotp.enabled is True
+
+    def test_stored_fixed_twotp_disabled_is_forced_on(self):
+        tp = TakeProfitSettings.model_validate({"fixed_twotp": {"enabled": False}})
+        assert tp.fixed_twotp.enabled is True

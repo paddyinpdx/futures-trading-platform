@@ -99,14 +99,6 @@ def time_context():
 
 
 @pytest.fixture
-def mock_level_repo():
-    """Mock LevelRepository."""
-    repo = MagicMock()
-    repo.get_levels_as_dict = AsyncMock(return_value={})
-    return repo
-
-
-@pytest.fixture
 def mock_zone_repo():
     """Mock ZoneRepository."""
     repo = MagicMock()
@@ -119,7 +111,6 @@ def service_with_mocks(
     mock_db_pool,
     mock_alert_repo,
     mock_trade_repo,
-    mock_level_repo,
     mock_zone_repo,
 ):
     """Create service with mocked dependencies but real qualifier.
@@ -139,10 +130,6 @@ def service_with_mocks(
                 return_value=mock_trade_repo,
             ),
             patch(
-                "services.alert_processing.LevelRepository",
-                return_value=mock_level_repo,
-            ),
-            patch(
                 "services.alert_processing.ZoneRepository",
                 return_value=mock_zone_repo,
             ),
@@ -154,7 +141,6 @@ def service_with_mocks(
         # Inject mocked repos after construction (qualifier stays real)
         service.alert_repo = mock_alert_repo
         service.trade_repo = mock_trade_repo
-        service.level_repo = mock_level_repo
         service.zone_repo = mock_zone_repo
 
         # Mock the Repositories container for open trade queries
@@ -177,17 +163,10 @@ def create_patches(market_hours=True, max_open_contracts_rth=3, last_entry_time_
     mock_profile_service.get_management_settings = AsyncMock(return_value=mock_management)
 
     # Mock repository classes - these are instantiated by the service
-    mock_level_repo = MagicMock()
-    mock_level_repo.get_levels_as_dict = AsyncMock(return_value={})
-
     mock_zone_repo = MagicMock()
     mock_zone_repo.get_current_zones = AsyncMock(return_value=[])
 
     return [
-        patch(
-            "services.alert_processing.LevelRepository",
-            return_value=mock_level_repo,
-        ),
         patch(
             "services.alert_processing.ZoneRepository",
             return_value=mock_zone_repo,

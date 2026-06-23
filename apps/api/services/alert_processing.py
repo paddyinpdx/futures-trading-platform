@@ -40,7 +40,6 @@ from services.trading._qualification import (
 )
 from repositories import Repositories
 from repositories.alerts import AlertRepository
-from repositories.levels import LevelRepository
 from repositories.trades import TradeRepository
 from repositories.zones import ZoneRepository
 from services.profile_config import get_profile_config_service
@@ -118,7 +117,6 @@ class TradeAlertProcessingService:
         self.repos = Repositories(db_pool)
         self.alert_repo = AlertRepository(db_pool)
         self.trade_repo = TradeRepository(db_pool)
-        self.level_repo = LevelRepository(db_pool)
         self.zone_repo = ZoneRepository(db_pool)
 
         self.price_provider = price_provider
@@ -364,13 +362,13 @@ class TradeAlertProcessingService:
         if not alert_ticker:
             raise ValueError("Trade alert missing required 'ticker' field")
 
-        # All context data comes from position_ticker, not alert ticker
-        # This allows SPX alerts to be qualified against MES levels/conditions
-        levels: dict[str, LevelLookupDict]
+        # All context data comes from position_ticker, not alert ticker.
+        # Levels are no longer consumed by qualification (production reads no
+        # levels); only zones/conditions/price remain.
+        levels: dict[str, LevelLookupDict] = {}
         market_conditions: Optional[MarketConditionsDict] = None
         fvg_zones: list[FVGZoneDict]
         if time_context:
-            levels = time_context.get_levels(position_ticker)
             # Cast zones from TimeContext to FVGZoneDict - qualifier handles field differences
             from services.trading._zone_health_tracker import get_excluded_zone_ids
 
@@ -382,7 +380,6 @@ class TradeAlertProcessingService:
             )
         else:
             # Live mode - query database via repositories using position_ticker
-            levels = await self.level_repo.get_levels_as_dict(position_ticker)
             zones = await self.zone_repo.get_current_zones(position_ticker)
             # Cast zone rows to FVGZoneDict - qualifier handles field name differences via .get()
             fvg_zones = cast(list[FVGZoneDict], [dict(z) for z in zones])

@@ -120,7 +120,12 @@ def _payload(detector_overrides=None, regime_overrides=None, offset="v0", versio
         detector.update(detector_overrides)
     if regime_overrides:
         detector["regime_gate"].update(regime_overrides)
-    return {"ticker": "MNQ", "detector": detector, "offset_map_version": offset, "detector_version": version}
+    return {
+        "ticker": "MNQ",
+        "detector": detector,
+        "offset_map_version": offset,
+        "detector_version": version,
+    }
 
 
 def test_build_causes_empty_when_identical():
