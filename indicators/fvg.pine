@@ -219,6 +219,11 @@ shortEntryColor = color.red
 extremeColor = color.orange
 longColor = color.teal
 shortColor = color.orange
+// Pending-setup phase colors — shared by the table Alert-Status cell and the live
+// pending glyph so the two always agree. Table cells add transparency; the glyph uses
+// the solid base (transparency excluded, per the matching requirement).
+trackColor = color.gray   // TRACKING — price tagged the zone, awaiting a 2/2 EMA reclaim
+pendColor  = color.blue   // PENDING — armed (2/2), a confirm level is set
 
 allowLongs  = tradeDirection != "Shorts only"
 allowShorts = tradeDirection != "Longs only"
@@ -462,8 +467,9 @@ var float  curTradeEntryRngAtr = na  // entry-bar range ÷ ATR14
 var float  curTradeAtr         = na  // ATR14 at entry
 var bool   pendBull        = false   // bull confirm last bar → act this bar
 var bool   pendBear        = false
-var label  bullArmedC = na   // gray "armed" marker, born at SETUP, cleared at FIRE/INVALIDATE
-var label  bearArmedC = na
+var label  bullPendGlyph = na   // live pending-setup glyph (gray=tracking, blue=armed); managed by f_pending_glyph, retired at confirm/invalidate
+var label  bearPendGlyph = na
+var int    revEntryBar     = na   // chart bar a reversal opened at its CLOSE; the exit check skips it (look-ahead guard)
 // Compression-breakout pending — set by the CB trigger at zone formation, filled next bar through
 // the SAME single-slot engine (purple triangle, wasCBO). Separate from pendBull/Bear so the
 // reversal kernel can't clobber it and CB bypasses the reversal-only opp/dist gates.
@@ -761,6 +767,23 @@ f_blocked_alert_note(bool muted, string alertId) =>
 var array<label> almMarkers = array.new<label>()
 var markerCfg = utils.marker_cfg("fvg", "↥", "↧", size.huge, htfSource == timeframe.period ? "" : htfLabel)
 f_alert_marker(int dir, color statusCol, string tip, bool show, string starMsg = "") => utils.alert_marker(markerCfg, dir, statusCol, tip, show, almMarkers, "", starMsg)
+// Live pending-setup glyph — a single managed label per direction, anchored at the tag
+// candle (where tracking began). Deliberately NOT pushed to almMarkers: it's reconciled
+// every realtime tick, so array-tracking would churn the 250-cap and evict fired markers.
+// Created once, then color/tooltip updated in place as it moves tracking→armed; deleted
+// by the caller on confirm/invalidate. Geometry mirrors alert_marker.
+f_pending_glyph(label cur, int dir, int anchorBar, float anchorPrice, color col, string tip) =>
+    laneOff = markerCfg.lane * markerCfg.laneStep
+    cy = dir == 1 ? anchorPrice - markerCfg.candleGap - markerCfg.candleBottomExtra - laneOff : anchorPrice + markerCfg.candleGap + laneOff
+    glyph = dir == 1 ? markerCfg.glyphUp : markerCfg.glyphDown
+    label out = cur
+    if na(cur)
+        out := label.new(anchorBar, cy, glyph, yloc = yloc.price, color = na, textcolor = col, style = label.style_none, size = markerCfg.glyphSize, tooltip = tip)
+    else
+        label.set_xy(cur, anchorBar, cy)
+        label.set_textcolor(cur, col)
+        label.set_tooltip(cur, tip)
+    out
 // Gated reversals draw a dimmed orange glyph (50% transp, quasimodo-style); the gate
 // reason rides the marker tooltip. Taken reversals keep the solid lime/red glyph.
 f_status_col(bool gated, int dir) => gated ? color.new(color.orange, 50) : utils.status_color(false, dir)
@@ -851,6 +874,7 @@ var int bullAlertDetectTime    = na
 var int bullAlertFormTime      = na
 var int bullAlertCommitTime    = na
 var int bullTrackingStartBar   = na
+var float bullTrackingStartLow = na   // tag candle's low — anchors the live pending glyph
 // Open time of the candle that printed the current tracking extreme (the deepest
 // zone penetration), captured live and pinned to the alert at commit — drives the
 // glyph tooltip's "penetrated … during the HH:mm candle … N min later" line.
@@ -863,6 +887,7 @@ var int bearAlertDetectTime    = na
 var int bearAlertFormTime      = na
 var int bearAlertCommitTime    = na
 var int bearTrackingStartBar   = na
+var float bearTrackingStartHigh = na   // tag candle's high — anchors the live pending glyph
 var int bearExtremeTime        = na
 var int bearAlertExtremeTime   = na
 
@@ -1604,95 +1629,6 @@ if barstate.isconfirmed and not visualOnly
 
     prevClose = na(prevLtfClose) ? bClose : prevLtfClose
 
-    // Deferred fill — last bar's confirm fills HERE at this bar's open (≈ Keryx's
-    // market fill). Take/flip decided on the state AT FILL.
-    if pendBull or pendBear or cbPendDir != 0
-        fillPx = open
-        // Take/skip + marker read the CONFIRM-time gate verdict (pinned alongside
-        // pendBull/pendBear at confirm, the SAME basis as the emitted `gated`) so the
-        // gauge can no longer disagree with the payload. Only `takeable` is fill-time —
-        // the single trade slot is only known now. ADD A NEW GATE at the confirm sites
-        // (it folds into pendBull/BearGated + pendBull/BearBlockReason), not here.
-        takeableBull = g.dir != 1 and allowLongs
-        takeableBear = g.dir != -1 and allowShorts
-        blockedBull = pendBullGated
-        blockedBear = pendBearGated
-        blockReasonBull = pendBullBlockReason
-        blockReasonBear = pendBearBlockReason
-        openedThisBar = false
-        if pendBull
-            bullMarkerTip = blockedBull ? blockReasonBull + f_blocked_alert_note(pendBullMuted, bullAlertId) : (bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\n" : "FVGREV reversal · LONG\n") + f_rev_detail(1, bullAlertZoneTvid, bullState.alertZoneLow, bullState.alertZoneHigh, bullState.alertExtreme, bullAlertExtremeTime, bullAlertCommitTime, bullAlertWasEC)
-            f_del(bullArmedC)
-            bullArmedC := na
-            f_alert_marker(1, f_status_col(blockedBull, 1), bullMarkerTip, true)
-            if takeableBull and not blockedBull and not utils.is_friday_flat()
-                flipped = g.open(1, fillPx, bar_index, bullAlertCommitTime, bullAlertId, bullAlertZoneTvid, "FVGREV", bullAlertWasEC, slPoints, showTradeVisuals)
-                if not na(flipped) and (enableLogging or logTradesOnly)
-                    log.info(">>> GAUGE CLOSE dir=" + str.tostring(flipped.dir) + " reason=Flip src=" + flipped.source + " entry=" + str.tostring(flipped.entry, "#.##") + " exitPx=" + str.tostring(fillPx, "#.##") + " pts=" + str.tostring(flipped.pts, "#.##") + " tvid=" + (na(flipped.tvid) ? "na" : flipped.tvid))
-                openedThisBar := true
-                if enableLogging
-                    log.info(">>> FILL TAKEN dir=1 entry=" + str.tostring(fillPx, "#.##") + (not na(flipped) ? " (flip from short)" : ""))
-            else if enableLogging
-                log.info(">>> FILL SKIPPED dir=1 reason=" + (blockedBull ? (not takeableBull ? blockReasonBull + " [+same-dir]" : blockReasonBull) : "same-dir"))
-        if pendBear
-            bearMarkerTip = blockedBear ? blockReasonBear + f_blocked_alert_note(pendBearMuted, bearAlertId) : (bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\n" : "FVGREV reversal · SHORT\n") + f_rev_detail(-1, bearAlertZoneTvid, bearState.alertZoneLow, bearState.alertZoneHigh, bearState.alertExtreme, bearAlertExtremeTime, bearAlertCommitTime, bearAlertWasEC)
-            f_del(bearArmedC)
-            bearArmedC := na
-            f_alert_marker(-1, f_status_col(blockedBear, -1), bearMarkerTip, true)
-            if takeableBear and not blockedBear and not utils.is_friday_flat()
-                flipped = g.open(-1, fillPx, bar_index, bearAlertCommitTime, bearAlertId, bearAlertZoneTvid, "FVGREV", bearAlertWasEC, slPoints, showTradeVisuals)
-                if not na(flipped) and (enableLogging or logTradesOnly)
-                    log.info(">>> GAUGE CLOSE dir=" + str.tostring(flipped.dir) + " reason=Flip src=" + flipped.source + " entry=" + str.tostring(flipped.entry, "#.##") + " exitPx=" + str.tostring(fillPx, "#.##") + " pts=" + str.tostring(flipped.pts, "#.##") + " tvid=" + (na(flipped.tvid) ? "na" : flipped.tvid))
-                openedThisBar := true
-                if enableLogging
-                    log.info(">>> FILL TAKEN dir=-1 entry=" + str.tostring(fillPx, "#.##") + (not na(flipped) ? " (flip from long)" : ""))
-            else if enableLogging
-                log.info(">>> FILL SKIPPED dir=-1 reason=" + (blockedBear ? (not takeableBear ? blockReasonBear + " [+same-dir]" : blockReasonBear) : "same-dir"))
-        // Compression-breakout (Phase A) fill — single-slot, green/red (long/short) triangle,
-        // orange when the confirm-time gate blocked it (cbPendGated); the FVGCBO type lives in the tooltip (cbPendTip). Keeps its own
-        // compression/structure gates + zone stop; the optional LRC opp-band gate (cboLrcOppGate)
-        // is the one reversal gate it can share. Takes only if the slot is free this bar (a reversal
-        // fill takes precedence) and Trade Direction allows it.
-        if cbPendDir != 0
-            cboBlocked = cbPendGated
-            cboBlockReason = cbPendBlockReason
-            cboTip = cboBlocked ? cboBlockReason + f_blocked_alert_note(false, cbPendTvid) : (na(cbPendTip) ? "" : cbPendTip)
-            f_alert_marker(cbPendDir, f_status_col(cboBlocked, cbPendDir), cboTip, true, "FVGCBO")
-            if not openedThisBar and not cboBlocked and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts) and not utils.is_friday_flat()
-                cbZoneDist = cbPendDir == 1 ? fillPx - (cbPendStop - cbStopBuffer) : (cbPendStop + cbStopBuffer) - fillPx
-                cbSl = (not cbUseSpecificStop or na(cbPendStop) or cbZoneDist <= 0) ? slPoints : math.min(slPoints, cbZoneDist)
-                flipped = g.open(cbPendDir, fillPx, bar_index, cbPendTime, cbPendTvid, cbPendZoneTvid, "FVGCBO", false, cbSl, showTradeVisuals)
-                if not na(flipped) and (enableLogging or logTradesOnly)
-                    log.info(">>> GAUGE CLOSE dir=" + str.tostring(flipped.dir) + " reason=Flip src=" + flipped.source + " entry=" + str.tostring(flipped.entry, "#.##") + " exitPx=" + str.tostring(fillPx, "#.##") + " pts=" + str.tostring(flipped.pts, "#.##") + " tvid=" + (na(flipped.tvid) ? "na" : flipped.tvid))
-                openedThisBar := true
-                if enableLogging
-                    log.info(">>> CB FILL TAKEN dir=" + str.tostring(cbPendDir) + " entry=" + str.tostring(fillPx, "#.##") + " slPts=" + str.tostring(g.slPts, "#.##") + " zoneBoundary=" + str.tostring(cbPendStop, "#.##") + (not na(flipped) ? " (flip)" : ""))
-            else if enableLogging
-                log.info(">>> CB FILL SKIPPED dir=" + str.tostring(cbPendDir) + " reason=" + (cboBlocked ? cboBlockReason : openedThisBar ? "slot-taken" : "same-dir"))
-            cbPendDir := 0
-        pendBull := false
-        pendBear := false
-        // Entry-context capture for the worst-trade analysis (overextension / impulse). Held
-        // consumer-side and folded into the GAUGE CLOSE log; the gauge stays source-agnostic.
-        if openedThisBar
-            curTradeDistMid     := na(lrcMid) ? float(na) : g.entry - lrcMid
-            curTradeDistEma     := g.entry - ema8
-            curTradeSlopeDeg    := ecSlopeDeg
-            curTradeEntryRngAtr := na(atr14) or atr14 == 0 ? float(na) : (high - low) / atr14
-            curTradeAtr         := atr14
-        // Draw the active trade's entry/SL/TP lines from the fill (replaces any prior on flip).
-        if openedThisBar and showTradeVisuals
-            if not na(tEntryLine)
-                line.delete(tEntryLine)
-            if not na(tSlLine)
-                line.delete(tSlLine)
-            if not na(tTpLine)
-                line.delete(tTpLine)
-            entClr = g.dir == 1 ? longEntryColor : shortEntryColor
-            tEntryLine := line.new(bar_index, g.entry, bar_index + 1, g.entry, color=entClr, width=2, extend=extend.right)
-            tSlLine := line.new(bar_index, g.entry - g.dir * g.slPts, bar_index + 1, g.entry - g.dir * g.slPts, color=color.red, width=1, style=line.style_dotted, extend=extend.right)
-            tTpLine := line.new(bar_index, g.entry + g.dir * tpPoints, bar_index + 1, g.entry + g.dir * tpPoints, color=color.green, width=2, extend=extend.right)
-
     // ================================================================
     // BULLISH STATE — demand zone tracking, runs independently of bear.
     // ================================================================
@@ -1711,6 +1647,7 @@ if barstate.isconfirmed and not visualOnly
                     bullTrackingFormTime := z.formTime
                     break
         bullTrackingStartBar := bar_index
+        bullTrackingStartLow := bLow
         bullSeededEC := false
         if enableLogging
             log.info(">>> TRY_ENTER ok dir=1 zoneTvid=" + bullState.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(bullState.zoneLow, "#.##") + " zoneHigh=" + str.tostring(bullState.zoneHigh, "#.##") + " extreme=" + str.tostring(bullState.extreme, "#.##"))
@@ -1738,12 +1675,6 @@ if barstate.isconfirmed and not visualOnly
     if bullEvent == 2 and alertOnPending and not f_same_gated_zone(bullState.zoneLow, bullState.zoneHigh, bullGatedZoneLo, bullGatedZoneHi)
         alert("Pending " + syminfo.ticker + " FVGREV long, confirms above " + str.tostring(bullState.setupLevel, "#.##") + " from " + htfLabel + " demand zone.", alert.freq_once_per_bar)
 
-    if bullEvent == 2
-        f_del(bullArmedC)
-        bullArmedC := f_alert_marker(1, color.gray, "FVGREV setup armed · LONG — awaiting EMA 2/2 confirm above " + str.tostring(bullState.setupLevel, "#.##"), true)
-    if bullEvent == 1
-        f_del(bullArmedC)
-        bullArmedC := na
 
     if bullEvent == 1 or bullEvent == 3
         if not na(bullPendingEntryLine)
@@ -1842,6 +1773,13 @@ if barstate.isconfirmed and not visualOnly
         if bearState.alertActive
             bearState.alertActive := false
         bullAlertZoneFillTime := na
+        // Confirmed glyph lands on THIS (confirm) candle, synced with the table's ACTIVE
+        // flip — not on the deferred-fill candle. The fill still opens the gauge trade
+        // next bar; only the marker moved here. Retire the live pending glyph.
+        f_del(bullPendGlyph)
+        bullPendGlyph := na
+        bullConfirmTip = bullGated ? pendBullBlockReason + f_blocked_alert_note(bullAlertMuted, bullAlertId) : (bullAlertWasEC ? "FVGREV early-confirm reversal · LONG\n" : "FVGREV reversal · LONG\n") + f_rev_detail(1, bullAlertZoneTvid, bullState.alertZoneLow, bullState.alertZoneHigh, bullState.alertExtreme, bullAlertExtremeTime, bullAlertCommitTime, bullAlertWasEC)
+        f_alert_marker(1, f_status_col(bullGated, 1), bullConfirmTip, true)
 
     // ================================================================
     // BEARISH STATE — supply zone tracking, runs independently of bull.
@@ -1860,6 +1798,7 @@ if barstate.isconfirmed and not visualOnly
                     bearTrackingFormTime := z.formTime
                     break
         bearTrackingStartBar := bar_index
+        bearTrackingStartHigh := bHigh
         bearSeededEC := false
         if enableLogging
             log.info(">>> TRY_ENTER ok dir=-1 zoneTvid=" + bearState.zoneTvid + " ltfTime=" + str.format_time(bTime, "HH:mm", "America/Los_Angeles") + " zoneLow=" + str.tostring(bearState.zoneLow, "#.##") + " zoneHigh=" + str.tostring(bearState.zoneHigh, "#.##") + " extreme=" + str.tostring(bearState.extreme, "#.##"))
@@ -1885,12 +1824,6 @@ if barstate.isconfirmed and not visualOnly
     if bearEvent == 2 and alertOnPending and not f_same_gated_zone(bearState.zoneLow, bearState.zoneHigh, bearGatedZoneLo, bearGatedZoneHi)
         alert("Pending " + syminfo.ticker + " FVGREV short, confirms below " + str.tostring(bearState.setupLevel, "#.##") + " from " + htfLabel + " supply zone.", alert.freq_once_per_bar)
 
-    if bearEvent == 2
-        f_del(bearArmedC)
-        bearArmedC := f_alert_marker(-1, color.gray, "FVGREV setup armed · SHORT — awaiting EMA 2/2 confirm below " + str.tostring(bearState.setupLevel, "#.##"), true)
-    if bearEvent == 1
-        f_del(bearArmedC)
-        bearArmedC := na
 
     if bearEvent == 1 or bearEvent == 3
         if not na(bearPendingEntryLine)
@@ -1988,6 +1921,91 @@ if barstate.isconfirmed and not visualOnly
         if bullState.alertActive
             bullState.alertActive := false
         bearAlertZoneFillTime := na
+        // Confirmed glyph lands on THIS (confirm) candle, synced with the table's ACTIVE
+        // flip — not on the deferred-fill candle. The fill still opens the gauge trade
+        // next bar; only the marker moved here. Retire the live pending glyph.
+        f_del(bearPendGlyph)
+        bearPendGlyph := na
+        bearConfirmTip = bearGated ? pendBearBlockReason + f_blocked_alert_note(bearAlertMuted, bearAlertId) : (bearAlertWasEC ? "FVGREV early-confirm reversal · SHORT\n" : "FVGREV reversal · SHORT\n") + f_rev_detail(-1, bearAlertZoneTvid, bearState.alertZoneLow, bearState.alertZoneHigh, bearState.alertExtreme, bearAlertExtremeTime, bearAlertCommitTime, bearAlertWasEC)
+        f_alert_marker(-1, f_status_col(bearGated, -1), bearConfirmTip, true)
+
+    // Single-slot opens. FVGREV reversals open at the CONFIRM candle's close (a MKT order
+    // on a confirmed alert fills within seconds of that close; next-bar open ≈ this close),
+    // so there is no PENDING FILL beat for them. FVGCBO keeps its genuine one-bar deferral
+    // (HTF trigger last bar → next-bar breakout, fills at the bar open). Single slot:
+    // reversals take precedence; CBO yields if a reversal already opened this bar.
+    if pendBull or pendBear or cbPendDir != 0
+        fillPx = open
+        takeableBull = g.dir != 1 and allowLongs
+        takeableBear = g.dir != -1 and allowShorts
+        blockedBull = pendBullGated
+        blockedBear = pendBearGated
+        blockReasonBull = pendBullBlockReason
+        blockReasonBear = pendBearBlockReason
+        openedThisBar = false
+        if pendBull
+            if takeableBull and not blockedBull and not utils.is_friday_flat()
+                flipped = g.open(1, bClose, bar_index, bullAlertCommitTime, bullAlertId, bullAlertZoneTvid, "FVGREV", bullAlertWasEC, slPoints, showTradeVisuals)
+                if not na(flipped) and (enableLogging or logTradesOnly)
+                    log.info(">>> GAUGE CLOSE dir=" + str.tostring(flipped.dir) + " reason=Flip src=" + flipped.source + " entry=" + str.tostring(flipped.entry, "#.##") + " exitPx=" + str.tostring(bClose, "#.##") + " pts=" + str.tostring(flipped.pts, "#.##") + " tvid=" + (na(flipped.tvid) ? "na" : flipped.tvid))
+                openedThisBar := true
+                revEntryBar := bar_index
+                if enableLogging
+                    log.info(">>> FILL TAKEN dir=1 entry=" + str.tostring(bClose, "#.##") + (not na(flipped) ? " (flip from short)" : ""))
+            else if enableLogging
+                log.info(">>> FILL SKIPPED dir=1 reason=" + (blockedBull ? (not takeableBull ? blockReasonBull + " [+same-dir]" : blockReasonBull) : "same-dir"))
+        if pendBear
+            if takeableBear and not blockedBear and not utils.is_friday_flat()
+                flipped = g.open(-1, bClose, bar_index, bearAlertCommitTime, bearAlertId, bearAlertZoneTvid, "FVGREV", bearAlertWasEC, slPoints, showTradeVisuals)
+                if not na(flipped) and (enableLogging or logTradesOnly)
+                    log.info(">>> GAUGE CLOSE dir=" + str.tostring(flipped.dir) + " reason=Flip src=" + flipped.source + " entry=" + str.tostring(flipped.entry, "#.##") + " exitPx=" + str.tostring(bClose, "#.##") + " pts=" + str.tostring(flipped.pts, "#.##") + " tvid=" + (na(flipped.tvid) ? "na" : flipped.tvid))
+                openedThisBar := true
+                revEntryBar := bar_index
+                if enableLogging
+                    log.info(">>> FILL TAKEN dir=-1 entry=" + str.tostring(bClose, "#.##") + (not na(flipped) ? " (flip from long)" : ""))
+            else if enableLogging
+                log.info(">>> FILL SKIPPED dir=-1 reason=" + (blockedBear ? (not takeableBear ? blockReasonBear + " [+same-dir]" : blockReasonBear) : "same-dir"))
+        // FVGCBO fills next-bar through the breakout at the bar open; yields the single slot
+        // to a reversal that already opened this bar.
+        if cbPendDir != 0
+            cboBlocked = cbPendGated
+            cboBlockReason = cbPendBlockReason
+            cboTip = cboBlocked ? cboBlockReason + f_blocked_alert_note(false, cbPendTvid) : (na(cbPendTip) ? "" : cbPendTip)
+            f_alert_marker(cbPendDir, f_status_col(cboBlocked, cbPendDir), cboTip, true, "FVGCBO")
+            if not openedThisBar and not cboBlocked and g.dir != cbPendDir and (cbPendDir == 1 ? allowLongs : allowShorts) and not utils.is_friday_flat()
+                cbZoneDist = cbPendDir == 1 ? fillPx - (cbPendStop - cbStopBuffer) : (cbPendStop + cbStopBuffer) - fillPx
+                cbSl = (not cbUseSpecificStop or na(cbPendStop) or cbZoneDist <= 0) ? slPoints : math.min(slPoints, cbZoneDist)
+                flipped = g.open(cbPendDir, fillPx, bar_index, cbPendTime, cbPendTvid, cbPendZoneTvid, "FVGCBO", false, cbSl, showTradeVisuals)
+                if not na(flipped) and (enableLogging or logTradesOnly)
+                    log.info(">>> GAUGE CLOSE dir=" + str.tostring(flipped.dir) + " reason=Flip src=" + flipped.source + " entry=" + str.tostring(flipped.entry, "#.##") + " exitPx=" + str.tostring(fillPx, "#.##") + " pts=" + str.tostring(flipped.pts, "#.##") + " tvid=" + (na(flipped.tvid) ? "na" : flipped.tvid))
+                openedThisBar := true
+                if enableLogging
+                    log.info(">>> CB FILL TAKEN dir=" + str.tostring(cbPendDir) + " entry=" + str.tostring(fillPx, "#.##") + " slPts=" + str.tostring(g.slPts, "#.##") + " zoneBoundary=" + str.tostring(cbPendStop, "#.##") + (not na(flipped) ? " (flip)" : ""))
+            else if enableLogging
+                log.info(">>> CB FILL SKIPPED dir=" + str.tostring(cbPendDir) + " reason=" + (cboBlocked ? cboBlockReason : openedThisBar ? "slot-taken" : "same-dir"))
+            cbPendDir := 0
+        pendBull := false
+        pendBear := false
+        // Entry-context capture for the worst-trade analysis (overextension / impulse). Held
+        // consumer-side and folded into the GAUGE CLOSE log; the gauge stays source-agnostic.
+        if openedThisBar
+            curTradeDistMid     := na(lrcMid) ? float(na) : g.entry - lrcMid
+            curTradeDistEma     := g.entry - ema8
+            curTradeSlopeDeg    := ecSlopeDeg
+            curTradeEntryRngAtr := na(atr14) or atr14 == 0 ? float(na) : (high - low) / atr14
+            curTradeAtr         := atr14
+        // Draw the active trade's entry/SL/TP lines from the fill (replaces any prior on flip).
+        if openedThisBar and showTradeVisuals
+            if not na(tEntryLine)
+                line.delete(tEntryLine)
+            if not na(tSlLine)
+                line.delete(tSlLine)
+            if not na(tTpLine)
+                line.delete(tTpLine)
+            entClr = g.dir == 1 ? longEntryColor : shortEntryColor
+            tEntryLine := line.new(bar_index, g.entry, bar_index + 1, g.entry, color=entClr, width=2, extend=extend.right)
+            tSlLine := line.new(bar_index, g.entry - g.dir * g.slPts, bar_index + 1, g.entry - g.dir * g.slPts, color=color.red, width=1, style=line.style_dotted, extend=extend.right)
+            tTpLine := line.new(bar_index, g.entry + g.dir * tpPoints, bar_index + 1, g.entry + g.dir * tpPoints, color=color.green, width=2, extend=extend.right)
 
     prevLtfClose := bClose
 
@@ -2081,6 +2099,27 @@ bearPreviewSetupLevel = float(na)
 if bearState.dir == -1 and na(bearState.setupLevel) and below2 == 2
     bearPreviewSetupLevel := low
 bearEffectiveSetupLevel = na(bearState.setupLevel) ? bearPreviewSetupLevel : bearState.setupLevel
+
+// Live pending glyph — mirror the table's Alert-Status across the whole PENDING
+// lifecycle, anchored at the tag candle. Gray while TRACKING (tagged the zone, awaiting
+// a 2/2 EMA reclaim), blue once armed (2/2, a confirm level is set) — matching the table
+// cell colors. Confirm (event 3) and invalidate/zone-fill (dir→0) retire it. Last-bar
+// only: it's a current-state annotation, never history.
+if barstate.islast
+    if bullState.dir == 1 and not na(bullTrackingStartBar)
+        bullArmedPhase = not na(bullEffectiveSetupLevel)
+        bullPendTip = bullArmedPhase ? "FVGREV setup armed · LONG — awaiting EMA 2/2 confirm above " + str.tostring(bullEffectiveSetupLevel, "#.##") : "FVGREV setup tracking · LONG — tagged the demand zone; awaiting a 2/2 reclaim of the 8 EMA (" + str.tostring(above2) + "/2)"
+        bullPendGlyph := f_pending_glyph(bullPendGlyph, 1, bullTrackingStartBar, bullTrackingStartLow, bullArmedPhase ? pendColor : trackColor, bullPendTip)
+    else if not na(bullPendGlyph)
+        f_del(bullPendGlyph)
+        bullPendGlyph := na
+    if bearState.dir == -1 and not na(bearTrackingStartBar)
+        bearArmedPhase = not na(bearEffectiveSetupLevel)
+        bearPendTip = bearArmedPhase ? "FVGREV setup armed · SHORT — awaiting EMA 2/2 confirm below " + str.tostring(bearEffectiveSetupLevel, "#.##") : "FVGREV setup tracking · SHORT — tagged the supply zone; awaiting a 2/2 reclaim of the 8 EMA (" + str.tostring(below2) + "/2)"
+        bearPendGlyph := f_pending_glyph(bearPendGlyph, -1, bearTrackingStartBar, bearTrackingStartHigh, bearArmedPhase ? pendColor : trackColor, bearPendTip)
+    else if not na(bearPendGlyph)
+        f_del(bearPendGlyph)
+        bearPendGlyph := na
 
 if barstate.islast
     if array.size(bullVis) > 0
@@ -2301,7 +2340,7 @@ f_render_alert_pending(table t, int r, color dirBg, string emaLabel, string emaC
     table.cell(t, 0, r,     "", bgcolor=dividerBg, text_size=size.small)
     table.cell(t, 1, r,     "", bgcolor=dividerBg, text_size=size.small)
     table.cell(t, 0, r + 1, "Alert Status", text_size=size.small)
-    table.cell(t, 1, r + 1, "PENDING", text_color=color.black, bgcolor=color.new(color.blue, 60), text_size=size.small)
+    table.cell(t, 1, r + 1, na(setupLevel) ? "TRACKING" : "PENDING", text_color=color.black, bgcolor=color.new(na(setupLevel) ? trackColor : pendColor, 60), text_size=size.small)
     table.cell(t, 0, r + 2, "Alert TVID", text_size=size.small)
     table.cell(t, 1, r + 2, "—", bgcolor=dirBg, text_size=size.small)
     table.cell(t, 0, r + 3, emaLabel, text_size=size.small)
@@ -2616,7 +2655,7 @@ utils.emit_heartbeat("PB_FVG")
 // not just at bar close (broker-like). TP (entry +/- tpPoints) is checked first so
 // a bar spanning both books the win. On close, draw the dotted open→close line +
 // P&L label. A flip-close (opposite alert) is handled in the deferred-fill block.
-if g.dir != 0 and not na(g.entry)
+if g.dir != 0 and not na(g.entry) and (na(revEntryBar) or bar_index != revEntryBar)
     // Zone-anchored trailing stop (consumer-side FVG-zone anchor): stop sits `mult ×
     // height` INTO the nearest same-dir zone from its near edge, ratchets toward price
     // only, evaluated vs close. Sets g.zoneStop; the tighter-of with the fixed SL is
