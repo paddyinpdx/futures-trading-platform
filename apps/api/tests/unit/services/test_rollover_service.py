@@ -77,3 +77,33 @@ class TestOffsetCaptureFailureFlagged:
         assert float(row["offset_points"]) == pytest.approx(301.25)
         assert "OFFSET CAPTURE FAILED" not in (row["notes"] or "")
         assert row["needs_backfill"] is False
+
+
+class TestDetectionWindowExpiry:
+    """The banner auto-expires ~1 week after detection even if never dismissed —
+    by then TV has converged and the nag is stale. Uses a past roll_date so only
+    the detection-window branch (not the upcoming-roll branch) is in play."""
+
+    PAST_ROLL = date(2025, 6, 15)
+
+    async def _insert_detected(self, db, detected_days_ago: int) -> None:
+        await db.execute(
+            """
+            INSERT INTO contract_rollovers
+                (ticker, roll_date, expiration_date, expiry_month, expiry_year, detected_at)
+            VALUES ('MNQ', $1, $1, 'M', 25, NOW() - make_interval(days => $2))
+            """,
+            self.PAST_ROLL,
+            detected_days_ago,
+        )
+
+    @pytest.mark.asyncio
+    async def test_detected_older_than_7_days_drops_from_active(self, db):
+        await self._insert_detected(db, 8)
+        assert await ContractRolloverRepository(db).get_active("MNQ") == []
+
+    @pytest.mark.asyncio
+    async def test_detected_within_7_days_still_active(self, db):
+        await self._insert_detected(db, 2)
+        active = await ContractRolloverRepository(db).get_active("MNQ")
+        assert len(active) == 1

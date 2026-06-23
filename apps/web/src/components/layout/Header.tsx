@@ -3,7 +3,6 @@ import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
 import { AudioPlayer } from '@/components/common/AudioPlayer'
 import { ConnectionStatus } from '@/components/common/ConnectionStatus'
 import { TTSSettingsDialog } from '@/components/common/TTSSettingsDialog'
-import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { IBKROrdersDialog } from '@/components/trading/IBKROrdersDialog'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -24,7 +23,6 @@ export function Header() {
   const [showOrders, setShowOrders] = useState(false)
   const [showTTSSettings, setShowTTSSettings] = useState(false)
   const {
-    tickerPrices,
     globalDate,
     isHistoricalMode,
   } = useSystemStore()
@@ -71,30 +69,6 @@ export function Header() {
             className='h-20'
           />
         </div>
-
-        {/* Ticker Prices Area - shown when backend is sending price data */}
-        {(tickerPrices['MES'] || tickerPrices['MNQ']) && (
-          <div className='ml-6 flex items-center gap-6 border-l pl-6'>
-            {tickerPrices['MES'] && (
-              <TickerDisplay
-                ticker='MES'
-                current={tickerPrices['MES'].current}
-                reference={tickerPrices['MES'].reference}
-                referenceType={tickerPrices['MES'].referenceType}
-                timestamp={tickerPrices['MES'].timestamp}
-              />
-            )}
-            {tickerPrices['MNQ'] && (
-              <TickerDisplay
-                ticker='MNQ'
-                current={tickerPrices['MNQ'].current}
-                reference={tickerPrices['MNQ'].reference}
-                referenceType={tickerPrices['MNQ'].referenceType}
-                timestamp={tickerPrices['MNQ'].timestamp}
-              />
-            )}
-          </div>
-        )}
 
         <div className='ml-5'>
           <AnnouncementDisplay />

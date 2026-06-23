@@ -18,8 +18,14 @@ class ContractRolloverRepository(BaseRepository):
     async def get_active(self, ticker: Optional[str] = None) -> list[dict[str, object]]:
         """Get active (undismissed) rollovers needing attention.
 
-        Active means: detected (IBKR saw the switch) and not yet dismissed
-        (backfill not yet done). Also includes upcoming rolls within 3 days.
+        Active means: detected (IBKR saw the switch) within the last 7 days and
+        not yet dismissed (backfill not yet done). Also includes upcoming rolls
+        within 3 days. The 7-day detection window auto-expires the banner a week
+        after the roll even if the operator never dismissed it — by then TV has
+        long since converged and the nag is stale. Dismissal still clears it
+        immediately; this is only the backstop for an un-dismissed roll. Price
+        adjustment for the roll is independent (``get_active_adjustment``), so
+        expiring the banner never affects price continuity.
         """
         if ticker:
             return await self.fetch(
@@ -28,7 +34,8 @@ class ContractRolloverRepository(BaseRepository):
                 FROM contract_rollovers
                 WHERE ticker = $1
                   AND (
-                    (detected_at IS NOT NULL AND dismissed_at IS NULL)
+                    (detected_at IS NOT NULL AND dismissed_at IS NULL
+                     AND detected_at >= NOW() - interval '7 days')
                     OR roll_date BETWEEN CURRENT_DATE AND CURRENT_DATE + interval '3 days'
                   )
                 ORDER BY roll_date DESC
@@ -39,7 +46,8 @@ class ContractRolloverRepository(BaseRepository):
             """
             SELECT *, (detected_at IS NOT NULL AND offset_points IS NULL) AS needs_backfill
             FROM contract_rollovers
-            WHERE (detected_at IS NOT NULL AND dismissed_at IS NULL)
+            WHERE (detected_at IS NOT NULL AND dismissed_at IS NULL
+                   AND detected_at >= NOW() - interval '7 days')
                OR roll_date BETWEEN CURRENT_DATE AND CURRENT_DATE + interval '3 days'
             ORDER BY roll_date DESC
             """,

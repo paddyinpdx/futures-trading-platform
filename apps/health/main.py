@@ -97,34 +97,6 @@ async def check_ibkr(client: httpx.AsyncClient) -> tuple[bool, str]:
         return False, str(e)
 
 
-async def check_levels_data(client: httpx.AsyncClient) -> tuple[bool, str]:
-    """Check qualification data availability."""
-    try:
-        resp = await client.get(f"{API_INTERNAL_URL}/alerts/check-qual-data")
-        if resp.status_code != 200:
-            return False, f"HTTP {resp.status_code}"
-
-        data = resp.json()
-        status = data.get("overall_status", "unknown")
-        if status == "ok":
-            return True, ""
-
-        # Build a concise failure reason from the checks
-        checks = data.get("checks", {})
-        problems = []
-        for name, check in checks.items():
-            if check.get("status") != "ok":
-                problems.append(name)
-        reason = f"degraded: {', '.join(problems)}" if problems else f"status={status}"
-        return False, reason
-    except httpx.TimeoutException:
-        return False, "request timed out"
-    except httpx.ConnectError:
-        return False, "API connection refused"
-    except Exception as e:
-        return False, str(e)
-
-
 async def check_alerts_data(client: httpx.AsyncClient) -> tuple[bool, str]:
     """Check indicator heartbeat freshness."""
     try:
@@ -229,7 +201,6 @@ ALWAYS_ON_MONITORS = {
 # Market-hours monitors: only checked when is_market_open is true
 MARKET_HOURS_MONITORS = {
     "IBKR": check_ibkr,
-    "Levels Data": check_levels_data,
     "Alerts Data": check_alerts_data,
 }
 
