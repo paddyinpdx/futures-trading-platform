@@ -21,6 +21,7 @@ Tests follow the Phase 4+ paradigm:
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Optional, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -35,6 +36,8 @@ from repositories.trades import TradeRepository
 from services.ibkr_orders_reconciliation_service import IBKROrdersReconciliationService
 from services.trading.bracket_controller import BracketController
 from services.trading.trade_logger import TradeLogger, disable_skip_mode, enable_skip_mode
+from tests.unit.conftest import insert_test_trade
+from utils.time import now_pt
 
 
 @pytest.fixture(autouse=True)
@@ -1343,3 +1346,90 @@ class TestRejectedEntryAbandonment:
             "SELECT entry_abandoned_at FROM keryx_brackets WHERE id = $1", rejected_bracket
         )
         assert rejected_abandoned is not None
+
+
+class TestSurfaceStalePendingOrders:
+    """``_surface_stale_pending_orders`` pages priority-2 once for a live LMT
+    resting at IBKR for >8h without filling — a forgotten entry. Scope is
+    status='pending' WITH a bound entry order id; pending_approval (no broker
+    order) is excluded by the query. Dedup by trade_id keeps it to one page."""
+
+    def _reconciler(self, db) -> IBKROrdersReconciliationService:
+        repos = Repositories(db)
+        return IBKROrdersReconciliationService(
+            ibkr_client=_make_minimal_ibkr(),
+            keryx_orders_repo=repos.keryx_orders,
+            ibkr_orders_repo=repos.ibkr_orders,
+            ibkr_errors_repo=IbkrErrorRepository(db),
+            trade_repo=repos.trades,
+        )
+
+    @pytest.mark.asyncio
+    async def test_stale_lmt_pages_priority_two_and_dedupes(self, db, monkeypatch):
+        trade_id = await insert_test_trade(
+            db,
+            status="pending",
+            opened_at=now_pt() - timedelta(hours=9),
+            limit_price=6000.0,
+            ibkr_entry_order_id=777001,
+        )
+        reconciler = self._reconciler(db)
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        pushed = await reconciler._surface_stale_pending_orders()
+
+        assert pushed == 1
+        assert push.await_count == 1
+        assert push.await_args.kwargs["priority"] == 2
+        assert reconciler._stale_pending_pushed == {UUID(trade_id)}
+
+    @pytest.mark.asyncio
+    async def test_second_poll_does_not_repage(self, db, monkeypatch):
+        await insert_test_trade(
+            db,
+            status="pending",
+            opened_at=now_pt() - timedelta(hours=9),
+            limit_price=6000.0,
+            ibkr_entry_order_id=777002,
+        )
+        reconciler = self._reconciler(db)
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", AsyncMock())
+
+        first = await reconciler._surface_stale_pending_orders()
+        second = await reconciler._surface_stale_pending_orders()
+
+        assert (first, second) == (1, 0)
+
+    @pytest.mark.asyncio
+    async def test_recent_pending_not_paged(self, db, monkeypatch):
+        """A pending LMT younger than 8h is not surfaced."""
+        await insert_test_trade(
+            db,
+            status="pending",
+            opened_at=now_pt() - timedelta(hours=2),
+            limit_price=6000.0,
+            ibkr_entry_order_id=777003,
+        )
+        reconciler = self._reconciler(db)
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        assert await reconciler._surface_stale_pending_orders() == 0
+        push.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_no_entry_order_not_paged(self, db, monkeypatch):
+        """A pending row with no bound entry order id isn't resting at IBKR —
+        nothing to forget, so it must not page."""
+        await insert_test_trade(
+            db,
+            status="pending",
+            opened_at=now_pt() - timedelta(hours=9),
+        )
+        reconciler = self._reconciler(db)
+        push = AsyncMock()
+        monkeypatch.setattr("services.ibkr_orders_reconciliation_service.send_push", push)
+
+        assert await reconciler._surface_stale_pending_orders() == 0
+        push.assert_not_called()

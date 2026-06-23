@@ -29,6 +29,7 @@ from repositories.trades import TradeRepository
 from services.ibkr_events import IbkrEventClass, classify
 from services.pushover_service import send_push
 from utils.logger import log_error, log_info, log_warning
+from utils.time import now_pt, to_pt
 
 if TYPE_CHECKING:
     from ib_async import Contract
@@ -37,6 +38,9 @@ if TYPE_CHECKING:
 DEFAULT_POLL_SECONDS = 30
 # Pending modifies normally confirm within 1-2s; this is the limbo threshold.
 PENDING_TIMEOUT_SECONDS = 30
+# A live LMT resting at IBKR this long without filling is almost certainly an
+# entry the operator forgot — page once so they can cancel it.
+STALE_PENDING_ORDER_SECONDS = 8 * 3600
 # IBKR codes >=2000 are informational (farm status, heartbeats); <2000 are
 # real errors/rejections worth logging and paging.
 INFORMATIONAL_CODE_FLOOR = 2000
@@ -66,6 +70,8 @@ class IBKROrdersReconciliationService:
         self._task: Optional[asyncio.Task[None]] = None
         # Dedup stuck-pending pushes across polls; pruned to active set each tick.
         self._stuck_pending_pushed: set[UUID] = set()
+        # Same, for the >8h forgotten-LMT watchdog (one page per trade).
+        self._stale_pending_pushed: set[UUID] = set()
         # Strong refs to in-flight errorEvent tasks. Without these, the
         # fire-and-forget create_task() result is only weakly held by the loop
         # and the task can be GC'd mid-execution (cpython docs warn).
@@ -117,6 +123,7 @@ class IBKROrdersReconciliationService:
 
         actions = 0
         actions += await self._surface_stuck_pending()
+        actions += await self._surface_stale_pending_orders()
         actions += await self._refresh_broker_mirror()
         return actions
 
@@ -221,6 +228,58 @@ class IBKROrdersReconciliationService:
                 log_error(f"IBKROrdersReconciliation: stuck-pending push failed: {e}")
                 continue
             self._stuck_pending_pushed.add(leg_id)
+            pushed += 1
+        return pushed
+
+    async def _surface_stale_pending_orders(self) -> int:
+        """Page priority-2 once for a live LMT that has rested at IBKR for
+        >8h without filling — an entry the operator likely forgot.
+
+        Scope is status='pending' with a bound entry order id (a real working
+        LMT at IBKR). pending_approval is excluded upstream by the query — those
+        have no broker order, so there is nothing resting to forget. Dedup by
+        trade_id, pruned each poll to the still-stale set so a trade that fills
+        or is cancelled drops out (and could re-page if it ever returns).
+        """
+        stale = await self._trade_repo.get_pending_trades_older_than(STALE_PENDING_ORDER_SECONDS)
+        self._stale_pending_pushed &= {t["id"] for t in stale if isinstance(t.get("id"), UUID)}
+
+        pushed = 0
+        for trade in stale:
+            trade_id = trade.get("id")
+            entry_oid = trade.get("entry_ibkr_order_id")
+            # No bound entry order → not actually resting at IBKR, nothing to forget.
+            if not isinstance(trade_id, UUID) or entry_oid is None:
+                continue
+            if trade_id in self._stale_pending_pushed:
+                continue
+            ticker = trade.get("ticker") or "?"
+            direction = trade.get("direction") or ""
+            qty = trade.get("initial_quantity") or 0
+            price = trade.get("entry_price")
+            opened_at = trade.get("opened_at")
+            price_str = f"${float(price):.2f}" if price is not None else "?"
+            age_h = (now_pt() - to_pt(opened_at)).total_seconds() / 3600 if opened_at else 0.0
+            opened_str = to_pt(opened_at).strftime("%b %-d %-I:%M%p PT") if opened_at else "?"
+            try:
+                await send_push(
+                    title="⚠️ Keryx: forgotten pending LMT",
+                    message=(
+                        f"{direction} {qty}x {ticker} LMT @ {price_str} has rested at IBKR "
+                        f"for {age_h:.0f}h (since {opened_str}) without filling. "
+                        f"ibkr_order_id={entry_oid}, trade={str(trade_id)[:8]}. "
+                        f"Cancel it if unintended."
+                    ),
+                    channel="trades",
+                    priority=2,
+                    retry=60,
+                    expire=1800,
+                    sound="siren",
+                )
+            except Exception as e:  # noqa: BLE001 — push must not break loop
+                log_error(f"IBKROrdersReconciliation: stale-pending push failed: {e}")
+                continue
+            self._stale_pending_pushed.add(trade_id)
             pushed += 1
         return pushed
 
