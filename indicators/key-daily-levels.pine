@@ -4,7 +4,7 @@ indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_c
 import paddyinpdx/PBUtilsLib/50 as utils
 
 // Version tracking
-indicator_version = input.string("v1.3", "Indicator Version",
+indicator_version = input.string("v1.4", "Indicator Version",
     tooltip="Version tag for this indicator configuration")
 
 // CSV Logging
@@ -572,6 +572,34 @@ if barstate.islast
         utils.emphasize_label(on_low_curr_label, color.new(low_color, 30), color.blue)
         utils.update_label(on_hb_label, on.hb_curr, "ON HB", offset = 23)
         utils.emphasize_label(on_hb_label, color.new(hb_color, 30), color.black)
+
+    // Gap 50% midline for today's unfilled gap — the price halfway between today's
+    // RTH open and the fill target. Drawn through the entire gap (anchored at the RTH
+    // start, extending right) at width 2, with an ON-Low-styled label offset to the
+    // right, one size larger, in gray/black.
+    var gap_fib_50_label = utils.create_label(na, color.gray)
+    var gap_fib_50_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, extend = extend.right, color = color.gray, width = 2)
+
+    today_gap_unfilled = array.size(gapFilled) > 0 and not array.get(gapFilled, 0)
+    if todayGapDirection != "none" and not na(todayGapDistance) and is_rth and today_gap_unfilled and not is_htf_chart
+        gap_sign = todayGapDirection == "up" ? -1.0 : 1.0
+        fib_gap_50 = rth.open + gap_sign * 0.5 * todayGapDistance
+
+        gap_pct_str = str.tostring(todayGapDistance / todayGapFillPrice * 100, "#.##")
+
+        gap_fib_tooltip = "Gap Rules:\n1. No early correction = go with the gap (continuation likely).\n2. Big gaps often don't fill day 1, or fill only partially.\n3. After a fill, if value can't at least overlap prior range, odds rise for a late-day move in the gap direction.\n4. Monitor mid-morning gap acceptance, POC location, etc.; expect continuation if acceptance is evident."
+
+        utils.update_label(gap_fib_50_label, fib_gap_50, gap_pct_str + "% Gap - Retrace 50%", offset = 23)
+        utils.emphasize_label(gap_fib_50_label, color.new(color.gray, 30), color.black)
+        gap_fib_50_label.set_size(size.normal)
+        gap_fib_50_label.set_tooltip(gap_fib_tooltip)
+
+        line.set_xy1(gap_fib_50_line, rth.bar_index_start, fib_gap_50)
+        line.set_xy2(gap_fib_50_line, bar_index, fib_gap_50)
+    else
+        gap_fib_50_label.delete()
+        line.set_y1(gap_fib_50_line, na)
+        line.set_y2(gap_fib_50_line, na)
 
     if array.size(rth_history) > 0 and not is_htf_chart
         for i = 0 to math.min(array.size(rth_history) - 1, input_rth_high_lows_to_show - 1)
