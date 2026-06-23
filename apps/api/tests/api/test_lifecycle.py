@@ -351,15 +351,15 @@ class TestProfitTargetWithAutoTargets:
             for t in stored.get("targets", [])
             if int(t.get("quantity", 0)) > 0 and t.get("level") != "remainder"
         ]
-        # remaining_quantity=1 → 1 user real + 1 placeholder slot (non-partition)
-        assert len(real_targets) == 2
+        # remaining_quantity=1 → a single native bracket → exactly 1 real TP (the
+        # user's manual target). A 1-lot can't carve two qty>0 slots, so there is
+        # no placeholder pair (the filled auto target is not counted either).
+        assert len(real_targets) == 1
 
-        manual = next(t for t in real_targets if t.get("origin") == "manual")
+        manual = real_targets[0]
+        assert manual.get("origin") == "manual"
         assert float(manual["points"]) == 30.0
         assert manual["level"] == "custom"
-
-        placeholder = next(t for t in real_targets if t.get("origin") == "placeholder")
-        assert float(placeholder["points"]) == 1500.0
 
 
 class TestProfitTargetBracketInvariant:

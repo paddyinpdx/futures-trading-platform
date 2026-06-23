@@ -33,16 +33,19 @@ vi.mock('@/api/client', async () => {
 })
 
 const fetchAllMock = vi.fn().mockResolvedValue(undefined)
+let mockOpenPositions: Array<{ remaining_quantity?: number; initial_quantity?: number }> = []
 vi.mock('@/stores/usePositionsStore', () => ({
   usePositionsStore: {
-    getState: () => ({ fetchAll: fetchAllMock }),
+    getState: () => ({ fetchAll: fetchAllMock, openPositions: mockOpenPositions }),
   },
 }))
 
+let mockMarketOpen = true
 vi.mock('@/stores/useSystemStore', () => ({
   useSystemStore: () => ({
     tickerPrices: { MES: { current: 6000 } },
     activeProfileTicker: 'MES',
+    isMarketOpen: () => mockMarketOpen,
   }),
 }))
 
@@ -57,6 +60,8 @@ beforeEach(() => {
   openManualTradeMock.mockClear()
   fetchAllMock.mockClear()
   getActiveProfileMock.mockClear()
+  mockMarketOpen = true
+  mockOpenPositions = []
   server.use(
     http.get('*/levels/current*', () => HttpResponse.json({ items: [], count: 0 })),
     http.get('*/zones/current*', () => HttpResponse.json({ items: [], count: 0 })),
@@ -166,10 +171,49 @@ describe('ManualTradeDialog — new manual trade', () => {
     // Title for new trade uses ticker
     await screen.findByText(/Open MES Position/)
 
-    // Profile.position.quantity = 2
+    // Profile.position.quantity = 2; RTH, flat, no caps → defaults to 2.
     await waitFor(() => {
       expect(getActiveProfileMock).toHaveBeenCalled()
     })
     expect(screen.getByDisplayValue('2')).toBeInTheDocument()
+  })
+
+  const profileWithCaps = {
+    name: 'test',
+    settings: {
+      position: { quantity: 2, ticker: 'MES' },
+      management: { max_open_contracts_rth: 2, max_open_contracts_overnight: 1 },
+    },
+    is_active: true,
+    is_system: false,
+    description: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  }
+
+  it('defaults quantity to the overnight cap when market is closed', async () => {
+    mockMarketOpen = false
+    getActiveProfileMock.mockResolvedValueOnce(profileWithCaps)
+
+    render(<ManualTradeDialog open={true} onOpenChange={() => {}} />)
+    await screen.findByText(/Open MES Position/)
+    await waitFor(() => expect(getActiveProfileMock).toHaveBeenCalled())
+
+    // Overnight cap is 1 even though per-trade size is 2 — the pre-filled qty
+    // must not exceed what would clear the margin gate (2026-06-22 regression).
+    expect(screen.getByDisplayValue('1')).toBeInTheDocument()
+  })
+
+  it('clamps default quantity to remaining slots below the session cap', async () => {
+    mockMarketOpen = true
+    mockOpenPositions = [{ remaining_quantity: 1 }]
+    getActiveProfileMock.mockResolvedValueOnce(profileWithCaps)
+
+    render(<ManualTradeDialog open={true} onOpenChange={() => {}} />)
+    await screen.findByText(/Open MES Position/)
+    await waitFor(() => expect(getActiveProfileMock).toHaveBeenCalled())
+
+    // RTH cap 2 minus 1 already open = 1 slot left.
+    expect(screen.getByDisplayValue('1')).toBeInTheDocument()
   })
 })

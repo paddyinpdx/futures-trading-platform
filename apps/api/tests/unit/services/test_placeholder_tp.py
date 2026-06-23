@@ -133,14 +133,21 @@ class TestPadOneReal:
         assert out[1]["origin"] == PLACEHOLDER_ORIGIN
         assert out[1]["quantity"] == 1
 
-    def test_one_real_on_single_contract_non_partition(self):
-        # pos=1: both slots qty=1 (IBKR bracket OCA-reduces on fill).
-        # 1-contract trades can't carve a runner so this stays non-partition.
+    def test_one_real_on_single_contract_single_bracket(self):
+        # pos=1: a 1-lot is a single native bracket → exactly ONE qty>0 TP.
+        # The user's real target is kept; no placeholder is added.
         out = pad_targets_with_placeholders([_real(30.0, 1)], 1)
-        assert len(out) == 2
+        assert len(out) == 1
         assert out[0]["quantity"] == 1
-        assert out[1]["quantity"] == 1
-        assert out[1]["origin"] == PLACEHOLDER_ORIGIN
+        assert out[0]["points"] == 30.0
+        assert out[0]["origin"] == "auto"
+
+    def test_two_real_on_single_contract_keeps_nearest(self):
+        # pos=1 with two reals → keep the nearest (smallest points), drop the far.
+        out = pad_targets_with_placeholders([_real(60.0, 1), _real(30.0, 1)], 1)
+        assert len(out) == 1
+        assert out[0]["points"] == 30.0
+        assert out[0]["quantity"] == 1
 
     def test_one_real_large_position_placeholder_takes_residual(self):
         # pos=3, real qty=1 → placeholder qty=2
@@ -167,9 +174,12 @@ class TestPadZeroReal:
         assert [t["quantity"] for t in out] == [1, 1]
         assert all(t["origin"] == PLACEHOLDER_ORIGIN for t in out)
 
-    def test_zero_real_single_contract_non_partition(self):
+    def test_zero_real_single_contract_single_placeholder(self):
         out = pad_targets_with_placeholders([], 1)
-        assert [t["quantity"] for t in out] == [1, 1]
+        assert len(out) == 1
+        assert out[0]["quantity"] == 1
+        assert out[0]["origin"] == PLACEHOLDER_ORIGIN
+        assert out[0]["points"] == PLACEHOLDER_TP_POINTS[0]
 
     def test_zero_real_three_contract_ceil_floor(self):
         # pos=3 → (2, 1)
@@ -217,6 +227,34 @@ class TestInvariants:
         snapshot = dict(original)
         pad_targets_with_placeholders([original], 2)
         assert original == snapshot, "helper mutated input target"
+
+    def test_pad_is_idempotent(self):
+        # Re-padding pad()'s own output must be a no-op — otherwise a
+        # limit-price edit re-pads the stored targets and corrupts them.
+        # Regression: qty=1 [q1,q1] -> [q1,q0] via the 2-real auto-distribute
+        # branch, which then tripped the placement invariant (2026-06-22
+        # trade 734d9ad1, qty=1 MNQ short edit -> HTTP 500).
+        cases = [
+            ([], 1),
+            ([_real(30.0, 1)], 1),
+            ([_real(60.0, 1), _real(30.0, 1)], 1),
+            ([], 2),
+            ([_real(30.0, 1)], 2),
+            ([_real(30.0, 1), _real(60.0, 1)], 2),
+            ([], 3),
+        ]
+        for targets, pos in cases:
+            once = pad_targets_with_placeholders(targets, pos)
+            twice = pad_targets_with_placeholders(once, pos)
+            assert twice == once, f"pad not idempotent for targets={targets}, pos={pos}"
+
+    def test_single_contract_yields_one_qty_gt_zero_target(self):
+        for targets in ([], [_real(30.0, 1)], [_real(30.0, 1), _remainder()]):
+            out = pad_targets_with_placeholders(targets, 1)
+            real_count = sum(
+                1 for t in out if t.get("quantity", 0) > 0 and t.get("level") != "remainder"
+            )
+            assert real_count == 1, f"failed for targets={targets}"
 
 
 class TestEnforceBracketInvariant:

@@ -2245,13 +2245,23 @@ class TradeRepository(BaseRepository):
 
     async def get_all_open_trades(self) -> List[TradeRow]:
         """
-        Get all open trades (for EOD closing).
+        Get all live open trades (excludes backtest rows).
+
+        ``backtest_run_id IS NULL`` is load-bearing: the sole caller is the
+        live RTH/overnight margin-cap check in routers/trading.py. Without it,
+        leftover backtest sim trades stuck in status='open' count as live open
+        contracts and falsely block manual orders while the account is flat at
+        IBKR. Repro: 2026-06-22 — 3 backtest 'open' MNQ trades blocked a manual
+        order with "6 already open" while flat.
 
         Returns:
             List of open trade rows
         """
         return cast(
-            List[TradeRow], await self.fetch("SELECT * FROM keryx_trades WHERE status = 'open'")
+            List[TradeRow],
+            await self.fetch(
+                "SELECT * FROM keryx_trades WHERE status = 'open' AND backtest_run_id IS NULL"
+            ),
         )
 
     async def get_active_trades(self) -> List[TradeRow]:

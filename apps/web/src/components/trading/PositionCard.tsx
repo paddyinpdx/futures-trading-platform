@@ -498,11 +498,16 @@ export function PositionCard({
     setCancelling(true)
     try {
       await api.cancelPendingOrder(position.id)
-      onCancelPending?.()
     } catch (error) {
       console.error('Failed to cancel order:', error)
     } finally {
       setCancelling(false)
+      // Re-sync from server truth whether the cancel succeeded or failed. A
+      // rejected cancel (e.g. the row was already cancelled out-of-band) must
+      // not leave a stale pending card the operator can keep acting on — the
+      // stale card is what surfaced a false "will market-close" prompt while
+      // flat at IBKR (2026-06-22 trade 734d9ad1).
+      onCancelPending?.()
     }
   }
 
@@ -931,9 +936,14 @@ export function PositionCard({
              * queued LMT. Swap copy to surface that risk. */
           }
           {isPending && (() => {
-            const hasOpenBracket = (position.brackets ?? []).some(
-              (b) => b.derived_state === 'open',
-            )
+            // Only a genuinely open position (entry filled at IBKR) market-closes
+            // on cancel; a resting/cancelled LMT just voids. Guard on a non-terminal
+            // status so a stale or already-cancelled card can't show the scary
+            // "will market-close" copy while flat (2026-06-22 trade 734d9ad1).
+            const hasOpenBracket = position.status !== 'cancelled'
+              && (position.brackets ?? []).some(
+                (b) => b.derived_state === 'open',
+              )
             return (
               <Dialog open={showCancelConfirm} onOpenChange={setShowCancelConfirm}>
                 <DialogContent>

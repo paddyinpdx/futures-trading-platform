@@ -2052,6 +2052,41 @@ class TestGetAllOpenTrades:
         for trade in trades:
             assert trade["status"] == "open"
 
+    @pytest.mark.asyncio
+    async def test_excludes_backtest_open_trades(self, db):
+        """Backtest sim trades stuck in status='open' MUST NOT count as live
+        open trades — the live RTH/overnight margin-cap check is the sole
+        caller, and counting backtest rows falsely blocked manual orders while
+        flat at IBKR ("6 already open"). Repro: 2026-06-22."""
+        repo = TradeRepository(db)
+        run_id = await insert_backtest_run(db)
+
+        live_id = uuid4()
+        bt_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
+                entry_price, status, opened_at)
+            VALUES ($1, 'MNQ', 'Test', 'long', 20000.00, 'open', NOW())
+            """,
+            live_id,
+        )
+        await db.execute(
+            """
+            INSERT INTO keryx_trades (id, ticker, trading_account, direction,
+                entry_price, status, opened_at, backtest_run_id)
+            VALUES ($1, 'MNQ', 'Backtest', 'long', 20000.00, 'open', NOW(), $2)
+            """,
+            bt_id,
+            UUID(run_id),
+        )
+
+        trades = await repo.get_all_open_trades()
+        ids = {t["id"] for t in trades}
+        assert live_id in ids
+        assert bt_id not in ids
+        assert all(t["backtest_run_id"] is None for t in trades)
+
 
 # =========================================================================
 # Trade Creation and Closing Tests

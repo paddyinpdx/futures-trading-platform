@@ -3547,11 +3547,17 @@ class TradeService:
         qty_targets = [
             t for t in targets_list if isinstance(t, dict) and int(t.get("quantity", 0)) > 0
         ]
-        if len(qty_targets) != 2:
+        # One native bracket per contract, capped at 2 TPs: a 1-lot has exactly
+        # 1 qty>0 TP, a 2+-lot has 2. Hardcoding 2 here 500'd every limit-price
+        # edit on a 1-contract LMT (2026-06-22 trade 734d9ad1).
+        position_qty = int(trade.get("initial_quantity") or 0)
+        expected_tps = min(2, position_qty)
+        if len(qty_targets) != expected_tps:
             raise ValueError(
                 f"Bracket invariant violated at placement time: trade {trade_id} has "
-                f"{len(qty_targets)} qty>0 targets, expected 2. exit_settings must be "
-                f"normalized via enforce_bracket_invariant before this call."
+                f"{len(qty_targets)} qty>0 targets, expected {expected_tps} "
+                f"(position_qty={position_qty}). exit_settings must be normalized "
+                f"via enforce_bracket_invariant before this call."
             )
 
         if stop_price is None or float(stop_price) <= 0:

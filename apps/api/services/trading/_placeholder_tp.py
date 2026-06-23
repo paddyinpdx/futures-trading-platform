@@ -52,32 +52,31 @@ def pad_targets_with_placeholders(
         position_qty: Trade's position quantity.
 
     Returns:
-        New target list with exactly 2 qty>0 entries, sorted by points
-        ascending. Any qty=0 'remainder' sentinel in the input is dropped.
-        Real targets keep their original origin/level; padded slots have
-        origin="placeholder" / level="placeholder".
+        New target list with exactly min(2, position_qty) qty>0 entries,
+        sorted by points ascending. Any qty=0 'remainder' sentinel in the
+        input is dropped. Real targets keep their original origin/level;
+        padded slots have origin="placeholder" / level="placeholder".
 
     Raises:
         ValueError: if > 2 real targets provided, or if partition invariants
                     can't be honored (2 real targets whose qty sum != position_qty).
 
     Qty split (Option B):
-        - 2 real targets: pass through; sum(qty) must equal position_qty.
-        - 1 real target (qty = user_qty):
+        - position_qty == 1: exactly ONE qty>0 slot (a 1-lot is a single
+          native bracket). Keeps the nearest real target (or one placeholder
+          at +1000 if none). Output re-pads to itself unchanged.
+        - 2 real targets (position_qty >= 2): pass through when sum(qty) ==
+          position_qty; otherwise auto-distribute position_qty across the two
+          legs (nearer leg gets the ceil).
+        - 1 real target (position_qty >= 2):
             * If user_qty < position_qty: real + placeholder at +1500 with
               qty = position_qty - user_qty.
-            * If user_qty >= position_qty and position_qty >= 2: shave real
-              down to position_qty - 1, placeholder gets qty=1 (partition).
-              Both become real bracket children at IBKR; the placeholder
-              at +1500 is unreachable, so the partition holds for the
-              lifetime of the trade.
-            * If position_qty == 1: both slots qty=1 (non-partition).
-              `BracketController._build_tp_slots` trims the second slot for
-              native brackets, since native brackets require a strict
-              partition (sum(slots.qty) == position_qty).
-        - 0 real targets: two placeholders at +1000 / +1500, qty split:
-            * position_qty >= 2: (ceil(pos/2), floor(pos/2)).
-            * position_qty == 1: (1, 1) — same trim caveat as above.
+            * If user_qty >= position_qty: shave real down to position_qty - 1,
+              placeholder gets qty=1 (partition). Both become real bracket
+              children at IBKR; the placeholder at +1500 is unreachable, so
+              the partition holds for the lifetime of the trade.
+        - 0 real targets (position_qty >= 2): two placeholders at +1000 / +1500,
+          split (ceil(pos/2), floor(pos/2)).
     """
     if position_qty < 1:
         raise ValueError(f"position_qty must be >= 1, got {position_qty}")
@@ -89,6 +88,19 @@ def pad_targets_with_placeholders(
             f"At most 2 real TP targets allowed; got {len(real)}. "
             f"Fix profile config or reduce target count."
         )
+
+    # A 1-lot is a single native bracket → exactly ONE qty>0 TP. Returning one
+    # slot (not the legacy OCA-era [q1,q1] non-partition pair) keeps pad()
+    # idempotent: re-padding its own output is a no-op. The old pair let a
+    # limit-price edit on a qty=1 LMT re-pad to [q1,q0] via the 2-real
+    # auto-distribute branch and trip the placement invariant. Repro:
+    # 2026-06-22 trade 734d9ad1 — qty=1 MNQ short, edit limit → HTTP 500.
+    if position_qty == 1:
+        if real:
+            rt = min(real, key=lambda t: float(t.get("points", 0.0)))
+            rt["quantity"] = 1
+            return [rt]
+        return [_placeholder_slot(PLACEHOLDER_TP_POINTS[0], 1)]
 
     if len(real) == 2:
         real.sort(key=lambda t: float(t.get("points", 0.0)))
@@ -107,9 +119,7 @@ def pad_targets_with_placeholders(
     if len(real) == 1:
         rt = real[0]
         real_qty = int(rt.get("quantity", 0))
-        if position_qty == 1:
-            placeholder_qty = 1
-        elif real_qty >= position_qty:
+        if real_qty >= position_qty:
             # Shave the real TP to position_qty - 1 and let the placeholder
             # hold the remainder. Each becomes its own native bracket; the
             # placeholder at +1500 is far enough that it won't fire under
@@ -124,11 +134,8 @@ def pad_targets_with_placeholders(
         slots.sort(key=lambda t: float(t.get("points", 0.0)))
         return slots
 
-    if position_qty >= 2:
-        q1 = (position_qty + 1) // 2
-        q2 = position_qty // 2
-    else:
-        q1, q2 = 1, 1
+    q1 = (position_qty + 1) // 2
+    q2 = position_qty // 2
     return [
         _placeholder_slot(PLACEHOLDER_TP_POINTS[0], q1),
         _placeholder_slot(PLACEHOLDER_TP_POINTS[1], q2),

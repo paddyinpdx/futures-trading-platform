@@ -1285,6 +1285,50 @@ class TestUpdatePending:
             "a fresh one with new orderIds"
         )
 
+    async def test_qty1_limit_price_edit_succeeds(self, app):
+        """RED before fix, GREEN after: a 1-contract pending LMT must accept a
+        limit-price edit. A 1-lot is a single native bracket → exactly ONE
+        qty>0 TP, but the create path padded to the OCA-era [q1,q1] pair and
+        the edit re-padded it to [q1,q0] (the 2-real auto-distribute branch
+        fires for position_qty=1), which the placement invariant rejected with
+        "has 1 qty>0 targets, expected 2". Repro: 2026-06-22 trade 734d9ad1,
+        qty=1 MNQ short — edit limit → HTTP 500, LMT slot orphaned.
+        """
+        client, fake, main = app
+        r = await _open_limit_trade(
+            client,
+            direction="short",
+            limit=29935.00,
+            current=29900.00,
+            stop=29976.50,
+            quantity=1,
+            targets=[{"points": 75, "quantity": 1, "level": "fallback"}],
+        )
+        assert r.status_code in (200, 201), r.text
+        trade_id = r.json()["trade_id"]
+
+        # A 1-lot is a single native bracket — exactly one entry order.
+        entry_oids = await _order_ids(main, trade_id, "entry")
+        assert len(entry_oids) == 1, (
+            f"expected 1 entry order for a 1-contract trade, got {len(entry_oids)}"
+        )
+
+        fake.reset_call_counts()
+        r = await client.patch(
+            f"/trades/{trade_id}/pending",
+            json={"limit_price": 29940.00},
+        )
+        assert r.status_code == 200, (
+            f"limit-price edit on a 1-contract pending LMT must succeed; "
+            f"got {r.status_code}: {r.text}"
+        )
+        assert await _trade_status(main, trade_id) == "pending"
+        new_entry_oids = await _order_ids(main, trade_id, "entry")
+        assert len(new_entry_oids) == 1, "edit must keep the single native bracket"
+        assert new_entry_oids != entry_oids, (
+            "limit-price edit should have cancelled the old LMT and placed a fresh one"
+        )
+
 
 # =====================================================================
 # APPROVE — POST /trades/{id}/approve
