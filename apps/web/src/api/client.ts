@@ -10,6 +10,7 @@ import type {
   DataAvailabilityResponse,
   IndicatorsHealth,
   MarketStatus,
+  OrderCapacity,
   Position,
   SourceFilterInfo,
   SystemStatus,
@@ -106,6 +107,12 @@ class KeryxAPI {
   // Market Status - SINGLE SOURCE OF TRUTH for market open/closed
   async getMarketStatus(ticker: string): Promise<MarketStatus> {
     return this.request(`/trades/market-status?ticker=${ticker}`)
+  }
+
+  // Effective margin headroom for a manual order — shared with the
+  // placement-time margin gate so the dialog default can't be over-cap.
+  async getOrderCapacity(ticker: string): Promise<OrderCapacity> {
+    return this.request(`/trades/order-capacity?ticker=${ticker}`)
   }
 
   async isDateTradingDay(

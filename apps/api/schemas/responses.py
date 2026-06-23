@@ -62,6 +62,23 @@ class HealthResponse(BaseModel):
 # --- Market Status ---
 
 
+class OrderCapacityResponse(BaseModel):
+    """Effective margin headroom for a manual order RIGHT NOW.
+
+    Single source of truth shared with the order-placement margin gate
+    (`compute_order_capacity`): the active profile's RTH/overnight contract
+    cap for the current session minus contracts already open across all
+    tickers (the cap is broker-account-level). The manual-trade dialog reads
+    `available` to pre-fill its quantity so the default can't be rejected.
+    """
+
+    in_rth: bool = Field(description="Whether the RTH cap applies right now (vs overnight)")
+    cap: int = Field(description="Active contract cap for the current session")
+    margin_window: str = Field(description="'RTH' or 'overnight'")
+    open_contracts: int = Field(description="Contracts already open across all tickers")
+    available: int = Field(description="max(0, cap - open_contracts) — headroom for a new order")
+
+
 class MarketStatusResponse(BaseModel):
     """Current market status for trading decisions and UI display.
 

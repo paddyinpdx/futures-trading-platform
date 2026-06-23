@@ -35,6 +35,7 @@ from schemas.responses import (
     MarketDateCheckResponse,
     MarketStatusResponse,
     OpenTradesResponse,
+    OrderCapacityResponse,
     PendingTradeResponse,
     PendingTradesResponse,
     SourcePerformanceItem,
@@ -53,6 +54,7 @@ from schemas.trading import (
     PriceProfitTargetUpdate,
     PriceStopLossUpdate,
 )
+from schemas.trading_profiles import ManagementSettings
 from events import (
     TradePendingEvent,
     TradeSettingsChangedEvent,
@@ -217,6 +219,57 @@ async def check_market_status(
 
     is_tday, reason = is_trading_day(check_date, ticker)
     return MarketDateCheckResponse(is_closed=not is_tday, is_trading_day=is_tday, reason=reason)
+
+
+async def compute_order_capacity(
+    ticker: str, mgmt: ManagementSettings, repos: Repositories
+) -> OrderCapacityResponse:
+    """Effective margin headroom for a manual order RIGHT NOW.
+
+    The ONE place the RTH-vs-overnight cap selection and the account-level
+    open-contract count live. Both the order-placement margin gate
+    (`open_manual_trade`) and the read-only `/order-capacity` endpoint call
+    this, so the dialog's pre-fill default can never drift from what the
+    server actually enforces.
+    """
+    in_rth = is_market_open(ticker, allow_extended_hours=False)
+    cap = mgmt.max_open_contracts_rth
+    window = "RTH"
+    if not in_rth and mgmt.max_open_contracts_overnight is not None:
+        cap = mgmt.max_open_contracts_overnight
+        window = "overnight"
+    # Account-level: an open MNQ position consumes the same slot budget as MES.
+    open_trades = await repos.trades.get_all_open_trades()
+    open_count = sum(t.get("remaining_quantity", t.get("initial_quantity", 1)) for t in open_trades)
+    return OrderCapacityResponse(
+        in_rth=in_rth,
+        cap=cap,
+        margin_window=window,
+        open_contracts=open_count,
+        available=max(0, cap - open_count),
+    )
+
+
+@router.get(
+    "/order-capacity",
+    response_model=OrderCapacityResponse,
+    summary="Effective margin headroom for a manual order",
+)
+async def get_order_capacity(
+    ticker: str = Query(..., description="Ticker symbol (e.g., MES, MNQ)"),
+    repos: Repositories = Depends(get_repositories),
+) -> OrderCapacityResponse:
+    """Contracts the active profile allows for a new manual order right now:
+    the session (RTH/overnight) cap minus contracts already open. The manual
+    Open Position dialog reads `available` to pre-fill its quantity; the value
+    is shared with the placement-time margin gate so the two never disagree."""
+    from services.profile_config import get_profile_config_service
+
+    pcs = get_profile_config_service()
+    if pcs is None:
+        raise HTTPException(status_code=503, detail="Profile config service unavailable")
+    mgmt = await pcs.get_management_settings()
+    return await compute_order_capacity(normalize_ticker(ticker), mgmt, repos)
 
 
 async def get_trade_or_error(
@@ -1649,32 +1702,19 @@ async def open_manual_trade(
                 details={"requested": body.quantity, "max": pos_settings.quantity},
             )
 
-        in_rth = is_market_open(body.ticker, allow_extended_hours=False)
-        margin_cap = mgmt.max_open_contracts_rth
-        margin_label = "RTH"
-        if not in_rth and mgmt.max_open_contracts_overnight is not None:
-            margin_cap = mgmt.max_open_contracts_overnight
-            margin_label = "overnight"
-
-        # Margin cap is broker-account-level: count contracts across all
-        # open tickers, not just body.ticker. An open MNQ position consumes
-        # the same account-level slot budget as MES.
-        open_trades = await repos.trades.get_all_open_trades()
-        open_count = sum(
-            t.get("remaining_quantity", t.get("initial_quantity", 1)) for t in open_trades
-        )
-        total_after = open_count + body.quantity
-        if total_after > margin_cap:
+        capacity = await compute_order_capacity(body.ticker, mgmt, repos)
+        total_after = capacity.open_contracts + body.quantity
+        if total_after > capacity.cap:
             raise ValidationError(
                 f"Quantity {body.quantity} would push open contracts to "
-                f"{total_after}, exceeding {margin_label} margin limit {margin_cap} "
-                f"({open_count} already open)",
+                f"{total_after}, exceeding {capacity.margin_window} margin limit "
+                f"{capacity.cap} ({capacity.open_contracts} already open)",
                 code="QUANTITY_EXCEEDS_MARGIN",
                 details={
                     "requested": body.quantity,
-                    "open_contracts": open_count,
-                    "margin_cap": margin_cap,
-                    "margin_window": margin_label,
+                    "open_contracts": capacity.open_contracts,
+                    "margin_cap": capacity.cap,
+                    "margin_window": capacity.margin_window,
                 },
             )
 

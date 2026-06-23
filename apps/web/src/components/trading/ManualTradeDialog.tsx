@@ -44,7 +44,7 @@ const SUPPORTED_TICKERS = ['MES', 'MNQ'] as const
 type SupportedTicker = (typeof SUPPORTED_TICKERS)[number]
 
 export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTradeDialogProps) {
-  const { tickerPrices, activeProfileTicker, isMarketOpen } = useSystemStore()
+  const { tickerPrices, activeProfileTicker } = useSystemStore()
   const [direction, setDirection] = useState<'long' | 'short'>('long')
   const [orderType, setOrderType] = useState<'market' | 'limit'>('limit')
   const [limitPrice, setLimitPrice] = useState<string>('')
@@ -71,28 +71,16 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   // Fetch profile defaults and pre-populate price when dialog opens
   useEffect(() => {
     if (open && !editingOrder) {
-      api.getActiveProfile().then((profile) => {
-        const profileQty = profile.settings?.position?.quantity || 1
-        const mgmt = profile.settings?.management
-        // Default to the contracts the active profile allows for the current
-        // session — RTH vs overnight cap — minus what's already open across all
-        // tickers (the margin cap is account-level), so the pre-filled qty can't
-        // be margin-rejected on submit. 2026-06-22: the modal offered 2 while the
-        // overnight cap was 1, so every submit 400'd. isMarketOpen() ≈ RTH, the
-        // same regular-hours check the server's margin gate uses.
-        const sessionCap = isMarketOpen()
-          ? (mgmt?.max_open_contracts_rth ?? profileQty)
-          : (mgmt?.max_open_contracts_overnight ?? profileQty)
-        const alreadyOpen = usePositionsStore.getState().openPositions.reduce(
-          (sum, p) => sum + (p.remaining_quantity ?? p.initial_quantity ?? 0),
-          0,
-        )
-        const available = Math.max(0, sessionCap - alreadyOpen)
-        // Clamp to [1, min(per-trade size, remaining slots)]. When the account is
-        // already at the cap (available 0) this floors to 1 — the operator still
-        // sees a submittable field; the server margin gate makes the final call.
-        setQuantity(Math.max(1, Math.min(profileQty, available)))
-      }).catch(() => {})
+      // Default the qty to the per-trade size clamped to the server's available
+      // headroom (session cap minus open contracts). `available` is computed by
+      // the same code path that enforces the margin gate at placement, so the
+      // pre-fill can't be margin-rejected on submit. 2026-06-22: the modal
+      // offered 2 while the overnight cap was 1, so every submit 400'd.
+      Promise.all([api.getActiveProfile(), api.getOrderCapacity(ticker)])
+        .then(([profile, capacity]) => {
+          const profileQty = profile.settings?.position?.quantity || 1
+          setQuantity(Math.max(1, Math.min(profileQty, capacity.available)))
+        }).catch(() => {})
       // Pre-populate limit price from current price (already includes fallback)
       if (currentPrice && currentPrice > 0) {
         setLimitPrice(currentPrice.toFixed(2))

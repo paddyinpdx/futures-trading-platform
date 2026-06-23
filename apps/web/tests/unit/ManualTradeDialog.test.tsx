@@ -17,6 +17,14 @@ const getActiveProfileMock = vi.fn().mockResolvedValue({
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
 })
+// Default: plenty of headroom so the per-trade size (2) is the binding limit.
+const getOrderCapacityMock = vi.fn().mockResolvedValue({
+  in_rth: true,
+  cap: 10,
+  margin_window: 'RTH',
+  open_contracts: 0,
+  available: 10,
+})
 
 vi.mock('@/api/client', async () => {
   const actual = await vi.importActual<typeof import('@/api/client')>('@/api/client')
@@ -27,25 +35,23 @@ vi.mock('@/api/client', async () => {
       updatePendingOrder: (...args: unknown[]) => updatePendingOrderMock(...args),
       openManualTrade: (...args: unknown[]) => openManualTradeMock(...args),
       getActiveProfile: () => getActiveProfileMock(),
+      getOrderCapacity: (...args: unknown[]) => getOrderCapacityMock(...args),
       // Defer to MSW for everything else by re-using the real impl
     },
   }
 })
 
 const fetchAllMock = vi.fn().mockResolvedValue(undefined)
-let mockOpenPositions: Array<{ remaining_quantity?: number; initial_quantity?: number }> = []
 vi.mock('@/stores/usePositionsStore', () => ({
   usePositionsStore: {
-    getState: () => ({ fetchAll: fetchAllMock, openPositions: mockOpenPositions }),
+    getState: () => ({ fetchAll: fetchAllMock }),
   },
 }))
 
-let mockMarketOpen = true
 vi.mock('@/stores/useSystemStore', () => ({
   useSystemStore: () => ({
     tickerPrices: { MES: { current: 6000 } },
     activeProfileTicker: 'MES',
-    isMarketOpen: () => mockMarketOpen,
   }),
 }))
 
@@ -60,8 +66,7 @@ beforeEach(() => {
   openManualTradeMock.mockClear()
   fetchAllMock.mockClear()
   getActiveProfileMock.mockClear()
-  mockMarketOpen = true
-  mockOpenPositions = []
+  getOrderCapacityMock.mockClear()
   server.use(
     http.get('*/levels/current*', () => HttpResponse.json({ items: [], count: 0 })),
     http.get('*/zones/current*', () => HttpResponse.json({ items: [], count: 0 })),
@@ -178,42 +183,40 @@ describe('ManualTradeDialog — new manual trade', () => {
     expect(screen.getByDisplayValue('2')).toBeInTheDocument()
   })
 
-  const profileWithCaps = {
-    name: 'test',
-    settings: {
-      position: { quantity: 2, ticker: 'MES' },
-      management: { max_open_contracts_rth: 2, max_open_contracts_overnight: 1 },
-    },
-    is_active: true,
-    is_system: false,
-    description: null,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  }
-
-  it('defaults quantity to the overnight cap when market is closed', async () => {
-    mockMarketOpen = false
-    getActiveProfileMock.mockResolvedValueOnce(profileWithCaps)
+  it('clamps the default quantity to the server-reported available headroom', async () => {
+    // Server says only 1 contract of headroom (e.g. overnight cap 1, or
+    // cap minus open contracts) even though per-trade size is 2 — the
+    // pre-filled qty must not exceed what would clear the margin gate
+    // (2026-06-22 regression). The cap math lives server-side now.
+    getOrderCapacityMock.mockResolvedValueOnce({
+      in_rth: false,
+      cap: 1,
+      margin_window: 'overnight',
+      open_contracts: 0,
+      available: 1,
+    })
 
     render(<ManualTradeDialog open={true} onOpenChange={() => {}} />)
     await screen.findByText(/Open MES Position/)
-    await waitFor(() => expect(getActiveProfileMock).toHaveBeenCalled())
+    await waitFor(() => expect(getOrderCapacityMock).toHaveBeenCalled())
 
-    // Overnight cap is 1 even though per-trade size is 2 — the pre-filled qty
-    // must not exceed what would clear the margin gate (2026-06-22 regression).
     expect(screen.getByDisplayValue('1')).toBeInTheDocument()
   })
 
-  it('clamps default quantity to remaining slots below the session cap', async () => {
-    mockMarketOpen = true
-    mockOpenPositions = [{ remaining_quantity: 1 }]
-    getActiveProfileMock.mockResolvedValueOnce(profileWithCaps)
+  it('floors the default quantity to 1 when no headroom remains', async () => {
+    getOrderCapacityMock.mockResolvedValueOnce({
+      in_rth: true,
+      cap: 2,
+      margin_window: 'RTH',
+      open_contracts: 2,
+      available: 0,
+    })
 
     render(<ManualTradeDialog open={true} onOpenChange={() => {}} />)
     await screen.findByText(/Open MES Position/)
-    await waitFor(() => expect(getActiveProfileMock).toHaveBeenCalled())
+    await waitFor(() => expect(getOrderCapacityMock).toHaveBeenCalled())
 
-    // RTH cap 2 minus 1 already open = 1 slot left.
+    // available 0 → field still shows a submittable 1; the server gate rejects.
     expect(screen.getByDisplayValue('1')).toBeInTheDocument()
   })
 })

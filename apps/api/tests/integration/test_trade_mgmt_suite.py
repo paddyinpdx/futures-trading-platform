@@ -674,6 +674,29 @@ class TestOpenTrade:
         )
         assert r_accept.status_code in (200, 201), r_accept.text
 
+    async def test_order_capacity_endpoint_reflects_open_contracts(self, app):
+        """GET /trades/order-capacity reports the same headroom the margin gate
+        enforces (shared compute_order_capacity). Flat → available == cap;
+        after one contract opens → available drops by one."""
+        client, fake, main = app
+        await _seed_price(client, "MNQ", 28937.00)
+
+        r_flat = await client.get("/trades/order-capacity?ticker=MNQ")
+        assert r_flat.status_code == 200, r_flat.text
+        flat = r_flat.json()
+        assert flat["open_contracts"] == 0
+        assert flat["available"] == flat["cap"]
+
+        await _open_and_fill(
+            client, fake, main, quantity=1, targets=[{"points": 10, "quantity": 1}]
+        )
+
+        r_after = await client.get("/trades/order-capacity?ticker=MNQ")
+        assert r_after.status_code == 200, r_after.text
+        after = r_after.json()
+        assert after["open_contracts"] == 1
+        assert after["available"] == after["cap"] - 1
+
     async def test_open_stop_wrong_side_never_reaches_broker(self, app):
         """Sad: long with a stop ABOVE entry → 422 at schema validation,
         ZERO broker calls (the request never reaches the handler)."""

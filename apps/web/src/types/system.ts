@@ -1,3 +1,13 @@
+/** Effective margin headroom for a manual order right now (server-computed,
+ * shared with the placement-time margin gate so the dialog default can't drift). */
+export interface OrderCapacity {
+  in_rth: boolean
+  cap: number
+  margin_window: string
+  open_contracts: number
+  available: number
+}
+
 /**
  * Market status from the API - SINGLE SOURCE OF TRUTH for market open/closed.
  * Uses pandas_market_calendars for accurate holiday detection.

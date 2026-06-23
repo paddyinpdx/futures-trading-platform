@@ -33,6 +33,7 @@ export type {
   IndicatorsHealth,
   IndicatorStatus,
   MarketStatus,
+  OrderCapacity,
   SystemStatus,
 } from '../types/system'
 export type { Trade } from '../types/trade'
