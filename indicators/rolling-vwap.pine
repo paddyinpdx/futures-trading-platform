@@ -2,7 +2,7 @@
 indicator("PB Rolling VWAP", overlay=true)
 
 import algotraderdev/polylineplus/1 as pp
-import paddyinpdx/PBUtilsLib/50 as utils
+import paddyinpdx/PBUtilsLib/111 as utils
 
 var time_zone = "America/Los_Angeles"
 
@@ -104,8 +104,10 @@ is_midnight_reset = utils.is_midnight_reset()
 // verbatim, so futures behavior is unchanged.
 is_futures = syminfo.type == "futures"
 
-is_1d_vwap_reset() => is_futures ? (hour_tz == input_1d_vwap_anchor_hour and minute_tz == 0) : timeframe.change('D')
-is_1d_vwap_reset = is_1d_vwap_reset()
+// Main 1D VWAP (+ vol-weighted σ) from the shared lib helper — same 21:00-PT futures
+// reset; the σ-dev bands are derived below from the returned stdev. isReset re-anchors
+// the polylines. (Alt/Weekly/M/Q/Y below still use ta.vwap directly.)
+[price_1d_vwap, dev_sd_1d, is_1d_vwap_reset] = utils.anchored_daily_vwap(input_1d_vwap_anchor_hour)
 
 is_1d_alternate_vwap_reset() => hour_tz == input_1d_alternate_vwap_anchor_hour and minute_tz == 0
 is_1d_alternate_vwap_reset = is_1d_alternate_vwap_reset()
@@ -132,9 +134,12 @@ if is_weekly_vwap_reset
     date_weekly_vwap := time
     poly_weekly_vwap.delete()
 
-[price_1d_vwap, price_1d_vwap_upper_dev1, price_1d_vwap_lower_dev1] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier1)
-[_, price_1d_vwap_upper_dev2, price_1d_vwap_lower_dev2] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier2)
-[_, price_1d_vwap_upper_dev3, price_1d_vwap_lower_dev3] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier3)
+price_1d_vwap_upper_dev1 = price_1d_vwap + input_stdev_multiplier1 * dev_sd_1d
+price_1d_vwap_lower_dev1 = price_1d_vwap - input_stdev_multiplier1 * dev_sd_1d
+price_1d_vwap_upper_dev2 = price_1d_vwap + input_stdev_multiplier2 * dev_sd_1d
+price_1d_vwap_lower_dev2 = price_1d_vwap - input_stdev_multiplier2 * dev_sd_1d
+price_1d_vwap_upper_dev3 = price_1d_vwap + input_stdev_multiplier3 * dev_sd_1d
+price_1d_vwap_lower_dev3 = price_1d_vwap - input_stdev_multiplier3 * dev_sd_1d
 
 price_1d_alternate_vwap = input_show_1d_alternate_vwap ? ta.vwap(hlc3, is_1d_alternate_vwap_reset) : na
 

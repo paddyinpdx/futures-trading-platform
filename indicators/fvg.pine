@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB FVG", shorttitle="↥ FVG", overlay=true, max_boxes_count=500, max_lines_count=100, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/110 as utils
+import paddyinpdx/PBUtilsLib/111 as utils
 
 // PB FVG — unified FVG indicator: zone detection (FVGNEW/FVGFILL) + reversal
 // alerts (FVGREV) + an on-chart single-slot gauge trade engine (FVGREV/FVGCBO).
@@ -95,6 +95,24 @@ negMinBody = input.float(90, "  Power-candle body (pts)", group="Gates", minval=
 negLookback = input.int(10, "  Avg-body lookback (1h bars)", group="Gates", minval=1, step=1)
 negMinMultiple = input.float(1.5, "  Power-candle vs-avg multiple", group="Gates", minval=1, step=0.1)
 negRecencyBars = input.int(3, "  Negation recency (1h bars)", group="Gates", minval=1, step=1)
+
+// AVWAP σ-band gate (FVG*): block a reversal whose confirm sits past the daily-VWAP ±Nσ
+// band (long above +Nσ / short below −Nσ) — a mean-reversion extreme both tails underperform.
+avwapBandGate = input.bool(false, "AVWAP σ-band gate (FVGREV): block past ±Nσ of the daily VWAP", group="Gates",
+    tooltip="Anchored daily VWAP (default 21:00 PT) ± a σ multiple, volume-weighted (shared with the Rolling VWAP indicator). FVGREV reversals ONLY — block a LONG whose confirm closes ABOVE the +Nσ band (chasing the up-extreme) and a SHORT whose confirm closes BELOW the −Nσ band (fading the down-extreme); both σ-tails underperform in a ranging regime. (FVGCBO is a continuation book — riding the band IS the entry — so it's excluded, like the LRC gate split.) Sets the payload `gated` flag (reason 'avwap_band') + orange gauge glyph; the alert still fires (Keryx requires approval live / skips in backtest per management.disallow_gated_trade_alerts). Default on.")
+avwapBandMult = input.float(2.0, "  AVWAP band σ multiple", group="Gates", minval=0.5, step=0.5)
+avwapAnchorHour = input.int(21, "  AVWAP anchor hour (PT, 0-23)", group="Gates", minval=0, maxval=23)
+avwapUseExtreme = input.bool(false, "  AVWAP gate: use price extreme instead of close", group="Gates",
+    tooltip="OFF (default): gate on the confirm bar's CLOSE past the band (the basis every other gate uses). ON: gate on the bar's EXTREME — a long's HIGH above +Nσ / a short's LOW below −Nσ — so a wick poking past the band counts even if price closes back inside. More sensitive (gates more setups); the close is more conservative.")
+avwapSlopeExc = input.bool(false, "  AVWAP slope exception (allow the extreme in a steep trend)", group="Gates",
+    tooltip="When ON, do NOT gate an extreme-band confirm if the VWAP slopes hard in the trade's direction (a strong trend hugs the band → trend-continuation, not a fade): a long past +Nσ is allowed if slope ≥ threshold, a short past −Nσ if slope ≤ −threshold. Default OFF — the backtest sniff found the exception did not help (steep-trend extremes still lost).")
+avwapSlopeLookback = input.int(12, "  AVWAP slope lookback (bars)", group="Gates", minval=1)
+avwapSlopeThr = input.float(40, "  AVWAP slope threshold (pts over lookback)", group="Gates", minval=0, step=5)
+showAvwapBands = input.bool(false, "Show AVWAP + σ-band ladder", group="Display")
+avwapDev1 = input.float(2.0, "  AVWAP σ-line 1", group="Display", minval=0, step=0.1)
+avwapDev2 = input.float(2.5, "  AVWAP σ-line 2", group="Display", minval=0, step=0.1)
+avwapDev3 = input.float(3.0, "  AVWAP σ-line 3", group="Display", minval=0, step=0.1)
+avwapDev4 = input.float(3.5, "  AVWAP σ-line 4", group="Display", minval=0, step=0.1)
 
 // ---- Trade Management ----
 tradeDirection = input.string("Both", "Trade Direction", options=["Both", "Longs only", "Shorts only"], group="Trade Management",
@@ -213,6 +231,9 @@ bullColor = color.new(color.green, 85)
 bullBorder = color.new(color.green, 60)
 bearColor = color.new(color.red, 85)
 bearBorder = color.new(color.red, 60)
+// 5m/15m context overlays use a neutral gray border (and a tiny always-on TF tag)
+// so they read as low-key context, distinct from the directional main-TF zones.
+overlayBorder = color.new(color.gray, 40)
 emaColor = color.green
 longEntryColor = color.green
 shortEntryColor = color.red
@@ -743,6 +764,25 @@ plot(showLrcEnvT and not na(lrcLowerBand) ? lrcLowerBand - revLrcThroughDist : n
 plot(showLrcEnvA and not na(lrcUpperBand) ? lrcUpperBand - revLrcApproachDist : na, "LRC upper approach", color.new(color.red, 55), style=plot.style_circles, linewidth=1)
 plot(showLrcEnvT and not na(lrcUpperBand) ? lrcUpperBand + revLrcThroughDist : na, "LRC upper through", color.new(color.red, 75), style=plot.style_circles, linewidth=1)
 
+// AVWAP σ-band gate geometry (shared daily VWAP + vol-weighted σ — utils.anchored_daily_vwap).
+[avwapMidV, avwapSdV, avwapReset] = utils.anchored_daily_vwap(avwapAnchorHour)
+avwapUpperBand = na(avwapSdV) ? float(na) : avwapMidV + avwapBandMult * avwapSdV
+avwapLowerBand = na(avwapSdV) ? float(na) : avwapMidV - avwapBandMult * avwapSdV
+avwapSlope = avwapMidV - avwapMidV[avwapSlopeLookback]
+// σ-band ladder (visual only; the GATE itself uses avwapBandMult). Each line breaks on the
+// anchor-reset bar (na) so every session draws a fresh fan, like rolling-vwap. Upper red /
+// lower green, fainter inner → solid outer (σ1 intentionally omitted).
+avwapShow = showAvwapBands and not avwapReset and not na(avwapSdV)
+plot(avwapShow ? avwapMidV : na, "AVWAP", color.new(color.blue, 10), linewidth=1)
+plot(avwapShow ? avwapMidV + avwapDev1 * avwapSdV : na, "AVWAP +σ1", color.new(color.red, 65), linewidth=1)
+plot(avwapShow ? avwapMidV - avwapDev1 * avwapSdV : na, "AVWAP -σ1", color.new(color.green, 65), linewidth=1)
+plot(avwapShow ? avwapMidV + avwapDev2 * avwapSdV : na, "AVWAP +σ2", color.new(color.red, 48), linewidth=1)
+plot(avwapShow ? avwapMidV - avwapDev2 * avwapSdV : na, "AVWAP -σ2", color.new(color.green, 48), linewidth=1)
+plot(avwapShow ? avwapMidV + avwapDev3 * avwapSdV : na, "AVWAP +σ3", color.new(color.red, 32), linewidth=1)
+plot(avwapShow ? avwapMidV - avwapDev3 * avwapSdV : na, "AVWAP -σ3", color.new(color.green, 32), linewidth=1)
+plot(avwapShow ? avwapMidV + avwapDev4 * avwapSdV : na, "AVWAP +σ4", color.new(color.red, 15), linewidth=2)
+plot(avwapShow ? avwapMidV - avwapDev4 * avwapSdV : na, "AVWAP -σ4", color.new(color.green, 15), linewidth=2)
+
 // LRC opp-band proximity. d = signed dist to the opposing band (+ approach / − through);
 // each side's reach tunes independently (0 = off). approach==through = "Symmetric".
 f_lrc_near(float d, float approachDist, float throughDist) =>
@@ -1094,8 +1134,10 @@ if show5mZones and htfSource != "5" and isNew5mBar and barstate.isconfirmed
             bull5Anchor = na(pending5mBullDetectTime) ? m5Time0[1] : pending5mBullDetectTime
             bull5Left   = math.min(bull5Anchor, time - minBoxWidthMs)
             bx = box.new(bull5Left, bull5.high, time, bull5.low,
-                 border_color=bullBorder, bgcolor=bullColor, border_width=1,
-                 extend=extend.right, xloc=xloc.bar_time)
+                 border_color=overlayBorder, bgcolor=bullColor, border_width=1,
+                 extend=extend.right, xloc=xloc.bar_time,
+                 text="5m", text_size=size.tiny, text_color=color.gray,
+                 text_halign=text.align_left, text_valign=text.align_center)
             lblT = label.new(time, bull5.high, "5m - " + tvid5 + " - DT", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
             lblB = label.new(time, bull5.low, "5m - " + tvid5 + " - DB", color=na, textcolor=zoneLabelTextColor,
@@ -1109,8 +1151,10 @@ if show5mZones and htfSource != "5" and isNew5mBar and barstate.isconfirmed
             bear5Anchor = na(pending5mBearDetectTime) ? m5Time0[1] : pending5mBearDetectTime
             bear5Left   = math.min(bear5Anchor, time - minBoxWidthMs)
             bx = box.new(bear5Left, bear5.high, time, bear5.low,
-                 border_color=bearBorder, bgcolor=bearColor, border_width=1,
-                 extend=extend.right, xloc=xloc.bar_time)
+                 border_color=overlayBorder, bgcolor=bearColor, border_width=1,
+                 extend=extend.right, xloc=xloc.bar_time,
+                 text="5m", text_size=size.tiny, text_color=color.gray,
+                 text_halign=text.align_left, text_valign=text.align_center)
             lblT = label.new(time, bear5.high, "5m - " + tvid5 + " - ST", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
             lblB = label.new(time, bear5.low, "5m - " + tvid5 + " - SB", color=na, textcolor=zoneLabelTextColor,
@@ -1132,8 +1176,10 @@ if show15mZones and htfSource != "15" and isNew15mBar and barstate.isconfirmed
             bull15Anchor = na(pending15mBullDetectTime) ? m15Time0[1] : pending15mBullDetectTime
             bull15Left   = math.min(bull15Anchor, time - minBoxWidthMs)
             bx = box.new(bull15Left, bull15.high, time, bull15.low,
-                 border_color=bullBorder, bgcolor=bullColor, border_width=1,
-                 extend=extend.right, xloc=xloc.bar_time)
+                 border_color=overlayBorder, bgcolor=bullColor, border_width=1,
+                 extend=extend.right, xloc=xloc.bar_time,
+                 text="15m", text_size=size.tiny, text_color=color.gray,
+                 text_halign=text.align_left, text_valign=text.align_center)
             lblT = label.new(time, bull15.high, "15m - " + tvid15 + " - DT", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
             lblB = label.new(time, bull15.low, "15m - " + tvid15 + " - DB", color=na, textcolor=zoneLabelTextColor,
@@ -1147,8 +1193,10 @@ if show15mZones and htfSource != "15" and isNew15mBar and barstate.isconfirmed
             bear15Anchor = na(pending15mBearDetectTime) ? m15Time0[1] : pending15mBearDetectTime
             bear15Left   = math.min(bear15Anchor, time - minBoxWidthMs)
             bx = box.new(bear15Left, bear15.high, time, bear15.low,
-                 border_color=bearBorder, bgcolor=bearColor, border_width=1,
-                 extend=extend.right, xloc=xloc.bar_time)
+                 border_color=overlayBorder, bgcolor=bearColor, border_width=1,
+                 extend=extend.right, xloc=xloc.bar_time,
+                 text="15m", text_size=size.tiny, text_color=color.gray,
+                 text_halign=text.align_left, text_valign=text.align_center)
             lblT = label.new(time, bear15.high, "15m - " + tvid15 + " - ST", color=na, textcolor=zoneLabelTextColor,
                  style=label.style_label_upper_left, size=size.small, xloc=xloc.bar_time)
             lblB = label.new(time, bear15.low, "15m - " + tvid15 + " - SB", color=na, textcolor=zoneLabelTextColor,
@@ -1323,9 +1371,11 @@ if barstate.isconfirmed or barstate.islast
             if not na(m5High1) and bullGap5 >= minZoneSize
                 if na(pending5mBullBx)
                     pending5mBullBx := box.new(time, close, time, m5High1,
-                         border_color=bullBorder, bgcolor=color.new(color.green, 92),
+                         border_color=overlayBorder, bgcolor=color.new(color.green, 92),
                          border_width=1, border_style=line.style_dashed,
-                         extend=extend.right, xloc=xloc.bar_time)
+                         extend=extend.right, xloc=xloc.bar_time,
+                         text="5m", text_size=size.tiny, text_color=color.gray,
+                         text_halign=text.align_left, text_valign=text.align_center)
                     pending5mBullDetectTime := time
                 else
                     box.set_top(pending5mBullBx, close)
@@ -1337,9 +1387,11 @@ if barstate.isconfirmed or barstate.islast
             if not na(m5Low1) and bearGap5 >= minZoneSize
                 if na(pending5mBearBx)
                     pending5mBearBx := box.new(time, m5Low1, time, close,
-                         border_color=bearBorder, bgcolor=color.new(color.red, 92),
+                         border_color=overlayBorder, bgcolor=color.new(color.red, 92),
                          border_width=1, border_style=line.style_dashed,
-                         extend=extend.right, xloc=xloc.bar_time)
+                         extend=extend.right, xloc=xloc.bar_time,
+                         text="5m", text_size=size.tiny, text_color=color.gray,
+                         text_halign=text.align_left, text_valign=text.align_center)
                     pending5mBearDetectTime := time
                 else
                     box.set_bottom(pending5mBearBx, close)
@@ -1360,9 +1412,11 @@ if barstate.isconfirmed or barstate.islast
             if not na(m15High1) and bullGap15 >= minZoneSize
                 if na(pending15mBullBx)
                     pending15mBullBx := box.new(time, close, time, m15High1,
-                         border_color=bullBorder, bgcolor=color.new(color.green, 92),
+                         border_color=overlayBorder, bgcolor=color.new(color.green, 92),
                          border_width=1, border_style=line.style_dashed,
-                         extend=extend.right, xloc=xloc.bar_time)
+                         extend=extend.right, xloc=xloc.bar_time,
+                         text="15m", text_size=size.tiny, text_color=color.gray,
+                         text_halign=text.align_left, text_valign=text.align_center)
                     pending15mBullDetectTime := time
                 else
                     box.set_top(pending15mBullBx, close)
@@ -1374,9 +1428,11 @@ if barstate.isconfirmed or barstate.islast
             if not na(m15Low1) and bearGap15 >= minZoneSize
                 if na(pending15mBearBx)
                     pending15mBearBx := box.new(time, m15Low1, time, close,
-                         border_color=bearBorder, bgcolor=color.new(color.red, 92),
+                         border_color=overlayBorder, bgcolor=color.new(color.red, 92),
                          border_width=1, border_style=line.style_dashed,
-                         extend=extend.right, xloc=xloc.bar_time)
+                         extend=extend.right, xloc=xloc.bar_time,
+                         text="15m", text_size=size.tiny, text_color=color.gray,
+                         text_halign=text.align_left, text_valign=text.align_center)
                     pending15mBearDetectTime := time
                 else
                     box.set_bottom(pending15mBearBx, close)
@@ -1520,7 +1576,7 @@ if barstate.isconfirmed or barstate.islast
                 box.set_top(v.bx, z.deepest)
                 if na(v.penBox)
                     v.penBox := box.new(box.get_left(v.bx), z.high, time, z.deepest,
-                         border_color=bullBorder, bgcolor=color.new(color.green, 95),
+                         border_color=overlayBorder, bgcolor=color.new(color.green, 95),
                          border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
                 else
                     box.set_bottom(v.penBox, z.deepest)
@@ -1539,7 +1595,7 @@ if barstate.isconfirmed or barstate.islast
                 box.set_bottom(v.bx, z.deepest)
                 if na(v.penBox)
                     v.penBox := box.new(box.get_left(v.bx), z.deepest, time, z.low,
-                         border_color=bearBorder, bgcolor=color.new(color.red, 95),
+                         border_color=overlayBorder, bgcolor=color.new(color.red, 95),
                          border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
                 else
                     box.set_top(v.penBox, z.deepest)
@@ -1558,7 +1614,7 @@ if barstate.isconfirmed or barstate.islast
                 box.set_top(v.bx, z.deepest)
                 if na(v.penBox)
                     v.penBox := box.new(box.get_left(v.bx), z.high, time, z.deepest,
-                         border_color=bullBorder, bgcolor=color.new(color.green, 95),
+                         border_color=overlayBorder, bgcolor=color.new(color.green, 95),
                          border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
                 else
                     box.set_bottom(v.penBox, z.deepest)
@@ -1577,7 +1633,7 @@ if barstate.isconfirmed or barstate.islast
                 box.set_bottom(v.bx, z.deepest)
                 if na(v.penBox)
                     v.penBox := box.new(box.get_left(v.bx), z.deepest, time, z.low,
-                         border_color=bearBorder, bgcolor=color.new(color.red, 95),
+                         border_color=overlayBorder, bgcolor=color.new(color.red, 95),
                          border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
                 else
                     box.set_top(v.penBox, z.deepest)
@@ -1744,13 +1800,14 @@ if barstate.isconfirmed and not visualOnly
         bullGateDist = zoneDistGate and (na(bullDistRef) or bullDistRef > zoneDistMax)
         bullGateSession = sessionBiasGate and sessionBias == -1
         bullGateNeg = negGate and negBlockBull
-        bullGated = bullGateOpp or bullGateLrc or bullGateDist or bullGateSession or bullGateNeg
-        bullGateReasonRaw = (bullGateOpp ? "opp_zone," : "") + (bullGateLrc ? "lrc_opp_band," : "") + (bullGateDist ? "zone_dist," : "") + (bullGateSession ? "session_bias," : "") + (bullGateNeg ? "power_candle_neg," : "")
+        bullGateBand = avwapBandGate and not na(avwapUpperBand) and (avwapUseExtreme ? bHigh : bClose) > avwapUpperBand and not (avwapSlopeExc and avwapSlope >= avwapSlopeThr)
+        bullGated = bullGateOpp or bullGateLrc or bullGateDist or bullGateSession or bullGateNeg or bullGateBand
+        bullGateReasonRaw = (bullGateOpp ? "opp_zone," : "") + (bullGateLrc ? "lrc_opp_band," : "") + (bullGateDist ? "zone_dist," : "") + (bullGateSession ? "session_bias," : "") + (bullGateNeg ? "power_candle_neg," : "") + (bullGateBand ? "avwap_band," : "")
         bullGateReason = str.length(bullGateReasonRaw) > 0 ? str.substring(bullGateReasonRaw, 0, str.length(bullGateReasonRaw) - 1) : ""
         // Human reason (marker tooltip), captured now so next-bar fill needn't recompute.
         bullDistReasonH = na(bullDistRef) ? "Blocked: no demand zone near confirm" : "Blocked: confirmed " + str.tostring(bullDistRef, "#.#") + " pts past nearest demand zone (max " + str.tostring(zoneDistMax, "#") + ")"
         bullNegReasonH = "Blocked: reversal into a failed 1h power-candle thrust (body " + str.tostring(negPcBody, "#.#") + " negated by " + str.tostring(negNegBody, "#.#") + ")"
-        pendBullBlockReason := bullGateOpp ? "Blocked: into opposing supply zone in path" : bullGateLrc ? "Blocked: into opposing LRC upper band" : bullGateDist ? bullDistReasonH : bullGateSession ? "Blocked: opposing a bearish session bias" : bullGateNeg ? bullNegReasonH : ""
+        pendBullBlockReason := bullGateOpp ? "Blocked: into opposing supply zone in path" : bullGateLrc ? "Blocked: into opposing LRC upper band" : bullGateDist ? bullDistReasonH : bullGateSession ? "Blocked: opposing a bearish session bias" : bullGateNeg ? bullNegReasonH : bullGateBand ? "Blocked: long past +" + str.tostring(avwapBandMult, "#.#") + "σ above the daily VWAP" : ""
         // JSON distances anchor on bClose (gate/fill basis), NOT the stated alertEntry.
         bullRevJson = f_rev_json(1, bClose, bullState.alertZoneLow, bullState.alertZoneHigh, bullRevAgeMin, bullGated, bullGateReason, bullAlertWasEC, ecSlopeDeg, bullishZones, bearishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
         bullRevPayload = "FVGREV|" + bullAlertId + "|" + syminfo.ticker + "|bullish|" + str.tostring(bullState.alertEntry, "#.##") + "|Demand zone reversal|" + str.tostring(bullState.alertExtreme, "#.##") + "|" + bullRevConfirmTs + "|" + bullState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + bullRevJson
@@ -1892,13 +1949,14 @@ if barstate.isconfirmed and not visualOnly
         bearGateDist = zoneDistGate and (na(bearDistRef) or bearDistRef > zoneDistMax)
         bearGateSession = sessionBiasGate and sessionBias == 1
         bearGateNeg = negGate and negBlockBear
-        bearGated = bearGateOpp or bearGateLrc or bearGateDist or bearGateSession or bearGateNeg
-        bearGateReasonRaw = (bearGateOpp ? "opp_zone," : "") + (bearGateLrc ? "lrc_opp_band," : "") + (bearGateDist ? "zone_dist," : "") + (bearGateSession ? "session_bias," : "") + (bearGateNeg ? "power_candle_neg," : "")
+        bearGateBand = avwapBandGate and not na(avwapLowerBand) and (avwapUseExtreme ? bLow : bClose) < avwapLowerBand and not (avwapSlopeExc and avwapSlope <= -avwapSlopeThr)
+        bearGated = bearGateOpp or bearGateLrc or bearGateDist or bearGateSession or bearGateNeg or bearGateBand
+        bearGateReasonRaw = (bearGateOpp ? "opp_zone," : "") + (bearGateLrc ? "lrc_opp_band," : "") + (bearGateDist ? "zone_dist," : "") + (bearGateSession ? "session_bias," : "") + (bearGateNeg ? "power_candle_neg," : "") + (bearGateBand ? "avwap_band," : "")
         bearGateReason = str.length(bearGateReasonRaw) > 0 ? str.substring(bearGateReasonRaw, 0, str.length(bearGateReasonRaw) - 1) : ""
         // Human reason (marker tooltip), captured now so next-bar fill needn't recompute.
         bearDistReasonH = na(bearDistRef) ? "Blocked: no supply zone near confirm" : "Blocked: confirmed " + str.tostring(bearDistRef, "#.#") + " pts past nearest supply zone (max " + str.tostring(zoneDistMax, "#") + ")"
         bearNegReasonH = "Blocked: reversal into a failed 1h power-candle thrust (body " + str.tostring(negPcBody, "#.#") + " negated by " + str.tostring(negNegBody, "#.#") + ")"
-        pendBearBlockReason := bearGateOpp ? "Blocked: into opposing demand zone in path" : bearGateLrc ? "Blocked: into opposing LRC lower band" : bearGateDist ? bearDistReasonH : bearGateSession ? "Blocked: opposing a bullish session bias" : bearGateNeg ? bearNegReasonH : ""
+        pendBearBlockReason := bearGateOpp ? "Blocked: into opposing demand zone in path" : bearGateLrc ? "Blocked: into opposing LRC lower band" : bearGateDist ? bearDistReasonH : bearGateSession ? "Blocked: opposing a bullish session bias" : bearGateNeg ? bearNegReasonH : bearGateBand ? "Blocked: short past -" + str.tostring(avwapBandMult, "#.#") + "σ below the daily VWAP" : ""
         // JSON distances anchor on bClose (gate/fill basis), NOT the stated alertEntry.
         bearRevJson = f_rev_json(-1, bClose, bearState.alertZoneLow, bearState.alertZoneHigh, bearRevAgeMin, bearGated, bearGateReason, bearAlertWasEC, ecSlopeDeg, bearishZones, bullishZones, lrcMid, lrcDev, lrcSlope, lrcLowerBand, lrcUpperBand)
         bearRevPayload = "FVGREV|" + bearAlertId + "|" + syminfo.ticker + "|bearish|" + str.tostring(bearState.alertEntry, "#.##") + "|Supply zone reversal|" + str.tostring(bearState.alertExtreme, "#.##") + "|" + bearRevConfirmTs + "|" + bearState.alertTvid + "|" + htfLabel + "|final|" + chartTfLabel + "|" + bearRevJson
