@@ -268,6 +268,31 @@ class PartialCloseRaceLostError(TradeError, ConflictError):
         )
 
 
+class PartialCloseMisalignedError(TradeError, ConflictError):
+    """
+    Keryx-initiated partial close rejected — the requested quantity can't be
+    met by flattening whole brackets.
+
+    Each surviving bracket protects its own contract(s). An operator partial
+    close sheds protection in whole-bracket units; if the requested quantity
+    falls *inside* a bracket (e.g. one bracket of 2 and the operator asks to
+    close 1), cancelling that bracket would over-shed protection on a contract
+    still held at IBKR. Reject rather than leave a naked fragment. Today's
+    layout is N parallel 1-contract brackets, so any 1..N-1 request aligns.
+    """
+
+    def __init__(self, trade_id: Any, requested: int, **kwargs: Any) -> None:
+        super().__init__(
+            message=(
+                f"Partial close of {requested} for trade {trade_id} does not align "
+                f"to bracket boundaries — flatten whole brackets at IBKR or use full close"
+            ),
+            code="PARTIAL_CLOSE_MISALIGNED",
+            details={"trade_id": str(trade_id), "requested": requested},
+            **kwargs,
+        )
+
+
 class CircuitBreakerBlockedError(TradeError):
     """Trade blocked by circuit breaker re-check after direction_change closures."""
 

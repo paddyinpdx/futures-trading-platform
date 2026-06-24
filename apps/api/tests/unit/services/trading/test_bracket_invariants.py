@@ -847,3 +847,68 @@ def test_inv10_request_close_cancels_and_awaits_before_market_exit():
             f"The required order is cancel → await → MKT. See "
             f"plans/ibkr-truth-audit-2026-05-26.md."
         )
+
+
+# =============================================================================
+# INV-11 (AST-level): request_partial_close cancels the target bracket children
+# + awaits acks BEFORE placing the partial MKT exit
+# =============================================================================
+
+
+def test_inv11_request_partial_close_cancels_and_awaits_before_market_exit():
+    """INV-11 (LOAD-BEARING): ``BracketController.request_partial_close`` must
+    cancel the consumed brackets' SL+TP, await them terminal, THEN call
+    ``self._send_market_exit`` — the same cancel → await → MKT ordering INV-10
+    pins for the full close.
+
+    A partial close that fired the MKT while the target bracket's STP was still
+    armed reopens the identical 2026-05-26 ``5cfce2cc`` naked-position race
+    (MKT + STP both fill → oversold past the kept contracts). The cancel must
+    stay INLINE and auditable in the method body — do NOT hoist it into a
+    helper (that hides the ordering from this AST check, the whole point of the
+    invariant).
+    """
+    src = (APP_DIR / "services" / "trading" / "bracket_controller.py").read_text()
+    tree = ast.parse(src)
+    fn = _find_function(tree, "request_partial_close")
+    assert fn is not None, "missing request_partial_close"
+
+    first_cancel: int | None = None
+    first_await_terminal: int | None = None
+    first_send_market_exit: int | None = None
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not isinstance(func, ast.Attribute):
+            continue
+        if func.attr == "cancel_order" and first_cancel is None:
+            first_cancel = node.lineno
+        elif func.attr == "_await_orders_terminal" and first_await_terminal is None:
+            first_await_terminal = node.lineno
+        elif func.attr == "_send_market_exit" and first_send_market_exit is None:
+            first_send_market_exit = node.lineno
+
+    if first_cancel is None:
+        pytest.fail(
+            "INV-11 violation: request_partial_close has no `cancel_order` call. "
+            "The target bracket's children must be cancelled before the MKT exit."
+        )
+    if first_await_terminal is None:
+        pytest.fail(
+            "INV-11 violation: request_partial_close has no `_await_orders_terminal` "
+            "call. After issuing cancels, the broker must ack them terminal before "
+            "the partial MKT, or the still-armed STP can race it (5cfce2cc shape)."
+        )
+    assert first_send_market_exit is not None, (
+        "request_partial_close must call _send_market_exit to place the partial MKT"
+    )
+
+    if not (first_cancel < first_await_terminal < first_send_market_exit):
+        pytest.fail(
+            f"INV-11 violation: request_partial_close call order is "
+            f"cancel_order(line {first_cancel}), "
+            f"_await_orders_terminal(line {first_await_terminal}), "
+            f"_send_market_exit(line {first_send_market_exit}). "
+            f"The required order is cancel → await → MKT."
+        )

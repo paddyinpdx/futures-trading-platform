@@ -72,6 +72,7 @@ from utils.config import get_trading_account_label
 from utils.exceptions import (
     CircuitBreakerBlockedError,
     DirectionChangeBlockedError,
+    InvalidTradeOperationError,
     PartialCloseRaceLostError,
 )
 
@@ -1702,37 +1703,88 @@ class TradeService:
         slice_qty: int,
         ibkr_order_id: int,
     ) -> None:
-        """Handle a manual close fill from the IBKR mobile/desktop app.
+        """Path-4: operator flattened N contracts in the IBKR mobile/desktop app.
 
-        A user-placed exit at IBKR doesn't carry a Keryx orderRef, so the
-        primary order-id resolver returns None and eager attribution maps
-        the fill to a trade by ticker + closing-side + qty. This handler
-        propagates the manual action into Keryx state:
+        A user-placed exit at IBKR carries no Keryx orderRef, so eager
+        attribution maps the fill to a trade by ticker + closing-side + qty.
+        The brackets whose contracts were flattened are STILL live at IBKR
+        (manual fills don't trigger the native bracket cascade), so this path
+        selects them FIFO and cancels their orphan SL+TP itself
+        (`cancel_orphan_brackets=True`).
+        """
+        await self._consume_partial_close(
+            trade_id,
+            fill_price,
+            slice_qty,
+            ibkr_order_id,
+            exit_reason="manual_ibkr_app",
+            cancel_orphan_brackets=True,
+        )
+
+    async def handle_keryx_partial_exit_fill(
+        self,
+        trade_id: UUID,
+        fill_price: float,
+        slice_qty: int,
+        ibkr_order_id: int,
+        exit_reason: str,
+    ) -> None:
+        """Fill of a Keryx-issued partial-close MKT (BracketController.request_partial_close).
+
+        The target brackets' SL+TP were already cancelled BEFORE the MKT was
+        placed (race-safe ordering), so they are terminal by now. Re-selecting
+        live brackets here would pick a SURVIVING bracket and cancel the
+        protection on a contract we intend to keep — a naked-position bug.
+        So this path does bookkeeping ONLY (`cancel_orphan_brackets=False`):
+        decrement + trade_exits row + TradePartialCloseEvent.
+        """
+        await self._consume_partial_close(
+            trade_id,
+            fill_price,
+            slice_qty,
+            ibkr_order_id,
+            exit_reason=exit_reason,
+            cancel_orphan_brackets=False,
+        )
+
+    async def _consume_partial_close(
+        self,
+        trade_id: UUID,
+        fill_price: float,
+        slice_qty: int,
+        ibkr_order_id: int,
+        *,
+        exit_reason: str,
+        cancel_orphan_brackets: bool,
+    ) -> None:
+        """Shared partial-close bookkeeping for a closing fill on an OPEN trade.
+
+        Drives the Keryx-side accounting common to both partial-close paths:
 
           - Decrement remaining_quantity atomically (via partial_close_trade).
-          - Insert a trade_exits row at the manual fill price.
-          - Pick brackets in FIFO target_index order to "consume" the fill
-            quantity. For each consumed bracket: cancel its still-live
-            SL+TP at IBKR (manual fills don't trigger IBKR's bracket
-            cascade), CAS the bracket state to closed.
-          - Publish TradePartialCloseEvent so the trade card and downstream
-            consumers see the change live.
+          - Insert a trade_exits row at the fill price (with the orderId so the
+            fill handlers detect idempotent re-entry).
+          - Publish TradePartialCloseEvent so the trade card updates live.
 
-        Bracket selection is FIFO (lowest non-terminal target_index first).
-        For a typical 2-bracket trade this means we cancel bracket 0's
-        protective orders first, keeping the runner-side TP on bracket 1.
+        `cancel_orphan_brackets` selects which path:
+          - True  (Path-4 manual): the flattened contracts' brackets are still
+            live at IBKR — select them FIFO by tp_rank (whole-bracket
+            alignment enforced) and cancel their SL+TP.
+          - False (Keryx request_partial_close): the target brackets' children
+            were already cancelled before the MKT — skip selection/cancel
+            entirely (re-selecting would mis-cancel a surviving bracket).
 
-        Skips silently for backtest trades, non-open trades, or zero-qty
-        fills. Race losses against a concurrent automated close raise
-        PartialCloseRaceLostError, which is swallowed.
+        Skips silently for backtest trades, non-open trades, or zero-qty fills.
+        A race loss against a concurrent automated close (PartialCloseRaceLostError)
+        is swallowed.
         """
         trade = await self.trade_repo.get_trade_by_id(trade_id)
         if trade is None:
-            log_warning(f"handle_manual_close_fill: trade {trade_id} not found")
+            log_warning(f"_consume_partial_close: trade {trade_id} not found")
             return
         if trade.get("status") != "open":
             log_info(
-                f"handle_manual_close_fill: trade {trade_id} status="
+                f"_consume_partial_close: trade {trade_id} status="
                 f"{trade.get('status')!r}, skipping (already closing/closed)"
             )
             return
@@ -1741,64 +1793,65 @@ class TradeService:
 
         remaining_now = int(trade.get("remaining_quantity") or 0)
         if remaining_now <= 0:
-            log_info(f"handle_manual_close_fill: trade {trade_id} remaining=0, skipping")
+            log_info(f"_consume_partial_close: trade {trade_id} remaining=0, skipping")
             return
         effective_qty = min(int(slice_qty), remaining_now)
         if effective_qty <= 0:
             return
 
-        brackets = await self.trade_repo.get_brackets_for_trade(trade_id)
-        if self.bracket is None:
-            log_warning(
-                "handle_manual_close_fill: BracketController not wired; cannot derive bracket state"
-            )
-            return
-        live_brackets_unsorted: list[BracketRow] = []
-        for b in brackets:
-            if int(b.get("quantity") or 0) <= 0:
-                continue
-            state = await self.bracket.derive_state_for_bracket(b)
-            if state not in TERMINAL_STATES:
-                live_brackets_unsorted.append(b)
-        live_brackets = sorted(
-            live_brackets_unsorted,
-            key=lambda b: int(b.get("tp_rank") or 0),
-        )
-        if not live_brackets:
-            log_warning(
-                f"handle_manual_close_fill: trade {trade_id} has no live brackets; "
-                f"skipping bracket-level cleanup but will still attempt partial close"
-            )
-
-        # Walk live brackets FIFO to consume effective_qty. Each bracket
-        # consumed gets its protective orders cancelled and its state CAS'd
-        # to closed.
-        #
-        # Slice-alignment requirement: a manual fill can only consume whole
-        # brackets. If a bracket's quantity exceeds the remaining slice we
-        # would otherwise over-consume — cancelling SL+TP on contracts the
-        # user still holds at IBKR, leaving a naked fragment until the
-        # reconciler catches up. Hard-fail and skip bracket cleanup; let the
-        # reconciler surface the misalignment as an issue. The legacy code
-        # consumed the full bracket regardless of size.
+        # Bracket selection + orphan cancel: manual path only. The Keryx path
+        # cancelled the target brackets before placing its MKT, so `consumed`
+        # stays empty and the cancel loop below is skipped.
         consumed: list[BracketRow] = []
-        consumed_qty = 0
-        for b in live_brackets:
-            if consumed_qty >= effective_qty:
-                break
-            bqty = int(b.get("quantity") or 0)
-            if consumed_qty + bqty > effective_qty:
-                log_error(
-                    f"handle_manual_close_fill: trade {trade_id} bracket "
-                    f"id={b.get('id')} qty={bqty} exceeds remaining slice "
-                    f"({effective_qty - consumed_qty}). Manual fill does not "
-                    f"align to bracket boundaries; aborting bracket-level "
-                    f"cleanup to avoid over-cancelling protective orders. "
-                    f"Reconciler will surface the divergence."
+        if cancel_orphan_brackets:
+            brackets = await self.trade_repo.get_brackets_for_trade(trade_id)
+            if self.bracket is None:
+                log_warning(
+                    "_consume_partial_close: BracketController not wired; cannot derive bracket state"
                 )
-                break
-            consumed.append(b)
-            consumed_qty += bqty
+                return
+            live_brackets_unsorted: list[BracketRow] = []
+            for b in brackets:
+                if int(b.get("quantity") or 0) <= 0:
+                    continue
+                state = await self.bracket.derive_state_for_bracket(b)
+                if state not in TERMINAL_STATES:
+                    live_brackets_unsorted.append(b)
+            live_brackets = sorted(
+                live_brackets_unsorted,
+                key=lambda b: int(b.get("tp_rank") or 0),
+            )
+            if not live_brackets:
+                log_warning(
+                    f"_consume_partial_close: trade {trade_id} has no live brackets; "
+                    f"skipping bracket-level cleanup but will still attempt partial close"
+                )
+
+            # Walk live brackets FIFO to consume effective_qty.
+            #
+            # Slice-alignment requirement: a manual fill can only consume whole
+            # brackets. If a bracket's quantity exceeds the remaining slice we
+            # would otherwise over-consume — cancelling SL+TP on contracts the
+            # user still holds at IBKR, leaving a naked fragment until the
+            # reconciler catches up. Hard-fail and skip bracket cleanup; let the
+            # reconciler surface the misalignment as an issue.
+            consumed_qty = 0
+            for b in live_brackets:
+                if consumed_qty >= effective_qty:
+                    break
+                bqty = int(b.get("quantity") or 0)
+                if consumed_qty + bqty > effective_qty:
+                    log_error(
+                        f"_consume_partial_close: trade {trade_id} bracket "
+                        f"id={b.get('id')} qty={bqty} exceeds remaining slice "
+                        f"({effective_qty - consumed_qty}). Fill does not align "
+                        f"to bracket boundaries; aborting bracket-level cleanup "
+                        f"to avoid over-cancelling protective orders. "
+                        f"Reconciler will surface the divergence."
+                    )
+                    break
+                consumed.append(b)
+                consumed_qty += bqty
 
         try:
             # B1 (pre-Chunk-5): this path stored NULL ibkr_exit_order_id,
@@ -1807,21 +1860,22 @@ class TradeService:
                 trade_id=trade_id,
                 quantity=effective_qty,
                 exit_price=fill_price,
-                exit_reason="manual_ibkr_app",
+                exit_reason=exit_reason,
                 ibkr_exit_order_id=ibkr_order_id,
             )
         except PartialCloseRaceLostError:
             log_warning(
-                f"handle_manual_close_fill: trade {trade_id} lost partial-close race "
-                f"(slice={effective_qty}); manual fill stored, no Keryx state change"
+                f"_consume_partial_close: trade {trade_id} lost partial-close race "
+                f"(slice={effective_qty}); fill stored, no Keryx state change"
             )
             return
 
         # Cancel each consumed bracket's protective orders at IBKR. Manual
         # fills don't trigger IBKR's bracket cascade — without this, the
         # SL+TP for a contract you no longer own stay live and can fire
-        # later, creating an unintended fresh position.
-        if self._ibkr is not None and self._ibkr.is_connected():
+        # later, creating an unintended fresh position. (Keryx path: `consumed`
+        # is empty — the cancel already happened before the MKT.)
+        if consumed and self._ibkr is not None and self._ibkr.is_connected():
             for b in consumed:
                 for oid_key, oid in (
                     ("ibkr_stop_order_id", b.get("ibkr_stop_order_id")),
@@ -1833,7 +1887,7 @@ class TradeService:
                         await self._ibkr.cancel_order(int(oid))
                     except Exception as e:  # noqa: BLE001 — best effort
                         log_warning(
-                            f"handle_manual_close_fill: cancel {oid_key}={oid} on trade "
+                            f"_consume_partial_close: cancel {oid_key}={oid} on trade "
                             f"{trade_id} failed: {e}"
                         )
         # Per-bracket state is now derived from order rows — no write needed.
@@ -1842,24 +1896,26 @@ class TradeService:
         display_ticker = trade.get("contract_ticker") or ticker
         remaining = partial_result["remaining_quantity"]
         pnl_dollars = partial_result["pnl_dollars"]
+        is_manual = exit_reason == "manual_ibkr_app"
+        label = "MANUAL CLOSE FROM IBKR APP" if is_manual else "OPERATOR PARTIAL CLOSE"
         log_info(
-            f"MANUAL CLOSE FROM IBKR APP: trade {str(trade_id)[:8]} {display_ticker} "
+            f"{label}: trade {str(trade_id)[:8]} {display_ticker} "
             f"qty={effective_qty}/{remaining_now} @ ${fill_price:.2f} "
             f"(P&L ${pnl_dollars:+.0f}, remaining={remaining})",
-            "📱",
+            "📱" if is_manual else "✂️",
         )
 
         try:
             from services.pushover_service import send_push
 
             await send_push(
-                "Manual close from IBKR app",
+                "Manual close from IBKR app" if is_manual else "Partial close",
                 f"{display_ticker} qty={effective_qty} @ ${fill_price:.2f} "
                 f"(P&L ${pnl_dollars:+.0f}, remaining={remaining})",
                 channel="trades",
             )
         except Exception as e:  # noqa: BLE001 — push is best-effort
-            log_debug(f"handle_manual_close_fill: push notification failed: {e}")
+            log_debug(f"_consume_partial_close: push notification failed: {e}")
 
         event = TradePartialCloseEvent(
             trade_id=str(trade_id),
@@ -1868,7 +1924,7 @@ class TradeService:
             quantity=effective_qty,
             remaining_quantity=remaining,
             exit_price=fill_price,
-            exit_reason="manual_ibkr_app",
+            exit_reason=exit_reason,
             pnl_points=partial_result["pnl_points"],
             pnl_dollars=pnl_dollars,
             timestamp=datetime.now(pytz.UTC),
@@ -3733,6 +3789,39 @@ class TradeService:
             return False
 
         return await self.bracket.request_close(trade, exit_reason=reason)
+
+    async def request_partial_close(
+        self, trade_id: UUID, quantity: int, *, exit_reason: str
+    ) -> bool:
+        """Operator-initiated partial close of a bracketed LIVE trade.
+
+        Flatten `quantity` contracts now, leaving the rest protected. The IBKR
+        position guard runs BEFORE any protective order is cancelled (aborting
+        after cancellation would leave contracts naked), then delegates to
+        BracketController.request_partial_close (cancel the target brackets'
+        SL+TP → MKT for `quantity`, trade stays 'open'). The fill drives the
+        decrement + trade_exits row via handle_keryx_partial_exit_fill.
+
+        Returns True when the close MKT was placed (or the position was already
+        flat). Raises PartialCloseMisalignedError when `quantity` can't be met
+        by whole brackets. Backtest/sim trades never reach here — the router
+        routes them through partial_close_trade (no broker order needed).
+        """
+        if self.bracket is None or not self._ibkr or not self._ibkr.is_connected():
+            raise InvalidTradeOperationError(
+                message="Partial close requires a live IBKR connection",
+                operation="partial_close",
+            )
+        trade = await self.trade_repo.get_trade_by_id(trade_id)
+        if trade is None:
+            raise ValueError(f"Trade {trade_id} not found")
+        ticker = trade["ticker"]
+        direction = trade["direction"]
+        if not await self._guard_close_against_ibkr_position(
+            trade_id, ticker, direction, quantity, "partial close"
+        ):
+            return False
+        return await self.bracket.request_partial_close(trade, quantity, exit_reason=exit_reason)
 
     async def _guard_close_against_ibkr_position(
         self,

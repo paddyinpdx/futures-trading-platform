@@ -72,6 +72,9 @@ StopFillCallback = Callable[[UUID, float, str, int], Awaitable[object]]
 EntryFillCallback = Callable[[UUID, int, int, float], Awaitable[object]]
 # Manual close fill from IBKR app: (trade_id, fill_price, slice_qty, ibkr_order_id) -> None
 ManualCloseFillCallback = Callable[[UUID, float, int, int], Awaitable[object]]
+# Keryx-issued partial-close MKT fill (request_partial_close) on an open trade:
+# (trade_id, fill_price, slice_qty, ibkr_order_id, exit_reason) -> None
+PartialExitFillCallback = Callable[[UUID, float, int, int, str], Awaitable[object]]
 # Closure-check on terminal orderStatus event: (trade_id, fallback_price)
 # -> Optional[TradeRow]. Without this hook, Path-3's cancel-side terminal
 # events would only be picked up by the 5s stuck-closing poll.
@@ -115,6 +118,7 @@ class IBKREventService:
         self._sl_fill_callback: Optional[StopFillCallback] = None
         self._entry_fill_callback: Optional[EntryFillCallback] = None
         self._manual_close_fill_callback: Optional[ManualCloseFillCallback] = None
+        self._partial_exit_fill_callback: Optional[PartialExitFillCallback] = None
         self._terminal_status_callback: Optional[TerminalStatusCallback] = None
 
     def set_finalize_callback(self, callback: FinalizeCallback) -> None:
@@ -157,6 +161,15 @@ class IBKREventService:
         brackets, cancel orphan SL/TP at IBKR).
         """
         self._manual_close_fill_callback = callback
+
+    def set_partial_exit_fill_callback(self, callback: PartialExitFillCallback) -> None:
+        """Set callback for a Keryx-issued partial-close MKT fill on an open trade.
+
+        Distinct from the manual-close callback: the target brackets were
+        already cancelled before the MKT (request_partial_close), so the
+        callback does bookkeeping ONLY and must NOT re-cancel brackets.
+        """
+        self._partial_exit_fill_callback = callback
 
     def on_fill(self, fill: Fill, *, from_sync: bool = False) -> None:
         """
@@ -494,10 +507,12 @@ class IBKREventService:
             except (TypeError, ValueError):
                 _oid_int = None
             is_exit = False
+            exit_leg_reason: Optional[str] = None
             if _oid_int is not None:
                 keryx_order = await self._keryx_orders_repo.get_by_ibkr_order_id(_oid_int)
                 if keryx_order is not None and keryx_order.get("order_role") == "exit":
                     is_exit = True
+                    exit_leg_reason = keryx_order.get("exit_reason")
             if (
                 eager_attributed
                 and not is_bracket_entry
@@ -583,8 +598,25 @@ class IBKREventService:
                     )
 
             elif status == "open":
-                # Partial close fill (Keryx-issued market exit on an open trade).
-                await self._reconcile_exit_order(trade_id, order_id_str, vwap, "partial-close")
+                # Keryx-issued partial close (request_partial_close): exit-leg
+                # fill on a still-open trade. The target brackets were already
+                # cancelled before the MKT, so the consume path does
+                # bookkeeping only (decrement + trade_exits row + event) — it
+                # must NOT re-cancel brackets. Falls back to the price-only
+                # reconcile if the partial-exit callback isn't wired.
+                effective_slice = int(round(slice_qty)) if slice_qty > 0 else 0
+                if (
+                    effective_slice > 0
+                    and self._partial_exit_fill_callback is not None
+                    and _oid_int is not None
+                    and not keryx_trade.get("backtest_run_id")
+                ):
+                    leg_reason = exit_leg_reason or "operator_partial"
+                    await self._partial_exit_fill_callback(
+                        trade_id, float(vwap), effective_slice, _oid_int, leg_reason
+                    )
+                else:
+                    await self._reconcile_exit_order(trade_id, order_id_str, vwap, "partial-close")
 
             elif status == "closed":
                 # Already closed — reconcile specific exit row using order VWAP.

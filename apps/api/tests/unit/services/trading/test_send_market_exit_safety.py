@@ -41,6 +41,7 @@ from repositories import Repositories
 from repositories.trades import TradeRepository
 from services.trading.bracket_controller import BracketController
 from services.trading.trade_logger import TradeLogger, disable_skip_mode, enable_skip_mode
+from utils.exceptions import PartialCloseMisalignedError
 
 
 @pytest.fixture(autouse=True)
@@ -646,3 +647,89 @@ async def test_status_check_query_failure_aborts_retry_fail_closed(unit_db_pool)
         )
     finally:
         await _cleanup_trade(unit_db_pool, trade_id)
+
+
+# =============================================================================
+# Partial close: _send_market_exit parametrization + request_partial_close guards
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_send_market_exit_partial_sizes_to_close_qty_and_stays_open(unit_db_pool):
+    """Parametrized partial close: `close_qty` sizes the MKT to the slice (1,
+    not the full 2) and `mark_closing=False` leaves the trade 'open' so the
+    fill routes through the partial-exit bookkeeping path, not finalize."""
+    trade_id = await _insert_trade(unit_db_pool, status="open", remaining_quantity=2)
+    try:
+        ibkr = _make_ibkr(place_returns=[42])
+        ctrl = _make_controller(unit_db_pool, ibkr)
+        snapshot = {
+            "id": trade_id,
+            "ticker": "MES",
+            "direction": "long",
+            "remaining_quantity": 2,
+        }
+
+        result = await ctrl._send_market_exit(
+            cast(TradeRow, snapshot),
+            exit_reason="operator_partial",
+            close_qty=1,
+            mark_closing=False,
+        )
+
+        assert result is True
+        assert ibkr.place_market_order.await_count == 1
+        # Sized to the slice (1), not full remaining (2). Positional args are
+        # (ticker, action, quantity, ...).
+        assert ibkr.place_market_order.await_args.args[2] == 1, ibkr.place_market_order.await_args
+        # mark_closing=False: the trade is NOT flipped to 'closing'.
+        async with unit_db_pool.acquire() as conn:
+            status = await conn.fetchval("SELECT status FROM keryx_trades WHERE id = $1", trade_id)
+        assert status == "open", status
+    finally:
+        await _cleanup_trade(unit_db_pool, trade_id)
+
+
+@pytest.mark.asyncio
+async def test_request_partial_close_rejects_out_of_range(unit_db_pool):
+    """close_qty must be a strict partial (0 < close_qty < remaining). A full
+    or empty request raises before any broker contact — full close is
+    request_close's job, not this method's."""
+    ibkr = _make_ibkr(place_returns=[42])
+    ctrl = _make_controller(unit_db_pool, ibkr)
+    snapshot = {"id": uuid4(), "ticker": "MES", "direction": "long", "remaining_quantity": 2}
+
+    for bad in (0, 2, 3):
+        with pytest.raises(PartialCloseMisalignedError):
+            await ctrl.request_partial_close(
+                cast(TradeRow, snapshot), bad, exit_reason="operator_partial"
+            )
+    ibkr.place_market_order.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_request_partial_close_rejects_misaligned_slice(unit_db_pool):
+    """A slice that falls INSIDE a bracket (one live qty-2 bracket, close 1) is
+    rejected — cancelling that bracket would over-shed protection on a contract
+    still held. No SL/TP cancel and no MKT are sent (the guard fires first)."""
+    ibkr = _make_ibkr(place_returns=[42])
+    ctrl = _make_controller(unit_db_pool, ibkr)
+    ctrl._trade_repo.get_brackets_for_trade = AsyncMock(
+        return_value=[
+            {
+                "id": uuid4(),
+                "tp_rank": 1,
+                "quantity": 2,
+                "ibkr_stop_order_id": 200,
+                "ibkr_tp_order_id": 201,
+            }
+        ]
+    )
+    ctrl.derive_state_for_bracket = AsyncMock(return_value="open")
+    snapshot = {"id": uuid4(), "ticker": "MES", "direction": "long", "remaining_quantity": 2}
+
+    with pytest.raises(PartialCloseMisalignedError):
+        await ctrl.request_partial_close(
+            cast(TradeRow, snapshot), 1, exit_reason="operator_partial"
+        )
+    ibkr.place_market_order.assert_not_called()

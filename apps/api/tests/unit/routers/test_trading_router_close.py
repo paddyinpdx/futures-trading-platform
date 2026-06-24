@@ -7,6 +7,7 @@ aborted, or broker exit retry exhausted), the router must return 409
 Blocked instead of crashing on `closed["pnl_pct"]`.
 """
 
+import json
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -137,23 +138,87 @@ async def test_close_returns_200_when_engine_returns_closed_trade(mock_get_trade
 @pytest.mark.asyncio
 @patch("routers.trading.get_ticker_price", new_callable=AsyncMock)
 @patch("routers.trading.get_trade_or_error", new_callable=AsyncMock)
-async def test_partial_close_rejected_for_bracketed_trade(mock_get_trade, mock_get_price):
-    """Partial close (quantity < remaining) on a bracketed trade must reject
-    with a clear message directing the operator to flatten at IBKR. The
-    legacy `partial_close_trade` path silently diverged Keryx and IBKR state
-    by decrementing only Keryx-side.
-    """
-    from utils.exceptions import InvalidTradeOperationError
+async def test_partial_close_bracketed_routes_to_request_partial_close(
+    mock_get_trade, mock_get_price
+):
+    """Partial close (quantity < remaining) on a bracketed trade is now a real
+    Keryx-initiated close: route to engine.request_partial_close (cancel the
+    target bracket + MKT) and return 202 'partial_close_initiated'. The sim
+    `partial_close_trade` path is NOT taken for bracketed trades."""
+    trade_id = uuid4()
+    mock_get_trade.return_value = _open_trade(trade_id, remaining=2)
+    mock_get_price.return_value = 6060.0
+
+    engine = MagicMock()
+    engine.request_partial_close = AsyncMock(return_value=True)
+    engine.partial_close_trade = AsyncMock()
+    engine.close_trade = AsyncMock()
+    repos = _repos_with_brackets(has_brackets=True)
+
+    response = await close_trade_manually(
+        trade_id=str(trade_id),
+        quantity=1,
+        db=MagicMock(),
+        engine=engine,
+        repos=repos,
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 202
+    body = json.loads(bytes(response.body))
+    assert body["status"] == "partial_close_initiated"
+    assert body["quantity_closing"] == 1
+    engine.request_partial_close.assert_awaited_once()
+    assert engine.request_partial_close.await_args.args[1] == 1
+    assert engine.request_partial_close.await_args.kwargs["exit_reason"] == "operator_partial"
+    engine.partial_close_trade.assert_not_called()
+    engine.close_trade.assert_not_called()
+
+
+@pytest.mark.asyncio
+@patch("routers.trading.get_ticker_price", new_callable=AsyncMock)
+@patch("routers.trading.get_trade_or_error", new_callable=AsyncMock)
+async def test_partial_close_bracketed_blocked_returns_409(mock_get_trade, mock_get_price):
+    """request_partial_close returning False (fail-closed placement guard:
+    position mismatch / broker order failed) → router responds 409 Blocked."""
+    trade_id = uuid4()
+    mock_get_trade.return_value = _open_trade(trade_id, remaining=2)
+    mock_get_price.return_value = 6060.0
+
+    engine = MagicMock()
+    engine.request_partial_close = AsyncMock(return_value=False)
+    repos = _repos_with_brackets(has_brackets=True)
+
+    response = await close_trade_manually(
+        trade_id=str(trade_id),
+        quantity=1,
+        db=MagicMock(),
+        engine=engine,
+        repos=repos,
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 409
+    assert json.loads(bytes(response.body))["status"] == "blocked"
+
+
+@pytest.mark.asyncio
+@patch("routers.trading.get_ticker_price", new_callable=AsyncMock)
+@patch("routers.trading.get_trade_or_error", new_callable=AsyncMock)
+async def test_partial_close_bracketed_misaligned_propagates_409(mock_get_trade, mock_get_price):
+    """A misaligned slice surfaces PartialCloseMisalignedError (409) from the
+    engine — the router lets it propagate to the global handler."""
+    from utils.exceptions import PartialCloseMisalignedError
 
     trade_id = uuid4()
     mock_get_trade.return_value = _open_trade(trade_id, remaining=2)
     mock_get_price.return_value = 6060.0
 
     engine = MagicMock()
-    engine.partial_close_trade = AsyncMock()
+    engine.request_partial_close = AsyncMock(side_effect=PartialCloseMisalignedError(trade_id, 1))
     repos = _repos_with_brackets(has_brackets=True)
 
-    with pytest.raises(InvalidTradeOperationError) as excinfo:
+    with pytest.raises(PartialCloseMisalignedError):
         await close_trade_manually(
             trade_id=str(trade_id),
             quantity=1,
@@ -161,9 +226,6 @@ async def test_partial_close_rejected_for_bracketed_trade(mock_get_trade, mock_g
             engine=engine,
             repos=repos,
         )
-
-    assert "bracketed" in str(excinfo.value).lower() or "flatten" in str(excinfo.value).lower()
-    engine.partial_close_trade.assert_not_called()
 
 
 @pytest.mark.asyncio

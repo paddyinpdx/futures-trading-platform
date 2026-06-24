@@ -271,6 +271,10 @@ class KeryxAPI {
     const result = await this.request<{ status: string }>(url, { method: 'POST' }, true)
     if (result.status === 'partial_close') {
       toast.success(`Closed ${quantity} contract(s)`)
+    } else if (result.status === 'partial_close_initiated') {
+      // Live bracketed partial close is async — the MKT is placed; the card
+      // updates when the fill lands (TradePartialCloseEvent over the WS).
+      toast.success(`Closing ${quantity} contract(s) — awaiting fill`)
     } else {
       toast.success('Trade closed successfully')
     }

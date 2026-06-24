@@ -258,6 +258,9 @@ async def get_db_pool():
                     ibkr_event_service.set_manual_close_fill_callback(
                         trading_engine.handle_manual_close_fill
                     )
+                    ibkr_event_service.set_partial_exit_fill_callback(
+                        trading_engine.handle_keryx_partial_exit_fill
+                    )
                     ibkr_event_service.set_terminal_status_callback(
                         trading_engine._finalize_if_ready
                     )

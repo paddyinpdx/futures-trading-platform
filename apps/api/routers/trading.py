@@ -1886,26 +1886,43 @@ async def close_trade_manually(
                 message=f"Cannot close {quantity} contracts — only {remaining} remaining",
                 operation="partial_close",
             )
-        # Reject partial close on bracketed trades. The legacy code path runs
-        # `partial_close_trade` (decrements Keryx remaining_quantity, creates a
-        # trade_exits row) but does NOT send a broker order — IBKR keeps
-        # protecting the original quantity and Keryx/IBKR state diverges until
-        # the reconciler catches up. The operator workflow is instead: flatten
-        # N contracts at IBKR (TWS / mobile), and handle_manual_close_fill will
-        # consume the fill, decrement Keryx state, and cancel the orphan SL/TP
-        # for the consumed bracket(s). Active partial close via
-        # BracketController.request_partial_close is the longer-term unblock
-        # for `position.max_open_contracts_overnight`, deferred until needed.
-        if quantity < remaining and await repos.trades.trade_has_brackets(trade_uuid):
-            raise InvalidTradeOperationError(
-                message=(
-                    "Partial close on a bracketed trade is not supported via the API. "
-                    "Flatten the desired quantity at IBKR (TWS or mobile); Keryx will "
-                    "consume the fill and decrement state. Full close (omit `quantity`) "
-                    "is still supported via this endpoint."
-                ),
-                operation="partial_close",
+    # Live bracketed partial close goes through the broker: cancel the target
+    # bracket's protection, place a MKT for `quantity`, and let the fill
+    # decrement state + write the trade_exits row asynchronously
+    # (request_partial_close → handle_keryx_partial_exit_fill). Handle it
+    # BEFORE the price fetch — a MKT needs no quote, so a momentarily-empty
+    # price feed must not block a risk-reducing partial close. A slice that
+    # doesn't align to whole brackets raises PartialCloseMisalignedError (409).
+    if (
+        quantity is not None
+        and quantity < remaining
+        and await repos.trades.trade_has_brackets(trade_uuid)
+    ):
+        placed = await engine.request_partial_close(
+            trade_uuid, quantity, exit_reason="operator_partial"
+        )
+        if not placed:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "status": "blocked",
+                    "trade_id": trade_id,
+                    "message": (
+                        "Partial close was blocked — IBKR position mismatch or the "
+                        "broker exit order failed. Trade unchanged. Check API logs."
+                    ),
+                },
             )
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": "partial_close_initiated",
+                "trade_id": trade_id,
+                "exit_reason": "operator_partial",
+                "quantity_closing": quantity,
+                "message": "Partial close initiated, awaiting IBKR fill confirmation",
+            },
+        )
 
     ticker = trade.get("ticker")
     if not ticker:
@@ -1915,6 +1932,8 @@ async def close_trade_manually(
         raise QuoteNotAvailableError(symbol=ticker, reason="No price available")
     current_price = Decimal(str(ticker_price))
 
+    # Backtest / no-bracket (sim) partial close — synchronous decrement, no
+    # broker order (sim trades have no brackets to flatten).
     if quantity is not None and quantity < remaining:
         result = await engine.partial_close_trade(
             trade_uuid, quantity, float(current_price), "manual"

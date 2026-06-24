@@ -57,6 +57,7 @@ from domain.types import (
 )
 from events import TradeOpenedEvent, get_event_bus
 from services.pushover_service import send_push
+from utils.exceptions import PartialCloseMisalignedError
 from services.trading.bracket_state_derivation import (
     BracketIntent,
     BracketStateValue,
@@ -1388,7 +1389,14 @@ class BracketController:
                     any_failed = True
         return not any_failed
 
-    async def _send_market_exit(self, trade: TradeRow, *, exit_reason: str) -> bool:
+    async def _send_market_exit(
+        self,
+        trade: TradeRow,
+        *,
+        exit_reason: str,
+        close_qty: Optional[int] = None,
+        mark_closing: bool = True,
+    ) -> bool:
         """Send a closing market order at IBKR for the trade's remaining quantity.
 
         The single chokepoint for close-side market orders, pinned at the AST
@@ -1399,6 +1407,16 @@ class BracketController:
         `exit_reason` is written to the new keryx_orders.exit_reason column
         on the inserted exit leg so the IBKR fill handler can label
         trade_exits with the actual Path-3 trigger.
+
+        `close_qty` sizes a PARTIAL close (operator partial via
+        request_partial_close): the MKT closes `close_qty` contracts instead
+        of the full remaining. None (default) = full-remaining close.
+
+        `mark_closing` controls the terminal status flip. True (default) =
+        full close → flip the trade to 'closing' so the fill finalizes. False
+        = partial close → leave the trade 'open' so the fill routes through
+        the partial-exit bookkeeping path (decrement + trade_exits row) and
+        the surviving brackets keep working.
         """
         trade_id = trade["id"]
 
@@ -1417,7 +1435,11 @@ class BracketController:
         # Explicit None-aware quantity: schema says NOT NULL, but `0 or X`
         # evaluates to X — never use truthiness on numeric quantities.
         remaining_raw = trade.get("remaining_quantity")
-        quantity = int(remaining_raw) if remaining_raw is not None else 0
+        full_remaining = int(remaining_raw) if remaining_raw is not None else 0
+        # A partial close sizes to the requested slice, clamped to whatever
+        # remains (a bracket fill during the cancel-await window can have
+        # shrunk it). None → full-remaining close (default / full close path).
+        quantity = full_remaining if close_qty is None else min(int(close_qty), full_remaining)
         if quantity <= 0:
             log_info(
                 f"_send_market_exit: trade {trade_id} remaining={quantity} on re-fetch "
@@ -1598,8 +1620,95 @@ class BracketController:
                     break
 
         await self._trade_logger.log_broker_exit_order(trade_id, exit_action, quantity, exit_oid)
-        await self._trade_repo.set_closing(trade_id)
+        # Full close flips the trade to 'closing' so the fill finalizes. A
+        # partial close (mark_closing=False) leaves it 'open' — the fill is
+        # bookkept by the partial-exit path and the surviving brackets work on.
+        if mark_closing:
+            await self._trade_repo.set_closing(trade_id)
         return True
+
+    async def request_partial_close(
+        self, trade: TradeRow, close_qty: int, *, exit_reason: str
+    ) -> bool:
+        """Flatten `close_qty` contracts of a bracketed trade, leaving the rest protected.
+
+        The Keryx equivalent of the operator flattening N contracts by hand in
+        the IBKR app. Whole-bracket, cancel-then-MKT:
+
+          1. Select `close_qty`-worth of live brackets FIFO (by `tp_rank`).
+          2. Cancel ONLY those brackets' SL+TP and await each terminal at IBKR.
+          3. Place a single MKT for `close_qty` via the `_send_market_exit`
+             chokepoint with `mark_closing=False` (trade stays 'open').
+
+        The surviving brackets are never touched and keep protecting the
+        remaining contracts. The fill drives the Keryx-side bookkeeping
+        (decrement + trade_exits row + TradePartialCloseEvent) via
+        handle_keryx_partial_exit_fill — this method does NOT decrement.
+
+        Cancel-before-MKT is the same race-safety ordering as `request_close`:
+        never a closing MKT in flight while the matching STP is armed (the
+        2026-05-26 5cfce2cc over-fill shape). We cancel the TARGET bracket's
+        STP specifically so our MKT can't pair with it into a naked position.
+
+        Raises PartialCloseMisalignedError when `close_qty` can't be met with
+        whole live brackets (would over-shed protection). Returns True when a
+        MKT was placed (or the position was already flat), False on a
+        fail-closed placement guard inside `_send_market_exit`.
+        """
+        trade_id = trade["id"]
+        remaining_raw = trade.get("remaining_quantity")
+        remaining = int(remaining_raw) if remaining_raw is not None else 0
+        if close_qty <= 0 or close_qty >= remaining:
+            # Partial-only entry point; full/empty closes use request_close.
+            raise PartialCloseMisalignedError(trade_id, close_qty)
+
+        brackets = await self._trade_repo.get_brackets_for_trade(trade_id)
+        live: list[BracketRow] = []
+        for b in brackets:
+            if int(b.get("quantity") or 0) <= 0:
+                continue
+            if await self.derive_state_for_bracket(b) in LIVE_BRACKET_STATES:
+                live.append(b)
+        live.sort(key=lambda b: int(b.get("tp_rank") or 0))
+
+        # Consume whole brackets FIFO until we reach close_qty EXACTLY. A
+        # bracket that would overshoot the slice means the request falls
+        # inside a bracket — reject rather than over-shed protection.
+        consumed: list[BracketRow] = []
+        consumed_qty = 0
+        for b in live:
+            if consumed_qty >= close_qty:
+                break
+            bqty = int(b.get("quantity") or 0)
+            if consumed_qty + bqty > close_qty:
+                raise PartialCloseMisalignedError(trade_id, close_qty)
+            consumed.append(b)
+            consumed_qty += bqty
+        if consumed_qty != close_qty:
+            raise PartialCloseMisalignedError(trade_id, close_qty)
+
+        # Cancel-then-MKT, INLINE (mirrors request_close + its INV-10/INV-11
+        # auditability): cancel exactly the consumed brackets' SL+TP and await
+        # each terminal at IBKR BEFORE the MKT, so a still-armed STP can't race
+        # the closing MKT into a naked position (the 2026-05-26 5cfce2cc shape).
+        cancel_oids: list[int] = []
+        for b in consumed:
+            stop_oid = b.get("ibkr_stop_order_id")
+            if stop_oid:
+                cancel_oids.append(int(stop_oid))
+            tp_oid = b.get("ibkr_tp_order_id")
+            if tp_oid:
+                cancel_oids.append(int(tp_oid))
+        for oid in cancel_oids:
+            try:
+                await self._ibkr.cancel_order(oid)
+            except Exception as e:  # noqa: BLE001 — best effort
+                log_warning(f"request_partial_close: cancel {oid} failed: {e}")
+        await self._await_orders_terminal(cancel_oids, timeout_ms=CANCEL_TIMEOUT_MS)
+
+        return await self._send_market_exit(
+            trade, exit_reason=exit_reason, close_qty=close_qty, mark_closing=False
+        )
 
     # ------------------------------------------------------------------
     # Recovery

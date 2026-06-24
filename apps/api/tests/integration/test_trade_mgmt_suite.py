@@ -406,6 +406,15 @@ def _fake_position(fake: Any, symbol: str = "MNQ") -> int:
     return int(pos["qty"]) if pos else 0
 
 
+_TERMINAL_ORDER_STATUSES = ("Cancelled", "ApiCancelled", "Filled", "Inactive")
+
+
+def _fake_status(fake: Any, oid: int) -> str:
+    """The order status FakeIB currently holds for ``oid`` (Submitted, Filled,
+    Cancelled, …)."""
+    return str(fake._trades[int(oid)].orderStatus.status)
+
+
 def _spy_pushes(monkeypatch: Any) -> list[dict[str, Any]]:
     """Capture send_push calls. finalize_close imports send_push locally, so
     patching the module attribute intercepts it at call time."""
@@ -1612,16 +1621,72 @@ class TestCloseTrade:
         # entry 28937 → exit 28940 long = +3.0 pts, not doubled.
         assert await _trade_pnl_points(main, trade_id) == pytest.approx(3.0)
 
-    async def test_partial_close_on_bracketed_rejected_no_broker(self, app):
-        """Sad: partial close on a bracketed trade is unsupported → 400,
-        ZERO broker calls (operator must flatten at IBKR instead)."""
+    async def test_partial_close_on_bracketed_sends_partial_mkt(self, app):
+        """Happy: partial close (1 of 2) on a bracketed trade cancels ONLY the
+        target bracket's SL+TP, sends ONE MKT for 1 contract, leaves the
+        surviving bracket's SL+TP live, and (once the MKT fills) decrements to
+        remaining=1 with the trade STILL OPEN and a broker-linked trade_exits
+        row tagged 'operator_partial'. IBKR ends holding the 1 kept contract."""
         client, fake, main = app
-        trade_id = await _open_and_fill(client, fake, main, quantity=2)
+        trade_id = await _open_and_fill(
+            client,
+            fake,
+            main,
+            price=28937.00,
+            quantity=2,
+            stop=28900.00,
+            targets=[{"points": 10, "quantity": 1}, {"points": 25, "quantity": 1}],
+        )
+        await _seed_db_price(main, "MNQ", 28940.00)
+        sl_oids = await _order_ids(main, trade_id, "stop_loss")
+        tp_oids = await _order_ids(main, trade_id, "take_profit")
+        assert len(sl_oids) == 2 and len(tp_oids) == 2, (sl_oids, tp_oids)
         fake.reset_call_counts()
 
         r = await client.post(f"/trades/{trade_id}/close", params={"quantity": 1})
-        assert r.status_code == 400, r.text
-        assert fake.total_broker_calls == 0, fake.calls
+        assert r.status_code == 202, r.text
+        body = r.json()
+        assert body["status"] == "partial_close_initiated", body
+        assert body["quantity_closing"] == 1, body
+
+        # Cancel-then-MKT: exactly ONE MKT placed (for the 1 contract) and
+        # exactly TWO cancels (the target bracket's SL + TP). The surviving
+        # bracket is never touched.
+        assert fake.calls["place"] == 1, ("one partial MKT exit", fake.calls)
+        assert fake.calls["cancel"] == 2, ("only target bracket's SL+TP", fake.calls)
+
+        # One bracket's pair is terminal, the other bracket's pair stays live —
+        # the kept contract is never left unprotected.
+        sl_states = [_fake_status(fake, o) for o in sl_oids]
+        tp_states = [_fake_status(fake, o) for o in tp_oids]
+        assert sl_states.count("Cancelled") == 1, sl_states
+        assert tp_states.count("Cancelled") == 1, tp_states
+        assert sum(s not in _TERMINAL_ORDER_STATUSES for s in sl_states) == 1, sl_states
+        assert sum(s not in _TERMINAL_ORDER_STATUSES for s in tp_states) == 1, tp_states
+
+        # The trade must NOT flip to closing/closed — it stays open on the
+        # surviving bracket until the partial MKT fills.
+        assert await _trade_status(main, trade_id) == "open"
+
+        # Fill the partial MKT → decrement, trade_exits row, trade stays open.
+        exit_oids = await _order_ids(main, trade_id, "exit")
+        assert len(exit_oids) == 1, exit_oids
+        fake.fill_order(exit_oids[0], price=28940.00)
+
+        remaining = await _poll(lambda: _trade_remaining(main, trade_id), lambda r: r == 1)
+        assert remaining == 1, remaining
+        assert await _trade_status(main, trade_id) == "open", (
+            "partial close must not close the trade"
+        )
+
+        exits = await _trade_exits(main, trade_id)
+        assert len(exits) == 1, exits
+        assert exits[0]["ibkr_exit_order_id"] is not None, exits[0]
+        assert int(exits[0]["quantity"]) == 1, exits[0]
+        assert exits[0]["exit_reason"] == "operator_partial", exits[0]
+
+        # IBKR now holds exactly the 1 kept contract, still protected.
+        assert _fake_position(fake, "MNQ") == 1, "IBKR should hold the 1 kept contract"
 
     async def test_close_already_terminal_never_reaches_broker(self, app):
         """Sad: closing a cancelled trade (status not open/closing) → 400,
