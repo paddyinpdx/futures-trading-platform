@@ -5,10 +5,22 @@ A high-definition volume profile built on the shared `PBUtilsLib` engine (same
 volume-profile half of the operator's **VWAP Wave** stack — a visual *context* tool,
 not a signal generator. Run it on an intraday MES1!/MNQ1! chart.
 
-It renders, for the **current session** (RTH or overnight) or a **composite** of the
-last N RTH sessions: a full histogram (total / up-down / delta), POC / VAH / VAL,
-HVN/LVN nodes, an optional **second profile alongside** (any current/previous session
-or the composite), a POC-migration read, and **multi-day composite HVN/LVN bands**.
+It renders, for the **current session** (RTH or overnight) or a **regime-aware
+composite** of recent RTH sessions: a full histogram (total / up-down / delta),
+POC / VAH / VAL, HVN/LVN nodes, an optional **second profile alongside** (any
+current/previous session or the composite), a POC-migration read, **multi-day
+composite HVN/LVN bands** (drawn 1:1 with the profile's own nodes),
+**composite POC/VAH/VAL context bars** (CPOC / CVAH / CVAL), and the **prior
+RTH session's POC/VAH/VAL** as standing reference lines (absorbed from the
+retired PB Volume Profile Levels).
+
+**Volume source:** on a micro chart the profile is built from the **full-size
+sibling (NQ/ES)** by default — institutional, higher-notional, most-watched volume.
+The micros actually carry more *contract count*, but that's largely retail; the
+full-size profile is the one institutions defend and other traders reference, so its
+levels are more self-fulfilling. Price/ticks are identical, so every level still
+applies to the micro you trade. (Trade-alert indicators like fvg/ematag deliberately
+stay on native mini volume — map = institutional, triggers = the instrument you trade.)
 
 ---
 
@@ -58,6 +70,14 @@ Little traded here — the market rejected these prices and moved through fast.
 - **VAH / VAL** = the edges of the ~65% value area. Acceptance above VAH / below VAL =
   value migration (trend); rejection back inside = rotation/balance.
 
+### Prior RTH POC / VAH / VAL (standing reference lines)
+The **last completed RTH session's** POC/VAH/VAL draw as horizontal cross-lines + labels
+(VAH lime, POC gray, VAL purple) — the levels **PB Volume Profile Levels** used to plot,
+now native to HD (HD absorbed them when VPL was retired). Yesterday's value area is the
+day's first reference: opening **inside** it = balance/acceptance, opening or breaking
+**outside** it = initiative. Hidden on 1H+ charts. The **POC** matches VPL's exactly;
+**VAH/VAL** follow HD's *Value Area Volume %* (set it to 70 to match VPL's old 0.70).
+
 ### Up / Down / Delta histogram
 Each row's volume can render as **Total**, **Up/Down** (buyer green vs. seller red), or
 **Delta** (the dominant side). Watch for **absorption** — heavy seller (red) volume at
@@ -66,59 +86,89 @@ heavy buyer volume that price can't hold is the reverse. Delta tells you *who wo
 auction* at each price.
 
 ### The additional profile
-The main profile (**Profile source**: Current Session or Composite) is pinned far
-right, nearest price. **Show additional profile alongside** draws a second one to its
-left — **Current Session**, **Previous RTH Session**, **Previous ON Session**, or
-**Current Composite**. Two common pairings:
+The **Main Profile** (Current Session or Composite) is pinned far right, nearest price.
+**Additional Profile** (default **Off**) draws a second one to its left — **Current
+Session**, **Previous RTH Session**, **Previous ON Session**, or **Current Composite**.
+Two common pairings:
 - **Current Session + Current Composite** — today's auction against the multi-day value
   backdrop.
 - **Current Session + Previous RTH/ON** — is the live session **accepting** prior value
   (overlapping value areas → balance) or **rejecting** it (separated → initiative /
   trend)? Secondary levels are tagged `Cur` / `pRTH` / `pON` / `Comp`.
 
+When a profile **is the composite** (Main or Additional), its POC/VAH/VAL render at
+**50% transparency** (to set it apart from a full-opacity session profile) and obey the
+**Show composite profile lines** toggle (default **off** → labels only, no lines). The
+standing **CPOC / CVAH / CVAL** context bars (below) carry the composite levels across
+the chart regardless.
+
 ### POC migration
-The top-right tag reads whether the per-session POC has stepped **up** (bullish value
-migration), **down** (bearish), or stayed **balanced** across the stored sessions —
-a coarse structural-bias read.
+The **main POC label** is colored and prefixed with a **green ↑ / red ↓** arrow by value
+migration — **today's developing-session POC vs yesterday's completed RTH POC** (up =
+bullish, down = bearish, no arrow = balanced). A coarse intraday structural-bias read; it
+wobbles early in the session until today's profile fills in.
 
 ---
 
 ## What the composite bands actually are
 
-The last **N completed RTH sessions** (the "Composite RTH sessions" count) are merged
-into one profile. On that composite, the indicator finds each contiguous **HVN shelf**
-(a run above the threshold) and **LVN gap** (a thin run below it), ranks them
-strongest-first (HVN by peak volume, LVN by thinnest), caps them at "Max bands each,"
-and auto-excludes the distribution's edge **tails**.
+Recent completed RTH sessions are merged into one profile (see *Regime-aware composite*
+below for which sessions). On that composite, the indicator marks each **HVN node**
+(local volume peak) and **LVN node** (local volume trough) — the **same local-pivot
+detection the displayed profile uses for its own nodes**, on the same grid and
+thresholds — so each band sits **1:1 on a node**. They're ranked strongest-first (HVN
+by peak volume, LVN by thinnest) and capped at "Max bands each."
 
-**Rendering:** each band is a **solid center bar** at the zone's midpoint. If the
-actual shelf/gap is **wider than the bar**, **dotted upper/lower boundary lines + text
-price labels** mark its true extent — so a tight node stays a clean thin bar while a
-wide shelf shows how much room it covers. Bands extend left across the chart as
-multi-day context.
+**Rendering:** each band is a **fixed-height solid bar** anchored on the node's price,
+extending left across the chart as multi-day context, drawn at **60% transparency**.
+The strongest LVN (**rank 1**) gets a **black border**. A black `sessions/rank` tag
+(e.g. `2/1` = a 2-session composite, this is the #1 band) sits at the bar's right edge.
+> ⚠ **The bar's height/size means nothing** — it's a fixed marker, not a measure of the
+> gap's width or the node's strength. Read each bar as a *point* (the thin/fat price),
+> not a zone. Strength is conveyed by the **rank** in the label (and `score` in the
+> Debug log: HVN fullness / LVN emptiness, 0–100, relative to the composite POC).
 
-**Verify against the source:** set *Profile source → Composite* to render the exact
-merged histogram in the margin — the center bars sit on its fattest shelves / thinnest
-gaps, and the boundary lines bracket their width. The Debug log reports each band's
-center, raw zone (`lo..hi`), height, and `mag` (peak/trough volume = strength).
+**Composite level bars (CPOC / CVAH / CVAL):** the composite's POC (orange), VAH
+(lime), and VAL (purple) also draw as the same left-extending bars, with their own
+toggles (both **POC band** and **VAH/VAL bands** default on — but note the gap caveat
+below for CVAH/CVAL). These are standing reference levels independent of which profile is
+displayed.
 
-### Choosing the lookback — and reading a gapped composite
+**Verify against the source:** set *Main Profile → Composite* to render the exact merged
+histogram in the margin — because bands and nodes now share the grid + thresholds, each
+band lands on one of the profile's `Comp HVN/LVN` node lines. The Debug log reports each
+band's `anchor`, `mag`, `score`, and `rank`, plus a `[NODES]` line listing the profile's
+node prices to cross-check.
 
-There is **no single best session count** — it's regime-dependent:
-- **Ranging / HTF consolidation → longer (10+ sessions)** for a robust value picture.
-- **After a big move or gap → shorter (2–3 sessions)** so the composite reflects the
-  *current* regime, not stale value.
+### Regime-aware composite — and reading a gapped composite
 
-Why: after a large overnight **gap**, no contracts trade in the gapped price zone, so a
-composite that spans it **splits into two clusters with a void between** (a bimodal
-profile). That void is real structure — a **giant unfilled LVN/gap** (a magnet/target)
-— but the composite is also now **blending two regimes**, which is exactly why a long
-lookback misleads after a big move. In that state:
-- The composite **POC and HVN/LVN bands** stay useful — they mark the real shelves in
-  each cluster and the void as a gap.
+The composite no longer blindly merges the last N sessions. Starting from the most
+recent completed RTH, it **walks backward and keeps each older session only while its
+value area still overlaps the reference by ≥ `Composite min VA overlap %`** (default
+25%), then **stops at the first session that doesn't**. So the composite **self-shortens
+after a regime break** (e.g. a selloff drops the pre-selloff sessions). The
+`sessions/rank` label tells you how deep it currently reaches.
+
+- **Composite overlap reference** — what each older session is tested against: *Most
+  recent session* (default — "sessions whose value still resembles today's"), *Previous
+  included session* (tolerates slow drift, breaks at a sharp gap), or *Running
+  composite*.
+- **Max composite RTH sessions** (default 10) — a **ceiling**, not the depth. The
+  overlap filter auto-trims within it; it only binds when the filter is off (0%) or the
+  regime has stayed coherent past the cap.
+- Set **min overlap = 0** to disable the filter (blind merge up to the max).
+
+**Reading a gapped composite:** after a large overnight **gap**, no contracts trade in
+the gapped zone, so a composite spanning it **splits into two clusters with a void
+between** (bimodal). That void is real structure — a **giant unfilled LVN/gap**
+(magnet/target). The overlap filter usually trims the pre-gap sessions away, but if you
+loosen it:
+- The composite **POC and HVN/LVN bands** stay useful — real shelves per cluster, the
+  void as a gap.
 - The composite **VAH/VAL are *not* meaningful** — a single value area dragged across a
-  void pins VAH/VAL in thin areas (often at a cluster's extreme). VAH/VAL are a
-  single-session concept; on a composite, trust the **POC + bands**.
+  void pins them in thin areas. VAH/VAL are a single-session concept; on a composite,
+  trust **POC + bands**. (CVAH/CVAL bands are on by default, but treat them as unreliable
+  when the composite spans a gap.)
 
 ---
 
@@ -126,14 +176,22 @@ lookback misleads after a big move. In that state:
 
 | Group | Key inputs |
 |---|---|
-| **Profile** | Profile source (Current Session / Composite), Composite RTH sessions (5), Value Area Volume % (65), HVN core %, full-size (NQ/ES) volume, Show additional profile alongside (Off / Current Session / Previous RTH / Previous ON / Current Composite — default Current Composite) |
-| **Histogram** | Show histogram, Volume mode (Total / Up-Down / Delta), rows, max width, Base offset, Flip horizontally, solid background panel, bar border (+ min-range gate) |
+| **Profiles** | Main Profile (Current Session / Composite), Additional Profile (Off [default] / Current Session / Previous RTH / Previous ON / Current Composite), Base offset (110) |
+| **Profile Settings (all profiles)** | Value Area Volume % (65), HVN core % of POC, Use full-size (NQ/ES) volume (on) |
+| **Composite Profile** | Max composite RTH sessions (10, a ceiling), Composite overlap reference (Most recent session), Composite min VA overlap % (25; 0 = off), Show composite profile lines (off) |
+| **Histogram** | Show histogram, Volume mode (Total / Up-Down / Delta), rows, max width, Flip horizontally, solid background panel, bar border (+ min-range gate) |
 | **Levels & Nodes** | Show POC/VAH/VAL (POC orange, VAH lime, VAL purple), HVN/LVN nodes, pivot width, HVN/LVN % thresholds, node min-range gate, colors |
+| **Prior RTH Levels** | Show prior-RTH POC/VAH/VAL (on) — last completed RTH's levels as horizontal cross-lines + labels (VAH lime, POC gray, VAL purple), line width; hidden on 1H+ charts |
 | **VA Migration** | Show POC migration read |
-| **Composite Bands** | Show bands, HVN/LVN toggles, band resolution, HVN/LVN % thresholds, Max bands each (8), Band height (auto 10 NQ / 2 ES), colors, Debug logging |
+| **Composite Bands** | HVN bands (off) / LVN bands (on) / POC band (on) / VAH-VAL bands (on), band resolution, HVN/LVN % thresholds, Max bands each (8), Band height (auto 13 NQ / 2.6 ES), colors, Debug logging |
 
 Symbol-aware "auto" defaults (via `syminfo.root`): node min-range 125 NQ / 50 ES,
-bar-border min-range 200 NQ / 80 ES, composite band height 10 NQ / 2 ES.
+bar-border min-range 200 NQ / 80 ES, composite band height 13 NQ / 2.6 ES.
+
+In **Composite** mode the bands are bound to the displayed profile's grid + node
+thresholds (so they nest 1:1 with the nodes); the Composite Bands group's *band
+resolution* and *HVN/LVN %* inputs then have no effect — they only apply when a
+non-composite profile is shown.
 
 ---
 
@@ -143,7 +201,14 @@ bar-border min-range 200 NQ / 80 ES, composite band height 10 NQ / 2 ES.
   that refreshes each RTH close. They say *where* to be interested, not *when* to
   pull the trigger. Let confluence + your own read be the filter — the human is the
   edge here, not the band.
-- Local dev has no live prices; profiles populate from TradingView's intraday data on
-  an MES1!/MNQ1! chart (full-size NQ/ES volume by default for a deeper POC).
+- **Band size is cosmetic.** A bar's height/thickness encodes nothing — a trivial thin
+  spot and a huge gap get the same bar. Read each as a *point* (rank shows strength),
+  not a measure of the zone's width.
+- **Full-size volume = institutional, by design** (not "deeper"): the micros carry more
+  contract count, but the full-size profile is the higher-notional, most-watched one.
+  Profiles populate from TradingView's intraday data on an MES1!/MNQ1! chart.
+- **Engine not re-validated since the v112 refactor.** HD shares `PBUtilsLib`'s binning
+  with VPL; VPL's alert/CSV equivalence hasn't been re-confirmed post-refactor. The
+  *prices* are real, but treat the shared engine as assumed-correct until verified.
 - Dual view caps rows per profile to stay within Pine's 500-drawing budget; widen
   Base offset so both profiles clear price.
