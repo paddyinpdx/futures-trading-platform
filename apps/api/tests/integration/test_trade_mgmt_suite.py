@@ -1202,6 +1202,35 @@ class TestUpdatePending:
         assert fake.total_broker_calls == 0, fake.calls
         assert await _trade_status(main, trade_id) == "pending"
 
+    async def test_pending_broker_recreate_stop_shows_on_dashboard(self, app):
+        """RED before fix, GREEN after: editing a pending LMT via the
+        broker-recreate path (the ManualTradeDialog always sends limit_price +
+        price_stop_loss + qty + direction together) places the new stop at the
+        broker but left exit_settings.stop_loss.price stale. The pending-list
+        read falls back to exit_settings (get_pending_trades has no sl_display
+        LATERAL), so the card re-displayed the pre-edit stop — the operator saw
+        a green toast then the original stop. The fix writes the resolved stop
+        back into exit_settings so the read-back matches what was placed."""
+        client, fake, main = app
+        r = await _open_limit_trade(client, stop=28850.00)
+        trade_id = r.json()["trade_id"]
+
+        new_stop = 28825.00
+        r = await client.patch(
+            f"/trades/{trade_id}/pending",
+            json={"limit_price": 28900.00, "price_stop_loss": new_stop},
+        )
+        assert r.status_code == 200, r.text
+        assert await _trade_status(main, trade_id) == "pending"
+
+        got = await client.get("/trades/pending")
+        assert got.status_code == 200, got.text
+        card = next(t for t in got.json()["pending_trades"] if t["id"] == trade_id)
+        assert card["stop"]["price"] == pytest.approx(new_stop), (
+            "pending card shows the pre-edit stop, not the edited one",
+            card["stop"],
+        )
+
     async def test_pending_edit_not_pending_never_reaches_broker(self, app):
         """Sad: editing an open (filled) trade via the pending endpoint → 400,
         ZERO broker calls."""
@@ -1619,6 +1648,55 @@ class TestCloseTrade:
         assert int(exits[0]["quantity"]) == 2, exits[0]
         # Trade-level P&L is computed once (not summed across duplicate rows):
         # entry 28937 → exit 28940 long = +3.0 pts, not doubled.
+        assert await _trade_pnl_points(main, trade_id) == pytest.approx(3.0)
+
+    async def test_full_close_finalizes_when_exit_orderstatus_dropped(self, app):
+        """RED before fix, GREEN after. Reproduces prod trade 33120060
+        (2026-06-25): two manual closes fired back-to-back; one exit MKT's fill
+        arrived via execDetails (ibkr_executions written) but its terminal
+        ``Filled`` orderStatus event was dropped, so the ibkr_orders mirror
+        stuck at PreSubmitted. ``closure_ready`` requires every leg's mirror to
+        be terminal, so finalize (and the stuck-closing recovery, which shares
+        the gate) deferred forever — the trade wedged in 'closing' with the
+        position actually flat at the broker.
+
+        The fill drives ``_reconcile_exit_fill``'s cum_qty>=remaining fallback,
+        which DOES call finalize — but finalize's own ``closure_ready`` re-check
+        reads the same stuck mirror and vetoes. The fix lets ``closure_ready``
+        treat a leg as terminal when a full execution covers it, so a dropped
+        terminal orderStatus can no longer wedge the close.
+
+        Models the dropped event with ``emit_order_status=False``: execDetails
+        + commission fire, but no orderStatus, so the mirror never advances."""
+        client, fake, main = app
+        trade_id = await _open_and_fill(client, fake, main, price=28937.00, quantity=2)
+        await _seed_db_price(main, "MNQ", 28940.00)
+
+        r = await client.post(f"/trades/{trade_id}/close")
+        assert r.status_code == 202, r.text
+        assert r.json()["status"] == "closing"
+
+        exit_oids = await _order_ids(main, trade_id, "exit")
+        assert exit_oids, "no exit orderId recorded"
+        # Fill via execDetails ONLY — the terminal orderStatus never arrives, so
+        # the exit leg's ibkr_orders mirror stays PreSubmitted (the prod wedge).
+        for oid in exit_oids:
+            fake.fill_order(oid, price=28940.00, emit_order_status=False)
+        assert _fake_status(fake, exit_oids[0]) != "Filled", (
+            "test setup invalid: the exit order's status must stay non-terminal "
+            "to model the dropped orderStatus event"
+        )
+
+        status = await _poll(lambda: _trade_status(main, trade_id), lambda s: s == "closed")
+        assert status == "closed", (
+            "trade wedged in 'closing': closure_ready vetoed finalize because the "
+            "exit leg's mirror stuck at PreSubmitted, even though the fill is "
+            f"recorded in ibkr_executions (status={status})"
+        )
+        exits = await _trade_exits(main, trade_id)
+        assert len(exits) == 1, f"expected exactly one exit row, got {exits}"
+        assert exits[0]["ibkr_exit_order_id"] is not None, exits[0]
+        assert int(exits[0]["quantity"]) == 2, exits[0]
         assert await _trade_pnl_points(main, trade_id) == pytest.approx(3.0)
 
     async def test_partial_close_on_bracketed_sends_partial_mkt(self, app):

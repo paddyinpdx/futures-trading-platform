@@ -2590,6 +2590,7 @@ class TestClosureReady:
         order_role: str,
         ibkr_order_id,
         mirror_status,
+        intended_quantity: int = 1,
     ) -> None:
         # Omitting both ibkr_order_id and mirror_status simulates the
         # pre-broker-ack window: intent exists, no mirror row yet.
@@ -2598,13 +2599,14 @@ class TestClosureReady:
             INSERT INTO keryx_orders (
                 id, trade_id, bracket_id, order_role, order_type,
                 intended_price, intended_quantity, tif, ibkr_order_id
-            ) VALUES ($1, $2, $3, $4, 'STP', 6000, 1, 'GTC', $5)
+            ) VALUES ($1, $2, $3, $4, 'STP', 6000, $6, 'GTC', $5)
             """,
             uuid4(),
             trade_id,
             bracket_id,
             order_role,
             ibkr_order_id,
+            intended_quantity,
         )
         if ibkr_order_id is not None and mirror_status is not None:
             await db.execute(
@@ -2860,6 +2862,107 @@ class TestClosureReady:
             "UPDATE ibkr_orders SET status = 'Filled' WHERE ibkr_order_id = $1",
             3004,
         )
+        assert await repo.closure_ready(trade_id) is True
+
+    async def _insert_execution(
+        self, db, *, trade_id, ibkr_order_id, cum_qty, quantity=None
+    ) -> None:
+        await db.execute(
+            """
+            INSERT INTO ibkr_executions (
+                keryx_trade_id, ibkr_exec_id, ibkr_order_id, ibkr_perm_id,
+                acct_number, ticker, side, quantity, price, avg_price,
+                cum_qty, exchange, executed_at
+            ) VALUES ($1, $2, $3, $4, 'DU1', 'MES', 'BOT', $5, 6000, 6000,
+                      $6, 'GLOBEX', NOW())
+            """,
+            trade_id,
+            f"exec.{ibkr_order_id}.{cum_qty}",
+            ibkr_order_id,
+            ibkr_order_id + 800000,
+            quantity if quantity is not None else cum_qty,
+            cum_qty,
+        )
+
+    @pytest.mark.asyncio
+    async def test_full_execution_overrides_stuck_exit_mirror(self, db):
+        """A full execution covering a leg makes it terminal even when its
+        ibkr_orders mirror is stuck non-terminal — IBKR dropped the leg's
+        terminal orderStatus but delivered the execDetails (prod 33120060,
+        2026-06-25). Without this, closure_ready would veto finalize forever
+        on a position that's actually flat at the broker.
+        """
+        repo = TradeRepository(db)
+        trade_id, bracket_id = await insert_open_trade_with_empty_bracket(db)
+
+        for role, oid, status in [
+            ("entry", 4001, "Filled"),
+            ("stop_loss", 4002, "Cancelled"),
+            ("take_profit", 4003, "Cancelled"),
+        ]:
+            await self._insert_bracket_leg(
+                db,
+                trade_id=trade_id,
+                bracket_id=bracket_id,
+                order_role=role,
+                ibkr_order_id=oid,
+                mirror_status=status,
+            )
+
+        # Exit MKT (1 contract) whose mirror stuck at PreSubmitted.
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="exit",
+            ibkr_order_id=4004,
+            mirror_status="PreSubmitted",
+        )
+        assert await repo.closure_ready(trade_id) is False
+
+        # The execDetails that DID arrive: cum_qty=1 covers the 1-contract leg.
+        await self._insert_execution(db, trade_id=trade_id, ibkr_order_id=4004, cum_qty=1)
+        assert await repo.closure_ready(trade_id) is True
+
+    @pytest.mark.asyncio
+    async def test_partial_execution_does_not_override_stuck_mirror(self, db):
+        """A partial execution (cum_qty < intended) must NOT rescue a stuck
+        mirror — the order isn't actually done, and finalizing would book a
+        close while the broker still holds contracts. Preserves multi-contract
+        safety.
+        """
+        repo = TradeRepository(db)
+        trade_id, bracket_id = await insert_open_trade_with_empty_bracket(db)
+
+        for role, oid, status in [
+            ("entry", 5001, "Filled"),
+            ("stop_loss", 5002, "Cancelled"),
+            ("take_profit", 5003, "Cancelled"),
+        ]:
+            await self._insert_bracket_leg(
+                db,
+                trade_id=trade_id,
+                bracket_id=bracket_id,
+                order_role=role,
+                ibkr_order_id=oid,
+                mirror_status=status,
+            )
+
+        # Exit MKT for 2 contracts, mirror stuck, only 1 filled so far.
+        await self._insert_bracket_leg(
+            db,
+            trade_id=trade_id,
+            bracket_id=bracket_id,
+            order_role="exit",
+            ibkr_order_id=5004,
+            mirror_status="Submitted",
+            intended_quantity=2,
+        )
+        await self._insert_execution(db, trade_id=trade_id, ibkr_order_id=5004, cum_qty=1)
+        assert await repo.closure_ready(trade_id) is False
+
+        # Second contract fills (cum_qty=2 == intended) → now terminal.
+        await self._insert_execution(db, trade_id=trade_id, ibkr_order_id=5004, cum_qty=2)
         assert await repo.closure_ready(trade_id) is True
 
 

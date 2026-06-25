@@ -601,6 +601,7 @@ class FakeIB:
         commission: float = 0.85,
         realized_pnl: float = 0.0,
         emit_commission: bool = True,
+        emit_order_status: bool = True,
     ) -> None:
         """Simulate IBKR filling an order at ``price``.
 
@@ -615,6 +616,14 @@ class FakeIB:
         realizedPNL both 0.0, as on a real fill whose report never arrives) and
         no commission event follows, so the execution row keeps 0 commission/
         realized_pnl (cf. prod trade cc593d7c's exec 1027).
+
+        ``emit_order_status=False`` models IBKR dropping the terminal
+        orderStatus event for a fill: execDetails still fires (so the execution
+        lands in ibkr_executions), but the order's status is left at its
+        pre-fill (alive) value, so the ibkr_orders mirror never advances past
+        PreSubmitted (cf. prod trades 33120060 / beee1aa5, where a stuck mirror
+        wedged closure_ready). The position is still flattened — the broker
+        truly filled; only the status event was lost.
         """
         ib_trade = self._trades.get(int(order_id))
         if ib_trade is None:
@@ -623,10 +632,13 @@ class FakeIB:
             return  # idempotent — already terminal
 
         fill_qty = float(qty) if qty is not None else float(ib_trade.order.totalQuantity)
-        ib_trade.orderStatus.status = "Filled"
-        ib_trade.orderStatus.filled = fill_qty
-        ib_trade.orderStatus.remaining = max(0.0, float(ib_trade.order.totalQuantity) - fill_qty)
-        ib_trade.orderStatus.avgFillPrice = price
+        if emit_order_status:
+            ib_trade.orderStatus.status = "Filled"
+            ib_trade.orderStatus.filled = fill_qty
+            ib_trade.orderStatus.remaining = max(
+                0.0, float(ib_trade.order.totalQuantity) - fill_qty
+            )
+            ib_trade.orderStatus.avgFillPrice = price
 
         execution = Execution(
             execId=f"fake.{order_id}.{int(time.time() * 1000)}",
@@ -661,7 +673,8 @@ class FakeIB:
         self._apply_fill_to_position(ib_trade.contract, ib_trade.order.action, fill_qty, price)
 
         # Emit in the order ib_async does: orderStatus, then exec, then commission.
-        self.orderStatusEvent.emit(ib_trade)
+        if emit_order_status:
+            self.orderStatusEvent.emit(ib_trade)
         self.execDetailsEvent.emit(ib_trade, fill)
         if emit_commission:
             self.commissionReportEvent.emit(ib_trade, fill, report)

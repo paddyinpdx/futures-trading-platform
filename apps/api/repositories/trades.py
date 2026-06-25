@@ -784,10 +784,22 @@ class TradeRepository(BaseRepository):
     async def closure_ready(self, trade_id: UUID) -> bool:
         """Return True iff every bracket leg of the trade is terminal at IBKR.
 
+        A leg counts as terminal when EITHER its `ibkr_orders` mirror shows a
+        terminal status, OR a full execution covering its intended quantity has
+        landed in `ibkr_executions`. The execution fallback matters because
+        IBKR can drop a fill's terminal `Filled` orderStatus event (the mirror
+        sticks at PreSubmitted) while still delivering the execDetails — the
+        2026-06-25 trade 33120060 / 2026-06-18 beee1aa5 wedge, where the
+        position was flat at the broker but the stuck mirror made this check
+        veto finalize forever. cumQty is the broker's running fill total, so
+        `MAX(cum_qty) >= intended_quantity` means the order is genuinely done;
+        a partial fill (cumQty < intended) is not rescued, preserving
+        multi-contract safety.
+
         A `keryx_orders` row with `ibkr_order_id IS NULL` (intent recorded
-        pre-broker-ack) joins to no mirror row — `COALESCE` substitutes a
-        sentinel that's not in the terminal set, so the check correctly
-        fails during the placement window.
+        pre-broker-ack) joins to no mirror row and no executions — `COALESCE`
+        substitutes a sentinel that's not in the terminal set, so the check
+        correctly fails during the placement window.
 
         Returns False when the trade has no bracket-role `keryx_orders` rows
         (`bool_and` over an empty set is NULL). Callers should not invoke
@@ -798,10 +810,19 @@ class TradeRepository(BaseRepository):
             f"""
             SELECT bool_and(
                 COALESCE(io.status, 'NoBrokerOrder') = ANY({IBKR_TERMINAL_ORDER_STATUSES_SQL})
+                OR (
+                    ko.ibkr_order_id IS NOT NULL
+                    AND ex.filled_qty >= ko.intended_quantity
+                )
             )
             FROM keryx_orders ko
             LEFT JOIN ibkr_orders io
                 ON io.ibkr_order_id = ko.ibkr_order_id
+            LEFT JOIN LATERAL (
+                SELECT COALESCE(MAX(cum_qty), 0) AS filled_qty
+                FROM ibkr_executions
+                WHERE ibkr_order_id = ko.ibkr_order_id
+            ) ex ON true
             WHERE ko.trade_id = $1
               AND ko.order_role IN ('entry', 'stop_loss', 'take_profit', 'exit')
             """,

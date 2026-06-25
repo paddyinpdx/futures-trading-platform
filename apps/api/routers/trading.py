@@ -1515,6 +1515,19 @@ async def update_pending_trade(
                 ),
             )
 
+        # When the operator changed the stop, persist it back into exit_settings
+        # so the durable source of stop intent stays in lockstep with what was
+        # just placed at the broker. Without this the pending-list read (which
+        # falls back to exit_settings.stop_loss.price — get_pending_trades has
+        # no sl_display LATERAL) re-displays the pre-edit stop, and a later
+        # edit's carry-forward default reads the stale value. A carry-forward
+        # (price_stop_loss=None) already resolved stop_loss_price *from*
+        # exit_settings, so writing it back would be a no-op.
+        if body.price_stop_loss is not None:
+            await repos.trades.update_exit_settings_prices(
+                trade_uuid, stop_loss_price=float(stop_loss_price)
+            )
+
         updated_trade = await repos.trades.get_trade_by_id(trade_uuid)
         if not updated_trade:
             raise TradeNotFoundError(str(trade_uuid))
