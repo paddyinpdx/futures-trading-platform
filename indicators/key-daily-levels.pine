@@ -25,6 +25,8 @@ var input_rth_high_lows_to_show = input.int(3, "Number of RTH Highs/Lows to Show
 
 grp_gaps = "Gap Tracking"
 var input_show_gap_box = input.bool(true, "Show Gap Fill Boxes", group=grp_gaps)
+var input_show_gap_label = input.bool(false, "Show Gap Direction Labels", group=grp_gaps, tooltip="Show the 'GAP UP'/'GAP DOWN' label (date + points) on each gap box. Independent of the gap box itself and of the gap fib retrace label.")
+var input_show_gap_fib = input.bool(true, "Show Most Recent Gap Fib Label", group=grp_gaps, tooltip="Show the 50% retrace fib label and line for the most recent unfilled gap until it fills or you toggle this off. Renders on all timeframes (including 1H+) and across sessions.")
 var input_historical_gap_days = input.int(20, "Max Unfilled Gaps to Track", minval=1, maxval=50, group=grp_gaps)
 
 var bool rthLevelsSent = false
@@ -73,8 +75,8 @@ is_asleep = is_asleep()
 is_futures = utils.is_futures()
 is_settlement_time = utils.is_settlement_time()
 // HTF chart guard — on 1H+ timeframes, hide all horizontal lines and most labels for
-// a clean swing-trading view. Session-boundary backgrounds and a small set of Prev RTH
-// labels (High/Low/HB) are kept.
+// a clean swing-trading view. Session-boundary backgrounds, a small set of Prev RTH
+// labels (High/Low/HB), and gap boxes + the most-recent-gap fib are kept.
 is_htf_chart = timeframe.in_seconds() >= 3600
 
 // Background default colors
@@ -225,22 +227,26 @@ if new_rth
             array.unshift(gapFilled, false)
             array.unshift(gapBars, bar_index)
 
-            // Draw gap box
-            if input_show_gap_box and not is_htf_chart
+            // Gap box and direction label are independently toggled; box_top/
+            // box_bottom are shared (the label sits at their midpoint).
+            box_top = todayGapDirection == "up" ? open : todayGapFillPrice
+            box_bottom = todayGapDirection == "up" ? todayGapFillPrice : open
+
+            if input_show_gap_box
                 gap_color = color.new(color.gray, 85)
                 border_clr = color.new(color.gray, 100)
-                box_top = todayGapDirection == "up" ? open : todayGapFillPrice
-                box_bottom = todayGapDirection == "up" ? todayGapFillPrice : open
                 array.unshift(gapBoxes, box.new(bar_index, box_top, bar_index, box_bottom, bgcolor = gap_color, border_color = border_clr, border_width = 1, extend = extend.right))
+            else
+                array.unshift(gapBoxes, box(na))
 
-                // Label with date/direction/distance
+            // Label with date/direction/distance ("GAP UP"/"GAP DOWN")
+            if input_show_gap_label
                 gap_date = str.format("{0}-{1}-{2}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00"), str.tostring(year(time, time_zone)))
                 gap_text = str.format("{0} GAP {1} ({2} pts)", gap_date, str.upper(todayGapDirection), str.tostring(todayGapDistance, "#.##"))
                 gap_label_y = (box_top + box_bottom) / 2
                 gap_label_color = todayGapDirection == "up" ? color.green : color.red
-                array.unshift(gapLabels, label.new(bar_index + 25, gap_label_y, text = gap_text, style = label.style_label_left, color = color.new(gap_label_color, 70), textcolor = color.white, size = size.small))
+                array.unshift(gapLabels, label.new(bar_index + 23, gap_label_y, text = gap_text, style = label.style_label_left, color = color.new(gap_label_color, 70), textcolor = color.white, size = size.small))
             else
-                array.unshift(gapBoxes, box(na))
                 array.unshift(gapLabels, label(na))
 
             // Trim arrays if exceeding max
@@ -378,7 +384,7 @@ if is_rth and (timeframe.isseconds or timeframe.isminutes)
         for i = 0 to array.size(gapLabels) - 1
             gap_lbl = array.get(gapLabels, i)
             if not na(gap_lbl) and not array.get(gapFilled, i)
-                label.set_x(gap_lbl, bar_index + 25)
+                label.set_x(gap_lbl, bar_index + 23)
 
 if is_initial_balance_period and (timeframe.isseconds or timeframe.isminutes)
     ib.high_curr := math.max(high, nz(ib.high_curr, high))
@@ -496,9 +502,9 @@ if barstate.islast
     var ib_high_breached = false
     var ib_low_breached = false
     if input_show_initial_balance_period and is_rth and is_futures and not is_htf_chart
-        utils.update_label(ib_high_label, ib.high_curr, "IB High")
+        utils.update_label(ib_high_label, ib.high_curr, "IB High", offset = 23)
         utils.update_label(ib_hb_label, ib.hb_curr, "IB HB", offset = 23)
-        utils.update_label(ib_low_label, ib.low_curr, "IB Low")
+        utils.update_label(ib_low_label, ib.low_curr, "IB Low", offset = 23)
 
         if not ib_high_breached
             ib_high_breached := price_exceeded_percent(rth.high_curr, ib.high_curr, true, ib_high_low_breach_threshold)
@@ -508,10 +514,10 @@ if barstate.islast
         emphasize_possible_hod_lod = (_hour_tz == 7 and _minute_tz >= 30) or _hour_tz >= 8
         if emphasize_possible_hod_lod
             if not ib_high_breached
-                utils.update_label(ib_high_label, ib.high_curr, str.format("IB High{0}", emphasize_possible_hod_lod ? " (HOD?)" : ""), bold = emphasize_possible_hod_lod, offset = 1)
+                utils.update_label(ib_high_label, ib.high_curr, str.format("IB High{0}", emphasize_possible_hod_lod ? " (HOD?)" : ""), bold = emphasize_possible_hod_lod, offset = 23)
                 utils.emphasize_label(ib_high_label, initial_balance_color, color.black)
             if not ib_low_breached
-                utils.update_label(ib_low_label, ib.low_curr, str.format("IB Low{0}", emphasize_possible_hod_lod ? " (LOD?)" : ""), bold = emphasize_possible_hod_lod, offset = 1)
+                utils.update_label(ib_low_label, ib.low_curr, str.format("IB Low{0}", emphasize_possible_hod_lod ? " (LOD?)" : ""), bold = emphasize_possible_hod_lod, offset = 23)
                 utils.emphasize_label(ib_low_label, initial_balance_color, color.black)
 
     else
@@ -527,14 +533,14 @@ if barstate.islast
         utils.update_label(rth_prev_close_label, (rth[1]).close_final, "Prev RTH Close", offset = 23)
     else
         rth_prev_close_label.delete()
-    utils.update_label(rth_prev_high_label, (rth[1]).high_final, "Prev RTH High", offset = 1)
+    utils.update_label(rth_prev_high_label, (rth[1]).high_final, "Prev RTH High", offset = 23)
     utils.emphasize_label(rth_prev_high_label, high_color)
-    utils.update_label(rth_prev_low_label, (rth[1]).low_final, "Prev RTH Low", offset = 1)
+    utils.update_label(rth_prev_low_label, (rth[1]).low_final, "Prev RTH Low", offset = 23)
     utils.emphasize_label(rth_prev_low_label, low_color)
-    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB", offset = 1)
+    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB", offset = 23)
     utils.emphasize_label(rth_prev_hb_label, hb_color)
     if not is_htf_chart
-        utils.update_label(rth_prev_settlement_label, (rth[1]).settlement, "Prev Settlement", offset = 1)
+        utils.update_label(rth_prev_settlement_label, (rth[1]).settlement, "Prev Settlement", offset = 23)
         utils.emphasize_label(rth_prev_settlement_label, settlement_color)
     else
         rth_prev_settlement_label.delete()
@@ -543,12 +549,12 @@ if barstate.islast
     var rth_curr_open_label = utils.create_label(rth.open, color = color.new(open_color, 50))
 
     if input_show_rth_opens and not is_htf_chart
-        utils.update_label(rth_curr_open_label, rth.open, "RTH Open")
+        utils.update_label(rth_curr_open_label, rth.open, "RTH Open", offset = 23)
     else
         rth_curr_open_label.delete()
 
     if show_hb and is_rth
-        utils.update_label(rth_curr_hb_label, rth.hb_curr, "Developing HB", offset = 1)
+        utils.update_label(rth_curr_hb_label, rth.hb_curr, "Developing HB", offset = 23)
         utils.emphasize_label(rth_curr_hb_label, color.new(hb_color, 60), _textcolor = color.black)
     else
         rth_curr_hb_label.delete()
@@ -573,19 +579,24 @@ if barstate.islast
         utils.update_label(on_hb_label, on.hb_curr, "ON HB", offset = 23)
         utils.emphasize_label(on_hb_label, color.new(hb_color, 30), color.black)
 
-    // Gap 50% midline for today's unfilled gap — the price halfway between today's
-    // RTH open and the fill target. Drawn through the entire gap (anchored at the RTH
-    // start, extending right) at width 2, with an ON-Low-styled label offset to the
-    // right, one size larger, in gray/black.
+    // Gap 50% midline for the most recent unfilled gap — the price halfway between the
+    // gap's open and its fill target. Anchored at the gap's origin bar, extending right
+    // at width 2, with a gray/black label offset to the right, one size larger. Driven by
+    // the "Show Most Recent Gap Fib Label" toggle; rendered on all timeframes (including
+    // 1H+) and across sessions until the gap fills or the toggle is turned off.
     var gap_fib_50_label = utils.create_label(na, color.gray)
     var gap_fib_50_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, extend = extend.right, color = color.gray, width = 2)
 
-    today_gap_unfilled = array.size(gapFilled) > 0 and not array.get(gapFilled, 0)
-    if todayGapDirection != "none" and not na(todayGapDistance) and is_rth and today_gap_unfilled and not is_htf_chart
-        gap_sign = todayGapDirection == "up" ? -1.0 : 1.0
-        fib_gap_50 = rth.open + gap_sign * 0.5 * todayGapDistance
+    most_recent_gap_unfilled = array.size(gapFilled) > 0 and not array.get(gapFilled, 0)
+    if input_show_gap_fib and most_recent_gap_unfilled
+        gap_dir = array.get(gapDirections, 0)
+        gap_fill = array.get(gapFillPrices, 0)
+        gap_dist = array.get(gapDistances, 0)
+        gap_origin_bar = array.get(gapBars, 0)
+        gap_open = gap_dir == "up" ? gap_fill + gap_dist : gap_fill - gap_dist
+        fib_gap_50 = (gap_open + gap_fill) / 2
 
-        gap_pct_str = str.tostring(todayGapDistance / todayGapFillPrice * 100, "#.##")
+        gap_pct_str = str.tostring(gap_dist / gap_fill * 100, "#.##")
 
         gap_fib_tooltip = "Gap Rules:\n1. No early correction = go with the gap (continuation likely).\n2. Big gaps often don't fill day 1, or fill only partially.\n3. After a fill, if value can't at least overlap prior range, odds rise for a late-day move in the gap direction.\n4. Monitor mid-morning gap acceptance, POC location, etc.; expect continuation if acceptance is evident."
 
@@ -594,7 +605,7 @@ if barstate.islast
         gap_fib_50_label.set_size(size.normal)
         gap_fib_50_label.set_tooltip(gap_fib_tooltip)
 
-        line.set_xy1(gap_fib_50_line, rth.bar_index_start, fib_gap_50)
+        line.set_xy1(gap_fib_50_line, gap_origin_bar, fib_gap_50)
         line.set_xy2(gap_fib_50_line, bar_index, fib_gap_50)
     else
         gap_fib_50_label.delete()
@@ -612,6 +623,17 @@ if barstate.islast
             if not na(historical_rth.low_final) and na(historical_rth.label_low) and i > 0  // Skip historical_rth[1] as it already has a line and label
                 historical_rth.label_low := create_historical_high_low_label(historical_rth.low_final, str.format("{0} RTH Low {1}d ago", str.tostring(historical_rth.low_final, format.mintick), str.tostring(i + 1)), color.new(low_color, 70))
                 historical_rth.line_low := create_historical_high_low_line(historical_rth.low_final, historical_rth.bar_index_low, low_color, 2)
+
+            // Track the right edge at +23 each bar (matching VPL's Prev RTH VAL),
+            // moving the level line's right end with the label so they stay attached.
+            if not na(historical_rth.label_high)
+                label.set_x(historical_rth.label_high, bar_index + 23)
+                if not na(historical_rth.line_high)
+                    line.set_x2(historical_rth.line_high, bar_index + 23)
+            if not na(historical_rth.label_low)
+                label.set_x(historical_rth.label_low, bar_index + 23)
+                if not na(historical_rth.line_low)
+                    line.set_x2(historical_rth.line_low, bar_index + 23)
 
 rth.bar_index_curr += 1
 
