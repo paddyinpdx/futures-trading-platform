@@ -50,12 +50,13 @@ VOICE_BULLISH = "Ruth"
 VOICE_BEARISH = "Matthew"
 
 # How to speak acronyms
-# - Value is None: speak as a word ("VWAP" → "vwap")
+# - Value is None: pass through unchanged (Polly says it as one word)
 # - Value is str: expand to phrase ("VAH" → "Value Area High")
 # - Not in dict: spell out ("EMA" → "E M A")
 ACRONYM_SPEECH = {
-    # Speak as words
-    "VWAP": None,
+    # Phonetic respelling: "vee wap" (V as a letter, "wap" rhyming with "snap"),
+    # not the one-word "vwap" Polly produces from the literal acronym.
+    "VWAP": "vee wap",
     # Spell out letter by letter
     "POC": "P O C",
     "EMA": "E M A",

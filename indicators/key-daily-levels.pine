@@ -716,16 +716,6 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
     utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "prior_rth_low", nz(rth.low_final, 0), "Prior RTH Low")
     utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "prior_halfback", nz(rth.hb_final, 0), "Prior Halfback")
 
-    // Webhook alert — RTH structural levels
-    rthMsg = "KDL|" + syminfo.ticker
-    rthMsg += "|prior_rth_close:" + str.tostring(nz(rth.close_final, 0))
-    rthMsg += "|settlement:" + str.tostring(nz(rth.settlement, 0))
-    rthMsg += "|prior_rth_high:" + str.tostring(nz(rth.high_final, 0))
-    rthMsg += "|prior_rth_low:" + str.tostring(nz(rth.low_final, 0))
-    rthMsg += "|prior_halfback:" + str.tostring(nz(rth.hb_final, 0))
-
-    alert(rthMsg, alert.freq_once_per_bar)
-
 // ON Levels + Gap — sent at first confirmed RTH bar (~6:35 AM PT next morning)
 if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_rth and not onLevelsSent
     onLevelsSent := true
@@ -734,15 +724,41 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
     utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "on_high", nz(on.high_curr, 0), "ON High")
     utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "on_low", nz(on.low_curr, 0), "ON Low")
 
-    // Webhook alert — ON session levels + gap data
-    onMsg = "KDL|" + syminfo.ticker
-    onMsg += "|on_high:" + str.tostring(nz(on.high_curr, 0))
-    onMsg += "|on_low:" + str.tostring(nz(on.low_curr, 0))
+// ============================================================================
+// KEY-LEVEL APPROACH ALERTS (5m/15m only) — human-readable, once per session
+// ============================================================================
+// Fire once per session when price first comes within `approach_pts` of a key
+// level. Prior RTH high/low are watched across ON + RTH; ON high/low only during
+// RTH (after the overnight session finalizes). (rth[1]).*_final mirrors the
+// "Prev RTH High/Low" plots — the last finalized prior-RTH extremes.
+approach_pts_input = input.float(0.0, "Approach distance (pts, 0 = auto by symbol)", minval=0, group="ALERTS",
+     tooltip="How close price must get to a key level to fire an 'approaching' alert. 0 = auto: 3 pts for NQ/MNQ, 1 pt for ES/MES.")
+approach_pts = approach_pts_input > 0 ? approach_pts_input : (str.contains(syminfo.root, "NQ") ? 3.0 : 1.0)
 
-    // Append gap data if today has a gap
-    if todayGapDirection != "none" and not na(todayGapDistance)
-        onMsg += "|gap:" + str.tostring(todayGapDistance, "#.##")
-        onMsg += "|gapfill:" + str.tostring(todayGapFillPrice, "#.##")
-        onMsg += "|gapdir:" + todayGapDirection
+prior_rth_high = not na(rth[1]) ? (rth[1]).high_final : na
+prior_rth_low = not na(rth[1]) ? (rth[1]).low_final : na
 
-    alert(onMsg, alert.freq_once_per_bar)
+var bool x_prh_sent = false
+var bool x_prl_sent = false
+var bool x_onh_sent = false
+var bool x_onl_sent = false
+if new_on or new_rth
+    x_prh_sent := false
+    x_prl_sent := false
+    x_onh_sent := false
+    x_onl_sent := false
+
+near(float lvl) => not na(lvl) and math.abs(close - lvl) <= approach_pts
+if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed
+    if near(prior_rth_high) and not x_prh_sent
+        alert(syminfo.root + " approaching prior RTH high", alert.freq_once_per_bar)
+        x_prh_sent := true
+    if near(prior_rth_low) and not x_prl_sent
+        alert(syminfo.root + " approaching prior RTH low", alert.freq_once_per_bar)
+        x_prl_sent := true
+    if is_rth and near(on.high_curr) and not x_onh_sent
+        alert(syminfo.root + " approaching ON high", alert.freq_once_per_bar)
+        x_onh_sent := true
+    if is_rth and near(on.low_curr) and not x_onl_sent
+        alert(syminfo.root + " approaching ON low", alert.freq_once_per_bar)
+        x_onl_sent := true

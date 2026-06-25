@@ -111,8 +111,8 @@ kUturnLookback     = input.int(4, "Max Lookback Bars", minval=2, maxval=5, group
      tooltip="How far back the target bar may sit (= max middle bars + 1). E is always lookback 1 (no middle bars).")
 kUturnConsolPct    = input.float(35.0, "Max Middle-Bar Body % (vs target range)", minval=5.0, maxval=50.0, step=5.0, group="U-Turn — Shape",
      tooltip="Each middle bar's body must be ≤ this % of the target RANGE. Keeps the dip shallow. Rejection logs gate 'mid_body'.")
-kUturnMaxMidBody   = input.float(0.15, "Max Middle Body / Target Body", minval=0.05, maxval=1.0, step=0.05, group="U-Turn — Shape",
-     tooltip="Each middle bar's body must be ≤ this fraction of the target BODY (a second, body-relative middle cap — tighter than the range-based one above). 0.15 = middle ≤ 15% of target body. Rejection logs gate 'mid_body_ratio'.")
+kUturnMaxMidBody   = input.float(0.35, "Max Middle Body / Target Body", minval=0.05, maxval=1.0, step=0.05, group="U-Turn — Shape",
+     tooltip="Each middle bar's body must be ≤ this fraction of the target BODY (a second, body-relative middle cap that backstops the range-based one above). 0.35 = middle ≤ 35% of target body. Kept loose by default because a body-relative cap bites pathologically when the initial impulse candle is small (15% of a 6-pt body is <1pt — any real pause bar exceeds it), which wrongly killed two-small-middle U-Turns; the range-based cap above is the primary middle-smallness gate. Rejection logs gate 'mid_body_ratio'.")
 kUturnMidWickSlack = input.float(20.0, "Middle-Bar Wick Slack %", minval=0.0, maxval=100.0, step=5.0, group="U-Turn — Shape",
      tooltip="Middle bars' wicks may pierce target.open by up to this % of target body. 0 = strict (no pierce). Rejection logs gate 'mid_wick'.")
 kUturnMinFinalBody = input.float(0.75, "Min Final Body / Target Body", minval=0.10, maxval=1.0, step=0.05, group="U-Turn — Shape",

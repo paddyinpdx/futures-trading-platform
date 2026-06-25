@@ -98,7 +98,7 @@ plot(show_ltf_mas ? sma_1m_200 : na, title=sma_1m_200_title, color=sma_1m_200_co
 
 if show_ltf_mas
     var sma_1m_200_label = utils.create_label(sma_1m_200, color = color.maroon)
-    utils.update_label(sma_1m_200_label, sma_1m_200, sma_1m_200_title, offset = 1, bold = true)
+    utils.update_label(sma_1m_200_label, sma_1m_200, sma_1m_200_title, offset = 23, bold = true)
     utils.emphasize_label(sma_1m_200_label, color.yellow, color.green)
 
 ema_5m_8_title = "5m 8 EMA"
@@ -123,6 +123,119 @@ plot(show_ltf_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color
 if show_ltf_mas
     var ema_5m_21_label = utils.create_label(ema_5m_21, color = ema_5m_21_color)
     utils.update_label(ema_5m_21_label, ema_5m_21, ema_5m_21_title, offset = 23)
+
+// ============================================================================
+// 5m 8/21 EMA CROSS — chart markers, TTS alert, and strong-trend warning.
+// Gated on show_ltf_mas — the same gate as the 5m 8/21 EMA lines — so it renders
+// wherever those lines do (1m/5m/15m/30m). On a 5m chart the cross is the true 5m
+// 8/21 EMA cross; off-5m it's their 1m-smoothed proxy (so timing can drift a bar
+// from the literal 5m cross — the "5m cross" wording still refers to the same EMAs).
+// ============================================================================
+group_cross = "5m 8/21 Cross & Trend Warning"
+input_show_cross_markers = input.bool(true, "Show Cross Markers (🌟/💀)", group=group_cross,
+     tooltip="Plot 🌟 below a golden cross (8 EMA crossing above 21) and 💀 above a death cross (8 below 21) on the 5m chart.")
+input_cross_tts = input.bool(true, "Send 5m Cross TTS Alert", group=group_cross,
+     tooltip="Fire a plain-text manual alert ('5m golden/death cross on TICKER at PRICE') that Keryx speaks via TTS. Not stored — TTS only. Requires the 'tts_manual_alerts' toggle on in Keryx.")
+cross_cooldown = input.int(5, "Cross Cooldown (bars)", minval=0, group=group_cross,
+     tooltip="Suppress a new 8/21 cross — marker, TTS alert, and trend-warning regime — within this many bars of the last cross that fired. Filters whipsaws when the 8 and 21 EMAs chop across each other. 0 = no cooldown.")
+input_show_trend_warn = input.bool(true, "Show Strong-Trend Warning Label", group=group_cross,
+     tooltip="After a cross, once the 21 EMA's slope turns steep, post a 'strong trend' warning anchored to the candle that closed when steepness was detected (below in an uptrend, above in a downtrend). It stays until the opposite cross.")
+slope_warn_len = input.int(3, "Trend Slope Lookback (bars)", minval=1, group=group_cross,
+     tooltip="Bars over which the 21 EMA's slope is measured for the 'steep' test. Shorter reacts faster to a sharp move (fires sooner) but is noisier; longer is smoother but lags. 3 = ~15 min on a 5m chart.")
+slope_warn_deg = input.float(8.0, "Steep Slope Threshold (°)", minval=0.0, maxval=90.0, step=1.0, group=group_cross,
+     tooltip="How steeply the 21 EMA must tilt to call the trend 'strong'. ATR-normalized angle: 45° = the EMA moving one ATR per bar. The 21 EMA is smoothed so it rarely exceeds ~15-20° even in strong trends — tune on-chart to taste. Higher = only steeper trends warn.")
+input_trend_debug = input.bool(false, "Debug: Strong-Trend readout + logs", group=group_cross,
+     tooltip="Diagnostics for the strong-trend warning: a last-bar on-chart readout of every gate, plus a Pine Logs entry on each regime/steepness transition (open the Pine 'Logs' tab to read them).")
+
+crossover_yval = (ema_5m_8 + ema_5m_21) / 2
+// Evaluate the raw crosses every bar (don't bury ta.* behind a short-circuit),
+// then gate on the cooldown measured from the last cross that actually fired.
+var int last_cross_bar = na
+raw_golden_cross = ta.crossover(ema_5m_8, ema_5m_21)
+raw_death_cross  = ta.crossunder(ema_5m_8, ema_5m_21)
+cross_cooldown_ok = na(last_cross_bar) or (bar_index - last_cross_bar) >= cross_cooldown
+golden_cross = show_ltf_mas and cross_cooldown_ok and raw_golden_cross
+death_cross  = show_ltf_mas and cross_cooldown_ok and raw_death_cross
+
+plotshape(input_show_cross_markers and golden_cross ? crossover_yval - 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text="🌟", title="Golden Cross")
+plotshape(input_show_cross_markers and death_cross  ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text="💀", title="Death Cross")
+
+if input_cross_tts and (golden_cross or death_cross) and barstate.isconfirmed
+    cross_word = golden_cross ? "golden" : "death"
+    cross_msg = "5m " + cross_word + " cross on " + syminfo.root + " at " + str.tostring(close, format.mintick)
+    alert(cross_msg, alert.freq_once_per_bar)
+
+// Stamp the last fired cross for the marker/TTS cooldown. The trend-warning regime
+// below is independent of this — it reads the live 8/21 alignment, not cross events.
+if (golden_cross or death_cross) and barstate.isconfirmed
+    last_cross_bar := bar_index
+
+// Strong-trend warning — fires when the 5m trend is steep. Computed in the 5m FRAME
+// (request.security) so it's identical on any chart TF: the slope angle and the 8°
+// threshold mean the same thing on 1m/5m/15m, and the label lands at the same moment
+// everywhere. On a sub-5m chart it updates at 5m-bar closes (correct for a "5m trend").
+// Regime = current 5m 8-vs-21 alignment (8 below 21 = down), NOT a latched cross event,
+// so an already-aligned trend still warns; the latch resets when the alignment flips
+// (the 5m 8/21 cross). Steepness = ATR-normalized angle of the 5m 21 EMA over the lookback.
+f_trend_5m() =>
+    e8  = ta.ema(close, 8)
+    e21 = ta.ema(close, 21)
+    sl  = (e21 - e21[slope_warn_len]) / slope_warn_len
+    a   = ta.atr(14)
+    [e8, e21, sl, a]
+[t5_ema8, t5_ema21, t5_slope, t5_atr] = request.security(syminfo.tickerid, "5", f_trend_5m(), barmerge.gaps_off, barmerge.lookahead_off)
+
+var label trend_warn_label = na
+var bool  trend_warn_shown = false
+var bool  trend_steep_prev = false
+trend_regime = (na(t5_ema8) or na(t5_ema21)) ? 0 : (t5_ema8 < t5_ema21 ? -1 : 1)
+trend_slope_deg = (na(t5_atr) or t5_atr == 0 or na(t5_slope)) ? 0.0 : math.atan(t5_slope / t5_atr) * 180.0 / math.pi
+
+if show_ltf_mas and barstate.isconfirmed
+    if trend_regime != trend_regime[1]   // alignment flipped = the 8/21 cross
+        if not na(trend_warn_label)
+            label.delete(trend_warn_label)
+            trend_warn_label := na
+        trend_warn_shown := false
+    steep_now = trend_regime == 1 ? trend_slope_deg >= slope_warn_deg : trend_regime == -1 ? trend_slope_deg <= -slope_warn_deg : false
+    if input_show_trend_warn and steep_now and not trend_warn_shown and trend_regime != 0
+        is_uptrend = trend_regime == 1
+        curve = is_uptrend ? "upcurved" : "downcurved"
+        prev_trend = is_uptrend ? "downtrend" : "uptrend"
+        tip = "1. Beware of buying what look like pullbacks for the previous " + prev_trend + ". Price should at least reclaim a flat/" + curve + " 8 ema. Watch for EMA tag rug pulls.\n\n2. Consider taking 8/21 EMA tag trades with the strong trend. Watch for reversals, including from 21 EMA after it seems like 8 EMA is secure."
+        trend_warn_label := label.new(bar_index, na, "🚨 Strong 5m Trend ℹ️", yloc = is_uptrend ? yloc.belowbar : yloc.abovebar, style = is_uptrend ? label.style_label_up : label.style_label_down, color = is_uptrend ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.normal, tooltip = tip)
+        trend_warn_shown := true
+    // Pine Logs: one line per regime flip or steepness change, so the exact bar each
+    // gate crosses is visible (for diagnosing timing). Open the "Logs" tab to read.
+    if input_trend_debug and (trend_regime != trend_regime[1] or steep_now != trend_steep_prev)
+        log.info(str.format("STRONGTREND {0} {1} regime={2} slope={3,number,#.#}deg thr={4,number,#.#} steep={5} shown={6} ema8={7,number,#.##} ema21={8,number,#.##}", syminfo.ticker, str.format_time(time, "MM/dd HH:mm", time_zone), trend_regime, trend_slope_deg, slope_warn_deg, steep_now, trend_warn_shown, t5_ema8, t5_ema21))
+    trend_steep_prev := steep_now
+
+// The label stays anchored to the candle where steepness was detected (placed
+// at that bar_index above) — clear it only if the toggle goes off.
+if not input_show_trend_warn and not na(trend_warn_label)
+    label.delete(trend_warn_label)
+    trend_warn_label := na
+
+// Debug readout — last-bar dump of every strong-trend gate, rendered regardless of
+// show_ltf_mas so it reveals WHICH gate is blocking (e.g. a chart TF that isn't
+// 1/5/15/30m, LTF MAs off, regime, or slope below threshold). Toggle off for normal use.
+var label trend_dbg_label = na
+if input_trend_debug and barstate.islast
+    dbg_steep = trend_regime == 1 ? trend_slope_deg >= slope_warn_deg : trend_regime == -1 ? trend_slope_deg <= -slope_warn_deg : false
+    dbg_txt = "Strong-Trend debug\n" +
+         "tf=" + timeframe.period + "  is5m=" + str.tostring(is_5m_timeframe) + "\n" +
+         "showLTF=" + str.tostring(show_ltf_mas) + "  warnOn=" + str.tostring(input_show_trend_warn) + "\n" +
+         "regime=" + str.tostring(trend_regime) + "  5m(8=" + str.tostring(t5_ema8, format.mintick) + " 21=" + str.tostring(t5_ema21, format.mintick) + ")\n" +
+         "slope=" + str.tostring(trend_slope_deg, "#.#") + "°  thresh=±" + str.tostring(slope_warn_deg, "#.#") + "°\n" +
+         "steep=" + str.tostring(dbg_steep) + "  shown=" + str.tostring(trend_warn_shown)
+    if na(trend_dbg_label)
+        trend_dbg_label := label.new(bar_index, high, dbg_txt, style = label.style_label_left, color = color.new(color.black, 15), textcolor = color.white, size = size.small)
+    label.set_xy(trend_dbg_label, bar_index, high)
+    label.set_text(trend_dbg_label, dbg_txt)
+if not input_trend_debug and not na(trend_dbg_label)
+    label.delete(trend_dbg_label)
+    trend_dbg_label := na
 
 // Calculate the 800 EMA on the 15-minute timeframe
 // This doesn't work:
@@ -166,7 +279,7 @@ plot(input_show_hourly_8ema and show_hourly_mas ? ema_hourly_8 : na, title=ema_h
 
 if input_show_hourly_8ema and show_hourly_mas
     var ema_hourly_8_label = utils.create_label(ema_hourly_8, color = ema_hourly_8_color)
-    utils.update_label(ema_hourly_8_label, ema_hourly_8, ema_hourly_8_title, bold = true, offset = 1)
+    utils.update_label(ema_hourly_8_label, ema_hourly_8, ema_hourly_8_title, bold = true, offset = 23)
     utils.emphasize_label(ema_hourly_8_label, color.new(ema_hourly_8_color, 60), color.navy)
 
 // 5 DMA - Brian Shannon / Alphatrends intermediate-term moving average.

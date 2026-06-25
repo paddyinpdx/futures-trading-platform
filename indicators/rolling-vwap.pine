@@ -33,19 +33,19 @@ var color_poly_yearly_vwap = color.olive
 var poly_buffer_size = 5
 var DAY_IN_MILLISECONDS = 23 * 60 * 60 * 1000
 
-var poly_1d_vwap_stdev_upper3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_upper, lines_buffer_size = poly_buffer_size)
-var poly_1d_vwap_stdev_upper2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_upper2, lines_buffer_size = poly_buffer_size)
-var poly_1d_vwap_stdev_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_upper1, lines_buffer_size = poly_buffer_size)
-var poly_1d_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap, lines_buffer_size = poly_buffer_size)
-var poly_1d_vwap_stdev_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_lower1, lines_buffer_size = poly_buffer_size)
-var poly_1d_vwap_stdev_lower2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_lower2, lines_buffer_size = poly_buffer_size)
-var poly_1d_vwap_stdev_lower3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_lower, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_upper3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_upper, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_upper2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_upper2, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_upper1, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_1d_vwap, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_lower1, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_lower2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_lower2, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_lower3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_lower, lines_buffer_size = poly_buffer_size)
 var poly_1d_alternate_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_alternate_vwap, lines_buffer_size = poly_buffer_size)
 var poly_weekly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
 
 var input_1d_vwap_anchor_hour = input.int(21, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
 var input_1d_alternate_vwap_anchor_hour = input.int(15, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
-var input_show_1d_alternate_vwap = input.bool(false, title = "Show 1D Alternate VWAP")
+var input_show_1d_alternate_vwap = input.bool(true, title = "Show 1D Alternate VWAP")
 var input_show_1d_vwap_deviation_lines = input.bool(true, title = "Show Main 1D VWAP Standard Deviation Lines")
 var input_stdev_multiplier1 = input.float(1.0, "Daily VWAP Std Dev Mult #1")
 var input_show_stdev_label1 = input.bool(true, "Show Std Dev Label")
@@ -62,7 +62,6 @@ log(msg) =>
 
 // Check if we're on 5m timeframe for Keryx alerts
 is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
-is_new_day_5m = timeframe.change('D') and barstate.isconfirmed and is_5m_timeframe
 is_daily_bar = timeframe.isdaily and barstate.isconfirmed
 
 // ============================================================================
@@ -252,16 +251,16 @@ if show_1d_vwap
 
     if input_show_1d_vwap_deviation_lines
         // σ labels: styled like the main VWAP label (emphasize_label → filled bg,
-        // white bold text), red (upper) / green (lower), transparency 60→45→30 as
-        // the band widens. Held overnight until 5am — parked at na (revivable; a
+        // white bold text), red (upper) / green (lower), transparency 30→45→60 as
+        // the band widens (inner bands bolder). Held overnight until 5am — parked at na (revivable; a
         // deleted label can't be restored); a per-band toggle off deletes it. The
         // σ LINES are unaffected (they draw 24h via show_dev_now / push above).
         if input_show_stdev_label1
             if show_dev_labels_now
                 utils.update_label(label_1d_vwap_upper1, price_1d_vwap_upper_dev1, "1d VWAP +1", offset = input_offset_vwap_labels ? 23 : 1)
-                utils.emphasize_label(label_1d_vwap_upper1, color.new(color_poly_1d_vwap_upper, 60))
+                utils.emphasize_label(label_1d_vwap_upper1, color.new(color_poly_1d_vwap_upper, 30))
                 utils.update_label(label_1d_vwap_lower1, price_1d_vwap_lower_dev1, "1d VWAP -1", offset = input_offset_vwap_labels ? 23 : 1)
-                utils.emphasize_label(label_1d_vwap_lower1, color.new(color_poly_1d_vwap_lower, 60))
+                utils.emphasize_label(label_1d_vwap_lower1, color.new(color_poly_1d_vwap_lower, 30))
             else
                 utils.update_label(label_1d_vwap_upper1, na, "", false)
                 utils.update_label(label_1d_vwap_lower1, na, "", false)
@@ -283,9 +282,9 @@ if show_1d_vwap
         if input_show_stdev_label3
             if show_dev_labels_now
                 utils.update_label(label_1d_vwap_upper3, price_1d_vwap_upper_dev3, "1d VWAP +3", offset = input_offset_vwap_labels ? 23 : 1)
-                utils.emphasize_label(label_1d_vwap_upper3, color.new(color_poly_1d_vwap_upper, 30))
+                utils.emphasize_label(label_1d_vwap_upper3, color.new(color_poly_1d_vwap_upper, 60))
                 utils.update_label(label_1d_vwap_lower3, price_1d_vwap_lower_dev3, "1d VWAP -3", offset = input_offset_vwap_labels ? 23 : 1)
-                utils.emphasize_label(label_1d_vwap_lower3, color.new(color_poly_1d_vwap_lower, 30))
+                utils.emphasize_label(label_1d_vwap_lower3, color.new(color_poly_1d_vwap_lower, 60))
             else
                 utils.update_label(label_1d_vwap_upper3, na, "", false)
                 utils.update_label(label_1d_vwap_lower3, na, "", false)
@@ -351,90 +350,36 @@ if (is_new_day_any_tf or is_daily_bar)
     if not na(price_yearly_vwap)
         utils.log_level(log_non_daily_csv, "All", 0, 0, "RVW", "Y", price_yearly_vwap, "Yearly VWAP")
 
-// ALERTS
+// VWAP APPROACH ALERTS — alert() calls (use one "Any alert() function call" alert)
 // ============================================================================
-// KERYX ALERTS: D/W every 5m bar, M/Q/Y once per day (5m only)
-// ============================================================================
-is_confirmed_5m = barstate.isconfirmed and is_5m_timeframe
+// Fire when price comes WITHIN a small distance of a VWAP / σ level (an
+// "approaching" heads-up) instead of on the cross itself. Each level alerts once
+// per approach and re-arms only after price backs off beyond 2× the distance
+// (hysteresis), so chop right at a line doesn't spam. σ-level approaches are muted
+// overnight until 5am (stdev_quiet_alert); the daily VWAP + W/M/Q/Y always fire.
+approach_pts_input = input.float(0.0, "Approach distance (pts, 0 = auto by symbol)", minval=0, group="ALERTS",
+     tooltip="How close price must get to a VWAP/σ level to fire an 'approaching' alert. 0 = auto: 3 pts for NQ/MNQ, 1 pt for ES/MES.")
+approach_pts = approach_pts_input > 0 ? approach_pts_input : (str.contains(syminfo.root, "NQ") ? 3.0 : 1.0)
 
-if is_confirmed_5m
-    if not na(price_1d_vwap)
-        alert("RVW|" + syminfo.ticker + "|D|" + str.tostring(price_1d_vwap), alert.freq_once_per_bar)
-    if not na(price_weekly_vwap)
-        alert("RVW|" + syminfo.ticker + "|W|" + str.tostring(price_weekly_vwap), alert.freq_once_per_bar)
-
-if (is_new_day_5m or is_daily_bar)
-    if not na(price_monthly_vwap)
-        alert("RVW|" + syminfo.ticker + "|M|" + str.tostring(price_monthly_vwap), alert.freq_once_per_bar)
-    if not na(price_quarterly_vwap)
-        alert("RVW|" + syminfo.ticker + "|Q|" + str.tostring(price_quarterly_vwap), alert.freq_once_per_bar)
-    if not na(price_yearly_vwap)
-        alert("RVW|" + syminfo.ticker + "|Y|" + str.tostring(price_yearly_vwap), alert.freq_once_per_bar)
-
-// VWAP TRANSITION ALERTS — alert() calls (use one "Any alert() function call" alert)
-// ============================================================================
-// Daily AVWAP zone: price space is split into bands by the daily VWAP and its
-// ±1/2/3σ levels. We track the last band boundary price crossed and alert ONLY when
-// price reaches a *different* level — so chop across one line (e.g. flopping over
-// VWAP) fires once, then stays silent until a new level (e.g. +1σ) is reached.
-// σ-level transitions are muted overnight until 5am (stdev_quiet_alert); a VWAP
-// transition always fires. Non-daily VWAPs (W/M/Q/Y) fire at most once per day each.
-daily_levels_ready = show_1d_vwap and not na(price_1d_vwap) and not na(dev_sd_1d)
+daily_levels_ready = show_1d_vwap and not na(price_1d_vwap)
 
 // "+2 sigma" / "-3 sigma" / "daily VWAP" for a level's σ index.
 sigma_name(int s) => s == 0 ? "daily VWAP" : (s > 0 ? "+" : "") + str.tostring(s) + " sigma"
 
-cur_band = close >= price_1d_vwap_upper_dev3 ? 7 :
-     close >= price_1d_vwap_upper_dev2 ? 6 :
-     close >= price_1d_vwap_upper_dev1 ? 5 :
-     close >= price_1d_vwap            ? 4 :
-     close >= price_1d_vwap_lower_dev1 ? 3 :
-     close >= price_1d_vwap_lower_dev2 ? 2 :
-     close >= price_1d_vwap_lower_dev3 ? 1 : 0
+// Level set: daily VWAP + ±1/2/3σ (muted overnight) and the W/M/Q/Y VWAPs (always on).
+lvl_prices = array.from(price_1d_vwap, price_1d_vwap_upper_dev1, price_1d_vwap_upper_dev2, price_1d_vwap_upper_dev3, price_1d_vwap_lower_dev1, price_1d_vwap_lower_dev2, price_1d_vwap_lower_dev3, price_weekly_vwap, month_disp, quarter_disp, year_disp)
+lvl_names = array.from(sigma_name(0), sigma_name(1), sigma_name(2), sigma_name(3), sigma_name(-1), sigma_name(-2), sigma_name(-3), "weekly VWAP", "monthly VWAP", "quarterly VWAP", "yearly VWAP")
+lvl_overnight_mute = array.from(false, true, true, true, true, true, true, false, false, false, false)
 
-var int last_band  = na
-var int last_level = na   // σ index (0=VWAP, ±1/2/3) of the last boundary we alerted on
+var lvl_armed = array.new_bool(11, true)
 if daily_levels_ready and barstate.isconfirmed
-    if na(last_band)
-        last_band := cur_band
-    else if cur_band != last_band
-        moved_up = cur_band > last_band
-        // boundary just entered = the edge of the new band facing the old band
-        boundary = moved_up ? cur_band - 4 : cur_band - 3
-        if boundary != last_level
-            muted = stdev_quiet_alert and boundary != 0
-            if not muted
-                from_part = na(last_level) ? "" : " from " + sigma_name(last_level)
-                alert(syminfo.root + " is crossing " + sigma_name(boundary) + from_part, alert.freq_once_per_bar)
-            last_level := boundary
-        last_band := cur_band
-
-// Non-daily VWAPs — at most one cross alert per trading day each.
-var bool w_alerted = false
-var bool m_alerted = false
-var bool q_alerted = false
-var bool y_alerted = false
-if is_new_day_any_tf
-    w_alerted := false
-    m_alerted := false
-    q_alerted := false
-    y_alerted := false
-
-// ta.cross must run every bar (CW10002): evaluate unconditionally, gate afterward.
-x_w = ta.cross(close, price_weekly_vwap)
-x_m = ta.cross(close, month_disp)
-x_q = ta.cross(close, quarter_disp)
-x_y = ta.cross(close, year_disp)
-if barstate.isconfirmed
-    if x_w and not w_alerted and not na(price_weekly_vwap)
-        alert(syminfo.root + " crossed " + (close > price_weekly_vwap ? "above " : "below ") + "weekly VWAP", alert.freq_once_per_bar)
-        w_alerted := true
-    if x_m and not m_alerted and not na(month_disp)
-        alert(syminfo.root + " crossed " + (close > month_disp ? "above " : "below ") + "monthly VWAP", alert.freq_once_per_bar)
-        m_alerted := true
-    if x_q and not q_alerted and not na(quarter_disp)
-        alert(syminfo.root + " crossed " + (close > quarter_disp ? "above " : "below ") + "quarterly VWAP", alert.freq_once_per_bar)
-        q_alerted := true
-    if x_y and not y_alerted and not na(year_disp)
-        alert(syminfo.root + " crossed " + (close > year_disp ? "above " : "below ") + "yearly VWAP", alert.freq_once_per_bar)
-        y_alerted := true
+    for i = 0 to array.size(lvl_prices) - 1
+        lvl = array.get(lvl_prices, i)
+        if not na(lvl)
+            dist = math.abs(close - lvl)
+            muted = array.get(lvl_overnight_mute, i) and stdev_quiet_alert
+            if dist <= approach_pts and array.get(lvl_armed, i) and not muted
+                alert(syminfo.root + " approaching " + array.get(lvl_names, i), alert.freq_once_per_bar)
+                array.set(lvl_armed, i, false)
+            else if dist > approach_pts * 2
+                array.set(lvl_armed, i, true)
