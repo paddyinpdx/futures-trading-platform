@@ -14,7 +14,7 @@ use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="CSV Logg
 // Display options
 var input_show_background = input.bool(true, "Show Session Background", group="Display Options")
 var input_show_halfback = input.bool(true, "Show Session Halfback", group="Session Analysis")
-var input_show_initial_balance_period = input.bool(false, "Show Initial Balance Period During RTH Session", group="Session Analysis", tooltip = "The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
+var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group="Session Analysis", tooltip ="The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
 var input_show_avoid_trading_period = input.bool(false, "Show Hours to Avoid Trading", group="Session Analysis")
 var input_show_bar_index_for_rth = input(false, "Show Bar Index for RTH")
@@ -124,6 +124,13 @@ new_ext = not is_ext[1] and is_ext
 new_asleep = not is_asleep[1] and is_asleep
 new_session = new_on or new_rth or new_ext
 
+// A session's background is painted only once the session ends, so the in-progress
+// session stays unshaded (boxes are created transparent and revealed here).
+end_on = is_on[1] and not is_on
+end_rth = is_rth[1] and not is_rth
+end_ext = is_ext[1] and not is_ext
+end_asleep = is_asleep[1] and not is_asleep
+
 // Session color based on current time
 session_color = is_on ? on_color : is_rth ? rth_color : is_ext ? ext_color : na
 
@@ -178,12 +185,12 @@ if new_on
     on.low_curr := low
     on.close := close
     on.hb_curr := calculate_halfback(high, low)
-    on.high_low_box := create_session_box(bar_index, high, bar_index, low, na, session_color)
+    on.high_low_box := create_session_box(bar_index, high, bar_index, low, na, na)
 
 if new_asleep
     asleep.high_curr := high
     asleep.low_curr := low
-    asleep.high_low_box := create_session_box(bar_index, high, bar_index, low, na, asleep_color)
+    asleep.high_low_box := create_session_box(bar_index, high, bar_index, low, na, na)
 
 if new_rth
     rth.bar_index_start := bar_index
@@ -197,7 +204,7 @@ if new_rth
     // Note: can't initialize rth.close here b/c it will record the close of the previous bar, which is from the ON session.
 
     if input_show_background
-        rth.high_low_box := create_session_box(bar_index, high, bar_index, low, na, session_color)
+        rth.high_low_box := create_session_box(bar_index, high, bar_index, low, na, na)
 
     rthLevelsSent := false
     onLevelsSent := false
@@ -277,7 +284,7 @@ if new_london_close
 if new_avoid_trading_period
     at.high_curr := high
     at.low_curr := low
-    at.high_low_box := create_session_box(bar_index, at.high_curr, bar_index, at.low_curr, avoid_trading_color, na)
+    at.high_low_box := create_session_box(bar_index, at.high_curr, bar_index, at.low_curr, na, avoid_trading_color)
 
 if new_ext
     rth.open_final := nz(rth.open, open)
@@ -285,6 +292,10 @@ if new_ext
     rth.low_final := nz(rth.low_curr, low)
     rth.hb_final := nz(rth.hb_curr, calculate_halfback(rth.high_final, rth.low_final))
     rth.close_final := close[1]
+
+    ib.high_final := ib.high_curr
+    ib.low_final := ib.low_curr
+    ib.hb_final := ib.hb_curr
 
     rth_high_low = SessionHighLow.new()
     rth_high_low.high_final := rth.high_final
@@ -308,7 +319,7 @@ if new_ext
     ext.low_curr := low
     ext.close := close
     ext.hb_curr := calculate_halfback(high, low)
-    ext.high_low_box := create_session_box(bar_index, high, bar_index, low, na, session_color)
+    ext.high_low_box := create_session_box(bar_index, high, bar_index, low, na, na)
 
 // Update session OHLC values
 if is_on
@@ -391,7 +402,7 @@ if is_initial_balance_period and (timeframe.isseconds or timeframe.isminutes)
     ib.low_curr := math.min(low, nz(ib.low_curr, low))
     ib.hb_curr := calculate_halfback(ib.high_curr, ib.low_curr)
 
-    if input_show_initial_balance_period
+    if input_show_ib_ranges
         ib.high_low_box.set_top(ib.high_curr)
         ib.high_low_box.set_bottom(ib.low_curr)
         ib.high_low_box.set_right(bar_index)
@@ -428,6 +439,17 @@ if is_ext
     ext.high_low_box.set_top(ext.high_curr)
     ext.high_low_box.set_bottom(ext.low_curr)
     ext.high_low_box.set_right(bar_index)
+
+// Reveal each background only on the bar past its session's end — the live,
+// in-progress session is left transparent.
+if end_on and not na(on.high_low_box)
+    on.high_low_box.set_bgcolor(on_color)
+if end_asleep and not na(asleep.high_low_box)
+    asleep.high_low_box.set_bgcolor(asleep_color)
+if end_rth and input_show_background and not na(rth.high_low_box)
+    rth.high_low_box.set_bgcolor(rth_color)
+if end_ext and not na(ext.high_low_box)
+    ext.high_low_box.set_bgcolor(ext_color)
 
 // Global scope plots
 // Pre-Market
@@ -492,34 +514,68 @@ if barstate.islast
     var rth_prev_close_label = utils.create_label((rth[1]).close_final, close_color)
     var rth_prev_hb_label = utils.create_label((rth[1]).hb_final, hb_color)
     var rth_prev_settlement_label = utils.create_label((rth[1]).settlement, settlement_color)
+    var ib_prev_high_label = utils.create_label(ib.high_final, color.new(initial_balance_color, 50))
+    var ib_prev_hb_label = utils.create_label(ib.hb_final, color.new(initial_balance_color, 50))
+    var ib_prev_low_label = utils.create_label(ib.low_final, color.new(initial_balance_color, 50))
     var ib_high_label = utils.create_label(ib.high_curr, color.new(initial_balance_color, 50))
     var ib_hb_label = utils.create_label(ib.hb_curr, color.new(initial_balance_color, 50))
-    var ib_low_label = utils.create_label(ib.low_curr,  color.new(initial_balance_color, 50))
+    var ib_low_label = utils.create_label(ib.low_curr, color.new(initial_balance_color, 50))
     var rth_curr_fib_382_label = utils.create_label(fib_382, color = color.new(color.blue, 50))
     var rth_curr_fib_618_label = utils.create_label(fib_618, color = color.new(color.purple, 50))
     var rth_curr_fib_786_label = utils.create_label(fib_786, color = color.new(color.maroon, 50))
 
     var ib_high_breached = false
     var ib_low_breached = false
-    if input_show_initial_balance_period and is_rth and is_futures and not is_htf_chart
-        utils.update_label(ib_high_label, ib.high_curr, "IB High", offset = 23)
+    show_ib_ranges = input_show_ib_ranges and is_futures and not is_htf_chart
+
+    // When yesterday's high/low was made in its first hour, Prev IB and Prev RTH
+    // share a price — and their labels stack at the same x-offset. Collapse onto the
+    // RTH label (which appends "& IB High/Low") instead of hiding one behind the other.
+    prev_ib_high_on_rth = input_show_ib_ranges and not na(ib.high_final) and not na((rth[1]).high_final) and ib.high_final == (rth[1]).high_final
+    prev_ib_low_on_rth = input_show_ib_ranges and not na(ib.low_final) and not na((rth[1]).low_final) and ib.low_final == (rth[1]).low_final
+
+    // Breach state tracks the *current* IB only; reset while it's still forming.
+    if is_initial_balance_period
+        ib_high_breached := false
+        ib_low_breached := false
+
+    // Previous RTH IB — always shown when ranges are on (a static reference level,
+    // like Prev RTH High/Low: every session and timeframe, including HTF charts).
+    if input_show_ib_ranges and not na(ib.high_final)
+        if prev_ib_high_on_rth
+            ib_prev_high_label.delete()
+        else
+            utils.update_label(ib_prev_high_label, ib.high_final, "Prev IB High", offset = 23)
+        if prev_ib_low_on_rth
+            ib_prev_low_label.delete()
+        else
+            utils.update_label(ib_prev_low_label, ib.low_final, "Prev IB Low", offset = 23)
+        utils.update_label(ib_prev_hb_label, ib.hb_final, "Prev IB HB", offset = 23)
+    else
+        ib_prev_high_label.delete()
+        ib_prev_hb_label.delete()
+        ib_prev_low_label.delete()
+
+    // Current RTH IB — only after its 0630–0730 PT formation window closes.
+    if show_ib_ranges and is_rth and not is_initial_balance_period
         utils.update_label(ib_hb_label, ib.hb_curr, "IB HB", offset = 23)
-        utils.update_label(ib_low_label, ib.low_curr, "IB Low", offset = 23)
 
         if not ib_high_breached
             ib_high_breached := price_exceeded_percent(rth.high_curr, ib.high_curr, true, ib_high_low_breach_threshold)
         if not ib_low_breached
             ib_low_breached := price_exceeded_percent(rth.low_curr, ib.low_curr, false, ib_high_low_breach_threshold)
 
-        emphasize_possible_hod_lod = (_hour_tz == 7 and _minute_tz >= 30) or _hour_tz >= 8
-        if emphasize_possible_hod_lod
-            if not ib_high_breached
-                utils.update_label(ib_high_label, ib.high_curr, str.format("IB High{0}", emphasize_possible_hod_lod ? " (HOD?)" : ""), bold = emphasize_possible_hod_lod, offset = 23)
-                utils.emphasize_label(ib_high_label, initial_balance_color, color.black)
-            if not ib_low_breached
-                utils.update_label(ib_low_label, ib.low_curr, str.format("IB Low{0}", emphasize_possible_hod_lod ? " (LOD?)" : ""), bold = emphasize_possible_hod_lod, offset = 23)
-                utils.emphasize_label(ib_low_label, initial_balance_color, color.black)
+        if ib_high_breached
+            utils.update_label(ib_high_label, ib.high_curr, "IB High", offset = 23)
+        else
+            utils.update_label(ib_high_label, ib.high_curr, "IB High (HOD?)", bold = true, offset = 23)
+            utils.emphasize_label(ib_high_label, initial_balance_color, color.black)
 
+        if ib_low_breached
+            utils.update_label(ib_low_label, ib.low_curr, "IB Low", offset = 23)
+        else
+            utils.update_label(ib_low_label, ib.low_curr, "IB Low (LOD?)", bold = true, offset = 23)
+            utils.emphasize_label(ib_low_label, initial_balance_color, color.black)
     else
         ib_high_label.delete()
         ib_low_label.delete()
@@ -533,9 +589,9 @@ if barstate.islast
         utils.update_label(rth_prev_close_label, (rth[1]).close_final, "Prev RTH Close", offset = 23)
     else
         rth_prev_close_label.delete()
-    utils.update_label(rth_prev_high_label, (rth[1]).high_final, "Prev RTH High", offset = 23)
+    utils.update_label(rth_prev_high_label, (rth[1]).high_final, prev_ib_high_on_rth ? "Prev RTH High & IB High" : "Prev RTH High", offset = 23)
     utils.emphasize_label(rth_prev_high_label, high_color)
-    utils.update_label(rth_prev_low_label, (rth[1]).low_final, "Prev RTH Low", offset = 23)
+    utils.update_label(rth_prev_low_label, (rth[1]).low_final, prev_ib_low_on_rth ? "Prev RTH Low & IB Low" : "Prev RTH Low", offset = 23)
     utils.emphasize_label(rth_prev_low_label, low_color)
     utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB", offset = 23)
     utils.emphasize_label(rth_prev_hb_label, hb_color)

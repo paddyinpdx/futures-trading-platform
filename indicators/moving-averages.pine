@@ -188,6 +188,7 @@ f_trend_5m() =>
 var label trend_warn_label = na
 var bool  trend_warn_shown = false
 var bool  trend_steep_prev = false
+var int   trend_confirm_time = na
 trend_regime = (na(t5_ema8) or na(t5_ema21)) ? 0 : (t5_ema8 < t5_ema21 ? -1 : 1)
 trend_slope_deg = (na(t5_atr) or t5_atr == 0 or na(t5_slope)) ? 0.0 : math.atan(t5_slope / t5_atr) * 180.0 / math.pi
 
@@ -197,14 +198,16 @@ if show_ltf_mas and barstate.isconfirmed
             label.delete(trend_warn_label)
             trend_warn_label := na
         trend_warn_shown := false
+        trend_confirm_time := na
     steep_now = trend_regime == 1 ? trend_slope_deg >= slope_warn_deg : trend_regime == -1 ? trend_slope_deg <= -slope_warn_deg : false
     if input_show_trend_warn and steep_now and not trend_warn_shown and trend_regime != 0
         is_uptrend = trend_regime == 1
         curve = is_uptrend ? "upcurved" : "downcurved"
         prev_trend = is_uptrend ? "downtrend" : "uptrend"
         tip = "1. Beware of buying what look like pullbacks for the previous " + prev_trend + ". Price should at least reclaim a flat/" + curve + " 8 ema. Watch for EMA tag rug pulls.\n\n2. Consider taking 8/21 EMA tag trades with the strong trend. Watch for reversals, including from 21 EMA after it seems like 8 EMA is secure."
-        trend_warn_label := label.new(bar_index, na, "🚨 Strong 5m Trend ℹ️", yloc = is_uptrend ? yloc.belowbar : yloc.abovebar, style = is_uptrend ? label.style_label_up : label.style_label_down, color = is_uptrend ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.normal, tooltip = tip)
+        trend_warn_label := label.new(bar_index - 1, close, "🚨 Strong 5m Trend ℹ️", yloc = yloc.price, style = label.style_label_right, color = is_uptrend ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.normal, tooltip = tip)
         trend_warn_shown := true
+        trend_confirm_time := time
     // Pine Logs: one line per regime flip or steepness change, so the exact bar each
     // gate crosses is visible (for diagnosing timing). Open the "Logs" tab to read.
     if input_trend_debug and (trend_regime != trend_regime[1] or steep_now != trend_steep_prev)
@@ -223,12 +226,14 @@ if not input_show_trend_warn and not na(trend_warn_label)
 var label trend_dbg_label = na
 if input_trend_debug and barstate.islast
     dbg_steep = trend_regime == 1 ? trend_slope_deg >= slope_warn_deg : trend_regime == -1 ? trend_slope_deg <= -slope_warn_deg : false
+    confirm_str = na(trend_confirm_time) ? "not yet" : str.format_time(trend_confirm_time, "HHmm", time_zone) + " candle"
     dbg_txt = "Strong-Trend debug\n" +
          "tf=" + timeframe.period + "  is5m=" + str.tostring(is_5m_timeframe) + "\n" +
          "showLTF=" + str.tostring(show_ltf_mas) + "  warnOn=" + str.tostring(input_show_trend_warn) + "\n" +
          "regime=" + str.tostring(trend_regime) + "  5m(8=" + str.tostring(t5_ema8, format.mintick) + " 21=" + str.tostring(t5_ema21, format.mintick) + ")\n" +
          "slope=" + str.tostring(trend_slope_deg, "#.#") + "°  thresh=±" + str.tostring(slope_warn_deg, "#.#") + "°\n" +
-         "steep=" + str.tostring(dbg_steep) + "  shown=" + str.tostring(trend_warn_shown)
+         "steep=" + str.tostring(dbg_steep) + "  shown=" + str.tostring(trend_warn_shown) + "\n" +
+         "confirmed at " + confirm_str
     if na(trend_dbg_label)
         trend_dbg_label := label.new(bar_index, high, dbg_txt, style = label.style_label_left, color = color.new(color.black, 15), textcolor = color.white, size = size.small)
     label.set_xy(trend_dbg_label, bar_index, high)

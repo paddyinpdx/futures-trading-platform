@@ -186,7 +186,7 @@ showStructSwing = input.bool(false, "  Show swing structure", group="Display")
 showStructBull = input.bool(false, "  Show bullish breaks", group="Display")
 showStructBear = input.bool(false, "  Show bearish breaks", group="Display")
 showSwingPoints = input.bool(false, "  Show swing-point labels (HH/HL/LH/LL)", group="Display")
-showFvgDebug = input.bool(true, "Show formation lens + source-bar grid (bar 2/1/0)", group="Display",
+showFvgDebug = input.bool(false, "Show formation lens + source-bar grid (bar 2/1/0)", group="Display",
     tooltip="Replay/live: draw the rolling 3-source-bar FVG lens as it forms from CLOSED chart bars — bar 2 (anchor: the gap wall), bar 1 (impulse: the displacement), bar 0 (forming: the developed low/high being confirmed early) — plus the shaded source-bar grid + role labels behind it. Shows the developing gap vs the minZoneSize threshold band and a live gap/qualify/progress status, so you can see WHERE early confirmation is decided. Deterministic; visual only — does not affect detection or alerts.")
 
 // ---- Debug ----

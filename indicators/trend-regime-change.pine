@@ -576,39 +576,20 @@ if isFiveMin and barstate.islast and array.size(actPts) >= 2
     // failing side (below a long/lime AVWAP, above a short/red one).
     wrongSideVwap = actDir == 1 ? close < lastPt.price : close > lastPt.price
     avwapTxt = (wrongSideVwap ? "⚠️ " : "") + "TRC AVWAP from " + (actDir == 1 ? "🐂 " : "🐻 ") + "regime change pivot"
-    avwapLbl := label.new(lastPt.index + 1, lastPt.price, avwapTxt, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
+    avwapLbl := label.new(lastPt.index + 2, lastPt.price, avwapTxt, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
 
-// Wrong-side shading: when a confirmed bar closes on the failing side of the active
-// line (below a long/lime line, above a short/red line) the bias is failing, so the
-// region between the line and the running low/high of the failing stretch is shaded
-// grey until price closes back across. Anchor plots are display.none (off the scale).
+// Bias-failing state (no shading): a confirmed bar on the wrong side of the active AVWAP
+// (close below a long/lime line, or above a short/red line) flags the bias as failing.
+// Tracked only to drive the emergence re-entry markers below — the gray fill that used to
+// shade the failing stretch has been removed.
 avwapNow = isFiveMin and not na(actAnchorBar) and (bar_index - actAnchorBar) <= MAX_STORE ? retro_vwap(actAnchorBar) : na
 
-var bool  biasFailing = false
-var float failLow     = na
-var float failHigh    = na
+var bool biasFailing = false
 if isFiveMin and barstate.isconfirmed and not na(avwapNow) and not na(actDir)
     newFailing = (actDir == 1 and close < avwapNow) or (actDir == -1 and close > avwapNow)
     if enableLogging and newFailing != biasFailing
         log.info(">>> BIAS " + (newFailing ? "FAILING (close " + (actDir == 1 ? "below" : "above") + " AVWAP)" : "RECOVERED") + "  " + biasName(actDir) + " close=" + str.tostring(close, format.mintick) + " avwap=" + str.tostring(avwapNow, format.mintick) + " bar=" + str.tostring(bar_index))
-    if newFailing and not biasFailing
-        failLow := low
-        failHigh := high
-    else if newFailing
-        failLow := math.min(failLow, low)
-        failHigh := math.max(failHigh, high)
-    else
-        failLow := na
-        failHigh := na
     biasFailing := newFailing
-
-grayFill      = color.new(color.gray, 85)
-clearFill     = color.new(color.gray, 100)
-avwapAnchorP  = plot(avwapNow, "AVWAP fill anchor", display = display.none)
-lowBoundP     = plot(na(avwapNow) ? na : failLow, "fail low bound", display = display.none)
-highBoundP    = plot(na(avwapNow) ? na : failHigh, "fail high bound", display = display.none)
-fill(avwapAnchorP, lowBoundP, color = biasFailing and actDir == 1 ? grayFill : clearFill, title = "Long bias failing")
-fill(avwapAnchorP, highBoundP, color = biasFailing and actDir == -1 ? grayFill : clearFill, title = "Short bias failing")
 
 // Emergence marker: the confirmed bar that closes back across the line and clears the
 // gray (bias resuming) — blue triangle under the bar for a long, over it for a short.

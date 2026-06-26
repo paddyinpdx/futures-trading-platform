@@ -131,6 +131,8 @@ countdownSize = input.string('Large', 'Countdown Size', options=['Tiny','Small',
 countdownColor = input.color(color.black, 'Countdown Text Color', group=grpCountdown)
 enableCloseAlert = input.bool(true, 'Alert on Candle Close', group=grpCountdown,
      tooltip='Fires once per 5m+ candle close.')
+showHollowCountdown = input.bool(false, 'Hollow Live Candle Until Close', group=grpCountdown,
+     tooltip='The forming candle body stays hollow until the final stretch of the bar (last 20% of its duration; 30s on a 1m), then ramps to solid (70% → 0% transp) by the close — a wait-for-the-close cue.')
 
 // =================================================================
 // Compute — Vol Regime
@@ -819,6 +821,23 @@ if barstate.islast
 // =================================================================
 if enableCloseAlert and barstate.isconfirmed and timeframe.in_seconds() >= 300
     alert(getTimeframeString() + ' candle closed', alert.freq_once_per_bar_close)
+
+// =================================================================
+// Hollow live-candle countdown (any TF)
+// =================================================================
+// The forming candle body stays fully hollow until the final stretch of the bar,
+// then fills in — a wait-for-the-close cue. The fill window is the last 20% of
+// the bar's duration (e.g. 60s on a 5m), overridden to 30s on a 1m; across it
+// transp ramps 70% → 0% so the body is fully solid right at the close. barcolor()
+// hides ONLY the live native candle so the hollow overlay reads cleanly; every
+// other bar is left native.
+float fillWindow   = timeframe.in_seconds() == 60 ? 30.0 : 0.20 * timeframe.in_seconds()
+bool liveHollowBar = showHollowCountdown and barstate.islast and barstate.isrealtime
+int hollowTransp   = secondsRemaining > fillWindow ? 100 : int(math.round(70.0 * secondsRemaining / fillWindow))
+color hollowHue    = close >= open ? #26a69a : #ef5350
+barcolor(liveHollowBar ? color.new(color.gray, 100) : na, title='Hollow Live Candle (hide native)')
+plotcandle(liveHollowBar ? open : na, liveHollowBar ? high : na, liveHollowBar ? low : na, liveHollowBar ? close : na,
+     title='Hollow Live Candle', color=color.new(hollowHue, hollowTransp), bordercolor=hollowHue, wickcolor=hollowHue)
 
 // =================================================================
 // Session verdict flip alert (off by default)

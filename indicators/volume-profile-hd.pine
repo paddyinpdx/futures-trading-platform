@@ -223,7 +223,7 @@ node_tag_for(float level, float row_h, array<float> nd_price, array<bool> nd_is_
 // Draw one profile (histogram + POC/VA + HVN/LVN) anchored at base_x, growing in
 // `dir`. Drawings go into the passed arrays so the caller owns cleanup. Reused for
 // the RTH and ON profiles in the dual view.
-draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string tag, bool show_lvl_lines, int poc_mig, array<box> boxes, array<line> lines, array<label> labels) =>
+draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string tag, string pname, bool show_lvl_lines, int poc_mig, array<box> boxes, array<line> lines, array<label> labels) =>
     if not na(res) and not na(res.poc) and res.prices.size() > 1
         int n = res.prices.size()
         float pmin = res.prices.first()
@@ -344,6 +344,11 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
                     lines.push(line.new(math.min(base_x, xn), yc, math.max(base_x, xn), yc, color=col_lvn, width=2, style=line.style_dashed))
                     labels.push(label.new(lbl_x, yc, tag + "LVN", style=lbl_style, color=color.new(col_lvn, 85), textcolor=col_lvn, size=size.tiny))
                     lvn_drawn += 1
+
+        // Profile name tag, anchored at the histogram base (where the bars start) just below
+        // the profile's lowest row, extending under the bars (toward dir) in tiny black font.
+        if pname != ""
+            labels.push(label.new(base_x, pmin, pname, style=dir == 1 ? label.style_label_upper_left : label.style_label_upper_right, color=color.new(color.white, 100), textcolor=color.black, size=size.tiny))
 
 // Contiguous price bands in a bucketed composite profile: runs >= thresh (HVN) or
 // (>0 and <= thresh) (LVN). Returns parallel [lo, hi] price arrays, capped at maxn.
@@ -535,6 +540,8 @@ if barstate.islast
     color m_poc = main_is_comp ? color.new(col_poc, 50) : col_poc
     color m_vah = main_is_comp ? color.new(col_vah, 50) : col_vah
     color m_val = main_is_comp ? color.new(col_val, 50) : col_val
+    // Profile name shown below the main profile — mirrors how res_rth is resolved.
+    string main_name = main_is_comp ? "Composite" : (is_rth and dev.total_vol > 0 ? "Current RTH" : (is_on and dev_on.total_vol > 0 ? "Current ON" : "Previous RTH"))
     // POC migration: today's developing-session POC vs yesterday's completed RTH POC,
     // surfaced as a green ↑ / red ↓ on the main POC label (1 up, -1 down, 0 flat).
     int poc_mig = 0
@@ -545,29 +552,34 @@ if barstate.islast
             float diff = cur_poc - prev_poc
             float thr = syminfo.mintick * 20
             poc_mig := diff > thr ? 1 : (diff < -thr ? -1 : 0)
-    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, "", main_is_comp ? comp_show_lines : true, poc_mig, g_boxes, g_lines, g_labels)
+    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, "", main_name, main_is_comp ? comp_show_lines : true, poc_mig, g_boxes, g_lines, g_labels)
 
     if dual_mode != "Off"
         utils.ProfileResult res_2nd = na
         string tag2 = ""
+        string name2 = ""
         if dual_mode == "Current Session"
             res_2nd := is_rth and dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : (is_on and dev_on.total_vol > 0 ? dev_on.analyze(va_pct, hvn_core_pct) : na)
             tag2 := "Cur "
+            name2 := "Current Session"
         else if dual_mode == "Previous RTH Session"
             res_2nd := last_rth
             tag2 := "pRTH "
+            name2 := "Previous RTH"
         else if dual_mode == "Previous ON Session"
             res_2nd := last_on
             tag2 := "pON "
+            name2 := "Previous ON"
         else
             res_2nd := comp_res
             tag2 := "Comp "
+            name2 := "Composite"
         bool sec_is_comp = dual_mode == "Current Composite"
         color s_poc = sec_is_comp ? color.new(col_poc, 50) : col_on_poc
         color s_vah = sec_is_comp ? color.new(col_vah, 50) : col_on_va
         color s_val = sec_is_comp ? color.new(col_val, 50) : col_on_va
         int base_2nd = base_rth + dir * (hist_width + on_gap)
-        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, tag2, sec_is_comp ? comp_show_lines : true, 0, g_boxes, g_lines, g_labels)
+        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, tag2, name2, sec_is_comp ? comp_show_lines : true, 0, g_boxes, g_lines, g_labels)
 
 // --- Prior RTH POC / VAH / VAL (absorbed from PB Volume Profile Levels) ---------
 // The last completed RTH's levels as horizontal cross-lines + offset-23 labels —
@@ -594,4 +606,3 @@ if show_prth and not na(prth_poc)
 if show_prth and not na(prth_val)
     utils.update_label(lbl_prth_val, prth_val, "Prev RTH VAL", offset=23, line_color=col_prth_val, bold=true)
     utils.emphasize_label(lbl_prth_val, col_prth_val, color.white)
-

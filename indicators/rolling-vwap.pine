@@ -47,6 +47,7 @@ var input_1d_vwap_anchor_hour = input.int(21, title = "Main Daily VWAP Anchor Ho
 var input_1d_alternate_vwap_anchor_hour = input.int(15, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
 var input_show_1d_alternate_vwap = input.bool(true, title = "Show 1D Alternate VWAP")
 var input_show_1d_vwap_deviation_lines = input.bool(true, title = "Show Main 1D VWAP Standard Deviation Lines")
+var input_shade_1sd_band = input.bool(true, title = "Shade ±1σ Band (blue)", tooltip = "Fill a 70% transparent blue background between the +1 and -1 standard deviation bands of the main daily VWAP.")
 var input_stdev_multiplier1 = input.float(1.0, "Daily VWAP Std Dev Mult #1")
 var input_show_stdev_label1 = input.bool(true, "Show Std Dev Label")
 var input_stdev_multiplier2 = input.float(2.0, "Daily VWAP Std Dev Mult #2")
@@ -228,6 +229,21 @@ plot(in_curr_month   ? month_disp   : na, "Monthly VWAP Line",   color_poly_mont
 plot(in_curr_quarter ? quarter_disp : na, "Quarterly VWAP Line", color_poly_quarterly_vwap, linewidth = 4, display = display.all - display.price_scale)
 plot(in_curr_year    ? year_disp    : na, "Yearly VWAP Line",    color_poly_yearly_vwap,    linewidth = 4, display = display.all - display.price_scale)
 
+// ±1σ band shade — translucent blue between +1/-1 dev. Hidden anchor plots (off the
+// price scale) drive the fill; na when the toggle is off or the daily VWAP is absent.
+// Restricted to the CURRENT daily VWAP session only: the σ-line polylines delete on
+// each reset (so only one session of lines ever shows), but plot()/fill() persists for
+// all of history. Identify the live session via timenow — constant across every bar —
+// the same trick the M/Q/Y lines use above, then na the band outside it.
+now_h_1d = hour(timenow, time_zone)
+anchor_today_1d = timestamp(time_zone, year(timenow, time_zone), month(timenow, time_zone), dayofmonth(timenow, time_zone), input_1d_vwap_anchor_hour, 0)
+cur_1d_anchor = now_h_1d >= input_1d_vwap_anchor_hour ? anchor_today_1d : anchor_today_1d - 24 * 60 * 60 * 1000
+in_curr_1d_session = is_futures ? time >= cur_1d_anchor : (year(time, time_zone) == year(timenow, time_zone) and month(time, time_zone) == month(timenow, time_zone) and dayofmonth(time, time_zone) == dayofmonth(timenow, time_zone))
+show_band_now = input_shade_1sd_band and in_curr_1d_session
+band1_upper_p = plot(show_band_now ? price_1d_vwap_upper_dev1 : na, "±1σ fill upper", display = display.none)
+band1_lower_p = plot(show_band_now ? price_1d_vwap_lower_dev1 : na, "±1σ fill lower", display = display.none)
+fill(band1_upper_p, band1_lower_p, color = color.new(color.blue, 90), title = "±1σ Band")
+
 if show_1d_vwap
     var label_1d_vwap = utils.create_label(price_1d_vwap, color_poly_1d_vwap)
     utils.update_label(label_1d_vwap, price_1d_vwap, is_futures ? str.format("1d VWAP ({0}00)", input_1d_vwap_anchor_hour) : "1d VWAP", offset = 1)
@@ -241,8 +257,6 @@ if show_1d_vwap
     var label_1d_vwap_lower3 = utils.create_label(price_1d_vwap_lower_dev3, color_poly_1d_vwap_lower)
 
     var label_1d_alternate_vwap = utils.create_label(price_1d_alternate_vwap, color_poly_1d_alternate_vwap)
-    utils.update_label(label_1d_alternate_vwap, price_1d_alternate_vwap, str.format("1d VWAP ({0}00)", input_1d_vwap_anchor_hour), offset = 2)
-    utils.emphasize_label(label_1d_alternate_vwap, color_poly_1d_alternate_vwap, color.white)
     if input_show_1d_alternate_vwap
         utils.update_label(label_1d_alternate_vwap, price_1d_alternate_vwap, str.format("1d VWAP ({0}00)", input_1d_alternate_vwap_anchor_hour), offset = 1)
     else
