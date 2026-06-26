@@ -4,9 +4,8 @@ Tests for the WYCKSWP companion-notification path in handle_trade_alert.
 WYCKSWP routes to a DEDICATED TTS-only branch (`_handle_tts_only_display_alert`)
 that stores with ``publish_event=False`` — so it never publishes
 TradeAlertStoredEvent and never reaches the qualifier / trade-opening path — and
-fires TTS + push directly. TTS speaks only when a normal (P0) push would be
-heard (outside the night-time quiet window); push always fires at P0 (operator
-preference: never an Apple-Watch buzz), so it never bypasses the quiet downgrade.
+fires TTS directly. WYCKSWP is TTS-only: it speaks (outside the night-time quiet
+window, when its TTS pref is on) but NEVER sends a push (operator preference).
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -78,44 +77,37 @@ class TestWyckswpTtsGating:
         assert announce.call_args.kwargs == {"icons": "💥"}
 
     @pytest.mark.asyncio
-    async def test_silent_inside_quiet_window_but_still_pushes(self, harness):
+    async def test_silent_inside_quiet_window(self, harness):
         _, announce, _, send_push, qw = harness
         qw.return_value = True
         await handle_trade_alert(_SPRING_5M, None, "fake_pool", None)
         announce.assert_not_called()
-        # Push is independent of the quiet window — it still fires.
-        send_push.assert_called_once()
+        # TTS-only and quiet-windowed → nothing is emitted at all (no push either).
+        send_push.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_disabled_toggle_suppresses_tts_only(self, harness):
+    async def test_disabled_toggle_suppresses_tts(self, harness):
         _, announce, tts_enabled, send_push, _ = harness
         tts_enabled.return_value = False
         await handle_trade_alert(_SPRING_5M, None, "fake_pool", None)
         announce.assert_not_called()
-        send_push.assert_called_once()
+        send_push.assert_not_called()
 
 
-class TestWyckswpPushPriority:
+class TestWyckswpNeverPushes:
+    """WYCKSWP is TTS-only — no push on any timeframe (operator preference)."""
+
     @pytest.mark.asyncio
-    async def test_5m_is_p0_no_bypass(self, harness):
+    async def test_5m_does_not_push(self, harness):
         _, _, _, send_push, _ = harness
         await handle_trade_alert(_SPRING_5M, None, "fake_pool", None)
-        send_push.assert_called_once()
-        kwargs = send_push.call_args.kwargs
-        assert kwargs["channel"] == "alerts"
-        assert kwargs["priority"] == 0
-        assert kwargs["bypass_quiet_downgrade"] is False
+        send_push.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_1h_is_p0_no_bypass(self, harness):
+    async def test_1h_does_not_push(self, harness):
         _, _, _, send_push, _ = harness
         await handle_trade_alert(_TERMINAL_UPTHRUST_1H, None, "fake_pool", None)
-        send_push.assert_called_once()
-        args, kwargs = send_push.call_args
-        # WYCKSWP is always P0 (operator: never an Apple-Watch buzz), even on HTF.
-        assert kwargs["priority"] == 0
-        assert kwargs["bypass_quiet_downgrade"] is False
-        assert args[0] == "Terminal Upthrust 1H — MNQ"
+        send_push.assert_not_called()
 
 
 class TestWyckswpDbBackedIntegration:

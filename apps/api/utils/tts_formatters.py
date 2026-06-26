@@ -100,31 +100,10 @@ def format_wyckswp_for_tts(
     return f"{_spoken_ticker(ticker)} {tf_clause}{bias} {spoken}{price_clause}."
 
 
-def format_wyckswp_for_push(
-    ticker: str,
-    direction: str | None,
-    subtype: str | None,
-    tf: str | None,
-    price: float | None,
-    level: float | None,
-) -> tuple[str, str]:
-    """(title, body) for the WYCKSWP Pushover notification. Title names the
-    formation + TF + ticker; body is the spoken phrase plus the swept level."""
-    is_bullish = direction in ("long", "bullish")
-    _, title_formation = _wyckswp_formation(subtype, is_bullish)
-    tf_label = _WYCKSWP_TF_LABEL.get(tf or "")
-    title = (
-        f"{title_formation} {tf_label} — {ticker}" if tf_label else f"{title_formation} — {ticker}"
-    )
-    body = format_wyckswp_for_tts(ticker, direction, subtype, tf, price)
-    if level is not None:
-        body = f"{body} Level {level:.2f}."
-    return title, body
-
-
-# QM (quasimodo.pine) — companion notification source, mirror of the WYCKSWP
-# wiring. Same per-TF push priority (5m/15m = 0 normal, 30m/1H/4H = 1 high) and
-# TF spoken/label maps. Spoken phrase is deliberately minimal — direction +
+# QM (quasimodo.pine) — companion notification source on the same TTS-only path
+# as WYCKSWP. Unlike WYCKSWP (TTS-only, no push), QM still pushes at a per-TF
+# priority (5m/15m = 0 normal, 30m/1H/4H = 1 high) and reuses the shared TF
+# spoken/label maps. Spoken phrase is deliberately minimal — direction +
 # "Quasimodo" + TF; the qm/deep subtype and break/retrace trigger stay in the
 # stored payload for analysis, not in the notification (owner decision).
 QM_PUSH_PRIORITY: dict[str, int] = {"5": 0, "15": 0, "30": 1, "60": 1, "240": 1}

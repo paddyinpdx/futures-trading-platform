@@ -1,15 +1,11 @@
 """
-Unit tests for WYCKSWP TTS/push formatting.
+Unit tests for WYCKSWP TTS formatting.
 
-WYCKSWP always pushes at P0 (operator preference: never an Apple-Watch buzz) —
-handled directly in the alert handler, so there's no per-TF priority here. TTS
-phrase: "{Bullish|Bearish} {formation}, {tf-spoken}."
+WYCKSWP is TTS-only — no push (operator preference). The only notification it
+produces is the spoken phrase: "{Bullish|Bearish} {formation}, {tf-spoken}."
 """
 
-from utils.tts_formatters import (
-    format_wyckswp_for_push,
-    format_wyckswp_for_tts,
-)
+from utils.tts_formatters import format_wyckswp_for_tts
 
 
 class TestWyckswpTts:
@@ -47,18 +43,3 @@ class TestWyckswpTts:
             format_wyckswp_for_tts("MNQ", "bullish", "spring", None, 25490.0)
             == "MNQ Bullish spring at 25490.00."
         )
-
-
-class TestWyckswpPush:
-    def test_title_and_body(self):
-        title, body = format_wyckswp_for_push("MNQ", "short", "terminal", "60", 24110.0, 24150.0)
-        assert title == "Terminal Upthrust 1H — MNQ"
-        assert body == "MNQ one hour Bearish terminal upthrust at 24110.00. Level 24150.00."
-
-    def test_body_without_level(self):
-        _, body = format_wyckswp_for_push("MNQ", "long", "spring", "5", 24120.0, None)
-        assert body == "MNQ five minute Bullish spring at 24120.00."
-
-    def test_title_without_tf(self):
-        title, _ = format_wyckswp_for_push("MNQ", "long", "spring", None, 24120.0, None)
-        assert title == "Spring — MNQ"
