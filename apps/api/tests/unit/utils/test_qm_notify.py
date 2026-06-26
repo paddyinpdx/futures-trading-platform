@@ -32,12 +32,6 @@ class TestQmPushPriority:
     def test_map_covers_all_five_timeframes(self):
         assert set(QM_PUSH_PRIORITY) == {"5", "15", "30", "60", "240"}
 
-    def test_map_matches_wyckswp(self):
-        """QM mirrors WYCKSWP's per-TF priority by design."""
-        from utils.tts_formatters import WYCKSWP_PUSH_PRIORITY
-
-        assert QM_PUSH_PRIORITY == WYCKSWP_PUSH_PRIORITY
-
 
 class TestQmTts:
     def test_bullish_5m(self):

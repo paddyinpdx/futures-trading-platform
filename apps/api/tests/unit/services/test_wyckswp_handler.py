@@ -5,8 +5,8 @@ WYCKSWP routes to a DEDICATED TTS-only branch (`_handle_tts_only_display_alert`)
 that stores with ``publish_event=False`` — so it never publishes
 TradeAlertStoredEvent and never reaches the qualifier / trade-opening path — and
 fires TTS + push directly. TTS speaks only when a normal (P0) push would be
-heard (outside the night-time quiet window); push always fires at a per-TF
-priority, with the P1 highs bypassing the quiet downgrade.
+heard (outside the night-time quiet window); push always fires at P0 (operator
+preference: never an Apple-Watch buzz), so it never bypasses the quiet downgrade.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -107,14 +107,14 @@ class TestWyckswpPushPriority:
         assert kwargs["bypass_quiet_downgrade"] is False
 
     @pytest.mark.asyncio
-    async def test_1h_is_p1_with_bypass(self, harness):
+    async def test_1h_is_p0_no_bypass(self, harness):
         _, _, _, send_push, _ = harness
         await handle_trade_alert(_TERMINAL_UPTHRUST_1H, None, "fake_pool", None)
         send_push.assert_called_once()
         args, kwargs = send_push.call_args
-        # P1 highs bypass the quiet downgrade so a high-TF reversal buzzes overnight.
-        assert kwargs["priority"] == 1
-        assert kwargs["bypass_quiet_downgrade"] is True
+        # WYCKSWP is always P0 (operator: never an Apple-Watch buzz), even on HTF.
+        assert kwargs["priority"] == 0
+        assert kwargs["bypass_quiet_downgrade"] is False
         assert args[0] == "Terminal Upthrust 1H — MNQ"
 
 

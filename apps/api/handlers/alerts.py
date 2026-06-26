@@ -54,7 +54,6 @@ from utils.tts_formatters import (
     format_wyckswp_for_push,
     format_wyckswp_for_tts,
     qm_push_priority,
-    wyckswp_push_priority,
 )
 from constants.indicators import (
     INDICATOR_REGISTRY,
@@ -338,7 +337,7 @@ async def _handle_tts_only_display_alert(
         subtype = cast(str | None, metadata.get("subtype"))
         tts_text = format_wyckswp_for_tts(ticker, direction, subtype, tf, adjusted_price)
         tts_icon = "💥"
-        priority = wyckswp_push_priority(tf)
+        priority = 0  # WYCKSWP always P0 (operator: TTS-aware, never an Apple-Watch buzz)
         push_title, push_body = format_wyckswp_for_push(
             ticker, direction, subtype, tf, adjusted_price, level
         )

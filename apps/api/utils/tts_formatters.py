@@ -32,9 +32,8 @@ def format_wick_alert_for_push(a: WickAlert) -> tuple[str, str]:
 
 
 # WYCKSWP (wyckoff-spring-upthrust.pine) — companion notification source.
-# Push priority by detecting timeframe: 5m/15m = 0 (normal), 30m/1H/4H = 1
-# (high). The detecting TF rides in the payload JSON (`tf`).
-WYCKSWP_PUSH_PRIORITY: dict[str, int] = {"5": 0, "15": 0, "30": 1, "60": 1, "240": 1}
+# Always pushed at P0 (operator preference: spoken via TTS, never an Apple-Watch
+# buzz). The detecting TF rides in the payload JSON (`tf`) for the spoken phrase.
 
 # Detecting TF → spoken form (TTS) and short label (push title).
 _WYCKSWP_TF_SPOKEN: dict[str, str] = {
@@ -51,12 +50,6 @@ _WYCKSWP_TF_LABEL: dict[str, str] = {
     "60": "1H",
     "240": "4H",
 }
-
-
-def wyckswp_push_priority(tf: str | None) -> int:
-    """Pushover priority for a WYCKSWP alert by its detecting timeframe.
-    5m/15m → 0 (normal); 30m/1H/4H → 1 (high). Unknown/missing TF → 0."""
-    return WYCKSWP_PUSH_PRIORITY.get(tf or "", 0)
 
 
 def _wyckswp_formation(subtype: str | None, is_bullish: bool) -> tuple[str, str]:

@@ -1,34 +1,15 @@
 """
-Unit tests for WYCKSWP TTS/push formatting + per-timeframe push priority.
+Unit tests for WYCKSWP TTS/push formatting.
 
-Push priority by detecting TF (owner decision): 5m/15m = 0 (normal),
-30m/1H/4H = 1 (high). TTS phrase: "{Bullish|Bearish} {formation}, {tf-spoken}."
+WYCKSWP always pushes at P0 (operator preference: never an Apple-Watch buzz) —
+handled directly in the alert handler, so there's no per-TF priority here. TTS
+phrase: "{Bullish|Bearish} {formation}, {tf-spoken}."
 """
 
-import pytest
-
 from utils.tts_formatters import (
-    WYCKSWP_PUSH_PRIORITY,
     format_wyckswp_for_push,
     format_wyckswp_for_tts,
-    wyckswp_push_priority,
 )
-
-
-class TestWyckswpPushPriority:
-    @pytest.mark.parametrize(
-        ("tf", "expected"),
-        [("5", 0), ("15", 0), ("30", 1), ("60", 1), ("240", 1)],
-    )
-    def test_priority_by_tf(self, tf, expected):
-        assert wyckswp_push_priority(tf) == expected
-
-    def test_unknown_or_missing_tf_defaults_to_normal(self):
-        assert wyckswp_push_priority(None) == 0
-        assert wyckswp_push_priority("7") == 0
-
-    def test_map_covers_all_five_timeframes(self):
-        assert set(WYCKSWP_PUSH_PRIORITY) == {"5", "15", "30", "60", "240"}
 
 
 class TestWyckswpTts:
