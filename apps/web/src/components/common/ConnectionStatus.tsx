@@ -191,7 +191,6 @@ function WebhookHealthTooltip({ health }: { health: WebhookHealth | null }) {
 const INDICATOR_FILENAMES: Record<string, string> = {
   PB_NOTEWORTHY_CANDLES: 'noteworthy-candles',
   PB_FVG: 'fvg',
-  PB_VPL: 'volume-profile-levels',
   PB_VMVT: 'volatility-momentum-volume-trend',
   PB_LRC: 'linear-regression-channel',
   PB_PIVOT_REVERSAL: 'pivot-reversal',

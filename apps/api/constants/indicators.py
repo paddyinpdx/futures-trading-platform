@@ -34,7 +34,6 @@ separate Levels Data check and intentionally excluded here.
 EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
     ("PB_NOTEWORTHY_CANDLES", "MNQ", "5", "06:35"),
     ("PB_FVG", "MNQ", "5", "06:35"),
-    ("PB_VPL", "MNQ", "5", "06:35"),
     ("PB_VMVT", "MNQ", "5", "06:35"),
     # LRC deploys on a 5m chart (determinism rebuild — channel + native EMA-2/2
     # kernel run on chart-aggregated CLOSED source bars, zero request.security).
@@ -72,8 +71,6 @@ SOURCE_TO_INDICATOR: dict[str, str] = {
     "FVGFILL": "PB_FVG",
     "FVGREV": "PB_FVG",
     "FVGCBO": "PB_FVG",
-    "VPL": "PB_VPL",
-    "POCHVNTAG": "PB_VPL",
     "VMVTREV": "PB_VMVT",
     "VMVTREG": "PB_VMVT",
     "LRCTAG": "PB_LRC",

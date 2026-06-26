@@ -13,7 +13,10 @@ Event-driven flow for trade alerts:
 Alert routing:
     - TRADE alerts (PWR, FVGREV, BBREV) → TradeAlertService → trade_alerts table
     - CONTEXT alerts (KDL, MPL, MA, etc.) → ContextAlertService → levels/zones tables
-    - PROXIMITY alerts (unknown sources) → LevelProximityAlertService → level_alerts table
+    - Plain-text (sourceless) TV alerts → announced (manual-alert TTS path)
+    - An unrecognized non-empty source is logged and dropped — never stored. The old
+      proximity/level_alerts store was removed (it silently swallowed source-list drift,
+      the FVGCBO incident).
 """
 
 import re
@@ -27,7 +30,6 @@ from domain.types import (
     ParsedLevelsAlertDict,
     ParsedSingleLevelAlertDict,
     ParsedZoneNewAlertDict,
-    ProximityAlertResultDict,
 )
 
 from constants.alert_sources import TRADE_ALERT_SOURCES, TTS_ONLY_DISPLAY_SOURCES
@@ -40,7 +42,6 @@ from schemas.alerts import TradeAlertRequest
 from services.alerts import (
     TradeAlertService,
     ContextAlertService,
-    LevelProximityAlertService,
 )
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.rollover_service import adjust_alert_price, get_active_adjustment
@@ -277,7 +278,7 @@ async def _handle_tts_only_display_alert(
     message: str,
     icons: str,
     db_pool,
-) -> dict[str, str]:
+) -> dict[str, object]:
     """Companion-notification path for TTS_ONLY_DISPLAY_SOURCES (WYCKSWP, QM).
 
     Stores the alert in trade_alerts for Alerts-page visibility but with
@@ -369,7 +370,8 @@ async def handle_trade_alert(
 
     Routes alerts to appropriate service:
     - TRADE alerts (PWR, FVGREV, BBREV) → TradeAlertService
-    - Unknown sources → LevelProximityAlertService
+    - Sourceless plain-text → manual-alert TTS path
+    - Unrecognized non-empty source → logged and dropped (never stored)
 
     Event-driven flow for TRADE alerts:
         1. Parse alert message
@@ -428,7 +430,7 @@ async def handle_trade_alert(
         }
     ticker = normalize_ticker(str(parsed_ticker)) if parsed_ticker else ""
 
-    result: dict[str, str] | ProximityAlertResultDict = {
+    result: dict[str, object] = {
         "action": "skipped",
         "reason": "no database pool",
     }
@@ -553,15 +555,13 @@ async def handle_trade_alert(
                 result = {"action": "skipped", "reason": f"malformed {source} alert"}
 
         else:
-            proximity_service = LevelProximityAlertService(db_pool)
-            price = float(parsed.get("price") or 0)
-            result = await proximity_service.store_proximity_alert(
-                ticker=ticker,
-                source=source,
-                price=price,
-                message=message,
-                icons=icons,
-            )
+            # A non-empty source that matched none of the branches above. The webhook
+            # routes it here only when the API's TRADE_ALERT_SOURCES drifts from shared's
+            # (the FVGCBO incident). Log loudly and drop — never silently store it (the
+            # old proximity → level_alerts path is gone). test_api_trade_sources_match_shared
+            # guards against the drift; this is defense-in-depth.
+            log_warning(f"Dropping alert with unrecognized source {source!r}: {message}", "⚠️")
+            result = {"action": "skipped", "reason": f"unrecognized source {source}"}
 
     except Exception as e:  # noqa: BLE001 - webhook handler must not crash
         error_msg = f"Failed to store alert: {e}"

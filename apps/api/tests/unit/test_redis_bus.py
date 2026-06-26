@@ -170,10 +170,13 @@ class TestAlertRouting:
 
         assert get_alert_type("SPX 5m Bullish reversal at 6045") == "trade"
 
-    def test_unknown_source_routes_as_proximity(self):
+    def test_unknown_source_routes_to_level_stream(self):
+        # An unrecognized pipe source routes to the level stream ("context"), where the
+        # context handler logs-and-drops it. The old "proximity" label + level_alerts
+        # store were removed.
         from shared.alert_constants import get_alert_type
 
-        assert get_alert_type("UNKNOWN|MES!|bullish|foo|6000") == "proximity"
+        assert get_alert_type("UNKNOWN|MES!|bullish|foo|6000") == "context"
 
     def test_every_trade_source_routes_as_trade(self):
         """Every source in TRADE_ALERT_SOURCES must route as 'trade'."""
@@ -197,8 +200,9 @@ class TestAlertRouting:
         The API image doesn't ship apps/shared (its Dockerfile copies only
         apps/api), so the API keeps its own copy in constants.alert_sources.
         If that copy omits a source the webhook routes as 'trade', the API's
-        handle_trade_alert() silently demotes it to a proximity/level alert —
-        the FVGCBO incident, where the source sat in level_alerts for days.
+        handle_trade_alert() falls through to the unrecognized-source branch and
+        logs-and-drops it — the FVGCBO incident (which, pre-fix, silently stored it
+        in level_alerts for days). This parity check is the primary guard.
         """
         from constants.alert_sources import TRADE_ALERT_SOURCES as api_sources
         from shared.alert_constants import TRADE_ALERT_SOURCES as shared_sources
@@ -206,5 +210,5 @@ class TestAlertRouting:
         assert set(api_sources) == set(shared_sources), (
             "constants.alert_sources.TRADE_ALERT_SOURCES drifted from "
             "apps/shared/alert_constants.py — every webhook-routed trade source "
-            "must also be a trade source in the API or it lands in level_alerts"
+            "must also be a trade source in the API or it is logged and dropped"
         )

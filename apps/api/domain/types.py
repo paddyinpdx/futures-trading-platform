@@ -1554,14 +1554,6 @@ class TradeStatsDict(TypedDict, total=False):
 # =============================================================================
 
 
-class ProximityAlertResultDict(TypedDict):
-    """Result of storing a proximity alert."""
-
-    action: str
-    reason: str
-    alert_id: str
-
-
 class FVGZoneDict(TypedDict, total=False):
     """Fair Value Gap zone for qualification.
 

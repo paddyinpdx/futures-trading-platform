@@ -62,7 +62,6 @@ class TradeAlertService:
     - Qualify alerts (AlertQualifierSubscriber does this)
     - Open trades (TradeOpeningSubscriber does this)
     - Handle CONTEXT alerts (ContextAlertService does this)
-    - Handle PROXIMITY alerts (LevelProximityAlertService does this)
 
     Design principle: Parse, store, publish event. Subscribers handle the rest.
     """

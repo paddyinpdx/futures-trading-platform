@@ -6,9 +6,11 @@ Parses incoming TradingView webhook alerts:
 - Trade alerts (pipe-delimited): NWC|..., FVGREV|..., BBREV_CROSS|..., etc.
 
 Alert Categories:
-- TRADE: FVGREV, BBREV_CROSS (actionable, may trigger trades); NWC + others TTS-only
+- TRADE: FVGREV, BBREV_CROSS (actionable, may trigger trades); NWC + others TTS-only.
+  A sourceless plain-text message also parses to source=None here and is announced via
+  the manual-alert TTS path (never assigned a source — that's what shunted rolling-vwap
+  "approaching" alerts into the old, now-removed proximity store).
 - CONTEXT: KDL, VPL, MA, RVW, DVW, PRICE, SUP, RES, SUPFILL, RESFILL (market data)
-- PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
 Context Alert Prefixes:
 - KDL: Key Daily Levels (prior day OHLC, overnight H/L, etc.)
@@ -1219,10 +1221,13 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
     if tf_match:
         result["timeframe"] = f"{tf_match.group(1)}{tf_match.group(2)[0]}"
 
-    # Determine source based on content (only if not already extracted from pipe-delimited format)
-    if not result["source"]:
-        if result["pattern_type"] and result["pattern_type"].startswith("level_"):
-            result["source"] = "KDL"
+    # No content-based source fallback. A message reaches this point without a source
+    # ONLY when it's plain-text (non-pipe) — i.e. a manual TV alert (a rolling-vwap
+    # "approaching" heads-up, a hand-set price alert). Those MUST keep source=None so
+    # handle_trade_alert routes them to the manual-alert TTS path (the `elif not source`
+    # branch). The old "pattern_type level_* → KDL" guess stamped a source on them, which
+    # shunted them to the silent proximity store with no TTS. Real KDL/level alerts are
+    # pipe-delimited and already get their source from parts[0] above.
 
     return result
 

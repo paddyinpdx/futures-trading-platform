@@ -12,7 +12,10 @@ Alert Categories:
       generic heads-up source from noteworthy-candles.pine; its formation type rides in
       the payload (SUBTYPE/LABEL), not in the source code.
     - CONTEXT: Market data used for trade qualification (KDL, VPL, MA, FVGNEW, FVGFILL, SUP, RES, etc.)
-    - PROXIMITY: Informational alerts (unknown sources → level_alerts table)
+      A non-pipe (sourceless) message is treated as 'trade' so it reaches the manual-alert
+      TTS path. An unrecognized pipe source routes here (the level stream), where the
+      context handler logs and drops it — nothing is stored. (The old 'proximity' →
+      level_alerts store was removed.)
 """
 
 # Trade alert source prefixes — stored in trade_alerts. Trade-opening vs
@@ -79,18 +82,20 @@ def get_alert_type(message: str) -> str:
         message: Raw alert message from TradingView
 
     Returns:
-        "trade" for trade alerts (FVGREV, BBREV_CROSS, NWC, etc.)
-        "context" for context alerts (KDL, VPL, MA, SUP, RES, etc.)
-        "proximity" for unknown sources
+        "trade" for trade alerts (FVGREV, BBREV_CROSS, NWC, etc.) and sourceless
+            plain-text (which the trade handler announces via the manual-alert TTS path)
+        "context" for context alerts (KDL, VPL, MA, SUP, RES, etc.) AND for unrecognized
+            pipe sources — both go to the level stream, where the context handler stores
+            known types and logs-and-drops the rest (nothing is silently stored)
     """
     if "|" not in message:
         # Non-pipe-delimited messages are treated as trade alerts
-        # (natural language trade signals)
+        # (natural language trade signals → manual-alert TTS path)
         return "trade"
 
     parts = message.split("|")
     if len(parts) < 2:
-        return "proximity"
+        return "context"
 
     source = parts[0].strip().upper()
 
@@ -99,8 +104,7 @@ def get_alert_type(message: str) -> str:
     # so the API's trade consumer picks it up.
     if source == "HEARTBEAT" or source in TRADE_ALERT_SOURCES or source in TTS_ONLY_DISPLAY_SOURCES:
         return "trade"
-    elif source in CONTEXT_ALERT_SOURCES:
-        return "context"
     else:
-        # Unknown source → proximity alert (informational)
-        return "proximity"
+        # CONTEXT sources are stored by the context handler; an unrecognized source
+        # also routes here (same level stream) and is logged-and-dropped there.
+        return "context"

@@ -93,3 +93,38 @@ class TestManualAlertP1Escalation:
         for call in send_push.call_args_list:
             assert call.kwargs["message"] == "Pending breakout setup"
             assert call.kwargs["channel"] == "alerts"
+
+
+class TestPlainTextLevelKeywordRegression:
+    """A plain-text indicator alert whose text happens to contain a level keyword
+    ('approaching', 'bounced', 'broke above', …) must stay a sourceless manual TV alert
+    and get TTS — NOT be stamped with a source and shunted to the silent proximity store.
+
+    rolling-vwap.pine's σ / VWAP 'approaching' heads-ups were lost exactly this way: the
+    parser matched 'approaching' → pattern_type 'level_approach' → source 'KDL', so the
+    handler skipped the manual-TTS branch and stored them in level_alerts with no TTS.
+    """
+
+    @pytest.mark.parametrize(
+        "msg",
+        [
+            "MNQ approaching daily VWAP",
+            "MNQ approaching +2 sigma",
+            "ES bounced off VAL",
+            "MNQ broke above POC",
+            "MNQ reclaimed weekly VWAP",
+        ],
+    )
+    def test_parser_keeps_plaintext_level_keyword_sourceless(self, msg):
+        from services.alerts._parser import parse_trade_alert
+
+        assert parse_trade_alert(msg)["source"] is None
+
+    @pytest.mark.asyncio
+    async def test_vwap_approaching_announced(self, harness):
+        send_push, announce, _ = harness
+        await handle_trade_alert("MNQ approaching daily VWAP", None, "fake_pool", None)
+        # source stays None → manual-alert branch → TTS. (There is no proximity store to
+        # fall into anymore; it was removed.)
+        announce.assert_called_once_with("MNQ approaching daily VWAP", icons="📌")
+        send_push.assert_not_called()

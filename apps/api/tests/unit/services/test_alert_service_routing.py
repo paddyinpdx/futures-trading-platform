@@ -381,16 +381,17 @@ class TestContextAlertRouting:
         assert level_alerts_count == 0, "MA level should NOT be in level_alerts table"
 
 
-class TestProximityAlertRouting:
+class TestLevelAlertRepositoryStorage:
     """
-    Test that PROXIMITY alerts (unknown sources) are stored in level_alerts table.
+    The level_alerts repository write path still exists for CSV backfill of historical
+    level alerts. NOTE: there is no longer a LIVE routing path that writes here — the old
+    proximity branch + LevelProximityAlertService were removed, so an unrecognized live
+    source is now logged-and-dropped, never stored. This only covers the repo primitive.
     """
 
     @pytest.mark.asyncio
-    async def test_unknown_source_stored_in_level_alerts_table(self, db):
-        """
-        Alert with unknown source should be stored in level_alerts table.
-        """
+    async def test_level_alert_repo_writes_row(self, db):
+        """The store_level_alert repo method (used by backfill) writes a level_alerts row."""
         ticker = "SPX"
         source = "UNKNOWN"
 
