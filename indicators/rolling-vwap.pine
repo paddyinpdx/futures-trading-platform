@@ -68,7 +68,7 @@ var input_show_weekly_vwap_dev = input.bool(true, "Show Weekly VWAP ±1σ Labels
 var input_show_monthly_vwap_dev = input.bool(true, "Show Monthly VWAP ±1σ Labels", group = group_wm_bands)
 var input_show_quarterly_vwap_dev = input.bool(false, "Show Quarterly VWAP ±1σ Labels", group = group_wm_bands)
 var input_vwap_band_mult = input.float(1.0, "Band Std Dev Mult", group = group_wm_bands, tooltip = "Standard-deviation multiplier for the weekly/monthly/quarterly VWAP ±1σ band labels. 1.0 = ±1σ.")
-var input_show_vwap_table = input.bool(true, "Show VWAP Status Table (bottom center)", group = "VWAP STATUS TABLE", tooltip = "D/W/M/Q cells colored by price vs each VWAP's ±1σ band: blue=within, green=above, red=below. Within ±1σ, blue is solid on VWAP and fades to 80% transparency at the band edge; beyond ±1σ it inverts — faint at the edge, darkening to fully opaque at ±2σ.")
+var input_show_vwap_table = input.bool(true, "Show VWAP Status Table (top center)", group = "VWAP STATUS TABLE", tooltip = "D/W/M/Q cells colored by price vs each VWAP's ±1σ band: blue=within, green=above, red=below. Within ±1σ, blue is solid on VWAP and fades to 80% transparency at the band edge; beyond ±1σ it inverts — faint at the edge, darkening to fully opaque at ±2σ.")
 var input_offset_vwap_labels = input(false, title = "Offset right the 1d VWAP labels")
 var input_debug_mode = input.bool(false, "Debug Mode")
 
@@ -104,6 +104,15 @@ if barstate.isfirst
 
 // var arr_supported_intraday_timeframes_for_1d_vwap = array.from('30S', '1','5','15')
 var show_1d_vwap = timeframe.isseconds or timeframe.isminutes //array.includes(arr_supported_intraday_timeframes_for_1d_vwap, timeframe.period)
+
+// D & W VWAPs re-anchor only on a bar opening exactly at 21:00 PT (daily) / 00:00 PT (weekly).
+// Those land on the bar grid only at ≤1H; on 2H/4H they fall between bars, so the VWAP never
+// re-anchors and runs cumulative (wrong). Gate the D & W lines/labels/σ/band/table-cells to
+// ≤1H. Uses in_seconds() (timeframe.multiplier reports 1 on a 1H chart). The alt 15:00 VWAP +
+// M/Q/Y reset differently (session-open / date change) and stay valid on every TF.
+dw_chart_min = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
+dw_tf_ok = timeframe.isseconds or (dw_chart_min > 0 and dw_chart_min <= 60)
+
 var start_time = time
 var date_1d_vwap = 0
 var num_1d_resets = 0
@@ -225,15 +234,16 @@ quarter_disp_l1 = quarter_use_chart ? quarter_vwap_chart_l1 : quarterly_vwap_low
 
 
 if not na(price_1d_vwap)
-    poly_1d_vwap.push_point(chart.point.new(time, bar_index, price_1d_vwap))
+    if dw_tf_ok
+        poly_1d_vwap.push_point(chart.point.new(time, bar_index, price_1d_vwap))
 
-    if (show_dev_now)
-        poly_1d_vwap_stdev_upper3.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev3))
-        poly_1d_vwap_stdev_upper2.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev2))
-        poly_1d_vwap_stdev_upper1.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev1))
-        poly_1d_vwap_stdev_lower1.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev1))
-        poly_1d_vwap_stdev_lower2.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev2))
-        poly_1d_vwap_stdev_lower3.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev3))
+        if (show_dev_now)
+            poly_1d_vwap_stdev_upper3.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev3))
+            poly_1d_vwap_stdev_upper2.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev2))
+            poly_1d_vwap_stdev_upper1.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev1))
+            poly_1d_vwap_stdev_lower1.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev1))
+            poly_1d_vwap_stdev_lower2.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev2))
+            poly_1d_vwap_stdev_lower3.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev3))
 
     if input_show_1d_alternate_vwap
         poly_1d_alternate_vwap.push_point(chart.point.new(time, bar_index, price_1d_alternate_vwap))
@@ -243,7 +253,7 @@ if not na(price_weekly_vwap)
     var label_weekly_vwap = utils.create_label(price_weekly_vwap, color_poly_weekly_vwap)
     var label_weekly_vwap_upper1 = utils.create_label(weekly_vwap_upper1, color_poly_weekly_vwap_dev)
     var label_weekly_vwap_lower1 = utils.create_label(weekly_vwap_lower1, color_poly_weekly_vwap_dev)
-    if current_day_of_week > 3
+    if current_day_of_week > 3 and dw_tf_ok
         poly_weekly_vwap.push_point(chart.point.new(time, bar_index, price_weekly_vwap))
         utils.update_label(label_weekly_vwap, price_weekly_vwap, str.format("Week-to-Date VWAP ({0})", str.format_time(date_weekly_vwap, 'MM/dd')), offset = 23)
         utils.emphasize_label(label_weekly_vwap, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
@@ -283,8 +293,8 @@ plot(in_curr_year    ? year_disp    : na, "Yearly VWAP Line",    color_poly_year
 // session: a per-bar time gate can't isolate just the latest one without timenow, which
 // doesn't advance in Replay — and faint all-session shading reads fine at this transparency.)
 show_band_now = input_shade_1sd_band
-band_u = show_band_now and not is_1d_vwap_reset ? price_1d_vwap_upper_dev1 : na
-band_l = show_band_now and not is_1d_vwap_reset ? price_1d_vwap_lower_dev1 : na
+band_u = show_band_now and dw_tf_ok and not is_1d_vwap_reset ? price_1d_vwap_upper_dev1 : na
+band_l = show_band_now and dw_tf_ok and not is_1d_vwap_reset ? price_1d_vwap_lower_dev1 : na
 band1_upper_p = plot(band_u, "±1σ fill upper", display = display.none)
 band1_lower_p = plot(band_l, "±1σ fill lower", display = display.none)
 fill(band1_upper_p, band1_lower_p, color = color.new(color.blue, 85), title = "±1σ Band")
@@ -304,8 +314,11 @@ if show_1d_vwap
     color vwap_txt_col = vwap_above ? (vwap_slope_dot == "🔴" ? color.yellow : color.green) : (vwap_below ? (vwap_slope_dot == "🟢" ? color.yellow : color.red) : color.yellow)
     // In-band mean-reversion arrow: ⬆️ when below VWAP (revert up), ⬇️ when above (revert down).
     string vwap_revert_arrow = vwap_in_band ? (vwap_below ? " ⬆️" : (vwap_above ? " ⬇️" : "")) : ""
-    utils.update_label(label_1d_vwap, price_1d_vwap, vwap_slope_dot + vwap_revert_arrow + " " + vwap_label_txt, offset = 1)
-    utils.emphasize_label(label_1d_vwap, color_poly_1d_vwap, vwap_txt_col)
+    if dw_tf_ok
+        utils.update_label(label_1d_vwap, price_1d_vwap, vwap_slope_dot + vwap_revert_arrow + " " + vwap_label_txt, offset = 1)
+        utils.emphasize_label(label_1d_vwap, color_poly_1d_vwap, vwap_txt_col)
+    else
+        utils.update_label(label_1d_vwap, na, "", false)
 
     var label_1d_vwap_upper3 = utils.create_label(price_1d_vwap_upper_dev3, color_poly_1d_vwap_upper)
     var label_1d_vwap_upper2 = utils.create_label(price_1d_vwap_upper_dev2, color_poly_1d_vwap_upper2)
@@ -321,7 +334,7 @@ if show_1d_vwap
         poly_1d_alternate_vwap.delete()
         label_1d_alternate_vwap.delete()
 
-    if input_show_1d_vwap_deviation_lines
+    if input_show_1d_vwap_deviation_lines and dw_tf_ok
         // σ labels: styled like the main VWAP label (emphasize_label → filled bg,
         // white bold text), green (upper) / red (lower), transparency 30→45→60 as
         // the band widens (inner bands bolder). Held overnight until 5am — parked at na (revivable; a
@@ -452,8 +465,8 @@ if input_show_vwap_table and barstate.islast
     float sigma_w = (na(weekly_vwap_upper1) or na(band_mult_safe)) ? na : (weekly_vwap_upper1 - price_weekly_vwap) / band_mult_safe
     float sigma_m = (na(month_disp_u1)      or na(band_mult_safe)) ? na : (month_disp_u1 - month_disp) / band_mult_safe
     float sigma_q = (na(quarter_disp_u1)    or na(band_mult_safe)) ? na : (quarter_disp_u1 - quarter_disp) / band_mult_safe
-    table.cell(vwap_table, 0, 0, "D", text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, price_1d_vwap, dev_sd_1d), tooltip = vwap_cell_tip("Daily", close, price_1d_vwap, dev_sd_1d))
-    table.cell(vwap_table, 1, 0, "W", text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, price_weekly_vwap, sigma_w), tooltip = vwap_cell_tip("Weekly", close, price_weekly_vwap, sigma_w))
+    table.cell(vwap_table, 0, 0, "D", text_color = dw_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = dw_tf_ok ? vwap_cell_color(close, price_1d_vwap, dev_sd_1d) : color.new(color.gray, 85), tooltip = dw_tf_ok ? vwap_cell_tip("Daily", close, price_1d_vwap, dev_sd_1d) : "Daily VWAP: n/a above 1H — the 21:00 PT anchor doesn't fall on a 2H/4H bar")
+    table.cell(vwap_table, 1, 0, "W", text_color = dw_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = dw_tf_ok ? vwap_cell_color(close, price_weekly_vwap, sigma_w) : color.new(color.gray, 85), tooltip = dw_tf_ok ? vwap_cell_tip("Weekly", close, price_weekly_vwap, sigma_w) : "Weekly VWAP: n/a above 1H — the 00:00 PT anchor doesn't fall on a 2H/4H bar")
     table.cell(vwap_table, 2, 0, "M", text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, month_disp, sigma_m), tooltip = vwap_cell_tip("Monthly", close, month_disp, sigma_m))
     table.cell(vwap_table, 3, 0, "Q", text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, quarter_disp, sigma_q), tooltip = vwap_cell_tip("Quarterly", close, quarter_disp, sigma_q))
 else if not input_show_vwap_table
