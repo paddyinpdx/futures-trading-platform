@@ -281,7 +281,7 @@ y_now = year(timenow, time_zone)
 in_curr_month   = year(time, time_zone) == y_now and month(time, time_zone) == m_now
 in_curr_quarter = year(time, time_zone) == y_now and math.ceil(month(time, time_zone) / 3) == q_now
 in_curr_year    = year(time, time_zone) == y_now
-plot(in_curr_month   ? month_disp   : na, "Monthly VWAP Line",   color_poly_monthly_vwap,   linewidth = 4, display = display.all - display.price_scale)
+plot(in_curr_month   ? month_disp   : na, "Monthly VWAP Line",   color.new(color_poly_monthly_vwap, 50),   linewidth = 4, display = display.all - display.price_scale)
 plot(in_curr_quarter ? quarter_disp : na, "Quarterly VWAP Line", color_poly_quarterly_vwap, linewidth = 4, display = display.all - display.price_scale)
 plot(in_curr_year    ? year_disp    : na, "Yearly VWAP Line",    color_poly_yearly_vwap,    linewidth = 4, display = display.all - display.price_scale)
 
