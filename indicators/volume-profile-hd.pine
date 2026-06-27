@@ -15,9 +15,9 @@ var time_zone = "America/Los_Angeles"
 
 // ---- Profiles ---- (pick which of the possible profiles to draw)
 grp = "Profiles"
-profile_mode = input.string("Current Session", "Main Profile", options=["Current Session", "Composite"], group=grp, tooltip="The primary profile, drawn nearest price. Current Session = the live developing session (RTH during the day, ON overnight). Composite = the last N completed RTH sessions merged (see the Composite Profile group).")
-dual_mode = input.string("Off", "Additional Profile", options=["Off", "Current Session", "Previous RTH Session", "Previous ON Session", "Current Composite"], group=grp, tooltip="A second profile drawn alongside the Main Profile. Current Session = the live developing session (RTH, or ON overnight). Previous RTH / Previous ON = the last completed RTH / ON. Current Composite = the merged composite. Rows are capped in this mode; widen 'Base offset' so both clear price.")
-hist_offset = input.int(110, "Base offset (bars)", minval=-500, maxval=500, group=grp, tooltip="Bars from the last candle to the profile's base. Positive = right margin; negative = left, into history.")
+dual_mode = input.string("Session", "Left Profile", options=["Off", "Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The left member of the profile pair, drawn just left of the Right Profile. Off = hide it. Session = the live developing session (RTH, or ON overnight). Previous RTH / Previous ON = the last completed RTH / ON. Composite = the merged composite. Rows are capped when both show; widen 'Base offset' so both clear price.")
+profile_mode = input.string("Composite", "Right Profile", options=["Session", "Composite"], group=grp, tooltip="The right member of the profile pair, drawn nearest the right edge and carrying the POC-migration read. Session = the live developing session (RTH during the day, ON overnight). Composite = the last N completed RTH sessions merged (see the Composite Profile group).")
+hist_offset = input.int(180, "Base offset (bars)", minval=-500, maxval=500, group=grp, tooltip="Bars from the last candle to the profile's base. Positive = right margin; negative = left, into history.")
 
 // ---- Profile Settings (all profiles) ---- (define how every profile is computed)
 grpPS = "Profile Settings (all profiles)"
@@ -38,7 +38,6 @@ show_hist = input.bool(true, "Show histogram", group=grpH)
 vol_mode = input.string("Up/Down", "Volume mode", options=["Total", "Up/Down", "Delta"], group=grpH, tooltip="Total = one bar per row. Up/Down = green buyer + red seller split. Delta = bar colored by the dominant side (buyers vs sellers).")
 row_count = input.int(100, "Histogram rows", minval=20, maxval=200, group=grpH, tooltip="Mintick bins are aggregated into this many display rows. More = sharper, but heavier on Pine's 500-box budget (Up/Down draws up to 2 boxes/row).")
 hist_width = input.int(60, "Max width (bars)", minval=10, maxval=200, group=grpH)
-flip_hist = input.bool(true, "Flip horizontally", group=grpH, tooltip="Off: base on the left, bars grow right (into the right margin). On: base on the right, bars grow left.")
 on_gap = input.int(5, "Dual-view gap (bars)", minval=0, maxval=200, group=grpH, tooltip="Horizontal gap between the RTH and ON profiles when 'Show ON session alongside' is on.")
 show_bg = input.bool(false, "Solid background panel", group=grpH, tooltip="Draw an opaque panel behind the profile so it covers (rather than blends with) other indicators' lines/labels in that area. Bring this indicator to the front (right-click → Visual order) to keep it on top.")
 col_bg = input.color(color.white, "Background", group=grpH)
@@ -54,8 +53,6 @@ show_va = input.bool(true, "Show POC / VAH / VAL", group=grpN)
 col_poc = input.color(color.orange, "POC", group=grpN)
 col_vah = input.color(color.lime, "VAH", group=grpN)
 col_val = input.color(color.purple, "VAL", group=grpN)
-col_on_poc = input.color(color.blue, "Secondary POC (dual)", group=grpN)
-col_on_va = input.color(color.new(color.blue, 40), "Secondary VAH / VAL (dual)", group=grpN)
 show_hvn = input.bool(true, "Show HVN nodes", group=grpN)
 show_lvn = input.bool(true, "Show LVN nodes", group=grpN)
 node_width = input.int(3, "Node pivot width (rows)", minval=1, maxval=10, group=grpN, tooltip="A row is an HVN/LVN if it is the local max/min across this many display rows on each side.")
@@ -80,7 +77,7 @@ show_migration = input.bool(true, "Show POC migration read", group=grpM, tooltip
 // ---- Composite Bands ----
 grpCB = "Composite Bands"
 show_comp_bands = input.bool(true, "Show composite HVN/LVN bands", group=grpCB, tooltip="Merge the last N RTH sessions (uses the 'Composite RTH sessions' count) into one profile and shade its high-volume shelves (HVN) and low-volume gaps (LVN) as multi-day context zones, extended left across the chart.")
-comp_hvn_show = input.bool(false, "HVN bands", group=grpCB)
+comp_hvn_show = input.bool(true, "HVN bands", group=grpCB)
 comp_lvn_show = input.bool(true, "LVN bands", group=grpCB)
 comp_poc_show = input.bool(true, "POC band", group=grpCB)
 comp_va_show = input.bool(true, "VAH/VAL bands", group=grpCB)
@@ -93,6 +90,12 @@ col_comp_hvn = input.color(color.new(color.aqua, 50), "HVN band color", group=gr
 col_comp_lvn = input.color(color.new(color.gray, 50), "LVN band color", group=grpCB)
 comp_debug = input.bool(false, "Debug logging (Pine Logs)", group=grpCB, tooltip="Log composite-band calculations to the Pine Logs panel: sessions merged, composite POC/range, bucket height, max-bucket volume, HVN/LVN thresholds, each band's raw price range, and runs found vs drawn.")
 
+grpA = "Alerts"
+alert_cur_rth = input.bool(true, "Alert: Current RTH POC / VAH / VAL", group=grpA, tooltip="Fire an 'approaching' alert when price comes within the approach distance of the developing RTH session's POC / VAH / VAL. Muted overnight (9pm–5am PT).")
+alert_prev_rth = input.bool(true, "Alert: Previous RTH POC / VAH / VAL", group=grpA, tooltip="Fire an 'approaching' alert when price comes within the approach distance of the last completed RTH session's POC / VAH / VAL. Muted overnight (9pm–5am PT).")
+alert_comp = input.bool(true, "Alert: Composite POC / VAH / VAL", group=grpA, tooltip="Fire an 'approaching' alert when price comes within the approach distance of the regime composite's POC / VAH / VAL. Muted overnight (9pm–5am PT).")
+alert_approach_input = input.float(0.0, "Approach distance (pts, 0 = auto by symbol)", minval=0, group=grpA, tooltip="How close price must get to a level to fire an 'approaching' alert. 0 = auto: 3 pts for NQ/MNQ, 1 pt for ES/MES. Re-arms after price backs off beyond 2× this distance.")
+
 // Full-size sibling of a micro: MNQ->NQ, MES->ES. Identical price/tick — only the
 // deeper full-size volume changes, for a more meaningful profile.
 is_micro = str.startswith(syminfo.ticker, "MNQ") or str.startswith(syminfo.ticker, "MES")
@@ -104,6 +107,8 @@ node_min_pts = node_min_range > 0 ? node_min_range : (str.contains(syminfo.root,
 border_min_pts = border_min_range > 0 ? border_min_range : (str.contains(syminfo.root, "NQ") ? 200.0 : 80.0)
 // Composite band height (pts). Auto: 13 NQ/MNQ, 2.6 ES/MES.
 comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (str.contains(syminfo.root, "NQ") ? 13.0 : 2.6)
+// Approach-alert distance (pts). Auto: 3 NQ/MNQ, 1 ES/MES.
+alert_approach_pts = alert_approach_input > 0 ? alert_approach_input : (str.contains(syminfo.root, "NQ") ? 3.0 : 1.0)
 
 // On 1H+ charts, hide the prior-RTH horizontal lines for a clean swing view (labels stay).
 is_htf_chart = timeframe.in_seconds() >= 3600
@@ -223,7 +228,7 @@ node_tag_for(float level, float row_h, array<float> nd_price, array<bool> nd_is_
 // Draw one profile (histogram + POC/VA + HVN/LVN) anchored at base_x, growing in
 // `dir`. Drawings go into the passed arrays so the caller owns cleanup. Reused for
 // the RTH and ON profiles in the dual view.
-draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string tag, string pname, bool show_lvl_lines, int poc_mig, array<box> boxes, array<line> lines, array<label> labels) =>
+draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string pname, bool show_lvl_lines, bool is_comp, int poc_mig, array<box> boxes, array<line> lines, array<label> labels) =>
     if not na(res) and not na(res.poc) and res.prices.size() > 1
         int n = res.prices.size()
         float pmin = res.prices.first()
@@ -307,7 +312,7 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
             string nstr = ""
             for j = 0 to nd_price.size() - 1
                 nstr := nstr + (nd_is_hvn.get(j) ? "H" : "L") + str.tostring(nd_price.get(j), format.mintick) + " "
-            log.info("[NODES] " + (tag == "" ? "(primary) " : tag) + "rows=" + str.tostring(rc) + " bucket_h=" + str.tostring(bh, "#.##") + "pt maxb=" + str.tostring(maxb, "#") + " hvn_th=" + str.tostring(maxb * hvn_min_pct, "#") + " lvn_th=" + str.tostring(maxb * lvn_max_pct, "#") + " nodes: " + nstr)
+            log.info("[NODES] " + pname + " rows=" + str.tostring(rc) + " bucket_h=" + str.tostring(bh, "#.##") + "pt maxb=" + str.tostring(maxb, "#") + " hvn_th=" + str.tostring(maxb * hvn_min_pct, "#") + " lvn_th=" + str.tostring(maxb * lvn_max_pct, "#") + " nodes: " + nstr)
 
         if show_va
             string poc_x = node_tag_for(res.poc, bh, nd_price, nd_is_hvn, nd_used)
@@ -315,19 +320,21 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
             string poc_arrow = poc_mig == 1 ? "↑ " : (poc_mig == -1 ? "↓ " : "")
             if show_lvl_lines
                 lines.push(line.new(base_x, res.poc, bar_index + 2, res.poc, color=lvl_poc, width=3))
-            labels.push(label.new(lbl_x, res.poc, poc_arrow + tag + "POC " + str.tostring(res.poc, format.mintick) + poc_x, style=lbl_style, color=color.new(lvl_poc, 70), textcolor=poc_txt, size=size.small))
+            labels.push(label.new(lbl_x, res.poc, poc_arrow + "POC " + str.tostring(res.poc, format.mintick) + poc_x, style=lbl_style, color=color.new(lvl_poc, 70), textcolor=poc_txt, size=size.small))
             if not na(res.vah)
                 string vah_x = node_tag_for(res.vah, bh, nd_price, nd_is_hvn, nd_used)
                 if show_lvl_lines
                     lines.push(line.new(base_x, res.vah, bar_index + 2, res.vah, color=lvl_vah, width=3))
-                labels.push(label.new(lbl_x, res.vah, tag + "VAH" + vah_x, style=lbl_style, color=color.new(lvl_vah, 70), textcolor=lvl_vah, size=size.small))
+                labels.push(label.new(lbl_x, res.vah, "VAH" + vah_x, style=lbl_style, color=color.new(lvl_vah, 70), textcolor=lvl_vah, size=size.small))
             if not na(res.val)
                 string val_x = node_tag_for(res.val, bh, nd_price, nd_is_hvn, nd_used)
                 if show_lvl_lines
                     lines.push(line.new(base_x, res.val, bar_index + 2, res.val, color=lvl_val, width=3))
-                labels.push(label.new(lbl_x, res.val, tag + "VAL" + val_x, style=lbl_style, color=color.new(lvl_val, 70), textcolor=lvl_val, size=size.small))
+                labels.push(label.new(lbl_x, res.val, "VAL" + val_x, style=lbl_style, color=color.new(lvl_val, 70), textcolor=lvl_val, size=size.small))
 
-        // Draw the remaining (non-coincident) nodes, capped for readability.
+        // Draw the remaining (non-coincident) HVN/LVN nodes, capped for readability. On a
+        // composite profile the cross-chart node LINES are suppressed (the left-extending
+        // composite bands already mark those), but the node LABELS are kept.
         int hvn_drawn = 0
         int lvn_drawn = 0
         if nd_price.size() > 0
@@ -335,14 +342,15 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
                 if nd_used.get(j)
                     continue
                 float yc = nd_price.get(j)
-                int xn = base_x + dir * hist_width
                 if nd_is_hvn.get(j) and hvn_drawn < 6
-                    lines.push(line.new(math.min(base_x, xn), yc, math.max(base_x, xn), yc, color=col_hvn, width=2))
-                    labels.push(label.new(lbl_x, yc, tag + "HVN", style=lbl_style, color=color.new(col_hvn, 85), textcolor=col_hvn, size=size.tiny))
+                    if not is_comp
+                        lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_hvn, 50), width=2))
+                    labels.push(label.new(lbl_x, yc, "HVN", style=lbl_style, color=color.new(col_hvn, 85), textcolor=col_hvn, size=size.tiny))
                     hvn_drawn += 1
                 else if (not nd_is_hvn.get(j)) and lvn_drawn < 6
-                    lines.push(line.new(math.min(base_x, xn), yc, math.max(base_x, xn), yc, color=col_lvn, width=2, style=line.style_dashed))
-                    labels.push(label.new(lbl_x, yc, tag + "LVN", style=lbl_style, color=color.new(col_lvn, 85), textcolor=col_lvn, size=size.tiny))
+                    if not is_comp
+                        lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_lvn, 50), width=2))
+                    labels.push(label.new(lbl_x, yc, "LVN", style=lbl_style, color=color.new(col_lvn, 85), textcolor=col_lvn, size=size.tiny))
                     lvn_drawn += 1
 
         // Profile name tag, anchored at the histogram base (where the bars start) just below
@@ -375,6 +383,10 @@ find_nodes(array<float> bt, int rc, float pmin, float bh, float thresh, bool abo
                     mags.push(v)
     [prices, mags]
 
+// Hover-info for the sessions/rank tag — the same HVN/LVN trade logic the README carries.
+HVN_TIP = "HVN — high-volume node (\"sticky\")\n• Acceptance / fair value — lots of business done here, so price pauses and rotates. The biggest HVN ≈ the composite POC = strongest magnet.\n• Support/resistance + stall — approaching from outside, expect a stall/test.\n• A fade location (co-equal with the ±1SD band edge and the IB extreme).\n• Breakouts stall at a prior-day HVN — both a target and a caution.\n• A take-profit shelf in your direction.\n• Caution: inside an HVN it's chop — a poor place to chase a breakout."
+LVN_TIP = "LVN — low-volume node (\"thin\")\n• Rejection edge / poke-and-snap-back — price rejects off the edge (won't sit in the void) → a reversal/fade spot.\n• Breakout accelerant — once price closes through, expect a fast move to the next HVN (LVN break = momentum, next shelf = target).\n• Fast-travel target — when sliced, price crosses the gap quickly.\n• Don't put stops inside an LVN — price whips through them.\n• Don't fade into an LVN — reject at the edge, not mid-void.\n• A return/failure marker — failed-discovery reversals often happen near a known LVN."
+
 // Draw the strongest `maxn` composite nodes (HVN by peak volume, LVN by thinnest) as
 // fixed-height solid bars anchored at the pivot price — 1:1 with the displayed
 // profile's HVN/LVN nodes. Each carries a black sessions/rank tag at the bar's right
@@ -399,7 +411,7 @@ draw_top_bands(array<float> prices, array<float> mags, bool strongest_high, int 
                 float score = maxvol > 0 ? (strongest_high ? mags.get(best) / maxvol : 1 - mags.get(best) / maxvol) * 100 : 0.0
                 color bd = (not strongest_high and k == 0) ? color.black : na
                 boxes.push(box.new(bar_index, anch + height / 2, bar_index + 1, anch - height / 2, border_color=bd, border_width=1, bgcolor=color.new(col, 60), extend=extend.left))
-                labels.push(label.new(bar_index + 2, anch, str.tostring(members) + "/" + str.tostring(k + 1), style=label.style_label_right, color=color.new(color.white, 100), textcolor=color.black, size=size.small))
+                labels.push(label.new(bar_index + 2, anch, "ℹ️ " + str.tostring(members) + "/" + str.tostring(k + 1), style=label.style_label_right, color=color.new(color.white, 100), textcolor=color.black, size=size.small, tooltip=tag == "HVN" ? HVN_TIP : LVN_TIP))
                 if dbg
                     log.info("[COMPBANDS]   " + tag + " " + str.tostring(k) + ": anchor=" + str.tostring(anch, format.mintick) + " mag=" + str.tostring(mags.get(best), "#") + " score=" + str.tostring(math.round(score)) + " rank=" + str.tostring(k + 1))
     if dbg
@@ -444,6 +456,24 @@ composite_members(array<utils.ProfileResult> h, string ref_mode, float min_ov) =
                     break
     out
 
+// Merge a set of completed-RTH ProfileResults into one composite profile + analyze.
+// Shared by the drawn composite and the composite approach-alert level cache.
+build_composite(array<utils.ProfileResult> members, float vap, float hcp) =>
+    utils.ProfileResult out = na
+    if members.size() > 0
+        utils.VolProfile comp = utils.new_vol_profile()
+        for hp in members
+            int np = hp.prices.size()
+            for i = 0 to np - 1
+                float p = hp.prices.get(i)
+                comp.tot_map.put(p, (comp.tot_map.contains(p) ? comp.tot_map.get(p) : 0.0) + hp.tot_vols.get(i))
+                comp.up_map.put(p, (comp.up_map.contains(p) ? comp.up_map.get(p) : 0.0) + hp.up_vols.get(i))
+                comp.down_map.put(p, (comp.down_map.contains(p) ? comp.down_map.get(p) : 0.0) + hp.down_vols.get(i))
+            comp.total_vol += hp.total_vol
+        if comp.total_vol > 0
+            out := comp.analyze(vap, hcp)
+    out
+
 if barstate.islast
     for bx in g_boxes
         box.delete(bx)
@@ -459,9 +489,9 @@ if barstate.islast
 
     int eff_rows = dual_mode != "Off" ? math.min(row_count, 90) : row_count
     // When the composite is the profile actually drawn (primary mode, or the
-    // 'Current Composite' secondary), bind the bands to that profile's grid +
+    // 'Composite' secondary), bind the bands to that profile's grid +
     // node thresholds so the displayed HVN/LVN nodes nest inside the bands.
-    bool comp_shown = profile_mode == "Composite" or dual_mode == "Current Composite"
+    bool comp_shown = profile_mode == "Composite" or dual_mode == "Composite"
     int band_rows = comp_shown ? eff_rows : comp_band_rows
     float band_hvn_pct = comp_shown ? hvn_min_pct : comp_hvn_pct
     float band_lvn_pct = comp_shown ? lvn_max_pct : comp_lvn_pct
@@ -498,26 +528,21 @@ if barstate.islast
             if cmaxb > 0
                 if comp_hvn_show
                     [hpr, hmg] = find_nodes(cb_tot, crc, cpmin, cbh, cmaxb * band_hvn_pct, true, node_width)
+                    // The CPOC is by definition the strongest HVN node — same bar as the
+                    // CPOC band. When that band is shown, drop the duplicate so the
+                    // next-strongest HVN re-ranks to #1.
+                    if comp_poc_show and hmg.size() > 0
+                        int top = hmg.indexof(hmg.max())
+                        hpr.remove(top)
+                        hmg.remove(top)
                     draw_top_bands(hpr, hmg, true, comp_max_bands, col_comp_hvn, comp_band_height_pts, dbg, "HVN", comp_members.size(), cmaxb, g_boxes, g_labels)
                 if comp_lvn_show
                     [lpr, lmg] = find_nodes(cb_tot, crc, cpmin, cbh, cmaxb * band_lvn_pct, false, node_width)
                     draw_top_bands(lpr, lmg, false, comp_max_bands, col_comp_lvn, comp_band_height_pts, dbg, "LVN", comp_members.size(), cmaxb, g_boxes, g_labels)
 
     // Composite (last N RTH) — built once, used by Composite primary mode and/or the
-    // 'Current Composite' secondary profile.
-    utils.ProfileResult comp_res = na
-    if comp_members.size() > 0
-        utils.VolProfile comp = utils.new_vol_profile()
-        for hp in comp_members
-            int np = hp.prices.size()
-            for i = 0 to np - 1
-                float p = hp.prices.get(i)
-                comp.tot_map.put(p, (comp.tot_map.contains(p) ? comp.tot_map.get(p) : 0.0) + hp.tot_vols.get(i))
-                comp.up_map.put(p, (comp.up_map.contains(p) ? comp.up_map.get(p) : 0.0) + hp.up_vols.get(i))
-                comp.down_map.put(p, (comp.down_map.contains(p) ? comp.down_map.get(p) : 0.0) + hp.down_vols.get(i))
-            comp.total_vol += hp.total_vol
-        if comp.total_vol > 0
-            comp_res := comp.analyze(va_pct, hvn_core_pct)
+    // 'Composite' secondary profile.
+    utils.ProfileResult comp_res = build_composite(comp_members, va_pct, hvn_core_pct)
 
     if not na(comp_res)
         if comp_poc_show
@@ -531,7 +556,7 @@ if barstate.islast
     // ext gap when neither is developing).
     utils.ProfileResult res_rth = profile_mode == "Composite" ? comp_res : (is_rth and dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : (is_on and dev_on.total_vol > 0 ? dev_on.analyze(va_pct, hvn_core_pct) : last_rth))
 
-    int dir = flip_hist ? -1 : 1
+    int dir = -1
     int base_rth = bar_index + hist_offset
     // The composite profile renders its POC/VA at 50% (to set it apart from a full-
     // opacity main profile) and obeys the composite lines toggle; non-composite
@@ -543,7 +568,9 @@ if barstate.islast
     // Profile name shown below the main profile — mirrors how res_rth is resolved.
     string main_name = main_is_comp ? "Composite" : (is_rth and dev.total_vol > 0 ? "Current RTH" : (is_on and dev_on.total_vol > 0 ? "Current ON" : "Previous RTH"))
     // POC migration: today's developing-session POC vs yesterday's completed RTH POC,
-    // surfaced as a green ↑ / red ↓ on the main POC label (1 up, -1 down, 0 flat).
+    // surfaced as a green ↑ / red ↓ on the POC label of whichever profile is showing the
+    // current session (1 up, -1 down, 0 flat) — it measures the session, so it rides the
+    // session profile regardless of which side that is.
     int poc_mig = 0
     if show_migration
         float cur_poc = is_rth and dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct).poc : (is_on and dev_on.total_vol > 0 ? dev_on.analyze(va_pct, hvn_core_pct).poc : na)
@@ -552,34 +579,30 @@ if barstate.islast
             float diff = cur_poc - prev_poc
             float thr = syminfo.mintick * 20
             poc_mig := diff > thr ? 1 : (diff < -thr ? -1 : 0)
-    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, "", main_name, main_is_comp ? comp_show_lines : true, poc_mig, g_boxes, g_lines, g_labels)
+    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, main_name, main_is_comp ? comp_show_lines : true, main_is_comp, profile_mode == "Session" ? poc_mig : 0, g_boxes, g_lines, g_labels)
 
     if dual_mode != "Off"
         utils.ProfileResult res_2nd = na
-        string tag2 = ""
         string name2 = ""
-        if dual_mode == "Current Session"
-            res_2nd := is_rth and dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : (is_on and dev_on.total_vol > 0 ? dev_on.analyze(va_pct, hvn_core_pct) : na)
-            tag2 := "Cur "
-            name2 := "Current Session"
+        if dual_mode == "Session"
+            bool live_2nd = (is_rth and dev.total_vol > 0) or (is_on and dev_on.total_vol > 0)
+            res_2nd := is_rth and dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : (is_on and dev_on.total_vol > 0 ? dev_on.analyze(va_pct, hvn_core_pct) : last_rth)
+            name2 := live_2nd ? "Session" : "Previous RTH"
         else if dual_mode == "Previous RTH Session"
             res_2nd := last_rth
-            tag2 := "pRTH "
             name2 := "Previous RTH"
         else if dual_mode == "Previous ON Session"
             res_2nd := last_on
-            tag2 := "pON "
             name2 := "Previous ON"
         else
             res_2nd := comp_res
-            tag2 := "Comp "
             name2 := "Composite"
-        bool sec_is_comp = dual_mode == "Current Composite"
-        color s_poc = sec_is_comp ? color.new(col_poc, 50) : col_on_poc
-        color s_vah = sec_is_comp ? color.new(col_vah, 50) : col_on_va
-        color s_val = sec_is_comp ? color.new(col_val, 50) : col_on_va
+        bool sec_is_comp = dual_mode == "Composite"
+        color s_poc = sec_is_comp ? color.new(col_poc, 50) : col_poc
+        color s_vah = sec_is_comp ? color.new(col_vah, 50) : col_vah
+        color s_val = sec_is_comp ? color.new(col_val, 50) : col_val
         int base_2nd = base_rth + dir * (hist_width + on_gap)
-        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, tag2, name2, sec_is_comp ? comp_show_lines : true, 0, g_boxes, g_lines, g_labels)
+        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, name2, sec_is_comp ? comp_show_lines : true, sec_is_comp, dual_mode == "Session" ? poc_mig : 0, g_boxes, g_lines, g_labels)
 
 // --- Prior RTH POC / VAH / VAL (absorbed from PB Volume Profile Levels) ---------
 // The last completed RTH's levels as horizontal cross-lines + offset-23 labels —
@@ -606,3 +629,43 @@ if show_prth and not na(prth_poc)
 if show_prth and not na(prth_val)
     utils.update_label(lbl_prth_val, prth_val, "Prev RTH VAL", offset=23, line_color=col_prth_val, bold=true)
     utils.emphasize_label(lbl_prth_val, col_prth_val, color.white)
+
+// --- Approach alerts (rolling-vwap style) ---------------------------------------
+// Fire a plain-text alert() when price comes within the approach distance of a
+// profile level (POC / VAH / VAL) for any enabled set — current developing RTH,
+// last completed RTH, or the regime composite. Each level alerts once per approach
+// and re-arms only after price backs off beyond 2× the distance (hysteresis), so
+// chop right at a line doesn't spam. Plain text (no pipe) → Keryx routes it to the
+// manual TTS path. All sets muted overnight (9pm–5am PT). Confirmed bars only.
+// Fixed indices keep the per-level armed state stable: 0-2 current RTH, 3-5 previous
+// RTH, 6-8 composite; a disabled / unavailable set parks its prices at na.
+alert_quiet = hour(time, time_zone) >= 21 or hour(time, time_zone) < 5
+
+// Composite levels change only at a session boundary — cache them, recomputed when a
+// new RTH completes (hist just grew), so the per-bar alert loop stays cheap.
+var float comp_alert_poc = na
+var float comp_alert_vah = na
+var float comp_alert_val = na
+if is_rth_end
+    utils.ProfileResult car = build_composite(composite_members(hist, composite_overlap_ref, composite_min_overlap), va_pct, hvn_core_pct)
+    comp_alert_poc := na(car) ? na : car.poc
+    comp_alert_vah := na(car) ? na : car.vah
+    comp_alert_val := na(car) ? na : car.val
+
+var array<bool> lvl_armed = array.new_bool(9, true)
+if barstate.isconfirmed
+    utils.ProfileResult cr_res = (alert_cur_rth and is_rth and dev.total_vol > 0) ? dev.analyze(va_pct, hvn_core_pct) : na
+    float pr_poc = (alert_prev_rth and not na(last_rth)) ? last_rth.poc : na
+    float pr_vah = (alert_prev_rth and not na(last_rth)) ? last_rth.vah : na
+    float pr_val = (alert_prev_rth and not na(last_rth)) ? last_rth.val : na
+    array<float> alvl_p = array.from(na(cr_res) ? na : cr_res.poc, na(cr_res) ? na : cr_res.vah, na(cr_res) ? na : cr_res.val, pr_poc, pr_vah, pr_val, alert_comp ? comp_alert_poc : na, alert_comp ? comp_alert_vah : na, alert_comp ? comp_alert_val : na)
+    array<string> alvl_n = array.from("current RTH POC", "current RTH VAH", "current RTH VAL", "previous RTH POC", "previous RTH VAH", "previous RTH VAL", "composite POC", "composite VAH", "composite VAL")
+    for i = 0 to 8
+        float p = alvl_p.get(i)
+        if not na(p)
+            float dist = math.abs(close - p)
+            if dist <= alert_approach_pts and lvl_armed.get(i) and not alert_quiet
+                alert(syminfo.root + " approaching " + alvl_n.get(i), alert.freq_once_per_bar)
+                lvl_armed.set(i, false)
+            else if dist > alert_approach_pts * 2
+                lvl_armed.set(i, true)

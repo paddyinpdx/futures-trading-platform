@@ -34,36 +34,43 @@ your intraday setups (FVGREV, VWAP/σ touches, key levels) for *when* to act. Th
 is **confluence** — a profile level that lines up with the daily VWAP, a σ-band,
 VAH/VAL, or a key level is a far higher-quality spot.
 
-### HVN bands / shelves — acceptance ("fair value")
-Lots of contracts traded here, so large players have positions to defend.
-- **Support/resistance + magnet.** Price tends to slow and rotate around an HVN.
-  Approaching from outside, expect S/R and a stall/test.
-- **Fade-into zones.** A move *into* an HVN (especially a first touch) is where
-  reversals/stalls cluster.
-- **Targets.** A shelf in your direction is a logical take-profit (price stalls
-  there). The biggest HVN ≈ the composite POC = strongest magnet / fair value.
-- **Caution:** *inside* an HVN it's chop — a poor place to chase breakouts.
+### HVN — high-volume node ("sticky")
+- **Acceptance / fair value.** Lots of business done here, so price pauses and rotates
+  around it. The biggest HVN ≈ the (composite) POC = the strongest magnet.
+- **Support/resistance + stall.** Approaching an HVN from outside, expect a stall/test —
+  a place price slows.
+- **A fade location.** Mod 4 lists an HVN edge as a valid FVAE fade spot, co-equal with
+  the ±1SD band edge and the IB extreme.
+- **Breakouts stall at prior-day HVN.** Mod 3: expect a discovery move to pause or
+  reverse when it runs into a prior-session HVN — so it's both a target and a caution.
+- **A take-profit shelf.** An HVN in your direction is a logical scale-out (price stalls
+  there).
+- **Caution:** *inside* an HVN it's chop — a poor place to chase a breakout.
 
-### LVN bands / gaps — rejection / fast-move
-Little traded here — the market rejected these prices and moved through fast.
-- **Rejection boundary.** Approached from one side, price often bounces off the LVN
-  edge (it won't enter the void) — a reversal spot.
-- **Breakout accelerant.** Once price *closes through* an LVN, expect a fast move to
-  the next HVN. So an LVN break = momentum, and the **next HVN is the target**.
-- **Do not put stops inside an LVN** — price whips through them.
+### LVN — low-volume node ("thin")
+- **Rejection edge / poke-and-snap-back.** Approached from one side, price tends to
+  reject off the LVN edge (it won't sit in the void) → a reversal/fade spot. Mod 5's
+  VWAP/POC scalp (Setup A) is explicitly best when price pokes an LVN and snaps back.
+- **Breakout accelerant.** Once price *closes through* an LVN, expect a fast move to the
+  next HVN. So an LVN break = momentum, and the next shelf is the target.
+- **Fast-travel target.** When sliced, price travels quickly across the gap — the LVN
+  itself is a "get there fast" zone.
+- **Don't put stops inside an LVN** — price whips through them.
+- **Don't fade *into* an LVN** — reject at the *edge*, not mid-void (price accelerates
+  through, it won't reverse there).
+- **A return/failure marker.** Mod 4's RTV bonus signal: the failed-discovery reversal
+  often happens near a known LVN (or resistance).
 
-### The two combined — core plays
-1. **Rotation (range):** price leaves one HVN → slingshots through the LVN → lands at
-   the next HVN. Enter on the LVN break, target the next shelf.
-2. **Reversal:** take reversal setups *at HVN tests* and *at LVN-edge rejections* —
-   a defined level to lean on, stop just beyond the band.
-3. **Regime read:** chopping around an HVN = balanced (fade extremes); breaking an
-   LVN = discovery (go with it).
-
-### Practical filters
-- **Don't fade *into* an LVN** (price accelerates, it won't reverse there).
-- **Don't expect a clean breakout *inside* an HVN** (it'll chop).
-- Prefer bands that **stack with another tool** (VWAP, σ-band, VAH/VAL, key level).
+### The two combined
+- **Regime tell:** chopping/rotating around an HVN = balance → fade; closing through an
+  LVN = discovery → go with it. This is one of the cleaner "is it balance or discovery?"
+  reads HD can actually see.
+- **POC as pivot (Mod 5):** price pivots around the POC; fades target back to it.
+- **Prep:** Mod 8 has you mark untested LVNs and composite/HTF profile edges pre-market —
+  an untested LVN is a likely revisit/target later in the day.
+- **It's confluence, not a standalone trigger.** The course keeps HVN/LVN as *where to be
+  interested*; the actual entry still comes off the VWAP band + an acceptance/order-flow
+  confirmation. "Lean on the level, stop just beyond it."
 
 ### POC / VAH / VAL (the session profile's own levels)
 - **POC** = the single highest-volume price = that session's fair value / magnet.
@@ -121,8 +128,9 @@ by peak volume, LVN by thinnest) and capped at "Max bands each."
 
 **Rendering:** each band is a **fixed-height solid bar** anchored on the node's price,
 extending left across the chart as multi-day context, drawn at **60% transparency**.
-The strongest LVN (**rank 1**) gets a **black border**. A black `sessions/rank` tag
-(e.g. `2/1` = a 2-session composite, this is the #1 band) sits at the bar's right edge.
+The strongest LVN (**rank 1**) gets a **black border**. A black `ℹ️ sessions/rank` tag
+(e.g. `ℹ️ 2/1` = a 2-session composite, this is the #1 band) sits at the bar's right edge;
+**hover the ℹ️** for that node type's HVN/LVN trade logic.
 > ⚠ **The bar's height/size means nothing** — it's a fixed marker, not a measure of the
 > gap's width or the node's strength. Read each bar as a *point* (the thin/fat price),
 > not a zone. Strength is conveyed by the **rank** in the label (and `score` in the
