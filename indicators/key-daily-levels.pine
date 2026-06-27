@@ -78,6 +78,8 @@ is_settlement_time = utils.is_settlement_time()
 // a clean swing-trading view. Session-boundary backgrounds, a small set of Prev RTH
 // labels (High/Low/HB), and gap boxes + the most-recent-gap fib are kept.
 is_htf_chart = timeframe.in_seconds() >= 3600
+// The "Avoid Trading" label is intraday-tactical noise on swing TFs — hide it above 15m.
+is_above_15m = timeframe.in_seconds() > 900
 
 // Background default colors
 var BG_TRANSPARENCY = 90
@@ -288,7 +290,7 @@ if new_avoid_trading_period
     at.high_curr := high
     at.low_curr := low
     at.high_low_box := create_session_box(bar_index, at.high_curr, bar_index, at.low_curr, na, input_show_avoid_trading_period ? avoid_trading_color : na)
-    if input_show_avoid_trading_period
+    if input_show_avoid_trading_period and not is_above_15m
         at_zone_label := label.new(bar_index, at.high_curr, "Avoid Trading", style = label.style_label_down, color = color.new(color.red, 70), textcolor = color.black, size = size.small)
 
 if new_ext
