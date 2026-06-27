@@ -90,7 +90,7 @@ sessionImpulseMinPts = input.float(250, "  Impulse min (pts, directional)", grou
 // Power-candle negation gate (FVGREV): block a reversal in the direction of a recent
 // 1h thrust that immediately reversed (a failed power move). Ported from Keryx.
 negGate = input.bool(true, "Power-candle negation gate (FVGREV): block into a failed thrust", group="Gates",
-    tooltip="On 1h candles, find a POWER candle (body ≥ 'power-candle body' AND ≥ 'vs-avg multiple' × the avg body of the prior 'avg lookback' bars) immediately REVERSED — negated by the next 1 or 2 bars closing the opposite way with cumulative body ≥ the power body. Block a reversal in the SAME direction as that failed thrust: green-power-then-red blocks LONGS, red-power-then-green blocks SHORTS (the move in your direction just failed). Only a negation within 'recency' closed 1h bars counts. 1h bars via request.security (causal). Sets the payload `gated` flag (reason 'power_candle_neg') + orange gauge glyph; the alert still fires. neg_pc_body / neg_neg_body ride the payload regardless for Keryx sweeps. Default on (preserves the old hardcoded Keryx gate).")
+    tooltip="On 1h candles, find a POWER candle (body ≥ 'power-candle body' AND ≥ 'vs-avg multiple' × the avg body of the prior 'avg lookback' bars) immediately REVERSED — negated by the next 1 or 2 bars closing the opposite way with cumulative body ≥ the power body. Block a reversal in the SAME direction as that failed thrust: green-power-then-red blocks LONGS, red-power-then-green blocks SHORTS (the move in your direction just failed). Only a negation within 'recency' closed 1h bars counts. 1h bars are aggregated from closed chart bars (deterministic — backfill == live), not request.security. Sets the payload `gated` flag (reason 'power_candle_neg') + orange gauge glyph; the alert still fires. neg_pc_body / neg_neg_body ride the payload regardless for Keryx sweeps. Default on (preserves the old hardcoded Keryx gate).")
 negMinBody = input.float(90, "  Power-candle body (pts)", group="Gates", minval=0, step=5)
 negLookback = input.int(10, "  Avg-body lookback (1h bars)", group="Gates", minval=1, step=1)
 negMinMultiple = input.float(1.5, "  Power-candle vs-avg multiple", group="Gates", minval=1, step=0.1)
@@ -381,18 +381,37 @@ isNew5mBar = not na(m5Time0) and m5Time0 != m5Time0[1]
 
 isNew15mBar = not na(m15Time0) and m15Time0 != m15Time0[1]
 
-// Power-candle negation (gate, FVGREV). Helpers are evaluated INSIDE the "60" security
-// context below, so close/open resolve to 1h bars and [idx] steps true 1h bars ([1]=last
-// closed). f_neg_verdict scans the last `recency` closed bars for a power candle (body ≥
-// minBody and ≥ mult × avg of the `lb` bars before it) reversed by the next 1–2 bars, and
-// blocks a reversal in the power candle's direction. Returns [blockBull, blockBear, pcBody, negBody].
-f_neg_body(int idx) => math.abs(close[idx] - open[idx])
-f_neg_bull(int idx) => close[idx] > open[idx]
+// Power-candle negation (gate, FVGREV). 1h OHLC history is aggregated from CLOSED chart
+// bars — NOT request.security. The old security("60", …, lookahead_off) read repainted
+// realtime↔historical even at a fixed chart TF (it flipped this gate between the live and
+// backfilled copies of the same alert), making it the lone non-deterministic trade-path
+// input. This mirrors the f_htf_bar determinism keystone: backfill == live by construction
+// at any chart TF that divides 1h. negO/negC hold the last closed 1h bars (idx 0 = most
+// recent); f_neg_* read them 1-based (idx 1 = most recent closed) to preserve the scan logic.
+negHistLen = negRecencyBars + negLookback + 3
+var float negOpenCur = na
+var array<float> negO = array.new<float>()
+var array<float> negC = array.new<float>()
+if timeframe.change("60")
+    if not na(negOpenCur)
+        array.unshift(negO, negOpenCur)
+        array.unshift(negC, close[1])
+        if array.size(negO) > negHistLen
+            array.pop(negO)
+            array.pop(negC)
+    negOpenCur := open
+f_neg_body(int idx) =>
+    array.size(negO) >= idx ? math.abs(array.get(negC, idx - 1) - array.get(negO, idx - 1)) : na
+f_neg_bull(int idx) =>
+    array.size(negO) >= idx ? array.get(negC, idx - 1) > array.get(negO, idx - 1) : false
 f_neg_avg(int startIdx, simple int n) =>
-    s = 0.0
-    for j = startIdx to startIdx + n - 1
-        s += math.abs(close[j] - open[j])
-    s / n
+    float result = na
+    if array.size(negO) >= startIdx + n - 1
+        s = 0.0
+        for j = startIdx to startIdx + n - 1
+            s += f_neg_body(j)
+        result := s / n
+    result
 f_neg_verdict(simple float minBody, simple int lb, simple float mult, simple int recency) =>
     bBull = false
     bBear = false
@@ -426,7 +445,7 @@ f_neg_verdict(simple float minBody, simple int lb, simple float mult, simple int
                         pcB := pcBodyB
                         nB := opp
     [bBull, bBear, pcB, nB]
-[negBlockBull, negBlockBear, negPcBody, negNegBody] = request.security(syminfo.tickerid, "60", f_neg_verdict(negMinBody, negLookback, negMinMultiple, negRecencyBars), lookahead=barmerge.lookahead_off)
+[negBlockBull, negBlockBear, negPcBody, negNegBody] = f_neg_verdict(negMinBody, negLookback, negMinMultiple, negRecencyBars)
 
 // Committed zone TVID is seeded off the source bar's CLOSE (one period after htfTime0's
 // open), matching the FVGNEW/isconfirmed convention (07:00–08:00 zone → ...0800).

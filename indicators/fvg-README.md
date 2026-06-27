@@ -48,9 +48,14 @@ reversal TF therefore **equals the chart TF**.
 
 **The one rule:** pick ONE chart TF and use it for BOTH live and backfill — e.g. 5m
 for ~3 months of TV history, or 1m for max reversal responsiveness over ~2 weeks.
-`backfill == live` holds only at the same chart TF; do **not** mix 1m live with 5m
-backfill. (The only `request.security` calls remaining are `lookahead_on` reads for
-the 5m/15m **visual** zone overlays — they never feed trade detection.)
+`backfill == live` holds even across chart TFs that divide the HTF — a closed HTF bar's
+OHLC is the same whether aggregated from 1m or 5m chart bars — so live (1m) and backfill
+(5m) agree by construction. (The only `request.security` calls remaining are `lookahead_on`
+reads for the 5m/15m **visual** zone overlays — they never feed trade detection. The
+FVGREV power-candle negation gate also aggregates its 1h bars from closed chart bars via
+`timeframe.change("60")`, not `request.security` — see `f_neg_*` in `fvg.pine`; it was the
+last security read on the trade path and repainted realtime↔historical even at a fixed
+chart TF, flipping the `gated` flag between live and backfilled copies of the same alert.)
 
 This deterministic redesign superseded an earlier `request.security_lower_tf` +
 `lookahead_on` detection path whose historical-vs-realtime divergence is documented,
