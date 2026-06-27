@@ -139,10 +139,12 @@ use_csv_logging = input.bool(false, "Generate CSV for backfill", group="Alerts",
     tooltip="When on, the FVG* alerts that fire at confirm are also written to Pine Logs in the format the Keryx CSV-backfill tool consumes (to replay into a backtest). FVGREV backfill follows 'Include gated FVGREV alerts' — only the FVGREV alerts actually sent get logged, so a backfill matches the live stream. FVGCBO / FVGNEW / FVGFILL logging is unaffected.")
 
 // ---- Display ----
-show5mZones = input.bool(false, "Show 5m Zones Overlay", group="Display",
-    tooltip="Detect and render 5m FVG zones for additional context. Visual only — not used for trade detection.")
-show15mZones = input.bool(false, "Show 15m Zones Overlay", group="Display",
-    tooltip="Detect and render 15m FVG zones for additional context. Visual only — not used for trade detection.")
+show5mMode = input.string("Auto", "Show 5m Zones Overlay", options=["Auto", "On", "Off"], group="Display",
+    tooltip="Detect and render 5m FVG zones for additional context. Visual only — not used for trade detection. Auto = on automatically when the chart is on the 5m timeframe, off otherwise.")
+show15mMode = input.string("Auto", "Show 15m Zones Overlay", options=["Auto", "On", "Off"], group="Display",
+    tooltip="Detect and render 15m FVG zones for additional context. Visual only — not used for trade detection. Auto = on automatically when the chart is on the 15m timeframe, off otherwise.")
+show5mZones = show5mMode == "On" or (show5mMode == "Auto" and timeframe.period == "5")
+show15mZones = show15mMode == "On" or (show15mMode == "Auto" and timeframe.period == "15")
 showFilledZones = input.bool(true, "Show Filled Zones", group="Display",
     tooltip="When on, a zone that fills isn't deleted — its box is restyled (dotted border, extra-faded fill) and frozen at the fill bar so you can see where prior FVGs were consumed. Trade logic is unaffected (the zone is still excluded from tracking). Visual only.")
 showZoneLabels = input.bool(false, "Show Zone Labels", group="Display",
@@ -155,7 +157,7 @@ showZoneDetails = input.bool(true, "Show Zone Details (<1H chart)", group="Displ
     tooltip="On sub-1H chart TFs (live tracking mode), show the full zone-identity rows (Started/Formed/age/Upper/Lower/Height) for each zone. When off, those rows collapse to a single TVID (for 1m cross-reference) — but the alert rows (status, entry, extreme, risk) still render in full, and forming zones still show full detail. No effect at 1H+ (use Show Zone List there).")
 showZoneList = input.bool(true, "Show Zone List (1H+ chart)", group="Display",
     tooltip="On 1H+ chart TFs (visual-only mode), show a compact list of the current HTF zones — TVID + Low–High per zone — in the corner table, so you can cross-reference the same zones on your 1m chart by TVID. No effect below 1H (the live tracking table shows there instead).")
-showFvgConfirmCandle = input.bool(true, "Color FVG-confirming candle (lime / magenta)", group="Display",
+showFvgConfirmCandle = input.bool(false, "Color FVG-confirming candle (lime / magenta)", group="Display",
     tooltip="Recolor the whole candle whose close completes a 3-candle FVG ON THE CHART TIMEFRAME — lime for a bullish gap (its low clears the high 2 bars back), magenta for a bearish gap (its high sits under the low 2 bars back) — i.e. the candle that leaves a fair-value gap in its wake. Chart-TF only (NOT the HTF source-zone confirmation); works on any chart TF, though true 3-bar gaps are rarer on higher TFs.")
 showReversalEma = input.bool(false, "Show Reversal EMA Line", group="Display",
     tooltip="Show the chart-bar 8 EMA (green) that the reversal kernel reads — EMA-2/2 measures close vs this line. Off by default to keep the chart clean; detection is unaffected either way.")

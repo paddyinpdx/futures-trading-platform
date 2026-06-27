@@ -16,7 +16,7 @@ var input_show_background = input.bool(true, "Show Session Background", group="D
 var input_show_halfback = input.bool(true, "Show Session Halfback", group="Session Analysis")
 var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group="Session Analysis", tooltip ="The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
-var input_show_avoid_trading_period = input.bool(false, "Show Hours to Avoid Trading", group="Session Analysis")
+var input_show_avoid_trading_period = input.bool(true, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
 var input_show_bar_index_for_rth = input(false, "Show Bar Index for RTH")
 var input_show_fibs = input(true, title = "Show Fibs")
 var input_show_rth_opens = input(false, title = "Show RTH Opens")
@@ -61,7 +61,7 @@ if barstate.isfirst
 
 is_initial_balance_period() => not na(time_close(timeframe.period, "0630-0730", time_zone))
 is_london_close() => not na(time_close(timeframe.period, "0745-0830", time_zone))
-is_avoid_trading_period() => not na(time_close(timeframe.period, "0900-1030", time_zone))
+is_avoid_trading_period() => not na(time_close(timeframe.period, "0930-1130", time_zone))
 is_asleep() => not na(time_close(timeframe.period, "2200-0600", time_zone))
 
 [_hour_tz, _minute_tz] = utils.current_hour_and_minute()
@@ -86,6 +86,7 @@ var color asleep_color = color.new(color.purple, BG_TRANSPARENCY)
 var color rth_color = color.new(color.green, BG_TRANSPARENCY)
 var color ext_color = color.new(#FF9800, BG_TRANSPARENCY)
 var color initial_balance_color = color.new(color.purple, BG_TRANSPARENCY)
+var color ib_box_color = color.new(color.orange, BG_TRANSPARENCY)
 var color london_close_color = color.new(color.orange, BG_TRANSPARENCY)
 var color avoid_trading_color = color.new(color.red, BG_TRANSPARENCY)
 
@@ -177,6 +178,9 @@ var ib = Session.new()
 var lc = Session.new()
 var at = Session.new()
 var ext = Session.new()
+
+var label ib_zone_label = na
+var label at_zone_label = na
 
 // Reset values at session starts
 if new_on
@@ -274,7 +278,7 @@ if new_initial_balance
     ib.high_curr := high
     ib.low_curr := low
     ib.hb_curr := calculate_halfback(high, low)
-    ib.high_low_box := create_session_box(bar_index, ib.high_curr, bar_index, ib.low_curr, initial_balance_color, na)
+    ib.high_low_box := create_session_box(bar_index, ib.high_curr, bar_index, ib.low_curr, na, input_show_ib_ranges ? ib_box_color : na)
 
 if new_london_close
     lc.high_curr := high
@@ -284,7 +288,9 @@ if new_london_close
 if new_avoid_trading_period
     at.high_curr := high
     at.low_curr := low
-    at.high_low_box := create_session_box(bar_index, at.high_curr, bar_index, at.low_curr, na, avoid_trading_color)
+    at.high_low_box := create_session_box(bar_index, at.high_curr, bar_index, at.low_curr, na, input_show_avoid_trading_period ? avoid_trading_color : na)
+    if input_show_avoid_trading_period
+        at_zone_label := label.new(bar_index, at.high_curr, "Avoid Trading", style = label.style_label_down, color = color.new(color.red, 70), textcolor = color.black, size = size.small)
 
 if new_ext
     rth.open_final := nz(rth.open, open)
@@ -407,6 +413,11 @@ if is_initial_balance_period and (timeframe.isseconds or timeframe.isminutes)
         ib.high_low_box.set_bottom(ib.low_curr)
         ib.high_low_box.set_right(bar_index)
 
+// IB label appears only once the 0630–0730 PT window closes — centered over the
+// completed box (which forms live during the window).
+if is_initial_balance_period[1] and not is_initial_balance_period and input_show_ib_ranges and not na(ib.high_low_box)
+    ib_zone_label := label.new(int((box.get_left(ib.high_low_box) + box.get_right(ib.high_low_box)) / 2), ib.high_curr, "Initial Balance", style = label.style_label_down, color = color.new(color.orange, 70), textcolor = color.black, size = size.small)
+
 if is_london_close
     lc.high_curr := math.max(high, nz(lc.high_curr, high))
     lc.low_curr := math.min(low, nz(lc.low_curr, low))
@@ -424,6 +435,8 @@ if is_avoid_trading_period
         at.high_low_box.set_top(at.high_curr)
         at.high_low_box.set_bottom(at.low_curr)
         at.high_low_box.set_right(bar_index)
+        if not na(at_zone_label)
+            label.set_xy(at_zone_label, int((box.get_left(at.high_low_box) + bar_index) / 2), at.high_curr)
 
 if is_ext
     // The RTH session is done, so for each main value, add to the series for the previous regular market.

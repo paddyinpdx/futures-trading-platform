@@ -325,9 +325,10 @@ divLbL         = input.int(5, 'Pivot Left Bars',  minval = 1, inline = 'DivPiv',
 divLbR         = input.int(5, 'Pivot Right Bars', minval = 1, inline = 'DivPiv', group = divGroup)
 showDivLines   = input.bool(true,  'Draw slope lines', group = divGroup)
 divProject     = input.int(3, 'Slope Projection (bars)', minval = 0, group = divGroup, tooltip = 'Bars to extend each divergence line past the second pivot, projecting its slope forward.')
-divExtremeOnly = input.bool(true,  'Only from OB/OS band', group = divGroup, tooltip = 'Draw a divergence only when the first/older pivot sits inside the overbought (bear) or oversold (bull) reversal band — i.e., a turn from a genuine extreme.')
+divExtremeOnly = input.bool(false, 'Only from OB/OS band', group = divGroup, tooltip = 'Draw a divergence only when the first/older pivot sits inside the overbought (bear) or oversold (bull) reversal band — i.e., a turn from a genuine extreme.')
 divBullColor   = input.color(#33E643, 'Bull Divergence', inline = 'DivCol', group = divGroup)
 divBearColor   = input.color(#F22738, 'Bear Divergence', inline = 'DivCol', group = divGroup)
+debugDiv       = input.bool(false, 'Debug logging', group = divGroup, tooltip = 'Emit Pine Log entries for pivots and every detected divergence + the OB/OS band-gate decision. Open the chart toolbar → "Pine Logs" panel to view/share.')
 alertDiv       = input.bool(true,  'Alert: Divergence', group = 'Alerts')
 
 f_osc_div(osc, lbL, lbR) =>
@@ -347,6 +348,9 @@ f_osc_div(osc, lbL, lbR) =>
     if not na(pl)
         bbar = bar_index - lbR
         px = low[lbR]
+        if debugDiv
+            log.info('PIVOT low: RSI={0} px={1} @ bar {2} | prev RSI={3} px={4} | higherLow={5} lowerPx={6}',
+                 pl, px, bbar, pPl, pPlPx, not na(pPl) and pl > pPl, not na(pPlPx) and px < pPlPx)
         if not na(pPl) and pl > pPl and px < pPlPx
             bull := true
             bx1 := pPlBar
@@ -364,6 +368,9 @@ f_osc_div(osc, lbL, lbR) =>
     if not na(ph)
         hbar = bar_index - lbR
         px = high[lbR]
+        if debugDiv
+            log.info('PIVOT high: RSI={0} px={1} @ bar {2} | prev RSI={3} px={4} | lowerHigh={5} higherPx={6}',
+                 ph, px, hbar, pPh, pPhPx, not na(pPh) and ph < pPh, not na(pPhPx) and px > pPhPx)
         if not na(pPh) and ph < pPh and px > pPhPx
             bear := true
             sx1 := pPhBar
@@ -386,6 +393,14 @@ f_div_line(int x1, float y1, int x2, float y2, color col) =>
 bullDiv = dBull and (not divExtremeOnly or dby1 <= 50 - OO_ins)
 bearDiv = dBear and (not divExtremeOnly or dsy1 >= 50 + OO_ins)
 
+if debugDiv and barstate.isconfirmed
+    if dBull
+        log.info('BULL div RAW @ bar {0}: RSI pivot lows {1}→{2} (higher low), older pivot vs OS edge {3} (OO_ins={4}) | extremeOnly={5} → bullDiv={6} drawLine={7}',
+             bar_index, dby1, dby2, 50 - OO_ins, OO_ins, divExtremeOnly, bullDiv, showDiv and showDivLines and bullDiv)
+    if dBear
+        log.info('BEAR div RAW @ bar {0}: RSI pivot highs {1}→{2} (lower high), older pivot vs OB edge {3} (OO_ins={4}) | extremeOnly={5} → bearDiv={6} drawLine={7}',
+             bar_index, dsy1, dsy2, 50 + OO_ins, OO_ins, divExtremeOnly, bearDiv, showDiv and showDivLines and bearDiv)
+
 if showDiv and barstate.isconfirmed and showDivLines
     if bullDiv
         f_div_line(dbx1, dby1, dbx2, dby2, divBullColor)
@@ -404,4 +419,13 @@ if fireBullDiv
 if fireBearDiv
     lastBearDivBar := bar_index
     alert(tk + ' Adaptive RSI: bearish divergence (price higher high, RSI lower high)' + p1tag(dsy1 >= 90), alert.freq_once_per_bar)
+
+// ─── Avoid-Trading Zone (0930–1130 PT) ───────────────────────
+// Red full-height background band over the recommended "don't trade now" window
+// — the RSI-pane companion to the same zone on PB Key Daily Levels (which carries
+// the "Avoid Trading" label on the price chart just above).
+avoid_tz        = 'America/Los_Angeles'
+is_avoid_period = not na(time_close(timeframe.period, '0930-1130', avoid_tz))
+showAvoid       = input.bool(true, "Show 'Avoid Trading' Zone (0930–1130 PT)", group = 'Avoid Trading', tooltip = "Shade the 0930–1130 PT 'recommended don't trade now' window with a red background band.")
+bgcolor(showAvoid and is_avoid_period ? color.new(color.red, 90) : na, title = 'Avoid Trading Zone')
 

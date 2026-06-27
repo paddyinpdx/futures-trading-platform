@@ -1029,6 +1029,190 @@ if notOnFiveMin and barstate.islast
     table.cell(htfNoticeTable, 0, 0, 'Pivot reversals run on the 5m chart.\nSwitch to 5m for live ▲/▼ markers + history.', text_color = color.white, text_size = size.normal)
 
 // ============================================================================
+// DROP-AND-POP / POP-AND-DROP — ON-session 2nd-low / 2nd-high sweep cue (visual)
+// ============================================================================
+// The RTH open often sweeps a secondary overnight (ON) level then reverses hard. The
+// cue shown depends on where the open sits in the ON range: lower third → Drop-and-Pop
+// (a "drop then pop" long) at the 2nd-lowest low; upper third → Pop-and-Drop ("pop then
+// drop" short) at the 2nd-highest high; middle third → nothing. Those levels are the
+// secondary extreme AFTER the session's primary extreme — the lowest low after the ON
+// low, the highest high after the ON high. The label anchors on that candle, vanishes
+// once price sweeps it ("Keep historical" freezes past ones), and is computed during a
+// preview window that opens before the RTH bell and refines until the ON close. Visual only.
+grpDP = 'Drop-and-Pop / Pop-and-Drop'
+showDropPop = input.bool(true, 'Show Drop-and-Pop / Pop-and-Drop ON cue', group = grpDP, tooltip = "Label the overnight (ON) session's 2nd-lowest low (Drop n' Pop 🎯) or 2nd-highest high (Pop n' Drop 🎯) — the secondary swing after the session extreme. Which shows depends on where the RTH open sits in the ON range: lower third → Drop n' Pop, upper third → Pop n' Drop, middle third → nothing.")
+dpWin       = input.int(12, 'Cue window (candles)', minval = 1, group = grpDP, tooltip = 'Look back this many candles before the RTH open (12 = the last hour on a 5m chart). Within that window the cue marks the lowest low / highest high — or the SECOND lowest/highest when the ON session extreme itself falls inside the window (the higher low / lower high price sweeps first).')
+dpZoneFrac  = input.float(0.333, 'Open zone (fraction of ON range)', minval = 0.1, maxval = 0.5, step = 0.05, group = grpDP, tooltip = 'Show Drop-and-Pop only when the RTH open sits in the lower this-fraction of the ON range, Pop-and-Drop only in the upper fraction, nothing in the middle. 0.333 = thirds.')
+dpPreviewHHMM = input.int(610, 'Cue preview start (PT, HHMM)', minval = 0, maxval = 2359, group = grpDP, tooltip = 'The cue starts showing at this PT time (default 06:10) and refines each bar until the ON session closes (06:30), then freezes. HHMM, e.g. 610 = 06:10.')
+dpKeepHist  = input.bool(false, 'Keep historical (swept) cue labels', group = grpDP, tooltip = "Off (default): only the current ON session's unswept label shows — it disappears the moment price sweeps the level. On: each label freezes on its target candle when swept (or when the next ON session begins), so you can review past Drop n' Pop / Pop n' Drop setups.")
+dpColor     = input.color(color.new(color.blue, 0), 'Cue label color', group = grpDP)
+dpDebug     = input.bool(false, 'Debug logging (Pine Logs)', group = grpDP, tooltip = 'Log the computed ON 2nd-low / 2nd-high (price + bars-ago) at the open, plus the lock and sweep decisions, to the Pine Logs panel.')
+
+// [value, bar] of the secondary extreme that forms AFTER the ON session's primary
+// extreme — the lowest low after the ON low (the 2nd-lowest low) / the highest high
+// after the ON high (the 2nd-highest high), at least `gap` bars past that extreme so
+// it's a distinct swing, not the bar beside it. (na, na if nothing qualifies after.)
+f_second_low(array<float> lows, array<int> bars, int win) =>
+    n = lows.size()
+    int startI = math.max(0, n - win)
+    float w1 = na
+    int   w1Idx = -1
+    for i = startI to n - 1
+        v = lows.get(i)
+        if na(w1) or v < w1
+            w1 := v
+            w1Idx := i
+    float v2 = w1
+    int   b2 = w1Idx >= 0 ? bars.get(w1Idx) : na
+    // The window low equals the session low only when the ON low sits inside the window;
+    // then mark the SECOND-lowest — the higher low price sweeps before reversing.
+    bool onLowInWin = w1Idx >= 0 and w1 <= array.min(lows)
+    if onLowInWin
+        float s2 = na
+        int   s2Idx = -1
+        for i = startI to n - 1
+            if i != w1Idx
+                v = lows.get(i)
+                if na(s2) or v < s2
+                    s2 := v
+                    s2Idx := i
+        v2 := s2
+        b2 := s2Idx >= 0 ? bars.get(s2Idx) : na
+    [v2, b2]
+f_second_high(array<float> highs, array<int> bars, int win) =>
+    n = highs.size()
+    int startI = math.max(0, n - win)
+    float w1 = na
+    int   w1Idx = -1
+    for i = startI to n - 1
+        v = highs.get(i)
+        if na(w1) or v > w1
+            w1 := v
+            w1Idx := i
+    float v2 = w1
+    int   b2 = w1Idx >= 0 ? bars.get(w1Idx) : na
+    // The window high equals the session high only when the ON high sits inside the window;
+    // then mark the SECOND-highest — the lower high price sweeps before reversing.
+    bool onHighInWin = w1Idx >= 0 and w1 >= array.max(highs)
+    if onHighInWin
+        float s2 = na
+        int   s2Idx = -1
+        for i = startI to n - 1
+            if i != w1Idx
+                v = highs.get(i)
+                if na(s2) or v > s2
+                    s2 := v
+                    s2Idx := i
+        v2 := s2
+        b2 := s2Idx >= 0 ? bars.get(s2Idx) : na
+    [v2, b2]
+
+dpIsOn  = utils.is_on_session()
+dpNewOn = dpIsOn and not dpIsOn[1]
+dpEndOn = dpIsOn[1] and not dpIsOn
+dpMinsPt = hour(time, TIMEZONE) * 60 + minute(time, TIMEZONE)
+dpPreviewMins = int(dpPreviewHHMM / 100) * 60 + dpPreviewHHMM % 100
+// Preview window: the morning tail of the ON session, from the preview-start time
+// (default 06:10 PT) up to the 06:30 close (390 min). The cue shows + refines here.
+dpInPreview = dpIsOn and dpMinsPt >= dpPreviewMins and dpMinsPt < 390
+
+var array<float> dpOnLows  = array.new<float>()
+var array<float> dpOnHighs = array.new<float>()
+var array<int>   dpOnBars  = array.new<int>()
+var float dp2ndLow     = na
+var int   dp2ndLowBar  = na
+var float dp2ndHigh    = na
+var int   dp2ndHighBar = na
+// dpSide: 0 = no cue, 1 = Drop-and-Pop (2nd-low), -1 = Pop-and-Drop (2nd-high),
+// 2 = resolved (swept). dpLocked freezes the choice at the ON close.
+var int   dpSide   = 0
+var bool  dpLocked = false
+var label dpLive   = na
+
+if not showDropPop
+    if not na(dpLive)
+        label.delete(dpLive)
+        dpLive := na
+else
+    if dpNewOn
+        if not na(dpLive) and not dpKeepHist
+            label.delete(dpLive)
+        dpLive := na
+        array.clear(dpOnLows)
+        array.clear(dpOnHighs)
+        array.clear(dpOnBars)
+        dp2ndLow := na
+        dp2ndLowBar := na
+        dp2ndHigh := na
+        dp2ndHighBar := na
+        dpSide := 0
+        dpLocked := false
+
+    if dpIsOn and barstate.isconfirmed
+        array.push(dpOnLows, low)
+        array.push(dpOnHighs, high)
+        array.push(dpOnBars, bar_index)
+
+    // Develop / finalize: from the preview-start bar through the ON close, recompute
+    // the 2nd-low / 2nd-high from the ON bars so far and pick the side by where price
+    // sits in the ON range (lower third → Drop-and-Pop, upper third → Pop-and-Drop,
+    // middle → none). The cue can change as the session fills in; the ON close
+    // (dpEndOn) freezes it. Never both — one label.
+    if barstate.isconfirmed and not dpLocked and (dpInPreview or dpEndOn)
+        [lv, lb] = f_second_low(dpOnLows, dpOnBars, dpWin)
+        [hv, hb] = f_second_high(dpOnHighs, dpOnBars, dpWin)
+        dp2ndLow := lv
+        dp2ndLowBar := lb
+        dp2ndHigh := hv
+        dp2ndHighBar := hb
+        // Position is measured at the RTH open price (the open of the first RTH bar) at
+        // finalize — not its close, which may have already run off the open. During the
+        // preview the developing close is the best proxy.
+        float dpPosPx = dpEndOn ? open : close
+        float dpPos = na
+        if dpOnLows.size() > 0
+            float onLo = array.min(dpOnLows)
+            float onHi = array.max(dpOnHighs)
+            float rng = onHi - onLo
+            dpPos := rng > 0 ? (dpPosPx - onLo) / rng : 0.5
+        // Side by where the open sits in the ON range: lower third → Drop-and-Pop,
+        // upper third → Pop-and-Drop, middle third → no cue.
+        int want = na(dpPos) ? 0 : (dpPos <= dpZoneFrac ? 1 : (dpPos >= 1 - dpZoneFrac ? -1 : 0))
+        dpSide := want == 1 and not na(dp2ndLow) ? 1 : (want == -1 and not na(dp2ndHigh) ? -1 : 0)
+        if dpSide == 0
+            if not na(dpLive)
+                label.delete(dpLive)
+                dpLive := na
+        else
+            bool isLow = dpSide == 1
+            float lvl = isLow ? dp2ndLow : dp2ndHigh
+            int   tbar = isLow ? dp2ndLowBar : dp2ndHighBar
+            string txt = isLow ? "Drop n' Pop 🎯" : "Pop n' Drop 🎯"
+            if na(dpLive)
+                dpLive := label.new(tbar, lvl, txt, xloc = xloc.bar_index, yloc = yloc.price, style = label.style_label_right, color = dpColor, textcolor = color.white, size = size.normal)
+            else
+                label.set_xy(dpLive, tbar, lvl)
+                label.set_text(dpLive, txt)
+        if dpEndOn
+            dpLocked := true
+        if dpDebug
+            log.info('[DROPPOP] ' + (dpEndOn ? 'FINAL ' : 'preview ') + str.format_time(time, 'MM/dd HH:mm', TIMEZONE) + ' side=' + (dpSide == 1 ? 'DropPop' : dpSide == -1 ? 'PopDrop' : 'none') + ' pos=' + str.tostring(dpPos, '#.##') + ' 2ndLow=' + str.tostring(dp2ndLow, '#.##') + ' (' + str.tostring(bar_index - dp2ndLowBar) + ' ago) 2ndHigh=' + str.tostring(dp2ndHigh, '#.##') + ' (' + str.tostring(bar_index - dp2ndHighBar) + ' ago) posPx=' + str.tostring(dpPosPx, '#.##'))
+
+    // After the ON close, retire the label when price sweeps the level (delete, or
+    // freeze in place if Keep historical).
+    if dpLocked and (dpSide == 1 or dpSide == -1) and barstate.isconfirmed
+        bool isLow = dpSide == 1
+        float lvl = isLow ? dp2ndLow : dp2ndHigh
+        bool swept = isLow ? low <= lvl : high >= lvl
+        if swept
+            if dpDebug
+                log.info('[DROPPOP] SWEPT side=' + (isLow ? 'low' : 'high') + ' lvl=' + str.tostring(lvl, '#.##') + ' @ ' + str.format_time(time, 'MM/dd HH:mm', TIMEZONE))
+            if not na(dpLive) and not dpKeepHist
+                label.delete(dpLive)
+            dpLive := na
+            dpSide := 2
+
+// ============================================================================
 // HEARTBEAT — once-daily liveness ping (now from the 1m deployment → emits "1")
 // ============================================================================
 utils.emit_heartbeat('PB_PIVOT_REVERSAL')

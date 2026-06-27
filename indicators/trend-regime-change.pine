@@ -575,8 +575,8 @@ if isFiveMin and barstate.islast and array.size(actPts) >= 2
     // lastPt.price is the AVWAP at the latest bar — ⚠️ when price sits on the
     // failing side (below a long/lime AVWAP, above a short/red one).
     wrongSideVwap = actDir == 1 ? close < lastPt.price : close > lastPt.price
-    avwapTxt = (wrongSideVwap ? "⚠️ " : "") + "TRC AVWAP from " + (actDir == 1 ? "🐂 " : "🐻 ") + "regime change pivot"
-    avwapLbl := label.new(lastPt.index + 2, lastPt.price, avwapTxt, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
+    avwapTxt = (wrongSideVwap ? "⚠️ " : "") + "TRC " + (actDir == 1 ? "🐂" : "🐻") + " AVWAP"
+    avwapLbl := label.new(lastPt.index + 1, lastPt.price, avwapTxt, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
 
 // Bias-failing state (no shading): a confirmed bar on the wrong side of the active AVWAP
 // (close below a long/lime line, or above a short/red line) flags the bias as failing.
@@ -645,10 +645,6 @@ if showBiasLabel and isFiveMin and barstate.islast
     biasLabel = trendDir == 1 ? "🐂 BULLISH" : trendDir == -1 ? "🐻 BEARISH" : "⚖️ NEUTRAL"
     biasBg    = trendDir == 1 ? color.new(color.green, 20) : trendDir == -1 ? color.new(color.red, 20) : color.new(color.gray, 30)
     table.cell(biasTable, 0, 0, biasLabel, bgcolor = biasBg, text_color = color.white, text_size = size.large, text_halign = text.align_center)
-
-if barstate.islast and not isFiveMin
-    var table warn = table.new(position.middle_center, 1, 1, bgcolor = color.new(color.red, 10), border_width = 1)
-    table.cell(warn, 0, 0, "PB Trend Regime Change\nRequires a 5-minute chart.", text_color = color.white, text_size = size.large)
 
 // Dedupe the state dump: barstate.islast re-runs every realtime tick, but every field
 // below only changes on bar close, so without this guard the same line floods the log
