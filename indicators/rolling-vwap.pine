@@ -65,14 +65,16 @@ var input_stdev_multiplier2 = input.float(2.0, "Daily VWAP Std Dev Mult #2")
 var input_show_stdev_label2 = input.bool(true, "Show Std Dev Label")
 var input_stdev_multiplier3 = input.float(3.0, "Daily VWAP Std Dev Mult #3")
 var input_show_stdev_label3 = input.bool(true, "Show Std Dev Label")
-var group_wm_bands = "WEEKLY/MONTHLY/QUARTERLY VWAP BANDS"
+var group_wm_bands = "WEEKLY/MONTHLY/QUARTERLY/YEARLY VWAP BANDS"
 var input_show_weekly_vwap_dev = input.bool(true, "Show Weekly VWAP ±1σ Labels", group = group_wm_bands)
 var input_show_weekly_vwap_dev_lines = input.bool(true, "Draw Weekly VWAP ±1σ Lines", group = group_wm_bands)
 var input_show_monthly_vwap_dev = input.bool(true, "Show Monthly VWAP ±1σ Labels", group = group_wm_bands)
 var input_show_monthly_vwap_dev_lines = input.bool(true, "Draw Monthly VWAP ±1σ Lines", group = group_wm_bands)
 var input_show_quarterly_vwap_dev = input.bool(false, "Show Quarterly VWAP ±1σ Labels", group = group_wm_bands)
 var input_show_quarterly_vwap_dev_lines = input.bool(true, "Draw Quarterly VWAP ±1σ Lines", group = group_wm_bands)
+var input_shade_quarterly_band = input.bool(true, "Shade Quarterly ±1σ Band (aqua)", group = group_wm_bands, tooltip = "Fill a translucent aqua background between the quarterly VWAP +1σ and -1σ band lines (mirrors the daily VWAP ±1σ shade).")
 var input_show_yearly_vwap_dev = input.bool(true, "Show Yearly VWAP ±1σ Labels (4H+ only)", group = group_wm_bands, tooltip = "Yearly ±1σ as labels only (no line). Shown on 4H and higher timeframes.")
+var input_show_yearly_vwap_dev_lines = input.bool(true, "Draw Yearly VWAP ±1σ Lines (4H+ only)", group = group_wm_bands, tooltip = "Yearly ±1σ band lines in YTD colors. Shown on 4H and higher timeframes only.")
 var input_vwap_band_mult = input.float(1.0, "Band Std Dev Mult", group = group_wm_bands, tooltip = "Standard-deviation multiplier for the weekly/monthly/quarterly VWAP ±1σ band lines/labels. 1.0 = ±1σ.")
 var input_show_vwap_table = input.bool(true, "Show VWAP Status Table (top center)", group = "VWAP STATUS TABLE", tooltip = "D/W/M/Q cells colored by price vs each VWAP's ±1σ band: blue=within, green=above, red=below. Within ±1σ, blue is solid on VWAP and fades to 80% transparency at the band edge; beyond ±1σ it inverts — faint at the edge, darkening to fully opaque at ±2σ.")
 var input_offset_vwap_labels = input(false, title = "Offset right the 1d VWAP labels")
@@ -110,6 +112,8 @@ if barstate.isfirst
     settings_str := settings_str + ",mo_dev_lines=" + str.tostring(input_show_monthly_vwap_dev_lines)
     settings_str := settings_str + ",qt_dev_lines=" + str.tostring(input_show_quarterly_vwap_dev_lines)
     settings_str := settings_str + ",yr_dev=" + str.tostring(input_show_yearly_vwap_dev)
+    settings_str := settings_str + ",yr_dev_lines=" + str.tostring(input_show_yearly_vwap_dev_lines)
+    settings_str := settings_str + ",qt_band_shade=" + str.tostring(input_shade_quarterly_band)
     utils.log_settings("v1.4", settings_str)
 
 // var arr_supported_intraday_timeframes_for_1d_vwap = array.from('30S', '1','5','15')
@@ -293,6 +297,7 @@ if not na(price_weekly_vwap)
 // polyline grew unbounded). Gated to the current period only — matching the old
 // behavior where the polyline was deleted at each period change, so only the
 // active period's line was ever drawn. plot() draws to the live bar (no tip gap).
+is_4h_plus = timeframe.in_seconds() >= 14400
 m_now = month(timenow, time_zone)
 q_now = math.ceil(month(timenow, time_zone) / 3)
 y_now = year(timenow, time_zone)
@@ -306,6 +311,8 @@ plot(input_show_monthly_vwap_dev_lines   and in_curr_month   ? month_disp_u1   :
 plot(input_show_monthly_vwap_dev_lines   and in_curr_month   ? month_disp_l1   : na, "Monthly VWAP -1σ Line",   color_poly_monthly_vwap,   linewidth = 2, display = display.all - display.price_scale)
 plot(input_show_quarterly_vwap_dev_lines and in_curr_quarter ? quarter_disp_u1 : na, "Quarterly VWAP +1σ Line", color_poly_quarterly_vwap, linewidth = 2, display = display.all - display.price_scale)
 plot(input_show_quarterly_vwap_dev_lines and in_curr_quarter ? quarter_disp_l1 : na, "Quarterly VWAP -1σ Line", color_poly_quarterly_vwap, linewidth = 2, display = display.all - display.price_scale)
+plot(input_show_yearly_vwap_dev_lines and is_4h_plus and in_curr_year ? year_disp_u1 : na, "Yearly VWAP +1σ Line", color_poly_yearly_vwap, linewidth = 2, display = display.all - display.price_scale)
+plot(input_show_yearly_vwap_dev_lines and is_4h_plus and in_curr_year ? year_disp_l1 : na, "Yearly VWAP -1σ Line", color_poly_yearly_vwap, linewidth = 2, display = display.all - display.price_scale)
 
 // ±1σ band shade — seamless translucent blue fill between the +1/-1 dev via plot()+fill().
 // Hidden anchor plots (color = na; the visible ±1σ lines are the σ polylines) drive the fill.
@@ -320,6 +327,20 @@ band_l = show_band_now and dw_tf_ok and not is_1d_vwap_reset ? price_1d_vwap_low
 band1_upper_p = plot(band_u, "±1σ fill upper", display = display.none)
 band1_lower_p = plot(band_l, "±1σ fill lower", display = display.none)
 fill(band1_upper_p, band1_lower_p, color = color.new(color.blue, 85), title = "±1σ Band")
+
+// Quarterly ±1σ band shade — same seamless translucent fill as the daily band above,
+// in aqua. NO timenow gate: in_curr_quarter is built from timenow, which is frozen in Bar
+// Replay, so gating on it hides the band when scrubbing to a past in-quarter bar. Instead
+// shade every loaded quarter, broken at each quarter change so adjacent quarters don't smear
+// across the anchor jump — exactly like the daily band shades every session. Renders in
+// Replay and live alike.
+q_band_id = year(time, time_zone) * 4 + math.ceil(month(time, time_zone) / 3)
+q_band_break = q_band_id != q_band_id[1]
+q_band_u = input_shade_quarterly_band and not q_band_break ? quarter_disp_u1 : na
+q_band_l = input_shade_quarterly_band and not q_band_break ? quarter_disp_l1 : na
+q_band_upper_p = plot(q_band_u, "Quarterly ±1σ fill upper", display = display.none)
+q_band_lower_p = plot(q_band_l, "Quarterly ±1σ fill lower", display = display.none)
+fill(q_band_upper_p, q_band_lower_p, color = color.new(color_poly_quarterly_vwap, 90), title = "Quarterly ±1σ Band")
 
 if show_1d_vwap
     var label_1d_vwap = utils.create_label(price_1d_vwap, color_poly_1d_vwap)
@@ -446,8 +467,7 @@ var label_yearly_vwap = utils.create_label(price_yearly_vwap, color_poly_yearly_
 utils.update_label(label_yearly_vwap, year_disp, "YTD VWAP", offset = 1, bold = true)
 utils.emphasize_label(label_yearly_vwap, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
 
-// Yearly ±1σ as labels only (no line), and only on 4H-and-higher charts.
-is_4h_plus = timeframe.in_seconds() >= 14400
+// Yearly ±1σ labels (no line on its own — the band lines are plotted above), 4H-and-higher only.
 var label_yearly_vwap_upper1 = utils.create_label(year_disp_u1, color_poly_yearly_vwap)
 var label_yearly_vwap_lower1 = utils.create_label(year_disp_l1, color_poly_yearly_vwap)
 if input_show_yearly_vwap_dev and is_4h_plus and not na(year_disp_u1)
@@ -537,8 +557,9 @@ if (is_new_day_any_tf or is_daily_bar)
 // Fire when price comes WITHIN a small distance of a VWAP / σ level (an
 // "approaching" heads-up) instead of on the cross itself. Each level alerts once
 // per approach and re-arms only after price backs off beyond 2× the distance
-// (hysteresis), so chop right at a line doesn't spam. σ-level approaches are muted
-// overnight until 5am (stdev_quiet_alert); the daily VWAP + W/M/Q/Y always fire.
+// (hysteresis), so chop right at a line doesn't spam. The DAILY σ-level approaches
+// are muted overnight until 5am (stdev_quiet_alert); the daily VWAP and every W/M/Q/Y
+// level (VWAP line + its ±1σ band) always fire.
 approach_pts_input = input.float(0.0, "Approach distance (pts, 0 = auto by symbol)", minval=0, group="ALERTS",
      tooltip="How close price must get to a VWAP/σ level to fire an 'approaching' alert. 0 = auto: 3 pts for NQ/MNQ, 1 pt for ES/MES.")
 approach_pts = approach_pts_input > 0 ? approach_pts_input : (str.contains(syminfo.root, "NQ") ? 3.0 : 1.0)
@@ -548,12 +569,13 @@ daily_levels_ready = show_1d_vwap and not na(price_1d_vwap)
 // "+2 sigma" / "-3 sigma" / "daily VWAP" for a level's σ index.
 sigma_name(int s) => s == 0 ? "daily VWAP" : (s > 0 ? "+" : "") + str.tostring(s) + " sigma"
 
-// Level set: daily VWAP + ±1/2/3σ (muted overnight) and the W/M/Q/Y VWAPs (always on).
-lvl_prices = array.from(price_1d_vwap, price_1d_vwap_upper_dev1, price_1d_vwap_upper_dev2, price_1d_vwap_upper_dev3, price_1d_vwap_lower_dev1, price_1d_vwap_lower_dev2, price_1d_vwap_lower_dev3, price_weekly_vwap, month_disp, quarter_disp, year_disp)
-lvl_names = array.from(sigma_name(0), sigma_name(1), sigma_name(2), sigma_name(3), sigma_name(-1), sigma_name(-2), sigma_name(-3), "weekly VWAP", "monthly VWAP", "quarterly VWAP", "yearly VWAP")
-lvl_overnight_mute = array.from(false, true, true, true, true, true, true, false, false, false, false)
+// Level set: daily VWAP + ±1/2/3σ (muted overnight), the W/M/Q/Y VWAP lines, and the
+// W/M/Q/Y ±1σ band edges — all of the W/M/Q/Y levels always on (no overnight mute).
+lvl_prices = array.from(price_1d_vwap, price_1d_vwap_upper_dev1, price_1d_vwap_upper_dev2, price_1d_vwap_upper_dev3, price_1d_vwap_lower_dev1, price_1d_vwap_lower_dev2, price_1d_vwap_lower_dev3, price_weekly_vwap, month_disp, quarter_disp, year_disp, weekly_vwap_upper1, weekly_vwap_lower1, month_disp_u1, month_disp_l1, quarter_disp_u1, quarter_disp_l1, year_disp_u1, year_disp_l1)
+lvl_names = array.from(sigma_name(0), sigma_name(1), sigma_name(2), sigma_name(3), sigma_name(-1), sigma_name(-2), sigma_name(-3), "weekly VWAP", "monthly VWAP", "quarterly VWAP", "yearly VWAP", "weekly VWAP +1σ", "weekly VWAP -1σ", "monthly VWAP +1σ", "monthly VWAP -1σ", "quarterly VWAP +1σ", "quarterly VWAP -1σ", "yearly VWAP +1σ", "yearly VWAP -1σ")
+lvl_overnight_mute = array.from(false, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false)
 
-var lvl_armed = array.new_bool(11, true)
+var lvl_armed = array.new_bool(19, true)
 if daily_levels_ready and barstate.isconfirmed
     for i = 0 to array.size(lvl_prices) - 1
         lvl = array.get(lvl_prices, i)
