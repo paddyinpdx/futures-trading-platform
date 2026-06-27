@@ -1,5 +1,5 @@
 //@version=6
-indicator("PB Moving Averages", overlay = true)
+indicator("PB Moving Averages", overlay = true, max_labels_count = 500)
 import paddyinpdx/PBUtilsLib/50 as utils
 
 time_zone = "America/Los_Angeles"
@@ -139,11 +139,21 @@ input_cross_tts = input.bool(true, "Send 5m Cross TTS Alert", group=group_cross,
 cross_cooldown = input.int(5, "Cross Cooldown (bars)", minval=0, group=group_cross,
      tooltip="Suppress a new 8/21 cross — marker, TTS alert, and trend-warning regime — within this many bars of the last cross that fired. Filters whipsaws when the 8 and 21 EMAs chop across each other. 0 = no cooldown.")
 input_show_trend_warn = input.bool(true, "Show Strong-Trend Warning Label", group=group_cross,
-     tooltip="After a cross, once the 21 EMA's slope turns steep, post a 'strong trend' warning anchored to the candle that closed when steepness was detected (below in an uptrend, above in a downtrend). It stays until the opposite cross.")
-slope_warn_len = input.int(3, "Trend Slope Lookback (bars)", minval=1, group=group_cross,
-     tooltip="Bars over which the 21 EMA's slope is measured for the 'steep' test. Shorter reacts faster to a sharp move (fires sooner) but is noisier; longer is smoother but lags. 3 = ~15 min on a 5m chart.")
-slope_warn_deg = input.float(8.0, "Steep Slope Threshold (°)", minval=0.0, maxval=90.0, step=1.0, group=group_cross,
-     tooltip="How steeply the 21 EMA must tilt to call the trend 'strong'. ATR-normalized angle: 45° = the EMA moving one ATR per bar. The 21 EMA is smoothed so it rarely exceeds ~15-20° even in strong trends — tune on-chart to taste. Higher = only steeper trends warn.")
+     tooltip="After a cross, once the 8/21 EMAs fan out past the threshold (and ADX confirms, if gated), post a 'strong trend' warning anchored to the candle where it was detected (below in an uptrend, above in a downtrend). It stays until the opposite cross.")
+input_show_trend_hist = input.bool(false, "Keep Historical Strong-Trend Labels", group=group_cross,
+     tooltip="Off (default): only the CURRENT regime's strong-trend label shows — it's removed at the next 8/21 cross. On: every past strong-trend label stays frozen on the chart at the candle where it fired, so you can review where strong trends were flagged historically.")
+fan_min_atr   = input.float(0.3, "Min EMA Fan (× ATR)", minval=0.0, step=0.1, group=group_cross,
+     tooltip="The rigorous 'distance from the 8/21 cross': how far the 8 EMA must separate from the 21, normalized by ATR, to call the trend strong. 0.7 = the EMAs fanned by 0.7×ATR. Fires far earlier than the old 21-EMA slope test (the 8 EMA pulls away within a few bars of the cross). Lower = earlier/easier; higher = only wider fans.")
+fan_widen_len = input.int(3, "Fan Widening Lookback (bars)", minval=1, group=group_cross,
+     tooltip="The fan must still be OPENING — wider now than this many 5m bars ago — so a trend that's stalling or contracting back toward the cross doesn't warn. 3 = ~15 min on 5m.")
+fan_atr_len   = input.int(8, "Fan ATR Length", minval=1, group=group_cross,
+     tooltip="ATR length (5m bars) used to normalize the EMA fan, so the threshold means the same across instruments and volatility regimes.")
+adx_len       = input.int(8, "ADX Length", minval=1, group=group_cross,
+     tooltip="ADX (trend-strength) length in 5m bars. ADX grades the warning Strong vs Very-Strong and can optionally gate it (below).")
+adx_very      = input.float(20.0, "Very-Strong ADX", minval=0.0, group=group_cross,
+     tooltip="At or above this ADX the label reads 'Very Strong' instead of 'Strong'. 40 ≈ a textbook very-strong trend.")
+adx_gate      = input.float(0.0, "Min ADX to warn (0 = off)", minval=0.0, group=group_cross,
+     tooltip="Optional robustness gate: require ADX at least this high before the fan trigger warns, filtering a fan that opens on a one-off spike without follow-through. 0 = off (fan + widening alone trigger — earliest). Turn up (e.g. 18-20) if you see premature warnings. ADX lags, so a high gate re-introduces lateness.")
 input_trend_debug = input.bool(false, "Debug: Strong-Trend readout + logs", group=group_cross,
      tooltip="Diagnostics for the strong-trend warning: a last-bar on-chart readout of every gate, plus a Pine Logs entry on each regime/steepness transition (open the Pine 'Logs' tab to read them).")
 
@@ -170,49 +180,65 @@ if input_cross_tts and (golden_cross or death_cross) and barstate.isconfirmed
 if (golden_cross or death_cross) and barstate.isconfirmed
     last_cross_bar := bar_index
 
-// Strong-trend warning — fires when the 5m trend is steep. Computed in the 5m FRAME
-// (request.security) so it's identical on any chart TF: the slope angle and the 8°
-// threshold mean the same thing on 1m/5m/15m, and the label lands at the same moment
-// everywhere. On a sub-5m chart it updates at 5m-bar closes (correct for a "5m trend").
+// Strong-trend warning — fires when the 5m 8/21 EMAs are fanned and still spreading.
+// Computed in the 5m FRAME (request.security) so it reads the same on any chart TF and
+// the label lands at the same moment everywhere (sub-5m charts update at 5m closes).
 // Regime = current 5m 8-vs-21 alignment (8 below 21 = down), NOT a latched cross event,
 // so an already-aligned trend still warns; the latch resets when the alignment flips
-// (the 5m 8/21 cross). Steepness = ATR-normalized angle of the 5m 21 EMA over the lookback.
+// (the 5m 8/21 cross). STRENGTH = the ATR-normalized 8/21 fan (the rigorous "distance
+// from the cross") — it must reach the min fan AND still be opening, which fires early
+// because the 8 EMA pulls away fast. ADX grades the label (Strong / Very Strong) and can
+// optionally gate it. (Replaces the old 21-EMA slope-angle test, which lagged ~10 bars:
+// the 21 EMA is the slowest line and ATR inflation in a waterfall suppressed its angle.)
 f_trend_5m() =>
     e8  = ta.ema(close, 8)
     e21 = ta.ema(close, 21)
-    sl  = (e21 - e21[slope_warn_len]) / slope_warn_len
-    a   = ta.atr(14)
-    [e8, e21, sl, a]
-[t5_ema8, t5_ema21, t5_slope, t5_atr] = request.security(syminfo.tickerid, "5", f_trend_5m(), barmerge.gaps_off, barmerge.lookahead_off)
+    a   = ta.atr(fan_atr_len)
+    f   = (na(a) or a == 0) ? na : (e8 - e21) / a
+    fPrev = f[fan_widen_len]
+    [di_p, di_m, adx] = ta.dmi(adx_len, adx_len)
+    [e8, e21, f, fPrev, adx]
+[t5_ema8, t5_ema21, t5_fan, t5_fan_prev, t5_adx] = request.security(syminfo.tickerid, "5", f_trend_5m(), barmerge.gaps_off, barmerge.lookahead_off)
 
 var label trend_warn_label = na
 var bool  trend_warn_shown = false
-var bool  trend_steep_prev = false
+var bool  trend_strong_prev = false
 var int   trend_confirm_time = na
 trend_regime = (na(t5_ema8) or na(t5_ema21)) ? 0 : (t5_ema8 < t5_ema21 ? -1 : 1)
-trend_slope_deg = (na(t5_atr) or t5_atr == 0 or na(t5_slope)) ? 0.0 : math.atan(t5_slope / t5_atr) * 180.0 / math.pi
+// fan = signed ATR-normalized 8/21 separation; widening = the fan is still opening in the
+// trend direction over fan_widen_len 5m bars; strong = past the min fan, opening, ADX-OK.
+fan = na(t5_fan) ? 0.0 : t5_fan
+fan_widening = (na(t5_fan) or na(t5_fan_prev)) ? false : (trend_regime == 1 ? fan > t5_fan_prev : trend_regime == -1 ? fan < t5_fan_prev : false)
+adx_val = na(t5_adx) ? 0.0 : t5_adx
+adx_ok = adx_gate == 0.0 or adx_val >= adx_gate
+strong_now = trend_regime == 1 ? (fan >= fan_min_atr and fan_widening and adx_ok) : trend_regime == -1 ? (fan <= -fan_min_atr and fan_widening and adx_ok) : false
 
 if show_ltf_mas and barstate.isconfirmed
     if trend_regime != trend_regime[1]   // alignment flipped = the 8/21 cross
         if not na(trend_warn_label)
-            label.delete(trend_warn_label)
+            // History mode: leave the prior label frozen on the chart (just stop tracking
+            // it); otherwise delete it so only the current regime's warning shows.
+            if not input_show_trend_hist
+                label.delete(trend_warn_label)
             trend_warn_label := na
         trend_warn_shown := false
         trend_confirm_time := na
-    steep_now = trend_regime == 1 ? trend_slope_deg >= slope_warn_deg : trend_regime == -1 ? trend_slope_deg <= -slope_warn_deg : false
-    if input_show_trend_warn and steep_now and not trend_warn_shown and trend_regime != 0
+    if input_show_trend_warn and strong_now and not trend_warn_shown and trend_regime != 0
         is_uptrend = trend_regime == 1
         curve = is_uptrend ? "upcurved" : "downcurved"
         prev_trend = is_uptrend ? "downtrend" : "uptrend"
-        tip = "1. Beware of buying what look like pullbacks for the previous " + prev_trend + ". Price should at least reclaim a flat/" + curve + " 8 ema. Watch for EMA tag rug pulls.\n\n2. Consider taking 8/21 EMA tag trades with the strong trend. Watch for reversals, including from 21 EMA after it seems like 8 EMA is secure."
+        grade = adx_val >= adx_very ? "Very Strong" : "Strong"
+        dirword = is_uptrend ? "Uptrend" : "Downtrend"
+        readout = grade + " 5m " + dirword + " — ADX " + str.tostring(adx_val, "#") + ", fan " + str.tostring(math.abs(fan), "#.0") + "×ATR"
+        tip = readout + "\n\n1. Beware of buying what look like pullbacks for the previous " + prev_trend + ". Price should at least reclaim a flat/" + curve + " 8 ema. Watch for EMA tag rug pulls.\n\n2. Consider taking 8/21 EMA tag trades with the strong trend. Watch for reversals, including from 21 EMA after it seems like 8 EMA is secure.\n\n3. Best to determine a reclaim level that confirms before trades against this trend."
         trend_warn_label := label.new(bar_index - 1, close, "🚨 Strong 5m Trend ℹ️", yloc = yloc.price, style = label.style_label_right, color = is_uptrend ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.normal, tooltip = tip)
         trend_warn_shown := true
         trend_confirm_time := time
-    // Pine Logs: one line per regime flip or steepness change, so the exact bar each
+    // Pine Logs: one line per regime flip or strong-trend change, so the exact bar each
     // gate crosses is visible (for diagnosing timing). Open the "Logs" tab to read.
-    if input_trend_debug and (trend_regime != trend_regime[1] or steep_now != trend_steep_prev)
-        log.info(str.format("STRONGTREND {0} {1} regime={2} slope={3,number,#.#}deg thr={4,number,#.#} steep={5} shown={6} ema8={7,number,#.##} ema21={8,number,#.##}", syminfo.ticker, str.format_time(time, "MM/dd HH:mm", time_zone), trend_regime, trend_slope_deg, slope_warn_deg, steep_now, trend_warn_shown, t5_ema8, t5_ema21))
-    trend_steep_prev := steep_now
+    if input_trend_debug and (trend_regime != trend_regime[1] or strong_now != trend_strong_prev)
+        log.info(str.format("STRONGTREND {0} {1} regime={2} fan={3,number,#.##}xATR widening={4} adx={5,number,#.#} strong={6} shown={7} ema8={8,number,#.##} ema21={9,number,#.##}", syminfo.ticker, str.format_time(time, "MM/dd HH:mm", time_zone), trend_regime, fan, fan_widening, adx_val, strong_now, trend_warn_shown, t5_ema8, t5_ema21))
+    trend_strong_prev := strong_now
 
 // The label stays anchored to the candle where steepness was detected (placed
 // at that bar_index above) — clear it only if the toggle goes off.
@@ -225,14 +251,14 @@ if not input_show_trend_warn and not na(trend_warn_label)
 // 1/5/15/30m, LTF MAs off, regime, or slope below threshold). Toggle off for normal use.
 var label trend_dbg_label = na
 if input_trend_debug and barstate.islast
-    dbg_steep = trend_regime == 1 ? trend_slope_deg >= slope_warn_deg : trend_regime == -1 ? trend_slope_deg <= -slope_warn_deg : false
     confirm_str = na(trend_confirm_time) ? "not yet" : str.format_time(trend_confirm_time, "HHmm", time_zone) + " candle"
     dbg_txt = "Strong-Trend debug\n" +
          "tf=" + timeframe.period + "  is5m=" + str.tostring(is_5m_timeframe) + "\n" +
          "showLTF=" + str.tostring(show_ltf_mas) + "  warnOn=" + str.tostring(input_show_trend_warn) + "\n" +
          "regime=" + str.tostring(trend_regime) + "  5m(8=" + str.tostring(t5_ema8, format.mintick) + " 21=" + str.tostring(t5_ema21, format.mintick) + ")\n" +
-         "slope=" + str.tostring(trend_slope_deg, "#.#") + "°  thresh=±" + str.tostring(slope_warn_deg, "#.#") + "°\n" +
-         "steep=" + str.tostring(dbg_steep) + "  shown=" + str.tostring(trend_warn_shown) + "\n" +
+         "fan=" + str.tostring(fan, "#.##") + "×ATR (min ±" + str.tostring(fan_min_atr, "#.#") + ")  widening=" + str.tostring(fan_widening) + "\n" +
+         "adx=" + str.tostring(adx_val, "#.#") + (adx_gate > 0 ? " (gate " + str.tostring(adx_gate, "#") + ")" : "") + "\n" +
+         "strong=" + str.tostring(strong_now) + "  shown=" + str.tostring(trend_warn_shown) + "\n" +
          "confirmed at " + confirm_str
     if na(trend_dbg_label)
         trend_dbg_label := label.new(bar_index, high, dbg_txt, style = label.style_label_left, color = color.new(color.black, 15), textcolor = color.white, size = size.small)
