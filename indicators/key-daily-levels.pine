@@ -85,7 +85,7 @@ var color on_color = color.new(#2962FF, BG_TRANSPARENCY)
 var color asleep_color = color.new(color.purple, BG_TRANSPARENCY)
 var color rth_color = color.new(color.green, BG_TRANSPARENCY)
 var color ext_color = color.new(#FF9800, BG_TRANSPARENCY)
-var color initial_balance_color = color.new(color.purple, BG_TRANSPARENCY)
+var color initial_balance_color = color.new(color.orange, BG_TRANSPARENCY)
 var color ib_box_color = color.new(color.orange, BG_TRANSPARENCY)
 var color london_close_color = color.new(color.orange, BG_TRANSPARENCY)
 var color avoid_trading_color = color.new(color.red, BG_TRANSPARENCY)
@@ -179,7 +179,6 @@ var lc = Session.new()
 var at = Session.new()
 var ext = Session.new()
 
-var label ib_zone_label = na
 var label at_zone_label = na
 
 // Reset values at session starts
@@ -413,11 +412,6 @@ if is_initial_balance_period and (timeframe.isseconds or timeframe.isminutes)
         ib.high_low_box.set_bottom(ib.low_curr)
         ib.high_low_box.set_right(bar_index)
 
-// IB label appears only once the 0630–0730 PT window closes — centered over the
-// completed box (which forms live during the window).
-if is_initial_balance_period[1] and not is_initial_balance_period and input_show_ib_ranges and not na(ib.high_low_box)
-    ib_zone_label := label.new(int((box.get_left(ib.high_low_box) + box.get_right(ib.high_low_box)) / 2), ib.high_curr, "Initial Balance", style = label.style_label_down, color = color.new(color.orange, 70), textcolor = color.black, size = size.small)
-
 if is_london_close
     lc.high_curr := math.max(high, nz(lc.high_curr, high))
     lc.low_curr := math.min(low, nz(lc.low_curr, low))
@@ -527,12 +521,12 @@ if barstate.islast
     var rth_prev_close_label = utils.create_label((rth[1]).close_final, close_color)
     var rth_prev_hb_label = utils.create_label((rth[1]).hb_final, hb_color)
     var rth_prev_settlement_label = utils.create_label((rth[1]).settlement, settlement_color)
-    var ib_prev_high_label = utils.create_label(ib.high_final, color.new(initial_balance_color, 50))
-    var ib_prev_hb_label = utils.create_label(ib.hb_final, color.new(initial_balance_color, 50))
-    var ib_prev_low_label = utils.create_label(ib.low_final, color.new(initial_balance_color, 50))
-    var ib_high_label = utils.create_label(ib.high_curr, color.new(initial_balance_color, 50))
-    var ib_hb_label = utils.create_label(ib.hb_curr, color.new(initial_balance_color, 50))
-    var ib_low_label = utils.create_label(ib.low_curr, color.new(initial_balance_color, 50))
+    var ib_prev_high_label = utils.create_label(ib.high_final, color.new(initial_balance_color, 40))
+    var ib_prev_hb_label = utils.create_label(ib.hb_final, color.new(initial_balance_color, 40))
+    var ib_prev_low_label = utils.create_label(ib.low_final, color.new(initial_balance_color, 40))
+    var ib_high_label = utils.create_label(ib.high_curr, color.new(initial_balance_color, 40))
+    var ib_hb_label = utils.create_label(ib.hb_curr, color.new(initial_balance_color, 40))
+    var ib_low_label = utils.create_label(ib.low_curr, color.new(initial_balance_color, 40))
     var rth_curr_fib_382_label = utils.create_label(fib_382, color = color.new(color.blue, 50))
     var rth_curr_fib_618_label = utils.create_label(fib_618, color = color.new(color.purple, 50))
     var rth_curr_fib_786_label = utils.create_label(fib_786, color = color.new(color.maroon, 50))
@@ -582,17 +576,33 @@ if barstate.islast
             utils.update_label(ib_high_label, ib.high_curr, "IB High", offset = 23)
         else
             utils.update_label(ib_high_label, ib.high_curr, "IB High (HOD?)", bold = true, offset = 23)
-            utils.emphasize_label(ib_high_label, initial_balance_color, color.black)
+            utils.emphasize_label(ib_high_label, initial_balance_color, color.orange)
 
         if ib_low_breached
             utils.update_label(ib_low_label, ib.low_curr, "IB Low", offset = 23)
         else
             utils.update_label(ib_low_label, ib.low_curr, "IB Low (LOD?)", bold = true, offset = 23)
-            utils.emphasize_label(ib_low_label, initial_balance_color, color.black)
+            utils.emphasize_label(ib_low_label, initial_balance_color, color.orange)
     else
         ib_high_label.delete()
         ib_low_label.delete()
         ib_hb_label.delete()
+
+    // Thin orange IB high/low level lines, drawn from the IB origin across to the
+    // latest bar so the first-hour extremes stay visible through the session.
+    var line ib_high_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 2)
+    var line ib_low_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 2)
+    if show_ib_ranges and is_rth and not na(ib.high_low_box) and not na(ib.high_curr)
+        int ib_left = box.get_left(ib.high_low_box)
+        line.set_xy1(ib_high_line, ib_left, ib.high_curr)
+        line.set_xy2(ib_high_line, bar_index, ib.high_curr)
+        line.set_xy1(ib_low_line, ib_left, ib.low_curr)
+        line.set_xy2(ib_low_line, bar_index, ib.low_curr)
+    else
+        line.set_y1(ib_high_line, na)
+        line.set_y2(ib_high_line, na)
+        line.set_y1(ib_low_line, na)
+        line.set_y2(ib_low_line, na)
 
     if input_show_rth_opens and not is_htf_chart
         utils.update_label(rth_prev_open_label, (rth[1]).open_final, "Prev RTH Open", offset = 23)
@@ -603,9 +613,9 @@ if barstate.islast
     else
         rth_prev_close_label.delete()
     utils.update_label(rth_prev_high_label, (rth[1]).high_final, prev_ib_high_on_rth ? "Prev RTH High & IB High" : "Prev RTH High", offset = 23)
-    utils.emphasize_label(rth_prev_high_label, high_color)
+    utils.emphasize_label(rth_prev_high_label, high_color, prev_ib_high_on_rth ? color.orange : color.white)
     utils.update_label(rth_prev_low_label, (rth[1]).low_final, prev_ib_low_on_rth ? "Prev RTH Low & IB Low" : "Prev RTH Low", offset = 23)
-    utils.emphasize_label(rth_prev_low_label, low_color)
+    utils.emphasize_label(rth_prev_low_label, low_color, prev_ib_low_on_rth ? color.orange : color.white)
     utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB", offset = 23)
     utils.emphasize_label(rth_prev_hb_label, hb_color)
     if not is_htf_chart
