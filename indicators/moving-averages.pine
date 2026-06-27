@@ -1,6 +1,6 @@
 //@version=6
 indicator("PB Moving Averages", overlay = true, max_labels_count = 500)
-import paddyinpdx/PBUtilsLib/50 as utils
+import paddyinpdx/PBUtilsLib/112 as utils
 
 time_zone = "America/Los_Angeles"
 
@@ -140,22 +140,50 @@ cross_cooldown = input.int(5, "Cross Cooldown (bars)", minval=0, group=group_cro
      tooltip="Suppress a new 8/21 cross — marker, TTS alert, and trend-warning regime — within this many bars of the last cross that fired. Filters whipsaws when the 8 and 21 EMAs chop across each other. 0 = no cooldown.")
 input_show_trend_warn = input.bool(true, "Show Strong-Trend Warning Label", group=group_cross,
      tooltip="After a cross, once the 8/21 EMAs fan out past the threshold (and ADX confirms, if gated), post a 'strong trend' warning anchored to the candle where it was detected (below in an uptrend, above in a downtrend). It stays until the opposite cross.")
+input_trend_tts = input.bool(true, "Send Strong-Trend TTS Alert", group=group_cross,
+     tooltip="Fire a plain-text manual alert ('Strong up/downtrend detected…') that Keryx speaks via TTS once per trend (re-arms at the next 8/21 cross). Not stored — TTS only. Requires the 'tts_manual_alerts' toggle on in Keryx. Independent of the warning-label toggle.")
+input_trend_log = input.bool(false, "Log Strong-Trend Entries (Pine Logs)", group=group_cross,
+     tooltip="Emit one Pine Log line per strong-trend detection (keyword STRONGTREND: ticker, direction, entry price, PT time), once per trend. Logs only on a 5m chart so entries align to clean 5m bars. Open the Pine 'Logs' tab, filter on STRONGTREND, and hand the lines over to backtest 'just jump in with the trend' at a chosen SL/TP.")
 input_show_trend_hist = input.bool(false, "Keep Historical Strong-Trend Labels", group=group_cross,
      tooltip="Off (default): only the CURRENT regime's strong-trend label shows — it's removed at the next 8/21 cross. On: every past strong-trend label stays frozen on the chart at the candle where it fired, so you can review where strong trends were flagged historically.")
 fan_min_atr   = input.float(0.3, "Min EMA Fan (× ATR)", minval=0.0, step=0.1, group=group_cross,
      tooltip="The rigorous 'distance from the 8/21 cross': how far the 8 EMA must separate from the 21, normalized by ATR, to call the trend strong. 0.7 = the EMAs fanned by 0.7×ATR. Fires far earlier than the old 21-EMA slope test (the 8 EMA pulls away within a few bars of the cross). Lower = earlier/easier; higher = only wider fans.")
-fan_widen_len = input.int(3, "Fan Widening Lookback (bars)", minval=1, group=group_cross,
-     tooltip="The fan must still be OPENING — wider now than this many 5m bars ago — so a trend that's stalling or contracting back toward the cross doesn't warn. 3 = ~15 min on 5m.")
+fan_widen_len = input.int(4, "Fan Widening Lookback (bars)", minval=1, group=group_cross,
+     tooltip="The fan must still be OPENING — wider now than this many 5m bars ago — so a trend that's stalling or contracting back toward the cross doesn't warn. 4 = ~20 min on 5m.")
 fan_atr_len   = input.int(8, "Fan ATR Length", minval=1, group=group_cross,
      tooltip="ATR length (5m bars) used to normalize the EMA fan, so the threshold means the same across instruments and volatility regimes.")
 adx_len       = input.int(8, "ADX Length", minval=1, group=group_cross,
-     tooltip="ADX (trend-strength) length in 5m bars. ADX grades the warning Strong vs Very-Strong and can optionally gate it (below).")
-adx_very      = input.float(20.0, "Very-Strong ADX", minval=0.0, group=group_cross,
-     tooltip="At or above this ADX the label reads 'Very Strong' instead of 'Strong'. 40 ≈ a textbook very-strong trend.")
-adx_gate      = input.float(0.0, "Min ADX to warn (0 = off)", minval=0.0, group=group_cross,
-     tooltip="Optional robustness gate: require ADX at least this high before the fan trigger warns, filtering a fan that opens on a one-off spike without follow-through. 0 = off (fan + widening alone trigger — earliest). Turn up (e.g. 18-20) if you see premature warnings. ADX lags, so a high gate re-introduces lateness.")
+     tooltip="ADX (trend-strength) length in 5m bars. Gates the warning when 'Min ADX to warn' below is > 0; shorter = reacts faster, longer = lags.")
+adx_gate      = input.float(14.0, "Min ADX to warn (0 = off)", minval=0.0, group=group_cross,
+     tooltip="Robustness gate: require ADX at least this high before the fan trigger warns, filtering a fan that opens on a one-off spike without follow-through. 0 = off (fan + widening alone trigger — earliest). ADX lags, so a high gate re-introduces lateness.")
 input_trend_debug = input.bool(false, "Debug: Strong-Trend readout + logs", group=group_cross,
      tooltip="Diagnostics for the strong-trend warning: a last-bar on-chart readout of every gate, plus a Pine Logs entry on each regime/steepness transition (open the Pine 'Logs' tab to read them).")
+
+grp_gauge = "Strong-Trend Trade Gauge (5m)"
+input_gauge_on = input.bool(false, "Show Trade Gauge (sim P&L for tuning)", group=grp_gauge,
+     tooltip="On a 5m chart, simulate a single-slot trade per strong-trend alert — enter in the trend direction at the alert bar's close (once per trend, re-arming at the 8/21 cross), exit on the fixed TP/SL below, flip-close on an opposing strong — and tally P&L / win-rate / peak-MFE in a table. Use it to tune the fan/ADX detection knobs above by resulting P&L. 5m chart only (the detection frame); independent of the alert/label toggles.")
+input_gauge_sl = input.float(60, "Gauge Stop (MNQ pts)", minval=5, step=5, group=grp_gauge,
+     tooltip="Fixed stop distance for the simulated trade, in MNQ points (scaled ÷2.5 on MES/ES). Measurement only.")
+input_gauge_tp = input.float(125, "Gauge Take Profit (MNQ pts)", minval=5, step=5, group=grp_gauge,
+     tooltip="Fixed take-profit distance, in MNQ points (scaled ÷2.5 on MES/ES).")
+input_gauge_be = input.float(0, "Gauge Break-even after (pts, 0=off)", minval=0, step=5, group=grp_gauge,
+     tooltip="Once the sim is +N MNQ pts in profit, move the stop to entry (books a scratch on a give-back). 0 = off.")
+input_gauge_visuals = input.bool(true, "Show gauge trade lines/chips", group=grp_gauge,
+     tooltip="Draw the active entry/SL/TP lines plus the dotted open→close line and signed-pts chip per closed sim trade.")
+input_gauge_manageable = input.bool(true, "Count manageable losses as scratches", group=grp_gauge,
+     tooltip="When on, a give-back stop-out that was in profit during awake hours (05:59–21:59 PT) books as a $0 scratch instead of a loss. Off (default) = raw P&L, every stop counts.")
+input_gauge_list = input.string("Worst (losers)", "Gauge trade list", options=["Worst (losers)", "Recent winners"], group=grp_gauge,
+     tooltip="Which 20 trades to list under the summary: the 20 lowest-pts (red header) or the 20 most-recent winners (green header).")
+
+grp_gate = "Strong-Trend Entry Gate (PT windows)"
+input_gate_on = input.bool(true, "Suppress entries in the windows below", group=grp_gate,
+     tooltip="When on, for a strong-trend whose FIRST strong bar lands inside any enabled window: the gauge opens NO trade (skipped, not deferred — matching the backtest), the TTS alert STILL fires but appends a 'low probability of continuation' caveat (manual heads-up — the human is the filter), and the log line is emitted tagged GATE so offline analysis stays complete. PT time, any chart TF. Defaults target three windows that lost in BOTH the Nov–Mar and Mar–Jun MNQ samples (validated out-of-sample): 02:30–03:30 (overnight pre-EU lull), 10:00–10:30 and 11:00–11:30 (RTH late-morning, inside the 0930–1130 avoid zone). 10:00–10:30 was 12% win-rate in both halves independently. Toggle off to A/B the ungated set on the gauge.")
+input_gate_w1_on = input.bool(true, "", inline="gw1", group=grp_gate)
+input_gate_w1 = input.session("0230-0330", "Window 1", inline="gw1", group=grp_gate)
+input_gate_w2_on = input.bool(true, "", inline="gw2", group=grp_gate)
+input_gate_w2 = input.session("1000-1030", "Window 2", inline="gw2", group=grp_gate)
+input_gate_w3_on = input.bool(true, "", inline="gw3", group=grp_gate)
+input_gate_w3 = input.session("1100-1130", "Window 3", inline="gw3", group=grp_gate)
 
 crossover_yval = (ema_5m_8 + ema_5m_21) / 2
 // Evaluate the raw crosses every bar (don't bury ta.* behind a short-circuit),
@@ -187,8 +215,8 @@ if (golden_cross or death_cross) and barstate.isconfirmed
 // so an already-aligned trend still warns; the latch resets when the alignment flips
 // (the 5m 8/21 cross). STRENGTH = the ATR-normalized 8/21 fan (the rigorous "distance
 // from the cross") — it must reach the min fan AND still be opening, which fires early
-// because the 8 EMA pulls away fast. ADX grades the label (Strong / Very Strong) and can
-// optionally gate it. (Replaces the old 21-EMA slope-angle test, which lagged ~10 bars:
+// because the 8 EMA pulls away fast. ADX optionally gates it (Min ADX to warn > 0).
+// (Replaces the old 21-EMA slope-angle test, which lagged ~10 bars:
 // the 21 EMA is the slowest line and ATR inflation in a waterfall suppressed its angle.)
 f_trend_5m() =>
     e8  = ta.ema(close, 8)
@@ -202,6 +230,8 @@ f_trend_5m() =>
 
 var label trend_warn_label = na
 var bool  trend_warn_shown = false
+var bool  trend_alert_fired = false
+var bool  trend_log_fired = false
 var bool  trend_strong_prev = false
 var int   trend_confirm_time = na
 trend_regime = (na(t5_ema8) or na(t5_ema21)) ? 0 : (t5_ema8 < t5_ema21 ? -1 : 1)
@@ -213,6 +243,11 @@ adx_val = na(t5_adx) ? 0.0 : t5_adx
 adx_ok = adx_gate == 0.0 or adx_val >= adx_gate
 strong_now = trend_regime == 1 ? (fan >= fan_min_atr and fan_widening and adx_ok) : trend_regime == -1 ? (fan <= -fan_min_atr and fan_widening and adx_ok) : false
 
+// Entry-gate windows (PT): a strong-trend whose first strong bar is inside an enabled
+// window is skipped (no alert / no gauge trade; the log line is tagged GATE). Time-based,
+// so it works on any chart TF.
+in_gate_window = input_gate_on and ((input_gate_w1_on and not na(time(timeframe.period, input_gate_w1, time_zone))) or (input_gate_w2_on and not na(time(timeframe.period, input_gate_w2, time_zone))) or (input_gate_w3_on and not na(time(timeframe.period, input_gate_w3, time_zone))))
+
 if show_ltf_mas and barstate.isconfirmed
     if trend_regime != trend_regime[1]   // alignment flipped = the 8/21 cross
         if not na(trend_warn_label)
@@ -222,18 +257,38 @@ if show_ltf_mas and barstate.isconfirmed
                 label.delete(trend_warn_label)
             trend_warn_label := na
         trend_warn_shown := false
+        trend_alert_fired := false
+        trend_log_fired := false
         trend_confirm_time := na
     if input_show_trend_warn and strong_now and not trend_warn_shown and trend_regime != 0
         is_uptrend = trend_regime == 1
         curve = is_uptrend ? "upcurved" : "downcurved"
         prev_trend = is_uptrend ? "downtrend" : "uptrend"
-        grade = adx_val >= adx_very ? "Very Strong" : "Strong"
         dirword = is_uptrend ? "Uptrend" : "Downtrend"
-        readout = grade + " 5m " + dirword + " — ADX " + str.tostring(adx_val, "#") + ", fan " + str.tostring(math.abs(fan), "#.0") + "×ATR"
-        tip = readout + "\n\n1. Beware of buying what look like pullbacks for the previous " + prev_trend + ". Price should at least reclaim a flat/" + curve + " 8 ema. Watch for EMA tag rug pulls.\n\n2. Consider taking 8/21 EMA tag trades with the strong trend. Watch for reversals, including from 21 EMA after it seems like 8 EMA is secure.\n\n3. Best to determine a reclaim level that confirms before trades against this trend."
+        readout = "Strong 5m " + dirword + " — ADX " + str.tostring(adx_val, "#") + ", fan " + str.tostring(math.abs(fan), "#.0") + "×ATR"
+        gate_line = in_gate_window ? "\n⚠️ In a time window with low % of continuation." : ""
+        tip = readout + gate_line + "\n\n1. Beware of buying what look like pullbacks for the previous " + prev_trend + ". Price should at least reclaim a flat/" + curve + " 8 ema. Watch for EMA tag rug pulls.\n\n2. Consider taking 8/21 EMA tag trades with the strong trend.\n\n3. Monitor for 21 EMA reclaim failure on the 1m chart.\n\n4. Best to determine a reclaim level that confirms before trades against this trend."
         trend_warn_label := label.new(bar_index - 1, close, "🚨 Strong 5m Trend ℹ️", yloc = yloc.price, style = label.style_label_right, color = is_uptrend ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.normal, tooltip = tip)
         trend_warn_shown := true
         trend_confirm_time := time
+    // TTS alert — fires once per trend (re-arms at the next 8/21 cross), independent of the
+    // warning-label toggle. Plain text (no pipe) → Keryx's manual TTS-only path. Fires inside
+    // a gate window too, but appends a low-continuation caveat (the alert is a manual heads-up;
+    // the human is the filter). The "ideas" are the chart label's tooltip playbook.
+    if strong_now and not trend_alert_fired and trend_regime != 0
+        if input_trend_tts
+            trend_word = trend_regime == 1 ? "up" : "down"
+            gate_note = in_gate_window ? " Currently in a time window with low probability of continuation." : ""
+            alert("Strong " + trend_word + "trend detected." + gate_note + " Check tooltip for ideas.", alert.freq_once_per_bar)
+        trend_alert_fired := true
+    // Backtest log — one line per trend (re-arms at the next 8/21 cross), 5m chart only so
+    // entries align to clean 5m bars. Kept comprehensive (NOT suppressed by the gate) so
+    // offline analysis stays complete; gated entries are tagged GATE so they can be filtered.
+    // Filter the Pine Logs on STRONGTREND for offline PnL sim.
+    if input_trend_log and is_5m_timeframe and strong_now and not trend_log_fired and trend_regime != 0
+        log_dir = trend_regime == 1 ? "long" : "short"
+        log.info("STRONGTREND " + syminfo.ticker + " " + log_dir + " entry=" + str.tostring(close, format.mintick) + " " + str.format_time(time, "yyyy-MM-dd HH:mm", time_zone) + " PT" + (in_gate_window ? " GATE" : ""))
+        trend_log_fired := true
     // Pine Logs: one line per regime flip or strong-trend change, so the exact bar each
     // gate crosses is visible (for diagnosing timing). Open the "Logs" tab to read.
     if input_trend_debug and (trend_regime != trend_regime[1] or strong_now != trend_strong_prev)
@@ -267,6 +322,74 @@ if input_trend_debug and barstate.islast
 if not input_trend_debug and not na(trend_dbg_label)
     label.delete(trend_dbg_label)
     trend_dbg_label := na
+
+// ============================================================================
+// STRONG-TREND TRADE GAUGE (5m) — on-chart single-slot sim of "jump in with the
+// trend at the alert", so the fan/ADX detection knobs can be tuned by live P&L.
+// Mirrors the fvg / pivot / LRC gauge (shared utils gauge module): open in the
+// trend direction at the first strong bar of each regime (re-arms at the 8/21
+// cross), exit on fixed TP/SL (+ optional break-even), flip-close on an opposing
+// strong. 5m chart only — the detection frame, and clean intrabar high/low.
+// ============================================================================
+var utils.Gauge gauge = utils.new_gauge()
+var bool trend_gauge_fired = false
+var line gTEntryLine = na
+var line gTSlLine = na
+var line gTTpLine = na
+
+f_del_gline(line l) =>
+    if not na(l)
+        line.delete(l)
+    line(na)
+
+gauge_is_nq = str.contains(syminfo.root, "NQ")
+gaugePtScale = gauge_is_nq ? 1.0 : 1.0 / 2.5
+gaugeSlEff = input_gauge_sl * gaugePtScale
+gaugeTpEff = input_gauge_tp * gaugePtScale
+gaugeBeEff = input_gauge_be * gaugePtScale
+
+if input_gauge_on and is_5m_timeframe and barstate.isconfirmed
+    if trend_regime != trend_regime[1]
+        trend_gauge_fired := false
+    // Exit the open sim on THIS bar's range (entered on a PRIOR bar) before any new
+    // entry — so the entry bar itself is never exit-checked (no lookahead).
+    if gauge.dir != 0 and not na(gauge.entry)
+        curFav = gauge.dir == 1 ? high - gauge.entry : gauge.entry - low
+        beActive = input_gauge_be > 0 and (nz(gauge.mfe) >= gaugeBeEff or curFav >= gaugeBeEff)
+        if beActive
+            gauge.zoneStop := gauge.entry
+        [gHit, gExitPx, gReason] = gauge.check_exit(high, low, gaugeTpEff, beActive)
+        if gHit
+            gClosed = gauge.close(gExitPx, gReason, input_gauge_visuals)
+            gauge.mark_manageable_loss(gClosed, input_gauge_manageable, input_gauge_visuals)
+    gauge.tick_h1(high, low, close)
+    // Entry — first strong bar of the regime; an opposing strong flip-closes the slot.
+    // The latch consumes on the first strong bar regardless of the gate, so a gated trend
+    // is skipped (matches the alert / backtest), not deferred to a later non-gated bar.
+    if strong_now and not trend_gauge_fired and trend_regime != 0
+        if not in_gate_window
+            // Stamp entry strength as the trade id (fan×ATR + ADX) so the Worst/Winners list
+            // shows whether weak fans / low ADX dominate losers — the tuning signal.
+            strengthTag = str.tostring(math.abs(fan), "#.0") + "× a" + str.tostring(adx_val, "#")
+            gauge.open(trend_regime, close, bar_index, time_close, strengthTag, string(na), "STRONGTREND", false, gaugeSlEff, input_gauge_visuals)
+            if input_gauge_visuals
+                gTEntryLine := f_del_gline(gTEntryLine)
+                gTSlLine := f_del_gline(gTSlLine)
+                gTTpLine := f_del_gline(gTTpLine)
+                entCol = trend_regime == 1 ? color.green : color.red
+                gTEntryLine := line.new(bar_index, gauge.entry, bar_index + 1, gauge.entry, color = entCol, width = 2, extend = extend.right)
+                gTSlLine := line.new(bar_index, gauge.entry - gauge.dir * gaugeSlEff, bar_index + 1, gauge.entry - gauge.dir * gaugeSlEff, color = color.red, width = 1, style = line.style_dotted, extend = extend.right)
+                gTTpLine := line.new(bar_index, gauge.entry + gauge.dir * gaugeTpEff, bar_index + 1, gauge.entry + gauge.dir * gaugeTpEff, color = color.green, width = 1, style = line.style_dotted, extend = extend.right)
+        trend_gauge_fired := true
+
+var table gaugeTable = na
+if input_gauge_on and is_5m_timeframe and barstate.islast and array.size(gauge.closed) > 0
+    gaugeTable := table.new(position.top_right, 2, 80, bgcolor = color.white, frame_color = color.gray, frame_width = 1, border_color = color.gray, border_width = 1)
+    table.clear(gaugeTable, 0, 0, 1, 79)
+    int gr = 0
+    gs = utils.gauge_stats(gauge.closed, input_gauge_manageable)
+    gr := utils.render_summary(gaugeTable, gr, gs, gauge.firstTradeTime, gaugeSlEff, gaugeTpEff, false)
+    gr := utils.render_list(gaugeTable, gr, gauge.closed, 20, false, input_gauge_list == "Recent winners", input_gauge_manageable)
 
 // Calculate the 800 EMA on the 15-minute timeframe
 // This doesn't work:
