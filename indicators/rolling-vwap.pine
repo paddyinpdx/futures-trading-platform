@@ -28,6 +28,8 @@ var color_poly_1d_vwap_lower = color.red
 var color_poly_1d_vwap_lower1 = color.new(color_poly_1d_vwap_lower, 30)
 var color_poly_1d_vwap_lower2 = color.new(color_poly_1d_vwap_lower, 45)
 var color_poly_1d_vwap_lower3 = color.new(color_poly_1d_vwap_lower, 60)
+// ±1σ lines render as blue dots (own color so the green/red ±1σ labels are unaffected).
+var color_poly_1d_vwap_dev1 = color.new(color.blue, 0)
 var color_poly_1d_alternate_vwap = color.new(color.black, 50)
 var color_poly_weekly_vwap = color.teal
 var color_poly_weekly_vwap_dev = color.new(color.teal, 40)
@@ -42,9 +44,9 @@ var DAY_IN_MILLISECONDS = 23 * 60 * 60 * 1000
 
 var poly_1d_vwap_stdev_upper3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_upper3, lines_buffer_size = poly_buffer_size)
 var poly_1d_vwap_stdev_upper2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_upper2, lines_buffer_size = poly_buffer_size)
-var poly_1d_vwap_stdev_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_upper1, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_dev1, line_style = line.style_dotted, lines_buffer_size = poly_buffer_size)
 var poly_1d_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_1d_vwap, lines_buffer_size = poly_buffer_size)
-var poly_1d_vwap_stdev_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_lower1, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_dev1, line_style = line.style_dotted, lines_buffer_size = poly_buffer_size)
 var poly_1d_vwap_stdev_lower2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_lower2, lines_buffer_size = poly_buffer_size)
 var poly_1d_vwap_stdev_lower3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_lower3, lines_buffer_size = poly_buffer_size)
 var poly_1d_alternate_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_alternate_vwap, lines_buffer_size = poly_buffer_size)
