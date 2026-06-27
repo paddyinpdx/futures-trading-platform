@@ -367,7 +367,8 @@ sma_daily_50_title = "Daily 50 SMA"
 plot(sma_daily_50, title=sma_daily_50_title, color=sma_daily_50_color, linewidth=4, display = display.all - display.price_scale)
 
 var sma_daily_50_label = utils.create_label(sma_daily_50, color = sma_daily_50_color)
-utils.update_label(sma_daily_50_label, sma_daily_50, sma_daily_50_title, bold = true)
+utils.update_label(sma_daily_50_label, sma_daily_50, sma_daily_50_title, bold = true, offset = 1)
+utils.emphasize_label(sma_daily_50_label, color.new(sma_daily_50_color, 60), color.aqua)
 
 sma_daily_200 = request.security(syminfo.tickerid, 'D', ta.sma(close, 200), barmerge.gaps_off, barmerge.lookahead_on)
 sma_daily_200_title = "Daily 200 SMA"

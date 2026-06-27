@@ -978,7 +978,7 @@ if barstate.islast
         lenAdvTable := na
     if lenAdvShow
         adjWord = suggestedLen > len ? 'lengthen' : 'shorten'
-        msg = '⚙ Consider Length ≈ ' + str.tostring(suggestedLen) + '  (current ' + str.tostring(len) + ', ' + adjWord + ')\nUpdate the Length input + re-create the alert if you agree.'
+        msg = 'LRC Indicator: ⚙ Consider Length ≈ ' + str.tostring(suggestedLen) + '  (current ' + str.tostring(len) + ', ' + adjWord + ')\nUpdate the Length input + re-create the alert if you agree.'
         lenAdvTable := table.new(position.top_center, 1, 1, bgcolor = color.new(color.orange, 10), frame_color = color.orange, frame_width = 2, border_color = color.orange, border_width = 1)
         table.cell(lenAdvTable, 0, 0, msg, text_color = color.black, text_size = size.normal)
 

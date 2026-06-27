@@ -575,7 +575,7 @@ if isFiveMin and barstate.islast and array.size(actPts) >= 2
     // failing side (below a long/lime AVWAP, above a short/red one).
     wrongSideVwap = actDir == 1 ? close < lastPt.price : close > lastPt.price
     avwapTxt = (wrongSideVwap ? "⚠️ " : "") + "TRC " + (actDir == 1 ? "🐂" : "🐻") + " AVWAP"
-    avwapLbl := label.new(lastPt.index + 2, lastPt.price, avwapTxt, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
+    avwapLbl := label.new(bar_index + 1, lastPt.price, avwapTxt, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(actDir == 1 ? colLong : colShort, 20), textcolor = actDir == 1 ? color.black : color.white, size = size.small)
 
 // Bias-failing state (no shading): a confirmed bar on the wrong side of the active AVWAP
 // (close below a long/lime line, or above a short/red line) flags the bias as failing.
