@@ -68,7 +68,6 @@ openOnEmergence = input.bool(true, "Open trade on emergence triangle", group = g
 maxWrongOpenPts = input.float(30, "Max pts on wrong side of 200 SMA", minval = 0, step = 5, group = g_tm, tooltip = "Don't open a trade more than this many points on the WRONG side of the 1m 200 SMA — blocks a short when price is >N pts ABOVE the SMA, a long when >N pts BELOW (those are counter-trend). 0 = entry must be on the right side; set high (e.g. 1000) to disable.")
 maxSameDirExtPts = input.float(165, "Max same dir extension to open trade (pts)", minval = 0, step = 5, group = g_tm, tooltip = "Don't open a trade whose entry is extended more than this many points PAST the 1m 200 SMA in the trade direction (a long well above the SMA, a short well below) — too stretched from the mean. When this gates a flip, a WATCH starts and the trade opens once price pulls back within range. Set high (e.g. 9999) to disable.")
 
-showBiasLabel    = input.bool(true, "Show bias label (top center)", group = "Display", tooltip = "Top-center 🐂 BULLISH / 🐻 BEARISH / ⚖️ NEUTRAL label reflecting the current trend regime — same style as PB Weekly Structure's bias label.")
 showSma          = input.bool(true, "Show 1m 200 SMA dots", group = "Display")
 showGaugeVisuals = input.bool(false, "Show trade lines and chips", group = "Display", tooltip = "Draw each simulated trade's open->close dotted line and signed-pts chip. The regime-flip glyphs are always on; this only adds the trade-layer lines/chips.")
 showGaugeSummary = input.bool(false, "Show summary (P&L / win rate / exits)", group = "Display", tooltip = "Render the summary table: P&L, win rate, SL/TP, exit tally, peak-MFE survival, recent winners and worst trades.")
@@ -638,13 +637,6 @@ if showGaugeSummary and isFiveMin and barstate.islast and not na(g.firstTradeTim
     rc := utils.render_summary(gaugeTable, rc, utils.gauge_stats(g.closed, countManageableAsScratch), g.firstTradeTime, slPoints, tpPoints, false)
     rc := utils.render_list(gaugeTable, rc, g.closed, 10, false, true, countManageableAsScratch)
     rc := utils.render_worst(gaugeTable, rc, g.closed, 10, false, countManageableAsScratch)
-
-// Top-center regime bias label — same style/size as PB Weekly Structure's.
-var table biasTable = table.new(position.top_center, 1, 1, border_width = 1, frame_color = color.new(color.black, 60))
-if showBiasLabel and isFiveMin and barstate.islast
-    biasLabel = trendDir == 1 ? "🐂 BULLISH" : trendDir == -1 ? "🐻 BEARISH" : "⚖️ NEUTRAL"
-    biasBg    = trendDir == 1 ? color.new(color.green, 20) : trendDir == -1 ? color.new(color.red, 20) : color.new(color.gray, 30)
-    table.cell(biasTable, 0, 0, biasLabel, bgcolor = biasBg, text_color = color.white, text_size = size.large, text_halign = text.align_center)
 
 // Dedupe the state dump: barstate.islast re-runs every realtime tick, but every field
 // below only changes on bar close, so without this guard the same line floods the log
