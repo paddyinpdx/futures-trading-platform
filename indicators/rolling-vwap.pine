@@ -51,6 +51,8 @@ var poly_1d_vwap_stdev_lower2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_w
 var poly_1d_vwap_stdev_lower3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_lower3, lines_buffer_size = poly_buffer_size)
 var poly_1d_alternate_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_alternate_vwap, lines_buffer_size = poly_buffer_size)
 var poly_weekly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
+var poly_weekly_vwap_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
+var poly_weekly_vwap_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
 
 var input_1d_vwap_anchor_hour = input.int(21, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
 var input_1d_alternate_vwap_anchor_hour = input.int(15, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
@@ -65,9 +67,13 @@ var input_stdev_multiplier3 = input.float(3.0, "Daily VWAP Std Dev Mult #3")
 var input_show_stdev_label3 = input.bool(true, "Show Std Dev Label")
 var group_wm_bands = "WEEKLY/MONTHLY/QUARTERLY VWAP BANDS"
 var input_show_weekly_vwap_dev = input.bool(true, "Show Weekly VWAP ±1σ Labels", group = group_wm_bands)
+var input_show_weekly_vwap_dev_lines = input.bool(true, "Draw Weekly VWAP ±1σ Lines", group = group_wm_bands)
 var input_show_monthly_vwap_dev = input.bool(true, "Show Monthly VWAP ±1σ Labels", group = group_wm_bands)
+var input_show_monthly_vwap_dev_lines = input.bool(true, "Draw Monthly VWAP ±1σ Lines", group = group_wm_bands)
 var input_show_quarterly_vwap_dev = input.bool(false, "Show Quarterly VWAP ±1σ Labels", group = group_wm_bands)
-var input_vwap_band_mult = input.float(1.0, "Band Std Dev Mult", group = group_wm_bands, tooltip = "Standard-deviation multiplier for the weekly/monthly/quarterly VWAP ±1σ band labels. 1.0 = ±1σ.")
+var input_show_quarterly_vwap_dev_lines = input.bool(true, "Draw Quarterly VWAP ±1σ Lines", group = group_wm_bands)
+var input_show_yearly_vwap_dev = input.bool(true, "Show Yearly VWAP ±1σ Labels (4H+ only)", group = group_wm_bands, tooltip = "Yearly ±1σ as labels only (no line). Shown on 4H and higher timeframes.")
+var input_vwap_band_mult = input.float(1.0, "Band Std Dev Mult", group = group_wm_bands, tooltip = "Standard-deviation multiplier for the weekly/monthly/quarterly VWAP ±1σ band lines/labels. 1.0 = ±1σ.")
 var input_show_vwap_table = input.bool(true, "Show VWAP Status Table (top center)", group = "VWAP STATUS TABLE", tooltip = "D/W/M/Q cells colored by price vs each VWAP's ±1σ band: blue=within, green=above, red=below. Within ±1σ, blue is solid on VWAP and fades to 80% transparency at the band edge; beyond ±1σ it inverts — faint at the edge, darkening to fully opaque at ±2σ.")
 var input_offset_vwap_labels = input(false, title = "Offset right the 1d VWAP labels")
 var input_debug_mode = input.bool(false, "Debug Mode")
@@ -100,7 +106,11 @@ if barstate.isfirst
     settings_str := settings_str + ",mo_dev=" + str.tostring(input_show_monthly_vwap_dev)
     settings_str := settings_str + ",qt_dev=" + str.tostring(input_show_quarterly_vwap_dev)
     settings_str := settings_str + ",wmq_band_mult=" + str.tostring(input_vwap_band_mult, "#.#")
-    utils.log_settings("v1.3", settings_str)
+    settings_str := settings_str + ",wk_dev_lines=" + str.tostring(input_show_weekly_vwap_dev_lines)
+    settings_str := settings_str + ",mo_dev_lines=" + str.tostring(input_show_monthly_vwap_dev_lines)
+    settings_str := settings_str + ",qt_dev_lines=" + str.tostring(input_show_quarterly_vwap_dev_lines)
+    settings_str := settings_str + ",yr_dev=" + str.tostring(input_show_yearly_vwap_dev)
+    utils.log_settings("v1.4", settings_str)
 
 // var arr_supported_intraday_timeframes_for_1d_vwap = array.from('30S', '1','5','15')
 var show_1d_vwap = timeframe.isseconds or timeframe.isminutes //array.includes(arr_supported_intraday_timeframes_for_1d_vwap, timeframe.period)
@@ -166,6 +176,8 @@ if is_1d_alternate_vwap_reset and input_show_1d_alternate_vwap
 if is_weekly_vwap_reset
     date_weekly_vwap := time
     poly_weekly_vwap.delete()
+    poly_weekly_vwap_upper1.delete()
+    poly_weekly_vwap_lower1.delete()
 
 price_1d_vwap_upper_dev1 = price_1d_vwap + input_stdev_multiplier1 * dev_sd_1d
 price_1d_vwap_lower_dev1 = price_1d_vwap - input_stdev_multiplier1 * dev_sd_1d
@@ -202,7 +214,7 @@ is_new_year_d() => is_new_month_d() and month(time, time_zone) == 1
 
 [price_quarterly_vwap, quarterly_vwap_upper1_sec, quarterly_vwap_lower1_sec] = request.security(syminfo.tickerid, "D", ta.vwap(hlc3, is_new_quarter_d(), input_vwap_band_mult))
 
-price_yearly_vwap = request.security(syminfo.tickerid, "D", ta.vwap(hlc3, is_new_year_d()))
+[price_yearly_vwap, yearly_vwap_upper1_sec, yearly_vwap_lower1_sec] = request.security(syminfo.tickerid, "D", ta.vwap(hlc3, is_new_year_d(), input_vwap_band_mult))
 
 // Anchor dates come from the same daily source as the prices. The host-TF reset
 // (is_midnight_reset) only lands on 5m/Daily charts — on 4H/1H no bar opens at
@@ -221,16 +233,19 @@ year_anchor_time = request.security(syminfo.tickerid, "D", ta.valuewhen(is_new_y
 var int first_bar_time = time
 [month_vwap_chart, month_vwap_chart_u1, month_vwap_chart_l1]       = ta.vwap(hlc3, is_new_month_d(), input_vwap_band_mult)
 [quarter_vwap_chart, quarter_vwap_chart_u1, quarter_vwap_chart_l1] = ta.vwap(hlc3, is_new_quarter_d(), input_vwap_band_mult)
-year_vwap_chart    = ta.vwap(hlc3, is_new_year_d())
+[year_vwap_chart, year_vwap_chart_u1, year_vwap_chart_l1] = ta.vwap(hlc3, is_new_year_d(), input_vwap_band_mult)
 month_use_chart   = not na(month_anchor_time)   and month_anchor_time   >= first_bar_time
 quarter_use_chart = not na(quarter_anchor_time) and quarter_anchor_time >= first_bar_time
 month_disp   = month_use_chart   ? month_vwap_chart   : price_monthly_vwap
 quarter_disp = quarter_use_chart ? quarter_vwap_chart : price_quarterly_vwap
-year_disp    = (not na(year_anchor_time)    and year_anchor_time    >= first_bar_time) ? year_vwap_chart    : price_yearly_vwap
+year_use_chart = not na(year_anchor_time) and year_anchor_time >= first_bar_time
+year_disp    = year_use_chart ? year_vwap_chart    : price_yearly_vwap
 month_disp_u1   = month_use_chart   ? month_vwap_chart_u1   : monthly_vwap_upper1_sec
 month_disp_l1   = month_use_chart   ? month_vwap_chart_l1   : monthly_vwap_lower1_sec
 quarter_disp_u1 = quarter_use_chart ? quarter_vwap_chart_u1 : quarterly_vwap_upper1_sec
 quarter_disp_l1 = quarter_use_chart ? quarter_vwap_chart_l1 : quarterly_vwap_lower1_sec
+year_disp_u1 = year_use_chart ? year_vwap_chart_u1 : yearly_vwap_upper1_sec
+year_disp_l1 = year_use_chart ? year_vwap_chart_l1 : yearly_vwap_lower1_sec
 
 
 if not na(price_1d_vwap)
@@ -255,6 +270,9 @@ if not na(price_weekly_vwap)
     var label_weekly_vwap_lower1 = utils.create_label(weekly_vwap_lower1, color_poly_weekly_vwap_dev)
     if current_day_of_week > 3 and dw_tf_ok
         poly_weekly_vwap.push_point(chart.point.new(time, bar_index, price_weekly_vwap))
+        if input_show_weekly_vwap_dev_lines
+            poly_weekly_vwap_upper1.push_point(chart.point.new(time, bar_index, weekly_vwap_upper1))
+            poly_weekly_vwap_lower1.push_point(chart.point.new(time, bar_index, weekly_vwap_lower1))
         utils.update_label(label_weekly_vwap, price_weekly_vwap, str.format("Week-to-Date VWAP ({0})", str.format_time(date_weekly_vwap, 'MM/dd')), offset = 23)
         utils.emphasize_label(label_weekly_vwap, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
         if input_show_weekly_vwap_dev
@@ -284,6 +302,10 @@ in_curr_year    = year(time, time_zone) == y_now
 plot(in_curr_month   ? month_disp   : na, "Monthly VWAP Line",   color.new(color_poly_monthly_vwap, 50),   linewidth = 4, display = display.all - display.price_scale)
 plot(in_curr_quarter ? quarter_disp : na, "Quarterly VWAP Line", color_poly_quarterly_vwap, linewidth = 4, display = display.all - display.price_scale)
 plot(in_curr_year    ? year_disp    : na, "Yearly VWAP Line",    color_poly_yearly_vwap,    linewidth = 4, display = display.all - display.price_scale)
+plot(input_show_monthly_vwap_dev_lines   and in_curr_month   ? month_disp_u1   : na, "Monthly VWAP +1σ Line",   color_poly_monthly_vwap,   linewidth = 2, display = display.all - display.price_scale)
+plot(input_show_monthly_vwap_dev_lines   and in_curr_month   ? month_disp_l1   : na, "Monthly VWAP -1σ Line",   color_poly_monthly_vwap,   linewidth = 2, display = display.all - display.price_scale)
+plot(input_show_quarterly_vwap_dev_lines and in_curr_quarter ? quarter_disp_u1 : na, "Quarterly VWAP +1σ Line", color_poly_quarterly_vwap, linewidth = 2, display = display.all - display.price_scale)
+plot(input_show_quarterly_vwap_dev_lines and in_curr_quarter ? quarter_disp_l1 : na, "Quarterly VWAP -1σ Line", color_poly_quarterly_vwap, linewidth = 2, display = display.all - display.price_scale)
 
 // ±1σ band shade — seamless translucent blue fill between the +1/-1 dev via plot()+fill().
 // Hidden anchor plots (color = na; the visible ±1σ lines are the σ polylines) drive the fill.
@@ -412,17 +434,30 @@ utils.emphasize_label(label_quarterly_vwap, color.new(color_poly_quarterly_vwap,
 var label_quarterly_vwap_upper1 = utils.create_label(quarter_disp_u1, color_poly_quarterly_vwap_dev)
 var label_quarterly_vwap_lower1 = utils.create_label(quarter_disp_l1, color_poly_quarterly_vwap_dev)
 if input_show_quarterly_vwap_dev and not na(quarter_disp_u1)
-    utils.update_label(label_quarterly_vwap_upper1, quarter_disp_u1, "Qtly VWAP +1σ", offset = 23)
+    utils.update_label(label_quarterly_vwap_upper1, quarter_disp_u1, "Qtly VWAP +1σ", offset = 46)
     utils.emphasize_label(label_quarterly_vwap_upper1, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
-    utils.update_label(label_quarterly_vwap_lower1, quarter_disp_l1, "Qtly VWAP -1σ", offset = 23)
+    utils.update_label(label_quarterly_vwap_lower1, quarter_disp_l1, "Qtly VWAP -1σ", offset = 46)
     utils.emphasize_label(label_quarterly_vwap_lower1, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
 else
     utils.update_label(label_quarterly_vwap_upper1, 0, "", offset = 23)
     utils.update_label(label_quarterly_vwap_lower1, 0, "", offset = 23)
 
 var label_yearly_vwap = utils.create_label(price_yearly_vwap, color_poly_yearly_vwap)
-utils.update_label(label_yearly_vwap, year_disp, "YTD VWAP", offset = 0, bold = true)
+utils.update_label(label_yearly_vwap, year_disp, "YTD VWAP", offset = 1, bold = true)
 utils.emphasize_label(label_yearly_vwap, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
+
+// Yearly ±1σ as labels only (no line), and only on 4H-and-higher charts.
+is_4h_plus = timeframe.in_seconds() >= 14400
+var label_yearly_vwap_upper1 = utils.create_label(year_disp_u1, color_poly_yearly_vwap)
+var label_yearly_vwap_lower1 = utils.create_label(year_disp_l1, color_poly_yearly_vwap)
+if input_show_yearly_vwap_dev and is_4h_plus and not na(year_disp_u1)
+    utils.update_label(label_yearly_vwap_upper1, year_disp_u1, "YTD VWAP +1σ", offset = 46)
+    utils.emphasize_label(label_yearly_vwap_upper1, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
+    utils.update_label(label_yearly_vwap_lower1, year_disp_l1, "YTD VWAP -1σ", offset = 46)
+    utils.emphasize_label(label_yearly_vwap_lower1, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
+else
+    utils.update_label(label_yearly_vwap_upper1, 0, "", offset = 23)
+    utils.update_label(label_yearly_vwap_lower1, 0, "", offset = 23)
 
 // Add plots so that data shows up in the Data Window (only) and can be used as outputs to other indicators
 plot(price_1d_vwap, "1d VWAP", color.white, display = display.data_window)
