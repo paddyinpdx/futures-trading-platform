@@ -475,11 +475,14 @@ async def handle_trade_alert(
             log_info(f"Manual TV alert received: {message}")
             from services.pushover_service import send_push
 
-            # "P1" anywhere in the message escalates to a priority-1 push.
-            # The token is stripped before TTS/push body so it's a routing
-            # tag, not something the operator has to hear or read back.
+            # A bare "P1"/"P2" anywhere in the message escalates the push.
+            # P2 is Pushover emergency (repeats until acknowledged, bypasses
+            # the quiet-hours downgrade) and outranks P1 when both appear. The
+            # token is stripped before TTS/push body so it's a routing tag, not
+            # something the operator has to hear or read back.
+            is_p2 = bool(re.search(r"\bP2\b", message, re.IGNORECASE))
             is_p1 = bool(re.search(r"\bP1\b", message, re.IGNORECASE))
-            clean_message = re.sub(r"\s*\bP1\b\s*", " ", message, flags=re.IGNORECASE).strip()
+            clean_message = re.sub(r"\s*\bP[12]\b\s*", " ", message, flags=re.IGNORECASE).strip()
 
             if await tts_enabled("tts_manual_alerts"):
                 announce(clean_message, icons="📌")
@@ -491,7 +494,14 @@ async def handle_trade_alert(
                 s in message for s in ("FVGREV", "HTFPVTSWP", "LRCTAG")
             ):
                 await send_push(title="Pending Alert", message=clean_message, channel="alerts")
-            if is_p1:
+            if is_p2:
+                await send_push(
+                    title="P2 TV Alert",
+                    message=clean_message,
+                    channel="alerts",
+                    priority=2,
+                )
+            elif is_p1:
                 await send_push(
                     title="P1 TV Alert",
                     message=clean_message,
