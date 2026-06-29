@@ -1019,8 +1019,10 @@ class TradeAlertTTSSubscriber:
             # Push for TRC regime change — P1 (Apple Watch buzz, not
             # screen-takeover). Regime changes are context, not actionable on
             # their own. TRC is the sole "trend regime change" voice (VMVTREG's
-            # TTS + push were retired 2026-06-13 — it lagged too much).
-            if event.source == "TRC":
+            # TTS + push were retired 2026-06-13 — it lagged too much). Only the
+            # INITIAL flip pushes; emergence re-entries (trigger="re-entry") are
+            # lower-conviction re-fires that stay TTS + Alerts-page only.
+            if event.source == "TRC" and (event.metadata or {}).get("trigger") != "re-entry":
                 direction_label = _DIRECTION_LABELS.get(event.direction or "", "Bearish")
                 push_title = (
                     f"{direction_label} {_trc_event_phrase(event)} on "

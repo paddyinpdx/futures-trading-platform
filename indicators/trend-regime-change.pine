@@ -78,7 +78,7 @@ allowShortGauge = tradeDirection != "Longs only"
 runGauge = showGaugeSummary or showGaugeVisuals
 
 g_alert = "Alerts"
-alertOnEmergence = input.bool(false, "Alert on re-entry (emergence) triangles", group = g_alert, tooltip = "When on, emit a TRC alert (TTS + Priority-1 push + Alerts page) on each emergence triangle — price reclaiming the AVWAP after a failing stretch, a re-entry in the active bias direction. The regime-flip alert always fires; this adds the in-regime re-entries. Default off.")
+alertOnEmergence = input.bool(false, "Alert on re-entry (emergence) triangles", group = g_alert, tooltip = "When on, emit a TRC alert (TTS + Alerts page, NO push) on each emergence triangle — price reclaiming the AVWAP after a failing stretch, a re-entry in the active bias direction. Only the initial regime flip sends a Priority-1 push; these in-regime re-entries are TTS + Alerts-page only (lower conviction). The regime-flip alert always fires; this adds the in-regime re-entries. Default off.")
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group = g_alert, tooltip = "When on, every TRC alert (each regime flip, plus the re-entry emergences when those are enabled above) is also written to Pine Logs in the Keryx CSV backfill format, so a history window can be ingested into Keryx.")
 
 g_dbg = "Debug"
