@@ -1,11 +1,15 @@
 """
-Unit tests for the manual TV alert P1/P2 escalation path in handle_trade_alert.
+Unit tests for the manual TV alert P1/P1!/P2 escalation path in handle_trade_alert.
 
-Manual TV alerts (no source) fall through the `not source` branch. A bare "P1"
-or "P2" token (word-boundary, case-insensitive) escalates to a priority-1 or
-priority-2 (emergency) Pushover notification on the `alerts` channel, and is
-stripped from the TTS spoken text and the push body. P2 outranks P1 when both
-appear.
+Manual TV alerts (no source) fall through the `not source` branch. A bare "P1",
+"P1!", or "P2" token (word-boundary, case-insensitive) escalates the Pushover
+notification on the `alerts` channel, and is stripped from the TTS spoken text
+and the push body:
+  - P1  → priority-1 (silenced during quiet hours).
+  - P1! → priority-1 with bypass_quiet_downgrade=True (buzzes even inside the
+          asleep window — "push it no matter what").
+  - P2  → priority-2 emergency (repeats until acknowledged).
+Precedence P2 > P1! > P1 when more than one appears.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -149,6 +153,75 @@ class TestManualAlertP2Escalation:
         for call in send_push.call_args_list:
             assert call.kwargs["message"] == "Pending breakout setup"
             assert call.kwargs["channel"] == "alerts"
+
+
+class TestManualAlertP1BypassEscalation:
+    @pytest.mark.asyncio
+    async def test_p1_bang_trailing_strips_and_bypasses(self, harness):
+        send_push, announce, _ = harness
+        await handle_trade_alert("Reversal at 6050 P1!", None, "fake_pool", None)
+        announce.assert_called_once_with("Reversal at 6050", icons="📌")
+        send_push.assert_called_once_with(
+            title="P1! TV Alert",
+            message="Reversal at 6050",
+            channel="alerts",
+            priority=1,
+            bypass_quiet_downgrade=True,
+        )
+
+    @pytest.mark.asyncio
+    async def test_p1_bang_leading_strips_and_bypasses(self, harness):
+        send_push, announce, _ = harness
+        await handle_trade_alert("P1! reversal at 6050", None, "fake_pool", None)
+        announce.assert_called_once_with("reversal at 6050", icons="📌")
+        send_push.assert_called_once_with(
+            title="P1! TV Alert",
+            message="reversal at 6050",
+            channel="alerts",
+            priority=1,
+            bypass_quiet_downgrade=True,
+        )
+
+    @pytest.mark.asyncio
+    async def test_p1_bang_case_insensitive(self, harness):
+        send_push, announce, _ = harness
+        await handle_trade_alert("Reversal p1! now", None, "fake_pool", None)
+        announce.assert_called_once_with("Reversal now", icons="📌")
+        assert send_push.call_count == 1
+        assert send_push.call_args.kwargs["priority"] == 1
+        assert send_push.call_args.kwargs["bypass_quiet_downgrade"] is True
+
+    @pytest.mark.asyncio
+    async def test_plain_p1_does_not_bypass(self, harness):
+        send_push, _, _ = harness
+        await handle_trade_alert("Reversal at 6050 P1", None, "fake_pool", None)
+        send_push.assert_called_once()
+        assert "bypass_quiet_downgrade" not in send_push.call_args.kwargs
+
+    @pytest.mark.asyncio
+    async def test_p1_bang_outranks_plain_p1(self, harness):
+        send_push, announce, _ = harness
+        await handle_trade_alert("P1 P1! reversal at 6050", None, "fake_pool", None)
+        announce.assert_called_once_with("reversal at 6050", icons="📌")
+        send_push.assert_called_once_with(
+            title="P1! TV Alert",
+            message="reversal at 6050",
+            channel="alerts",
+            priority=1,
+            bypass_quiet_downgrade=True,
+        )
+
+    @pytest.mark.asyncio
+    async def test_p2_outranks_p1_bang(self, harness):
+        send_push, announce, _ = harness
+        await handle_trade_alert("P1! P2 reversal at 6050", None, "fake_pool", None)
+        announce.assert_called_once_with("reversal at 6050", icons="📌")
+        send_push.assert_called_once_with(
+            title="P2 TV Alert",
+            message="reversal at 6050",
+            channel="alerts",
+            priority=2,
+        )
 
 
 class TestPlainTextLevelKeywordRegression:

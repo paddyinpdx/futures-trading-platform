@@ -475,14 +475,22 @@ async def handle_trade_alert(
             log_info(f"Manual TV alert received: {message}")
             from services.pushover_service import send_push
 
-            # A bare "P1"/"P2" anywhere in the message escalates the push.
-            # P2 is Pushover emergency (repeats until acknowledged, bypasses
-            # the quiet-hours downgrade) and outranks P1 when both appear. The
-            # token is stripped before TTS/push body so it's a routing tag, not
-            # something the operator has to hear or read back.
+            # A bare "P1"/"P1!"/"P2" anywhere in the message escalates the push:
+            #   P1  → priority-1, silenced (P0) during the quiet-hours window.
+            #   P1! → priority-1, bypasses the quiet-hours downgrade ("push it no
+            #         matter what" — buzzes at night without the P2 repeat-until-ack).
+            #   P2  → Pushover emergency (repeats until acknowledged).
+            # Precedence P2 > P1! > P1 when more than one appears. Tokens are
+            # stripped before TTS/push body so they're routing tags, not something
+            # the operator has to hear or read back. "P1!" is detected/stripped
+            # ahead of "P1" since it contains that substring.
             is_p2 = bool(re.search(r"\bP2\b", message, re.IGNORECASE))
+            is_p1_bypass = bool(re.search(r"\bP1!", message, re.IGNORECASE))
             is_p1 = bool(re.search(r"\bP1\b", message, re.IGNORECASE))
-            clean_message = re.sub(r"\s*\bP[12]\b\s*", " ", message, flags=re.IGNORECASE).strip()
+            clean_message = re.sub(r"\s*\bP1!\s*", " ", message, flags=re.IGNORECASE)
+            clean_message = re.sub(
+                r"\s*\bP[12]\b\s*", " ", clean_message, flags=re.IGNORECASE
+            ).strip()
 
             if await tts_enabled("tts_manual_alerts"):
                 announce(clean_message, icons="📌")
@@ -500,6 +508,14 @@ async def handle_trade_alert(
                     message=clean_message,
                     channel="alerts",
                     priority=2,
+                )
+            elif is_p1_bypass:
+                await send_push(
+                    title="P1! TV Alert",
+                    message=clean_message,
+                    channel="alerts",
+                    priority=1,
+                    bypass_quiet_downgrade=True,
                 )
             elif is_p1:
                 await send_push(

@@ -492,9 +492,11 @@ async def submit_manual_alert(
     - Plain text (manual TradingView user-set price alert): no pipe.
       Routes to the `not source` branch in handle_trade_alert — TTS only,
       plus Pushover heads-up for "Pending …" messages and an escalated
-      push when the message contains a bare "P1" (priority-1) or "P2"
-      (priority-2 emergency, repeats until acknowledged) token; P2 wins
-      if both appear. No DB writes, no trade pipeline, no alerts-page entry.
+      push when the message contains a bare "P1" (priority-1, silenced
+      during quiet hours), "P1!" (priority-1 but bypasses the quiet-hours
+      downgrade — buzzes even inside the asleep window), or "P2"
+      (priority-2 emergency, repeats until acknowledged) token; precedence
+      P2 > P1! > P1. No DB writes, no trade pipeline, no alerts-page entry.
     """
     message = request.message.strip()
     if not message:
