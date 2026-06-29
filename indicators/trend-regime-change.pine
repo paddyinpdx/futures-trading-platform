@@ -126,6 +126,12 @@ segName(int s)    => s == 1 ? "ON" : s == 2 ? "RTH" : "?"
 biasName(int d)   => d == 1 ? "LONG/lime" : d == -1 ? "SHORT/red" : "na"
 regimeName(int d) => d == 1 ? "POSITIVE" : d == -1 ? "NEGATIVE" : "none"
 
+// Ordinal (1st/2nd/3rd/4th…) for the re-entry count shown in the emergence glyph tooltip.
+ordinal(int n) =>
+    nn  = n % 100
+    sfx = (nn >= 11 and nn <= 13) ? "th" : (n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th")
+    str.tostring(n) + sfx
+
 // Open guards (d = trade direction). wrongOk: not too far on the WRONG side of the 1m 200
 // SMA (counter-trend). sameDirExt: signed distance PAST the SMA in the trade direction.
 // openOk: on the right side AND not over-extended.
@@ -158,6 +164,10 @@ var int priorR   = 0
 // Start time of the currently-active regime, so a flip can report how long the regime it
 // just ended lasted. na until the first flip.
 var int regimeStartTime = na
+
+// Count of emergence re-entries fired within the current regime — resets to 0 on each flip,
+// increments on each re-entry, and is shown (as an ordinal) in the re-entry glyph tooltip.
+var int reentryCount = 0
 
 // Time of the last fire — a regime flip OR an emergence re-entry. The re-entry cooldown
 // measures against this so repeated AVWAP fail/recover re-fires are throttled. Emergences
@@ -501,6 +511,7 @@ if isFiveMin and barstate.isconfirmed
             durStr = str.tostring(hh) + "h " + str.tostring(mm) + "m"
             flipTip := flipTip + " Ended " + (endedDir == 1 ? "bull" : "bear") + " regime that lasted " + durStr + "."
         regimeStartTime := time
+        reentryCount := 0
         lastFireTime := time
         flipDir = posFire ? 1 : -1
         // A regime flip is always solid — the 50% fade is reserved for emergence re-entries.
@@ -603,11 +614,15 @@ emFireLong  = emergedLong and reentryReady
 emFireShort = emergedShort and reentryReady
 if emFireLong or emFireShort
     lastFireTime := time
+    reentryCount += 1
 // Emergence re-entries are lower-conviction than a regime flip — same ⬟ glyph, 50% faded.
+// Tooltip names which re-entry this is and how long ago the current regime began.
+agoMin  = na(regimeStartTime) ? na : int((time - regimeStartTime) / 60000)
+agoStr  = na(agoMin) ? "?" : str.tostring(int(agoMin / 60)) + "h " + str.tostring(agoMin % 60) + "m ago"
 if emFireLong
-    f_alert_marker(1, color.new(utils.status_color(false, 1), 50), "TRC re-entry (emergence, long)", true)
+    f_alert_marker(1, color.new(utils.status_color(false, 1), 50), ordinal(reentryCount) + " re-entry long since the regime change " + agoStr + ".", true)
 if emFireShort
-    f_alert_marker(-1, color.new(utils.status_color(false, -1), 50), "TRC re-entry (emergence, short)", true)
+    f_alert_marker(-1, color.new(utils.status_color(false, -1), 50), ordinal(reentryCount) + " re-entry short since the regime change " + agoStr + ".", true)
 
 // Re-entry alert: same TRC payload as a regime flip, fired on the emergence
 // triangle (price reclaiming the AVWAP in the active bias direction).

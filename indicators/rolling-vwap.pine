@@ -76,7 +76,8 @@ var input_shade_quarterly_band = input.bool(true, "Shade Quarterly ±1σ Band (a
 var input_show_yearly_vwap_dev = input.bool(true, "Show Yearly VWAP ±1σ Labels (4H+ only)", group = group_wm_bands, tooltip = "Yearly ±1σ as labels only (no line). Shown on 4H and higher timeframes.")
 var input_show_yearly_vwap_dev_lines = input.bool(true, "Draw Yearly VWAP ±1σ Lines (4H+ only)", group = group_wm_bands, tooltip = "Yearly ±1σ band lines in YTD colors. Shown on 4H and higher timeframes only.")
 var input_vwap_band_mult = input.float(1.0, "Band Std Dev Mult", group = group_wm_bands, tooltip = "Standard-deviation multiplier for the weekly/monthly/quarterly VWAP ±1σ band lines/labels. 1.0 = ±1σ.")
-var input_show_vwap_table = input.bool(true, "Show VWAP Status Table (top center)", group = "VWAP STATUS TABLE", tooltip = "D/W/M/Q cells colored by price vs each VWAP's ±1σ band: blue=within, green=above, red=below. Within ±1σ, blue is solid on VWAP and fades to 80% transparency at the band edge; beyond ±1σ it inverts — faint at the edge, darkening to fully opaque at ±2σ.")
+var input_show_vwap_table = input.bool(true, "Show VWAP Status Table (top center)", group = "VWAP STATUS TABLE", tooltip = "D/W/M/Q/Y cells colored by price vs each VWAP's ±1σ band: blue=within, green=above, red=below. Within ±1σ, blue is solid on VWAP and fades to 80% transparency at the band edge; beyond ±1σ it inverts — faint at the edge, darkening to fully opaque at ±2σ. A letter gets a * when its band σ multiplier is not 1. The row below names the nearest σ band price is within the proximity threshold of.")
+var input_band_proximity_mnq = input.float(30.0, "Band Proximity Threshold (MNQ pts)", minval = 0, group = "VWAP STATUS TABLE", tooltip = "Proximity row: price within this many points of a VWAP / σ-band line names that band (green +, red −, black VWAP, ▲/▼ = side approached from); otherwise the cell shows '>N pts'. Entered in MNQ/NQ points and auto-scaled ×0.4 (≈12 pts) on ES/MES charts.")
 var input_offset_vwap_labels = input(false, title = "Offset right the 1d VWAP labels")
 var input_debug_mode = input.bool(false, "Debug Mode")
 
@@ -382,12 +383,16 @@ if show_1d_vwap
         // white bold text), green (upper) / red (lower), transparency 30→45→60 as
         // the band widens (inner bands bolder). Held overnight until 5am — parked at na (revivable; a
         // deleted label can't be restored); a per-band toggle off deletes it. The
-        // σ LINES are unaffected (they draw 24h via show_dev_now / push above).
+        // σ LINES are unaffected (they draw 24h via show_dev_now / push above). Each
+        // label shows the band's ACTUAL multiplier (e.g. "+1.5σ"), not a hardcoded 1/2/3.
+        string sd1_txt = str.tostring(input_stdev_multiplier1, "#.##")
+        string sd2_txt = str.tostring(input_stdev_multiplier2, "#.##")
+        string sd3_txt = str.tostring(input_stdev_multiplier3, "#.##")
         if input_show_stdev_label1
             if show_dev_labels_now
-                utils.update_label(label_1d_vwap_upper1, price_1d_vwap_upper_dev1, vwap_slope_dot + " 1d VWAP +1σ", offset = input_offset_vwap_labels ? 23 : 1)
+                utils.update_label(label_1d_vwap_upper1, price_1d_vwap_upper_dev1, vwap_slope_dot + " 1d VWAP +" + sd1_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
                 utils.emphasize_label(label_1d_vwap_upper1, color.new(color_poly_1d_vwap_upper, 30), vwap_in_band ? color.blue : color.white)
-                utils.update_label(label_1d_vwap_lower1, price_1d_vwap_lower_dev1, vwap_slope_dot + " 1d VWAP -1σ", offset = input_offset_vwap_labels ? 23 : 1)
+                utils.update_label(label_1d_vwap_lower1, price_1d_vwap_lower_dev1, vwap_slope_dot + " 1d VWAP -" + sd1_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
                 utils.emphasize_label(label_1d_vwap_lower1, color.new(color_poly_1d_vwap_lower, 30), vwap_in_band ? color.blue : color.white)
             else
                 utils.update_label(label_1d_vwap_upper1, na, "", false)
@@ -397,9 +402,9 @@ if show_1d_vwap
             label_1d_vwap_lower1.delete()
         if input_show_stdev_label2
             if show_dev_labels_now
-                utils.update_label(label_1d_vwap_upper2, price_1d_vwap_upper_dev2, "1d VWAP +2σ", offset = input_offset_vwap_labels ? 23 : 1)
+                utils.update_label(label_1d_vwap_upper2, price_1d_vwap_upper_dev2, "1d VWAP +" + sd2_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
                 utils.emphasize_label(label_1d_vwap_upper2, color.new(color_poly_1d_vwap_upper, 45))
-                utils.update_label(label_1d_vwap_lower2, price_1d_vwap_lower_dev2, "1d VWAP -2σ", offset = input_offset_vwap_labels ? 23 : 1)
+                utils.update_label(label_1d_vwap_lower2, price_1d_vwap_lower_dev2, "1d VWAP -" + sd2_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
                 utils.emphasize_label(label_1d_vwap_lower2, color.new(color_poly_1d_vwap_lower, 45))
             else
                 utils.update_label(label_1d_vwap_upper2, na, "", false)
@@ -409,9 +414,9 @@ if show_1d_vwap
             label_1d_vwap_lower2.delete()
         if input_show_stdev_label3
             if show_dev_labels_now
-                utils.update_label(label_1d_vwap_upper3, price_1d_vwap_upper_dev3, "1d VWAP +3σ", offset = input_offset_vwap_labels ? 23 : 1)
+                utils.update_label(label_1d_vwap_upper3, price_1d_vwap_upper_dev3, "1d VWAP +" + sd3_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
                 utils.emphasize_label(label_1d_vwap_upper3, color.new(color_poly_1d_vwap_upper, 60))
-                utils.update_label(label_1d_vwap_lower3, price_1d_vwap_lower_dev3, "1d VWAP -3σ", offset = input_offset_vwap_labels ? 23 : 1)
+                utils.update_label(label_1d_vwap_lower3, price_1d_vwap_lower_dev3, "1d VWAP -" + sd3_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
                 utils.emphasize_label(label_1d_vwap_lower3, color.new(color_poly_1d_vwap_lower, 60))
             else
                 utils.update_label(label_1d_vwap_upper3, na, "", false)
@@ -487,11 +492,13 @@ plot(price_monthly_vwap, "Monthly VWAP", color_poly_monthly_vwap, display = disp
 plot(price_quarterly_vwap, "Quarterly VWAP", color_poly_quarterly_vwap, display = display.data_window)
 plot(price_yearly_vwap, "Yearly VWAP", color_poly_yearly_vwap, display = display.data_window)
 
-// VWAP STATUS TABLE (bottom center) — at-a-glance read of which timeframes are "in
-// balance" (price inside ±1σ, blue) vs in "price discovery" (above +1σ green / below
-// −1σ red). Opacity encodes how far outside the band: 70% transparent at the ±1σ edge,
-// ramping to fully opaque at ±2σ (and beyond). σ comes from each VWAP's own vol-weighted
-// band (daily from the lib's dev_sd_1d; W/M/Q derived back from the ±1σ band line).
+// VWAP STATUS TABLE (top center) — two rows over the D/W/M/Q/Y columns. Row 0: at-a-glance
+// read of which timeframes are "in balance" (price inside ±1σ, blue) vs in "price discovery"
+// (above +1σ green / below −1σ red). Opacity encodes how far outside the band: 70% transparent
+// at the ±1σ edge, ramping to fully opaque at ±2σ (and beyond). σ comes from each VWAP's own
+// vol-weighted band (daily from the lib's dev_sd_1d; W/M/Q/Y derived back from the ±1σ band
+// line). A letter carries a "*" when its band σ multiplier ≠ 1. Row 1: nearest σ band price
+// is within the proximity threshold of (see vwap_proximity).
 band_mult_safe = input_vwap_band_mult > 0 ? input_vwap_band_mult : na
 vwap_cell_color(float price, float vwap, float sigma) =>
     if na(vwap) or na(sigma) or sigma <= 0
@@ -510,22 +517,94 @@ vwap_cell_tip(string tf, float price, float vwap, float sigma) =>
         tf + " VWAP: n/a"
     else
         float pct = vwap != 0 ? (price - vwap) / vwap * 100 : na
-        string up = na(sigma) ? "n/a" : str.tostring(vwap + sigma, "#.##")
-        string lo = na(sigma) ? "n/a" : str.tostring(vwap - sigma, "#.##")
-        string pctStr = na(pct) ? "n/a" : (pct >= 0 ? "+" : "") + str.tostring(pct, "#.##") + "%"
-        tf + " VWAP: " + str.tostring(vwap, "#.##") + "\n+1σ: " + up + "\n−1σ: " + lo + "\nPrice " + str.tostring(price, "#.##") + " (" + pctStr + " vs VWAP)"
+        string pctStr = na(pct) ? "n/a" : str.tostring(math.abs(pct), "#.##") + "% " + (pct >= 0 ? "above" : "below") + " VWAP"
+        bool has_band = not na(sigma) and sigma > 0
+        float k = has_band ? (price - vwap) / sigma : na
+        float ak = math.abs(k)
+        // First line interprets the cell color: within ±1σ = "In balance", beyond = "In
+        // price discovery", quantified by how many σ price sits above/below the VWAP.
+        string statusTxt = not has_band ? "σ band n/a" : (ak <= 1 ? "In balance" : "In price discovery") + " (" + str.tostring(ak, "#.##") + "σ " + (k >= 0 ? "above" : "below") + " VWAP)"
+        // The band/VWAP/price lines list in descending price order, with the live price
+        // (► row) slotted into whichever gap it currently occupies.
+        string lnVw = "VWAP: " + str.tostring(vwap, "#.##")
+        string lnPr = "► Price: " + str.tostring(price, "#.##") + " (" + pctStr + ")"
+        string body = na
+        if has_band
+            float up_val = vwap + sigma
+            float lo_val = vwap - sigma
+            string lnUp = "+1σ: " + str.tostring(up_val, "#.##")
+            string lnLo = "−1σ: " + str.tostring(lo_val, "#.##")
+            if price >= up_val
+                body := lnPr + "\n" + lnUp + "\n" + lnVw + "\n" + lnLo
+            else if price >= vwap
+                body := lnUp + "\n" + lnPr + "\n" + lnVw + "\n" + lnLo
+            else if price >= lo_val
+                body := lnUp + "\n" + lnVw + "\n" + lnPr + "\n" + lnLo
+            else
+                body := lnUp + "\n" + lnVw + "\n" + lnLo + "\n" + lnPr
+        else
+            body := price >= vwap ? lnPr + "\n" + lnVw : lnVw + "\n" + lnPr
+        tf + ": " + statusTxt + "\n" + body
 
-var table vwap_table = table.new(position.top_center, 4, 1, bgcolor = color.white, border_width = 1, border_color = color.new(color.gray, 60), frame_width = 1, frame_color = color.new(color.gray, 60))
+// Proximity row helper: name the nearest σ level (VWAP = 0σ, or its ±1/±2/±3σ band line)
+// that price sits within `thresh` points of. Color encodes the band — green for a + band,
+// red for −, black for the VWAP itself; the ▲/▼ glyph shows the side price is approaching
+// from (price below the level → ▲ coming up, above → ▼ coming down). When nothing is in
+// range the cell reads ">N pts" (N = the threshold). thresh is symbol-scaled from the MNQ
+// input (×0.4 on ES/MES).
+proximity_pts = str.contains(syminfo.root, "NQ") ? input_band_proximity_mnq : input_band_proximity_mnq * 0.4
+vwap_proximity(float price, float thresh, array<float> levels, array<int> sigmas) =>
+    float best_dist = na
+    int best_s = na
+    float best_lvl = na
+    for i = 0 to array.size(levels) - 1
+        float lvl = array.get(levels, i)
+        if not na(lvl)
+            float d = math.abs(price - lvl)
+            if d <= thresh and (na(best_dist) or d < best_dist)
+                best_dist := d
+                best_s := array.get(sigmas, i)
+                best_lvl := lvl
+    string txt = na(best_s) ? ">" + str.tostring(thresh, "#.#") + " pts" : ((best_s == 0 ? "0σ" : (best_s > 0 ? "+" : "") + str.tostring(best_s) + "σ") + (price < best_lvl ? " ▲" : " ▼"))
+    // Colors are tuned to read on the row's black background: VWAP (0σ) = white, no-near
+    // (">N pts") = white, + band = green, − band = red.
+    color col = na(best_s) ? color.white : (best_s == 0 ? color.white : (best_s > 0 ? color.green : color.red))
+    [txt, col]
+
+var table vwap_table = table.new(position.top_center, 5, 2, bgcolor = color.white, border_width = 1, border_color = color.new(color.gray, 60), frame_width = 1, frame_color = color.new(color.gray, 60))
 if input_show_vwap_table and barstate.islast
     float sigma_w = (na(weekly_vwap_upper1) or na(band_mult_safe)) ? na : (weekly_vwap_upper1 - price_weekly_vwap) / band_mult_safe
     float sigma_m = (na(month_disp_u1)      or na(band_mult_safe)) ? na : (month_disp_u1 - month_disp) / band_mult_safe
     float sigma_q = (na(quarter_disp_u1)    or na(band_mult_safe)) ? na : (quarter_disp_u1 - quarter_disp) / band_mult_safe
-    table.cell(vwap_table, 0, 0, "D", text_color = dw_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = dw_tf_ok ? vwap_cell_color(close, price_1d_vwap, dev_sd_1d) : color.new(color.gray, 85), tooltip = dw_tf_ok ? vwap_cell_tip("Daily", close, price_1d_vwap, dev_sd_1d) : "Daily VWAP: n/a above 1H — the 21:00 PT anchor doesn't fall on a 2H/4H bar")
-    table.cell(vwap_table, 1, 0, "W", text_color = dw_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = dw_tf_ok ? vwap_cell_color(close, price_weekly_vwap, sigma_w) : color.new(color.gray, 85), tooltip = dw_tf_ok ? vwap_cell_tip("Weekly", close, price_weekly_vwap, sigma_w) : "Weekly VWAP: n/a above 1H — the 00:00 PT anchor doesn't fall on a 2H/4H bar")
-    table.cell(vwap_table, 2, 0, "M", text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, month_disp, sigma_m), tooltip = vwap_cell_tip("Monthly", close, month_disp, sigma_m))
-    table.cell(vwap_table, 3, 0, "Q", text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, quarter_disp, sigma_q), tooltip = vwap_cell_tip("Quarterly", close, quarter_disp, sigma_q))
+    float sigma_y = (na(year_disp_u1)       or na(band_mult_safe)) ? na : (year_disp_u1 - year_disp) / band_mult_safe
+    // A letter gets a "*" when its band σ multiplier is non-standard (daily Std Dev Mult #1
+    // ≠ 1, or the W/M/Q/Y Band Std Dev Mult ≠ 1); the actual multiplier is in the tooltip.
+    string d_star    = input_stdev_multiplier1 != 1.0 ? "*" : ""
+    string wmqy_star = input_vwap_band_mult != 1.0 ? "*" : ""
+    string d_tip_sfx    = "\nBand σ mult #1: " + str.tostring(input_stdev_multiplier1, "#.##")
+    string wmqy_tip_sfx = "\nBand σ mult: " + str.tostring(input_vwap_band_mult, "#.##")
+    table.cell(vwap_table, 0, 0, "D" + d_star, text_color = dw_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = dw_tf_ok ? vwap_cell_color(close, price_1d_vwap, dev_sd_1d) : color.new(color.gray, 85), tooltip = (dw_tf_ok ? vwap_cell_tip("Daily", close, price_1d_vwap, dev_sd_1d) : "Daily VWAP: n/a above 1H — the 21:00 PT anchor doesn't fall on a 2H/4H bar") + d_tip_sfx)
+    table.cell(vwap_table, 1, 0, "W" + wmqy_star, text_color = dw_tf_ok ? color.black : color.new(color.gray, 40), text_size = size.large, bgcolor = dw_tf_ok ? vwap_cell_color(close, price_weekly_vwap, sigma_w) : color.new(color.gray, 85), tooltip = (dw_tf_ok ? vwap_cell_tip("Weekly", close, price_weekly_vwap, sigma_w) : "Weekly VWAP: n/a above 1H — the 00:00 PT anchor doesn't fall on a 2H/4H bar") + wmqy_tip_sfx)
+    table.cell(vwap_table, 2, 0, "M" + wmqy_star, text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, month_disp, sigma_m), tooltip = vwap_cell_tip("Monthly", close, month_disp, sigma_m) + wmqy_tip_sfx)
+    table.cell(vwap_table, 3, 0, "Q" + wmqy_star, text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, quarter_disp, sigma_q), tooltip = vwap_cell_tip("Quarterly", close, quarter_disp, sigma_q) + wmqy_tip_sfx)
+    table.cell(vwap_table, 4, 0, "Y" + wmqy_star, text_color = color.black, text_size = size.large, bgcolor = vwap_cell_color(close, year_disp, sigma_y), tooltip = vwap_cell_tip("Yearly", close, year_disp, sigma_y) + wmqy_tip_sfx)
+
+    [d_prox_txt, d_prox_col] = vwap_proximity(close, proximity_pts, array.from(price_1d_vwap, price_1d_vwap_upper_dev1, price_1d_vwap_upper_dev2, price_1d_vwap_upper_dev3, price_1d_vwap_lower_dev1, price_1d_vwap_lower_dev2, price_1d_vwap_lower_dev3), array.from(0, 1, 2, 3, -1, -2, -3))
+    string d_prox_txt2 = dw_tf_ok ? d_prox_txt : ""
+    color d_prox_col2 = dw_tf_ok ? d_prox_col : color.new(color.gray, 100)
+    [w_prox_txt, w_prox_col] = vwap_proximity(close, proximity_pts, array.from(price_weekly_vwap, weekly_vwap_upper1, weekly_vwap_lower1), array.from(0, 1, -1))
+    string w_prox_txt2 = dw_tf_ok ? w_prox_txt : ""
+    color w_prox_col2 = dw_tf_ok ? w_prox_col : color.new(color.gray, 100)
+    [m_prox_txt, m_prox_col] = vwap_proximity(close, proximity_pts, array.from(month_disp, month_disp_u1, month_disp_l1), array.from(0, 1, -1))
+    [q_prox_txt, q_prox_col] = vwap_proximity(close, proximity_pts, array.from(quarter_disp, quarter_disp_u1, quarter_disp_l1), array.from(0, 1, -1))
+    [y_prox_txt, y_prox_col] = vwap_proximity(close, proximity_pts, array.from(year_disp, year_disp_u1, year_disp_l1), array.from(0, 1, -1))
+    table.cell(vwap_table, 0, 1, d_prox_txt2, text_color = d_prox_col2, text_size = size.small, bgcolor = color.black, tooltip = "Nearest daily σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
+    table.cell(vwap_table, 1, 1, w_prox_txt2, text_color = w_prox_col2, text_size = size.small, bgcolor = color.black, tooltip = "Nearest weekly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
+    table.cell(vwap_table, 2, 1, m_prox_txt, text_color = m_prox_col, text_size = size.small, bgcolor = color.black, tooltip = "Nearest monthly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
+    table.cell(vwap_table, 3, 1, q_prox_txt, text_color = q_prox_col, text_size = size.small, bgcolor = color.black, tooltip = "Nearest quarterly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
+    table.cell(vwap_table, 4, 1, y_prox_txt, text_color = y_prox_col, text_size = size.small, bgcolor = color.black, tooltip = "Nearest yearly σ level within " + str.tostring(proximity_pts, "#.#") + " pts")
 else if not input_show_vwap_table
-    table.clear(vwap_table, 0, 0, 3, 0)
+    table.clear(vwap_table, 0, 0, 4, 1)
 
 // CSV BACKFILL (any timeframe)
 // ============================================================================
@@ -560,9 +639,9 @@ if (is_new_day_any_tf or is_daily_bar)
 // (hysteresis), so chop right at a line doesn't spam. The DAILY σ-level approaches
 // are muted overnight until 5am (stdev_quiet_alert); the daily VWAP and every W/M/Q/Y
 // level (VWAP line + its ±1σ band) always fire.
-approach_pts_input = input.float(0.0, "Approach distance (pts, 0 = auto by symbol)", minval=0, group="ALERTS",
-     tooltip="How close price must get to a VWAP/σ level to fire an 'approaching' alert. 0 = auto: 3 pts for NQ/MNQ, 1 pt for ES/MES.")
-approach_pts = approach_pts_input > 0 ? approach_pts_input : (str.contains(syminfo.root, "NQ") ? 3.0 : 1.0)
+// Approach distance is the same threshold the status-table proximity row uses
+// (Band Proximity Threshold, symbol-scaled), so the alert and the table stay in sync.
+approach_pts = proximity_pts
 
 daily_levels_ready = show_1d_vwap and not na(price_1d_vwap)
 

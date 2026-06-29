@@ -11,6 +11,8 @@ use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv
     tooltip="Enable to generate downloadable CSV from Pine Logs (always logs entire chart history)")
 
 group_display = "Display"
+var input_show_labels = input.bool(false, "Show All MA Labels (master)", group=group_display,
+    tooltip="Master switch for the floating MA name/value labels at the right edge. Off hides every MA label at once; the MA lines/plots and the daily MA alerts are unaffected. (The strong-trend warning and debug labels keep their own toggles below.)")
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA", group=group_display)
 var input_show_ltf_mas = input.bool(true, "Show LTF MAs", group=group_display,
     tooltip="Master toggle for the lower-timeframe MAs — the 5m 8 & 21 EMA and the 1m 200 SMA. Off hides all three at once. (The 1m 50 SMA has its own toggle above.)")
@@ -62,14 +64,15 @@ if barstate.isfirst
     settings_str := settings_str + ",slope_sensitivity=" + str.tostring(slope_sensitivity, "#.##")
     settings_str := settings_str + ",show_5dma=" + str.tostring(input_show_5dma)
     settings_str := settings_str + ",show_ltf_mas=" + str.tostring(input_show_ltf_mas)
-    utils.log_settings("v1.3", settings_str)
+    settings_str := settings_str + ",show_labels=" + str.tostring(input_show_labels)
+    utils.log_settings("v1.4", settings_str)
 
 // These are 1m and 5m moving averages, but to make the lines smooth, I use 1 minute in the request.security call.
 sma_1m_50_title = "1m 50 SMA"
 sma_1m_50 = request.security(syminfo.tickerid, '1', ta.sma(close, 50), barmerge.gaps_off, barmerge.lookahead_on)
 plot(input_show_1m_50sma and show_5m_mas ? sma_1m_50 : na, title=sma_1m_50_title, color=sma_1m_50_color, linewidth=3, display = display.all - display.price_scale)
 
-if input_show_1m_50sma and show_5m_mas
+if input_show_labels and input_show_1m_50sma and show_5m_mas
     var sma_1m_50_label = utils.create_label(sma_1m_50, color = sma_1m_50_color)
     utils.update_label(sma_1m_50_label, sma_1m_50, sma_1m_50_title, offset = 23)
 
@@ -96,7 +99,7 @@ else
 
 plot(show_ltf_mas ? sma_1m_200 : na, title=sma_1m_200_title, color=sma_1m_200_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
 
-if show_ltf_mas
+if input_show_labels and show_ltf_mas
     var sma_1m_200_label = utils.create_label(sma_1m_200, color = color.maroon)
     utils.update_label(sma_1m_200_label, sma_1m_200, sma_1m_200_title, offset = 23, bold = true)
     utils.emphasize_label(sma_1m_200_label, color.yellow, color.green)
@@ -110,7 +113,7 @@ ema_5m_8_proxy = request.security(syminfo.tickerid, '1', ta.ema(close, 40), barm
 ema_5m_8 = is_5m_timeframe ? ema_5m_8_true : ema_5m_8_proxy
 plot(show_ltf_mas ? ema_5m_8 : na, title=ema_5m_8_title, color=ema_5m_8_color, linewidth=3, display = display.all - display.price_scale)
 
-if show_ltf_mas
+if input_show_labels and show_ltf_mas
     var ema_5m_8_label = utils.create_label(ema_5m_8, color = ema_5m_8_color)
     utils.update_label(ema_5m_8_label, ema_5m_8, ema_5m_8_title, offset = 23)
 
@@ -120,7 +123,7 @@ ema_5m_21_proxy = request.security(syminfo.tickerid, '1', ta.ema(close, 105), ba
 ema_5m_21 = is_5m_timeframe ? ema_5m_21_true : ema_5m_21_proxy
 plot(show_ltf_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color, linewidth=3, display = display.all - display.price_scale)
 
-if show_ltf_mas
+if input_show_labels and show_ltf_mas
     var ema_5m_21_label = utils.create_label(ema_5m_21, color = ema_5m_21_color)
     utils.update_label(ema_5m_21_label, ema_5m_21, ema_5m_21_title, offset = 23)
 
@@ -412,11 +415,11 @@ plot(input_show_15m_800ema and show_15m_mas ? ema_15m_800 : na, title=ema_15m_80
 sma_15m_150_title = "15m 150 SMA"
 plot(input_show_15m_150sma and show_15m_mas ? sma_15m_150 : na, title=sma_15m_150_title, color=sma_15m_150_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
 
-if input_show_15m_800ema and show_15m_mas
+if input_show_labels and input_show_15m_800ema and show_15m_mas
     var ema_15m_800_label = utils.create_label(ema_15m_800, color = ema_15m_800_color)
     utils.update_label(ema_15m_800_label, ema_15m_800, ema_15m_800_title, offset = 23)
 
-if input_show_15m_150sma and show_15m_mas
+if input_show_labels and input_show_15m_150sma and show_15m_mas
     var sma_15m_150_label = utils.create_label(sma_15m_150, color = sma_15m_150_color)
     utils.update_label(sma_15m_150_label, sma_15m_150, sma_15m_150_title, offset = 23)
 
@@ -431,7 +434,7 @@ show_hourly_mas = timeframe.isseconds or (chart_minutes_for_hourly > 0 and chart
 ema_hourly_8_title = "Hourly 8 EMA"
 plot(input_show_hourly_8ema and show_hourly_mas ? ema_hourly_8 : na, title=ema_hourly_8_title, color=ema_hourly_8_color, linewidth=4, display = display.all - display.price_scale)
 
-if input_show_hourly_8ema and show_hourly_mas
+if input_show_labels and input_show_hourly_8ema and show_hourly_mas
     var ema_hourly_8_label = utils.create_label(ema_hourly_8, color = ema_hourly_8_color)
     utils.update_label(ema_hourly_8_label, ema_hourly_8, ema_hourly_8_title, bold = true, offset = 23)
     utils.emphasize_label(ema_hourly_8_label, color.new(ema_hourly_8_color, 60), color.navy)
@@ -463,7 +466,7 @@ sma_5d_val = tf_5d_native ? sma_5d_native : sma_5d_hourly
 
 plot(show_5dma ? sma_5d_val : na, title=sma_5d_title, color=sma_5d_color, linewidth=4, display = display.all - display.price_scale)
 
-if show_5dma
+if input_show_labels and show_5dma
     var sma_5d_label = utils.create_label(sma_5d_val, color = sma_5d_color)
     utils.update_label(sma_5d_label, sma_5d_val, sma_5d_title, bold = true, offset = 1)
     utils.emphasize_label(sma_5d_label, color.new(sma_5d_color, 60), color.white)
@@ -473,32 +476,36 @@ ema_daily_8 = request.security(syminfo.tickerid, 'D', ta.ema(close, 8), barmerge
 ema_daily_8_title = "Daily 8 EMA"
 plot(ema_daily_8, title=ema_daily_8_title, color=ema_daily_8_color, linewidth=4, display = display.all - display.price_scale)
 
-var ema_daily_8_label = utils.create_label(ema_daily_8, color = ema_daily_8_color)
-utils.update_label(ema_daily_8_label, ema_daily_8, ema_daily_8_title, bold = true, offset = 1)
-utils.emphasize_label(ema_daily_8_label, color.new(ema_daily_8_color, 60), color.black)
+if input_show_labels
+    var ema_daily_8_label = utils.create_label(ema_daily_8, color = ema_daily_8_color)
+    utils.update_label(ema_daily_8_label, ema_daily_8, ema_daily_8_title, bold = true, offset = 1)
+    utils.emphasize_label(ema_daily_8_label, color.new(ema_daily_8_color, 60), color.black)
 
 ema_daily_21 = request.security(syminfo.tickerid, 'D', ta.ema(close, 21), barmerge.gaps_off, barmerge.lookahead_on)
 ema_daily_21_title = "Daily 21 EMA"
 plot(ema_daily_21, title=ema_daily_21_title, color=ema_daily_21_color, linewidth=4, display = display.all - display.price_scale)
 
-var ema_daily_21_label = utils.create_label(ema_daily_21, color = ema_daily_21_color)
-utils.update_label(ema_daily_21_label, ema_daily_21, ema_daily_21_title, bold = true, offset = 1)
-utils.emphasize_label(ema_daily_21_label, color.new(ema_daily_21_color, 60), color.blue)
+if input_show_labels
+    var ema_daily_21_label = utils.create_label(ema_daily_21, color = ema_daily_21_color)
+    utils.update_label(ema_daily_21_label, ema_daily_21, ema_daily_21_title, bold = true, offset = 1)
+    utils.emphasize_label(ema_daily_21_label, color.new(ema_daily_21_color, 60), color.blue)
 
 sma_daily_50 = request.security(syminfo.tickerid, 'D', ta.sma(close, 50), barmerge.gaps_off, barmerge.lookahead_on)
 sma_daily_50_title = "Daily 50 SMA"
 plot(sma_daily_50, title=sma_daily_50_title, color=sma_daily_50_color, linewidth=4, display = display.all - display.price_scale)
 
-var sma_daily_50_label = utils.create_label(sma_daily_50, color = sma_daily_50_color)
-utils.update_label(sma_daily_50_label, sma_daily_50, sma_daily_50_title, bold = true, offset = 1)
-utils.emphasize_label(sma_daily_50_label, color.new(sma_daily_50_color, 60), color.aqua)
+if input_show_labels
+    var sma_daily_50_label = utils.create_label(sma_daily_50, color = sma_daily_50_color)
+    utils.update_label(sma_daily_50_label, sma_daily_50, sma_daily_50_title, bold = true, offset = 1)
+    utils.emphasize_label(sma_daily_50_label, color.new(sma_daily_50_color, 60), color.aqua)
 
 sma_daily_200 = request.security(syminfo.tickerid, 'D', ta.sma(close, 200), barmerge.gaps_off, barmerge.lookahead_on)
 sma_daily_200_title = "Daily 200 SMA"
 plot(sma_daily_200, title=sma_daily_200_title, color=sma_daily_200_color, linewidth=4, display = display.all - display.price_scale)
 
-var sma_daily_200_label = utils.create_label(sma_daily_200, color = sma_daily_200_color)
-utils.update_label(sma_daily_200_label, sma_daily_200, sma_daily_200_title, bold = true)
+if input_show_labels
+    var sma_daily_200_label = utils.create_label(sma_daily_200, color = sma_daily_200_color)
+    utils.update_label(sma_daily_200_label, sma_daily_200, sma_daily_200_title, bold = true)
 
 // ============================================================================
 // DAILY MA LEVEL ALERTS

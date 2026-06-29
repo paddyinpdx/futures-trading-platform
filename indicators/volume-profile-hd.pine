@@ -15,33 +15,34 @@ var time_zone = "America/Los_Angeles"
 
 // ---- Profiles ---- (pick which of the possible profiles to draw)
 grp = "Profiles"
-dual_mode = input.string("Session", "Left Profile", options=["Off", "Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The left member of the profile pair, drawn just left of the Right Profile. Off = hide it. Session = the live developing session (RTH, or ON overnight). Previous RTH / Previous ON = the last completed RTH / ON. Composite = the merged composite. Rows are capped when both show; widen 'Base offset' so both clear price.")
-profile_mode = input.string("Composite", "Right Profile", options=["Session", "Composite"], group=grp, tooltip="The right member of the profile pair, drawn nearest the right edge and carrying the POC-migration read. Session = the live developing session (RTH during the day, ON overnight). Composite = the last N completed RTH sessions merged (see the Composite Profile group).")
-hist_offset = input.int(180, "Base offset (bars)", minval=-500, maxval=500, group=grp, tooltip="Bars from the last candle to the profile's base. Positive = right margin; negative = left, into history.")
+dual_mode = input.string("Off", "Left Profile", options=["Off", "Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The left member of the profile pair, drawn just left of the Right Profile. Off = hide it. Session = the live developing session (RTH, or ON overnight). Previous RTH / Previous ON = the last completed RTH / ON. Composite = the merged composite. Rows are capped when both show; widen 'Base offset' so both clear price.")
+profile_mode = input.string("Session", "Right Profile", options=["Session", "Composite"], group=grp, tooltip="The right member of the profile pair, drawn nearest the right edge and carrying the POC-migration read. Session = the live developing session (RTH during the day, ON overnight). Composite = the last N completed RTH sessions merged (see the Composite Profile group).")
+hist_offset = input.int(110, "Base offset (bars)", minval=-500, maxval=500, group=grp, tooltip="Bars from the last candle to the profile's base. Positive = right margin; negative = left, into history.")
+restrict_5m = input.bool(false, "Restrict to 5m and below (use non-HD above)", group=grp, tooltip="Off (default): HD draws on every timeframe — it re-derives from 1-min sub-bars, so the profile keeps full resolution at any chart TF (it already trims poor-H/L, single prints, and prior-RTH lines on 1H+). On: above 5m the indicator draws nothing and shows a notice pointing to PB Volume Profile Levels (the non-HD version), e.g. to avoid duplicate levels when you run both, or to keep swing charts clean.")
 
 // ---- Profile Settings (all profiles) ---- (define how every profile is computed)
 grpPS = "Profile Settings (all profiles)"
-va_pct = input.float(65, "Value Area Volume %", minval=50, maxval=90, step=5, group=grpPS) / 100
+va_pct = input.float(70, "Value Area Volume %", minval=50, maxval=90, step=5, group=grpPS) / 100
 hvn_core_pct = input.float(80, "HVN core % of POC", minval=10, maxval=100, step=5, group=grpPS, tooltip="A price row joins the POC's HVN core while its volume stays at or above this % of POC volume.") / 100
 use_fullsize_vol = input.bool(true, "Use full-size (NQ/ES) volume on micro charts", group=grpPS, tooltip="On an MNQ/MES chart, build the profile from the full-size sibling (NQ/ES) — institutional, higher-notional, most-watched volume. The micros actually carry more contract count, but that's largely retail; the full-size profile is the one institutions defend and other traders/tools reference (so its levels are more self-fulfilling). Same price/tick, so all levels still apply to the micro.")
 
 // ---- Composite Profile ---- (how the composite is assembled; feeds Main/Additional + bands)
 grpCP = "Composite Profile"
 composite_count = input.int(10, "Max composite RTH sessions", minval=1, maxval=20, group=grpCP, tooltip="Upper bound on completed RTH sessions considered. The 'Composite min VA overlap %' filter auto-trims within this; this only binds when the filter is off (0%) or the regime has stayed coherent for more than this many sessions.")
-composite_overlap_ref = input.string("Most recent session", "Composite overlap reference", options=["Most recent session", "Previous included session", "Running composite"], group=grpCP, tooltip="What each older session's value area is tested against when building the composite. Most recent session = compare to the latest completed RTH (composite = 'sessions whose value still resembles today's'). Previous included session = compare to the next-newer kept session (tolerates a slow drift, breaks at a sharp gap). Running composite = compare to the value area of the composite built so far.")
+composite_overlap_ref = input.string("Previous included session", "Composite overlap reference", options=["Most recent session", "Previous included session", "Running composite"], group=grpCP, tooltip="What each older session's value area is tested against when building the composite. Most recent session = compare to the latest completed RTH (composite = 'sessions whose value still resembles today's'). Previous included session = compare to the next-newer kept session (tolerates a slow drift, breaks at a sharp gap). Running composite = compare to the value area of the composite built so far.")
 composite_min_overlap = input.float(25, "Composite min VA overlap %", minval=0, maxval=100, step=5, group=grpCP, tooltip="Walking back from the most recent RTH session, keep each older session only while its value area overlaps the reference by at least this %, then stop (so the composite self-shortens after a regime break, e.g. a selloff). Overlap = shared VA height / the narrower VA's height. 0 = no filter (blindly merge up to the max).") / 100
 comp_show_lines = input.bool(false, "Show composite profile lines", group=grpCP, tooltip="Draw the composite profile's POC/VAH/VAL lines. Off = labels only (less clutter when the composite sits alongside the main profile). The composite's lines/labels render at 50% transparency to distinguish them from the main profile.")
 
 // ---- Histogram ----
 grpH = "Histogram"
 show_hist = input.bool(true, "Show histogram", group=grpH)
-vol_mode = input.string("Up/Down", "Volume mode", options=["Total", "Up/Down", "Delta"], group=grpH, tooltip="Total = one bar per row. Up/Down = green buyer + red seller split. Delta = bar colored by the dominant side (buyers vs sellers).")
-row_count = input.int(100, "Histogram rows", minval=20, maxval=200, group=grpH, tooltip="Mintick bins are aggregated into this many display rows. More = sharper, but heavier on Pine's 500-box budget (Up/Down draws up to 2 boxes/row).")
+vol_mode = input.string("Total", "Volume mode", options=["Total", "Up/Down", "Delta"], group=grpH, tooltip="Total = one bar per row. Up/Down = green buyer + red seller split. Delta = bar colored by the dominant side (buyers vs sellers).")
+row_count = input.int(400, "Histogram rows", minval=20, maxval=500, group=grpH, tooltip="Mintick bins are aggregated into this many display rows — the profile's vertical detail (each row = range/rows tall). More = sharper. The hard ceiling is Pine's 500-box budget, SHARED with the HVN/LVN node boxes, single-print boxes, and the background panel: in Total mode each row is 1 box, so ~400 leaves headroom for those layers. Push toward 500 only if you don't run single prints/nodes — if profile bars start vanishing, the box budget overflowed and you should lower this. (Up/Down mode draws up to 2 boxes/row, so halve it there. Dual RTH+ON view clamps each profile to 90 regardless.)")
 hist_width = input.int(60, "Max width (bars)", minval=10, maxval=200, group=grpH)
 on_gap = input.int(5, "Dual-view gap (bars)", minval=0, maxval=200, group=grpH, tooltip="Horizontal gap between the RTH and ON profiles when 'Show ON session alongside' is on.")
 show_bg = input.bool(false, "Solid background panel", group=grpH, tooltip="Draw an opaque panel behind the profile so it covers (rather than blends with) other indicators' lines/labels in that area. Bring this indicator to the front (right-click → Visual order) to keep it on top.")
 col_bg = input.color(color.white, "Background", group=grpH)
-col_total = input.color(color.new(color.blue, 70), "Total", group=grpH)
+col_total = input.color(color.new(color.black, 70), "Total", group=grpH)
 col_up = input.color(color.new(color.teal, 55), "Buyer", group=grpH)
 col_dn = input.color(color.new(color.red, 55), "Seller", group=grpH)
 col_bar_border = input.color(color.new(color.gray, 40), "Bar border", group=grpH, tooltip="Thin border around each volume bar. Set fully transparent (opacity 100) for no border.")
@@ -143,6 +144,12 @@ sp_min_range = sp_min_range_input > 0 ? sp_min_range_input : (str.contains(symin
 
 // On 1H+ charts, hide the prior-RTH horizontal lines for a clean swing view (labels stay).
 is_htf_chart = timeframe.in_seconds() >= 3600
+
+// HD draws on every timeframe by default — it re-derives every profile from 1-min sub-bars,
+// so resolution holds at any chart TF (and it already trims poor-H/L, single prints, and
+// prior-RTH lines on 1H+). The optional "Restrict to 5m and below" toggle caps it: above 5m
+// nothing draws and a notice points to PB Volume Profile Levels (the non-HD version).
+tf_ok = not restrict_5m or timeframe.in_seconds() <= 300
 
 // Sub-bar RTH + ON detection (mirrors PB Volume Profile Levels): 1m sub-bar times
 // fire the session boundaries regardless of chart-bar alignment. RTH = 06:30–13:00
@@ -883,7 +890,7 @@ graduate_sp(array<float> phi, array<float> plo, string tag, int dms) =>
                 label.delete(old.lbBot)
 
 // Persistent chips + history log fire at each session close, separately for RTH and ON.
-if show_poor and not is_htf_chart and barstate.isconfirmed
+if tf_ok and show_poor and not is_htf_chart and barstate.isconfirmed
     if is_rth_end and not na(last_rth_hi)
         poor_chips(last_period_hi, last_period_lo, last_period_hi_bar, last_period_lo_bar, last_rth_hi, last_rth_hi_bar, last_rth_lo, last_rth_lo_bar, "RTH")
     if is_on_end and not na(last_on_hi)
@@ -898,7 +905,7 @@ if debug_logging and barstate.isconfirmed
             log_sp(last_period_hi_on, last_period_lo_on, "ON", last_on_open_time)
 
 // At each session close, graduate that session's single-print sections into standing levels.
-if show_sp and not is_htf_chart and barstate.isconfirmed
+if tf_ok and show_sp and not is_htf_chart and barstate.isconfirmed
     if is_rth_end and not na(last_rth_hi)
         graduate_sp(last_period_hi, last_period_lo, "RTH", last_rth_open_time)
     if is_on_end and not na(last_on_hi) and show_sp_on
@@ -907,7 +914,7 @@ if show_sp and not is_htf_chart and barstate.isconfirmed
 // Every bar: extend the standing single-print levels to the latest bar, and retire any that
 // have been "taken out" — price has traded both at/above the top AND at/below the bottom, so
 // (price being continuous) the whole section was filled.
-if not is_htf_chart and sp_levels.size() > 0
+if tf_ok and not is_htf_chart and sp_levels.size() > 0
     int i = sp_levels.size() - 1
     while i >= 0
         SPLevel sp = sp_levels.get(i)
@@ -931,7 +938,7 @@ if not is_htf_chart and sp_levels.size() > 0
                 label.set_x(sp.lbBot, bar_index + 1)
         i -= 1
 
-if barstate.islast
+if tf_ok and barstate.islast
     for bx in g_boxes
         box.delete(bx)
     g_boxes.clear()
@@ -1100,21 +1107,21 @@ float prth_vah = na(last_rth) ? na : last_rth.vah
 float prth_poc = na(last_rth) ? na : last_rth.poc
 float prth_val = na(last_rth) ? na : last_rth.val
 
-plot(show_prth and not is_htf_chart ? prth_vah : na, "Prev RTH VAH", col_prth_vah, prth_width, style=plot.style_cross, show_last=100, display=display.all - display.price_scale)
-plot(show_prth and not is_htf_chart ? prth_poc : na, "Prev RTH POC", col_prth_poc, prth_width, style=plot.style_cross, show_last=100, display=display.all - display.price_scale)
-plot(show_prth and not is_htf_chart ? prth_val : na, "Prev RTH VAL", col_prth_val, prth_width, style=plot.style_cross, show_last=100, display=display.all - display.price_scale)
+plot(tf_ok and show_prth and not is_htf_chart ? prth_vah : na, "Prev RTH VAH", col_prth_vah, prth_width, style=plot.style_cross, show_last=100, display=display.all - display.price_scale)
+plot(tf_ok and show_prth and not is_htf_chart ? prth_poc : na, "Prev RTH POC", col_prth_poc, prth_width, style=plot.style_cross, show_last=100, display=display.all - display.price_scale)
+plot(tf_ok and show_prth and not is_htf_chart ? prth_val : na, "Prev RTH VAL", col_prth_val, prth_width, style=plot.style_cross, show_last=100, display=display.all - display.price_scale)
 
 var label lbl_prth_vah = utils.create_label(0.0, color.new(col_prth_vah, 20))
 var label lbl_prth_poc = utils.create_label(0.0, color.new(col_prth_poc, 20))
 var label lbl_prth_val = utils.create_label(0.0, color.new(col_prth_val, 20))
 
-if show_prth and not na(prth_vah)
+if tf_ok and show_prth and not na(prth_vah)
     utils.update_label(lbl_prth_vah, prth_vah, "Prev RTH VAH", offset=23, line_color=col_prth_vah, bold=true)
     utils.emphasize_label(lbl_prth_vah, col_prth_vah, color.white)
-if show_prth and not na(prth_poc)
+if tf_ok and show_prth and not na(prth_poc)
     utils.update_label(lbl_prth_poc, prth_poc, "Prev RTH POC", offset=23, line_color=col_prth_poc, bold=true)
     utils.emphasize_label(lbl_prth_poc, col_prth_poc, color.yellow)
-if show_prth and not na(prth_val)
+if tf_ok and show_prth and not na(prth_val)
     utils.update_label(lbl_prth_val, prth_val, "Prev RTH VAL", offset=23, line_color=col_prth_val, bold=true)
     utils.emphasize_label(lbl_prth_val, col_prth_val, color.white)
 
@@ -1141,7 +1148,7 @@ if is_rth_end
     comp_alert_val := na(car) ? na : car.val
 
 var array<bool> lvl_armed = array.new_bool(9, true)
-if barstate.isconfirmed
+if tf_ok and barstate.isconfirmed
     utils.ProfileResult cr_res = (alert_cur_rth and is_rth and dev.total_vol > 0) ? dev.analyze(va_pct, hvn_core_pct) : na
     float pr_poc = (alert_prev_rth and not na(last_rth)) ? last_rth.poc : na
     float pr_vah = (alert_prev_rth and not na(last_rth)) ? last_rth.vah : na
@@ -1157,3 +1164,11 @@ if barstate.isconfirmed
                 lvl_armed.set(i, false)
             else if dist > alert_approach_pts * 2
                 lvl_armed.set(i, true)
+
+// When the 5m restriction is on and we're above 5m the indicator draws nothing — say so in
+// place of the profile, pointing to the non-HD PB Volume Profile Levels.
+var table tf_notice = na
+if barstate.islast and not tf_ok
+    if na(tf_notice)
+        tf_notice := table.new(position.middle_center, 1, 1, bgcolor = color.new(color.gray, 10), frame_width = 1, frame_color = color.new(color.gray, 50))
+    table.cell(tf_notice, 0, 0, "PB Volume Profile HD is for 5m and below.\nUse PB Volume Profile Levels (non-HD) on this timeframe.", text_color = color.white, text_size = size.normal)
