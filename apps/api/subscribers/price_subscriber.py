@@ -552,6 +552,16 @@ class TtsExitCoalescer:
             return
         self._bundles.pop(trade_id, None)
         for partial in bundle.partials:
+            # A remaining=0 partial is the terminal bracket fill — the
+            # TradeClosedEvent always covers it (and publishes either just
+            # before this partial, defeating consume_for_close, or shortly
+            # after once closure_ready flips). Never solo-announce it; doing
+            # so produced the duplicate "Closed N contracts … 0 remaining"
+            # noise after the trade-close summary already spoke. Only a
+            # genuinely-asymmetric partial (one bracket TP'd, the other still
+            # working → remaining>0) is spoken solo here.
+            if partial.remaining_quantity == 0:
+                continue
             if not await tts_enabled("tts_trade_closes", partial.ticker):
                 continue
             announce(

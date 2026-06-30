@@ -192,6 +192,44 @@ class TestTimeoutSpeaksPartials:
             spoken = mock_announce.call_args.args[0]
             assert "1 contracts" in spoken or "MES" in spoken
 
+    @pytest.mark.asyncio
+    async def test_terminal_partial_never_speaks_solo(self):
+        """A remaining=0 partial that buffers after its TradeClosedEvent
+        already spoke (the live SL/TP fill ordering) must NOT be re-spoken
+        on timeout — the close summary already covered it. Reproduces the
+        noisy duplicate "Closed N contracts … 0 remaining" report."""
+        trade_id = str(uuid4())
+        with (
+            patch("subscribers.price_subscriber.tts_enabled", new=AsyncMock(return_value=True)),
+            patch("subscribers.price_subscriber.announce") as mock_announce,
+            patch(
+                "subscribers.price_subscriber.send_to_frontend",
+                new=AsyncMock(),
+            ),
+            patch(
+                "subscribers.price_subscriber.should_suppress_broadcast",
+                return_value=True,
+            ),
+            patch("subscribers.price_subscriber.send_push", new=AsyncMock()),
+            patch(
+                "subscribers.price_subscriber._tts_exit_coalescer",
+                TtsExitCoalescer(timeout_seconds=0.05),
+            ),
+        ):
+            closed_sub = TradeClosedSubscriber()
+            partial_sub = TradePartialCloseSubscriber()
+            # Live ordering: finalize publishes the close first…
+            await closed_sub.handle(_make_closed(trade_id, exit_reason="stop_loss"))
+            # …then the terminal (remaining=0) partial buffers behind it.
+            await partial_sub.handle(
+                _make_partial(trade_id, quantity=1, remaining=0, reason="stop_loss")
+            )
+            await asyncio.sleep(0.2)
+            # Only the close summary spoke; the terminal partial stayed silent.
+            assert mock_announce.call_count == 1
+            spoken = mock_announce.call_args.args[0]
+            assert "remaining" not in spoken.lower()
+
 
 class TestNoBundleNoConsumeSpeaksClose:
     @pytest.mark.asyncio
