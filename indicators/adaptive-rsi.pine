@@ -294,10 +294,11 @@ if fireOS
     lastOSbar := bar_index
     alert(tk + ' Adaptive RSI: tagging oversold band' + p1tag(RSI_L <= 10), alert.freq_once_per_bar)
 
-// Engulfing / unusually strong — measured on the RSI candle body anywhere on
-// the scale (not band-gated). Engulf = this body brackets the prior body in the
-// opposite direction (classic engulfing). Strong = body ≥ strengthMult × the
-// prior bar's average body, so the outlier doesn't dilute its own baseline.
+// Engulfing / unusually strong — measured on the RSI candle body. Engulf = this
+// body brackets the prior body in the opposite direction (classic engulfing),
+// gated to the approach gap between the bands (see below). Strong fires anywhere
+// on the scale = body ≥ strengthMult × the prior bar's average body, so the
+// outlier doesn't dilute its own baseline.
 body    = math.abs(myRSI - RSI_O)
 avgBody = ta.sma(body, Length)
 prevUp  = myRSI[1] > RSI_O[1]
