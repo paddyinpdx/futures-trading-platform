@@ -301,7 +301,12 @@ if fireOS
 body    = math.abs(myRSI - RSI_O)
 avgBody = ta.sma(body, Length)
 prevUp  = myRSI[1] > RSI_O[1]
-engulf  = math.max(myRSI, RSI_O) >= math.max(myRSI[1], RSI_O[1]) and math.min(myRSI, RSI_O) <= math.min(myRSI[1], RSI_O[1]) and isCandleUp != prevUp
+// Engulf only counts when the RSI close sits in the "approach" gap between the
+// gray S/R band and the green/red OB/OS band — 50±Z_out (gray outer edge) out to
+// 50±OO_ins (OB/OS inner edge) — so an engulf fires as price moves into an
+// extreme, not deep inside it or back at the midline.
+inBetweenBands = (myRSI >= 50 + Z_out and myRSI <= 50 + OO_ins) or (myRSI <= 50 - Z_out and myRSI >= 50 - OO_ins)
+engulf  = inBetweenBands and math.max(myRSI, RSI_O) >= math.max(myRSI[1], RSI_O[1]) and math.min(myRSI, RSI_O) <= math.min(myRSI[1], RSI_O[1]) and isCandleUp != prevUp
 strong  = body >= strengthMult * avgBody[1]
 var int lastStrBar = na
 fireStr = alertsReady and alertStrength and (engulf or strong) and (na(lastStrBar) or bar_index - lastStrBar >= cooldownBars)

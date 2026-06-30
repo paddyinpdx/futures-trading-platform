@@ -3,8 +3,8 @@
 `confluence-detector.pine` — a 5-minute cockpit that fires a heads-up when several
 independent PB indicators all point the same way near price (an "A+ setup").
 
-**Manual aid only.** It emits a plain-text `alert()` (Keryx TTS + optional push) and draws
-an on-chart panel/box. It **never opens or qualifies a trade** — the human is the filter.
+**Manual aid only.** It emits a plain-text `alert()` (Keryx TTS + optional push) and draws a
+bottom-left status panel. It **never opens or qualifies a trade** — the human is the filter.
 
 ## The "vote" model
 
@@ -44,16 +44,23 @@ or fight the level bias.
 
 ## Scoring
 
+Confluence is **directional** — opposing votes cancel, so a split cluster can't inflate the
+grade (you can't count levels without direction):
+
 ```
-total = Σ level votes  +  RSI vote (signed)  +  Trend-Regime penalty
+net   = Σ level votes,  +vote for a long approach / −vote for a short approach
+total = |net|  +  RSI vote (signed)  +  Trend-Regime penalty
 ```
 
-- **RSI is a signed vote:** `+1` when it agrees with the level bias (or the levels are split
-  and RSI provides the direction), `−1` when it contradicts, `0` when absent. So a contradicting
+- **Net direction** = the dominant side of the level approach votes — that's the **bias**, and
+  `|net|` is the strength. Because the grade is built on `|net|`, a high grade *always* has a
+  direction (no "A+ with no bias" — opposing votes can't sum to A+).
+- **RSI is a signed vote:** `+1` when it agrees with the net direction (or the levels tie and
+  RSI provides the direction), `−1` when it contradicts, `0` when absent. So a contradicting
   RSI *demotes* the grade rather than merely failing to confirm.
 - **Trend Regime is a one-sided penalty:** `−1` when its regime runs **counter** to the setup
-  direction (a counter-trend reversal is lower quality), `0` otherwise. e.g. 5 levels (A+)
-  against the regime → 4 (A).
+  direction (a counter-trend reversal is lower quality), `0` otherwise. e.g. a clean 5-long
+  setup (A+) against the regime → 4 (A).
 
 ### Grade
 
@@ -71,29 +78,31 @@ contradicting or a counter-trend regime can knock a tier off.
 
 ### Direction
 
-`setup_dir` is **levels-first** — the side price is approaching (support below = long,
-resistance above = short). RSI only breaks the tie when the level votes are split. RSI and
-Trend Regime affect the *score*, not the direction.
+`setup_dir` is the **net dominant side** of the level approach votes (support below = long,
+resistance above = short). RSI only breaks the tie when the votes are balanced. RSI and Trend
+Regime affect the *score*, not the direction.
 
 ## Alerting
 
 - **Minimum grade to alert** (dropdown, default **B+**) — fire only at this grade or better.
 - **Alert on setups** — Both / Long only / Short only, gated by `setup_dir`.
 - Fires once on the rising edge into a qualifying setup; re-arms when it stops qualifying.
-- Message carries the bias + contributors, e.g.
-  `MNQ A LONG setup detected: confluence of volume profile, VWAP and moving averages
-  (price into support), RSI-confirmed (4)` — with `, but RSI contradicts` / `, counter-trend`
-  appended when those apply. Append a push token (`P1!` / `P2`) via the push-mode input.
+- **Re-alert cooldown** (default **50 MNQ pts**, ×0.4 / ÷2.5 on MES/ES; `0` = off) — after an
+  alert, price must travel at least this far before another can fire, so it doesn't repeat
+  while price hovers at the same cluster.
+- Message: `MNQ levels confluence indicates a B+ LONG setup.` Append a push token (`P1!` /
+  `P2`) via the push-mode input.
 
 ## Panel (bottom-left)
 
-One color convention across every row:
+One color convention across every row (both columns centered):
 
 - **green ▲** = long / bull bias · **red ▼** = short / bear bias
 - **⚪** = wired but no signal · **⚪ off** = source off / gated · **🔴 broken** = mis-wired
 
 Rows: Confluence (grade), Bias, Alert Direction, Adaptive RSI, Trend Regime, then the five
-level sources, then a broken count. A red banner also appears whenever any input is broken.
+level sources. Each source row shows its own `🔴 broken` when mis-wired, and a red banner
+appears over the chart whenever any input is broken.
 
 ## Broken-input detection
 
