@@ -665,3 +665,14 @@ if barstate.islast and enableLogging
             _lastInitDump := initDump
     else
         log.info(">>> DISABLED — PB Trend Regime Change requires a 5-minute chart (current tf=" + timeframe.period + ")")
+
+// ============================================================================
+// CONFLUENCE VOTE EXPORT — directional regime code for the PB Confluence Detector.
+// Plots base 70 + regime: 70 none / 71 bullish (long lean) / 72 bearish (short lean).
+// Band 70 lets the detector flag a broken/mis-wired input (out of the 70-band) vs
+// inactive (na). Directional like Adaptive RSI — no level distance, just the regime;
+// the detector subtracts a point when this regime runs counter to its setup. 5m only.
+// ============================================================================
+var int cv_base = 70
+int cv_enc = trendDir == 1 ? 1 : (trendDir == -1 ? 2 : 0)
+plot(isFiveMin ? cv_base + cv_enc : na, "Confluence Vote", color = color.new(color.purple, 0), display = display.data_window)
