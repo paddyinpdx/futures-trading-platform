@@ -13,11 +13,21 @@ import paddyinpdx/PBUtilsLib/112 as utils
 
 var time_zone = "America/Los_Angeles"
 
-// ---- Profiles ---- (pick which of the possible profiles to draw)
+// ---- Composite Profile ---- (defines what "composite" MEANS — the Profiles slots below display it)
+grpCP = "Composite Profile"
+session_basis = input.string("Globex (overnight + RTH)", "Composite Session Basis", options=["RTH only", "Globex (overnight + RTH)"], group=grpCP, tooltip="The day-aggregation basis for everything COMPOSITE / multi-day — the composite profile, its HVN/LVN bands, the composite approach-alert, and the per-session level lines. RTH only = each session is the cash session (06:30–13:00 PT). Globex (overnight + RTH) = each session is the full electronic day — the overnight that leads into the cash open PLUS that RTH (≈15:00 PT prior day → 13:00 PT). Does NOT change the Current/Previous session display profiles (always RTH-by-day / ON-overnight) or the inherently-RTH reads (poor high/low, VA migration, prior-RTH levels).")
+composite_count = input.int(20, "Max composite sessions", minval=1, maxval=30, group=grpCP, tooltip="Upper bound on completed sessions considered (RTH or Globex, per 'Composite Session Basis'). The 'Session VA Within %' filter auto-trims within this; this only binds when that filter is very loose or the regime has stayed coherent for more than this many sessions. (Actual reach is also bounded by how many days of 1-min history TradingView provides.)")
+composite_overlap_ref = input.string("Most recent session", "Composite overlap reference", options=["Most recent session", "Previous included session", "Running composite", "Date range"], group=grpCP, tooltip="What each older session's value area is tested against when building the composite. Most recent session = matched against WHERE PRICE IS NOW (the developing session's value area, falling back to the last completed session until today's has filled in), gathered NON-CONTIGUOUSLY — every past session within range of current value (per 'Session VA Within %') is included even across a gap, so a return to an older range re-collects that older cluster (e.g. balance → selloff → lower balance → back up = the original balance days regroup). Previous included session = compare to the next-newer kept session, walking back contiguously and stopping at the first sharp gap (a coherent recent regime that self-shortens). Running composite = compare to the value area of the composite built so far (also contiguous). Date range = ignore the 'Session VA Within %' filter entirely and merge every completed session whose date falls in the explicit [start, end] window below (still bounded by 'Max composite sessions' and TradingView's 1-min history) — eyeball the HTF chart, pick the days you want.")
+session_va_within = input.float(20, "Session VA Within %", minval=0, maxval=100, step=5, group=grpCP, tooltip="Include a session while its value area sits WITHIN this % of the reference value area's height — overlap always qualifies (gap 0), and a session separated by a gap of up to this % of the reference VA height still counts; beyond that it's excluded (so the composite self-shortens after a regime break, e.g. a selloff opens a gap wider than this). The reference is set by 'Composite overlap reference' above — in Most-recent-session mode it's literally the most recent session's value. Higher % = looser (more sessions); 0 = require actual overlap. Inert when the reference is Date range (use the [start, end] window instead).") / 100
+comp_range_start = input.time(timestamp("01 Jan 2024 00:00 -0800"), "Composite range start", group=grpCP, tooltip="Only used when 'Composite overlap reference' is Date range. Sessions whose date is on/after this are eligible. Pair with the end below to bracket exactly the days you want merged.")
+comp_range_end   = input.time(timestamp("01 Jan 2099 00:00 -0800"), "Composite range end", group=grpCP, tooltip="Only used when 'Composite overlap reference' is Date range. Sessions whose date is on/before this are eligible. Leave far in the future to extend the window through the most recent session.")
+comp_show_lines = input.bool(false, "Show composite profile lines", group=grpCP, tooltip="Draw the composite profile's POC/VAH/VAL lines. Off = labels only (less clutter when the composite sits alongside the main profile). The composite's lines/labels render at 50% transparency to distinguish them from the main profile.")
+
+// ---- Profiles ---- (each display slot picks which profile to show; "Left"/"Right" are just positions)
 grp = "Profiles"
-dual_mode = input.string("Off", "Left Profile", options=["Off", "Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The left member of the profile pair, drawn just left of the Right Profile. Off = hide it. Session = the live developing session (RTH, or ON overnight). Previous RTH / Previous ON = the last completed RTH / ON. Composite = the merged composite. Rows are capped when both show; widen 'Base offset' so both clear price.")
-profile_mode = input.string("Session", "Right Profile", options=["Session", "Composite"], group=grp, tooltip="The right member of the profile pair, drawn nearest the right edge and carrying the POC-migration read. Session = the live developing session (RTH during the day, ON overnight). Composite = the last N completed RTH sessions merged (see the Composite Profile group).")
-hist_offset = input.int(110, "Base offset (bars)", minval=-500, maxval=500, group=grp, tooltip="Bars from the last candle to the profile's base. Positive = right margin; negative = left, into history.")
+dual_mode = input.string("Current Session", "Left Profile", options=["Off", "Current Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The left display slot, drawn just left of the Right slot. Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous RTH / Previous ON = the last completed RTH / ON session. Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
+profile_mode = input.string("Composite", "Right Profile", options=["Off", "Current Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The right display slot, drawn nearest the right edge (the primary, nearest price). Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous RTH / Previous ON = the last completed RTH / ON session. Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
+hist_offset = input.int(180, "Base offset (bars)", minval=-500, maxval=500, group=grp, tooltip="Bars from the last candle to the profile's base. Positive = right margin; negative = left, into history.")
 restrict_5m = input.bool(false, "Restrict to 5m and below (use non-HD above)", group=grp, tooltip="Off (default): HD draws on every timeframe — it re-derives from 1-min sub-bars, so the profile keeps full resolution at any chart TF (it already trims poor-H/L, single prints, and prior-RTH lines on 1H+). On: above 5m the indicator draws nothing and shows a notice pointing to PB Volume Profile Levels (the non-HD version), e.g. to avoid duplicate levels when you run both, or to keep swing charts clean.")
 
 // ---- Profile Settings (all profiles) ---- (define how every profile is computed)
@@ -26,12 +36,10 @@ va_pct = input.float(70, "Value Area Volume %", minval=50, maxval=90, step=5, gr
 hvn_core_pct = input.float(80, "HVN core % of POC", minval=10, maxval=100, step=5, group=grpPS, tooltip="A price row joins the POC's HVN core while its volume stays at or above this % of POC volume.") / 100
 use_fullsize_vol = input.bool(true, "Use full-size (NQ/ES) volume on micro charts", group=grpPS, tooltip="On an MNQ/MES chart, build the profile from the full-size sibling (NQ/ES) — institutional, higher-notional, most-watched volume. The micros actually carry more contract count, but that's largely retail; the full-size profile is the one institutions defend and other traders/tools reference (so its levels are more self-fulfilling). Same price/tick, so all levels still apply to the micro.")
 
-// ---- Composite Profile ---- (how the composite is assembled; feeds Main/Additional + bands)
-grpCP = "Composite Profile"
-composite_count = input.int(10, "Max composite RTH sessions", minval=1, maxval=20, group=grpCP, tooltip="Upper bound on completed RTH sessions considered. The 'Composite min VA overlap %' filter auto-trims within this; this only binds when the filter is off (0%) or the regime has stayed coherent for more than this many sessions.")
-composite_overlap_ref = input.string("Previous included session", "Composite overlap reference", options=["Most recent session", "Previous included session", "Running composite"], group=grpCP, tooltip="What each older session's value area is tested against when building the composite. Most recent session = compare to the latest completed RTH (composite = 'sessions whose value still resembles today's'). Previous included session = compare to the next-newer kept session (tolerates a slow drift, breaks at a sharp gap). Running composite = compare to the value area of the composite built so far.")
-composite_min_overlap = input.float(25, "Composite min VA overlap %", minval=0, maxval=100, step=5, group=grpCP, tooltip="Walking back from the most recent RTH session, keep each older session only while its value area overlaps the reference by at least this %, then stop (so the composite self-shortens after a regime break, e.g. a selloff). Overlap = shared VA height / the narrower VA's height. 0 = no filter (blindly merge up to the max).") / 100
-comp_show_lines = input.bool(false, "Show composite profile lines", group=grpCP, tooltip="Draw the composite profile's POC/VAH/VAL lines. Off = labels only (less clutter when the composite sits alongside the main profile). The composite's lines/labels render at 50% transparency to distinguish them from the main profile.")
+grpPSL = "Per-Session Levels (follows Composite Session Basis)"
+psl_show   = input.bool(true, "Show per-session POC / VAH / VAL lines", group=grpPSL, tooltip="Draw each of the last N completed RTH sessions' POC, VAH and VAL as solid horizontal lines spanning that session's own bars — per-session reference levels in place, NOT the merged composite. Lower the session count if it gets too busy.")
+psl_count  = input.int(20, "Sessions", minval=1, maxval=20, group=grpPSL, tooltip="How many of the most-recent completed sessions (RTH or Globex, per Composite Session Basis) to draw POC/VAH/VAL lines for (1–20). Bounded by how many sessions have actually accumulated.")
+psl_labels = input.bool(true, "Label each POC line (date + prev-VA overlap %)", group=grpPSL, tooltip="Tag each session's POC line at the right edge with its date (MM/dd) and that session's value-area overlap % with the previous (next-older) session — a low % flags a regime break. Off = unlabelled lines.")
 
 // ---- Histogram ----
 grpH = "Histogram"
@@ -42,7 +50,7 @@ hist_width = input.int(60, "Max width (bars)", minval=10, maxval=200, group=grpH
 on_gap = input.int(5, "Dual-view gap (bars)", minval=0, maxval=200, group=grpH, tooltip="Horizontal gap between the RTH and ON profiles when 'Show ON session alongside' is on.")
 show_bg = input.bool(false, "Solid background panel", group=grpH, tooltip="Draw an opaque panel behind the profile so it covers (rather than blends with) other indicators' lines/labels in that area. Bring this indicator to the front (right-click → Visual order) to keep it on top.")
 col_bg = input.color(color.white, "Background", group=grpH)
-col_total = input.color(color.new(color.black, 70), "Total", group=grpH)
+col_total = input.color(color.new(color.black, 60), "Total", group=grpH)
 col_up = input.color(color.new(color.teal, 55), "Buyer", group=grpH)
 col_dn = input.color(color.new(color.red, 55), "Seller", group=grpH)
 col_bar_border = input.color(color.new(color.gray, 40), "Bar border", group=grpH, tooltip="Thin border around each volume bar. Set fully transparent (opacity 100) for no border.")
@@ -57,18 +65,19 @@ col_val = input.color(color.purple, "VAL", group=grpN)
 show_hvn = input.bool(true, "Show HVN nodes", group=grpN)
 show_lvn = input.bool(true, "Show LVN nodes", group=grpN)
 node_width = input.int(3, "Node pivot width (rows)", minval=1, maxval=10, group=grpN, tooltip="A row is an HVN/LVN if it is the local max/min across this many display rows on each side.")
-hvn_min_pct = input.float(70, "HVN min % of POC", minval=10, maxval=100, step=5, group=grpN) / 100
-lvn_max_pct = input.float(35, "LVN max % of POC", minval=1, maxval=90, step=5, group=grpN) / 100
+hvn_min_pct = input.float(60, "HVN min % of POC", minval=10, maxval=100, step=5, group=grpN) / 100
+lvn_prom_pct = input.float(15, "LVN min prominence %", minval=1, maxval=90, step=5, group=grpN, tooltip="How deep a local volume trough must sit below its nearest flanking shelves (peaks) to mark as an LVN on the profile — measured as a % of the lower flanking shelf. This is a RELATIVE (prominence) test, so it catches thin notches in the profile BODY (between clusters), not just the absolute-thinnest tail rows. The deepest such notches across the whole profile are labelled, capped. Lower = more LVNs.") / 100
+lvn_max_pct = input.float(35, "LVN max % of POC (composite bands)", minval=1, maxval=90, step=5, group=grpN, tooltip="Absolute LVN cutoff (row volume ≤ this % of POC) used only for the COMPOSITE LVN bands' nesting when the composite is the displayed profile. The on-profile LVN nodes use 'LVN min prominence %' above instead.") / 100
 node_min_range = input.float(0.0, "Node min range (pts, 0 = auto)", minval=0, group=grpN, tooltip="Hide HVN/LVN nodes until the profile's high–low range reaches this many points. 0 = auto: 80 for NQ/MNQ, 30 for ES/MES.")
 col_hvn = input.color(color.aqua, "HVN", group=grpN)
-col_lvn = input.color(color.gray, "LVN", group=grpN)
+col_lvn = input.color(color.fuchsia, "LVN", group=grpN)
 
 // ---- Poor High / Low ----
 // A poor high/low is a TPO (time-at-price) read, not a volume one: the session extreme
 // is FLAT (multiple 30-min periods line up at it) with little or no single-print "excess"
 // tail. Forward read = repair (price tends to revisit and break through). Built from the
 // chart's own 1-min sub-bars per 30-min period — independent of the volume profile.
-grpPHL = "Poor High / Low"
+grpPHL = "Poor High / Low (RTH)"
 show_poor = input.bool(true, "Show poor high / low", group=grpPHL, tooltip="Flag a 'poor' session extreme (TPO definition): a FLAT top/bottom where 2+ thirty-minute periods line up at the high/low with fewer than two single-print rows of 'excess' above/below it. The opposite is an excess high — a sharp single-period rejection spike (a single-print tail), which is NOT poor. A context read, NOT a trade signal; the forward implication is repair (price tends to revisit and break through). Shown on the developing RTH session and the prior completed RTH; the prior-RTH read is the stable one. Stops flagging once price trades past the level.")
 tpo_min = input.int(30, "TPO period (minutes)", minval=5, maxval=60, step=5, group=grpPHL, tooltip="Length of one TPO (time-price-opportunity) period. 30 = the market-profile standard (RTH = 13 periods). Each period contributes one 'print' at every price it trades through.")
 tpo_box_input = input.float(0.0, "TPO box size (pts, 0 = auto)", minval=0, group=grpPHL, tooltip="Price granularity for the 'same level' test — the TPO row/box size. Two periods count as lining up at the high only if their highs fall within one box. The one subjective knob: larger = a sloping top still reads flat (more poors); smaller = stricter. 0 = auto: 5 for NQ/MNQ, 1 for ES/MES. Tune by eye.")
@@ -96,11 +105,11 @@ col_prth_val = input.color(color.purple, "Prior RTH VAL", group=grpPR)
 prth_width = input.int(2, "Prior RTH line width", minval=1, group=grpPR)
 
 // ---- VA Migration ----
-grpM = "VA Migration"
+grpM = "VA Migration (RTH)"
 show_migration = input.bool(true, "Show POC migration read", group=grpM, tooltip="Color the main POC label and prefix a green ↑ / red ↓ arrow by value migration: today's developing-session POC vs yesterday's completed RTH POC. Up = bullish migration, down = bearish. Wobbles early in the session until today's profile fills in.")
 
 // ---- Composite Bands ----
-grpCB = "Composite Bands"
+grpCB = "Composite Bands (follows Composite Session Basis)"
 show_comp_bands = input.bool(true, "Show composite HVN/LVN bands", group=grpCB, tooltip="Merge the last N RTH sessions (uses the 'Composite RTH sessions' count) into one profile and shade its high-volume shelves (HVN) and low-volume gaps (LVN) as multi-day context zones, extended left across the chart.")
 comp_hvn_show = input.bool(true, "HVN bands", group=grpCB)
 comp_lvn_show = input.bool(true, "LVN bands", group=grpCB)
@@ -243,6 +252,9 @@ var int rth_hi_bar = na
 var float rth_lo = na
 var int rth_lo_bar = na
 var int rth_open_time = na
+// Globex (full-session) developing profile, declared here so the ON-open reset below can see
+// it: accumulates every in_rth OR in_on sub-bar, resets at the ON open. Feeds the Globex composite.
+var utils.VolProfile dev_day = utils.new_vol_profile()
 var bool was_rth_hl = false
 if is_rth and not was_rth_hl
     rth_hi := high
@@ -271,6 +283,7 @@ if is_on and not was_on_hl
     on_lo := low
     on_lo_bar := bar_index
     on_open_time := time
+    dev_day.reset()
 else if is_on
     if na(on_hi) or high > on_hi
         on_hi := high
@@ -333,7 +346,15 @@ frame_offset = na(src_close) ? 0.0 : close - src_close
 var utils.VolProfile dev = utils.new_vol_profile()
 var utils.VolProfile dev_on = utils.new_vol_profile()
 var array<utils.ProfileResult> hist = array.new<utils.ProfileResult>()
+var array<utils.ProfileResult> hist_day = array.new<utils.ProfileResult>()
 var array<float> hist_pocs = array.new<float>()
+var array<int> hist_dates = array.new<int>()
+// Session open TIMES (not bar indices) so the per-session level lines/boxes draw with
+// xloc.bar_time — time coords have no max_bars_back limit, unlike bar-index anchors which
+// error ("historical offset beyond buffer's limit") once a session start is far enough back.
+// The session CLOSE time is hist_dates (the line's right edge); these are its left edge.
+var array<int> hist_start_times = array.new<int>()
+var array<int> hist_day_start_times = array.new<int>()
 var utils.ProfileResult last_rth = na
 var utils.ProfileResult last_on = na
 
@@ -354,12 +375,15 @@ if m > 0
                 float bo = array.get(ltf_opens, k)
                 float bc = array.get(ltf_closes, k)
                 bool up = nz(bc, bl) >= nz(bo, bl)
+                dev_day.add_bar(bl + frame_offset, bh + frame_offset, v, up, syminfo.mintick)
                 if in_rth
                     dev.add_bar(bl + frame_offset, bh + frame_offset, v, up, syminfo.mintick)
                 if in_on
                     dev_on.add_bar(bl + frame_offset, bh + frame_offset, v, up, syminfo.mintick)
 else if not na(src_vol) and not na(src_low) and not na(src_high)
     bool up = nz(src_close, src_low) >= nz(src_open, src_low)
+    if is_rth or is_on
+        dev_day.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, syminfo.mintick)
     if is_rth
         dev.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, syminfo.mintick)
     if is_on
@@ -369,9 +393,17 @@ else if not na(src_vol) and not na(src_low) and not na(src_high)
 if is_rth_end and dev.total_vol > 0
     last_rth := dev.analyze(va_pct, hvn_core_pct)
     array.push(hist, last_rth)
+    array.push(hist_day, dev_day.total_vol > 0 ? dev_day.analyze(va_pct, hvn_core_pct) : last_rth)
     array.push(hist_pocs, last_rth.poc)
+    array.push(hist_dates, time)
+    array.push(hist_start_times, rth_open_time)
+    array.push(hist_day_start_times, on_open_time)
     if array.size(hist) > composite_count
         array.shift(hist)
+        array.shift(hist_day)
+        array.shift(hist_dates)
+        array.shift(hist_start_times)
+        array.shift(hist_day_start_times)
     if array.size(hist_pocs) > composite_count
         array.shift(hist_pocs)
     dev.reset()
@@ -402,7 +434,7 @@ POOR_TIP = "Poor High / Low (TPO) — a FLAT extreme that lacks \"excess\".\n•
 // Draw one profile (histogram + POC/VA + HVN/LVN) anchored at base_x, growing in
 // `dir`. Drawings go into the passed arrays so the caller owns cleanup. Reused for
 // the RTH and ON profiles in the dual view.
-draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string pname, bool show_lvl_lines, bool is_comp, int poc_mig, array<box> boxes, array<line> lines, array<label> labels) =>
+draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string pname, bool show_lvl_lines, bool is_comp, int poc_mig, array<box> boxes, array<line> lines, array<label> labels, string ptip) =>
     if not na(res) and not na(res.poc) and res.prices.size() > 1
         int n = res.prices.size()
         float pmin = res.prices.first()
@@ -460,33 +492,55 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
         // (POC/VAH/VAL) fold into that label instead of stacking a second one.
         array<float> nd_price = array.new<float>()
         array<bool> nd_is_hvn = array.new<bool>()
+        array<float> nd_strength = array.new<float>()
         if (show_hvn or show_lvn) and maxb > 0 and rc > 2 * node_width and span >= node_min_pts
             for b = node_width to rc - 1 - node_width
                 float v = b_tot.get(b)
                 if v <= 0
                     continue
-                bool peak = v >= maxb * hvn_min_pct
-                bool valley = v <= maxb * lvn_max_pct
+                bool isPeak = true
+                bool isValley = true
                 for w = 1 to node_width
                     float vlo = b_tot.get(b - w)
                     float vhi = b_tot.get(b + w)
                     if vlo > v or vhi > v
-                        peak := false
+                        isPeak := false
                     if vlo < v or vhi < v
-                        valley := false
-                if peak and show_hvn
+                        isValley := false
+                if isPeak and show_hvn and v >= maxb * hvn_min_pct
                     nd_price.push(pmin + (b + 0.5) * bh)
                     nd_is_hvn.push(true)
-                if valley and show_lvn
-                    nd_price.push(pmin + (b + 0.5) * bh)
-                    nd_is_hvn.push(false)
+                    nd_strength.push(v)
+                if isValley and show_lvn
+                    // LVN by PROMINENCE: scan out to the nearest flanking peak each side, then
+                    // measure how far this trough sits below the lower shelf. A notch between two
+                    // clusters (deep) ranks high; a shallow tail wiggle (its outer shelf is thin)
+                    // ranks low — so body LVNs surface ahead of the absolute-thinnest tail rows.
+                    float lpk = v
+                    for k = b - 1 to 0
+                        if b_tot.get(k) >= lpk
+                            lpk := b_tot.get(k)
+                        else
+                            break
+                    float rpk = v
+                    for k = b + 1 to rc - 1
+                        if b_tot.get(k) >= rpk
+                            rpk := b_tot.get(k)
+                        else
+                            break
+                    float shelf = math.min(lpk, rpk)
+                    float prom = shelf > 0 ? (shelf - v) / shelf : 0.0
+                    if prom >= lvn_prom_pct
+                        nd_price.push(pmin + (b + 0.5) * bh)
+                        nd_is_hvn.push(false)
+                        nd_strength.push(prom)
         array<bool> nd_used = array.new<bool>(nd_price.size(), false)
 
         if debug_logging and barstate.isconfirmed and nd_price.size() > 0
             string nstr = ""
             for j = 0 to nd_price.size() - 1
                 nstr := nstr + (nd_is_hvn.get(j) ? "H" : "L") + str.tostring(nd_price.get(j), format.mintick) + " "
-            log.info("[NODES] " + pname + " rows=" + str.tostring(rc) + " bucket_h=" + str.tostring(bh, "#.##") + "pt maxb=" + str.tostring(maxb, "#") + " hvn_th=" + str.tostring(maxb * hvn_min_pct, "#") + " lvn_th=" + str.tostring(maxb * lvn_max_pct, "#") + " nodes: " + nstr)
+            log.info("[NODES] " + pname + " rows=" + str.tostring(rc) + " bucket_h=" + str.tostring(bh, "#.##") + "pt maxb=" + str.tostring(maxb, "#") + " hvn_th=" + str.tostring(maxb * hvn_min_pct, "#") + " lvn_prom>=" + str.tostring(lvn_prom_pct * 100, "#") + "% nodes: " + nstr)
 
         if show_va
             string poc_x = node_tag_for(res.poc, bh, nd_price, nd_is_hvn, nd_used)
@@ -506,31 +560,49 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
                     lines.push(line.new(base_x, res.val, bar_index + 2, res.val, color=lvl_val, width=3))
                 labels.push(label.new(lbl_x, res.val, "VAL" + val_x, style=lbl_style, color=color.new(lvl_val, 70), textcolor=lvl_val, size=size.small))
 
-        // Draw the remaining (non-coincident) HVN/LVN nodes, capped for readability. On a
-        // composite profile the cross-chart node LINES are suppressed (the left-extending
+        // Draw the strongest non-coincident nodes of each type, ranked across the WHOLE profile
+        // (HVN by volume, LVN by prominence) and capped — so the cap isn't consumed by one end.
+        // On a composite profile the cross-chart node LINES are suppressed (the left-extending
         // composite bands already mark those), but the node LABELS are kept.
-        int hvn_drawn = 0
-        int lvn_drawn = 0
+        int node_cap = 8
         if nd_price.size() > 0
-            for j = 0 to nd_price.size() - 1
-                if nd_used.get(j)
-                    continue
-                float yc = nd_price.get(j)
-                if nd_is_hvn.get(j) and hvn_drawn < 6
-                    if not is_comp
-                        lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_hvn, 50), width=2))
-                    labels.push(label.new(lbl_x, yc, "HVN", style=lbl_style, color=color.new(col_hvn, 85), textcolor=col_hvn, size=size.tiny))
-                    hvn_drawn += 1
-                else if (not nd_is_hvn.get(j)) and lvn_drawn < 6
-                    if not is_comp
-                        lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_lvn, 50), width=2))
-                    labels.push(label.new(lbl_x, yc, "LVN", style=lbl_style, color=color.new(col_lvn, 85), textcolor=col_lvn, size=size.tiny))
-                    lvn_drawn += 1
+            for pass = 1 to node_cap
+                int best = -1
+                float bs = -1.0
+                for j = 0 to nd_price.size() - 1
+                    if nd_used.get(j) or not nd_is_hvn.get(j)
+                        continue
+                    if nd_strength.get(j) > bs
+                        bs := nd_strength.get(j)
+                        best := j
+                if best < 0
+                    break
+                nd_used.set(best, true)
+                float yc = nd_price.get(best)
+                if not is_comp
+                    lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_hvn, 50), width=2))
+                labels.push(label.new(lbl_x, yc, "HVN", style=lbl_style, color=color.new(col_hvn, 85), textcolor=col_hvn, size=size.tiny))
+            for pass = 1 to node_cap
+                int best = -1
+                float bs = -1.0
+                for j = 0 to nd_price.size() - 1
+                    if nd_used.get(j) or nd_is_hvn.get(j)
+                        continue
+                    if nd_strength.get(j) > bs
+                        bs := nd_strength.get(j)
+                        best := j
+                if best < 0
+                    break
+                nd_used.set(best, true)
+                float yc = nd_price.get(best)
+                if not is_comp
+                    lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_lvn, 50), width=2))
+                labels.push(label.new(lbl_x, yc, "LVN", style=lbl_style, color=color.new(col_lvn, 85), textcolor=col_lvn, size=size.tiny))
 
         // Profile name tag, anchored at the histogram base (where the bars start) just below
         // the profile's lowest row, extending under the bars (toward dir) in tiny black font.
         if pname != ""
-            labels.push(label.new(base_x, pmin, pname, style=dir == 1 ? label.style_label_upper_left : label.style_label_upper_right, color=color.new(color.white, 100), textcolor=color.black, size=size.tiny))
+            labels.push(label.new(base_x, pmin, pname, style=dir == 1 ? label.style_label_upper_left : label.style_label_upper_right, color=color.new(color.white, 100), textcolor=color.black, size=size.tiny, tooltip=ptip))
 
 // Contiguous price bands in a bucketed composite profile: runs >= thresh (HVN) or
 // (>0 and <= thresh) (LVN). Returns parallel [lo, hi] price arrays, capped at maxn.
@@ -631,36 +703,158 @@ draw_comp_level(float price, color col, string name, float height, array<box> bo
         boxes.push(box.new(bar_index, price + height / 2, bar_index + 1, price - height / 2, border_color=na, bgcolor=color.new(col, 60), extend=extend.left))
         labels.push(label.new(bar_index + 2, price, name, style=label.style_label_right, color=color.new(color.white, 100), textcolor=color.black, size=size.small))
 
-// Regime-aware composite membership: anchor on the most recent completed RTH
-// session, walk backward, and keep each older session while its value area still
-// overlaps the chosen reference by >= min_ov; stop at the first session that
-// doesn't (contiguous), so the composite self-shortens after a regime break.
-// Overlap = shared VA height / the narrower of the two VAs. min_ov = 0 keeps all.
-composite_members(array<utils.ProfileResult> h, string ref_mode, float min_ov) =>
+// Current value-area reference for the "Most recent session" composite mode: the developing
+// session's VA once it has filled past a volume floor (else the last completed session, to
+// avoid jitter while today's value area is still forming). Returns [lo, hi].
+cur_va() =>
+    utils.ProfileResult cd = is_rth and dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : (is_on and dev_on.total_vol > 0 ? dev_on.analyze(va_pct, hvn_core_pct) : na)
+    float vol   = is_rth ? dev.total_vol : (is_on ? dev_on.total_vol : 0.0)
+    float floor = na(last_rth) ? 0.0 : last_rth.total_vol * 0.15
+    utils.ProfileResult r = (not na(cd) and vol >= floor) ? cd : last_rth
+    [na(r) ? na : r.val, na(r) ? na : r.vah]
+
+// Returns [members, oldest_idx, newest_idx, idxs] — the composite's member sessions, the hist
+// indices of the furthest-back / nearest member (for the label date span), and every member's
+// index. Inclusion test = "Session VA Within %": a candidate qualifies while its value area sits
+// within `within_frac` of the reference VA's height — overlap always qualifies (gap 0), a gap up
+// to within_frac × refHeight still counts, beyond that it's out. "Most recent session" is
+// current-anchored and NON-contiguous: it tests every session against current value (cur_lo..
+// cur_hi), keeping the within ones across gaps, so a return to an older regime re-collects that
+// older cluster even across an intervening selloff. The other two modes walk back contiguously
+// from the latest session and stop at the first out-of-range one (a self-shortening recent regime).
+composite_members(array<utils.ProfileResult> h, string ref_mode, float within_frac, float cur_lo, float cur_hi, int range_start, int range_end) =>
     array<utils.ProfileResult> out = array.new<utils.ProfileResult>()
+    array<int> idxs = array.new<int>()
     int n = h.size()
+    int oldest = -1
+    int newest = -1
     if n > 0
-        utils.ProfileResult anchor = h.last()
-        out.push(anchor)
-        float run_lo = anchor.val
-        float run_hi = anchor.vah
-        utils.ProfileResult prev = anchor
-        if n >= 2
-            for idx = 1 to n - 1
-                utils.ProfileResult cand = h.get(n - 1 - idx)
-                float ref_lo = ref_mode == "Most recent session" ? anchor.val : (ref_mode == "Running composite" ? run_lo : prev.val)
-                float ref_hi = ref_mode == "Most recent session" ? anchor.vah : (ref_mode == "Running composite" ? run_hi : prev.vah)
-                float inter = math.max(0.0, math.min(ref_hi, cand.vah) - math.max(ref_lo, cand.val))
-                float denom = math.min(ref_hi - ref_lo, cand.vah - cand.val)
-                float ov = denom > 0 ? inter / denom : 0.0
-                if ov >= min_ov
+        if ref_mode == "Date range"
+            for i = 0 to n - 1
+                int dt = hist_dates.get(i)
+                if not na(dt) and dt >= range_start and dt <= range_end
+                    out.push(h.get(i))
+                    idxs.push(i)
+                    if oldest == -1
+                        oldest := i
+                    newest := i
+        else if ref_mode == "Most recent session"
+            float r_lo = na(cur_lo) ? h.last().val : cur_lo
+            float r_hi = na(cur_hi) ? h.last().vah : cur_hi
+            for idx = 0 to n - 1
+                int ci = n - 1 - idx
+                utils.ProfileResult cand = h.get(ci)
+                float sep = math.max(0.0, math.max(r_lo, cand.val) - math.min(r_hi, cand.vah))
+                float refH = r_hi - r_lo
+                if refH > 0 and sep <= within_frac * refH
                     out.push(cand)
-                    run_lo := math.min(run_lo, cand.val)
-                    run_hi := math.max(run_hi, cand.vah)
-                    prev := cand
-                else
-                    break
-    out
+                    idxs.push(ci)
+                    oldest := ci
+                    if newest == -1
+                        newest := ci
+        else
+            utils.ProfileResult anchor = h.last()
+            out.push(anchor)
+            idxs.push(n - 1)
+            oldest := n - 1
+            newest := n - 1
+            float run_lo = anchor.val
+            float run_hi = anchor.vah
+            utils.ProfileResult prev = anchor
+            if n >= 2
+                for idx = 1 to n - 1
+                    utils.ProfileResult cand = h.get(n - 1 - idx)
+                    float ref_lo = ref_mode == "Running composite" ? run_lo : prev.val
+                    float ref_hi = ref_mode == "Running composite" ? run_hi : prev.vah
+                    float sep = math.max(0.0, math.max(ref_lo, cand.val) - math.min(ref_hi, cand.vah))
+                    float refH = ref_hi - ref_lo
+                    if refH > 0 and sep <= within_frac * refH
+                        out.push(cand)
+                        idxs.push(n - 1 - idx)
+                        oldest := n - 1 - idx
+                        run_lo := math.min(run_lo, cand.val)
+                        run_hi := math.max(run_hi, cand.vah)
+                        prev := cand
+                    else
+                        break
+    [out, oldest, newest, idxs]
+
+// Composite name shown below the profile: "{RTH|G-Ex} Composite (N) ℹ️" — the ℹ️ carries the
+// hover tooltip (comp_tip) with the member date span, so the label itself stays terse.
+comp_label(int n_members, string basis) =>
+    basis + " Composite (" + str.tostring(n_members) + ") ℹ️"
+
+// Tooltip for the composite name label. When the membership is contiguous it's a terse span
+// (oldest → newest). When it's non-contiguous (only the "Most recent session" mode skips
+// sessions inside the span) the span would over-state it, so every member date is listed
+// explicitly (oldest → newest) with the skipped-session count.
+comp_tip(int n_members, int oldest_idx, int newest_idx, array<int> idxs) =>
+    string t = "No completed sessions in range"
+    if oldest_idx >= 0 and oldest_idx < hist_dates.size() and newest_idx >= 0 and newest_idx < hist_dates.size()
+        int span = newest_idx - oldest_idx + 1
+        if n_members == span
+            string od = str.format_time(hist_dates.get(oldest_idx), "MM/dd", time_zone)
+            string nd = str.format_time(hist_dates.get(newest_idx), "MM/dd", time_zone)
+            t := str.tostring(n_members) + " sessions · " + od + " → " + nd
+        else
+            array<int> sorted = idxs.copy()
+            sorted.sort(order.ascending)
+            string ds = ""
+            for ix in sorted
+                ds := ds + (ds == "" ? "" : ", ") + str.format_time(hist_dates.get(ix), "MM/dd", time_zone)
+            t := str.tostring(n_members) + " sessions (non-contiguous, " + str.tostring(span - n_members) + " skipped): " + ds
+    t
+
+// Per-session reference levels: one session's POC + VAH + VAL as solid lines spanning ONLY
+// that session, from its open (start_ms) to its close (end_ms). Drawn with xloc.bar_time so the
+// anchors can sit arbitrarily far back without tripping Pine's bars-back buffer (a bar-index
+// anchor errors once a session start is beyond max_bars_back). A black label sits above the VAH,
+// optionally tagged with the session type (sess) + close date + this session's value-area
+// overlap % with the previous (next-older) session.
+draw_session_levels(utils.ProfileResult pr, utils.ProfileResult prev, int start_ms, int end_ms, color cp, color cvh, color cvl, string sess, bool lbl, array<line> lines, array<label> labels, array<box> boxes) =>
+    if not na(pr) and not na(pr.poc) and not na(start_ms) and not na(end_ms)
+        if not na(pr.vah) and not na(pr.val)
+            boxes.push(box.new(start_ms, pr.vah, end_ms, pr.val, xloc = xloc.bar_time, border_color = na, bgcolor = color.new(color.teal, 90)))
+        lines.push(line.new(start_ms, pr.poc, end_ms, pr.poc, xloc = xloc.bar_time, color = cp, width = 1))
+        if lbl
+            float ov = 0.0
+            string ov_str = ""
+            if not na(prev) and not na(prev.vah) and not na(prev.val) and not na(pr.vah) and not na(pr.val)
+                float inter = math.max(0.0, math.min(pr.vah, prev.vah) - math.max(pr.val, prev.val))
+                float denom = math.min(pr.vah - pr.val, prev.vah - prev.val)
+                ov := denom > 0 ? inter / denom : 0.0
+                ov_str := "  ·  Prev VA overlap: " + str.tostring(math.round(ov * 100)) + "%"
+            float lbl_y = na(pr.vah) ? pr.poc : pr.vah
+            labels.push(label.new(end_ms, lbl_y, sess + " " + str.format_time(end_ms, "MM/dd", time_zone) + ov_str, xloc = xloc.bar_time, style = label.style_label_down, color = color.new(color.white, 100), textcolor = ov > 0 ? color.lime : color.black, size = size.small))
+        if not na(pr.vah)
+            lines.push(line.new(start_ms, pr.vah, end_ms, pr.vah, xloc = xloc.bar_time, color = cvh, width = 1))
+        if not na(pr.val)
+            lines.push(line.new(start_ms, pr.val, end_ms, pr.val, xloc = xloc.bar_time, color = cvl, width = 1))
+
+// Resolve one display slot (Right or Left Profile) from its mode string to
+// [profile, name, is-composite, is-current-session]. Both slots share this — "Right"/"Left"
+// are just positions. comp/comp_nm are passed in (computed per-render, not globals). "Off" and
+// any unknown mode fall through to na/"" so the slot draws nothing.
+resolve_slot(string mode, utils.ProfileResult comp, string comp_nm) =>
+    utils.ProfileResult r = na
+    string nm = ""
+    bool isComp = false
+    bool isSess = false
+    if mode == "Composite"
+        r := comp
+        nm := comp_nm
+        isComp := true
+    else if mode == "Previous RTH Session"
+        r := last_rth
+        nm := "Previous RTH"
+    else if mode == "Previous ON Session"
+        r := last_on
+        nm := "Previous ON"
+    else if mode == "Current Session"
+        isSess := (is_rth and dev.total_vol > 0) or (is_on and dev_on.total_vol > 0)
+        r := is_rth and dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : (is_on and dev_on.total_vol > 0 ? dev_on.analyze(va_pct, hvn_core_pct) : last_rth)
+        nm := is_rth and dev.total_vol > 0 ? "Current RTH" : (is_on and dev_on.total_vol > 0 ? "Current ON" : "Previous RTH")
+    [r, nm, isComp, isSess]
 
 // Merge a set of completed-RTH ProfileResults into one composite profile + analyze.
 // Shared by the drawn composite and the composite approach-alert level cache.
@@ -955,9 +1149,23 @@ if tf_ok and barstate.islast
         label.delete(lb)
     g_labels.clear()
 
-    array<utils.ProfileResult> comp_members = composite_members(hist, composite_overlap_ref, composite_min_overlap)
+    [cur_lo, cur_hi] = cur_va()
+    bool globex = session_basis != "RTH only"
+    comp_hist = globex ? hist_day : hist
+    string basis_word = globex ? "G-Ex" : "RTH"
+    [comp_members, comp_oldest, comp_newest, comp_idxs] = composite_members(comp_hist, composite_overlap_ref, session_va_within, cur_lo, cur_hi, comp_range_start, comp_range_end)
+    string comp_name = comp_label(comp_members.size(), basis_word)
+    string comp_tooltip = comp_tip(comp_members.size(), comp_oldest, comp_newest, comp_idxs)
 
-    int eff_rows = dual_mode != "Off" ? math.min(row_count, 90) : row_count
+    // Box-budget guard. The profile draws up to `eff_rows` boxes — ×2 in Up/Down (buyer+seller),
+    // ×N when a second profile shows — all sharing Pine's 500-box limit with the background,
+    // composite bands, single prints, and HVN/LVN nodes. If the total exceeds 500 the script
+    // throws a runtime error ("Calculation failed"), which ALSO cascades to any indicator reading
+    // this one's plot via input.source (the Confluence Detector → "couldn't find the parent").
+    // Cap rows so the profile layer can never exceed its share, reserving ~140 boxes for the rest.
+    int per_row  = vol_mode == "Up/Down" ? 2 : 1
+    int n_prof   = math.max(1, (profile_mode != "Off" ? 1 : 0) + (dual_mode != "Off" ? 1 : 0))
+    int eff_rows = math.min(row_count, int((500 - 140) / (n_prof * per_row)))
     // When the composite is the profile actually drawn (primary mode, or the
     // 'Composite' secondary), bind the bands to that profile's grid +
     // node thresholds so the displayed HVN/LVN nodes nest inside the bands.
@@ -1034,22 +1242,17 @@ if tf_ok and barstate.islast
             draw_comp_level(comp_res.vah, col_vah, "CVAH", comp_band_height_pts, g_boxes, g_labels)
             draw_comp_level(comp_res.val, col_val, "CVAL", comp_band_height_pts, g_boxes, g_labels)
 
-    // Primary profile: Composite, or the live current session (developing RTH during
-    // the day, developing ON overnight; falls back to the last completed RTH in the
-    // ext gap when neither is developing).
-    utils.ProfileResult res_rth = profile_mode == "Composite" ? comp_res : (is_rth and dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : (is_on and dev_on.total_vol > 0 ? dev_on.analyze(va_pct, hvn_core_pct) : last_rth))
+    // Right (primary) display slot — resolved from profile_mode via the shared slot resolver.
+    [res_rth, main_name, main_is_comp, main_is_sess] = resolve_slot(profile_mode, comp_res, comp_name)
 
     int dir = -1
     int base_rth = bar_index + hist_offset
     // The composite profile renders its POC/VA at 50% (to set it apart from a full-
     // opacity main profile) and obeys the composite lines toggle; non-composite
     // profiles keep full color + always-on lines.
-    bool main_is_comp = profile_mode == "Composite"
     color m_poc = main_is_comp ? color.new(col_poc, 50) : col_poc
     color m_vah = main_is_comp ? color.new(col_vah, 50) : col_vah
     color m_val = main_is_comp ? color.new(col_val, 50) : col_val
-    // Profile name shown below the main profile — mirrors how res_rth is resolved.
-    string main_name = main_is_comp ? "Composite" : (is_rth and dev.total_vol > 0 ? "Current RTH" : (is_on and dev_on.total_vol > 0 ? "Current ON" : "Previous RTH"))
     // POC migration: today's developing-session POC vs yesterday's completed RTH POC,
     // surfaced as a green ↑ / red ↓ on the POC label of whichever profile is showing the
     // current session (1 up, -1 down, 0 flat) — it measures the session, so it rides the
@@ -1062,30 +1265,27 @@ if tf_ok and barstate.islast
             float diff = cur_poc - prev_poc
             float thr = syminfo.mintick * 20
             poc_mig := diff > thr ? 1 : (diff < -thr ? -1 : 0)
-    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, main_name, main_is_comp ? comp_show_lines : true, main_is_comp, profile_mode == "Session" ? poc_mig : 0, g_boxes, g_lines, g_labels)
+    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, main_name, main_is_comp ? comp_show_lines : true, main_is_comp, main_is_sess ? poc_mig : 0, g_boxes, g_lines, g_labels, main_is_comp ? comp_tooltip : "")
 
     if dual_mode != "Off"
-        utils.ProfileResult res_2nd = na
-        string name2 = ""
-        if dual_mode == "Session"
-            bool live_2nd = (is_rth and dev.total_vol > 0) or (is_on and dev_on.total_vol > 0)
-            res_2nd := is_rth and dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : (is_on and dev_on.total_vol > 0 ? dev_on.analyze(va_pct, hvn_core_pct) : last_rth)
-            name2 := live_2nd ? "Session" : "Previous RTH"
-        else if dual_mode == "Previous RTH Session"
-            res_2nd := last_rth
-            name2 := "Previous RTH"
-        else if dual_mode == "Previous ON Session"
-            res_2nd := last_on
-            name2 := "Previous ON"
-        else
-            res_2nd := comp_res
-            name2 := "Composite"
-        bool sec_is_comp = dual_mode == "Composite"
+        // Left display slot — same resolver, drawn one width + gap to the left.
+        [res_2nd, name2, sec_is_comp, sec_is_sess] = resolve_slot(dual_mode, comp_res, comp_name)
         color s_poc = sec_is_comp ? color.new(col_poc, 50) : col_poc
         color s_vah = sec_is_comp ? color.new(col_vah, 50) : col_vah
         color s_val = sec_is_comp ? color.new(col_val, 50) : col_val
         int base_2nd = base_rth + dir * (hist_width + on_gap)
-        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, name2, sec_is_comp ? comp_show_lines : true, sec_is_comp, dual_mode == "Session" ? poc_mig : 0, g_boxes, g_lines, g_labels)
+        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, name2, sec_is_comp ? comp_show_lines : true, sec_is_comp, sec_is_sess ? poc_mig : 0, g_boxes, g_lines, g_labels, sec_is_comp ? comp_tooltip : "")
+
+    // Per-session POC/VAH/VAL reference levels for the last N completed RTH sessions. Extended
+    // horizontal lines; the POC is labelled with its date + this session's VA overlap % with the
+    // previous (next-older) session. The oldest session in hist has no previous → no overlap %.
+    if psl_show and comp_hist.size() > 0
+        int psl_n = math.min(psl_count, comp_hist.size())
+        for k = 0 to psl_n - 1
+            int hi = comp_hist.size() - 1 - k
+            utils.ProfileResult psl_prev = hi - 1 >= 0 ? comp_hist.get(hi - 1) : na
+            int sb = globex ? hist_day_start_times.get(hi) : hist_start_times.get(hi)
+            draw_session_levels(comp_hist.get(hi), psl_prev, sb, hist_dates.get(hi), col_poc, col_vah, col_val, globex ? "G-Ex" : "RTH", psl_labels, g_lines, g_labels, g_boxes)
 
     // Prior-session poor high / low (TPO) — the stable read off each last completed session,
     // drawn as a solid dashed level near current price. RTH and ON shown separately.
@@ -1156,7 +1356,9 @@ var float comp_alert_poc = na
 var float comp_alert_vah = na
 var float comp_alert_val = na
 if is_rth_end
-    utils.ProfileResult car = build_composite(composite_members(hist, composite_overlap_ref, composite_min_overlap), va_pct, hvn_core_pct)
+    [ca_lo, ca_hi] = cur_va()
+    [ca_members, ca_oldest, ca_newest, ca_idxs] = composite_members(session_basis != "RTH only" ? hist_day : hist, composite_overlap_ref, session_va_within, ca_lo, ca_hi, comp_range_start, comp_range_end)
+    utils.ProfileResult car = build_composite(ca_members, va_pct, hvn_core_pct)
     comp_alert_poc := na(car) ? na : car.poc
     comp_alert_vah := na(car) ? na : car.vah
     comp_alert_val := na(car) ? na : car.val

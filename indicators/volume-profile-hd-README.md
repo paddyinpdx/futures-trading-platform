@@ -92,16 +92,16 @@ a level that price nonetheless *holds* means buyers are soaking up the supply (b
 heavy buyer volume that price can't hold is the reverse. Delta tells you *who won the
 auction* at each price.
 
-### The additional profile
-The **Main Profile** (Current Session or Composite) is pinned far right, nearest price.
-**Additional Profile** (default **Off**) draws a second one to its left — **Current
-Session**, **Previous RTH Session**, **Previous ON Session**, or **Current Composite**.
-Two common pairings:
-- **Current Session + Current Composite** — today's auction against the multi-day value
-  backdrop.
+### The two display slots
+The **Right Profile** (default **Composite**) is the primary, pinned far right nearest
+price. The **Left Profile** (default **Current Session**) draws a second one to its left. Both slots share
+the **same option list** — **Off**, **Current Session**, **Previous RTH Session**, **Previous
+ON Session**, or **Composite** — so "Right"/"Left" are just display positions; put any profile
+in either. Two common pairings:
+- **Current Session + Composite** — today's auction against the multi-day value backdrop.
 - **Current Session + Previous RTH/ON** — is the live session **accepting** prior value
-  (overlapping value areas → balance) or **rejecting** it (separated → initiative /
-  trend)? Secondary levels are tagged `Cur` / `pRTH` / `pON` / `Comp`.
+  (overlapping value areas → balance) or **rejecting** it (separated → initiative / trend)?
+  Each profile's own name label (under it) says which session it is.
 
 When a profile **is the composite** (Main or Additional), its POC/VAH/VAL render at
 **50% transparency** (to set it apart from a full-opacity session profile) and obey the
@@ -121,10 +121,11 @@ wobbles early in the session until today's profile fills in.
 
 Recent completed RTH sessions are merged into one profile (see *Regime-aware composite*
 below for which sessions). On that composite, the indicator marks each **HVN node**
-(local volume peak) and **LVN node** (local volume trough) — the **same local-pivot
-detection the displayed profile uses for its own nodes**, on the same grid and
-thresholds — so each band sits **1:1 on a node**. They're ranked strongest-first (HVN
-by peak volume, LVN by thinnest) and capped at "Max bands each."
+(local volume peak) and **LVN node** (local volume trough) via a local-pivot detection on
+the same grid, ranked strongest-first (HVN by peak volume, LVN by thinnest) and capped at
+"Max bands each." *(Note: the composite **bands** use an absolute LVN cutoff, whereas the
+on-profile LVN **nodes** now use a relative **prominence** test — see Levels & Nodes — so
+on a displayed composite the two may not land perfectly 1:1 for LVNs; HVNs still align.)*
 
 **Rendering:** each band is a **fixed-height solid bar** anchored on the node's price,
 extending left across the chart as multi-day context, drawn at **60% transparency**.
@@ -142,7 +143,7 @@ toggles (both **POC band** and **VAH/VAL bands** default on — but note the gap
 below for CVAH/CVAL). These are standing reference levels independent of which profile is
 displayed.
 
-**Verify against the source:** set *Main Profile → Composite* to render the exact merged
+**Verify against the source:** set *Right Profile → Composite* to render the exact merged
 histogram in the margin — because bands and nodes now share the grid + thresholds, each
 band lands on one of the profile's `Comp HVN/LVN` node lines. The Debug log reports each
 band's `anchor`, `mag`, `score`, and `rank`, plus a `[NODES]` line listing the profile's
@@ -150,21 +151,66 @@ node prices to cross-check.
 
 ### Regime-aware composite — and reading a gapped composite
 
-The composite no longer blindly merges the last N sessions. Starting from the most
-recent completed RTH, it **walks backward and keeps each older session only while its
-value area still overlaps the reference by ≥ `Composite min VA overlap %`** (default
-25%), then **stops at the first session that doesn't**. So the composite **self-shortens
-after a regime break** (e.g. a selloff drops the pre-selloff sessions). The
-`sessions/rank` label tells you how deep it currently reaches.
+The composite doesn't blindly merge the last N sessions. The default modes start from the
+most recent completed session and **walk backward, keeping each older session only while its
+value area sits within `Session VA Within %`** of the reference VA's height (default 20% —
+overlap always qualifies, a gap up to 20% of the reference VA height still counts), then
+**stop at the first session that doesn't** — so the composite **self-shortens after a regime
+break** (e.g. a selloff opens a gap wider than the tolerance and drops the pre-selloff sessions). The on-chart composite
+label reads `{RTH|G-Ex} Composite (N) ℹ️` (N = member count); **hover the ℹ️** for the member
+dates. Contiguous membership shows a terse span (`oldest → newest`); non-contiguous membership
+(only "Most recent session" mode skips sessions inside the span) instead **lists every member
+date explicitly** (oldest → newest) plus the skipped-session count, so the span never misleads.
 
-- **Composite overlap reference** — what each older session is tested against: *Most
-  recent session* (default — "sessions whose value still resembles today's"), *Previous
-  included session* (tolerates slow drift, breaks at a sharp gap), or *Running
-  composite*.
-- **Max composite RTH sessions** (default 10) — a **ceiling**, not the depth. The
+- **Composite overlap reference** — what each older session is tested against:
+  - *Most recent session* (**default**) — **current-anchored & NON-contiguous**: include
+    *every* past session whose VA overlaps **where price is trading now** (the developing
+    session's VA, falling back to the last completed session until today fills in),
+    **skipping** the non-matching ones between. Use this when price **returns to an older
+    range across a gap** (balance → selloff → lower balance → back up = the original balance
+    days regroup, even though the lower-balance days sit between them).
+  - *Previous included session* — compare to the next-newer kept session; tolerates slow
+    drift, breaks at a sharp gap (contiguous — a coherent recent regime).
+  - *Running composite* — compare to the value area of the composite built so far (contiguous).
+  - *Date range* — **manual**: the overlap filter is ignored and the composite is simply
+    *every completed session whose date falls in the explicit `Composite range start`…`end`
+    window* (still bounded by *Max composite sessions* and TV's 1-min history). Eyeball the
+    HTF chart, name the days you want merged. No auto-regime-trim — you reset the dates by
+    hand when the regime shifts.
+- **Max composite sessions** (default 20, max 30) — a **ceiling**, not the depth. The
   overlap filter auto-trims within it; it only binds when the filter is off (0%) or the
-  regime has stayed coherent past the cap.
-- Set **min overlap = 0** to disable the filter (blind merge up to the max).
+  regime has stayed coherent past the cap. (Actual reach is also bounded by how much 1-min
+  history TradingView serves.)
+- Set **Session VA Within % = 0** to require actual overlap (gap 0); raise it to loosen. To force
+  an explicit, filter-free set of days, use **Date range** mode instead.
+
+### Composite Session Basis (RTH / Globex)
+
+A single **Composite Session Basis** toggle (default **Globex**, top of the **Composite
+Profile** group) governs every *across-days aggregation* feature together — the **composite
+profile**, the **composite HVN/LVN bands**, the **composite approach alert**, and the
+**per-session levels** below:
+- **RTH only** — each session is the cash session (06:30–13:00 PT).
+- **Globex (overnight + RTH)** — each session is the full electronic day: the overnight
+  that leads into the cash open *plus* that RTH (≈15:00 PT prior day → 13:00 PT). A
+  dedicated full-session profile (`dev_day`) accumulates every ON+RTH sub-bar, resets at
+  the ON open, and is archived per day in lockstep with the RTH history.
+
+It does **not** touch the inherently-RTH reads — *Poor High/Low (RTH)*, *VA Migration
+(RTH)*, *Prior RTH Levels*, the *Current/Previous RTH* alerts — nor the single prints or
+the **Current/Previous session display profiles** (always RTH-by-day / ON-overnight).
+
+### Per-session levels
+
+`Per-Session Levels (follows Composite Session Basis)` draws the **last N completed sessions'
+POC + VAH + VAL** as **solid lines spanning each session's own bars** (RTH lines cover the
+cash session; Globex lines the full ON→RTH day, anchored by session open/close time). A small
+**label above each VAH** tags it `{RTH|G-Ex} MM/dd · Prev VA overlap: {n}%` — its text is
+**lime when this session's VA overlaps the prior (next-older) session's, black when it
+doesn't** — the overlap is that session's value-area overlap with the previous session, so a **low %
+flags a regime break** and a run of high-overlap sessions marks a stable shelf. Distinct
+from the composite (which *merges* sessions into one profile) and from *Prior RTH Levels*
+(only the previous session, as cross-lines at current price).
 
 **Reading a gapped composite:** after a large overnight **gap**, no contracts trade in
 the gapped zone, so a composite spanning it **splits into two clusters with a void
@@ -182,16 +228,21 @@ loosen it:
 
 ## Settings reference
 
+Groups render top-down in the order below: the **Composite Profile** group comes first
+because it *defines what "composite" means*; the **Profiles** group below it just picks which
+profile each display slot shows.
+
 | Group | Key inputs |
 |---|---|
-| **Profiles** | Main Profile (Current Session / Composite), Additional Profile (Off [default] / Current Session / Previous RTH / Previous ON / Current Composite), Base offset (110) |
-| **Profile Settings (all profiles)** | Value Area Volume % (65), HVN core % of POC, Use full-size (NQ/ES) volume (on) |
-| **Composite Profile** | Max composite RTH sessions (10, a ceiling), Composite overlap reference (Most recent session), Composite min VA overlap % (25; 0 = off), Show composite profile lines (off) |
-| **Histogram** | Show histogram, Volume mode (Total / Up-Down / Delta), rows, max width, Flip horizontally, solid background panel, bar border (+ min-range gate) |
-| **Levels & Nodes** | Show POC/VAH/VAL (POC orange, VAH lime, VAL purple), HVN/LVN nodes, pivot width, HVN/LVN % thresholds, node min-range gate, colors |
+| **Composite Profile** | **Composite Session Basis** (RTH only / Globex (overnight + RTH) [default]) — the day-aggregation basis for everything multi-day: the Composite, Composite Bands, composite alert, and Per-Session Levels (NOT the Current/Previous display profiles). Max composite sessions (20, ceiling, max 30), Composite overlap reference (Most recent session [default] = current-anchored non-contiguous / Previous included session / Running composite / **Date range** = explicit [start, end] window, within-filter inert), Composite range start/end (only used in Date-range mode), Session VA Within % (20; proximity tolerance vs the reference VA height, 0 = require overlap), Show composite profile lines (off) |
+| **Profiles** | Right Profile + Left Profile — two display slots, **same option list** (Off / Current Session / Previous RTH Session / Previous ON Session / Composite). Right is the primary (nearest price, default Composite); Left sits one width + gap to its left (default Current Session). The POC-migration arrow rides whichever slot shows Current Session. Base offset (180), Restrict to 5m and below |
+| **Profile Settings (all profiles)** | Value Area Volume % (70), HVN core % of POC, Use full-size (NQ/ES) volume (on) |
+| **Per-Session Levels** *(follows Composite Session Basis)* | Show per-session POC/VAH/VAL lines (on), Sessions (20), Label each POC line (date + prev-VA overlap %) — solid lines per session in VA colors, an always-on teal (90% transp) VAH→VAL background box per session, `{RTH/G-Ex} date` label above each VAH (label text **lime when it overlaps the prior session's VA, black when it doesn't**) |
+| **Histogram** | Show histogram, Volume mode (Total / Up-Down / Delta), Histogram rows (auto-clamped to fit Pine's 500-box budget), max width, dual-view gap, solid background panel, bar border (+ min-range gate) |
+| **Levels & Nodes** | Show POC/VAH/VAL (POC orange, VAH lime, VAL purple), HVN/LVN nodes (HVN aqua, LVN **fuchsia**), pivot width, **HVN min % of POC** (absolute shelf height) + **LVN min prominence %** (how far a local trough sits below its flanking shelves — a *relative* test, so body notches between clusters mark too, not just tail rows), `LVN max % of POC (composite bands)` (absolute floor, composite-band nesting only), node min-range gate. The 8 strongest HVN + 8 strongest LVN (by height / prominence) across the profile are labelled. |
 | **Prior RTH Levels** | Show prior-RTH POC/VAH/VAL (on) — last completed RTH's levels as horizontal cross-lines + labels (VAH lime, POC gray, VAL purple), line width; hidden on 1H+ charts |
-| **VA Migration** | Show POC migration read |
-| **Composite Bands** | HVN bands (off) / LVN bands (on) / POC band (on) / VAH-VAL bands (on), band resolution, HVN/LVN % thresholds, Max bands each (8), Band height (auto 13 NQ / 2.6 ES), colors, Debug logging |
+| **VA Migration (RTH)** | Show POC migration read |
+| **Composite Bands** *(follows Composite Session Basis)* | HVN bands (off) / LVN bands (on) / POC band (on) / VAH-VAL bands (on), band resolution, HVN/LVN % thresholds, Max bands each (8), Band height (auto 13 NQ / 2.6 ES), colors, Debug logging |
 
 Symbol-aware "auto" defaults (via `syminfo.root`): node min-range 125 NQ / 50 ES,
 bar-border min-range 200 NQ / 80 ES, composite band height 13 NQ / 2.6 ES.
@@ -218,5 +269,9 @@ non-composite profile is shown.
 - **Engine not re-validated since the v112 refactor.** HD shares `PBUtilsLib`'s binning
   with VPL; VPL's alert/CSV equivalence hasn't been re-confirmed post-refactor. The
   *prices* are real, but treat the shared engine as assumed-correct until verified.
-- Dual view caps rows per profile to stay within Pine's 500-drawing budget; widen
-  Base offset so both profiles clear price.
+- **Histogram rows auto-clamp to the box budget.** The profile shares Pine's 500-box
+  limit with the bands, single prints, and nodes, so `Histogram rows` is capped (≈360
+  single-profile Total, halved in Up/Down, less in dual view). Overflow used to throw a
+  runtime error that *also cascaded* to any indicator reading HD's plot via `input.source`
+  (the Confluence Detector → "couldn't find parent"). Widen Base offset so both profiles
+  clear price in dual view.
