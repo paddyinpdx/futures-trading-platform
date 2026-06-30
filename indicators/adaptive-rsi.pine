@@ -309,8 +309,14 @@ prevUp  = myRSI[1] > RSI_O[1]
 inBetweenBands = (myRSI >= 50 + Z_out and myRSI <= 50 + OO_ins) or (myRSI <= 50 - Z_out and myRSI >= 50 - OO_ins)
 engulf  = inBetweenBands and math.max(myRSI, RSI_O) >= math.max(myRSI[1], RSI_O[1]) and math.min(myRSI, RSI_O) <= math.min(myRSI[1], RSI_O[1]) and isCandleUp != prevUp
 strong  = body >= strengthMult * avgBody[1]
+// Direction-matched band gate for BOTH engulf and strong: a bullish candle must have
+// closed at/above the inner (low) edge of the UPPER gray S/R band (50+Z_ins); a bearish
+// one at/below the inner (high) edge of the LOWER band (50−Z_ins). i.e. the body has
+// actually pushed out of the central body/noise zone on its own side — not a strong
+// candle sitting at the midline.
+bandSideOk = (isCandleUp and myRSI >= 50 + Z_ins) or (not isCandleUp and myRSI <= 50 - Z_ins)
 var int lastStrBar = na
-fireStr = alertsReady and alertStrength and (engulf or strong) and (na(lastStrBar) or bar_index - lastStrBar >= cooldownBars)
+fireStr = alertsReady and alertStrength and (engulf or strong) and bandSideOk and (na(lastStrBar) or bar_index - lastStrBar >= cooldownBars)
 if fireStr
     lastStrBar := bar_index
     bodyDir = isCandleUp ? 'bullish' : 'bearish'
