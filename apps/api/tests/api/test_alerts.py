@@ -324,6 +324,18 @@ class TestAlertsHealthAPI:
         assert data["zones"]["status"] in ["ok", "warning", "error"]
 
     @pytest.mark.asyncio
+    async def test_get_alerts_health_includes_confluence_overlays(self, client):
+        """GET /alerts/check-qual-data reports the confluence directional-overlay feeds."""
+        response = await client.get("alerts/check-qual-data")
+
+        assert response.status_code == 200
+        overlays = response.json()["overlays"]
+        assert isinstance(overlays, dict)
+        for source in ["RSIDIR", "TRCDIR"]:
+            assert source in overlays, f"Missing overlay feed: {source}"
+            assert overlays[source]["status"] in ["ok", "warning", "error"]
+
+    @pytest.mark.asyncio
     async def test_get_alerts_health_position_ticker_is_allowed(self, client):
         """GET /alerts/check-qual-data returns an allowed position ticker (MES or MNQ)."""
         response = await client.get("alerts/check-qual-data")

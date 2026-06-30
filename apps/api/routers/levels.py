@@ -1,9 +1,8 @@
 """
 Levels Router
 
-Read-only queries over the levels table (static + dynamic price levels) plus the
-confluence engine's directional overlays. Restored for the Levels page / Level Data
-Health panel after the levels-based-TP removal (48f7ea80) — the LevelRepository,
+Read-only queries over the levels table (static + dynamic price levels). Restored for
+the Levels page after the levels-based-TP removal (48f7ea80) — the LevelRepository,
 ingestion, and backfill were kept; only this read surface + the frontend were dropped.
 
 Intraday MA levels (D8EMA, 5m8EMA, etc.) are computed from price data on-the-fly.
@@ -108,30 +107,3 @@ async def get_level_time_series(
     name_list = [n.strip() for n in names.split(",") if n.strip()]
     rows = await repos.levels.get_level_time_series(ticker, name_list, parsed_date)
     return {"items": rows, "count": len(rows)}
-
-
-@router.get("/directional", summary="Confluence Directional Overlays")
-async def get_directional_states(
-    ticker: str = Query(..., description="Ticker symbol (e.g., MNQ, MES)"),
-    repos: Repositories = Depends(get_repositories),
-):
-    """Latest RSIDIR / TRCDIR directional overlay state for the confluence engine.
-
-    One entry per source (bull/bear/none + age), for the Levels / Level Data Health
-    page so the operator can confirm both overlays are wired and fresh.
-    """
-    items = []
-    for src in ("RSIDIR", "TRCDIR"):
-        row = await repos.directional_states.get(ticker, src)
-        if row is not None:
-            items.append(
-                {
-                    "source": src,
-                    "direction": row["direction"],
-                    "timeframe": row.get("timeframe"),
-                    "created_at": row["created_at"].isoformat(),
-                }
-            )
-        else:
-            items.append({"source": src, "direction": None, "timeframe": None, "created_at": None})
-    return {"items": items, "count": len(items)}

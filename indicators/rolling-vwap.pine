@@ -631,6 +631,25 @@ if (is_new_day_any_tf or is_daily_bar)
     if not na(price_yearly_vwap)
         utils.log_level(log_non_daily_csv, "All", 0, 0, "RVW", "Y", price_yearly_vwap, "Yearly VWAP")
 
+// KERYX WEBHOOK — live RVW level alerts (batched key:value, the shape Keryx parses).
+// Centerline + the +1σ band per VWAP; Keryx mirrors the −1σ by reflection (2·CL − upper).
+// Daily σ is the lib's raw stdev; W/M/Q/Y σ divides out the display band multiplier so the
+// emitted band is always exactly 1σ regardless of the on-chart multiplier input.
+// One W/M/Q/Y segment: centerline + a true-1σ +band (display multiplier divided out).
+// na centerline/band/mult → empty string (skip that VWAP). Daily stays inline below —
+// it has no multiplier divide and emits unconditionally off price_1d_vwap.
+rvw_seg(string key, float vwap, float upper1, float mult) =>
+    na(vwap) or na(upper1) or na(mult) ? "" : "|" + key + ":" + str.tostring(vwap) + "|" + key + "_u1:" + str.tostring(vwap + (upper1 - vwap) / mult)
+if is_5m_timeframe and barstate.isconfirmed and not na(price_1d_vwap)
+    rvwMsg = "RVW|" + syminfo.ticker
+    rvwMsg += "|rvw_d:" + str.tostring(price_1d_vwap)
+    rvwMsg += "|rvw_d_u1:" + str.tostring(price_1d_vwap + dev_sd_1d)
+    rvwMsg += rvw_seg("rvw_w", price_weekly_vwap, weekly_vwap_upper1, band_mult_safe)
+    rvwMsg += rvw_seg("rvw_m", price_monthly_vwap, monthly_vwap_upper1_sec, band_mult_safe)
+    rvwMsg += rvw_seg("rvw_q", price_quarterly_vwap, quarterly_vwap_upper1_sec, band_mult_safe)
+    rvwMsg += rvw_seg("rvw_y", price_yearly_vwap, yearly_vwap_upper1_sec, band_mult_safe)
+    alert(rvwMsg, alert.freq_once_per_bar)
+
 // VWAP APPROACH ALERTS — alert() calls (use one "Any alert() function call" alert)
 // ============================================================================
 // Fire when price comes WITHIN a small distance of a VWAP / σ level (an

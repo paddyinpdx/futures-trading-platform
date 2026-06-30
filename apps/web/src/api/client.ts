@@ -9,7 +9,6 @@ import type {
   Candle,
   ConfluenceConfig,
   DataAvailabilityResponse,
-  DirectionalState,
   IndicatorsHealth,
   Level,
   MarketStatus,
@@ -523,13 +522,6 @@ class KeryxAPI {
   async getLevels(ticker: string, date?: string): Promise<Level[]> {
     const q = date ? `?ticker=${ticker}&date=${date}` : `?ticker=${ticker}`
     const res = await this.request<{ items: Level[]; count: number }>(`/levels/current${q}`)
-    return res.items
-  }
-
-  async getDirectionalStates(ticker: string): Promise<DirectionalState[]> {
-    const res = await this.request<{ items: DirectionalState[]; count: number }>(
-      `/levels/directional?ticker=${ticker}`,
-    )
     return res.items
   }
 

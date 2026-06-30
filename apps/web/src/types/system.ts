@@ -88,6 +88,8 @@ export interface AlertsHealth {
   /** Levels availability by source (KDL, VPL, MA, RVW, 2DVW) */
   levels: Record<string, DataHealthCheck>
   zones: DataHealthCheck
+  /** Confluence directional-overlay feeds by source (RSIDIR, TRCDIR) */
+  overlays?: Record<string, DataHealthCheck>
   warnings: string[]
 }
 
@@ -111,14 +113,6 @@ export interface IndicatorStatus {
 export interface IndicatorsHealth {
   status: 'ok' | 'warning' | 'error'
   indicators: IndicatorStatus[]
-}
-
-/** One directional overlay (RSIDIR / TRCDIR) state for the confluence engine. */
-export interface DirectionalState {
-  source: string
-  direction: 'bull' | 'bear' | 'none' | null
-  timeframe: string | null
-  created_at: string | null
 }
 
 /** Which level sources feed the confluence engine. */

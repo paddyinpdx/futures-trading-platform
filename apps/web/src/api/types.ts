@@ -32,7 +32,6 @@ export type {
   ConfluenceConfig,
   ConfluenceSources,
   DataHealthCheck,
-  DirectionalState,
   IndicatorsHealth,
   IndicatorStatus,
   MarketStatus,

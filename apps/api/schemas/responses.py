@@ -184,6 +184,10 @@ class AlertsHealthResponse(BaseModel):
     )
     conditions: DataHealthResponse = Field(description="Market conditions status")
     zones: DataHealthResponse = Field(description="FVG zones status")
+    overlays: dict[str, DataHealthResponse] = Field(
+        default_factory=dict,
+        description="Confluence directional-overlay feeds by source (RSIDIR, TRCDIR)",
+    )
     warnings: list[str] = Field(description="List of warning messages")
 
     class Config:

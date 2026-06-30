@@ -293,9 +293,12 @@ class ConfluenceDetectorSubscriber:
         direction = "bullish" if score.setup_dir == 1 else "bearish"
         root = ticker.upper()
 
-        # The inputs that drove the score: the near-level names on the setup side,
-        # plus the directional overlays that voted. Names, not prices.
-        inputs: list[str] = []
+        # The inputs that drove the score, as name:value pairs for the alert body — each
+        # near-level on the setup side carries its PRICE (there is no Levels page to look
+        # it up), and the directional overlays carry their bias. Spoken text keeps names
+        # only (prices are noise read aloud).
+        pairs: list[str] = []
+        spoken_names: list[str] = []
         seen: set[str] = set()
         for _src, label, lvl_price in named:
             on_side = (score.setup_dir == 1 and lvl_price < event.price) or (
@@ -303,21 +306,26 @@ class ConfluenceDetectorSubscriber:
             )
             if on_side and label not in seen:
                 seen.add(label)
-                inputs.append(label)
+                pairs.append(f"{label}:{lvl_price:.2f}")
+                spoken_names.append(label)
         if score.rsi_signed == 1:
-            inputs.append("Adaptive RSI")
+            pairs.append(f"Adaptive RSI:{'bull' if score.setup_dir == 1 else 'bear'}")
+            spoken_names.append("Adaptive RSI")
         elif score.rsi_signed == -1:
-            inputs.append("Adaptive RSI (counter)")
+            pairs.append("Adaptive RSI:counter")
+            spoken_names.append("Adaptive RSI counter")
         if score.trc_signed == -1:
-            inputs.append("Trend Regime (counter)")
-        if not inputs:
-            inputs.append("confluence")
+            pairs.append("Trend Regime:counter")
+            spoken_names.append("Trend Regime counter")
+        if not pairs:
+            pairs.append("confluence:—")
+            spoken_names.append("confluence")
 
-        # Stored payload: pipe-delimited GRADE|DIR|input|input|… — the AlertCard reads
-        # GRADE for the badge, drops GRADE+DIR (shown by badge + tint), and renders the
-        # input names as the body. Spoken/push text is a readable sentence.
-        message = f"{score.grade}|{score.dir_word}|" + "|".join(inputs)
-        spoken = f"{root} {score.grade} {score.dir_word} confluence — " + ", ".join(inputs)
+        # Stored payload: pipe-delimited GRADE|DIR|name:price|name:price|… — the AlertCard
+        # reads GRADE for the badge, drops GRADE+DIR (shown by badge + tint), and renders
+        # the name:price pairs as the body. Spoken/push text is a readable sentence.
+        message = f"{score.grade}|{score.dir_word}|" + "|".join(pairs)
+        spoken = f"{root} {score.grade} {score.dir_word} confluence — " + ", ".join(spoken_names)
         metadata: dict[str, object] = {
             "detector": "CONF",
             "grade": score.grade,
@@ -329,7 +337,7 @@ class ConfluenceDetectorSubscriber:
             "conflict": score.conflict,
             "proximity_pts": cfg.proximity_pts,
             "contributing": score.contributing,
-            "inputs": inputs,
+            "inputs": pairs,
         }
 
         alert = TradeAlertRequest(

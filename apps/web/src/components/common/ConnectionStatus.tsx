@@ -307,6 +307,7 @@ function LevelsHealthTooltip({ health }: { health: AlertsHealth | null }) {
     return <p className='text-xs text-blue-200'>No level data yet</p>
   }
   const sources = Object.entries(health.levels ?? {}) as [string, DataHealthCheck][]
+  const overlays = Object.entries(health.overlays ?? {}) as [string, DataHealthCheck][]
   return (
     <div className='space-y-2.5'>
       <div className='space-y-1'>
@@ -355,6 +356,30 @@ function LevelsHealthTooltip({ health }: { health: AlertsHealth | null }) {
             )
           })}
       </div>
+      {overlays.length > 0 && (
+        <div className='border-t border-blue-500 pt-2 space-y-1'>
+          <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+            Confluence Overlays
+          </div>
+          {overlays.map(([source, check]) => (
+            <div key={source} className='flex items-center justify-between gap-3 text-xs'>
+              <div className='flex items-center gap-1.5'>
+                <StatusDot status={check.status} />
+                <span
+                  className={check.status === 'ok'
+                    ? 'text-blue-200'
+                    : check.status === 'warning'
+                    ? 'text-warning'
+                    : 'text-destructive'}
+                >
+                  {check.expected?.[0] ?? source}
+                </span>
+              </div>
+              <span className='text-blue-300/60 text-[10px] shrink-0'>{check.reason ?? '—'}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {health.warnings.length > 0 && (
         <div className='border-t border-blue-500 pt-2 space-y-0.5'>
           {health.warnings.map((w, i) => (

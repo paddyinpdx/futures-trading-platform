@@ -35,7 +35,7 @@ from constants.market import PT_TZ, RTH_CLOSE_TIME
 if TYPE_CHECKING:
     import asyncpg
 
-    from schemas.responses import AlertsHealthResponse
+    from schemas.responses import AlertsHealthResponse, DataHealthResponse
 
 from domain.types import JsonValue, LevelLookupDict, TradeAlertForBacktest, ZoneSummaryRow
 from repositories.alerts import AlertRepository
@@ -644,6 +644,8 @@ async def check_live_data_health(
         reason=zones_reason,
     )
 
+    overlays, overlay_warnings = await _check_overlay_health(repos)
+
     # Build warnings list
     warnings: list[str] = []
     for source, health in levels_health.items():
@@ -651,6 +653,7 @@ async def check_live_data_health(
             warnings.append(f"Levels ({source}): {health.reason}")
     if zones.status != "ok" and zones.reason:
         warnings.append(f"Zones: {zones.reason}")
+    warnings.extend(overlay_warnings)
 
     return AlertsHealthResponse(
         position_ticker=position_ticker,
@@ -659,8 +662,56 @@ async def check_live_data_health(
         levels=levels_health,
         conditions=conditions,
         zones=zones,
+        overlays=overlays,
         warnings=warnings,
     )
+
+
+# Confluence directional overlays — RSIDIR (Adaptive RSI) and TRCDIR (Trend Regime
+# Change) feed the native confluence engine, not the levels table. Surface their
+# freshness in the Levels-Data panel so the operator can confirm both indicators are
+# wired (added to an "Any alert() function call" alert). Advisory-only: a missing or
+# stale overlay never escalates overall_status — it only warns when the engine is
+# enabled and actually uses that overlay.
+_OVERLAY_FEEDS = [("RSIDIR", "Adaptive RSI"), ("TRCDIR", "Trend Regime")]
+
+
+async def _check_overlay_health(
+    repos: "Repositories",
+) -> "tuple[dict[str, DataHealthResponse], list[str]]":
+    from schemas.responses import DataHealthResponse
+    from services.confluence_settings import load_confluence_config
+    from utils.time import now_pt
+
+    cfg = await load_confluence_config(repos.system_settings)
+    used = {"RSIDIR": cfg.use_rsi_overlay, "TRCDIR": cfg.use_trc_overlay}
+    now = now_pt()
+
+    overlays: dict[str, DataHealthResponse] = {}
+    warnings: list[str] = []
+    for source, label in _OVERLAY_FEEDS:
+        row = await repos.directional_states.get(cfg.ticker, source)
+        if row is None:
+            overlays[source] = DataHealthResponse(
+                status="error", expected=[label], reason="No feed received"
+            )
+            if cfg.enabled and used[source]:
+                warnings.append(f"Overlay ({label}): no feed received")
+            continue
+
+        created = row["created_at"]
+        age_min = int((now - created).total_seconds() / 60)
+        direction = str(row["direction"])
+        stale = age_min > cfg.overlay_stale_min
+        overlays[source] = DataHealthResponse(
+            status="warning" if stale else "ok",
+            expected=[label],
+            last_updated=created.isoformat(),
+            stale_minutes=age_min if stale else None,
+            reason=(f"Stale {age_min}m — last {direction}" if stale else f"Live — {direction}"),
+        )
+
+    return overlays, warnings
 
 
 # =============================================================================
