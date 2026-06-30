@@ -41,6 +41,9 @@ TTS_DEFAULTS: dict[str, bool] = {
     # alert still stores and feeds PB_VMVT liveness, but is silenced for TTS and
     # hidden from the Alerts page (_HIDDEN_FROM_ALERTS_PAGE in data_availability).
     "tts_trade_alerts_vmvtreg": False,
+    # Native confluence engine "CONF" advisory alerts (level confluence + RSI/TRC
+    # overlays). Advisory only — never opens a trade.
+    "tts_confluence": True,
     # Manual TV alerts (user-set price alerts, not from indicators)
     "tts_manual_alerts": True,
     # Trade lifecycle

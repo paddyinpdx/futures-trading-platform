@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict aa3QSWaITFv02ADsZmOJjf9M3KdoQfWWaBREebjQGtbOl2bAkBVfOXzuzrEbEfy
+\restrict 6odLdmxMKJIwIlY3ebda9flunxO8qgZ4sTSOHwLrP86Hhbl0blqmfp3ZR16wIgS
 
 -- Dumped from database version 16.14
 -- Dumped by pg_dump version 16.14
@@ -325,6 +325,21 @@ ALTER SEQUENCE public.daily_closes_id_seq OWNER TO keryx;
 
 ALTER SEQUENCE public.daily_closes_id_seq OWNED BY public.daily_closes.id;
 
+
+--
+-- Name: directional_states; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.directional_states (
+    ticker text NOT NULL,
+    source text NOT NULL,
+    direction text NOT NULL,
+    timeframe text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+ALTER TABLE public.directional_states OWNER TO keryx;
 
 --
 -- Name: ematag_prime_requests; Type: TABLE; Schema: public; Owner: keryx
@@ -1386,6 +1401,14 @@ ALTER TABLE ONLY public.daily_closes
 
 
 --
+-- Name: directional_states directional_states_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.directional_states
+    ADD CONSTRAINT directional_states_pkey PRIMARY KEY (ticker, source);
+
+
+--
 -- Name: ematag_prime_requests ematag_prime_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -2310,5 +2333,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict aa3QSWaITFv02ADsZmOJjf9M3KdoQfWWaBREebjQGtbOl2bAkBVfOXzuzrEbEfy
+\unrestrict 6odLdmxMKJIwIlY3ebda9flunxO8qgZ4sTSOHwLrP86Hhbl0blqmfp3ZR16wIgS
 

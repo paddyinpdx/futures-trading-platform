@@ -29,7 +29,10 @@ export type {
 } from '../types/profile'
 export type {
   AlertsHealth,
+  ConfluenceConfig,
+  ConfluenceSources,
   DataHealthCheck,
+  DirectionalState,
   IndicatorsHealth,
   IndicatorStatus,
   MarketStatus,

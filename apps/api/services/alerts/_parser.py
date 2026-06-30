@@ -26,12 +26,17 @@ import json
 import re
 from typing import Optional, cast
 
-from constants.alert_sources import TRADE_ALERT_SOURCES, TTS_ONLY_DISPLAY_SOURCES
+from constants.alert_sources import (
+    DIRECTIONAL_STATE_SOURCES,
+    TRADE_ALERT_SOURCES,
+    TTS_ONLY_DISPLAY_SOURCES,
+)
 from domain.types import (
     GapMetadataDict,
     HTFMeanReversionMetadataDict,
     LevelPriceEntryDict,
     ParsedContextAlertResult,
+    ParsedDirectionalAlertDict,
     ParsedLevelsAlertDict,
     ParsedPriceAlertDict,
     ParsedSingleLevelAlertDict,
@@ -367,6 +372,10 @@ def parse_context_alert(
     # Price update (for trade management)
     elif alert_type == "PRICE":
         result = _parse_price_alert(ticker, remaining, message)
+
+    # Directional overlays for the confluence engine (RSIDIR, TRCDIR)
+    elif alert_type in DIRECTIONAL_STATE_SOURCES:
+        result = _parse_directional_alert(alert_type, ticker, remaining, message)
 
     else:
         log_warning(f"Skipping unknown context alert type: {alert_type}. Message: {message}")
@@ -746,6 +755,36 @@ def _parse_price_alert(
         timeframe=timeframe,
         price=price,
         source="PRICE",
+    )
+
+
+def _parse_directional_alert(
+    source: str, ticker: str, parts: list[str], message: str = ""
+) -> Optional[ParsedDirectionalAlertDict]:
+    """
+    Parse a directional-overlay alert (RSIDIR / TRCDIR) for the confluence engine.
+
+    Format: RSIDIR|MES1!|5|bull   (source | ticker | tf | dir)
+            TRCDIR|MES1!|5|bear
+    dir is bull / bear / none (case-insensitive). Stored in directional_states,
+    not the levels table.
+    """
+    if len(parts) < 2:
+        log_warning(f"Skipping invalid {source} alert: missing parts. Message: {message}")
+        return None
+
+    timeframe = parts[0].strip() or None
+    direction = parts[1].strip().lower()
+    if direction not in ("bull", "bear", "none"):
+        log_warning(f"Skipping {source} alert: bad direction {direction!r}. Message: {message}")
+        return None
+
+    return ParsedDirectionalAlertDict(
+        type="directional",
+        ticker=ticker,
+        source=source,
+        direction=direction,
+        timeframe=timeframe,
     )
 
 

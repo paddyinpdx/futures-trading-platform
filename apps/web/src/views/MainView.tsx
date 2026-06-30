@@ -12,8 +12,10 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { useEffect, useState } from 'react'
 import { Alerts } from './Alerts'
 import { Backtest } from './Backtest'
+import { Confluence } from './Confluence'
 import { Dashboard } from './Dashboard'
 import { Gaps } from './Gaps'
+import { Levels } from './Levels'
 import { TradingProfiles } from './TradingProfiles'
 import { Zones } from './Zones'
 
@@ -137,6 +139,12 @@ export function MainView() {
                   )}
                 </TabsTrigger>
                 <TabsTrigger
+                  active={activeTab === 'levels'}
+                  onClick={() => setActiveTab('levels')}
+                >
+                  Levels
+                </TabsTrigger>
+                <TabsTrigger
                   active={activeTab === 'zones'}
                   onClick={() => setActiveTab('zones')}
                 >
@@ -147,6 +155,12 @@ export function MainView() {
                   onClick={() => setActiveTab('gaps')}
                 >
                   Gaps
+                </TabsTrigger>
+                <TabsTrigger
+                  active={activeTab === 'confluence'}
+                  onClick={() => setActiveTab('confluence')}
+                >
+                  Confluence
                 </TabsTrigger>
                 <TabsTrigger
                   active={activeTab === 'profiles'}
@@ -193,8 +207,10 @@ export function MainView() {
       {activeTab === 'alerts' && <Alerts />}
       {activeTab === 'zones' && <Zones />}
       {activeTab === 'gaps' && <Gaps />}
+      {activeTab === 'levels' && <Levels />}
       {activeTab === 'backtest' && <Backtest />}
       {activeTab === 'profiles' && <TradingProfiles />}
+      {activeTab === 'confluence' && <Confluence />}
 
       <ManualTradeDialog
         open={showManualTrade}

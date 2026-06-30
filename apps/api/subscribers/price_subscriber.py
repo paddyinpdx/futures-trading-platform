@@ -1255,6 +1255,17 @@ def register_subscribers(
         )
         event_bus.subscribe("PriceUpdatedEvent", ematag_detector.handle)  # Both live and backtest
 
+    # Native confluence detector — advisory CONF notifications off the price stream.
+    # LIVE ONLY (skip_during_backtest): reads levels + directional overlays, never
+    # opens a trade (publish_event=False).
+    if get_db_pool is not None:
+        from subscribers.confluence_detector_subscriber import ConfluenceDetectorSubscriber
+
+        confluence_detector = ConfluenceDetectorSubscriber(get_db_pool=get_db_pool)
+        event_bus.subscribe(
+            "PriceUpdatedEvent", confluence_detector.handle, skip_during_backtest=True
+        )
+
     if get_trading_engine is not None:
         monitoring = TradeMonitoringSubscriber(
             get_trading_engine=get_trading_engine,

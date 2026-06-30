@@ -25,6 +25,8 @@ const TRADE_ALERT_SOURCES = new Set([
   'WYCKSWP',
   'QM',
   'TRC',
+  // Native confluence engine advisory alerts (never trades) — source-based badge.
+  'CONF',
 ])
 
 // Alert/zone TVIDs are 6, 10 (yyMMddHHmm), or 12 digits (matches the backend
@@ -162,10 +164,18 @@ export function AlertCard({ alert }: AlertCardProps) {
     // Trade alerts: use source-based badge with direction-tinted background
     if (isTradeAlert) {
       const badge = getAlertTypeBadgeClasses(alert.source, dirOrBias)
+      // CONF badge shows the confluence grade ("CONF A+"). The message is
+      // GRADE|DIR|input|input|… so the grade is the first pipe segment; the body
+      // (the input level names) renders from parts.slice(2) in the generic path.
+      let label = badge.label
+      if (alert.source?.toUpperCase() === 'CONF') {
+        const grade = (alert.message || '').split('|')[0]?.trim()
+        if (['A+', 'A', 'B+', 'B'].includes(grade)) label = `CONF ${grade}`
+      }
       return {
         badge: {
           icon: badge.icon,
-          label: badge.label,
+          label,
           color: cn(badge.bgColor, badge.textColor, badge.borderColor),
         },
         borderColor: isBullish ? 'border-l-green-500' : 'border-l-red-500',

@@ -112,3 +112,40 @@ export interface IndicatorsHealth {
   status: 'ok' | 'warning' | 'error'
   indicators: IndicatorStatus[]
 }
+
+/** One directional overlay (RSIDIR / TRCDIR) state for the confluence engine. */
+export interface DirectionalState {
+  source: string
+  direction: 'bull' | 'bear' | 'none' | null
+  timeframe: string | null
+  created_at: string | null
+}
+
+/** Which level sources feed the confluence engine. */
+export interface ConfluenceSources {
+  vpl: boolean
+  kdl: boolean
+  ma: boolean
+  rvw: boolean
+  '2dvw': boolean
+}
+
+/** GET/PUT /settings/confluence — native confluence engine config (advisory only). */
+export interface ConfluenceConfig {
+  enabled: boolean
+  ticker: string
+  proximity_pts: number
+  per_source_vote_cap: number
+  dynamic_level_max_age_min: number
+  sources: ConfluenceSources
+  grade_bplus: number
+  grade_a: number
+  grade_aplus: number
+  min_grade: 'B' | 'B+' | 'A' | 'A+'
+  alert_dir: 'Both' | 'Long only' | 'Short only'
+  cooldown_pts: number
+  use_rsi_overlay: boolean
+  use_trc_overlay: boolean
+  overlay_stale_min: number
+  push_mode: 'Off' | 'P1!' | 'P2'
+}

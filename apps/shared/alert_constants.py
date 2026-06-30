@@ -70,6 +70,18 @@ TTS_ONLY_DISPLAY_SOURCES = {
     "QM",
 }
 
+# Directional-overlay sources for the native confluence engine. NOT trade alerts
+# and NOT levels — each carries a current bull/bear/none read the engine folds into
+# a confluence grade. They carry a pipe source, so get_alert_type routes them to the
+# context (level) stream like any other non-trade source; the context handler stores
+# them in directional_states (not the levels table).
+#   RSIDIR — adaptive-rsi.pine current RSI directional bias
+#   TRCDIR — trend-regime-change.pine current regime bias
+DIRECTIONAL_STATE_SOURCES = {
+    "RSIDIR",
+    "TRCDIR",
+}
+
 # Backwards compatibility alias (will be removed in future)
 LEVEL_ALERT_SOURCES = CONTEXT_ALERT_SOURCES
 

@@ -436,36 +436,35 @@ showAvoid       = input.bool(true, "Show 'Avoid Trading' Zone (0930–1130 PT)",
 bgcolor(showAvoid and is_avoid_period ? color.new(color.red, 90) : na, title = 'Avoid Trading Zone')
 
 // ============================================================================
-// CONFLUENCE VOTE EXPORT — a DIRECTIONAL signal for the PB Confluence Detector.
-// RSI is a CONDITION source (no price levels): the level indicators say WHERE
-// (a cluster of levels at price), RSI says WHICH WAY. The export encodes the
-// reversal direction so the detector can use it as a directional filter / label:
-//   60 = no reversal condition · 61 = bullish (long) · 62 = bearish (short)
-// Bullish = oversold-band tag or a bull divergence (price LL / RSI HL); bearish =
-// overbought-band tag or a bear divergence. Strong/engulfing RSI candles optionally
-// add a (directional) event. The 60-band lets the detector flag a broken/mis-wired
-// input (out of band) vs inactive (na). Read via input.source on a 5m chart.
+// KERYX CONFLUENCE DIRECTIONAL FEED (RSIDIR) — emits this indicator's current RSI
+// bias each bar close for Keryx's native confluence engine, which folds it into a
+// confluence grade alongside the level sources. RSI is the directional input (the
+// level indicators say WHERE a cluster sits; RSI says WHICH WAY): bull = oversold
+// tag or bull divergence (price LL / RSI HL); bear = overbought tag or bear
+// divergence; none otherwise. Keryx stores the latest read per ticker and decays a
+// stale one to neutral, so emit every bar (not just on change). Replaces the old
+// confluence-detector.pine input.source "Confluence Vote" plot.
+//   Payload: RSIDIR|<ticker>|<tf>|<bull|bear|none>
 // ============================================================================
-grp_cv = 'Confluence Vote Export'
-var int cv_base = 60
-cv_on_band   = input.bool(true, 'Signal: RSI in OB/OS reversal band', group = grp_cv,
-     tooltip = "Flag a direction while the bar's RSI range has pierced the band: oversold → bullish (long), overbought → bearish (short).")
-cv_on_div    = input.bool(true, 'Signal: Recent RSI divergence', group = grp_cv,
-     tooltip = 'Flag a direction for a few bars after a regular bull/bear RSI–price divergence (uses the Divergence settings above, incl. the optional from-extreme-only gate).')
-cv_evt_hold  = input.int(3, 'Divergence: hold bars', minval = 1, group = grp_cv,
+grp_cv = 'Keryx Confluence'
+cv_enabled  = input.bool(true, 'Emit RSIDIR directional feed', group = grp_cv,
+     tooltip = "Emit this indicator's current RSI bias (bull/bear/none) to Keryx each bar close for the native confluence engine. Fires via alert() — include this indicator in a 'Any alert() function call' alert.")
+cv_on_div   = input.bool(true, 'Include recent RSI divergence', group = grp_cv,
+     tooltip = 'Also flag a direction for a few bars after a regular bull/bear RSI–price divergence (uses the Divergence settings above). Off = band tag only.')
+cv_evt_hold = input.int(3, 'Divergence: hold bars', minval = 1, group = grp_cv,
      tooltip = 'How many bars a divergence keeps flagging its direction after it fires, so it lines up with price reaching the level.')
 
 // Band side is the live state; divergence is an event, latched for cv_evt_hold bars.
 // Band takes priority; otherwise the most recent still-held divergence direction.
-int cv_band_dir = (cv_on_band and isOS_OHLC) ? 1 : ((cv_on_band and isOB_OHLC) ? -1 : 0)
+int cv_band_dir = isOS_OHLC ? 1 : (isOB_OHLC ? -1 : 0)
 var int cv_last_evt = na
 var int cv_last_dir = 0
 if cv_on_div and (bullDiv or bearDiv)
     cv_last_evt := bar_index
     cv_last_dir := bullDiv ? 1 : -1
 bool cv_evt_recent = not na(cv_last_evt) and (bar_index - cv_last_evt) < cv_evt_hold
-int cv_dir = cv_band_dir != 0 ? cv_band_dir : (cv_evt_recent ? cv_last_dir : 0)
-int cv_enc = cv_dir == 1 ? 1 : (cv_dir == -1 ? 2 : 0)
-bool cv_active = bar_index > Length
-plot(cv_active ? cv_base + cv_enc : na, 'Confluence Vote', color = color.new(color.gray, 0), display = display.data_window)
+int cv_dir = cv_band_dir != 0 ? cv_band_dir : (cv_on_div and cv_evt_recent ? cv_last_dir : 0)
+string cv_dirstr = cv_dir == 1 ? 'bull' : (cv_dir == -1 ? 'bear' : 'none')
+if cv_enabled and barstate.isconfirmed
+    alert('RSIDIR|' + syminfo.ticker + '|' + timeframe.period + '|' + cv_dirstr, alert.freq_once_per_bar_close)
 

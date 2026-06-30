@@ -150,6 +150,27 @@ class ContextAlertService:
         log_debug(f"Stored {len(levels)} levels for {ticker}")
         return {"status": "ok", "type": "levels", "count": len(levels)}
 
+    async def store_directional_state(
+        self,
+        ticker: str,
+        source: str,
+        direction: str,
+        timeframe: Optional[str] = None,
+    ) -> ContextAlertResult:
+        """
+        Store a directional overlay (RSIDIR, TRCDIR) for the confluence engine.
+
+        Latest-only per (ticker, source) — the confluence engine reads the current
+        bull/bear/none read and decays a stale one to neutral. Never a level.
+        """
+        from repositories.directional_states import DirectionalStateRepository
+
+        await DirectionalStateRepository(self.db_pool).upsert(
+            ticker=ticker, source=source, direction=direction, timeframe=timeframe
+        )
+        log_debug(f"Stored {source} directional state: {ticker} {direction} (tf={timeframe})")
+        return {"status": "ok", "type": "directional", "source": source, "direction": direction}
+
     async def store_zone(
         self,
         ticker: str,

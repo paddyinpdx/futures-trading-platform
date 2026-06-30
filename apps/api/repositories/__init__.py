@@ -19,6 +19,7 @@ from .backtest_runs import BacktestRunRepository
 from .base import BaseRepository as BaseRepository  # Re-exported
 from .base import DbConnection
 from .data import DataRepository
+from .directional_states import DirectionalStateRepository
 from .events import EventRepository
 from .gaps import GapRepository
 from .levels import LevelRepository
@@ -55,6 +56,13 @@ class Repositories:
         self._ibkr_orders: Optional[IbkrOrdersRepository] = None
         self._keryx_orders: Optional[KeryxOrdersRepository] = None
         self._indicator_heartbeats: Optional[IndicatorHeartbeatsRepository] = None
+        self._directional_states: Optional[DirectionalStateRepository] = None
+
+    @property
+    def directional_states(self) -> DirectionalStateRepository:
+        if self._directional_states is None:
+            self._directional_states = DirectionalStateRepository(self.db)
+        return self._directional_states
 
     @property
     def levels(self) -> LevelRepository:

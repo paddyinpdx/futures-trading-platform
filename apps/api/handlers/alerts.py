@@ -27,6 +27,7 @@ from typing import Literal, cast
 
 from domain.types import (
     ContextAlertResult,
+    ParsedDirectionalAlertDict,
     ParsedLevelsAlertDict,
     ParsedSingleLevelAlertDict,
     ParsedZoneNewAlertDict,
@@ -223,6 +224,16 @@ async def handle_context_alert(
         )
     except Exception as e:  # noqa: BLE001 - liveness is best-effort, never block storage
         log_error(f"Liveness record failed for context {parsed.get('source')}: {e}")
+
+    # Directional overlays (RSIDIR, TRCDIR) → directional_states, not levels.
+    if parsed["type"] == "directional":
+        directional = cast(ParsedDirectionalAlertDict, parsed)
+        return await context_service.store_directional_state(
+            ticker=ticker,
+            source=source,
+            direction=directional["direction"],
+            timeframe=directional.get("timeframe"),
+        )
 
     # Handle new zone notifications (FVGNEW)
     if parsed["type"] == "zone_new":

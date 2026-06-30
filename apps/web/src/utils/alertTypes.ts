@@ -36,6 +36,10 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   // direction-driven in getAlertTypeBadgeClasses: ↗️ long / ↘️ short. The ↗️
   // here is the fallback when direction is absent.
   QM: { textColor: 'text-amber-500', icon: '↗️', label: 'QM' },
+  // Native confluence engine — advisory only (never trades). The badge label is
+  // made dynamic ("CONF {grade}") in AlertCard from the alert grade; this is the
+  // base label/icon. Direction tint comes from the bg as with the other sources.
+  CONF: { textColor: 'text-violet-500', icon: '🧩', label: 'CONF' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }

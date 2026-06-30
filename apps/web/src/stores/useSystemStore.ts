@@ -8,8 +8,10 @@ type TabType =
   | 'alerts'
   | 'zones'
   | 'gaps'
+  | 'levels'
   | 'backtest'
   | 'profiles'
+  | 'confluence'
 
 interface Gap {
   ticker: string

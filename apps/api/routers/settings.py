@@ -8,7 +8,9 @@ Settings persist to the database (system_settings table).
 from fastapi import APIRouter, Depends, HTTPException
 
 from repositories import Repositories
+from schemas.confluence import ConfluenceConfig
 from schemas.responses import TTSSettingsResponse, TTSUpdateRequest
+from services.confluence_settings import load_confluence_config, save_confluence_config
 from services.tts_preferences import TTS_DEFAULTS, get_tts_preferences
 from utils.dependencies import get_repositories
 
@@ -44,3 +46,21 @@ async def update_tts_preferences(
         toggles = await prefs.get_all()
         return TTSSettingsResponse(toggles=toggles)
     return TTSSettingsResponse(toggles=dict(TTS_DEFAULTS))
+
+
+@router.get("/confluence")
+async def get_confluence_config(
+    repos: Repositories = Depends(get_repositories),
+) -> ConfluenceConfig:
+    """Get the native confluence engine config (advisory TTS/push only)."""
+    return await load_confluence_config(repos.system_settings)
+
+
+@router.put("/confluence")
+async def update_confluence_config(
+    config: ConfluenceConfig,
+    repos: Repositories = Depends(get_repositories),
+) -> ConfluenceConfig:
+    """Replace the confluence engine config. Body is the full validated object."""
+    await save_confluence_config(repos.system_settings, config)
+    return await load_confluence_config(repos.system_settings)

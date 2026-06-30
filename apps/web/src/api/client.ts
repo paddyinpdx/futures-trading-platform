@@ -7,8 +7,11 @@ import type {
   BacktestRun,
   BacktestRunListResponse,
   Candle,
+  ConfluenceConfig,
   DataAvailabilityResponse,
+  DirectionalState,
   IndicatorsHealth,
+  Level,
   MarketStatus,
   OrderCapacity,
   Position,
@@ -515,6 +518,30 @@ class KeryxAPI {
 
   async getIndicatorsHealth(silent = false): Promise<IndicatorsHealth> {
     return this.request('/alerts/check-indicators-health', undefined, false, silent)
+  }
+
+  async getLevels(ticker: string, date?: string): Promise<Level[]> {
+    const q = date ? `?ticker=${ticker}&date=${date}` : `?ticker=${ticker}`
+    const res = await this.request<{ items: Level[]; count: number }>(`/levels/current${q}`)
+    return res.items
+  }
+
+  async getDirectionalStates(ticker: string): Promise<DirectionalState[]> {
+    const res = await this.request<{ items: DirectionalState[]; count: number }>(
+      `/levels/directional?ticker=${ticker}`,
+    )
+    return res.items
+  }
+
+  async getConfluenceConfig(): Promise<ConfluenceConfig> {
+    return this.request('/settings/confluence')
+  }
+
+  async updateConfluenceConfig(config: ConfluenceConfig): Promise<ConfluenceConfig> {
+    return this.request('/settings/confluence', {
+      method: 'PUT',
+      body: JSON.stringify(config),
+    })
   }
 
   async getCandles(ticker: string, date: string, interval = 5): Promise<Candle[]> {

@@ -2,7 +2,13 @@ import { api } from '@/api/client'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { IBKRHealth, IndicatorsHealth, WebhookHealth } from '@/types/system'
+import type {
+  AlertsHealth,
+  DataHealthCheck,
+  IBKRHealth,
+  IndicatorsHealth,
+  WebhookHealth,
+} from '@/types/system'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -288,6 +294,78 @@ function IndicatorsHealthTooltip(
   )
 }
 
+const LEVEL_SOURCE_LABELS: Record<string, string> = {
+  KDL: 'Key Daily Levels',
+  VPL: 'Volume Profile',
+  MA: 'Moving Averages',
+  RVW: 'Rolling VWAP',
+  '2DVW': '2-Day VWAP',
+}
+
+function LevelsHealthTooltip({ health }: { health: AlertsHealth | null }) {
+  if (!health) {
+    return <p className='text-xs text-blue-200'>No level data yet</p>
+  }
+  const sources = Object.entries(health.levels ?? {}) as [string, DataHealthCheck][]
+  return (
+    <div className='space-y-2.5'>
+      <div className='space-y-1'>
+        <div className='flex items-center justify-between'>
+          <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+            Levels Data
+          </div>
+          <span className='text-[10px] text-blue-300/60'>{health.position_ticker}</span>
+        </div>
+        {sources.length === 0
+          ? <div className='text-xs text-blue-200'>No level sources</div>
+          : sources.map(([source, check]) => {
+            const missing = check.missing ?? []
+            const stale = check.stale ?? []
+            return (
+              <div
+                key={source}
+                className='flex items-center justify-between gap-3 text-xs'
+              >
+                <div className='flex items-center gap-1.5'>
+                  <StatusDot status={check.status} />
+                  <span
+                    className={check.status === 'ok'
+                      ? 'text-blue-200'
+                      : check.status === 'warning'
+                      ? 'text-warning'
+                      : 'text-destructive'}
+                  >
+                    {LEVEL_SOURCE_LABELS[source] ?? source}
+                  </span>
+                </div>
+                <span className='text-blue-300/60 text-[10px] shrink-0'>
+                  {missing.length > 0 && (
+                    <span className='text-destructive'>missing {missing.length}</span>
+                  )}
+                  {missing.length > 0 && stale.length > 0 && ' · '}
+                  {stale.length > 0 && (
+                    <span className='text-warning'>
+                      stale {stale.length}
+                      {check.stale_minutes ? ` (${check.stale_minutes}m)` : ''}
+                    </span>
+                  )}
+                  {missing.length === 0 && stale.length === 0 && <span>ok</span>}
+                </span>
+              </div>
+            )
+          })}
+      </div>
+      {health.warnings.length > 0 && (
+        <div className='border-t border-blue-500 pt-2 space-y-0.5'>
+          {health.warnings.map((w, i) => (
+            <div key={i} className='text-[10px] text-warning'>{w}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ConnectionStatus() {
   const { connected } = useSystemStore()
   const [apiHealthy, setApiHealthy] = useState(true)
@@ -295,6 +373,7 @@ export function ConnectionStatus() {
   const [ibkrHealth, setIbkrHealth] = useState<IBKRHealth | null>(null)
   const [webhookHealth, setWebhookHealth] = useState<WebhookHealth | null>(null)
   const [indicatorsHealth, setIndicatorsHealth] = useState<IndicatorsHealth | null>(null)
+  const [levelsHealth, setLevelsHealth] = useState<AlertsHealth | null>(null)
   const prevConnected = useRef(connected)
 
   // Dismiss all error toasts when API reconnects
@@ -306,7 +385,12 @@ export function ConnectionStatus() {
   }, [connected])
 
   useEffect(() => {
+    let tick = 0
     const checkHealth = async () => {
+      // Levels health (3 DB queries) changes at session/minute cadence — fetch it
+      // only every 4th tick (~60s) while IBKR/indicator health stays at 15s.
+      const refreshLevels = tick % 4 === 0
+      tick++
       // Check IBKR health + market status (from /health endpoint)
       try {
         const status = await api.getStatus(true)
@@ -329,12 +413,21 @@ export function ConnectionStatus() {
       } catch {
         setIndicatorsHealth(null)
       }
+
+      // Levels Data — per-source level availability/freshness for the active ticker.
+      if (refreshLevels) {
+        try {
+          const lh = await api.getAlertsQualDataAvailability(true)
+          setLevelsHealth(lh)
+        } catch {
+          setLevelsHealth(null)
+        }
+      }
     }
 
     // Check immediately
     checkHealth()
 
-    // Check every 60 seconds
     const interval = setInterval(checkHealth, 15000)
 
     return () => clearInterval(interval)
@@ -451,6 +544,34 @@ export function ConnectionStatus() {
             className='w-80 p-3 bg-blue-600 text-white border-blue-700'
           >
             <IndicatorsHealthTooltip health={indicatorsHealth} />
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+
+      {/* Levels Data — per-source level availability/freshness */}
+      <TooltipProvider delayDuration={200}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className='flex items-center gap-2 cursor-default'>
+              <div
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  !levelsHealth && 'bg-muted',
+                  levelsHealth?.overall_status === 'ok' && 'bg-success animate-pulse',
+                  levelsHealth?.overall_status === 'warning' && 'bg-warning',
+                  levelsHealth?.overall_status === 'degraded' && 'bg-degraded',
+                  levelsHealth?.overall_status === 'error' && 'bg-destructive',
+                )}
+              />
+              <span className='text-xs text-muted-foreground'>Levels Data</span>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent
+            side='bottom'
+            align='end'
+            className='w-80 p-3 bg-blue-600 text-white border-blue-700'
+          >
+            <LevelsHealthTooltip health={levelsHealth} />
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>

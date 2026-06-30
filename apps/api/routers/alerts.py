@@ -383,6 +383,10 @@ _ALWAYS_SHOWN_PAIRS = {
     # the sole "trend regime change" voice and takes its Alerts-page slot. VMVTREG
     # alerts still store but no longer surface here.
     ("TRC", "MNQ"),
+    # CONF — native confluence engine advisory alerts (publish_event=False, never
+    # qualifies). Always shown so the operator sees A+ setups regardless of profile.
+    ("CONF", "MES"),
+    ("CONF", "MNQ"),
 }
 
 

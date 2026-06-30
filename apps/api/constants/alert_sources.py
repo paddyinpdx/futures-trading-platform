@@ -48,3 +48,17 @@ TTS_ONLY_DISPLAY_SOURCES: frozenset[str] = frozenset(
         "QM",
     }
 )
+
+# Directional-overlay sources for the native confluence engine. NOT trade alerts
+# and NOT levels — each carries a current bull/bear/none read that the engine folds
+# into a confluence grade. Routed to the context (level) stream like other non-trade
+# pipe sources; the context parser/handler store them in directional_states rather
+# than the levels table. Mirror of the same set in apps/shared/alert_constants.py.
+#   RSIDIR — adaptive-rsi.pine current RSI directional bias
+#   TRCDIR — trend-regime-change.pine current regime bias
+DIRECTIONAL_STATE_SOURCES: frozenset[str] = frozenset(
+    {
+        "RSIDIR",
+        "TRCDIR",
+    }
+)

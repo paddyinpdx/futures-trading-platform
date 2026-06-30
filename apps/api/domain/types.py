@@ -706,6 +706,21 @@ class ParsedPriceAlertDict(TypedDict):
     source: str  # "PRICE"
 
 
+class ParsedDirectionalAlertDict(TypedDict):
+    """
+    Output of _parse_directional_alert() for RSIDIR / TRCDIR alerts.
+
+    Directional overlay state for the confluence engine — not a level. type is
+    always "directional"; direction is bull/bear/none.
+    """
+
+    type: str  # "directional"
+    ticker: str
+    source: str  # "RSIDIR" | "TRCDIR"
+    direction: str  # "bull" | "bear" | "none"
+    timeframe: str | None
+
+
 # Union of all possible context alert return types
 ParsedContextAlertResult = Union[
     ParsedLevelsAlertDict,
@@ -714,7 +729,18 @@ ParsedContextAlertResult = Union[
     ParsedZoneFillAlertDict,
     ParsedSingleLevelAlertDict,
     ParsedPriceAlertDict,
+    ParsedDirectionalAlertDict,
 ]
+
+
+class DirectionalStateRow(TypedDict):
+    """Raw database row from the directional_states table."""
+
+    ticker: str
+    source: str
+    direction: str
+    timeframe: str | None
+    created_at: datetime
 
 
 class TradeAlertRow(TypedDict, total=False):
@@ -1710,6 +1736,10 @@ class ContextAlertResult(TypedDict, total=False):
     # Market conditions
     ticker: str  # ticker symbol
     opinion: int  # opinion score
+
+    # Directional overlay (store_directional_state)
+    source: str  # directional source (RSIDIR, TRCDIR)
+    direction: str  # bull / bear / none
 
     # Error/edge case fields
     message: str  # error message
