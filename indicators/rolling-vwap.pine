@@ -1,5 +1,5 @@
 //@version=6
-indicator("PB Rolling VWAP", overlay=true)
+indicator("PB Rolling VWAP", overlay=true, max_labels_count=500, max_lines_count=500, max_boxes_count=200)
 
 import algotraderdev/polylineplus/1 as pp
 import paddyinpdx/PBUtilsLib/111 as utils
@@ -666,3 +666,330 @@ if daily_levels_ready and barstate.isconfirmed
                 array.set(lvl_armed, i, false)
             else if dist > approach_pts * 2
                 array.set(lvl_armed, i, true)
+
+// ============================================================================
+// FADE SETUP GAUGE (2σ) — a discretionary heads-up label on the candle that reaches
+// the daily-VWAP ±2σ band inside the morning window. Surfaces the three readings that
+// (in a 19-month MNQ study) separate a working −2σ fade from a continuation: the
+// opening-range (IR) volatility, whether the overnight extreme held or broke, and the
+// nearest structural support/resistance + room. GREEN = long (−2σ), RED = short (+2σ);
+// the color is DIRECTION only, the tooltip carries the read. HEADS-UP, never a gate —
+// you read the HTF and decide. Window/stats are first-hour (0700-0730 PT) and
+// IN-SAMPLE, so the lean is directional, not a verdict.
+// ============================================================================
+grp_fade = "Fade Setup Gauge (2σ)"
+input_fade_on = input.bool(true, "Show Fade Setup Label", group=grp_fade,
+     tooltip="Two-stage 💥 fade flow on the daily VWAP ±2σ band. A translucent PENDING label appears at the 07:15 close once a ±1.5σ stretch is forming; at the 07:30 close it commits to the graded label (+ entry line + reversal zone) if price actually reached ±2σ, else it clears. Green = long (−2σ), red = short (+2σ). Heads-up only; never blocks or opens a trade.")
+input_fade_window = input.session("0715-0800", "Display/clear window (PT)", group=grp_fade,
+     tooltip="The committed label, entry line and reversal zone display through this window and clear at its end (08:00). The setup is decided at fixed marks regardless of timeframe: PENDING at the 07:15 close, commit at the 07:30 close (the 0710/0725 candles on 5m, the 0714/0729 candles on 1m).")
+input_fade_tts = input.bool(true, "Send Fade TTS (pending + confirmed)", group=grp_fade,
+     tooltip="Speak a heads-up at BOTH stages: a PENDING alert at the 07:15 close when a ±1.5σ stretch is forming, and a CONFIRMED alert at the 07:30 close if price reached ±2σ. TTS-only; needs tts_manual_alerts on in Keryx.")
+input_fade_hist = input.bool(false, "Keep historical fade labels + lines", group=grp_fade,
+     tooltip="Off (default): the label, entry-level line and reversal zone clear when the display window ends (08:00). On: kept for review — the line freezes at 08:00 and they stay on the chart.")
+input_fade_zone = input.bool(true, "Shade reversal zone (2σ–3σ)", group=grp_fade,
+     tooltip="Shade the −2σ→−3σ band below a long (or +2σ→+3σ above a short) — the area price is likely to bottom/top and reverse in. Clears with the label at window end.")
+
+fade_is_nq = str.contains(syminfo.root, "NQ")
+fade_pt_scale = fade_is_nq ? 1.0 : 0.4
+fade_ir_thin = 150.0 * fade_pt_scale
+fade_ir_wide = 250.0 * fade_pt_scale
+
+// Opening range (06:30–07:00 PT) — the volatility gauge, frozen by the time the window opens.
+fade_ir_in = not na(time(timeframe.period, "0630-0700", time_zone))
+var float fade_ir_hi = na
+var float fade_ir_lo = na
+if fade_ir_in and not fade_ir_in[1]
+    fade_ir_hi := high
+    fade_ir_lo := low
+else if fade_ir_in
+    fade_ir_hi := math.max(fade_ir_hi, high)
+    fade_ir_lo := math.min(fade_ir_lo, low)
+fade_ir = (not na(fade_ir_hi) and not na(fade_ir_lo)) ? fade_ir_hi - fade_ir_lo : na
+
+// Overnight extreme (prior 13:00 → 06:30 PT) — completed by the time the window opens.
+fade_on_in = not na(time(timeframe.period, "1300-0630", time_zone))
+var float fade_on_hi = na
+var float fade_on_lo = na
+if fade_on_in and not fade_on_in[1]
+    fade_on_hi := high
+    fade_on_lo := low
+else if fade_on_in
+    fade_on_hi := math.max(fade_on_hi, high)
+    fade_on_lo := math.min(fade_on_lo, low)
+
+// Prior RTH (06:30–13:00 PT) high/low/close — the structural support/resistance set.
+fade_rth_in = not na(time(timeframe.period, "0630-1300", time_zone))
+var float fade_rth_hi = na
+var float fade_rth_lo = na
+var float fade_rth_cl = na
+var float fade_pdh = na
+var float fade_pdl = na
+var float fade_pdc = na
+if fade_rth_in and not fade_rth_in[1]
+    fade_pdh := fade_rth_hi
+    fade_pdl := fade_rth_lo
+    fade_pdc := fade_rth_cl
+    fade_rth_hi := high
+    fade_rth_lo := low
+    fade_rth_cl := close
+else if fade_rth_in
+    fade_rth_hi := math.max(fade_rth_hi, high)
+    fade_rth_lo := math.min(fade_rth_lo, low)
+    fade_rth_cl := close
+
+// 2σ / 1.5σ / 1σ band prices straight off the vol-weighted σ (independent of the
+// display-label multipliers, so the gauge is always true 2σ).
+fade_have_sig = not na(price_1d_vwap) and not na(dev_sd_1d)
+fade_lo2  = fade_have_sig ? price_1d_vwap - 2.0 * dev_sd_1d : na
+fade_up2  = fade_have_sig ? price_1d_vwap + 2.0 * dev_sd_1d : na
+fade_lo3  = fade_have_sig ? price_1d_vwap - 3.0 * dev_sd_1d : na
+fade_up3  = fade_have_sig ? price_1d_vwap + 3.0 * dev_sd_1d : na
+fade_lo15 = fade_have_sig ? price_1d_vwap - 1.5 * dev_sd_1d : na
+fade_up15 = fade_have_sig ? price_1d_vwap + 1.5 * dev_sd_1d : na
+
+fade_in_window = not na(time(timeframe.period, input_fade_window, time_zone))
+
+// Nearest level on the protective side (support for a long / resistance for a short)
+// from {PDH, PDL, settlement, ON hi, ON lo}; na = open air (no level that side).
+f_fade_room(bool isLong, float px, float l1, float l2, float l3, float l4, float l5) =>
+    float best = na
+    arr = array.from(l1, l2, l3, l4, l5)
+    for i = 0 to array.size(arr) - 1
+        float lvl = array.get(arr, i)
+        if not na(lvl)
+            bool ok = isLong ? lvl <= px : lvl >= px
+            if ok
+                float dd = math.abs(px - lvl)
+                best := na(best) or dd < best ? dd : best
+    best
+
+var array<label> fade_lbls = array.new<label>()
+var array<line> fade_lns = array.new<line>()
+var array<box> fade_boxes = array.new<box>()
+
+// Build the graded read (dots + tooltip body) for a fade at a given direction/price — used by
+// both the PENDING preview and the committed label so they stay identical.
+f_fade_grade(bool isLong, float atPx) =>
+    float onLvl = isLong ? fade_on_lo : fade_on_hi
+    bool broke = not na(onLvl) and (isLong ? atPx < onLvl : atPx > onLvl)
+    float onDist = not na(onLvl) ? math.abs(atPx - onLvl) : na
+    float room = f_fade_room(isLong, atPx, fade_pdh, fade_pdl, fade_pdc, fade_on_hi, fade_on_lo)
+    string irWord = na(fade_ir) ? "n/a" : (fade_ir < fade_ir_thin ? "THIN — coin-flip" : (fade_ir >= fade_ir_wide ? "WIDE — best odds" : "normal"))
+    string irdot = na(fade_ir) ? "⚪" : (fade_ir >= fade_ir_wide ? "🟢" : (fade_ir >= fade_ir_thin ? "🟡" : "🔴"))
+    string ondot = na(onLvl) ? "⚪" : (broke ? "🔴" : "🟢")
+    int score = (na(fade_ir) ? 0 : (fade_ir >= fade_ir_wide ? 2 : (fade_ir >= fade_ir_thin ? 1 : 0))) + (broke ? 0 : 1)
+    string lean = score >= 3 ? "FAVORABLE" : (score >= 2 ? "Mixed" : "CAUTION")
+    string dirw = isLong ? "LONG −2σ" : "SHORT +2σ"
+    string roomTxt = na(room) ? "none this side — open air" : str.tostring(room, "#") + " pts away"
+    string onTxt = na(onLvl) ? "n/a" : (broke ? "BROKEN (" + str.tostring(onDist, "#") + " beyond) — less likely to fully revert" : "held (" + str.tostring(onDist, "#") + " away) — cleaner reversion odds")
+    string stopTxt = na(fade_ir) ? "n/a" : "~" + str.tostring(1.5 * fade_ir, "#") + "–" + str.tostring(2.0 * fade_ir, "#") + " pts (1.5–2×IR), wide not tight"
+    string body = "• Initial 30m Range (IR) " + irdot + ": " + (na(fade_ir) ? "n/a" : str.tostring(fade_ir, "#") + " pts") + " — " + irWord + "\n" + "• Overnight " + (isLong ? "Low" : "High") + " " + ondot + ": " + onTxt + "\n" + "• Nearest " + (isLong ? "support below" : "resistance above") + ": " + roomTxt + " (secondary — unstable read)\n" + "• Suggested stop: " + stopTxt + "\n\n" + "What matters (held in BOTH study halves): WIDE Initial Range + overnight extreme HELD. Room-to-level and slope did NOT survive out-of-sample — context only. Don't pass a violent snap-back on steepness alone."
+    [irdot, ondot, lean, dirw, body]
+
+// Two-stage fade flow at fixed wall-clock marks (TF-agnostic): a translucent PENDING label +
+// TTS at the 07:15 close (the bar closing then — 0710 on 5m, 0714 on 1m) once a ±1.5σ stretch
+// is forming, then the committed graded label + line + zone + TTS at the 07:30 close (0725 on
+// 5m, 0729 on 1m) IF price reached ±2σ during 07:00–07:30. One setup per session.
+var bool fade_committed = false
+var bool fade_hit15 = false
+var bool fade_hit2 = false
+var int fade_dir15 = 0
+var int fade_dir2 = 0
+var label fade_pending_lbl = na
+var int fade_anchor_bar = na
+var float fade_anchor_px = na
+var int fade_zone_left = na
+
+fade_tf_min = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
+fade_tmin = hour_tz * 60 + minute_tz
+fade_form_in = fade_tmin >= 420 and fade_tmin < 450
+fade_pending_eval = input_fade_on and dw_tf_ok and fade_tf_min > 0 and barstate.isconfirmed and fade_tmin == 435 - fade_tf_min
+fade_commit_eval = input_fade_on and dw_tf_ok and fade_tf_min > 0 and barstate.isconfirmed and fade_tmin == 450 - fade_tf_min
+
+if fade_rth_in and not fade_rth_in[1]
+    fade_committed := false
+    fade_hit15 := false
+    fade_hit2 := false
+    fade_dir15 := 0
+    fade_dir2 := 0
+    if not na(fade_pending_lbl)
+        label.delete(fade_pending_lbl)
+        fade_pending_lbl := na
+    fade_anchor_bar := na
+    fade_anchor_px := na
+    fade_zone_left := na
+
+if barstate.isconfirmed and fade_tmin == 420
+    fade_zone_left := bar_index
+
+// Track whether price reached ±1.5σ (subset) and ±2σ (commit) during 07:00–07:30.
+if fade_form_in and barstate.isconfirmed and fade_have_sig
+    if not na(fade_lo15) and low <= fade_lo15
+        fade_hit15 := true
+        fade_dir15 := fade_dir15 == 0 ? 1 : fade_dir15
+    if not na(fade_up15) and high >= fade_up15
+        fade_hit15 := true
+        fade_dir15 := fade_dir15 == 0 ? -1 : fade_dir15
+    if not na(fade_lo2) and low <= fade_lo2
+        fade_hit2 := true
+        fade_dir2 := fade_dir2 == 0 ? 1 : fade_dir2
+    if not na(fade_up2) and high >= fade_up2
+        fade_hit2 := true
+        fade_dir2 := fade_dir2 == 0 ? -1 : fade_dir2
+
+// PENDING preview at the 07:15 close — anchor the label at this candle, pointing right. A
+// translucent heads-up the moment a ±1.5σ stretch is in play; replaced or cleared at commit.
+if fade_pending_eval
+    fade_anchor_bar := bar_index
+    fade_anchor_px := close
+    if fade_have_sig and fade_hit15 and not fade_committed and na(fade_pending_lbl)
+        bool isLongP = fade_dir15 == 1
+        [pir, pon, plean, pdirw, pbody] = f_fade_grade(isLongP, isLongP ? fade_lo2 : fade_up2)
+        color pcol = isLongP ? color.green : color.red
+        string ptip = "⏳ PENDING " + pdirw + " — confirms at the 07:30 close if price reaches ±2σ.\n\n" + pbody
+        fade_pending_lbl := label.new(fade_anchor_bar, fade_anchor_px, "⏳ PENDING " + pdirw + "  IR" + pir + " ON" + pon, yloc = yloc.price, style = label.style_label_right, color = color.new(pcol, 55), textcolor = color.new(color.white, 25), size = size.normal, tooltip = ptip)
+        if input_fade_tts
+            alert(syminfo.root + " PENDING " + pdirw + " fade forming — " + plean + ". Confirms at 07:30 if it reaches ±2σ.", alert.freq_once_per_bar)
+
+// COMMIT at the 07:30 close — drop PENDING; if ±2σ was reached, draw the graded setup.
+if fade_commit_eval
+    if not na(fade_pending_lbl)
+        label.delete(fade_pending_lbl)
+        fade_pending_lbl := na
+    if fade_have_sig and fade_hit2 and not fade_committed
+        bool isLong = fade_dir2 == 1
+        float entryPx = isLong ? fade_lo2 : fade_up2
+        [ir_dot, on_dot, lean, dirw, body] = f_fade_grade(isLong, entryPx)
+        string tip = "💥 " + dirw + " fade @ " + str.tostring(entryPx, format.mintick) + "\n\n" + body
+        color col = isLong ? color.new(color.green, 0) : color.new(color.red, 0)
+        int abar = na(fade_anchor_bar) ? bar_index : fade_anchor_bar
+        float apx = na(fade_anchor_px) ? entryPx : fade_anchor_px
+        int lft = na(fade_zone_left) ? bar_index : fade_zone_left
+        label lb = label.new(abar, apx, "💥 " + dirw + "  IR" + ir_dot + " ON" + on_dot, yloc = yloc.price, style = label.style_label_right, color = col, textcolor = color.white, size = size.normal, tooltip = tip)
+        // Entry line + reversal zone both anchored back at the 07:00 candle so they have width
+        // immediately; the zone grows to the live edge below. Both clear/freeze at 08:00.
+        line ln = line.new(lft, entryPx, bar_index, entryPx, color = col, width = 1, extend = extend.right)
+        array.push(fade_lbls, lb)
+        array.push(fade_lns, ln)
+        if input_fade_zone and not na(fade_lo3) and not na(fade_up3)
+            float zTop = isLong ? fade_lo2 : fade_up3
+            float zBot = isLong ? fade_lo3 : fade_up2
+            color zcol = isLong ? color.lime : color.fuchsia
+            box bx = box.new(lft, zTop, bar_index, zBot, border_color = color.new(zcol, 55), border_width = 1, bgcolor = color.new(zcol, 80))
+            array.push(fade_boxes, bx)
+        if input_fade_tts
+            alert(syminfo.root + " " + dirw + " fade CONFIRMED — " + lean + ". Read IR + overnight on the label; stop ~1.5–2×IR.", alert.freq_once_per_bar)
+        fade_committed := true
+
+// Grow each active reversal-zone box to the live edge while the window is open.
+if fade_in_window and barstate.isconfirmed and array.size(fade_boxes) > 0
+    for i = 0 to array.size(fade_boxes) - 1
+        box.set_right(array.get(fade_boxes, i), bar_index)
+
+// End of the display window (08:00): clear this session's labels + entry-level lines +
+// reversal zones — or, if "Keep historical" is on, freeze the lines and leave them on the chart.
+if fade_in_window[1] and not fade_in_window and barstate.isconfirmed
+    if array.size(fade_lns) > 0
+        for i = 0 to array.size(fade_lns) - 1
+            line ln = array.get(fade_lns, i)
+            if input_fade_hist
+                line.set_extend(ln, extend.none)
+                line.set_x2(ln, bar_index)
+            else
+                line.delete(ln)
+    if not input_fade_hist and array.size(fade_lbls) > 0
+        for i = 0 to array.size(fade_lbls) - 1
+            label.delete(array.get(fade_lbls, i))
+    if not input_fade_hist and array.size(fade_boxes) > 0
+        for i = 0 to array.size(fade_boxes) - 1
+            box.delete(array.get(fade_boxes, i))
+    if not na(fade_pending_lbl)
+        label.delete(fade_pending_lbl)
+        fade_pending_lbl := na
+    array.clear(fade_lns)
+    array.clear(fade_lbls)
+    array.clear(fade_boxes)
+
+// ============================================================================
+// CONFLUENCE VOTE EXPORT — one integer for the PB Confluence Detector.
+// Plots `base + vote`; base 20 identifies this indicator so the detector can flag
+// a broken/mis-wired input (value out of the 20-band) vs inactive (na). vote = how
+// many enabled VWAP/σ levels are near price (capped), with hysteresis. The daily σ
+// bands are excluded overnight (stdev_quiet_alert), matching the approach alert.
+// D & W levels only count where they're valid (dw_tf_ok, ≤1H). Read via input.source.
+// ============================================================================
+grp_cv = "Confluence Vote Export"
+var int cv_base = 20
+cv_near_in = input.float(0.0, "Confluence: near distance (MNQ pts, 0=auto)", minval=0, group=grp_cv,
+     tooltip="How close price must be to a VWAP/σ line for it to count toward this indicator's confluence vote. 0 = auto: 12 pts NQ/MNQ, scaled ×0.4 on ES/MES. Owned per-indicator (the Confluence Detector sums the votes).")
+cv_cap = input.int(2, "Confluence: max vote", minval=1, maxval=3, group=grp_cv,
+     tooltip="Upper bound on this indicator's vote. 1 = 'I have a VWAP/σ level near price' (distinct-source confluence); 2+ lets a dense stack count for more.")
+cv_near = (cv_near_in > 0 ? cv_near_in : 12.0) * (str.contains(syminfo.root, "NQ") ? 1.0 : 0.4)
+
+cv_on_dvwap = input.bool(true, "Vote: Daily VWAP", group=grp_cv)
+cv_on_dsig  = input.bool(true, "Vote: Daily ±1σ (muted overnight)", group=grp_cv)
+cv_on_wvwap = input.bool(true, "Vote: Weekly VWAP", group=grp_cv)
+cv_on_wsig  = input.bool(true, "Vote: Weekly ±1σ", group=grp_cv)
+cv_on_mvwap = input.bool(true, "Vote: Monthly VWAP", group=grp_cv)
+cv_on_msig  = input.bool(true, "Vote: Monthly ±1σ", group=grp_cv)
+cv_on_qvwap = input.bool(false, "Vote: Quarterly VWAP + ±1σ", group=grp_cv)
+cv_on_yvwap = input.bool(false, "Vote: Yearly VWAP + ±1σ", group=grp_cv)
+
+cv_levels = array.new<float>()
+if cv_on_dvwap and dw_tf_ok and not na(price_1d_vwap)
+    cv_levels.push(price_1d_vwap)
+if cv_on_dsig and dw_tf_ok and not stdev_quiet_alert
+    if not na(price_1d_vwap_upper_dev1)
+        cv_levels.push(price_1d_vwap_upper_dev1)
+    if not na(price_1d_vwap_lower_dev1)
+        cv_levels.push(price_1d_vwap_lower_dev1)
+if cv_on_wvwap and dw_tf_ok and not na(price_weekly_vwap)
+    cv_levels.push(price_weekly_vwap)
+if cv_on_wsig and dw_tf_ok
+    if not na(weekly_vwap_upper1)
+        cv_levels.push(weekly_vwap_upper1)
+    if not na(weekly_vwap_lower1)
+        cv_levels.push(weekly_vwap_lower1)
+if cv_on_mvwap and not na(month_disp)
+    cv_levels.push(month_disp)
+if cv_on_msig
+    if not na(month_disp_u1)
+        cv_levels.push(month_disp_u1)
+    if not na(month_disp_l1)
+        cv_levels.push(month_disp_l1)
+if cv_on_qvwap
+    if not na(quarter_disp)
+        cv_levels.push(quarter_disp)
+    if not na(quarter_disp_u1)
+        cv_levels.push(quarter_disp_u1)
+    if not na(quarter_disp_l1)
+        cv_levels.push(quarter_disp_l1)
+if cv_on_yvwap
+    if not na(year_disp)
+        cv_levels.push(year_disp)
+    if not na(year_disp_u1)
+        cv_levels.push(year_disp_u1)
+    if not na(year_disp_l1)
+        cv_levels.push(year_disp_l1)
+
+float cv_min_dist = na
+float cv_near_val = na
+int cv_cnt = 0
+if cv_levels.size() > 0
+    for i = 0 to cv_levels.size() - 1
+        float lvl = cv_levels.get(i)
+        float d = math.abs(close - lvl)
+        cv_cnt += d <= cv_near ? 1 : 0
+        if na(cv_min_dist) or d < cv_min_dist
+            cv_min_dist := d
+            cv_near_val := lvl
+
+var bool cv_voting = false
+cv_voting := na(cv_min_dist) ? false : (cv_min_dist <= cv_near ? true : (cv_min_dist > cv_near * 2 ? false : cv_voting))
+int cv_vote = cv_voting ? math.max(1, math.min(cv_cnt, cv_cap)) : 0
+// Approach side in the decimal fraction: .1 = nearest level ABOVE price (approaching
+// from below → resistance test → short bias); .2 = nearest level BELOW (from above →
+// support test → long bias); .0 = none. The detector aggregates this across sources.
+int cv_appr = cv_vote > 0 and not na(cv_near_val) ? (cv_near_val > close ? 1 : 2) : 0
+bool cv_active = cv_levels.size() > 0
+plot(cv_active ? cv_base + cv_vote + cv_appr * 0.1 : na, "Confluence Vote", color = color.new(color.teal, 0), display = display.data_window)

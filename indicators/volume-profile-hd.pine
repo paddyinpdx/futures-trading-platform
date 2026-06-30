@@ -938,6 +938,12 @@ if tf_ok and not is_htf_chart and sp_levels.size() > 0
                 label.set_x(sp.lbBot, bar_index + 1)
         i -= 1
 
+// Composite HVN/LVN band centers captured for the Confluence Vote export below
+// (the bands are computed only inside the islast draw block; persist them so the
+// per-bar vote can treat each as a zone of ±comp_band_height_pts/2).
+var array<float> cv_hvn_px = array.new<float>()
+var array<float> cv_lvn_px = array.new<float>()
+
 if tf_ok and barstate.islast
     for bx in g_boxes
         box.delete(bx)
@@ -964,6 +970,8 @@ if tf_ok and barstate.islast
     // shade its dense shelves (HVN) / thin gaps (LVN) as multi-day context zones,
     // extended left across the chart. Drawn first so the profiles sit on top.
     if show_comp_bands and comp_members.size() > 0
+        cv_hvn_px.clear()
+        cv_lvn_px.clear()
         utils.VolProfile cb = utils.new_vol_profile()
         for hp in comp_members
             int np = hp.prices.size()
@@ -1004,10 +1012,16 @@ if tf_ok and barstate.islast
                     [hpr, hmg] = find_nodes(cb_tot, crc, cpmin, cbh, cmaxb * band_hvn_pct, true, node_width)
                     prune_near_levels(hpr, hmg, lvl_px, comp_band_height_pts)
                     draw_top_bands(hpr, hmg, true, comp_max_bands, col_comp_hvn, comp_band_height_pts, comp_band_height_pts * comp_band_spacing, dbg, "HVN", comp_members.size(), cmaxb, g_boxes, g_labels)
+                    for hp in hpr
+                        if not na(hp)
+                            cv_hvn_px.push(hp)
                 if comp_lvn_show
                     [lpr, lmg] = find_nodes(cb_tot, crc, cpmin, cbh, cmaxb * band_lvn_pct, false, node_width)
                     prune_near_levels(lpr, lmg, lvl_px, comp_band_height_pts)
                     draw_top_bands(lpr, lmg, false, comp_max_bands, col_comp_lvn, comp_band_height_pts, comp_band_height_pts * comp_band_spacing, dbg, "LVN", comp_members.size(), cmaxb, g_boxes, g_labels)
+                    for lp in lpr
+                        if not na(lp)
+                            cv_lvn_px.push(lp)
 
     // Composite (last N RTH) — built once, used by Composite primary mode and/or the
     // 'Composite' secondary profile.
@@ -1172,3 +1186,118 @@ if barstate.islast and not tf_ok
     if na(tf_notice)
         tf_notice := table.new(position.middle_center, 1, 1, bgcolor = color.new(color.gray, 10), frame_width = 1, frame_color = color.new(color.gray, 50))
     table.cell(tf_notice, 0, 0, "PB Volume Profile HD is for 5m and below.\nUse PB Volume Profile Levels (non-HD) on this timeframe.", text_color = color.white, text_size = size.normal)
+
+// ============================================================================
+// CONFLUENCE VOTE EXPORT — one integer for the PB Confluence Detector.
+// Plots `base + vote`; base 10 identifies this indicator so the detector can flag
+// a broken/mis-wired input (value out of the 10-band) vs inactive (na). vote = how
+// many enabled VP levels/zones are near price (capped), with hysteresis. Lines:
+// CPOC/CVAH/CVAL, developing-RTH POC/VAH/VAL, prev-RTH POC/VAH/VAL. Zones (distance
+// 0 inside): single prints, composite HVN/LVN bands. (Poor high/low deferred — no
+// persistent price/verdict to read.) Read via input.source on a 5m chart.
+// ============================================================================
+grp_cv = "Confluence Vote Export"
+var int cv_base = 10
+cv_near_in = input.float(0.0, "Confluence: near distance (MNQ pts, 0=auto)", minval=0, group=grp_cv,
+     tooltip="How close price must be to a VP level (or to a zone edge) for it to count toward this indicator's confluence vote. 0 = auto: 12 pts NQ/MNQ, scaled ×0.4 on ES/MES. Owned per-indicator (the Confluence Detector sums the votes).")
+cv_cap = input.int(1, "Confluence: max vote", minval=1, maxval=3, group=grp_cv,
+     tooltip="Upper bound on this indicator's vote. 1 = 'I have a VP level/zone near price' (distinct-source confluence); 2+ lets a dense cluster count for more.")
+cv_near = (cv_near_in > 0 ? cv_near_in : 12.0) * (str.contains(syminfo.root, "NQ") ? 1.0 : 0.4)
+cv_on_comp = input.bool(true, "Vote: Composite POC / VAH / VAL", group=grp_cv)
+cv_on_dev  = input.bool(true, "Vote: Developing RTH POC / VAH / VAL", group=grp_cv)
+cv_on_prth = input.bool(true, "Vote: Prev RTH POC / VAH / VAL", group=grp_cv)
+cv_on_hvn  = input.bool(false, "Vote: Composite HVN bands (zone)", group=grp_cv)
+cv_on_lvn  = input.bool(true, "Vote: Composite LVN bands (zone)", group=grp_cv)
+cv_on_sp   = input.bool(true, "Vote: Single-print zones", group=grp_cv)
+
+var float cv_dev_poc = na
+var float cv_dev_vah = na
+var float cv_dev_val = na
+// Only the detector reads this (on the last bar), so recompute the developing-session
+// profile only there — not on every confirmed historical bar (dev.analyze is a full
+// volume-profile pass; running it per bar was the main confluence-added cost in VP-HD).
+if tf_ok and barstate.islast
+    utils.ProfileResult cvdr = is_rth and dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : (is_on and dev_on.total_vol > 0 ? dev_on.analyze(va_pct, hvn_core_pct) : na)
+    cv_dev_poc := na(cvdr) ? na : cvdr.poc
+    cv_dev_vah := na(cvdr) ? na : cvdr.vah
+    cv_dev_val := na(cvdr) ? na : cvdr.val
+
+float cv_zhalf = comp_band_height_pts / 2.0
+float cv_min_dist = na
+float cv_near_val = na
+int cv_cnt = 0
+int cv_n_levels = 0
+
+cv_lines = array.new<float>()
+if cv_on_comp
+    if not na(comp_alert_poc)
+        cv_lines.push(comp_alert_poc)
+    if not na(comp_alert_vah)
+        cv_lines.push(comp_alert_vah)
+    if not na(comp_alert_val)
+        cv_lines.push(comp_alert_val)
+if cv_on_dev
+    if not na(cv_dev_poc)
+        cv_lines.push(cv_dev_poc)
+    if not na(cv_dev_vah)
+        cv_lines.push(cv_dev_vah)
+    if not na(cv_dev_val)
+        cv_lines.push(cv_dev_val)
+if cv_on_prth and not na(last_rth)
+    if not na(last_rth.poc)
+        cv_lines.push(last_rth.poc)
+    if not na(last_rth.vah)
+        cv_lines.push(last_rth.vah)
+    if not na(last_rth.val)
+        cv_lines.push(last_rth.val)
+if cv_lines.size() > 0
+    for i = 0 to cv_lines.size() - 1
+        float lvl = cv_lines.get(i)
+        float d = math.abs(close - lvl)
+        cv_cnt += d <= cv_near ? 1 : 0
+        if na(cv_min_dist) or d < cv_min_dist
+            cv_min_dist := d
+            cv_near_val := lvl
+    cv_n_levels += cv_lines.size()
+
+if cv_on_sp and sp_levels.size() > 0
+    for si = 0 to sp_levels.size() - 1
+        SPLevel sp = sp_levels.get(si)
+        float zlo = math.min(sp.top, sp.bot)
+        float zhi = math.max(sp.top, sp.bot)
+        float d = close >= zlo and close <= zhi ? 0.0 : math.min(math.abs(close - zlo), math.abs(close - zhi))
+        cv_cnt += d <= cv_near ? 1 : 0
+        if na(cv_min_dist) or d < cv_min_dist
+            cv_min_dist := d
+            cv_near_val := (zlo + zhi) / 2
+    cv_n_levels += sp_levels.size()
+
+if cv_on_hvn and cv_hvn_px.size() > 0
+    for hni = 0 to cv_hvn_px.size() - 1
+        float c = cv_hvn_px.get(hni)
+        float d = math.max(0.0, math.abs(close - c) - cv_zhalf)
+        cv_cnt += d <= cv_near ? 1 : 0
+        if na(cv_min_dist) or d < cv_min_dist
+            cv_min_dist := d
+            cv_near_val := c
+    cv_n_levels += cv_hvn_px.size()
+
+if cv_on_lvn and cv_lvn_px.size() > 0
+    for lni = 0 to cv_lvn_px.size() - 1
+        float c = cv_lvn_px.get(lni)
+        float d = math.max(0.0, math.abs(close - c) - cv_zhalf)
+        cv_cnt += d <= cv_near ? 1 : 0
+        if na(cv_min_dist) or d < cv_min_dist
+            cv_min_dist := d
+            cv_near_val := c
+    cv_n_levels += cv_lvn_px.size()
+
+var bool cv_voting = false
+cv_voting := na(cv_min_dist) ? false : (cv_min_dist <= cv_near ? true : (cv_min_dist > cv_near * 2 ? false : cv_voting))
+int cv_vote = cv_voting ? math.max(1, math.min(cv_cnt, cv_cap)) : 0
+// Approach side in the decimal fraction: .1 = nearest level ABOVE price (approaching
+// from below → resistance test → short bias); .2 = nearest level BELOW (from above →
+// support test → long bias); .0 = none. The detector aggregates this across sources.
+int cv_appr = cv_vote > 0 and not na(cv_near_val) ? (cv_near_val > close ? 1 : 2) : 0
+bool cv_active = tf_ok and cv_n_levels > 0
+plot(cv_active ? cv_base + cv_vote + cv_appr * 0.1 : na, "Confluence Vote", color = color.new(color.gray, 0), display = display.data_window)

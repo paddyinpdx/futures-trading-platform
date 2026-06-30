@@ -133,3 +133,30 @@ if barstate.isconfirmed and is_5m_timeframe and not na(vwap2d) and vwap2d > 0
         vwap2d_armed := false
     else if dist_2d > approach_pts * 2
         vwap2d_armed := true
+
+// ============================================================================
+// CONFLUENCE VOTE EXPORT — one integer for the PB Confluence Detector.
+// Plots `base + vote`; base 50 identifies this indicator so the detector can flag
+// a broken/mis-wired input (value out of the 50-band) vs inactive (na). vote = how
+// many of this indicator's enabled levels are near price (capped), with hysteresis
+// so it doesn't chatter at the edge. Read via input.source on a 5m chart.
+// ============================================================================
+grp_cv = "Confluence Vote Export"
+var int cv_base = 50
+cv_near_in = input.float(0.0, "Confluence: near distance (MNQ pts, 0=auto)", minval=0, group=grp_cv,
+     tooltip="How close price must be to a level for it to count toward this indicator's confluence vote. 0 = auto: 12 pts NQ/MNQ, scaled ×0.4 on ES/MES. Owned per-indicator (the Confluence Detector sums the votes).")
+cv_cap = input.int(1, "Confluence: max vote", minval=1, maxval=3, group=grp_cv,
+     tooltip="Upper bound on this indicator's vote. 1 = 'I have a level near price' (distinct-source confluence); 2+ lets a dense stack count for more.")
+cv_near = (cv_near_in > 0 ? cv_near_in : 12.0) * (str.contains(syminfo.root, "NQ") ? 1.0 : 0.4)
+
+float cv_min_dist = na(vwap2d) or vwap2d <= 0 ? na : math.abs(close - vwap2d)
+int cv_cnt = not na(cv_min_dist) and cv_min_dist <= cv_near ? 1 : 0
+var bool cv_voting = false
+cv_voting := na(cv_min_dist) ? false : (cv_min_dist <= cv_near ? true : (cv_min_dist > cv_near * 2 ? false : cv_voting))
+int cv_vote = cv_voting ? math.max(1, math.min(cv_cnt, cv_cap)) : 0
+// Approach side in the decimal fraction: .1 = nearest level ABOVE price (approaching
+// from below → resistance test → short bias); .2 = nearest level BELOW (from above →
+// support test → long bias); .0 = none. The detector aggregates this across sources.
+int cv_appr = cv_vote > 0 and not na(vwap2d) ? (vwap2d > close ? 1 : 2) : 0
+bool cv_active = show_vwaps and not na(vwap2d) and vwap2d > 0
+plot(cv_active ? cv_base + cv_vote + cv_appr * 0.1 : na, "Confluence Vote", color = color.new(color.orange, 0), display = display.data_window)
