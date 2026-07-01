@@ -740,7 +740,8 @@ function CustomRuleCard(
     },
 ) {
   const isDraft = !!onSave
-  const [open, setOpen] = useState(true)
+  // Existing custom notifications start collapsed; a new draft opens so it can be filled in.
+  const [open, setOpen] = useState(isDraft)
   return (
     <Card className={isDraft ? 'overflow-hidden ring-1 ring-emerald-500/60' : 'overflow-hidden'}>
       <div className='flex items-center gap-3 p-3 bg-muted/30'>
