@@ -117,22 +117,8 @@ log_this_bar = is_5m_timeframe ? (bar_index % 2 == 0) : true
 if barstate.isconfirmed and log_this_bar and not na(vwap2d) and vwap2d > 0
     pb_utils.log_level(use_csv_logging, "All", 0, 0, "2DVW", "2D", vwap2d, "2-Day VWAP")
 
-// ============================================================================
-// 2-DAY VWAP APPROACH ALERT (5m only) — human-readable, like RVW's VWAP approach
-// ============================================================================
-// Fire when price comes within a small distance of the 2-day VWAP; re-arm only
-// after it backs off beyond 2× that distance (hysteresis) so chop doesn't spam.
-approach_pts_input = input.float(0.0, "Approach distance (pts, 0 = auto by symbol)", minval=0, group=g2,
-     tooltip="How close price must get to the 2-day VWAP to fire an 'approaching' alert. 0 = auto: 3 pts for NQ/MNQ, 1 pt for ES/MES.")
-approach_pts = approach_pts_input > 0 ? approach_pts_input : (str.contains(syminfo.root, "NQ") ? 3.0 : 1.0)
-var bool vwap2d_armed = true
-if barstate.isconfirmed and is_5m_timeframe and not na(vwap2d) and vwap2d > 0
-    dist_2d = math.abs(close - vwap2d)
-    if dist_2d <= approach_pts and vwap2d_armed
-        alert(syminfo.root + " approaching 2-Day VWAP", alert.freq_once_per_bar)
-        vwap2d_armed := false
-    else if dist_2d > approach_pts * 2
-        vwap2d_armed := true
+// (2-Day VWAP proximity "approaching" alert moved to Keryx's native level-cross
+// notifications — this indicator now only emits the 2DVW level feed above.)
 
 // Confluence is now computed natively in Keryx from the 2DVW level webhooks — the
 // old input.source "Confluence Vote" plot (for confluence-detector.pine) was removed.

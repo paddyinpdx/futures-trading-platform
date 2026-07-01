@@ -650,41 +650,8 @@ if is_5m_timeframe and barstate.isconfirmed and not na(price_1d_vwap)
     rvwMsg += rvw_seg("rvw_y", price_yearly_vwap, yearly_vwap_upper1_sec, band_mult_safe)
     alert(rvwMsg, alert.freq_once_per_bar)
 
-// VWAP APPROACH ALERTS — alert() calls (use one "Any alert() function call" alert)
-// ============================================================================
-// Fire when price comes WITHIN a small distance of a VWAP / σ level (an
-// "approaching" heads-up) instead of on the cross itself. Each level alerts once
-// per approach and re-arms only after price backs off beyond 2× the distance
-// (hysteresis), so chop right at a line doesn't spam. The DAILY σ-level approaches
-// are muted overnight until 5am (stdev_quiet_alert); the daily VWAP and every W/M/Q/Y
-// level (VWAP line + its ±1σ band) always fire.
-// Approach distance is the same threshold the status-table proximity row uses
-// (Band Proximity Threshold, symbol-scaled), so the alert and the table stay in sync.
-approach_pts = proximity_pts
-
-daily_levels_ready = show_1d_vwap and not na(price_1d_vwap)
-
-// "+2 sigma" / "-3 sigma" / "daily VWAP" for a level's σ index.
-sigma_name(int s) => s == 0 ? "daily VWAP" : (s > 0 ? "+" : "") + str.tostring(s) + " sigma"
-
-// Level set: daily VWAP + ±1/2/3σ (muted overnight), the W/M/Q/Y VWAP lines, and the
-// W/M/Q/Y ±1σ band edges — all of the W/M/Q/Y levels always on (no overnight mute).
-lvl_prices = array.from(price_1d_vwap, price_1d_vwap_upper_dev1, price_1d_vwap_upper_dev2, price_1d_vwap_upper_dev3, price_1d_vwap_lower_dev1, price_1d_vwap_lower_dev2, price_1d_vwap_lower_dev3, price_weekly_vwap, month_disp, quarter_disp, year_disp, weekly_vwap_upper1, weekly_vwap_lower1, month_disp_u1, month_disp_l1, quarter_disp_u1, quarter_disp_l1, year_disp_u1, year_disp_l1)
-lvl_names = array.from(sigma_name(0), sigma_name(1), sigma_name(2), sigma_name(3), sigma_name(-1), sigma_name(-2), sigma_name(-3), "weekly VWAP", "monthly VWAP", "quarterly VWAP", "yearly VWAP", "weekly VWAP +1σ", "weekly VWAP -1σ", "monthly VWAP +1σ", "monthly VWAP -1σ", "quarterly VWAP +1σ", "quarterly VWAP -1σ", "yearly VWAP +1σ", "yearly VWAP -1σ")
-lvl_overnight_mute = array.from(false, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false)
-
-var lvl_armed = array.new_bool(19, true)
-if daily_levels_ready and barstate.isconfirmed
-    for i = 0 to array.size(lvl_prices) - 1
-        lvl = array.get(lvl_prices, i)
-        if not na(lvl)
-            dist = math.abs(close - lvl)
-            muted = array.get(lvl_overnight_mute, i) and stdev_quiet_alert
-            if dist <= approach_pts and array.get(lvl_armed, i) and not muted
-                alert(syminfo.root + " approaching " + array.get(lvl_names, i), alert.freq_once_per_bar)
-                array.set(lvl_armed, i, false)
-            else if dist > approach_pts * 2
-                array.set(lvl_armed, i, true)
+// (VWAP/σ proximity "approaching" alerts moved to Keryx's native level-cross
+// notifications — this indicator now only emits the RVW level feed above.)
 
 // ============================================================================
 // FADE SETUP GAUGE (2σ) — a discretionary heads-up label on the candle that reaches

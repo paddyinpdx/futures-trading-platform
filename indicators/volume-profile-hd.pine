@@ -15,7 +15,7 @@ var time_zone = "America/Los_Angeles"
 
 // ---- Composite Profile ---- (defines what "composite" MEANS — the Profiles slots below display it)
 grpCP = "Composite Profile"
-session_basis = input.string("Globex (overnight + RTH)", "Composite Session Basis", options=["RTH only", "Globex (overnight + RTH)"], group=grpCP, tooltip="The day-aggregation basis for everything COMPOSITE / multi-day — the composite profile, its HVN/LVN bands, the composite approach-alert, and the per-session level lines. RTH only = each session is the cash session (06:30–13:00 PT). Globex (overnight + RTH) = each session is the full electronic day — the overnight that leads into the cash open PLUS that RTH (≈15:00 PT prior day → 13:00 PT). Does NOT change the Current/Previous session display profiles (always RTH-by-day / ON-overnight) or the inherently-RTH reads (poor high/low, VA migration, prior-RTH levels).")
+session_basis = input.string("Globex (overnight + RTH)", "Composite Session Basis", options=["RTH only", "Globex (overnight + RTH)"], group=grpCP, tooltip="The day-aggregation basis for everything COMPOSITE / multi-day — the composite profile, its HVN/LVN bands, the composite level feed, and the per-session level lines. RTH only = each session is the cash session (06:30–13:00 PT). Globex (overnight + RTH) = each session is the full electronic day — the overnight that leads into the cash open PLUS that RTH (≈15:00 PT prior day → 13:00 PT). Does NOT change the Current/Previous session display profiles (always RTH-by-day / ON-overnight) or the inherently-RTH reads (poor high/low, VA migration, prior-RTH levels).")
 composite_count = input.int(20, "Max composite sessions", minval=1, maxval=30, group=grpCP, tooltip="Upper bound on completed sessions considered (RTH or Globex, per 'Composite Session Basis'). The 'Session VA Within %' filter auto-trims within this; this only binds when that filter is very loose or the regime has stayed coherent for more than this many sessions. (Actual reach is also bounded by how many days of 1-min history TradingView provides.)")
 composite_overlap_ref = input.string("Most recent session", "Composite overlap reference", options=["Most recent session", "Previous included session", "Running composite", "Date range"], group=grpCP, tooltip="What each older session's value area is tested against when building the composite. Most recent session = matched against WHERE PRICE IS NOW (the developing session's value area, falling back to the last completed session until today's has filled in), gathered NON-CONTIGUOUSLY — every past session within range of current value (per 'Session VA Within %') is included even across a gap, so a return to an older range re-collects that older cluster (e.g. balance → selloff → lower balance → back up = the original balance days regroup). Previous included session = compare to the next-newer kept session, walking back contiguously and stopping at the first sharp gap (a coherent recent regime that self-shortens). Running composite = compare to the value area of the composite built so far (also contiguous). Date range = ignore the 'Session VA Within %' filter entirely and merge every completed session whose date falls in the explicit [start, end] window below (still bounded by 'Max composite sessions' and TradingView's 1-min history) — eyeball the HTF chart, pick the days you want.")
 session_va_within = input.float(20, "Session VA Within %", minval=0, maxval=100, step=5, group=grpCP, tooltip="Include a session while its value area sits WITHIN this % of the reference value area's height — overlap always qualifies (gap 0), and a session separated by a gap of up to this % of the reference VA height still counts; beyond that it's excluded (so the composite self-shortens after a regime break, e.g. a selloff opens a gap wider than this). The reference is set by 'Composite overlap reference' above — in Most-recent-session mode it's literally the most recent session's value. Higher % = looser (more sessions); 0 = require actual overlap. Inert when the reference is Date range (use the [start, end] window instead).") / 100
@@ -127,10 +127,6 @@ col_comp_hvn = input.color(color.new(color.aqua, 50), "HVN band color", group=gr
 col_comp_lvn = input.color(color.new(color.gray, 50), "LVN band color", group=grpCB)
 
 grpA = "Alerts"
-alert_cur_rth = input.bool(true, "Alert: Current RTH POC / VAH / VAL", group=grpA, tooltip="Fire an 'approaching' alert when price comes within the approach distance of the developing RTH session's POC / VAH / VAL. Muted overnight (9pm–5am PT).")
-alert_prev_rth = input.bool(true, "Alert: Previous RTH POC / VAH / VAL", group=grpA, tooltip="Fire an 'approaching' alert when price comes within the approach distance of the last completed RTH session's POC / VAH / VAL. Muted overnight (9pm–5am PT).")
-alert_comp = input.bool(true, "Alert: Composite POC / VAH / VAL", group=grpA, tooltip="Fire an 'approaching' alert when price comes within the approach distance of the regime composite's POC / VAH / VAL. Muted overnight (9pm–5am PT).")
-alert_approach_input = input.float(0.0, "Approach distance (pts, 0 = auto by symbol)", minval=0, group=grpA, tooltip="How close price must get to a level to fire an 'approaching' alert. 0 = auto: 3 pts for NQ/MNQ, 1 pt for ES/MES. Re-arms after price backs off beyond 2× this distance.")
 
 grpDbg = "DEBUGGING"
 debug_logging = input.bool(false, "Debug logging (Pine Logs)", group=grpDbg, tooltip="Master switch for all Pine Logs debug output: composite-band calculations ([COMPBANDS] / [NODES]), poor-high/low session-close history ([RTHPOORHL] / [ONPOORHL]), and single prints ([RTHSP] / [ONSP]). ON sessions are stamped with their evening start date. Enable Pine Logs, then search the panel for the tag you want (e.g. ONPOOR, RTHSP).")
@@ -146,8 +142,6 @@ node_min_pts = node_min_range > 0 ? node_min_range : (str.contains(syminfo.root,
 border_min_pts = border_min_range > 0 ? border_min_range : (str.contains(syminfo.root, "NQ") ? 200.0 : 80.0)
 // Composite band height (pts). Auto: 13 NQ/MNQ, 2.6 ES/MES.
 comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (str.contains(syminfo.root, "NQ") ? 13.0 : 2.6)
-// Approach-alert distance (pts). Auto: 3 NQ/MNQ, 1 ES/MES.
-alert_approach_pts = alert_approach_input > 0 ? alert_approach_input : (str.contains(syminfo.root, "NQ") ? 3.0 : 1.0)
 // TPO box size (pts/row) for the poor-high/low 'same level' test. Auto: 5 NQ/MNQ, 1 ES/MES.
 tpo_box = tpo_box_input > 0 ? tpo_box_input : (str.contains(syminfo.root, "NQ") ? 5.0 : 1.0)
 // Min single-print section range (pts) to show. Auto: 10 NQ/MNQ, 3 ES/MES.
@@ -1370,19 +1364,10 @@ if tf_ok and show_prth and not na(prth_val)
     utils.update_label(lbl_prth_val, prth_val, "Prev RTH VAL", offset=23, line_color=col_prth_val, bold=true)
     utils.emphasize_label(lbl_prth_val, col_prth_val, color.white)
 
-// --- Approach alerts (rolling-vwap style) ---------------------------------------
-// Fire a plain-text alert() when price comes within the approach distance of a
-// profile level (POC / VAH / VAL) for any enabled set — current developing RTH,
-// last completed RTH, or the regime composite. Each level alerts once per approach
-// and re-arms only after price backs off beyond 2× the distance (hysteresis), so
-// chop right at a line doesn't spam. Plain text (no pipe) → Keryx routes it to the
-// manual TTS path. All sets muted overnight (9pm–5am PT). Confirmed bars only.
-// Fixed indices keep the per-level armed state stable: 0-2 current RTH, 3-5 previous
-// RTH, 6-8 composite; a disabled / unavailable set parks its prices at na.
-alert_quiet = hour(time, time_zone) >= 21 or hour(time, time_zone) < 5
-
+// --- Composite level cache — feeds the Keryx VPL feed below ----------------------
 // Composite levels change only at a session boundary — cache them, recomputed when a
-// new RTH completes (hist just grew), so the per-bar alert loop stays cheap.
+// new RTH completes (hist just grew), so the 5m VPL emit stays cheap. (Proximity
+// "approaching" alerts moved to Keryx's native level-cross notifications.)
 var float comp_alert_poc = na
 var float comp_alert_vah = na
 var float comp_alert_val = na
@@ -1399,24 +1384,6 @@ if is_rth_end
     comp_alert_sessions := ca_members.size()
     comp_alert_hvn1 := top_composite_node(car, comp_band_rows, comp_hvn_pct, true, node_width)
     comp_alert_lvn1 := top_composite_node(car, comp_band_rows, comp_lvn_pct, false, node_width)
-
-var array<bool> lvl_armed = array.new_bool(9, true)
-if tf_ok and barstate.isconfirmed
-    utils.ProfileResult cr_res = (alert_cur_rth and is_rth and dev.total_vol > 0) ? dev.analyze(va_pct, hvn_core_pct) : na
-    float pr_poc = (alert_prev_rth and not na(last_rth)) ? last_rth.poc : na
-    float pr_vah = (alert_prev_rth and not na(last_rth)) ? last_rth.vah : na
-    float pr_val = (alert_prev_rth and not na(last_rth)) ? last_rth.val : na
-    array<float> alvl_p = array.from(na(cr_res) ? na : cr_res.poc, na(cr_res) ? na : cr_res.vah, na(cr_res) ? na : cr_res.val, pr_poc, pr_vah, pr_val, alert_comp ? comp_alert_poc : na, alert_comp ? comp_alert_vah : na, alert_comp ? comp_alert_val : na)
-    array<string> alvl_n = array.from("current RTH POC", "current RTH VAH", "current RTH VAL", "previous RTH POC", "previous RTH VAH", "previous RTH VAL", "composite POC", "composite VAH", "composite VAL")
-    for i = 0 to 8
-        float p = alvl_p.get(i)
-        if not na(p)
-            float dist = math.abs(close - p)
-            if dist <= alert_approach_pts and lvl_armed.get(i) and not alert_quiet
-                alert(syminfo.root + " approaching " + alvl_n.get(i), alert.freq_once_per_bar)
-                lvl_armed.set(i, false)
-            else if dist > alert_approach_pts * 2
-                lvl_armed.set(i, true)
 
 // ============================================================================
 // KERYX VPL LEVEL FEED — every 5m bar close, publish the composite + current
