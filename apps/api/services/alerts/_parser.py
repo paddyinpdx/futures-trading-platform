@@ -181,19 +181,25 @@ MA_DISPLAY_NAMES = {
     "D200SMA": "Daily 200 SMA",
 }
 
-# Display names for RVW (Rolling VWAP) levels
+# Display names for RVW (Rolling VWAP) batched level keys — centerline + ±1σ bands.
+# The webhook sends the centerline (rvw_d) and the +1σ band (rvw_d_u1); the −1σ
+# band (rvw_d_l1) is mirrored in Keryx via _add_vwap_mirror_bands.
 RVW_DISPLAY_NAMES = {
-    "D": "Daily VWAP",
-    "D+1": "Daily VWAP +1σ",
-    "D+2": "Daily VWAP +2σ",
-    "D+3": "Daily VWAP +3σ",
-    "D-1": "Daily VWAP -1σ",
-    "D-2": "Daily VWAP -2σ",
-    "D-3": "Daily VWAP -3σ",
-    "W": "Weekly VWAP",
-    "M": "Monthly VWAP",
-    "Q": "Quarterly VWAP",
-    "Y": "Yearly VWAP",
+    "rvw_d": "Daily VWAP",
+    "rvw_d_u1": "Daily VWAP +1σ",
+    "rvw_d_l1": "Daily VWAP -1σ",
+    "rvw_w": "Weekly VWAP",
+    "rvw_w_u1": "Weekly VWAP +1σ",
+    "rvw_w_l1": "Weekly VWAP -1σ",
+    "rvw_m": "Monthly VWAP",
+    "rvw_m_u1": "Monthly VWAP +1σ",
+    "rvw_m_l1": "Monthly VWAP -1σ",
+    "rvw_q": "Quarterly VWAP",
+    "rvw_q_u1": "Quarterly VWAP +1σ",
+    "rvw_q_l1": "Quarterly VWAP -1σ",
+    "rvw_y": "Yearly VWAP",
+    "rvw_y_u1": "Yearly VWAP +1σ",
+    "rvw_y_l1": "Yearly VWAP -1σ",
 }
 
 # Display names for KDL (Key Daily Levels)
@@ -289,7 +295,7 @@ def parse_context_alert(
     - KDL|MES1!|sett:6050|ph:6075|...     (Key Daily Levels)
     - VPL|MES1!|poc:6045|vah:6060|val:6030 (Volume Profile Levels)
     - MA|MES1!|5m8EMA|6048.75             (Moving Average)
-    - RVW|MES1!|D|6045.25                 (Rolling VWAP)
+    - RVW|MES1!|rvw_d:6045.25|rvw_d_u1:6060|... (Rolling VWAP, batched CL + +1σ)
     - 2DVW|MES1!|6042.75                  (2-Day VWAP)
 
     Args:
@@ -361,9 +367,12 @@ def parse_context_alert(
     elif alert_type == "MA":
         result = _parse_ma_alert(ticker, remaining, message)
 
-    # Rolling VWAP (single level format)
+    # Rolling VWAP (batch key:value: centerline + +1σ per VWAP; −1σ mirrored below)
     elif alert_type == "RVW":
-        result = _parse_rvw_alert(ticker, remaining, message)
+        result = _parse_level_alert("static", ticker, remaining, level_names, source="RVW")
+        if result:
+            result["source"] = "RVW"
+            _add_vwap_mirror_bands(result["levels"], ticker)
 
     # 2-Day VWAP (single level format)
     elif alert_type == "2DVW":
@@ -445,6 +454,8 @@ def _parse_level_alert(
                 display_name = KDL_DISPLAY_NAMES.get(full_name, full_name.replace("_", " ").title())
             elif source == "VPL":
                 display_name = VPL_DISPLAY_NAMES.get(full_name, full_name.upper())
+            elif source == "RVW":
+                display_name = RVW_DISPLAY_NAMES.get(full_name, full_name.replace("_", " ").upper())
 
             # Store both price and display_name
             levels[full_name] = {"price": price, "display_name": display_name}
@@ -646,50 +657,22 @@ def _parse_ma_alert(
     )
 
 
-def _parse_rvw_alert(
-    ticker: str, parts: list[str], message: str = ""
-) -> Optional[ParsedSingleLevelAlertDict]:
+def _add_vwap_mirror_bands(levels: dict[str, LevelPriceEntryDict], ticker: str) -> None:
+    """Reflect each emitted +1σ band across its centerline to synthesize −1σ.
+
+    rolling-vwap.pine sends only the centerline (rvw_d) and the +1σ band
+    (rvw_d_u1) per VWAP; the −1σ band is exactly symmetric (2·CL − upper), so
+    Keryx mirrors it here rather than doubling the webhook payload.
     """
-    Parse RVW (Rolling VWAP) alert.
-
-    Two formats supported:
-    1. Level update: RVW|MES1!|D|6045.25
-    2. Approach alert: RVW|SPX||approaching Daily VWAP|6045
-    """
-    if len(parts) < 2:
-        log_warning(f"Skipping invalid RVW alert: missing parts. Message: {message}")
-        return None
-
-    # Check if this is an approach alert (format: ||approaching...)
-    # parts[0] will be empty string (direction field) for approach alerts
-    if parts[0] == "" or (parts[0] and "approaching" in parts[0].lower()):
-        # This is an approach alert, not a level update
-        # These are approach alerts, not level updates - skip for now
-        log_debug(f"Skipping RVW approach alert (not a level update): {message}")
-        return None
-
-    # Standard level update format
-    try:
-        period = parts[0]  # e.g., "D", "W", "M", "Q", "Y", "D+1", "D-2"
-        price = round_price_for_ticker(float(parts[1]), ticker)
-    except (ValueError, IndexError) as e:
-        log_warning(f"Skipping invalid RVW alert values: {e}. Message: {message}")
-        return None
-
-    display_name = RVW_DISPLAY_NAMES.get(period, f"{period} VWAP")
-
-    # Create safe name for storage (replace + and - for database compatibility)
-    safe_name = f"rvw_{period.lower().replace('+', 'p').replace('-', 'm')}"
-
-    return ParsedSingleLevelAlertDict(
-        type="level",
-        level_type="vwap",
-        ticker=ticker,
-        name=safe_name,
-        display_name=display_name,
-        price=price,
-        source="RVW",
-    )
+    for period in ("d", "w", "m", "q", "y"):
+        cl = levels.get(f"rvw_{period}")
+        upper = levels.get(f"rvw_{period}_u1")
+        if cl and upper:
+            name = f"rvw_{period}_l1"
+            levels[name] = {
+                "price": round_price_for_ticker(2 * cl["price"] - upper["price"], ticker),
+                "display_name": RVW_DISPLAY_NAMES.get(name),
+            }
 
 
 def _parse_2dvw_alert(

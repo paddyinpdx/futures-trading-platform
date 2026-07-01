@@ -613,9 +613,9 @@ def parse_row_by_type(
             display_name = parts[4]
             tv_alert_message = message
 
-        # RVW source: transform raw period name to canonical form
-        # Pine Script sends "M", "Q", "Y" but storage expects "rvw_m", "rvw_q", "rvw_y"
-        # Must match live parser logic in _parser.py (_parse_rvw_alert)
+        # RVW source: transform raw CSV period name to canonical storage form.
+        # The CSV log emits "D"/"W"/"M"/"Q"/"Y"; storage (and the live webhook
+        # parser) key on "rvw_d"/"rvw_w"/... so backfill and live rows collide.
         if source.upper() == "RVW":
             level_name = f"rvw_{level_name.lower().replace('+', 'p').replace('-', 'm')}"
 

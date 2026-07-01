@@ -192,10 +192,15 @@ class TestContextAlertBackwardCompat:
         assert result["type"] == "level"
         assert result["name"] == "5m8EMA"
 
-    def test_rvw_legacy(self):
-        result = parse_context_alert("RVW|MES!|D|6045.25")
+    def test_rvw_batched(self):
+        result = parse_context_alert("RVW|MES!|rvw_d:6045.25|rvw_d_u1:6060.25")
         assert result is not None
-        assert result["type"] == "level"
+        assert result["type"] == "levels"
+        assert result["source"] == "RVW"
+        assert result["levels"]["rvw_d"]["price"] == 6045.25
+        assert result["levels"]["rvw_d_u1"]["price"] == 6060.25
+        # −1σ band mirrored across the centerline: 2·6045.25 − 6060.25 = 6030.25
+        assert result["levels"]["rvw_d_l1"]["price"] == 6030.25
 
     def test_kdl_legacy(self):
         result = parse_context_alert("KDL|MES!|settlement:6050|prior_close:6045")

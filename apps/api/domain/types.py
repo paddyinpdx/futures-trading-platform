@@ -678,9 +678,10 @@ class ParsedZoneFillAlertDict(TypedDict):
 
 class ParsedSingleLevelAlertDict(TypedDict):
     """
-    Output of _parse_ma_alert(), _parse_rvw_alert(), _parse_2dvw_alert().
+    Output of _parse_ma_alert() and _parse_2dvw_alert().
 
     Contains a single level from MA/VWAP indicators. type is always "level".
+    (RVW is now batched — see _parse_level_alert + _add_vwap_mirror_bands.)
     """
 
     type: str  # "level"
