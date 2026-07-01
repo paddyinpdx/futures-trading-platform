@@ -273,6 +273,7 @@ cooldownBars  = input.int(6, 'Alert Cooldown (bars)', minval = 0, group = 'Alert
 alertBandTag  = input.bool(true, 'Alert: Band Tag (overbought / oversold)', group = 'Alerts')
 alertStrength = input.bool(true, 'Alert: Engulfing / Unusually Strong Candle', group = 'Alerts')
 strengthMult  = input.float(2.0, 'Unusually-Strong Body ≥ × Recent Avg', minval = 1.0, step = 0.1, group = 'Alerts')
+engulfLen     = input.int(1, 'Engulfing: prior candles taken out (N)', minval = 1, group = 'Alerts', tooltip = 'The engulfing bar must bracket the body extremes of the previous N RSI candles and close opposite the bar it engulfs. 1 = classic prior-bar engulfing.')
 
 alertsReady = barstate.isconfirmed and bar_index > Length
 tk = syminfo.ticker
@@ -294,33 +295,38 @@ if fireOS
     lastOSbar := bar_index
     alert(tk + ' Adaptive RSI: tagging oversold band' + p1tag(RSI_L <= 10), alert.freq_once_per_bar)
 
-// Engulfing / unusually strong — measured on the RSI candle body. Engulf = this
-// body brackets the prior body in the opposite direction (classic engulfing),
-// gated to the approach gap between the bands (see below). Strong fires anywhere
-// on the scale = body ≥ strengthMult × the prior bar's average body, so the
-// outlier doesn't dilute its own baseline.
-body    = math.abs(myRSI - RSI_O)
-avgBody = ta.sma(body, Length)
-prevUp  = myRSI[1] > RSI_O[1]
-// Engulf only counts when the RSI close sits in the "approach" gap between the
-// gray S/R band and the green/red OB/OS band — 50±Z_out (gray outer edge) out to
-// 50±OO_ins (OB/OS inner edge) — so an engulf fires as price moves into an
-// extreme, not deep inside it or back at the midline.
-inBetweenBands = (myRSI >= 50 + Z_out and myRSI <= 50 + OO_ins) or (myRSI <= 50 - Z_out and myRSI >= 50 - OO_ins)
-engulf  = inBetweenBands and math.max(myRSI, RSI_O) >= math.max(myRSI[1], RSI_O[1]) and math.min(myRSI, RSI_O) <= math.min(myRSI[1], RSI_O[1]) and isCandleUp != prevUp
-strong  = body >= strengthMult * avgBody[1]
-// Direction-matched band gate for BOTH engulf and strong: a bullish candle must have
-// closed at/above the inner (low) edge of the UPPER gray S/R band (50+Z_ins); a bearish
-// one at/below the inner (high) edge of the LOWER band (50−Z_ins). i.e. the body has
-// actually pushed out of the central body/noise zone on its own side — not a strong
-// candle sitting at the midline.
-bandSideOk = (isCandleUp and myRSI >= 50 + Z_ins) or (not isCandleUp and myRSI <= 50 - Z_ins)
+// Engulfing / unusually-strong candle — measured on the RSI candle body.
+// Engulf = this RSI body takes out (brackets) the body extremes of the previous
+// engulfLen candles AND closes opposite the bar it engulfs — the same "takes out
+// the body of the previous N candles" definition as noteworthy-candles.pine's
+// CHoCH engulf. The engulfed span must be a real body (≥ half the recent average),
+// so a doji/flat cluster can't be trivially "engulfed". Strong = body ≥
+// strengthMult × the prior bar's average body (prior avg so the outlier doesn't
+// dilute its own baseline).
+body     = math.abs(myRSI - RSI_O)
+avgBody  = ta.sma(body, Length)
+prevUp   = myRSI[1] > RSI_O[1]
+bodyTop  = math.max(myRSI, RSI_O)
+bodyBot  = math.min(myRSI, RSI_O)
+priorTop = ta.highest(bodyTop[1], engulfLen)
+priorBot = ta.lowest(bodyBot[1], engulfLen)
+engulf   = bodyTop >= priorTop and bodyBot <= priorBot and isCandleUp != prevUp and (priorTop - priorBot) >= 0.5 * avgBody[1]
+strong   = body >= strengthMult * avgBody[1]
+// Both fire only OUTSIDE the central "no-alert" body zone (between the two gray
+// S/R bands, |RSI−50| < Z_ins). Engulf is a REVERSAL, so it sides with the turn:
+// a bearish engulf must have closed at/above the UPPER gray band inner edge
+// (50+Z_ins, i.e. overbought), a bullish one at/below the LOWER edge (50−Z_ins).
+// Strong is MOMENTUM — the mirror sides (a big red push sits below the midline).
+engulfSideOk = (not isCandleUp and myRSI >= 50 + Z_ins) or (isCandleUp and myRSI <= 50 - Z_ins)
+strongSideOk = (isCandleUp and myRSI >= 50 + Z_ins) or (not isCandleUp and myRSI <= 50 - Z_ins)
+fireEngulf   = engulf and engulfSideOk
+fireStrong   = strong and strongSideOk
 var int lastStrBar = na
-fireStr = alertsReady and alertStrength and (engulf or strong) and bandSideOk and (na(lastStrBar) or bar_index - lastStrBar >= cooldownBars)
+fireStr = alertsReady and alertStrength and (fireEngulf or fireStrong) and (na(lastStrBar) or bar_index - lastStrBar >= cooldownBars)
 if fireStr
     lastStrBar := bar_index
     bodyDir = isCandleUp ? 'bullish' : 'bearish'
-    strKind = engulf and strong ? 'engulfing + strong' : engulf ? 'engulfing' : 'strong'
+    strKind = fireEngulf ? 'engulfing' : 'strong'
     alert(tk + ' Adaptive RSI: ' + bodyDir + ' ' + strKind + ' candle' + p1tag(myRSI >= 90 or myRSI <= 10), alert.freq_once_per_bar)
 
 // ─── Divergence Detection (capitulation aid) ─────────────────
@@ -357,7 +363,7 @@ f_osc_div(osc, lbL, lbR) =>
     float by1 = na
     int   bx2 = na
     float by2 = na
-    if not na(pl)
+    if not na(pl) and barstate.isconfirmed
         bbar = bar_index - lbR
         px = low[lbR]
         if debugDiv
@@ -377,7 +383,7 @@ f_osc_div(osc, lbL, lbR) =>
     float sy1 = na
     int   sx2 = na
     float sy2 = na
-    if not na(ph)
+    if not na(ph) and barstate.isconfirmed
         hbar = bar_index - lbR
         px = high[lbR]
         if debugDiv
