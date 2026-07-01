@@ -12,8 +12,8 @@ interface AlertTypeInfo {
 export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   FVGREV: { textColor: 'text-rose-500', icon: '🔷', label: 'FVGREV' },
   FVGCBO: { textColor: 'text-orange-500', icon: '🚀', label: 'FVGCBO' },
-  BBREV_CROSS_SPX: { textColor: 'text-cyan-500', icon: '⚡', label: 'BBREV_CROSS_SPX' },
-  BBREV_DIV_SPX: { textColor: 'text-teal-500', icon: '↗️', label: 'BBREV_DIV_SPX' },
+  SPX_0DTE_REV_CROSS: { textColor: 'text-cyan-500', icon: '⚡', label: 'SPX 0DTE Cross' },
+  SPX_0DTE_REV_DIV: { textColor: 'text-teal-500', icon: '↗️', label: 'SPX 0DTE Div' },
   // Single generic "noteworthy candle" heads-up from noteworthy-candles.pine. The
   // formation type rides in the payload (SUBTYPE|DIR|LABEL); AlertCard pulls the
   // spoken LABEL out of the message body to show alongside this badge.
@@ -42,10 +42,10 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }
 
-/** Check if a source is any BBREV variant. */
-export function isBBREVSource(source: string | null | undefined): boolean {
+/** Check if a source is an SPX 0DTE reversal variant (cross or divergence). */
+export function isSPX0DTESource(source: string | null | undefined): boolean {
   const upper = source?.toUpperCase() ?? ''
-  return upper === 'BBREV_CROSS_SPX' || upper === 'BBREV_DIV_SPX'
+  return upper === 'SPX_0DTE_REV_CROSS' || upper === 'SPX_0DTE_REV_DIV'
 }
 
 interface AlertTypeBadgeClasses {

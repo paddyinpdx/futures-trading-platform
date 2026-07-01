@@ -37,7 +37,7 @@ class TestTradeOpeningGuard:
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["NWC", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
+    @pytest.mark.parametrize("source", ["NWC", "SPX_0DTE_REV_CROSS", "SPX_0DTE_REV_DIV"])
     async def test_no_trade_opened(self, source):
         from subscribers.alert_subscriber import TradeOpeningSubscriber
 
@@ -81,7 +81,7 @@ class TestQualifierShortCircuit:
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["NWC", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
+    @pytest.mark.parametrize("source", ["NWC", "SPX_0DTE_REV_CROSS", "SPX_0DTE_REV_DIV"])
     async def test_tts_only_short_circuits_with_qualification_row(self, source, db):
         from subscribers.alert_subscriber import AlertQualifierSubscriber
         from tests.unit.conftest import make_profile_settings

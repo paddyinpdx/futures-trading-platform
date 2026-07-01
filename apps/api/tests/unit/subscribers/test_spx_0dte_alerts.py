@@ -1,6 +1,6 @@
 """Tests for SPX 0DTE alert handling: qualification bypass and trade opening skip.
 
-BBREV_CROSS_SPX and BBREV_DIV_SPX alerts are first-class trade alerts that qualify
+SPX_0DTE_REV_CROSS and SPX_0DTE_REV_DIV alerts are first-class trade alerts that qualify
 with action="trade" but do NOT auto-open trades (manual SPX options execution).
 """
 
@@ -17,7 +17,7 @@ from events.types import TradeAlertQualifiedEvent, TradeAlertStoredEvent
 
 
 def _make_stored_event(
-    source: str = "BBREV_CROSS_SPX",
+    source: str = "SPX_0DTE_REV_CROSS",
     direction: str = "bullish",
     price: float = 6500.0,
     ticker: str = "SPX",
@@ -35,7 +35,7 @@ def _make_stored_event(
 
 
 def _make_qualified_event(
-    source: str = "BBREV_CROSS_SPX",
+    source: str = "SPX_0DTE_REV_CROSS",
     direction: str = "bullish",
     price: float = 6500.0,
     ticker: str = "SPX",
@@ -58,12 +58,12 @@ def _make_qualified_event(
 
 
 class TestSPXAlertStorage:
-    """BBREV_CROSS_SPX and BBREV_DIV_SPX land in trade_alerts correctly. They're
+    """SPX_0DTE_REV_CROSS and SPX_0DTE_REV_DIV land in trade_alerts correctly. They're
     TTS-only (see TTS_ONLY_SOURCES) so the AlertQualifierSubscriber short-circuits
     them with trade_skip_reason='tts_only'; they never open trades."""
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
+    @pytest.mark.parametrize("source", ["SPX_0DTE_REV_CROSS", "SPX_0DTE_REV_DIV"])
     @pytest.mark.parametrize("direction", ["bullish", "bearish"])
     async def test_spx_alert_stored(self, source, direction, db):
         """SPX alerts store in trade_alerts with correct source and direction."""
@@ -92,9 +92,9 @@ class TestTradeOpeningSkip:
     """TradeOpeningSubscriber's TTS-only guard (defense-in-depth) refuses SPX sources."""
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
+    @pytest.mark.parametrize("source", ["SPX_0DTE_REV_CROSS", "SPX_0DTE_REV_DIV"])
     async def test_no_trade_opened(self, source):
-        """BBREV_CROSS_SPX/BBREV_DIV_SPX alerts should not open trades."""
+        """SPX_0DTE_REV_CROSS/SPX_0DTE_REV_DIV alerts should not open trades."""
         from subscribers.alert_subscriber import TradeOpeningSubscriber
 
         mock_engine = AsyncMock()
@@ -152,12 +152,12 @@ class TestTradeOpeningSkip:
 
 
 class TestWebhookRouting:
-    """BBREV_CROSS_SPX and BBREV_DIV_SPX are recognized as trade alert sources by the parser."""
+    """SPX_0DTE_REV_CROSS and SPX_0DTE_REV_DIV are recognized as trade alert sources by the parser."""
 
-    @pytest.mark.parametrize("source", ["BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
+    @pytest.mark.parametrize("source", ["SPX_0DTE_REV_CROSS", "SPX_0DTE_REV_DIV"])
     @pytest.mark.parametrize("direction", ["bullish", "bearish"])
     def test_parser_recognizes_source(self, source, direction):
-        """parse_trade_alert should correctly parse BBREV_CROSS_SPX/BBREV_DIV_SPX messages."""
+        """parse_trade_alert should correctly parse SPX_0DTE_REV_CROSS/SPX_0DTE_REV_DIV messages."""
         from services.alerts._parser import parse_trade_alert
 
         message = f"{source}|SPX|{direction}|BB %B crossover|6500"
@@ -169,19 +169,19 @@ class TestWebhookRouting:
         assert float(parsed["price"]) == 6500.0
 
     def test_bbrev_sources_in_handler_routing(self):
-        """BBREV_CROSS_SPX and BBREV_DIV_SPX should be in the trade alert routing list."""
+        """SPX_0DTE_REV_CROSS and SPX_0DTE_REV_DIV should be in the trade alert routing list."""
         from shared.alert_constants import TRADE_ALERT_SOURCES
 
-        assert "BBREV_CROSS_SPX" in TRADE_ALERT_SOURCES
-        assert "BBREV_DIV_SPX" in TRADE_ALERT_SOURCES
+        assert "SPX_0DTE_REV_CROSS" in TRADE_ALERT_SOURCES
+        assert "SPX_0DTE_REV_DIV" in TRADE_ALERT_SOURCES
 
     @pytest.mark.parametrize(
         "message",
         [
-            "BBREV_CROSS_SPX|SPX|bullish|BB %B crossover|6590|6590C",
-            "BBREV_CROSS_SPX|SPX|bearish|BB %B crossover|6590|6590P",
-            "BBREV_DIV_SPX|SPX|bullish|Bullish divergence|6500|6500C",
-            "BBREV_DIV_SPX|SPX|bearish|Bearish divergence|6480|6480P",
+            "SPX_0DTE_REV_CROSS|SPX|bullish|BB %B crossover|6590|6590C",
+            "SPX_0DTE_REV_CROSS|SPX|bearish|BB %B crossover|6590|6590P",
+            "SPX_0DTE_REV_DIV|SPX|bullish|Bullish divergence|6500|6500C",
+            "SPX_0DTE_REV_DIV|SPX|bearish|Bearish divergence|6480|6480P",
         ],
     )
     def test_realistic_spx_messages_route_as_trade(self, message):
@@ -200,26 +200,26 @@ class TestCSVBackfillFormat:
         "csv_msg,expected_source,expected_direction,expected_price",
         [
             (
-                "2026-03-15T10:05:00,BBREV_CROSS_SPX|SPX|bullish|BB %B crossover|6500",
-                "BBREV_CROSS_SPX",
+                "2026-03-15T10:05:00,SPX_0DTE_REV_CROSS|SPX|bullish|BB %B crossover|6500",
+                "SPX_0DTE_REV_CROSS",
                 "bullish",
                 6500.0,
             ),
             (
-                "2026-03-15T11:30:00,BBREV_CROSS_SPX|SPX|bearish|BB %B crossover|6480",
-                "BBREV_CROSS_SPX",
+                "2026-03-15T11:30:00,SPX_0DTE_REV_CROSS|SPX|bearish|BB %B crossover|6480",
+                "SPX_0DTE_REV_CROSS",
                 "bearish",
                 6480.0,
             ),
             (
-                "2026-03-15T10:10:00,BBREV_DIV_SPX|SPX|bullish|Bullish divergence|6500",
-                "BBREV_DIV_SPX",
+                "2026-03-15T10:10:00,SPX_0DTE_REV_DIV|SPX|bullish|Bullish divergence|6500",
+                "SPX_0DTE_REV_DIV",
                 "bullish",
                 6500.0,
             ),
             (
-                "2026-03-15T11:35:00,BBREV_DIV_SPX|SPX|bearish|Bearish divergence|6480",
-                "BBREV_DIV_SPX",
+                "2026-03-15T11:35:00,SPX_0DTE_REV_DIV|SPX|bearish|Bearish divergence|6480",
+                "SPX_0DTE_REV_DIV",
                 "bearish",
                 6480.0,
             ),

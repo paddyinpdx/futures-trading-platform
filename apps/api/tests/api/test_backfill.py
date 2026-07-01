@@ -570,8 +570,8 @@ class TestBackfillAllSourcePrefixes:
         sources = [
             ("FVGREV", "FVGREV,TESTALL1,bullish,6000.00,75,Demand zone reversal"),
             ("BBREV_CROSS", "BBREV_CROSS,TESTALL1,bearish,5990.00,80,Manual Reversal"),
-            ("BBREV_CROSS_SPX", "BBREV_CROSS_SPX|TESTALL1|bullish|BB %B crossover|6500"),
-            ("BBREV_DIV_SPX", "BBREV_DIV_SPX|TESTALL1|bearish|Bearish divergence|6480"),
+            ("SPX_0DTE_REV_CROSS", "SPX_0DTE_REV_CROSS|TESTALL1|bullish|BB %B crossover|6500"),
+            ("SPX_0DTE_REV_DIV", "SPX_0DTE_REV_DIV|TESTALL1|bearish|Bearish divergence|6480"),
         ]
 
         for i, (source, message) in enumerate(sources):

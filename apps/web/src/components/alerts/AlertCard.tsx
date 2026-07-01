@@ -2,7 +2,7 @@ import type { Alert } from '@/api/types'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn, toTitleCase } from '@/lib/utils'
-import { getAlertTypeBadgeClasses, isBBREVSource } from '@/utils/alertTypes'
+import { getAlertTypeBadgeClasses, isSPX0DTESource } from '@/utils/alertTypes'
 import { FileText } from 'lucide-react'
 import { useState } from 'react'
 import { QualificationTable } from './QualificationTable'
@@ -155,7 +155,7 @@ export function AlertCard({ alert }: AlertCardProps) {
 
   // For trade alerts, use the shared alert type map
   const isTradeAlert = TRADE_ALERT_SOURCES.has(alert.source?.toUpperCase?.() ?? '')
-    || isBBREVSource(alert.source)
+    || isSPX0DTESource(alert.source)
 
   // Determine alert style based on source (trade alerts) or message content (other alerts)
   const getAlertStyle = (): AlertStyle => {
@@ -430,8 +430,8 @@ export function AlertCard({ alert }: AlertCardProps) {
         if (isFvgrev && bodyParts.length > 0 && isTvidSegment(bodyParts[bodyParts.length - 1])) {
           bodyParts.pop()
         }
-        // For BBREV variants: strip direction + pattern text (both shown in badge)
-        if (isBBREVSource(alert.source) && bodyParts.length >= 2) {
+        // For SPX 0DTE variants: strip direction + pattern text (both shown in badge)
+        if (isSPX0DTESource(alert.source) && bodyParts.length >= 2) {
           bodyParts.splice(0, 2)
         }
         // For LRCTAG: bg color carries direction, price badge carries the trigger

@@ -9,8 +9,8 @@ Pure data + pure functions — no I/O, no state.
 ALERT_SOURCE_ICONS: dict[str, str] = {
     "FVGREV": "🔷",
     "NWC": "💥",
-    "BBREV_CROSS_SPX": "⚡",
-    "BBREV_DIV_SPX": "↗️",
+    "SPX_0DTE_REV_CROSS": "⚡",
+    "SPX_0DTE_REV_DIV": "↗️",
     "LRCTAG": "📐",
 }
 

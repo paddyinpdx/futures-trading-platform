@@ -51,8 +51,8 @@ const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri']
 
 const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.fvgrev', 'FVG Reversal (FVGREV)'],
-  ['trade_alerts.bbrev_cross_spx', 'SPX BBREV Cross'],
-  ['trade_alerts.bbrev_div_spx', 'SPX BBREV Divergence'],
+  ['trade_alerts.spx_0dte_rev_cross', 'SPX 0DTE Rev Cross'],
+  ['trade_alerts.spx_0dte_rev_div', 'SPX 0DTE Rev Divergence'],
   ['trade_alerts.nwc', 'Noteworthy Candle (NWC)'],
   ['trade_alerts.wyckswp', 'Wyckoff Spring/Upthrust'],
   ['trade_alerts.qm', 'Quasimodo (QM)'],

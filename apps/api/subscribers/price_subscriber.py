@@ -1000,13 +1000,13 @@ class TradeAlertTTSSubscriber:
                     )
                 announce(msg, icons="💥")
 
-            # Push notification for BBREV SPX alerts (manual trading signals)
-            if event.source in ("BBREV_CROSS_SPX", "BBREV_DIV_SPX"):
+            # Push notification for SPX 0DTE reversal alerts (manual options signals)
+            if event.source in ("SPX_0DTE_REV_CROSS", "SPX_0DTE_REV_DIV"):
                 atm = round(event.price / 5) * 5 if event.price else 0
                 cp = "C" if event.direction == "bullish" else "P"
-                sig = "CROSS" if event.source == "BBREV_CROSS_SPX" else "DIV"
+                sig = "CROSS" if event.source == "SPX_0DTE_REV_CROSS" else "DIV"
                 direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
-                title = f"SPX BBREV {sig} ({direction_label})"
+                title = f"SPX 0DTE {sig} ({direction_label})"
                 body = f"Buy {atm}{cp}"
                 await send_event_push(event_for_source(event.source), title, body)
 

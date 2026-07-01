@@ -737,7 +737,7 @@ ALERT_TYPE_TO_SOURCES = {
 # as trade-opening sources is a bug.
 #   NWC                             — noteworthy-candles.pine "noteworthy candle" heads-up
 #                                     (formation type rides in payload SUBTYPE/LABEL)
-#   BBREV_CROSS/DIV_SPX             — SPX 0DTE info alerts (manual options)
+#   SPX_0DTE_REV_CROSS/DIV          — SPX 0DTE reversal info alerts (manual options)
 #   LRCTAG                          — linreg σ-band tag (informational)
 TTS_ONLY_SOURCES: frozenset[str] = frozenset(
     {
@@ -747,8 +747,8 @@ TTS_ONLY_SOURCES: frozenset[str] = frozenset(
         # informational source only — qualifier short-circuits with "tts_only"
         # so alerts still appear and announce but never open trades.
         "BBREV_CROSS",
-        "BBREV_CROSS_SPX",
-        "BBREV_DIV_SPX",
+        "SPX_0DTE_REV_CROSS",
+        "SPX_0DTE_REV_DIV",
         "VMVTREG",
         "LRCTAG",
         "HTFPVTSWP",

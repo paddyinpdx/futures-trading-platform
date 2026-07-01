@@ -369,7 +369,7 @@ class TestAlertsSourceFilter:
 
     @pytest.mark.asyncio
     async def test_spx_0dte_pairs_always_surface(self, client, db_pool):
-        """SPX 0DTE sources (BBREV_CROSS_SPX / BBREV_DIV_SPX, SPX) are unioned
+        """SPX 0DTE sources (SPX_0DTE_REV_CROSS / SPX_0DTE_REV_DIV, SPX) are unioned
         into every profile's pair set — they bypass profile ticker filtering
         because they're cross-ticker informational alerts."""
         await db_pool.execute(
@@ -378,7 +378,7 @@ class TestAlertsSourceFilter:
             self.PROFILE_NAME,
             self.PROFILE_SETTINGS,
         )
-        spx_id = await self._make_alert(db_pool, "SPX", "BBREV_CROSS_SPX", "FILTER_TEST_SPX")
+        spx_id = await self._make_alert(db_pool, "SPX", "SPX_0DTE_REV_CROSS", "FILTER_TEST_SPX")
         try:
             response = await client.get(
                 f"alerts?alert_type=trade&limit=500&profile_name={self.PROFILE_NAME}"
@@ -387,7 +387,7 @@ class TestAlertsSourceFilter:
             ids = {a["id"] for a in response.json()["items"]}
             assert str(spx_id) in ids, (
                 f"SPX 0DTE alerts must surface regardless of profile ticker (MES profile "
-                f"should still see BBREV_CROSS_SPX/SPX alerts via the _SPX_0DTE_PAIRS "
+                f"should still see SPX_0DTE_REV_CROSS/SPX alerts via the _SPX_0DTE_PAIRS "
                 f"union); got {len(response.json()['items'])} alerts back without ours."
             )
         finally:

@@ -151,8 +151,8 @@ _SOURCE_NAMES: dict[str, str] = {
     "FVGREV": "FVG reversal",
     "BBREV_CROSS": "B B reversal",
     "BBREV_SPX": "SPX options signal",
-    "BBREV_CROSS_SPX": "SPX options crossover",
-    "BBREV_DIV_SPX": "SPX options divergence",
+    "SPX_0DTE_REV_CROSS": "SPX options crossover",
+    "SPX_0DTE_REV_DIV": "SPX options divergence",
     "LRCTAG": "channel tag",
     "HTFPVTSWP": "high timeframe pivot sweep",
 }

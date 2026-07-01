@@ -587,11 +587,11 @@ class TestBBREVCrossWebhookRouting:
 
         assert SOURCE_TO_TYPE["BBREV_CROSS"] == "trade_alerts"
 
-    def test_bbrev_cross_spx_in_backfill_routing(self):
+    def test_spx_0dte_rev_cross_in_backfill_routing(self):
         from routers.alerts_backfill import SOURCE_TO_TYPE
 
-        assert SOURCE_TO_TYPE["BBREV_CROSS_SPX"] == "trade_alerts"
-        assert SOURCE_TO_TYPE["BBREV_DIV_SPX"] == "trade_alerts"
+        assert SOURCE_TO_TYPE["SPX_0DTE_REV_CROSS"] == "trade_alerts"
+        assert SOURCE_TO_TYPE["SPX_0DTE_REV_DIV"] == "trade_alerts"
 
     @pytest.mark.parametrize(
         "message",
@@ -665,7 +665,7 @@ class TestBBREVCrossTTS:
 
 
 class TestSPXSourceRenames:
-    """SPX 0DTE sources correctly renamed to BBREV_CROSS_SPX / BBREV_DIV_SPX."""
+    """SPX 0DTE sources correctly renamed to SPX_0DTE_REV_CROSS / SPX_0DTE_REV_DIV."""
 
     def test_spx_sources_are_tts_only(self):
         """SPX 0DTE sources are TTS/push-notification only; they never open
@@ -680,8 +680,8 @@ class TestSPXSourceRenames:
         """
         from services.data_availability import TTS_ONLY_SOURCES
 
-        assert "BBREV_CROSS_SPX" in TTS_ONLY_SOURCES
-        assert "BBREV_DIV_SPX" in TTS_ONLY_SOURCES
+        assert "SPX_0DTE_REV_CROSS" in TTS_ONLY_SOURCES
+        assert "SPX_0DTE_REV_DIV" in TTS_ONLY_SOURCES
         # BBREV_CROSS is now TTS-only (was a pathway before the HTFMR work).
         assert "BBREV_CROSS" in TTS_ONLY_SOURCES
 
@@ -689,6 +689,6 @@ class TestSPXSourceRenames:
         from utils.tts_formatters import format_trade_alert_for_tts
 
         msg = format_trade_alert_for_tts(
-            "BBREV_CROSS_SPX", "SPX", "bullish", 6500.0, "BBREV_CROSS_SPX|SPX|bullish|6500"
+            "SPX_0DTE_REV_CROSS", "SPX", "bullish", 6500.0, "SPX_0DTE_REV_CROSS|SPX|bullish|6500"
         )
         assert "SPX options crossover" in msg

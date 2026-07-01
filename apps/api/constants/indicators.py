@@ -43,7 +43,7 @@ EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
     # Heartbeat emits timeframe.period = "5". pivot-tracker.pine kept the
     # structural visuals but is alert-less, so it is intentionally not tracked here.
     ("PB_PIVOT_REVERSAL", "MNQ", "5", "06:35"),
-    ("PB_DAYTRADER", "SPX", "5", "06:35"),
+    ("PB_SPX_0DTE_REV", "SPX", "5", "06:35"),
     # PB Weighted AD — zero-line cross alerts (informational). Ticker-agnostic
     # values (computed from sector ETFs), but pinned to SPX 5m (host chart) so
     # the liveness gate has a concrete (ticker, TF) to match. Zero-crosses aren't
@@ -72,8 +72,8 @@ SOURCE_TO_INDICATOR: dict[str, str] = {
     "FVGCBO": "PB_FVG",
     "LRCTAG": "PB_LRC",
     "HTFPVTSWP": "PB_PIVOT_REVERSAL",
-    "BBREV_CROSS_SPX": "PB_DAYTRADER",
-    "BBREV_DIV_SPX": "PB_DAYTRADER",
+    "SPX_0DTE_REV_CROSS": "PB_SPX_0DTE_REV",
+    "SPX_0DTE_REV_DIV": "PB_SPX_0DTE_REV",
     "ADZX": "PB_WEIGHTED_AD",
     "TRC": "PB_TREND_REGIME_CHANGE",
     "WYCKSWP": "PB_WYCKOFF_SPRING_UPTHRUST",

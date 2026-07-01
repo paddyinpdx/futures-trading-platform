@@ -1,0 +1,594 @@
+//@version=6
+indicator(title="PB SPX 0DTE Reversal", shorttitle="PB SPX 0DTE Reversals", format=format.price, precision=4, max_lines_count=500, max_labels_count=500)
+
+import paddyinpdx/PBUtilsLib/50 as utils
+
+// BB %B computed on MES1! all-session data, displayed on SPX chart.
+// Highlights crossover bars with green (call) or red (put) background
+// extending into the price pane.
+
+string TT_LENGTH  = "BB period for %B computation on MES"
+string TT_MULT    = "BB standard deviation multiplier"
+string TT_OVEREXT = "Min %B depth past boundary before crossover qualifies (e.g., 0.07 = %B must reach >= 1.07 or <= -0.07)"
+string TT_PEN     = "Min %B penetration through boundary on crossover candle (e.g., 0.08 = %B must return to >= 0.08 or <= 0.92)"
+string TT_CROSS_LOOKBACK = "Max bars since overextension peak for crossover to qualify. 0 = previous bar only (original behavior)."
+
+length  = input.int(20, "BB Length", minval=1, tooltip=TT_LENGTH)
+mult    = input.float(2.0, "StdDev", minval=0.001, maxval=50, tooltip=TT_MULT)
+overext = input.float(0.07, "Overextension", minval=0.0, maxval=0.5, step=0.01, tooltip=TT_OVEREXT)
+pen     = input.float(0.08, "Penetration", minval=0.0, maxval=0.5, step=0.01, tooltip=TT_PEN)
+cross_lookback = input.int(18, "Cross Lookback Bars", minval=0, maxval=50, step=1, tooltip=TT_CROSS_LOOKBACK)
+bbrev_hold_bars = input.int(3, "BBREV Active Hold (bars)", minval=1, maxval=50, step=1,
+     tooltip="How many bars after a BBREV cross fires the status cell stays green/red. After this, the cell goes yellow until %B tags 0.5, then gray. Default 3 = 15m on 5m chart.")
+
+// Trend Day Warning — flags strong directional trend days when BB %B mean-reversion is unreliable.
+group_trend = "Trend Day Warning"
+show_trend_warning   = input.bool(true,  "Show Trend Day Warning", group=group_trend)
+trend_anchor_hour    = input.int(21,     "VWAP Anchor Hour (PT)",  minval=0, maxval=23, group=group_trend,
+     tooltip="Hour (PT) when the 1d VWAP resets. 21 = 9pm PT = midnight ET = futures session start.")
+trend_ema_length     = input.int(8,      "EMA Length",             minval=2, maxval=200, group=group_trend)
+trend_slope_lookback = input.int(5,      "Slope Lookback (bars)",  minval=1, maxval=50, group=group_trend,
+     tooltip="EMA slope = (ema - ema[N]) / N over this many bars.")
+trend_slope_atr      = input.float(0.40, "Slope Threshold (ATR/bar)", minval=0.0, maxval=5.0, step=0.05, group=group_trend,
+     tooltip="EMA slope per bar, normalized by ATR. 0.40 means EMA must move ≥ 0.40 × ATR per bar over the slope-lookback window. Typical strong trend day: 0.30–0.50.")
+trend_atr_length     = input.int(14,     "ATR Length (slope norm)", minval=2, maxval=200, group=group_trend)
+
+// 5 DMA basis — applied to both MES and MNQ rows.
+group_5dma = "5 DMA"
+sma_5d_basis_in = input.string("RTH", "5 DMA Basis", options=["RTH", "ETH"], group=group_5dma,
+     tooltip="RTH (default): 5 × 390 min, RTH bars only — matches Brian Shannon's book methodology. ETH: 5 × 1380 min, includes overnight bars (only meaningful for futures, where ETH bars exist).")
+
+// Weighted AD — sustainability gauge for the broad market via SP500 sector ETFs.
+group_ad = "Weighted AD"
+ad_source_tf = input.timeframe("5", "Source Timeframe", group=group_ad, options=["1", "5", "15"],
+     tooltip="Timeframe used to compute the AD line. Independent of chart TF.")
+ad_div_threshold = input.float(5.0, "Divergence Threshold (%)", group=group_ad, minval=0.0, step=0.5,
+     tooltip="Min |weighted - non_weighted| as a % of |weighted| before AD Div lights up. 5% = moderate sensitivity.")
+ad_cross_lookback = input.int(6, "Zero-Cross Lookback (bars)", group=group_ad, minval=1, maxval=50,
+     tooltip="How many bars after a zero-line cross the AD 0-X cell stays lit. 6 = 30 min on 5m.")
+ad_near_zero_band = input.float(50.0, "Band Floor", group=group_ad, minval=0.0, step=1.0,
+     tooltip="Static minimum for the LEAN/COMMITTED band. The actual band auto-scales above this with today's session activity (see Relative Band %). Acts as the early-session floor before there's enough data to scale. Tuned for MES 5m (default 50).")
+ad_relative_band_pct = input.float(30.0, "Relative Band (% of session max gap)", group=group_ad, minval=0.0, maxval=100.0, step=5.0,
+     tooltip="Per ShadowTrader's 'no absolutes' rule: the band scales with today's running max |W - NW|. dynamic_band = max(floor, this% × session max). 30% means the gap has to be at least 30% of today's biggest divergence to count as COMMITTED — naturally calmer at session open and stricter as the day develops.")
+
+// CSV Logging
+group_csv = "CSV Logging"
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv)
+
+// Compute BB %B entirely in MES's context (all sessions) and return the result.
+// This ensures overnight bars feed into the BB calculation.
+f_bbr() =>
+    b = ta.sma(close, length)
+    d = mult * ta.stdev(close, length)
+    u = b + d
+    l = b - d
+    u != l ? (close - l) / (u - l) : 0.5
+
+mes_extended = ticker.modify("MES1!", session=session.extended)
+bbr_mes = request.security(mes_extended, timeframe.period, f_bbr())
+
+// Anchored VWAP at trend_anchor_hour PT (default 21 = 9pm PT = midnight ET =
+// futures session start). Matches rolling-vwap.pine's daily VWAP anchor.
+f_anchored_vwap() =>
+    is_anchor = hour(time, "America/Los_Angeles") == trend_anchor_hour and minute(time, "America/Los_Angeles") == 0
+    ta.vwap(hlc3, is_anchor)
+
+// Trend-day data: VWAP + EMA + ATR on MES extended-session for warning detection.
+f_trend_data() =>
+    [close, f_anchored_vwap(), ta.ema(close, trend_ema_length), ta.atr(trend_atr_length)]
+
+[mes_close_t, mes_vwap_t, mes_ema_t, mes_atr_t] = request.security(mes_extended, timeframe.period, f_trend_data())
+
+// SPX RTH-only BB %B (chart's own data)
+bbr_spx = f_bbr()
+
+// Crossover detection (on MES — the backtested signal source)
+// Tracks overextension peaks/troughs independently from divergence detector.
+// When cross_lookback > 0, uses a rolling window instead of just prev bar.
+var int   cross_peak_bar   = na
+var float cross_peak_bbr   = na
+var int   cross_trough_bar = na
+var float cross_trough_bbr = na
+
+if ta.change(time("D")) != 0
+    cross_peak_bar   := na
+    cross_peak_bbr   := na
+    cross_trough_bar := na
+    cross_trough_bbr := na
+
+// Track highest %B peak and lowest %B trough within lookback window
+if bbr_mes[1] >= (1.0 + overext)
+    if na(cross_peak_bbr) or bbr_mes[1] > cross_peak_bbr
+        cross_peak_bbr := bbr_mes[1]
+        cross_peak_bar := bar_index - 1
+
+if bbr_mes[1] <= (0.0 - overext)
+    if na(cross_trough_bbr) or bbr_mes[1] < cross_trough_bbr
+        cross_trough_bbr := bbr_mes[1]
+        cross_trough_bar := bar_index - 1
+
+// Expire stale peaks/troughs beyond lookback window
+if not na(cross_peak_bar) and cross_lookback > 0 and (bar_index - cross_peak_bar) > cross_lookback
+    cross_peak_bar := na
+    cross_peak_bbr := na
+if not na(cross_trough_bar) and cross_lookback > 0 and (bar_index - cross_trough_bar) > cross_lookback
+    cross_trough_bar := na
+    cross_trough_bbr := na
+
+prev_bbr    = bbr_mes[1]
+bool is_bullish = false
+bool is_bearish = false
+
+if cross_lookback == 0
+    // Original behavior: previous bar must be overextended
+    is_bullish := prev_bbr <= (0.0 - overext) and bbr_mes >= (0.0 + pen)
+    is_bearish := prev_bbr >= (1.0 + overext) and bbr_mes <= (1.0 - pen)
+else
+    // Lookback: recent peak/trough must have been overextended
+    is_bullish := not na(cross_trough_bbr) and bbr_mes >= (0.0 + pen) and bbr_mes[1] < (0.0 + pen)
+    is_bearish := not na(cross_peak_bbr) and bbr_mes <= (1.0 - pen) and bbr_mes[1] > (1.0 - pen)
+
+// Reset peak/trough after crossover fires (one signal per overextension)
+if is_bearish
+    cross_peak_bar := na
+    cross_peak_bbr := na
+if is_bullish
+    cross_trough_bar := na
+    cross_trough_bbr := na
+
+// Plot both
+plot(bbr_mes, "BB %B (MES)", color=#2962FF, linewidth=2, display = display.all - display.price_scale)
+plot(bbr_spx, "BB %B (SPX)", color=#FF9800, linewidth=1, display = display.all - display.price_scale)
+
+// Reference lines
+band1 = hline(1.0, "Overbought", color=color.new(#F23645, 50), linestyle=hline.style_dashed)
+hline(0.5, "Middle", color=color.new(#2962FF, 50))
+band0 = hline(0.0, "Oversold", color=color.new(#089981, 50), linestyle=hline.style_dashed)
+
+// Overextension thresholds
+hline(1.0 + overext, "Short Overext", color=color.new(#F23645, 70), linestyle=hline.style_dotted)
+hline(0.0 - overext, "Long Overext", color=color.new(#089981, 70), linestyle=hline.style_dotted)
+
+// Background fills
+bandTop    = hline(100, display=display.none, editable=false)
+bandBottom = hline(-100, display=display.none, editable=false)
+fill(band1, band0, title="Middle Background", color=color.new(#2962FF, 90))
+fill(bandTop, band1, title="Overbought Background", color=color.new(#F23645, 90))
+fill(band0, bandBottom, title="Oversold Background", color=color.new(#089981, 90))
+
+// Signal background — extends into price pane
+bgcolor(is_bullish ? color.new(#089981, 80) : na, title="Call Signal")
+bgcolor(is_bearish ? color.new(#F23645, 80) : na, title="Put Signal")
+
+// =========================================================================
+// Trend Day Warning
+// Strong directional trend = price above/below 1d VWAP (anchor hour) AND
+// 8 EMA slope (ATR-normalized degrees) past threshold. Mean-reversion BB%B
+// signals fight the trend in this regime, so we flag the bars.
+// =========================================================================
+trend_ema_slope     = (mes_ema_t - mes_ema_t[trend_slope_lookback]) / trend_slope_lookback
+trend_ema_slope_atr = mes_atr_t > 0 ? trend_ema_slope / mes_atr_t : 0.0
+in_rth_pt           = not na(time(timeframe.period, "0630-1300:23456", "America/Los_Angeles"))
+is_strong_up        = show_trend_warning and in_rth_pt and not na(mes_vwap_t) and mes_close_t > mes_vwap_t and trend_ema_slope_atr >  trend_slope_atr
+is_strong_down      = show_trend_warning and in_rth_pt and not na(mes_vwap_t) and mes_close_t < mes_vwap_t and trend_ema_slope_atr < -trend_slope_atr
+
+is_up_start   = is_strong_up   and not is_strong_up[1]
+is_down_start = is_strong_down and not is_strong_down[1]
+
+if is_up_start and barstate.isconfirmed
+    label.new(bar_index, 1.5, "⚠️", style=label.style_none, textcolor=color.yellow, size=size.normal,
+         tooltip="Strong UP trend. BB%B mean-reversion signals can be unreliable.\n" +
+                 "8 EMA slope: " + str.tostring(trend_ema_slope_atr, "#.##") + " ATR/bar\n" +
+                 "MES close vs 1d VWAP: +" + str.tostring(mes_close_t - mes_vwap_t, "#.##"))
+
+if is_down_start and barstate.isconfirmed
+    label.new(bar_index, -0.5, "⚠️", style=label.style_none, textcolor=color.yellow, size=size.normal,
+         tooltip="Strong DOWN trend. BB%B mean-reversion signals can be unreliable.\n" +
+                 "8 EMA slope: " + str.tostring(trend_ema_slope_atr, "#.##") + " ATR/bar\n" +
+                 "MES close vs 1d VWAP: " + str.tostring(mes_close_t - mes_vwap_t, "#.##"))
+
+bgcolor(is_strong_up   ? color.new(color.yellow, 93) : na, title="Strong Up Trend Warning")
+bgcolor(is_strong_down ? color.new(color.yellow, 93) : na, title="Strong Down Trend Warning")
+
+// Trend-day diagnostics — log slope° on every RTH 5m bar so we can calibrate
+// the threshold against real data. Enable with debug toggle. Filter by date
+// in Pine Logs (e.g., "04/30") to inspect a specific session.
+trend_debug = input.bool(false, "Debug Trend Slope", group=group_trend,
+     tooltip="Log slope°, MES close vs VWAP, and ATR on every confirmed RTH bar to Pine Logs.")
+if trend_debug and barstate.isconfirmed and in_rth_pt
+    ts = str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles")
+    aboveVwap = not na(mes_vwap_t) ? mes_close_t - mes_vwap_t : 0.0
+    log.info("TREND " + ts +
+             " | slope_atr/bar=" + str.tostring(trend_ema_slope_atr, "#.##") +
+             " | slope_pts/bar=" + str.tostring(trend_ema_slope, "#.##") +
+             " | atr=" + str.tostring(mes_atr_t, "#.##") +
+             " | mes_close=" + str.tostring(mes_close_t, "#.##") +
+             " | mes_vwap=" + str.tostring(mes_vwap_t, "#.##") +
+             " | above_vwap=" + str.tostring(aboveVwap, "#.##"))
+
+// =========================================================================
+// Divergence Detection
+// Compares consecutive %B peaks/troughs vs SPX price.
+// Only fires when the reference peak/trough is at an extreme (>1.0 or <0.0).
+// Max window limits how far from the reference a divergence endpoint can be.
+// =========================================================================
+
+show_div   = input.bool(true, "Show Divergences", group="Divergence")
+div_max_bars = input.int(18, "Max Bars from Reference", minval=4, maxval=50, group="Divergence", tooltip="90 min on 5m chart = 18 bars")
+
+// --- Peak detection: bar[1] is higher than bar[2] and bar[0] ---
+is_bbr_peak   = bbr_mes[1] >= bbr_mes and bbr_mes[1] > bbr_mes[2]
+is_bbr_trough = bbr_mes[1] <= bbr_mes and bbr_mes[1] < bbr_mes[2]
+
+// --- Daily reset ---
+is_new_day = ta.change(time("D")) != 0
+
+// --- Bearish divergence: %B peaks descending, SPX highs ascending ---
+var int   ref_peak_bar        = na
+var float ref_peak_bbr        = na
+var float ref_peak_price      = na
+var line  bear_div_line       = na
+
+bear_div = false
+
+if is_new_day
+    ref_peak_bar   := na
+    ref_peak_bbr   := na
+    ref_peak_price := na
+    bear_div_line  := na
+
+if is_bbr_peak
+    curr_peak_bbr   = bbr_mes[1]
+    curr_peak_price = high[1]
+    curr_peak_bar   = bar_index - 1
+    bars_from_ref   = not na(ref_peak_bar) ? curr_peak_bar - ref_peak_bar : 0
+    if show_div and na(bear_div_line) and not na(ref_peak_bbr) and ref_peak_bbr > 1.0 and curr_peak_bbr < ref_peak_bbr and curr_peak_price > ref_peak_price and bars_from_ref <= div_max_bars
+        bear_div := true
+        slope_per_bar = (curr_peak_bbr - ref_peak_bbr) / bars_from_ref
+        bear_div_line := line.new(ref_peak_bar, ref_peak_bbr, curr_peak_bar + 3, curr_peak_bbr + slope_per_bar * 3, color=color.red, width=2)
+    else if na(bear_div_line) and (na(ref_peak_bbr) or curr_peak_bbr >= ref_peak_bbr)
+        ref_peak_bar   := curr_peak_bar
+        ref_peak_bbr   := curr_peak_bbr
+        ref_peak_price := high[1]
+
+
+// --- Bullish divergence: %B troughs ascending, SPX lows descending ---
+var int   ref_trough_bar        = na
+var float ref_trough_bbr        = na
+var float ref_trough_price      = na
+var line  bull_div_line         = na
+
+bull_div = false
+
+if is_new_day
+    ref_trough_bar   := na
+    ref_trough_bbr   := na
+    ref_trough_price := na
+    bull_div_line    := na
+
+if is_bbr_trough
+    curr_trough_bbr   = bbr_mes[1]
+    curr_trough_price = low[1]
+    curr_trough_bar   = bar_index - 1
+    bars_from_ref     = not na(ref_trough_bar) ? curr_trough_bar - ref_trough_bar : 0
+    if show_div and na(bull_div_line) and not na(ref_trough_bbr) and ref_trough_bbr < 0.0 and curr_trough_bbr > ref_trough_bbr and curr_trough_price < ref_trough_price and bars_from_ref <= div_max_bars
+        bull_div := true
+        slope_per_bar = (curr_trough_bbr - ref_trough_bbr) / bars_from_ref
+        bull_div_line := line.new(ref_trough_bar, ref_trough_bbr, curr_trough_bar + 3, curr_trough_bbr + slope_per_bar * 3, color=color.green, width=2)
+    else if na(bull_div_line) and (na(ref_trough_bbr) or curr_trough_bbr <= ref_trough_bbr)
+        ref_trough_bar   := curr_trough_bar
+        ref_trough_bbr   := curr_trough_bbr
+        ref_trough_price := low[1]
+
+
+// Divergence vertical bars
+bgcolor(bull_div ? color.new(#089981, 80) : na, offset=-1, title="Bullish Div Signal")
+bgcolor(bear_div ? color.new(#F23645, 80) : na, offset=-1, title="Bearish Div Signal")
+
+// =========================================================================
+// ATM Strike Labels & Confluence
+// =========================================================================
+
+atm5 = math.round(close / 5) * 5
+
+// Track recent divergence (within 3 bars) for confluence detection
+var int last_bull_div_bar = na
+var int last_bear_div_bar = na
+if bull_div
+    last_bull_div_bar := bar_index
+if bear_div
+    last_bear_div_bar := bar_index
+
+bull_confluence = is_bullish and not na(last_bull_div_bar) and (bar_index - last_bull_div_bar) <= 3
+bear_confluence = is_bearish and not na(last_bear_div_bar) and (bar_index - last_bear_div_bar) <= 3
+
+// --- Labels, Alerts & CSV Logging (confirmed bars only to avoid mid-candle firing) ---
+if is_bullish and barstate.isconfirmed
+    lbl_text = bull_confluence ? str.tostring(atm5) + "C ⭐" : str.tostring(atm5) + "C"
+    label.new(bar_index, bbr_mes, lbl_text, style=label.style_label_up, color=bull_confluence ? color.new(#4FC3F7, 0) : color.new(#089981, 20), textcolor=color.white, size=size.small)
+    strike_str = str.tostring(atm5) + "C"
+    confluence_str = bull_confluence ? "|⭐" : ""
+    settings_str = "|" + str.tostring(overext, "#.##") + "|" + str.tostring(pen, "#.##") + "|" + str.tostring(cross_lookback) + "|" + str.tostring(bbr_mes, "#.####")
+    msg = utils.get_alert_text("SPX_0DTE_REV_CROSS", "bullish", "BB %B crossover", close) + "|" + strike_str + confluence_str + settings_str
+    alert(msg, alert.freq_once_per_bar)
+    utils.log_trade_alert(use_csv_logging, "All", 0, 0, msg)
+
+if is_bearish and barstate.isconfirmed
+    lbl_text = bear_confluence ? str.tostring(atm5) + "P ⭐" : str.tostring(atm5) + "P"
+    label.new(bar_index, bbr_mes, lbl_text, style=label.style_label_down, color=bear_confluence ? color.new(#4FC3F7, 0) : color.new(#F23645, 20), textcolor=color.white, size=size.small)
+    strike_str = str.tostring(atm5) + "P"
+    confluence_str = bear_confluence ? "|⭐" : ""
+    settings_str = "|" + str.tostring(overext, "#.##") + "|" + str.tostring(pen, "#.##") + "|" + str.tostring(cross_lookback) + "|" + str.tostring(bbr_mes, "#.####")
+    msg = utils.get_alert_text("SPX_0DTE_REV_CROSS", "bearish", "BB %B crossover", close) + "|" + strike_str + confluence_str + settings_str
+    alert(msg, alert.freq_once_per_bar)
+    utils.log_trade_alert(use_csv_logging, "All", 0, 0, msg)
+
+if bull_div and barstate.isconfirmed
+    msg = utils.get_alert_text("SPX_0DTE_REV_DIV", "bullish", "Bullish divergence", close) + "|" + str.tostring(atm5) + "C"
+    alert(msg, alert.freq_once_per_bar)
+    csv_msg = msg + "|" + str.tostring(ref_trough_bbr, "#.####") + "|" + str.tostring(ref_trough_price, "#.##") + "|" + str.tostring(bbr_mes[1], "#.####") + "|" + str.tostring(low[1], "#.##")
+    utils.log_trade_alert(use_csv_logging, "All", 0, 0, csv_msg)
+
+if bear_div and barstate.isconfirmed
+    msg = utils.get_alert_text("SPX_0DTE_REV_DIV", "bearish", "Bearish divergence", close) + "|" + str.tostring(atm5) + "P"
+    alert(msg, alert.freq_once_per_bar)
+    csv_msg = msg + "|" + str.tostring(ref_peak_bbr, "#.####") + "|" + str.tostring(ref_peak_price, "#.##") + "|" + str.tostring(bbr_mes[1], "#.####") + "|" + str.tostring(high[1], "#.##")
+    utils.log_trade_alert(use_csv_logging, "All", 0, 0, csv_msg)
+
+// =========================================================================
+// Status Table — 8 directional filters × 2 rows (MES, MNQ).
+// Green = bullish · Red = bearish · Yellow = approaching · Gray = neutral.
+// Sanity check against impulsive trades from myopic single-instrument views.
+// =========================================================================
+group_status = "Status Table"
+show_status_table = input.bool(true, "Show Status Table", group=group_status)
+
+// Status table data is sourced from futures (MES for row 0, MNQ for row 1) —
+// not the SPX chart symbol. SPX has no volume (so VWAP is broken on it) and
+// gaps off overnight, while MES/MNQ trade continuously. 60m hourly TF is
+// session-clean on futures ETH (1380 / 60 = 23 bars/day, no stub).
+mes_5d_rth_basis = sma_5d_basis_in == "RTH"
+
+// Overnight range on MES extended — running H/L during 3pm-6:30am PT,
+// locked when session exits, revealed 30 min into RTH (7:00am PT).
+f_on_data() =>
+    var float on_h_run    = na
+    var float on_l_run    = na
+    var float on_h_locked = na
+    var float on_l_locked = na
+    in_on = not na(time(timeframe.period, "1500-0630", "America/Los_Angeles"))
+    if in_on
+        if not in_on[1]
+            on_h_run := high
+            on_l_run := low
+        else
+            on_h_run := math.max(on_h_run, high)
+            on_l_run := math.min(on_l_run, low)
+    if not in_on and in_on[1]
+        on_h_locked := on_h_run
+        on_l_locked := on_l_run
+    [on_h_locked, on_l_locked]
+
+[on_high_locked, on_low_locked] = request.security(mes_extended, timeframe.period, f_on_data())
+
+// Prior session's settlement = close at 13:15 PT (matches PB Key Daily Levels).
+// TV's daily-TF close is the 5pm ET futures-session close, which can differ from
+// the 13:15 PT settle by tens of points on a one-way late-afternoon move and
+// silently flips the status-table cell. Capture today's settle at 13:15 PT and
+// promote it to "prev" at the next RTH open so the cell always references the
+// most recently finalized settlement.
+f_prev_settlement() =>
+    var float settle_today = na
+    var float settle_prev  = na
+    bool in_rth  = utils.is_rth_session()
+    bool new_rth = in_rth and not in_rth[1]
+    if new_rth and not na(settle_today)
+        settle_prev  := settle_today
+        settle_today := na
+    if utils.is_settlement_time()
+        settle_today := close[1]
+    settle_prev
+
+// MA + slope helpers. Slope is per source-TF bar (1m for 200SMA, hourly for
+// 8EMA, chart-TF for 5DMA). Used to color status cells with dual-criteria
+// logic (price-position AND slope-direction must agree for green/red).
+f_sma200_slope() =>
+    s = ta.sma(close, 200)
+    [s, s - s[1]]
+f_5d_slope(simple bool rth_basis) =>
+    v = utils.sma_5d(rth_basis)
+    [v, v - v[1]]
+f_h1_ema8_slope() =>
+    e = ta.ema(close, 8)
+    [e, e - e[1]]
+
+// MES (row 0) data fetches
+mes_rth         = ticker.modify("MES1!", session=session.regular)
+[mes_m1_sma200, mes_m1_sma200_slope] = request.security("MES1!",     "1",              f_sma200_slope())
+[mes_5d,        mes_5d_slope]        = request.security(mes_extended, timeframe.period, f_5d_slope(mes_5d_rth_basis))
+[mes_h1_ema8,   mes_h1_ema8_slope]   = request.security("MES1!",     "60",             f_h1_ema8_slope())
+mes_5m_spread   = request.security("MES1!",   "5",              ta.ema(close, 8) - ta.ema(close, 21))
+mes_prev_settle = request.security(mes_extended, timeframe.period, f_prev_settlement(), lookahead=barmerge.lookahead_off)
+[mes_gap_dir, mes_gap_filled] = request.security(mes_rth, timeframe.period, utils.gap_data())
+
+// MNQ (row 1) data fetches
+mnq_extended    = ticker.modify("MNQ1!", session=session.extended)
+mnq_rth         = ticker.modify("MNQ1!", session=session.regular)
+mnq_close_t     = request.security(mnq_extended, timeframe.period, close)
+[mnq_m1_sma200, mnq_m1_sma200_slope] = request.security("MNQ1!",     "1",              f_sma200_slope())
+[mnq_5d,        mnq_5d_slope]        = request.security(mnq_extended, timeframe.period, f_5d_slope(mes_5d_rth_basis))
+[mnq_h1_ema8,   mnq_h1_ema8_slope]   = request.security("MNQ1!",     "60",             f_h1_ema8_slope())
+mnq_5m_spread   = request.security("MNQ1!",   "5",              ta.ema(close, 8) - ta.ema(close, 21))
+[mnq_on_h, mnq_on_l] = request.security(mnq_extended, timeframe.period, f_on_data())
+mnq_vwap_t      = request.security(mnq_extended, timeframe.period, f_anchored_vwap())
+mnq_prev_settle = request.security(mnq_extended, timeframe.period, f_prev_settlement(), lookahead=barmerge.lookahead_off)
+[mnq_gap_dir, mnq_gap_filled] = request.security(mnq_rth, timeframe.period, utils.gap_data())
+
+// BBREV status cell state machine — three phases per fire:
+//   1. Active (first bbrev_hold_bars after cross): green/red regardless of %B
+//   2. Resolved (after hold expires, until %B tags 0.5): yellow
+//   3. Reset (after 0.5 tag, or new day): gray
+var int    last_bbrev_fire_bar  = na
+var string last_bbrev_fire_dir  = na
+var bool   tagged_05_since_fire = false
+if is_new_day
+    last_bbrev_fire_bar  := na
+    last_bbrev_fire_dir  := na
+    tagged_05_since_fire := false
+if is_bullish
+    last_bbrev_fire_bar  := bar_index
+    last_bbrev_fire_dir  := "bull"
+    tagged_05_since_fire := false
+if is_bearish
+    last_bbrev_fire_bar  := bar_index
+    last_bbrev_fire_dir  := "bear"
+    tagged_05_since_fire := false
+if not na(last_bbrev_fire_bar) and not tagged_05_since_fire
+    if (bbr_mes >= 0.5 and bbr_mes[1] < 0.5) or (bbr_mes <= 0.5 and bbr_mes[1] > 0.5)
+        tagged_05_since_fire := true
+
+bbrev_bars_since_fire   = na(last_bbrev_fire_bar) ? na : bar_index - last_bbrev_fire_bar
+in_bbrev_active_phase   = not na(bbrev_bars_since_fire) and bbrev_bars_since_fire <= bbrev_hold_bars
+in_bbrev_resolved_phase = not na(bbrev_bars_since_fire) and bbrev_bars_since_fire > bbrev_hold_bars and not tagged_05_since_fire
+
+c_green  = color.new(color.green,  30)
+c_red    = color.new(color.red,    30)
+c_yellow = color.new(color.yellow, 30)
+c_gray   = color.new(color.gray,   60)
+// "Lean" tints for AD cells when divergence is small (|W - NW| < band):
+// directional read stands but the gap between the lines is too small to commit.
+//   green + yellow = lime (LEAN LONG)
+//   red   + yellow = orange (LEAN SHORT)
+c_lime   = color.new(color.lime,   30)
+c_orange = color.new(color.orange, 30)
+// Amber for AD warning states (bull_failing / bear_failing) — distinct from
+// red/green so a "rally is failing" read doesn't look like a "go short" trigger.
+c_amber  = color.new(#FFA500, 20)
+
+// MA status cell color combining price-vs-MA position with MA slope direction.
+// Both bullish (price above MA AND slope rising) → green. Both bearish → red.
+// Anything else (conflict, in neutral band, or flat slope) → yellow.
+// na inputs → gray.
+f_ma_status_color(float close_val, float ma_val, float ma_slope, float band) =>
+    color result = c_gray
+    if not na(close_val) and not na(ma_val) and not na(ma_slope)
+        diff = close_val - ma_val
+        above = diff > band
+        below = diff < -band
+        rising = ma_slope > 0
+        falling = ma_slope < 0
+        result := above and rising ? c_green : below and falling ? c_red : c_yellow
+    result
+
+// === Row 0: MES color computations (3 pt threshold; 1 pt for 5m 8/21 spread) ===
+mes_thresh        = 3
+mes_spread_thresh = 1
+ema_color    = f_ma_status_color(mes_close_t, mes_h1_ema8,   mes_h1_ema8_slope,   mes_thresh)
+sma_color    = f_ma_status_color(mes_close_t, mes_m1_sma200, mes_m1_sma200_slope, mes_thresh)
+sma_5d_color = f_ma_status_color(mes_close_t, mes_5d,        mes_5d_slope,        mes_thresh)
+spread_color = na(mes_5m_spread) ? c_gray : mes_5m_spread > mes_spread_thresh ? c_green : mes_5m_spread < -mes_spread_thresh ? c_red : c_gray
+settle_color = na(mes_close_t) or na(mes_prev_settle) ? c_gray : mes_close_t > mes_prev_settle ? c_green : c_red
+gap_color    = mes_gap_dir == "none" or mes_gap_filled ? c_gray : mes_gap_dir == "up" ? c_green : c_red
+
+bb_color = (in_bbrev_active_phase and last_bbrev_fire_dir == "bull") or bbr_mes <= (0.0 - overext) ? c_green : (in_bbrev_active_phase and last_bbrev_fire_dir == "bear") or bbr_mes >= (1.0 + overext) ? c_red : in_bbrev_resolved_phase ? c_yellow : bbr_mes < 0.0 or bbr_mes > 1.0 ? c_yellow : c_gray
+
+on_color   = na(on_high_locked) or na(mes_close_t) ? c_gray : mes_close_t > on_high_locked + mes_thresh ? c_green : mes_close_t < on_low_locked - mes_thresh ? c_red : math.abs(mes_close_t - on_high_locked) <= mes_thresh or math.abs(mes_close_t - on_low_locked) <= mes_thresh ? c_yellow : c_gray
+vwap_color = na(mes_close_t) or na(mes_vwap_t)     ? c_gray : mes_close_t > mes_vwap_t + mes_thresh ? c_green : mes_close_t < mes_vwap_t - mes_thresh ? c_red : c_yellow
+
+// === Row 1: MNQ color computations (9 pt threshold = 3 × MES; 3 pt spread) ===
+mnq_thresh        = mes_thresh * 3
+mnq_spread_thresh = mes_spread_thresh * 3
+mnq_ema_color    = f_ma_status_color(mnq_close_t, mnq_h1_ema8,   mnq_h1_ema8_slope,   mnq_thresh)
+mnq_sma_color    = f_ma_status_color(mnq_close_t, mnq_m1_sma200, mnq_m1_sma200_slope, mnq_thresh)
+mnq_sma_5d_color = f_ma_status_color(mnq_close_t, mnq_5d,        mnq_5d_slope,        mnq_thresh)
+mnq_spread_color = na(mnq_5m_spread) ? c_gray : mnq_5m_spread > mnq_spread_thresh ? c_green : mnq_5m_spread < -mnq_spread_thresh ? c_red : c_gray
+mnq_settle_color = na(mnq_close_t) or na(mnq_prev_settle) ? c_gray : mnq_close_t > mnq_prev_settle ? c_green : c_red
+mnq_gap_color    = mnq_gap_dir == "none" or mnq_gap_filled ? c_gray : mnq_gap_dir == "up" ? c_green : c_red
+mnq_on_color     = na(mnq_on_h) or na(mnq_close_t) ? c_gray : mnq_close_t > mnq_on_h + mnq_thresh ? c_green : mnq_close_t < mnq_on_l - mnq_thresh ? c_red : math.abs(mnq_close_t - mnq_on_h) <= mnq_thresh or math.abs(mnq_close_t - mnq_on_l) <= mnq_thresh ? c_yellow : c_gray
+mnq_vwap_color   = na(mnq_close_t) or na(mnq_vwap_t) ? c_gray : mnq_close_t > mnq_vwap_t + mnq_thresh ? c_green : mnq_close_t < mnq_vwap_t - mnq_thresh ? c_red : c_yellow
+
+// Weighted AD signals — market-wide, so cells are merged across both rows.
+// Source of truth for sector weights is sector-boxes.pine; keep these in sync.
+[weighted_ad, non_weighted_ad] = request.security(syminfo.tickerid, ad_source_tf, utils.weighted_ad_data(5.5, 2.2, 10.5, 11.9, 1.9, 8.4, 3.2, 1.8, 8.1, 34.8, 11.9))
+
+// Cumulative AD bias state — shared interpretation lives in the lib.
+[ad_base, weighted_uncommitted, ad_near_zero, ad_detail, ad_cross_note, _ad_up_x, _ad_dn_x, ad_persistent, ad_dynamic_band, ad_flip_state, ad_flip_bars] = utils.ad_state(weighted_ad, non_weighted_ad, ad_near_zero_band, ad_relative_band_pct, ad_div_threshold, ad_cross_lookback)
+
+// Color: solid green/red for clean directional reads, lime/orange for LEAN tint
+// (gap < dynamic_band), amber for warning states (bull_failing / bear_failing),
+// gray for neutral / no data.
+color ad_color = ad_base == "long"          ? (weighted_uncommitted ? c_lime   : c_green) :
+     ad_base == "short"                     ? (weighted_uncommitted ? c_orange : c_red)   :
+     ad_base == "bull_failing"              ? c_amber :
+     ad_base == "bear_failing"              ? c_amber :
+     c_gray
+
+// Cell text: "AD CUM" by default; switches to "⚠" for warning states so the
+// status table immediately shows when the divergence read is a warning vs a
+// clean directional signal.
+string ad_cell_text = ad_base == "bull_failing" or ad_base == "bear_failing" ? "AD ⚠" : "AD CUM"
+
+string ad_lean_note = weighted_uncommitted ? "\n• LEAN tint: |W-NW| (" + str.tostring(math.abs(weighted_ad - non_weighted_ad), "#") + ") is below dynamic band (" + str.tostring(ad_dynamic_band, "#") + "); low conviction." : ""
+string ad_persist_note = ad_persistent > 1 ? " (held " + str.tostring(ad_persistent) + " bars)" : ""
+string ad_flip_note = ad_flip_state == "flip_down_div" ? "\n• Flip: weighted slope inflected DOWN " + str.tostring(ad_flip_bars) + "b ago while broad market didn't follow. Early warning of leadership inversion." :
+     ad_flip_state == "flip_up_div" ? "\n• Flip: weighted slope inflected UP " + str.tostring(ad_flip_bars) + "b ago while broad market didn't follow. Early warning of leadership inversion." : ""
+
+string ad_bias_upper = ad_base == "long"     ? (weighted_uncommitted ? "LEAN LONG" : "LONG") :
+     ad_base == "short"                      ? (weighted_uncommitted ? "LEAN SHORT" : "SHORT") :
+     ad_base == "bull_failing"               ? "⚠ BULL FAILING" :
+     ad_base == "bear_failing"               ? "⚠ BEAR FAILING" : "NEUTRAL"
+
+// Tooltip: state explainer + supporting context. The state-specific framing
+// tells the user what the indicator is "thinking" — warning vs trigger,
+// sustainable vs failing, fresh vs persistent.
+string ad_state_explain = ad_base == "long" ? "Clean bullish divergence read. Mega-caps are participating in the up move. Sustainable." :
+     ad_base == "short" ? "Clean bearish divergence read. Mega-caps are participating in the down move. Sustainable." :
+     ad_base == "bull_failing" ? "Rally has poor mega-cap confirmation (lines lagging OR slope just inflected down). WARNING to existing longs: tighten stops, take profits sooner, don't add. NOT a short trigger." :
+     ad_base == "bear_failing" ? "Selloff has poor mega-cap confirmation (lines lagging OR slope just inflected up). WARNING to existing shorts: tighten stops, take profits sooner, don't add. NOT a long trigger." :
+     "Both lines stalling near zero. No directional read."
+
+string ad_tooltip = "AD — " + ad_bias_upper + ad_persist_note + "\n• " + ad_state_explain + "\n• " + ad_detail + ad_cross_note + ad_lean_note + ad_flip_note
+
+c_ticker = color.black
+var table status_table = table.new(position.top_center, columns=12, rows=2, border_width=1)
+if show_status_table and barstate.islast
+    // Row 0: MES-based — per-instrument cells
+    table.cell(status_table, 0, 0, "MES",         bgcolor=c_ticker,    text_color=color.white, text_size=size.small)
+    table.cell(status_table, 1, 0, "5m 8/21",     bgcolor=spread_color,text_color=color.white, text_size=size.small)
+    table.cell(status_table, 2, 0, "1m 200SMA",   bgcolor=sma_color,   text_color=color.white, text_size=size.small)
+    table.cell(status_table, 3, 0, "5 DMA",       bgcolor=sma_5d_color,text_color=color.white, text_size=size.small)
+    table.cell(status_table, 4, 0, "Hourly 8EMA", bgcolor=ema_color,   text_color=color.white, text_size=size.small)
+    table.cell(status_table, 5, 0, "Gap",         bgcolor=gap_color,   text_color=color.white, text_size=size.small)
+    table.cell(status_table, 6, 0, "Settlement",  bgcolor=settle_color,text_color=color.white, text_size=size.small)
+    table.cell(status_table, 7, 0, "ON Range",    bgcolor=on_color,    text_color=color.white, text_size=size.small)
+    table.cell(status_table, 8, 0, "1d VWAP",     bgcolor=vwap_color,  text_color=color.white, text_size=size.small)
+    // Row 1: MNQ-based — per-instrument cells
+    table.cell(status_table, 0, 1, "MNQ",         bgcolor=c_ticker,           text_color=color.white, text_size=size.small)
+    table.cell(status_table, 1, 1, "5m 8/21",     bgcolor=mnq_spread_color,   text_color=color.white, text_size=size.small)
+    table.cell(status_table, 2, 1, "1m 200SMA",   bgcolor=mnq_sma_color,      text_color=color.white, text_size=size.small)
+    table.cell(status_table, 3, 1, "5 DMA",       bgcolor=mnq_sma_5d_color,   text_color=color.white, text_size=size.small)
+    table.cell(status_table, 4, 1, "Hourly 8EMA", bgcolor=mnq_ema_color,      text_color=color.white, text_size=size.small)
+    table.cell(status_table, 5, 1, "Gap",         bgcolor=mnq_gap_color,      text_color=color.white, text_size=size.small)
+    table.cell(status_table, 6, 1, "Settlement",  bgcolor=mnq_settle_color,   text_color=color.white, text_size=size.small)
+    table.cell(status_table, 7, 1, "ON Range",    bgcolor=mnq_on_color,       text_color=color.white, text_size=size.small)
+    table.cell(status_table, 8, 1, "1d VWAP",     bgcolor=mnq_vwap_color,     text_color=color.white, text_size=size.small)
+    // Col 9: thin black separator between per-instrument cells and market-wide cells.
+    table.cell(status_table, 9,  0, " ",       bgcolor=color.black, text_color=color.black, text_size=size.tiny)
+    table.cell(status_table, 9,  1, " ",       bgcolor=color.black, text_color=color.black, text_size=size.tiny)
+    table.merge_cells(status_table, 9, 0, 9, 1)
+    // Col 10: Cumulative AD bias — market-wide, merged across both rows.
+    // Tooltip set on top cell; merged cells inherit from the top-left.
+    table.cell(status_table, 10, 0, ad_cell_text,  bgcolor=ad_color, text_color=color.white, text_size=size.small, tooltip=ad_tooltip)
+    table.cell(status_table, 10, 1, "",            bgcolor=ad_color)
+    table.merge_cells(status_table, 10, 0, 10, 1)
+    // Col 11: BBREV Alert — SPX-specific, merged across both rows.
+    table.cell(status_table, 11, 0, "BBREV Alert", bgcolor=bb_color, text_color=color.white, text_size=size.small)
+    table.cell(status_table, 11, 1, "",            bgcolor=bb_color)
+    table.merge_cells(status_table, 11, 0, 11, 1)
+
+// Bottom-center reminder: BBREV is a mean-reversion play; on trend days it fights the move.
+var table bbrev_warning_table = table.new(position.bottom_center, columns=1, rows=1, border_width=1)
+if barstate.islast
+    table.cell(bbrev_warning_table, 0, 0, "BBREV alerts are best on RANGE days. Avoid SPX options contrary to Weighted AD or quiet market.", bgcolor=color.new(color.orange, 50), text_color=color.red, text_size=size.small)
+
+utils.emit_heartbeat("PB_SPX_0DTE_REV")

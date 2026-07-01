@@ -200,7 +200,7 @@ const INDICATOR_FILENAMES: Record<string, string> = {
   PB_VMVT: 'volatility-momentum-volume-trend',
   PB_LRC: 'linear-regression-channel',
   PB_PIVOT_REVERSAL: 'pivot-reversal',
-  PB_DAYTRADER: 'daytrader',
+  PB_SPX_0DTE_REV: 'spx-0dte',
   PB_WEIGHTED_AD: 'weighted-ad',
   PB_TREND_REGIME_CHANGE: 'trend-regime-change',
   PB_WYCKOFF_SPRING_UPTHRUST: 'wyckoff-spring-upthrust',

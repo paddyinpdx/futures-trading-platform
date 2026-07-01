@@ -145,15 +145,19 @@ class TestAlertRouting:
 
         assert get_alert_type("BBREV_CROSS|MNQ1!|bullish|BB %B crossover|24200") == "trade"
 
-    def test_trade_bbrev_cross_spx(self):
+    def test_trade_spx_0dte_rev_cross(self):
         from shared.alert_constants import get_alert_type
 
-        assert get_alert_type("BBREV_CROSS_SPX|SPX|bullish|BB %B crossover|6590|6590C") == "trade"
+        assert (
+            get_alert_type("SPX_0DTE_REV_CROSS|SPX|bullish|BB %B crossover|6590|6590C") == "trade"
+        )
 
-    def test_trade_bbrev_div_spx(self):
+    def test_trade_spx_0dte_rev_div(self):
         from shared.alert_constants import get_alert_type
 
-        assert get_alert_type("BBREV_DIV_SPX|SPX|bearish|Bearish divergence|6480|6480P") == "trade"
+        assert (
+            get_alert_type("SPX_0DTE_REV_DIV|SPX|bearish|Bearish divergence|6480|6480P") == "trade"
+        )
 
     def test_context_ma(self):
         from shared.alert_constants import get_alert_type

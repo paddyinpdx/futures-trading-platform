@@ -167,8 +167,8 @@ _VPL_EXTRA_LEVEL_CROSS: dict[str, tuple[str, str]] = {
 EVENT_DEFAULTS: dict[str, EventNotify] = {
     # Trade alerts (+ CONF)
     "trade_alerts.fvgrev": _TTS_ONLY,
-    "trade_alerts.bbrev_cross_spx": _ON,
-    "trade_alerts.bbrev_div_spx": _ON,
+    "trade_alerts.spx_0dte_rev_cross": _ON,
+    "trade_alerts.spx_0dte_rev_div": _ON,
     "trade_alerts.nwc": _TTS_ONLY,
     "trade_alerts.wyckswp": _TTS_ONLY,  # TTS-only by design (no push)
     "trade_alerts.qm": _ON,
