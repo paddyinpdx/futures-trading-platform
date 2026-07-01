@@ -45,8 +45,8 @@ def test_event_for_source_lowercases():
 
 def test_defaults_preserve_behavior():
     cfg = default_notifications_config()
-    # 9 trade-alert + lifecycle + market + 9 level-cross events all present.
-    assert len(cfg.events) == len(EVENT_DEFAULTS) == 33
+    # trade-alert + lifecycle + market + 30 level-cross events (9 KDL/VPL + 21 MA/VWAP).
+    assert len(cfg.events) == len(EVENT_DEFAULTS) == 54
     # WYCKSWP is TTS-only by design (no push).
     assert cfg.events["trade_alerts.wyckswp"].tts is True
     assert cfg.events["trade_alerts.wyckswp"].push is False

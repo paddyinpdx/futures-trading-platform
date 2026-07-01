@@ -100,6 +100,21 @@ class NotificationsConfig(BaseModel):
     voices: dict[VoiceRole, str] = Field(default_factory=_default_voices)
     events: dict[str, EventNotify] = Field(default_factory=dict)
     custom_rules: list[CustomRule] = Field(default_factory=list)
+    level_cross_within_pts: float = Field(
+        default=30.0,
+        gt=0,
+        description="Fire a level-cross notification when price comes within this many "
+        "MNQ points of a watched level (auto-scaled for MES). Re-arms when price backs off.",
+    )
+    # TTS pronunciation overrides, merged OVER constants/phonetics.py defaults. phonetics:
+    # acronym (UPPER) -> spoken; word_phonetics: whole word (lower) -> spoken.
+    phonetics: dict[str, str] = Field(default_factory=dict)
+    word_phonetics: dict[str, str] = Field(default_factory=dict)
+    candle_narrative_min_tf: Literal["5m", "15m", "1h", "4h"] = Field(
+        default="5m",
+        description="Finest candle-close narrative announced: that timeframe and every "
+        "coarser one fire; finer boundaries are silenced (e.g. 15m → 15m/1h/4h, not 5m).",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -113,6 +128,27 @@ class NotificationsConfig(BaseModel):
 _ON = EventNotify(tts=True, push=True, push_priority="waking")
 _TTS_ONLY = EventNotify(tts=True, push=False)
 _TTS_OFF = EventNotify(tts=False, push=False)
+
+# Level-cross feeds beyond KDL/VPL: daily MAs (MA source), rolling VWAPs + their
+# ±1σ bands (RVW), and the 2-day VWAP (2DVW). Built once so EVENT_DEFAULTS and
+# LEVEL_CROSS_MAP stay in sync; all default off (operator opts in).
+_MA_LEVELS = ("D5SMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA")
+_VWAP_PERIODS = ("d", "w", "m", "q", "y")
+
+
+def _build_extra_level_cross() -> dict[str, tuple[str, str]]:
+    out: dict[str, tuple[str, str]] = {}
+    for name in _MA_LEVELS:
+        out[f"level_cross.{name.lower()}"] = ("MA", name)
+    for p in _VWAP_PERIODS:
+        out[f"level_cross.vwap_{p}"] = ("RVW", f"rvw_{p}")
+        out[f"level_cross.vwap_{p}_u1"] = ("RVW", f"rvw_{p}_u1")
+        out[f"level_cross.vwap_{p}_l1"] = ("RVW", f"rvw_{p}_l1")
+    out["level_cross.vwap_2d"] = ("2DVW", "2dvw")
+    return out
+
+
+_EXTRA_LEVEL_CROSS: dict[str, tuple[str, str]] = _build_extra_level_cross()
 
 EVENT_DEFAULTS: dict[str, EventNotify] = {
     # Trade alerts (+ CONF)
@@ -152,6 +188,8 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     "level_cross.vah": _TTS_OFF,
     "level_cross.val": _TTS_OFF,
     "level_cross.prior_halfback": _TTS_OFF,
+    # Moving averages + VWAPs (+2-day) — same default-off posture.
+    **{eid: _TTS_OFF for eid in _EXTRA_LEVEL_CROSS},
 }
 
 # level_cross event id -> (levels.source, levels.name) it fires on.
@@ -165,6 +203,7 @@ LEVEL_CROSS_MAP: dict[str, tuple[str, str]] = {
     "level_cross.poc": ("VPL", "c_poc"),
     "level_cross.vah": ("VPL", "c_vah"),
     "level_cross.val": ("VPL", "c_val"),
+    **_EXTRA_LEVEL_CROSS,
 }
 
 # Events routed to the louder "trades" Pushover app; everything else → "alerts".

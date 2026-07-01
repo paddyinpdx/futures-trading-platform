@@ -49,6 +49,15 @@ async def update_notifications_config(
     return await load_notifications_config(repos.system_settings)
 
 
+@router.get("/notifications/phonetic-defaults")
+async def get_phonetic_defaults() -> dict[str, dict[str, str]]:
+    """Built-in TTS pronunciation defaults the Notifications tab seeds its editable
+    tables from. Operator overrides in the config are merged OVER these."""
+    from constants.phonetics import DEFAULT_ACRONYM_PHONETICS, DEFAULT_WORD_PHONETICS
+
+    return {"acronyms": DEFAULT_ACRONYM_PHONETICS, "words": DEFAULT_WORD_PHONETICS}
+
+
 @router.get("/confluence")
 async def get_confluence_config(
     repos: Repositories = Depends(get_repositories),

@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("pydantic", reason="pydantic required")
 
-from schemas.notifications import NotificationsConfig, WakingHours
+from schemas.notifications import EVENT_DEFAULTS, NotificationsConfig, WakingHours
 from services.notifications_settings import (
     NOTIFICATIONS_CONFIG_KEY,
     _parse_blob,
@@ -57,7 +57,7 @@ def test_parse_blob_fills_event_defaults():
     assert cfg.events["trade_alerts.fvgrev"].tts is False
     assert cfg.events["trade_alerts.fvgrev"].push_priority == "critical"
     assert "lifecycle.opens" in cfg.events
-    assert len(cfg.events) == 33
+    assert len(cfg.events) == len(EVENT_DEFAULTS)
 
 
 def test_parse_blob_accepts_json_string_and_bad_input():

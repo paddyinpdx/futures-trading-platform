@@ -1,7 +1,8 @@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { Copy } from 'lucide-react'
+import { ChevronDown, Copy } from 'lucide-react'
 import type { KeyboardEvent } from 'react'
 import type * as React from 'react'
+import { useState } from 'react'
 
 // Commit single-line text/number/time edits on Enter (blur triggers the onBlur save).
 // eslint-disable-next-line react-refresh/only-export-components -- shared form helper co-located with the controls
@@ -10,19 +11,33 @@ export const blurOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
 }
 
 export function Section(
-  { title, action, children }: {
+  { title, action, children, collapsible, defaultOpen = true }: {
     title: string
     action?: React.ReactNode
     children: React.ReactNode
+    collapsible?: boolean
+    defaultOpen?: boolean
   },
 ) {
+  const [open, setOpen] = useState(defaultOpen)
   return (
     <div className='space-y-4'>
       <div className='flex items-center gap-3'>
-        <h3 className='text-lg font-semibold'>{title}</h3>
+        {collapsible
+          ? (
+            <button
+              type='button'
+              onClick={() => setOpen((o) => !o)}
+              className='flex items-center gap-2 text-lg font-semibold hover:text-foreground/80 cursor-pointer'
+            >
+              <ChevronDown size={18} className={open ? '' : '-rotate-90'} />
+              {title}
+            </button>
+          )
+          : <h3 className='text-lg font-semibold'>{title}</h3>}
         {action}
       </div>
-      {children}
+      {(!collapsible || open) && children}
     </div>
   )
 }

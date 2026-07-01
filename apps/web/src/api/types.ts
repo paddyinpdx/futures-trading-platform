@@ -12,6 +12,7 @@ export type {
   CustomRule,
   EventNotify,
   NotificationsConfig,
+  PhoneticDefaults,
   PushPriority,
   TimeCondition,
   VoiceRole,

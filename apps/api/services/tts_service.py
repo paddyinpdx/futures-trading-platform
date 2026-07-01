@@ -49,32 +49,24 @@ DEFAULT_VOICE = "Ruth"
 VOICE_BULLISH = "Ruth"
 VOICE_BEARISH = "Matthew"
 
-# How to speak acronyms
-# - Value is None: pass through unchanged (Polly says it as one word)
-# - Value is str: expand to phrase ("VAH" → "Value Area High")
-# - Not in dict: spell out ("EMA" → "E M A")
-ACRONYM_SPEECH = {
-    # Phonetic respelling: "vee wap" (V as a letter, "wap" rhyming with "snap"),
-    # not the one-word "vwap" Polly produces from the literal acronym.
-    "VWAP": "vee wap",
-    # Spell out letter by letter
-    "POC": "P O C",
-    "EMA": "E M A",
-    "SMA": "S M A",
-    # Expand to phrases
-    "DZ": "Demand Zone",
-    "SZ": "Supply Zone",
-    "VAH": "Value Area High",
-    "VAL": "Value Area Low",
-    "ONH": "Overnight High",
-    "ONL": "Overnight Low",
-    "HOD": "High of Day",
-    "LOD": "Low of Day",
-    "ATH": "All-Time High",
-    "ATL": "All-Time Low",
-    "HTFPVTSWP": "High Time Frame Pivot Sweep",
-    "LRCTAG": "Linear Regression Channel Tag",
-}
+
+# TTS pronunciation overrides live in constants/phonetics.py (defaults) + the Notifications
+# config (operator overrides, merged over the defaults). Resolved per call from the cached
+# NotificationPreferences so an edit takes effect without a restart; a missing acronym is
+# still spelled out letter-by-letter by normalize_for_speech.
+def _resolve_phonetics() -> tuple[dict[str, str], dict[str, str]]:
+    try:
+        from services.notification_preferences import get_notification_preferences
+
+        prefs = get_notification_preferences()
+        if prefs is not None:
+            return prefs.phonetics()
+    except Exception:  # noqa: BLE001 — a pref lookup must never break speech
+        pass
+    from constants.phonetics import DEFAULT_ACRONYM_PHONETICS, DEFAULT_WORD_PHONETICS
+
+    return dict(DEFAULT_ACRONYM_PHONETICS), dict(DEFAULT_WORD_PHONETICS)
+
 
 # Icons configuration
 ICON_INFO = "ℹ️"
@@ -111,6 +103,7 @@ ICON_RECLAIM = "🔄"
 def normalize_for_speech(text: str) -> str:
     """Convert text to more speakable format."""
     result = text
+    acronyms, words = _resolve_phonetics()
 
     # 1. DECIMAL NUMBERS: "2.5" → "2 point 5"
     result = re.sub(r"(\d+)\.(\d+)", r"\1 point \2", result)
@@ -153,9 +146,8 @@ def normalize_for_speech(text: str) -> str:
     # 6. ACRONYMS: Expand, preserve, or spell out
     def transform_acronym(match: re.Match[str]) -> str:
         acronym = match.group(0)
-        if acronym in ACRONYM_SPEECH:
-            expansion = ACRONYM_SPEECH[acronym]
-            return acronym if expansion is None else expansion
+        if acronym in acronyms:
+            return acronyms[acronym]
         return " ".join(acronym)  # Spell out unknown acronyms
 
     result = re.sub(r"\b[A-Z]{2,}\b", transform_acronym, result)
@@ -188,10 +180,10 @@ def normalize_for_speech(text: str) -> str:
     # 8. LETTER-NUMBER COMBOS: "R1" → "R 1", "S2" → "S 2"
     result = re.sub(r"\b([A-Z])(\d+)\b", r"\1 \2", result)
 
-    # 9. PRONUNCIATION FIXES
-    # "close" (verb/noun): Polly defaults to adjective pronunciation (/kloʊs/ "nearby")
-    # Replace with "cloze" which forces the correct /kloʊz/ ("market close", "close a trade")
-    result = re.sub(r"\bclose\b", "cloze", result, flags=re.IGNORECASE)
+    # 9. WORD PRONUNCIATION FIXES — config word_phonetics merged over defaults (e.g.
+    # "close"→"cloze" forces the verb /kloʊz/ over Polly's adjective /kloʊs/ "nearby").
+    for word, spoken in words.items():
+        result = re.sub(rf"\b{re.escape(word)}\b", spoken, result, flags=re.IGNORECASE)
 
     # 10. UNDERSCORES: "daily_loss_circuit_breaker" → "daily loss circuit breaker"
     result = result.replace("_", " ")

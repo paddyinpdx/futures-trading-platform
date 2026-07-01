@@ -1,14 +1,17 @@
-"""Level-cross detector — announces when live price crosses a key structural level.
+"""Level-proximity detector — announces when live price comes within N points of a
+key structural level.
 
-Subscribes to PriceUpdatedEvent (LIVE ONLY). Keeps the last price per ticker and,
-on each (throttled) tick, checks whether price straddled any of the enabled
-level-cross levels (prior RTH/ON high-low, settlement, POC, VAH/VAL, prior halfback)
-since the previous tick. Each level is a Notifications event (level_cross.*); if TTS
-or push is enabled for it, a direction-aware heads-up fires.
+Subscribes to PriceUpdatedEvent (LIVE ONLY). On each (throttled) tick it checks the
+distance from price to every enabled level-cross level (KDL structural, VPL composite
+POC/VAH/VAL, daily MAs, rolling VWAPs + σ-bands, 2-day VWAP) and fires when price is
+within `level_cross_within_pts` (MNQ pts, auto-scaled by ticker). Each level is a
+Notifications event (level_cross.*); if TTS or push is enabled for it, a side-aware
+heads-up fires. This is the native replacement for the indicators' old "approaching"
+alerts.
 
-Hysteresis: after firing on a level it disarms until price moves `rearm_pts` away, so
-price loitering on a level doesn't spam. Levels are read from the `levels` table
-(latest per name), stale prior-day levels are ignored. Advisory only — never trades.
+Hysteresis: after firing it disarms until price backs off beyond the band + `rearm_pts`,
+so loitering near a level doesn't spam. Levels are read from the `levels` table (latest
+per name), stale ones are ignored. Advisory only — never trades.
 Design: plans/notifications-ui.md.
 """
 
@@ -30,10 +33,11 @@ from utils.logger import log_error
 from utils.ticker import normalize_ticker
 
 _EVAL_INTERVAL_S = 2.0  # throttle: at most one evaluation per ticker per 2s
-# All target levels are PRIOR_DAY_LEVELS (refreshed ~15:05 PT); ignore anything older
-# than ~30h (the STALE_THRESHOLD_PRIOR_DAY_LEVELS semantics), never the 5-min dynamic rule.
+# Ignore levels older than ~30h. Prior-day structural levels refresh ~15:05 PT (well
+# inside this); dynamic VWAPs stream every 5m so are always fresh — the gate only trips
+# on a feed that has genuinely gone dark (e.g. an expired 2DVW alert).
 _MAX_LEVEL_AGE_MIN = 30 * 60
-_REARM_PTS = 10.0  # NQ points price must retreat from a level before it re-arms
+_REARM_PTS = 10.0  # NQ points beyond the proximity band price must retreat before re-arm
 _ALL_LEVELS_DISTANCE = 1e9  # get_levels_near_price with a huge threshold = all latest levels
 
 
@@ -46,7 +50,6 @@ class LevelCrossSubscriber:
 
     def __init__(self, get_db_pool: Callable[[], Optional[asyncpg.Pool]]) -> None:
         self.get_db_pool = get_db_pool
-        self._last_px: dict[str, float] = {}
         self._armed: dict[tuple[str, str], bool] = {}
         self._last_eval: dict[str, float] = {}
 
@@ -97,25 +100,21 @@ class LevelCrossSubscriber:
                 label = str(row.get("display_name") or name)
                 level_prices[name] = (float(row["price"]), label)
 
-            prev_px = self._last_px.get(ticker)
-            self._last_px[ticker] = event.price
-            if prev_px is None:
-                return
-
-            rearm = _REARM_PTS * point_scale(ticker)
+            scale = point_scale(ticker)
+            within = config.level_cross_within_pts * scale
+            rearm = within + _REARM_PTS * scale
 
             for name, (lvl_price, label) in level_prices.items():
                 event_id, ev = watched[name]
                 key = (ticker, name)
                 armed = self._armed.get(key, True)
+                dist = abs(event.price - lvl_price)
 
-                crossed_up = prev_px < lvl_price <= event.price
-                crossed_down = prev_px > lvl_price >= event.price
-                if (crossed_up or crossed_down) and armed:
+                if dist <= within and armed:
                     self._armed[key] = False
-                    direction = "above" if crossed_up else "below"
-                    await self._fire(event_id, ev, ticker, label, direction, event.price)
-                elif not armed and abs(event.price - lvl_price) >= rearm:
+                    side = "above" if event.price >= lvl_price else "below"
+                    await self._fire(event_id, ev, ticker, label, side, event.price)
+                elif not armed and dist > rearm:
                     self._armed[key] = True
         except Exception as e:  # noqa: BLE001 — detection must never break the price stream
             log_error(f"Level-cross detector error: {e}")
@@ -126,12 +125,12 @@ class LevelCrossSubscriber:
         ev: EventNotify,
         ticker: str,
         label: str,
-        direction: str,
+        side: str,
         price: float,
     ) -> None:
         if ev.tts:
-            announce(f"{ticker} crossing {direction} {label} at {price:.2f}", icons="📏")
+            announce(f"{ticker} approaching {label} from {side} at {price:.2f}", icons="📏")
         if ev.push:
             await send_event_push(
-                event_id, f"{ticker} crossed {direction} {label}", f"at {price:.2f}"
+                event_id, f"{ticker} approaching {label} ({side})", f"at {price:.2f}"
             )

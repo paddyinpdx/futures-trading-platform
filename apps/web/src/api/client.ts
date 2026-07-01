@@ -14,6 +14,7 @@ import type {
   MarketStatus,
   NotificationsConfig,
   OrderCapacity,
+  PhoneticDefaults,
   Position,
   SourceFilterInfo,
   SystemStatus,
@@ -1001,6 +1002,10 @@ class KeryxAPI {
       method: 'PUT',
       body: JSON.stringify(config),
     })
+  }
+
+  async getPhoneticDefaults(): Promise<PhoneticDefaults> {
+    return this.request('/settings/notifications/phonetic-defaults')
   }
 }
 

@@ -85,6 +85,21 @@ class NotificationPreferences:
     async def config(self) -> NotificationsConfig:
         return await self._load()
 
+    def phonetics(self) -> tuple[dict[str, str], dict[str, str]]:
+        """Sync accessor: (acronym, word) phonetic maps — config overrides merged over the
+        constants/phonetics.py defaults, from whatever config is currently cached. Used by
+        the synchronous TTS normalizer; a fresh edit lands within the cache TTL like every
+        other pref. Falls back to defaults when nothing is cached yet."""
+        from constants.phonetics import DEFAULT_ACRONYM_PHONETICS, DEFAULT_WORD_PHONETICS
+
+        acronyms = dict(DEFAULT_ACRONYM_PHONETICS)
+        words = dict(DEFAULT_WORD_PHONETICS)
+        cfg = self._cache
+        if cfg is not None:
+            acronyms.update(cfg.phonetics)
+            words.update(cfg.word_phonetics)
+        return acronyms, words
+
     def invalidate(self) -> None:
         self._cache = None
         self._cache_loaded_at = 0.0

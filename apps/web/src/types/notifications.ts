@@ -39,4 +39,17 @@ export interface NotificationsConfig {
   voices: Record<VoiceRole, string>
   events: Record<string, EventNotify>
   custom_rules: CustomRule[]
+  level_cross_within_pts: number
+  /** Acronym (UPPER) -> spoken. Merged OVER the server defaults. */
+  phonetics: Record<string, string>
+  /** Whole word (lower) -> spoken. Merged OVER the server defaults. */
+  word_phonetics: Record<string, string>
+  /** Finest candle-close narrative TF announced; that TF + coarser fire. */
+  candle_narrative_min_tf: '5m' | '15m' | '1h' | '4h'
+}
+
+/** GET /settings/notifications/phonetic-defaults — the built-in seed maps. */
+export interface PhoneticDefaults {
+  acronyms: Record<string, string>
+  words: Record<string, string>
 }

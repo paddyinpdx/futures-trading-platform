@@ -1,7 +1,7 @@
 """
-Unit tests for LevelCrossSubscriber: straddle detection, direction wording,
-hysteresis re-arm, stale-level skip, disabled-event skip, and the backtest guard.
-Mocks the levels repo + notification prefs — no DB.
+Unit tests for LevelCrossSubscriber: approach-within-N-pts detection, side wording,
+the configurable proximity band, hysteresis re-arm, stale-level skip, disabled-event
+skip, and the backtest guard. Mocks the levels repo + notification prefs — no DB.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -41,13 +41,15 @@ def _rows(price, created=None, name="c_poc", source="VPL", display="Composite PO
     ]
 
 
-def _install(monkeypatch, events, rows):
-    """Wire the module with a fake prefs (given events enabled) + fake levels repo
-    (returns `rows`). Returns (announce_mock, push_mock)."""
+def _install(monkeypatch, events, rows, within_pts=30.0):
+    """Wire the module with a fake prefs (given events + proximity band) + fake levels
+    repo (returns `rows`). Returns (announce_mock, push_mock)."""
     monkeypatch.setattr(mod, "_EVAL_INTERVAL_S", 0.0)
 
     prefs = MagicMock()
-    prefs.config = AsyncMock(return_value=NotificationsConfig(events=events))
+    prefs.config = AsyncMock(
+        return_value=NotificationsConfig(events=events, level_cross_within_pts=within_pts)
+    )
     monkeypatch.setattr(mod, "get_notification_preferences", lambda: prefs)
 
     repo = MagicMock()
@@ -66,48 +68,66 @@ def _subscriber():
 
 
 @pytest.mark.asyncio
-async def test_cross_above_fires_tts(monkeypatch):
+async def test_approach_from_below_fires_tts(monkeypatch):
     announce, _ = _install(
         monkeypatch, {"level_cross.poc": EventNotify(tts=True, push=False)}, _rows(1000.0)
     )
     sub = _subscriber()
-    await sub.handle(_event(990.0))  # prime last price, below level
+    await sub.handle(_event(950.0))  # 50 pts away → outside the 30-pt band, no fire
     announce.assert_not_called()
-    await sub.handle(_event(1010.0))  # cross up through 1000
+    await sub.handle(_event(990.0))  # within 30, price below level → fire
     announce.assert_called_once()
-    assert "crossing above Composite POC" in announce.call_args[0][0]
+    assert "approaching Composite POC from below" in announce.call_args[0][0]
 
 
 @pytest.mark.asyncio
-async def test_cross_below_fires_and_pushes(monkeypatch):
+async def test_approach_from_above_fires_and_pushes(monkeypatch):
     announce, push = _install(
         monkeypatch,
         {"level_cross.poc": EventNotify(tts=True, push=True, push_priority="all_hours")},
         _rows(1000.0),
     )
     sub = _subscriber()
-    await sub.handle(_event(1010.0))
-    await sub.handle(_event(990.0))
+    await sub.handle(_event(1050.0))  # outside band
+    await sub.handle(_event(1010.0))  # within 30, price above level → fire
     announce.assert_called_once()
-    assert "crossing below" in announce.call_args[0][0]
+    assert "approaching Composite POC from above" in announce.call_args[0][0]
     push.assert_awaited_once()
     # Routed through the shared dispatch by event id (which resolves channel/priority).
     args = push.call_args[0]
     assert args[0] == "level_cross.poc"
-    assert "crossed below" in args[1]
+    assert "approaching Composite POC (above)" in args[1]
 
 
 @pytest.mark.asyncio
-async def test_hysteresis_suppresses_immediate_recross(monkeypatch):
+async def test_within_pts_config_honored(monkeypatch):
+    announce, _ = _install(
+        monkeypatch,
+        {"level_cross.poc": EventNotify(tts=True, push=False)},
+        _rows(1000.0),
+        within_pts=5.0,
+    )
+    sub = _subscriber()
+    await sub.handle(_event(990.0))  # dist 10 > 5-pt band → no fire
+    announce.assert_not_called()
+    await sub.handle(_event(998.0))  # dist 2 ≤ 5 → fire
+    announce.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_hysteresis_suppresses_reentry_then_rearms(monkeypatch):
     announce, _ = _install(
         monkeypatch, {"level_cross.poc": EventNotify(tts=True, push=False)}, _rows(1000.0)
     )
     sub = _subscriber()
-    await sub.handle(_event(990.0))
-    await sub.handle(_event(1005.0))  # cross up → fire (armed)
+    await sub.handle(_event(1050.0))  # outside → no fire
+    await sub.handle(_event(1010.0))  # within band → fire (disarm)
     assert announce.call_count == 1
-    await sub.handle(_event(998.0))  # recross down within rearm band → suppressed
+    await sub.handle(_event(995.0))  # still within band, disarmed → suppressed
     assert announce.call_count == 1
+    await sub.handle(_event(1045.0))  # dist 45 > 30+10 rearm band → re-arm
+    await sub.handle(_event(1010.0))  # within again → fire
+    assert announce.call_count == 2
 
 
 @pytest.mark.asyncio
@@ -118,8 +138,7 @@ async def test_stale_level_ignored(monkeypatch):
         _rows(1000.0, created=datetime.now(timezone.utc) - timedelta(hours=40)),
     )
     sub = _subscriber()
-    await sub.handle(_event(990.0))
-    await sub.handle(_event(1010.0))
+    await sub.handle(_event(1005.0))  # within band but level is 40h stale → skip
     announce.assert_not_called()
 
 
@@ -129,8 +148,7 @@ async def test_disabled_event_not_watched(monkeypatch):
         monkeypatch, {"level_cross.poc": EventNotify(tts=False, push=False)}, _rows(1000.0)
     )
     sub = _subscriber()
-    await sub.handle(_event(990.0))
-    await sub.handle(_event(1010.0))
+    await sub.handle(_event(1005.0))
     announce.assert_not_called()
 
 
@@ -140,6 +158,6 @@ async def test_backtest_guard(monkeypatch):
         monkeypatch, {"level_cross.poc": EventNotify(tts=True, push=False)}, _rows(1000.0)
     )
     sub = _subscriber()
-    await sub.handle(_event(990.0, backtest_run_id="abc"))
-    await sub.handle(_event(1010.0, time_context=object()))
+    await sub.handle(_event(1005.0, backtest_run_id="abc"))
+    await sub.handle(_event(1005.0, time_context=object()))
     announce.assert_not_called()

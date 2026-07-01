@@ -3,6 +3,7 @@ import type {
   CustomRule,
   EventNotify,
   NotificationsConfig,
+  PhoneticDefaults,
   PushPriority,
   TimeCondition,
   VoiceRole,
@@ -12,8 +13,10 @@ import { blurOnEnter, Label, PathTip, Section } from '@/components/common/FormCo
 import { SaveStatusText } from '@/components/common/SaveStatusText'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useAutoSave } from '@/hooks/useAutoSave'
-import { ChevronDown, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -78,19 +81,60 @@ const MARKET_EVENTS: Array<[string, string]> = [
   ['market.candle_narrative', 'Candle-Close Narrative'],
 ]
 
-const LEVEL_CROSS_EVENTS: Array<[string, string]> = [
+// Level-cross rows, grouped into the four collapsible sub-sections. Event ids match
+// schemas/notifications.py LEVEL_CROSS_MAP (MA names lower-cased, vwap_<period>[_u1|_l1]).
+const LEVEL_CROSS_KEY_LEVELS: Array<[string, string]> = [
   ['level_cross.prior_rth_high', 'Prior RTH High'],
+  ['level_cross.prior_halfback', 'Prior RTH Halfback'],
   ['level_cross.prior_rth_low', 'Prior RTH Low'],
   ['level_cross.on_high', 'Overnight High'],
   ['level_cross.on_low', 'Overnight Low'],
   ['level_cross.settlement', 'Settlement'],
-  ['level_cross.poc', 'POC'],
-  ['level_cross.vah', 'VAH'],
-  ['level_cross.val', 'VAL'],
-  ['level_cross.prior_halfback', 'Prior Halfback'],
+]
+
+const LEVEL_CROSS_MOVING_AVGS: Array<[string, string]> = [
+  ['level_cross.d5sma', 'D5 SMA'],
+  ['level_cross.d8ema', 'D8 EMA'],
+  ['level_cross.d21ema', 'D21 EMA'],
+  ['level_cross.d50sma', 'D50 SMA'],
+  ['level_cross.d200sma', 'D200 SMA'],
+]
+
+const LEVEL_CROSS_VOLUME_PROFILE: Array<[string, string]> = [
+  ['level_cross.poc', 'Composite POC'],
+  ['level_cross.vah', 'Composite VAH'],
+  ['level_cross.val', 'Composite VAL'],
+]
+
+const VWAP_PERIODS: Array<[string, string]> = [
+  ['d', 'Daily'],
+  ['w', 'Weekly'],
+  ['m', 'Monthly'],
+  ['q', 'Quarterly'],
+  ['y', 'Yearly'],
+]
+
+const LEVEL_CROSS_VWAPS: Array<[string, string]> = [
+  ...VWAP_PERIODS.flatMap(([p, label]): Array<[string, string]> => [
+    [`level_cross.vwap_${p}`, `${label} VWAP`],
+    [`level_cross.vwap_${p}_u1`, `${label} VWAP +1σ`],
+    [`level_cross.vwap_${p}_l1`, `${label} VWAP −1σ`],
+  ]),
+  ['level_cross.vwap_2d', '2-Day VWAP'],
+]
+
+const LEVEL_CROSS_GROUPS: Array<[string, Array<[string, string]>]> = [
+  ['Key Levels', LEVEL_CROSS_KEY_LEVELS],
+  ['Moving Averages', LEVEL_CROSS_MOVING_AVGS],
+  ['Volume Profile', LEVEL_CROSS_VOLUME_PROFILE],
+  ['VWAPs', LEVEL_CROSS_VWAPS],
 ]
 
 const DEFAULT_EVENT: EventNotify = { tts: true, push: false, push_priority: 'waking' }
+
+// Custom rules render in ascending time-of-day order (zero-padded HH:MM sorts lexically).
+const sortRules = (rules: CustomRule[]): CustomRule[] =>
+  [...rules].sort((a, b) => a.condition.time.localeCompare(b.condition.time))
 
 const CTRL_CLS = 'px-2 py-1 border rounded-md bg-background text-sm'
 
@@ -145,6 +189,9 @@ function PrioritySelect(
 
 export function Notifications() {
   const [config, setConfig] = useState<NotificationsConfig | null>(null)
+  const [phoneticDefaults, setPhoneticDefaults] = useState<PhoneticDefaults | null>(null)
+  const [draft, setDraft] = useState<CustomRule | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<CustomRule | null>(null)
   const [loading, setLoading] = useState(true)
   // Mirror of the latest local config so blur-triggered flushes read fresh state
   // without threading the value through every input handler.
@@ -154,11 +201,12 @@ export function Notifications() {
   )
 
   const load = () => {
-    api.getNotificationsConfig()
-      .then((cfg) => {
+    Promise.all([api.getNotificationsConfig(), api.getPhoneticDefaults()])
+      .then(([cfg, defs]) => {
         const clone = JSON.parse(JSON.stringify(cfg)) as NotificationsConfig
         configRef.current = clone
         setConfig(clone)
+        setPhoneticDefaults(defs)
       })
       .catch((e) => toast.error(`Failed to load notifications config: ${e.message}`))
       .finally(() => setLoading(false))
@@ -184,7 +232,12 @@ export function Notifications() {
     saveNow(next)
   }
   const flush = () => {
-    if (configRef.current) saveNow(configRef.current)
+    const cur = configRef.current
+    if (!cur) return
+    // Re-sort on blur so an edited rule time slots into chronological order.
+    const sorted = { ...cur, custom_rules: sortRules(cur.custom_rules) }
+    setLocal(sorted)
+    saveNow(sorted)
   }
 
   if (loading || !config) {
@@ -207,8 +260,17 @@ export function Notifications() {
   const setEvent = (id: string, patch: Partial<EventNotify>) =>
     commit({ ...config, events: { ...config.events, [id]: { ...getEvent(id), ...patch } } })
 
-  const addRule = () => {
-    const rule: CustomRule = {
+  type PhoneticKind = 'phonetics' | 'word_phonetics'
+  const editPhonetics = (kind: PhoneticKind, next: Record<string, string>) =>
+    setLocal({ ...config, [kind]: next })
+  const commitPhonetics = (kind: PhoneticKind, next: Record<string, string>) =>
+    commitNow({ ...config, [kind]: next })
+
+  // A new message is a local draft (not persisted) until the operator hits Save — the
+  // rest of the page auto-saves, but a half-written message shouldn't. Kept out of
+  // `config` so other auto-saves don't flush it prematurely.
+  const addMessage = () =>
+    setDraft({
       id: crypto.randomUUID(),
       name: '',
       message: '',
@@ -225,8 +287,14 @@ export function Notifications() {
         skip_early_close: false,
       },
       enabled: true,
-    }
-    commitNow({ ...config, custom_rules: [...config.custom_rules, rule] })
+    })
+  const patchDraft = (patch: Partial<CustomRule>) => setDraft((d) => (d ? { ...d, ...patch } : d))
+  const patchDraftCondition = (patch: Partial<TimeCondition>) =>
+    setDraft((d) => (d ? { ...d, condition: { ...d.condition, ...patch } } : d))
+  const saveDraft = () => {
+    if (!draft) return
+    commitNow({ ...config, custom_rules: sortRules([draft, ...config.custom_rules]) })
+    setDraft(null)
   }
 
   const withRule = (idx: number, patch: Partial<CustomRule>): NotificationsConfig => ({
@@ -241,8 +309,8 @@ export function Notifications() {
     ),
   })
 
-  const deleteRule = (idx: number) =>
-    commitNow({ ...config, custom_rules: config.custom_rules.filter((_, i) => i !== idx) })
+  const deleteRule = (id: string) =>
+    commitNow({ ...config, custom_rules: config.custom_rules.filter((r) => r.id !== id) })
 
   const renderEventRow = (id: string, label: string) => {
     const ev = getEvent(id)
@@ -252,6 +320,26 @@ export function Notifications() {
     return (
       <div key={id} className='flex items-center gap-4 py-1.5'>
         <span className='text-sm flex-1'>{label}</span>
+        {id === 'market.candle_narrative' && (
+          <PathTip path='candle_narrative_min_tf'>
+            <select
+              value={config.candle_narrative_min_tf}
+              onChange={(e) =>
+                commit({
+                  ...config,
+                  candle_narrative_min_tf: e.target
+                    .value as NotificationsConfig['candle_narrative_min_tf'],
+                })}
+              title='Finest candle-close TF announced (that TF and coarser fire)'
+              className={CTRL_CLS}
+            >
+              <option value='5m'>5m</option>
+              <option value='15m'>15m</option>
+              <option value='1h'>1hr</option>
+              <option value='4h'>4hr</option>
+            </select>
+          </PathTip>
+        )}
         <div className='flex items-center gap-1.5'>
           <span className='text-xs text-muted-foreground'>TTS</span>
           <Toggle
@@ -280,7 +368,7 @@ export function Notifications() {
   }
 
   const renderEventSection = (title: string, events: Array<[string, string]>) => (
-    <Section title={title}>
+    <Section title={title} collapsible defaultOpen={false}>
       <Card className='p-4 divide-y divide-border/40'>
         {events.map(([id, label]) =>
           renderEventRow(id, label)
@@ -297,7 +385,7 @@ export function Notifications() {
       </div>
 
       {/* Waking Hours */}
-      <Section title='Waking Hours'>
+      <Section title='Waking Hours' collapsible defaultOpen={false}>
         <Card className='p-4 space-y-3'>
           <div className='flex items-center gap-3'>
             <Toggle
@@ -340,7 +428,7 @@ export function Notifications() {
       </Section>
 
       {/* Voices */}
-      <Section title='Voices'>
+      <Section title='Voices' collapsible defaultOpen={false}>
         <Card className='p-4 grid grid-cols-2 gap-3'>
           {VOICE_ROLES.map(([role, label]) => (
             <div key={role} className='flex items-center justify-between gap-2'>
@@ -363,17 +451,33 @@ export function Notifications() {
       {/* Custom Notifications */}
       <Section
         title='Custom Notifications'
+        collapsible
+        defaultOpen={false}
         action={
-          <Button size='sm' variant='outline' onClick={addRule}>
+          <Button size='sm' variant='outline' onClick={addMessage} disabled={!!draft}>
             <Plus size={14} className='mr-1' />
-            Add rule
+            Add Message
           </Button>
         }
       >
-        {config.custom_rules.length === 0
+        {config.custom_rules.length === 0 && !draft
           ? <p className='text-sm text-muted-foreground'>No custom notifications yet.</p>
           : (
             <div className='space-y-3'>
+              {draft && (
+                <CustomRuleCard
+                  key={draft.id}
+                  rule={draft}
+                  prefix='draft'
+                  onCommit={patchDraft}
+                  onEdit={patchDraft}
+                  onCommitCondition={patchDraftCondition}
+                  onEditCondition={patchDraftCondition}
+                  onFlush={() => {}}
+                  onDelete={() => setDraft(null)}
+                  onSave={saveDraft}
+                />
+              )}
               {config.custom_rules.map((rule, idx) => (
                 <CustomRuleCard
                   key={rule.id}
@@ -384,40 +488,242 @@ export function Notifications() {
                   onCommitCondition={(p) => commit(withCondition(idx, p))}
                   onEditCondition={(p) => setLocal(withCondition(idx, p))}
                   onFlush={flush}
-                  onDelete={() => deleteRule(idx)}
+                  onDelete={() => setPendingDelete(rule)}
                 />
               ))}
             </div>
           )}
       </Section>
 
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        onOpenChange={(o) => {
+          if (!o) setPendingDelete(null)
+        }}
+        title='Delete message?'
+        description={`"${pendingDelete?.name || 'This message'}" will be permanently removed.`}
+        confirmText='Delete'
+        variant='destructive'
+        onConfirm={() => {
+          if (pendingDelete) deleteRule(pendingDelete.id)
+          setPendingDelete(null)
+        }}
+      />
+
       {renderEventSection('Trade Alerts', TRADE_ALERT_EVENTS)}
       {renderEventSection('Trade Lifecycle', LIFECYCLE_EVENTS)}
       {renderEventSection('Market Context', MARKET_EVENTS)}
-      {renderEventSection('Level Crosses', LEVEL_CROSS_EVENTS)}
+
+      {/* Level Crosses — proximity band + four collapsible sub-sections */}
+      <Section title='Level Crosses' collapsible defaultOpen={false}>
+        <Card className='p-4 space-y-4'>
+          <div className='flex items-center gap-2 flex-wrap text-sm'>
+            <span>Notify when price is within</span>
+            <PathTip path='level_cross_within_pts'>
+              <input
+                type='number'
+                min={1}
+                step={1}
+                value={config.level_cross_within_pts}
+                onChange={(e) =>
+                  setLocal({ ...config, level_cross_within_pts: Number(e.target.value) })}
+                onBlur={flush}
+                onKeyDown={blurOnEnter}
+                className={`${CTRL_CLS} w-20`}
+              />
+            </PathTip>
+            <span>pts (MNQ; MES automatically adjusted)</span>
+          </div>
+          {LEVEL_CROSS_GROUPS.map(([title, events]) => (
+            <SubSection key={title} title={title}>
+              <div className='divide-y divide-border/40'>
+                {events.map(([id, label]) => renderEventRow(id, label))}
+              </div>
+            </SubSection>
+          ))}
+        </Card>
+      </Section>
+
+      {/* Pronunciations — editable TTS overrides, merged over server defaults */}
+      <Section title='Pronunciations' collapsible defaultOpen={false}>
+        <Card className='p-4 space-y-5'>
+          <p className='text-xs text-muted-foreground'>
+            How TTS speaks acronyms and words. Edits override the built-in defaults; an acronym with
+            no entry is spelled out letter by letter.
+          </p>
+          <PhoneticsTable
+            title='Acronyms'
+            keyPlaceholder='ACRONYM'
+            upper
+            defaults={phoneticDefaults?.acronyms ?? {}}
+            overrides={config.phonetics}
+            pathPrefix='phonetics'
+            onEdit={(next) => editPhonetics('phonetics', next)}
+            onCommit={(next) => commitPhonetics('phonetics', next)}
+            onFlush={flush}
+          />
+          <PhoneticsTable
+            title='Words'
+            keyPlaceholder='word'
+            defaults={phoneticDefaults?.words ?? {}}
+            overrides={config.word_phonetics}
+            pathPrefix='word_phonetics'
+            onEdit={(next) => editPhonetics('word_phonetics', next)}
+            onCommit={(next) => commitPhonetics('word_phonetics', next)}
+            onFlush={flush}
+          />
+        </Card>
+      </Section>
+    </div>
+  )
+}
+
+// Collapsible sub-group inside a Section (lighter heading, default open).
+function SubSection({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(true)
+  return (
+    <div className='border-t border-border/40 pt-3 first:border-t-0 first:pt-0'>
+      <button
+        type='button'
+        onClick={() => setOpen((o) => !o)}
+        className='flex items-center gap-2 text-sm font-medium hover:text-foreground/80 cursor-pointer'
+      >
+        <ChevronDown size={14} className={open ? '' : '-rotate-90'} />
+        {title}
+      </button>
+      {open && <div className='mt-2'>{children}</div>}
+    </div>
+  )
+}
+
+// Editable pronunciation table: default entries (revert-able) + custom overrides + an
+// add row. Edits write the whole override map back via onEdit/onCommit (merge-over is
+// resolved server-side against the built-in defaults).
+function PhoneticsTable(
+  { title, keyPlaceholder, upper, defaults, overrides, pathPrefix, onEdit, onCommit, onFlush }: {
+    title: string
+    keyPlaceholder: string
+    upper?: boolean
+    defaults: Record<string, string>
+    overrides: Record<string, string>
+    pathPrefix: string
+    onEdit: (next: Record<string, string>) => void
+    onCommit: (next: Record<string, string>) => void
+    onFlush: () => void
+  },
+) {
+  const [newKey, setNewKey] = useState('')
+  const [newVal, setNewVal] = useState('')
+
+  const omit = (k: string): Record<string, string> => {
+    const next = { ...overrides }
+    delete next[k]
+    return next
+  }
+  const normKey = (k: string) => (upper ? k.toUpperCase() : k.toLowerCase()).trim()
+  const addEntry = () => {
+    const k = normKey(newKey)
+    if (!k) return
+    onCommit({ ...overrides, [k]: newVal })
+    setNewKey('')
+    setNewVal('')
+  }
+
+  const defaultKeys = Object.keys(defaults)
+  const extraKeys = Object.keys(overrides).filter((k) => !(k in defaults))
+
+  const valueRow = (k: string, custom: boolean) => (
+    <div key={k} className='flex items-center gap-2'>
+      <span className={`w-32 font-mono text-xs ${custom ? '' : 'text-muted-foreground'}`}>{k}</span>
+      <PathTip path={`${pathPrefix}.${k}`}>
+        <input
+          value={overrides[k] ?? defaults[k]}
+          onChange={(e) => onEdit({ ...overrides, [k]: e.target.value })}
+          onBlur={onFlush}
+          onKeyDown={blurOnEnter}
+          className={`${CTRL_CLS} flex-1`}
+        />
+      </PathTip>
+      {custom
+        ? (
+          <button
+            type='button'
+            onClick={() => onCommit(omit(k))}
+            title='Delete'
+            className='text-red-600 hover:text-red-700 p-1 cursor-pointer'
+          >
+            <Trash2 size={14} />
+          </button>
+        )
+        : (
+          <button
+            type='button'
+            onClick={() => onCommit(omit(k))}
+            disabled={!(k in overrides)}
+            title={k in overrides ? 'Reset to default' : 'Default'}
+            className='text-muted-foreground hover:text-foreground disabled:opacity-30 p-1 cursor-pointer'
+          >
+            <RotateCcw size={14} />
+          </button>
+        )}
+    </div>
+  )
+
+  return (
+    <div className='space-y-2'>
+      <h4 className='text-sm font-medium'>{title}</h4>
+      <div className='space-y-1'>
+        {defaultKeys.map((k) => valueRow(k, false))}
+        {extraKeys.map((k) => valueRow(k, true))}
+      </div>
+      <div className='flex items-center gap-2 pt-1'>
+        <input
+          value={newKey}
+          onChange={(e) => setNewKey(e.target.value)}
+          placeholder={keyPlaceholder}
+          className={`${CTRL_CLS} w-32 font-mono`}
+        />
+        <input
+          value={newVal}
+          onChange={(e) => setNewVal(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') addEntry()
+          }}
+          placeholder='spoken as…'
+          className={`${CTRL_CLS} flex-1`}
+        />
+        <Button size='sm' variant='outline' onClick={addEntry} disabled={!normKey(newKey)}>
+          <Plus size={14} className='mr-1' />
+          Add
+        </Button>
+      </div>
     </div>
   )
 }
 
 function CustomRuleCard(
-  { rule, prefix, onCommit, onEdit, onCommitCondition, onEditCondition, onFlush, onDelete }: {
-    rule: CustomRule
-    prefix: string
-    onCommit: (patch: Partial<CustomRule>) => void
-    onEdit: (patch: Partial<CustomRule>) => void
-    onCommitCondition: (patch: Partial<TimeCondition>) => void
-    onEditCondition: (patch: Partial<TimeCondition>) => void
-    onFlush: () => void
-    onDelete: () => void
-  },
+  { rule, prefix, onCommit, onEdit, onCommitCondition, onEditCondition, onFlush, onDelete, onSave }:
+    {
+      rule: CustomRule
+      prefix: string
+      onCommit: (patch: Partial<CustomRule>) => void
+      onEdit: (patch: Partial<CustomRule>) => void
+      onCommitCondition: (patch: Partial<TimeCondition>) => void
+      onEditCondition: (patch: Partial<TimeCondition>) => void
+      onFlush: () => void
+      onDelete: () => void
+      onSave?: () => void
+    },
 ) {
+  const isDraft = !!onSave
   const [open, setOpen] = useState(true)
   return (
-    <Card className='overflow-hidden'>
+    <Card className={isDraft ? 'overflow-hidden ring-1 ring-emerald-500/60' : 'overflow-hidden'}>
       <div className='flex items-center gap-3 p-3 bg-muted/30'>
         <button
           type='button'
-          onClick={() => setOpen((o) => !o)}
+          onClick={() =>
+            setOpen((o) => !o)}
           className='text-muted-foreground hover:text-foreground'
           title={open ? 'Collapse' : 'Expand'}
         >
@@ -428,12 +734,20 @@ function CustomRuleCard(
           onChange={(v) => onCommit({ enabled: v })}
           path={`${prefix}.enabled`}
         />
-        <span className='font-medium text-sm flex-1'>{rule.name || 'Untitled rule'}</span>
+        <span className='font-medium text-sm flex-1'>
+          {rule.name || (isDraft ? 'New message' : 'Untitled rule')}
+        </span>
+        {isDraft && (
+          <Button size='sm' onClick={onSave}>
+            <Check size={14} className='mr-1' />
+            Save
+          </Button>
+        )}
         <button
           type='button'
           onClick={onDelete}
           className='text-red-600 hover:text-red-700 hover:bg-red-500/10 rounded p-1'
-          title='Delete rule'
+          title={isDraft ? 'Discard' : 'Delete message'}
         >
           <Trash2 size={14} />
         </button>
