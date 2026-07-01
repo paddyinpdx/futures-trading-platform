@@ -18,6 +18,8 @@ DEFAULT_ACRONYM_PHONETICS: dict[str, str] = {
     "SZ": "Supply Zone",
     "VAH": "Value Area High",
     "VAL": "Value Area Low",
+    "HVN": "high volume node",
+    "LVN": "low volume node",
     "ONH": "Overnight High",
     "ONL": "Overnight Low",
     "HOD": "High of Day",

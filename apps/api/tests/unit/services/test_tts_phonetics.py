@@ -11,6 +11,13 @@ def test_defaults_when_no_config(monkeypatch):
     assert normalize_for_speech("VWAP") == "vee wap"
     assert normalize_for_speech("hello close") == "hello cloze"
     assert normalize_for_speech("POC") == "P O C"
+    assert normalize_for_speech("HVN") == "high volume node"
+    assert normalize_for_speech("LVN") == "low volume node"
+    # The composite level-cross phrase reads naturally (HVN respelled in context).
+    assert (
+        normalize_for_speech("the 20 session globex composite HVN 1")
+        == "the 20 session globex composite high volume node 1"
+    )
     # An acronym absent from the map is spelled out letter-by-letter.
     assert normalize_for_speech("FVGREV") == "F V G R E V"
 
