@@ -162,9 +162,9 @@ LEVEL_CROSS_MAP: dict[str, tuple[str, str]] = {
     "level_cross.on_low": ("KDL", "on_low"),
     "level_cross.settlement": ("KDL", "settlement"),
     "level_cross.prior_halfback": ("KDL", "prior_halfback"),
-    "level_cross.poc": ("VPL", "poc"),
-    "level_cross.vah": ("VPL", "vah"),
-    "level_cross.val": ("VPL", "val"),
+    "level_cross.poc": ("VPL", "c_poc"),
+    "level_cross.vah": ("VPL", "c_vah"),
+    "level_cross.val": ("VPL", "c_val"),
 }
 
 # Events routed to the louder "trades" Pushover app; everything else → "alerts".

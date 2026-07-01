@@ -29,7 +29,7 @@ def _event(price, *, time_context=None, backtest_run_id=None):
     )
 
 
-def _rows(price, created=None, name="poc", source="VPL", display="Point of Control"):
+def _rows(price, created=None, name="c_poc", source="VPL", display="Composite POC"):
     return [
         {
             "name": name,
@@ -75,7 +75,7 @@ async def test_cross_above_fires_tts(monkeypatch):
     announce.assert_not_called()
     await sub.handle(_event(1010.0))  # cross up through 1000
     announce.assert_called_once()
-    assert "crossing above Point of Control" in announce.call_args[0][0]
+    assert "crossing above Composite POC" in announce.call_args[0][0]
 
 
 @pytest.mark.asyncio

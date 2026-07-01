@@ -9,7 +9,7 @@
 //@version=6
 indicator("PB Volume Profile HD", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/112 as utils
+import paddyinpdx/PBUtilsLib/113 as utils
 
 var time_zone = "America/Los_Angeles"
 
@@ -35,6 +35,8 @@ grpPS = "Profile Settings (all profiles)"
 va_pct = input.float(70, "Value Area Volume %", minval=50, maxval=90, step=5, group=grpPS) / 100
 hvn_core_pct = input.float(80, "HVN core % of POC", minval=10, maxval=100, step=5, group=grpPS, tooltip="A price row joins the POC's HVN core while its volume stays at or above this % of POC volume.") / 100
 use_fullsize_vol = input.bool(true, "Use full-size (NQ/ES) volume on micro charts", group=grpPS, tooltip="On an MNQ/MES chart, build the profile from the full-size sibling (NQ/ES) — institutional, higher-notional, most-watched volume. The micros actually carry more contract count, but that's largely retail; the full-size profile is the one institutions defend and other traders/tools reference (so its levels are more self-fulfilling). Same price/tick, so all levels still apply to the micro.")
+row_ticks = input.int(1, "Volume row size (ticks)", minval=1, maxval=40, group=grpPS, tooltip="Bin size for volume-at-price, in ticks per row. 1 = full mintick resolution (0.25 on NQ/MNQ) — most precise but heaviest. Higher = coarser rows (e.g. 4 = 1-point rows on MNQ), which shrinks the profile ~linearly: roughly N× faster and N× less memory, at the cost of POC/VAH/VAL snapping to the coarser grid (worst case ±½ row). Purely a speed/precision dial — does not change which bars feed the profile.")
+row_size = syminfo.mintick * row_ticks
 
 grpPSL = "Per-Session Levels (follows Composite Session Basis)"
 psl_show   = input.bool(true, "Show per-session POC / VAH / VAL lines", group=grpPSL, tooltip="Draw each of the last N completed RTH sessions' POC, VAH and VAL as solid horizontal lines spanning that session's own bars — per-session reference levels in place, NOT the merged composite. Lower the session count if it gets too busy.")
@@ -375,19 +377,19 @@ if m > 0
                 float bo = array.get(ltf_opens, k)
                 float bc = array.get(ltf_closes, k)
                 bool up = nz(bc, bl) >= nz(bo, bl)
-                dev_day.add_bar(bl + frame_offset, bh + frame_offset, v, up, syminfo.mintick)
+                dev_day.add_bar(bl + frame_offset, bh + frame_offset, v, up, row_size)
                 if in_rth
-                    dev.add_bar(bl + frame_offset, bh + frame_offset, v, up, syminfo.mintick)
+                    dev.add_bar(bl + frame_offset, bh + frame_offset, v, up, row_size)
                 if in_on
-                    dev_on.add_bar(bl + frame_offset, bh + frame_offset, v, up, syminfo.mintick)
+                    dev_on.add_bar(bl + frame_offset, bh + frame_offset, v, up, row_size)
 else if not na(src_vol) and not na(src_low) and not na(src_high)
     bool up = nz(src_close, src_low) >= nz(src_open, src_low)
     if is_rth or is_on
-        dev_day.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, syminfo.mintick)
+        dev_day.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, row_size)
     if is_rth
-        dev.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, syminfo.mintick)
+        dev.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, row_size)
     if is_on
-        dev_on.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, syminfo.mintick)
+        dev_on.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, row_size)
 
 // Archive completed sessions. RTH also feeds the composite + migration history.
 if is_rth_end and dev.total_vol > 0
@@ -434,7 +436,7 @@ POOR_TIP = "Poor High / Low (TPO) — a FLAT extreme that lacks \"excess\".\n•
 // Draw one profile (histogram + POC/VA + HVN/LVN) anchored at base_x, growing in
 // `dir`. Drawings go into the passed arrays so the caller owns cleanup. Reused for
 // the RTH and ON profiles in the dual view.
-draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string pname, bool show_lvl_lines, bool is_comp, int poc_mig, array<box> boxes, array<line> lines, array<label> labels, string ptip) =>
+draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string pname, color name_color, bool show_lvl_lines, bool is_comp, int poc_mig, array<box> boxes, array<line> lines, array<label> labels, string ptip) =>
     if not na(res) and not na(res.poc) and res.prices.size() > 1
         int n = res.prices.size()
         float pmin = res.prices.first()
@@ -599,10 +601,13 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
                     lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_lvn, 50), width=2))
                 labels.push(label.new(lbl_x, yc, "LVN", style=lbl_style, color=color.new(col_lvn, 85), textcolor=col_lvn, size=size.tiny))
 
-        // Profile name tag, anchored at the histogram base (where the bars start) just below
-        // the profile's lowest row, extending under the bars (toward dir) in tiny black font.
+        // Profile name tag, overlaid on the bars at the profile's vertical center (mid-height)
+        // and right-justified against the profile's right edge, so it reads without scrolling
+        // down to the base. Transparent background so it floats over the histogram.
         if pname != ""
-            labels.push(label.new(base_x, pmin, pname, style=dir == 1 ? label.style_label_upper_left : label.style_label_upper_right, color=color.new(color.white, 100), textcolor=color.black, size=size.tiny, tooltip=ptip))
+            int name_x = base_x + math.max(0, dir) * hist_width
+            float name_y = (pmin + pmax) / 2
+            labels.push(label.new(name_x, name_y, pname, style=label.style_label_right, color=color.new(color.black, 10), textcolor=name_color, size=size.small, tooltip=ptip))
 
 // Contiguous price bands in a bucketed composite profile: runs >= thresh (HVN) or
 // (>0 and <= thresh) (LVN). Returns parallel [lo, hi] price arrays, capped at maxn.
@@ -1149,7 +1154,14 @@ if tf_ok and barstate.islast
     comp_hist = globex ? hist_day : hist
     string basis_word = globex ? "G-Ex" : "RTH"
     [comp_members, comp_oldest, comp_newest, comp_idxs] = composite_members(comp_hist, composite_overlap_ref, session_va_within, cur_lo, cur_hi, comp_range_start, comp_range_end)
-    string comp_name = comp_label(comp_members.size(), basis_word)
+    // History-starvation flag: fewer completed sessions loaded than the composite cap
+    // (comp_hist tops out at composite_count). This is the "not enough 1-min history on
+    // this chart TF" signal — distinct from a non-contiguous member trim, which is by
+    // design. When starved, prefix ⚠️ and paint the composite name red so the bands read
+    // as unreliable at a glance (common on a 1m chart — run VP-HD on 5m for full depth).
+    bool comp_starved = comp_hist.size() < composite_count
+    string comp_name = (comp_starved ? "⚠️ " : "") + comp_label(comp_members.size(), basis_word)
+    color comp_name_col = comp_starved ? color.red : color.white
     string comp_tooltip = comp_tip(comp_members.size(), comp_oldest, comp_newest, comp_idxs)
 
     // Box-budget guard. The profile draws up to `eff_rows` boxes — ×2 in Up/Down (buyer+seller),
@@ -1251,7 +1263,7 @@ if tf_ok and barstate.islast
             float diff = cur_poc - prev_poc
             float thr = syminfo.mintick * 20
             poc_mig := diff > thr ? 1 : (diff < -thr ? -1 : 0)
-    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, main_name, main_is_comp ? comp_show_lines : true, main_is_comp, main_is_sess ? poc_mig : 0, g_boxes, g_lines, g_labels, main_is_comp ? comp_tooltip : "")
+    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, main_name, main_is_comp ? comp_name_col : color.white, main_is_comp ? comp_show_lines : true, main_is_comp, main_is_sess ? poc_mig : 0, g_boxes, g_lines, g_labels, main_is_comp ? comp_tooltip : "")
 
     if dual_mode != "Off"
         // Left display slot — same resolver, drawn one width + gap to the left.
@@ -1260,7 +1272,7 @@ if tf_ok and barstate.islast
         color s_vah = sec_is_comp ? color.new(col_vah, 50) : col_vah
         color s_val = sec_is_comp ? color.new(col_val, 50) : col_val
         int base_2nd = base_rth + dir * (hist_width + on_gap)
-        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, name2, sec_is_comp ? comp_show_lines : true, sec_is_comp, sec_is_sess ? poc_mig : 0, g_boxes, g_lines, g_labels, sec_is_comp ? comp_tooltip : "")
+        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, name2, sec_is_comp ? comp_name_col : color.white, sec_is_comp ? comp_show_lines : true, sec_is_comp, sec_is_sess ? poc_mig : 0, g_boxes, g_lines, g_labels, sec_is_comp ? comp_tooltip : "")
 
     // Per-session POC/VAH/VAL reference levels for the last N completed RTH sessions. Extended
     // horizontal lines; the POC is labelled with its date + this session's VA overlap % with the

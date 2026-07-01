@@ -20,7 +20,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Callable, Optional, cast
 
 import asyncpg
 
@@ -51,6 +51,10 @@ _GRADE_RANK = {"B": 0, "B+": 1, "A": 2, "A+": 3}
 
 _EVAL_INTERVAL_S = 5.0  # throttle: at most one evaluation per ticker per 5s
 _CFG_TTL_S = 30.0  # reload config at most this often
+# Heartbeat for the "why no setup" state line — emitted on a grade-bucket change or
+# at most once per this interval per ticker, so a flat market still shows liveness +
+# the blocking reason without spamming INFO on every 5s eval.
+_STATE_LOG_S = 600.0
 
 
 def _age_minutes(created: datetime, now: datetime) -> float:
@@ -143,11 +147,13 @@ def score_confluence(
 
 
 class _TickerState:
-    __slots__ = ("armed", "last_alert_px")
+    __slots__ = ("armed", "last_alert_px", "last_grade", "last_state_log")
 
     def __init__(self) -> None:
         self.armed: bool = True
         self.last_alert_px: Optional[float] = None
+        self.last_grade: Optional[str] = None
+        self.last_state_log: float = 0.0
 
 
 class ConfluenceDetectorSubscriber:
@@ -159,6 +165,8 @@ class ConfluenceDetectorSubscriber:
         self._cfg: Optional[ConfluenceConfig] = None
         self._cfg_loaded_at: float = 0.0
         self._last_eval: dict[str, float] = {}
+        self._cfg_note: Optional[str] = None
+        self._noted_cfg: Optional[ConfluenceConfig] = None
 
     async def _refresh_cfg(self, pool: asyncpg.Pool) -> Optional[ConfluenceConfig]:
         now = time.monotonic()
@@ -209,7 +217,17 @@ class ConfluenceDetectorSubscriber:
         try:
             cfg = await self._refresh_cfg(pool)
             if cfg is None or not cfg.enabled:
+                self._note_config("no config loaded" if cfg is None else "disabled")
                 return
+            # Only build the multi-field enabled note when the config object actually
+            # changed — within the 30s cache TTL it's the same instance every tick.
+            if cfg is not self._noted_cfg:
+                self._noted_cfg = cfg
+                self._note_config(
+                    f"enabled ticker={cfg.ticker} prox={cfg.proximity_pts}pt "
+                    f"min_grade={cfg.min_grade} dir={cfg.alert_dir} "
+                    f"rsi={cfg.use_rsi_overlay} trc={cfg.use_trc_overlay}"
+                )
             if normalize_ticker(cfg.ticker) != ticker:
                 return
 
@@ -268,14 +286,78 @@ class ConfluenceDetectorSubscriber:
                 or cooldown <= 0
                 or abs(event.price - st.last_alert_px) >= cooldown
             )
-            if qualifies and st.armed and moved:
+            fired = qualifies and st.armed and moved
+            if fired:
                 st.last_alert_px = event.price
                 st.armed = False
                 await self._fire(pool, ticker, event, cfg, score, named)
             elif not qualifies:
                 st.armed = True
+
+            self._maybe_log_state(ticker, event.price, named, score, cfg, mono, st, moved, fired)
         except Exception as e:  # noqa: BLE001 — detection must never break the price stream
             log_error(f"Confluence detector error: {e}")
+
+    def _note_config(self, note: str) -> None:
+        """Log the detector's config posture once per change (disabled / enabled + key
+        thresholds). Explains the common 'no setups' case (CONF simply off) without
+        re-logging on every 5s eval."""
+        if note != self._cfg_note:
+            self._cfg_note = note
+            log_info(f"CONF config: {note}")
+
+    @staticmethod
+    def _no_fire_reason(
+        score: ConfluenceScore, cfg: ConfluenceConfig, armed: bool, moved: bool
+    ) -> str:
+        if score.setup_dir == 0:
+            return "no directional confluence"
+        if _GRADE_RANK[score.grade] < _GRADE_RANK[cfg.min_grade]:
+            return f"grade {score.grade} < min {cfg.min_grade}"
+        if not score.should_fire:
+            return f"{score.dir_word} blocked by alert_dir={cfg.alert_dir}"
+        if not armed:
+            return "disarmed (awaiting drop below grade to re-arm)"
+        if not moved:
+            return "within cooldown of last alert"
+        return "eligible"
+
+    def _maybe_log_state(
+        self,
+        ticker: str,
+        price: float,
+        named: list[tuple[str, str, float]],
+        score: ConfluenceScore,
+        cfg: ConfluenceConfig,
+        mono: float,
+        st: _TickerState,
+        moved: bool,
+        fired: bool,
+    ) -> None:
+        """One throttled line explaining the current confluence state — emitted on a
+        grade-bucket change or every _STATE_LOG_S, whichever first. Surfaces near-level
+        starvation / stale sources (the usual reason nothing fires) at a glance."""
+        if not ((mono - st.last_state_log) >= _STATE_LOG_S or st.last_grade != score.grade):
+            return
+        st.last_state_log = mono
+        st.last_grade = score.grade
+        if fired:
+            return  # the CONF FIRED line already carries this tick
+
+        votes = (
+            ", ".join(f"{c['source']}{cast(int, c['vote']):+d}" for c in score.contributing)
+            or "none"
+        )
+        overlays = ""
+        if score.rsi_signed:
+            overlays += f" RSI{'+' if score.rsi_signed > 0 else '-'}"
+        if score.trc_signed:
+            overlays += " TRC-"
+        log_info(
+            f"CONF {ticker}@{price:.0f}: {len(named)} near [{votes}] "
+            f"net {score.net:+d} total {score.total} {score.grade}{overlays} — "
+            f"{self._no_fire_reason(score, cfg, st.armed, moved)}"
+        )
 
     async def _fire(
         self,

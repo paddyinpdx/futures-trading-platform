@@ -63,7 +63,7 @@ def test_defaults_preserve_behavior():
 def test_level_cross_map_covers_all_level_events():
     for eid in LEVEL_CROSS_MAP:
         assert eid in EVENT_DEFAULTS
-    assert LEVEL_CROSS_MAP["level_cross.poc"] == ("VPL", "poc")
+    assert LEVEL_CROSS_MAP["level_cross.poc"] == ("VPL", "c_poc")
     assert LEVEL_CROSS_MAP["level_cross.prior_rth_high"] == ("KDL", "prior_rth_high")
 
 
