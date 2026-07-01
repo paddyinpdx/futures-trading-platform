@@ -575,25 +575,27 @@ if barstate.islast
             ib_low_breached := price_exceeded_percent(rth.low_curr, ib.low_curr, false, ib_high_low_breach_threshold)
 
         if ib_high_breached
-            utils.update_label(ib_high_label, ib.high_curr, "IB High", offset = 23)
+            utils.update_label(ib_high_label, ib.high_curr, "IB High", offset = 2)
+            utils.emphasize_label(ib_high_label, initial_balance_color, color.orange)
         else
-            utils.update_label(ib_high_label, ib.high_curr, "IB High (HOD?)", bold = true, offset = 23)
+            utils.update_label(ib_high_label, ib.high_curr, "IB High (HOD?)", bold = true, offset = 2)
             utils.emphasize_label(ib_high_label, initial_balance_color, color.orange)
 
         if ib_low_breached
-            utils.update_label(ib_low_label, ib.low_curr, "IB Low", offset = 23)
+            utils.update_label(ib_low_label, ib.low_curr, "IB Low", offset = 2)
+            utils.emphasize_label(ib_low_label, initial_balance_color, color.orange)
         else
-            utils.update_label(ib_low_label, ib.low_curr, "IB Low (LOD?)", bold = true, offset = 23)
+            utils.update_label(ib_low_label, ib.low_curr, "IB Low (LOD?)", bold = true, offset = 2)
             utils.emphasize_label(ib_low_label, initial_balance_color, color.orange)
     else
         ib_high_label.delete()
         ib_low_label.delete()
         ib_hb_label.delete()
 
-    // Thin orange IB high/low level lines, drawn from the IB origin across to the
+    // Orange IB high/low level lines, drawn from the IB origin across to the
     // latest bar so the first-hour extremes stay visible through the session.
-    var line ib_high_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 2)
-    var line ib_low_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 2)
+    var line ib_high_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 4)
+    var line ib_low_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 4)
     if show_ib_ranges and is_rth and not na(ib.high_low_box) and not na(ib.high_curr)
         int ib_left = box.get_left(ib.high_low_box)
         line.set_xy1(ib_high_line, ib_left, ib.high_curr)

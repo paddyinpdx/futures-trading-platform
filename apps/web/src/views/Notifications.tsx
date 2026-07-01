@@ -104,6 +104,14 @@ const LEVEL_CROSS_VOLUME_PROFILE: Array<[string, string]> = [
   ['level_cross.poc', 'Composite POC'],
   ['level_cross.vah', 'Composite VAH'],
   ['level_cross.val', 'Composite VAL'],
+  ['level_cross.composite_hvn1', 'Composite HVN 1'],
+  ['level_cross.composite_lvn1', 'Composite LVN 1'],
+  ['level_cross.session_poc', 'Session POC'],
+  ['level_cross.session_vah', 'Session VAH'],
+  ['level_cross.session_val', 'Session VAL'],
+  ['level_cross.prior_poc', 'Prior POC'],
+  ['level_cross.prior_vah', 'Prior VAH'],
+  ['level_cross.prior_val', 'Prior VAL'],
 ]
 
 const VWAP_PERIODS: Array<[string, string]> = [

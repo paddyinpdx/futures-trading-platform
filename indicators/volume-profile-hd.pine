@@ -436,7 +436,7 @@ POOR_TIP = "Poor High / Low (TPO) — a FLAT extreme that lacks \"excess\".\n•
 // Draw one profile (histogram + POC/VA + HVN/LVN) anchored at base_x, growing in
 // `dir`. Drawings go into the passed arrays so the caller owns cleanup. Reused for
 // the RTH and ON profiles in the dual view.
-draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string pname, color name_color, bool show_lvl_lines, bool is_comp, int poc_mig, array<box> boxes, array<line> lines, array<label> labels, string ptip) =>
+draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color lvl_poc, color lvl_vah, color lvl_val, string pname, color name_color, bool show_lvl_lines, bool is_comp, int poc_mig, int lvl_width, array<box> boxes, array<line> lines, array<label> labels, string ptip) =>
     if not na(res) and not na(res.poc) and res.prices.size() > 1
         int n = res.prices.size()
         float pmin = res.prices.first()
@@ -549,17 +549,17 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
             color poc_txt = poc_mig == 1 ? color.green : (poc_mig == -1 ? color.red : lvl_poc)
             string poc_arrow = poc_mig == 1 ? "↑ " : (poc_mig == -1 ? "↓ " : "")
             if show_lvl_lines
-                lines.push(line.new(base_x, res.poc, bar_index + 2, res.poc, color=lvl_poc, width=3))
+                lines.push(line.new(base_x, res.poc, bar_index + 2, res.poc, color=lvl_poc, width=lvl_width))
             labels.push(label.new(lbl_x, res.poc, poc_arrow + "POC " + str.tostring(res.poc, format.mintick) + poc_x, style=lbl_style, color=color.new(lvl_poc, 70), textcolor=poc_txt, size=size.small))
             if not na(res.vah)
                 string vah_x = node_tag_for(res.vah, bh, nd_price, nd_is_hvn, nd_used)
                 if show_lvl_lines
-                    lines.push(line.new(base_x, res.vah, bar_index + 2, res.vah, color=lvl_vah, width=3))
+                    lines.push(line.new(base_x, res.vah, bar_index + 2, res.vah, color=lvl_vah, width=lvl_width))
                 labels.push(label.new(lbl_x, res.vah, "VAH" + vah_x, style=lbl_style, color=color.new(lvl_vah, 70), textcolor=lvl_vah, size=size.small))
             if not na(res.val)
                 string val_x = node_tag_for(res.val, bh, nd_price, nd_is_hvn, nd_used)
                 if show_lvl_lines
-                    lines.push(line.new(base_x, res.val, bar_index + 2, res.val, color=lvl_val, width=3))
+                    lines.push(line.new(base_x, res.val, bar_index + 2, res.val, color=lvl_val, width=lvl_width))
                 labels.push(label.new(lbl_x, res.val, "VAL" + val_x, style=lbl_style, color=color.new(lvl_val, 70), textcolor=lvl_val, size=size.small))
 
         // Draw the strongest non-coincident nodes of each type, ranked across the WHOLE profile
@@ -652,6 +652,39 @@ prune_near_levels(array<float> npr, array<float> nmg, array<float> levels, float
             npr.remove(i)
             nmg.remove(i)
         i -= 1
+
+// The single strongest composite HVN (above=true) / thinnest LVN (above=false) node price
+// for the Keryx level feed — the #1 drawn band: bucket the composite profile, find nodes,
+// drop any coincident with CPOC/CVAH/CVAL, then pick the extreme magnitude. na if none.
+top_composite_node(utils.ProfileResult res, int band_rows, float pct, bool above, int pivot_w) =>
+    float best_price = na
+    if not na(res) and not na(res.poc) and res.prices.size() > 1
+        int cn = res.prices.size()
+        float cpmin = res.prices.first()
+        float cpmax = res.prices.last()
+        float cspan = cpmax - cpmin
+        int crc = math.min(band_rows, math.max(1, cn))
+        float cbh = cspan > 0 ? cspan / crc : syminfo.mintick
+        array<float> cb_tot = array.new<float>(crc, 0.0)
+        for i = 0 to cn - 1
+            int bi = cbh > 0 ? int(math.min(crc - 1, math.floor((res.prices.get(i) - cpmin) / cbh))) : 0
+            cb_tot.set(bi, cb_tot.get(bi) + res.tot_vols.get(i))
+        float cmaxb = 0.0
+        for b = 0 to crc - 1
+            cmaxb := math.max(cmaxb, cb_tot.get(b))
+        if cmaxb > 0
+            [npr, nmg] = find_nodes(cb_tot, crc, cpmin, cbh, cmaxb * pct, above, pivot_w)
+            array<float> lvl_px = array.from(res.poc, res.vah, res.val)
+            prune_near_levels(npr, nmg, lvl_px, comp_band_height_pts)
+            float bestv = na
+            // Guard: `for 0 to size-1` counts DOWN to 0 when size is 0 (empty after prune),
+            // reading .get(0) out of bounds — only scan when there's at least one node.
+            if npr.size() > 0
+                for j = 0 to npr.size() - 1
+                    if na(bestv) or (above ? nmg.get(j) > bestv : nmg.get(j) < bestv)
+                        bestv := nmg.get(j)
+                        best_price := npr.get(j)
+    best_price
 
 // Hover-info for the sessions/rank tag — the same HVN/LVN trade logic the README carries.
 HVN_TIP = "HVN — high-volume node (\"sticky\")\n• Acceptance / fair value — lots of business done here, so price pauses and rotates. The biggest HVN ≈ the composite POC = strongest magnet.\n• Support/resistance + stall — approaching from outside, expect a stall/test.\n• A fade location (co-equal with the ±1SD band edge and the IB extreme).\n• Breakouts stall at a prior-day HVN — both a target and a caution.\n• A take-profit shelf in your direction.\n• Caution: inside an HVN it's chop — a poor place to chase a breakout."
@@ -1263,7 +1296,7 @@ if tf_ok and barstate.islast
             float diff = cur_poc - prev_poc
             float thr = syminfo.mintick * 20
             poc_mig := diff > thr ? 1 : (diff < -thr ? -1 : 0)
-    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, main_name, main_is_comp ? comp_name_col : color.white, main_is_comp ? comp_show_lines : true, main_is_comp, main_is_sess ? poc_mig : 0, g_boxes, g_lines, g_labels, main_is_comp ? comp_tooltip : "")
+    draw_profile(res_rth, base_rth, dir, eff_rows, m_poc, m_vah, m_val, main_name, main_is_comp ? comp_name_col : color.white, main_is_comp ? comp_show_lines : true, main_is_comp, main_is_sess ? poc_mig : 0, main_is_sess ? 4 : 3, g_boxes, g_lines, g_labels, main_is_comp ? comp_tooltip : "")
 
     if dual_mode != "Off"
         // Left display slot — same resolver, drawn one width + gap to the left.
@@ -1272,7 +1305,7 @@ if tf_ok and barstate.islast
         color s_vah = sec_is_comp ? color.new(col_vah, 50) : col_vah
         color s_val = sec_is_comp ? color.new(col_val, 50) : col_val
         int base_2nd = base_rth + dir * (hist_width + on_gap)
-        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, name2, sec_is_comp ? comp_name_col : color.white, sec_is_comp ? comp_show_lines : true, sec_is_comp, sec_is_sess ? poc_mig : 0, g_boxes, g_lines, g_labels, sec_is_comp ? comp_tooltip : "")
+        draw_profile(res_2nd, base_2nd, dir, eff_rows, s_poc, s_vah, s_val, name2, sec_is_comp ? comp_name_col : color.white, sec_is_comp ? comp_show_lines : true, sec_is_comp, sec_is_sess ? poc_mig : 0, sec_is_sess ? 4 : 3, g_boxes, g_lines, g_labels, sec_is_comp ? comp_tooltip : "")
 
     // Per-session POC/VAH/VAL reference levels for the last N completed RTH sessions. Extended
     // horizontal lines; the POC is labelled with its date + this session's VA overlap % with the
@@ -1354,6 +1387,8 @@ var float comp_alert_poc = na
 var float comp_alert_vah = na
 var float comp_alert_val = na
 var int comp_alert_sessions = na
+var float comp_alert_hvn1 = na
+var float comp_alert_lvn1 = na
 if is_rth_end
     [ca_lo, ca_hi] = cur_va()
     [ca_members, ca_oldest, ca_newest, ca_idxs] = composite_members(session_basis != "RTH only" ? hist_day : hist, composite_overlap_ref, session_va_within, ca_lo, ca_hi, comp_range_start, comp_range_end)
@@ -1362,6 +1397,8 @@ if is_rth_end
     comp_alert_vah := na(car) ? na : car.vah
     comp_alert_val := na(car) ? na : car.val
     comp_alert_sessions := ca_members.size()
+    comp_alert_hvn1 := top_composite_node(car, comp_band_rows, comp_hvn_pct, true, node_width)
+    comp_alert_lvn1 := top_composite_node(car, comp_band_rows, comp_lvn_pct, false, node_width)
 
 var array<bool> lvl_armed = array.new_bool(9, true)
 if tf_ok and barstate.isconfirmed
@@ -1383,23 +1420,29 @@ if tf_ok and barstate.isconfirmed
 
 // ============================================================================
 // KERYX VPL LEVEL FEED — every 5m bar close, publish the composite + current
-// developing-session POC/VAH/VAL as a trailing-JSON level webhook. Keryx fans
-// these into levels rows (c_poc/c_vah/c_val, s_poc/s_vah/s_val) for the native
-// confluence engine + Levels Data health, and computes proximity itself — so
-// this is levels-only (no "approaching" text). HVN/LVN nodes are a later phase
-// (empty arrays for now). 5m chart only; include in an "Any alert()" alert.
+// developing-session + prior-RTH POC/VAH/VAL plus the composite's primary HVN/LVN
+// node as a trailing-JSON level webhook. Keryx fans these into levels rows
+// (c_poc/c_vah/c_val, s_poc/s_vah/s_val, p_poc/p_vah/p_val, c_hvn1/c_lvn1) for the
+// native confluence engine + Levels Data health + level-cross notifications, and
+// computes proximity itself — so this is levels-only (no "approaching" text). HVN/LVN
+// arrays carry the #1 composite node each (empty when none). 5m chart only; include
+// in an "Any alert()" alert.
 // ============================================================================
-emit_vpl = input.bool(true, "Emit VPL level feed to Keryx", group=grpA, tooltip="Publish the composite + current-session POC/VAH/VAL to Keryx every 5m bar close as a JSON level webhook for the native confluence engine + Levels Data health. Levels only — Keryx computes proximity. Fires via alert(); include this indicator in an 'Any alert() function call' alert.")
+emit_vpl = input.bool(true, "Emit VPL level feed to Keryx", group=grpA, tooltip="Publish the composite + current-session + prior-RTH POC/VAH/VAL and the composite's primary HVN/LVN node to Keryx every 5m bar close as a JSON level webhook for the native confluence engine + Levels Data health + level-cross notifications. Levels only — Keryx computes proximity. Fires via alert(); include this indicator in an 'Any alert() function call' alert.")
 
 jnum(float x) => na(x) ? "null" : str.tostring(x)
+jarr(float x) => na(x) ? "[]" : "[" + str.tostring(x) + "]"
 
 if emit_vpl and tf_ok and barstate.isconfirmed and timeframe.isminutes and timeframe.multiplier == 5
     utils.ProfileResult sres = dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : na
     float s_poc = na(sres) ? na : sres.poc
     float s_vah = na(sres) ? na : sres.vah
     float s_val = na(sres) ? na : sres.val
+    float p_poc = na(last_rth) ? na : last_rth.poc
+    float p_vah = na(last_rth) ? na : last_rth.vah
+    float p_val = na(last_rth) ? na : last_rth.val
     string basisStr = session_basis != "RTH only" ? "globex" : "rth"
-    string vplJson = '{"composite":{"poc":' + jnum(comp_alert_poc) + ',"vah":' + jnum(comp_alert_vah) + ',"val":' + jnum(comp_alert_val) + ',"sessions":' + (na(comp_alert_sessions) ? "null" : str.tostring(comp_alert_sessions)) + ',"basis":"' + basisStr + '","hvn":[],"lvn":[]},"session":{"poc":' + jnum(s_poc) + ',"vah":' + jnum(s_vah) + ',"val":' + jnum(s_val) + ',"hvn":[],"lvn":[]}}'
+    string vplJson = '{"composite":{"poc":' + jnum(comp_alert_poc) + ',"vah":' + jnum(comp_alert_vah) + ',"val":' + jnum(comp_alert_val) + ',"sessions":' + (na(comp_alert_sessions) ? "null" : str.tostring(comp_alert_sessions)) + ',"basis":"' + basisStr + '","hvn":' + jarr(comp_alert_hvn1) + ',"lvn":' + jarr(comp_alert_lvn1) + '},"session":{"poc":' + jnum(s_poc) + ',"vah":' + jnum(s_vah) + ',"val":' + jnum(s_val) + ',"hvn":[],"lvn":[]},"prior":{"poc":' + jnum(p_poc) + ',"vah":' + jnum(p_vah) + ',"val":' + jnum(p_val) + '}}'
     alert("VPL|" + syminfo.ticker + "|" + vplJson, alert.freq_once_per_bar_close)
 
 // When the 5m restriction is on and we're above 5m the indicator draws nothing — say so in

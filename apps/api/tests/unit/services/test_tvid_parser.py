@@ -211,8 +211,9 @@ class TestContextAlertBackwardCompat:
     def test_vpl_json(self):
         msg = (
             'VPL|MNQ1!|{"composite":{"poc":21050.0,"vah":21120.0,"val":20980.0,'
-            '"sessions":14,"basis":"globex","hvn":[],"lvn":[]},'
-            '"session":{"poc":21060.0,"vah":21100.0,"val":21010.0,"hvn":[],"lvn":[]}}'
+            '"sessions":14,"basis":"globex","hvn":[21075.0],"lvn":[20940.0]},'
+            '"session":{"poc":21060.0,"vah":21100.0,"val":21010.0,"hvn":[],"lvn":[]},'
+            '"prior":{"poc":21040.0,"vah":21110.0,"val":20970.0}}'
         )
         result = parse_context_alert(msg)
         assert result is not None
@@ -223,6 +224,14 @@ class TestContextAlertBackwardCompat:
         assert lv["c_vah"]["price"] == 21120.0
         assert lv["s_poc"]["price"] == 21060.0
         assert lv["s_val"]["price"] == 21010.0
+        # prior-RTH profile fans into p_* rows
+        assert lv["p_poc"]["price"] == 21040.0
+        assert lv["p_val"]["price"] == 20970.0
+        assert "Prior POC" in lv["p_poc"]["display_name"]
+        # composite HVN/LVN nodes fan into c_hvn1 / c_lvn1 (nearest-first)
+        assert lv["c_hvn1"]["price"] == 21075.0
+        assert lv["c_lvn1"]["price"] == 20940.0
+        assert "HVN 1" in lv["c_hvn1"]["display_name"]
         # composite display name carries session count + basis for the CONF body
         assert "14 sess" in lv["c_poc"]["display_name"]
         assert "globex" in lv["c_poc"]["display_name"]

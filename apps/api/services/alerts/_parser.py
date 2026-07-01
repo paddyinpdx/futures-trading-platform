@@ -485,10 +485,10 @@ def _parse_level_alert(
 def _parse_vpl_json(ticker: str, blob: dict[str, object]) -> ParsedLevelsAlertDict:
     """Parse the VPL trailing-JSON level feed from volume-profile-hd.pine.
 
-    Fans the composite + current-session POC/VAH/VAL into one levels row each
-    (c_poc/c_vah/c_val, s_poc/s_vah/s_val). HVN/LVN node arrays are accepted but
-    not yet ingested (phase 2). The composite display name carries the session
-    count + basis so the CONF alert body can name the context.
+    Fans the composite + current-session + prior-RTH POC/VAH/VAL into one levels row
+    each (c_poc/c_vah/c_val, s_poc/s_vah/s_val, p_poc/p_vah/p_val), plus the composite
+    HVN/LVN node arrays into c_hvn1.. / c_lvn1.. (nearest-first). The composite display
+    name carries the session count + basis so the CONF alert body can name the context.
     """
     levels: dict[str, LevelPriceEntryDict] = {}
 
@@ -516,8 +516,24 @@ def _parse_vpl_json(ticker: str, blob: dict[str, object]) -> ParsedLevelsAlertDi
                     "display_name": f"{label} {disp}{suffix}",
                 }
 
+    def _fan_nodes(scope: object, kind: str, disp: str) -> None:
+        if not isinstance(scope, dict):
+            return
+        arr = scope.get(kind)
+        if not isinstance(arr, list):
+            return
+        for i, v in enumerate(arr, start=1):
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                levels[f"c_{kind}{i}"] = {
+                    "price": round_price_for_ticker(float(v), ticker),
+                    "display_name": f"Composite {disp} {i}{comp_suffix}",
+                }
+
     _fan(comp, "c", "Composite", comp_suffix)
     _fan(blob.get("session"), "s", "Session", "")
+    _fan(blob.get("prior"), "p", "Prior", "")
+    _fan_nodes(comp, "hvn", "HVN")
+    _fan_nodes(comp, "lvn", "LVN")
 
     return {
         "type": "levels",

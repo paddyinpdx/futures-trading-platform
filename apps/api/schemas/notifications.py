@@ -150,6 +150,20 @@ def _build_extra_level_cross() -> dict[str, tuple[str, str]]:
 
 _EXTRA_LEVEL_CROSS: dict[str, tuple[str, str]] = _build_extra_level_cross()
 
+# VPL feeds beyond the composite POC/VAH/VAL (mapped in LEVEL_CROSS_MAP below): the
+# composite's primary HVN/LVN nodes, the current-session profile, and the prior
+# completed RTH profile — all fanned into levels rows by _parse_vpl_json.
+_VPL_EXTRA_LEVEL_CROSS: dict[str, tuple[str, str]] = {
+    "level_cross.composite_hvn1": ("VPL", "c_hvn1"),
+    "level_cross.composite_lvn1": ("VPL", "c_lvn1"),
+    "level_cross.session_poc": ("VPL", "s_poc"),
+    "level_cross.session_vah": ("VPL", "s_vah"),
+    "level_cross.session_val": ("VPL", "s_val"),
+    "level_cross.prior_poc": ("VPL", "p_poc"),
+    "level_cross.prior_vah": ("VPL", "p_vah"),
+    "level_cross.prior_val": ("VPL", "p_val"),
+}
+
 EVENT_DEFAULTS: dict[str, EventNotify] = {
     # Trade alerts (+ CONF)
     "trade_alerts.fvgrev": _TTS_ONLY,
@@ -190,6 +204,8 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     "level_cross.prior_halfback": _TTS_OFF,
     # Moving averages + VWAPs (+2-day) — same default-off posture.
     **{eid: _TTS_OFF for eid in _EXTRA_LEVEL_CROSS},
+    # VPL session / prior / HVN-LVN — same default-off posture.
+    **{eid: _TTS_OFF for eid in _VPL_EXTRA_LEVEL_CROSS},
 }
 
 # level_cross event id -> (levels.source, levels.name) it fires on.
@@ -204,6 +220,7 @@ LEVEL_CROSS_MAP: dict[str, tuple[str, str]] = {
     "level_cross.vah": ("VPL", "c_vah"),
     "level_cross.val": ("VPL", "c_val"),
     **_EXTRA_LEVEL_CROSS,
+    **_VPL_EXTRA_LEVEL_CROSS,
 }
 
 # Events routed to the louder "trades" Pushover app; everything else → "alerts".
