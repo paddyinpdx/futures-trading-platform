@@ -24,7 +24,7 @@ Context Alert Prefixes:
 
 import json
 import re
-from typing import Optional, cast
+from typing import Callable, Optional, cast
 
 from constants.alert_sources import (
     DIRECTIONAL_STATE_SOURCES,
@@ -493,19 +493,21 @@ def _parse_vpl_json(ticker: str, blob: dict[str, object]) -> ParsedLevelsAlertDi
     levels: dict[str, LevelPriceEntryDict] = {}
 
     comp = blob.get("composite")
-    comp_suffix = ""
+    # Composite levels read as a natural phrase — "the 20 session globex composite POC"
+    # — so the level-cross TTS speaks it cleanly. sessions + basis ride in from the feed.
+    comp_prefix = "composite "
     if isinstance(comp, dict):
         bits: list[str] = []
         sessions = comp.get("sessions")
         if isinstance(sessions, (int, float)) and not isinstance(sessions, bool):
-            bits.append(f"{int(sessions)} sess")
+            bits.append(f"{int(sessions)} session")
         basis = comp.get("basis")
         if isinstance(basis, str) and basis:
             bits.append(basis)
         if bits:
-            comp_suffix = " (" + ", ".join(bits) + ")"
+            comp_prefix = "the " + " ".join(bits) + " composite "
 
-    def _fan(scope: object, prefix: str, label: str, suffix: str) -> None:
+    def _fan(scope: object, prefix: str, name_for: Callable[[str], str]) -> None:
         if not isinstance(scope, dict):
             return
         for key, disp in (("poc", "POC"), ("vah", "VAH"), ("val", "VAL")):
@@ -513,7 +515,7 @@ def _parse_vpl_json(ticker: str, blob: dict[str, object]) -> ParsedLevelsAlertDi
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 levels[f"{prefix}_{key}"] = {
                     "price": round_price_for_ticker(float(v), ticker),
-                    "display_name": f"{label} {disp}{suffix}",
+                    "display_name": name_for(disp),
                 }
 
     def _fan_nodes(scope: object, kind: str, disp: str) -> None:
@@ -526,12 +528,12 @@ def _parse_vpl_json(ticker: str, blob: dict[str, object]) -> ParsedLevelsAlertDi
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 levels[f"c_{kind}{i}"] = {
                     "price": round_price_for_ticker(float(v), ticker),
-                    "display_name": f"Composite {disp} {i}{comp_suffix}",
+                    "display_name": f"{comp_prefix}{disp} {i}",
                 }
 
-    _fan(comp, "c", "Composite", comp_suffix)
-    _fan(blob.get("session"), "s", "Session", "")
-    _fan(blob.get("prior"), "p", "Prior", "")
+    _fan(comp, "c", lambda disp: f"{comp_prefix}{disp}")
+    _fan(blob.get("session"), "s", lambda disp: f"Session {disp}")
+    _fan(blob.get("prior"), "p", lambda disp: f"Prior {disp}")
     _fan_nodes(comp, "hvn", "HVN")
     _fan_nodes(comp, "lvn", "LVN")
 
