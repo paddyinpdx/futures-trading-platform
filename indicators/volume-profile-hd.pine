@@ -26,7 +26,7 @@ comp_show_lines = input.bool(false, "Show composite profile lines", group=grpCP,
 // ---- Profiles ---- (each display slot picks which profile to show; "Left"/"Right" are just positions)
 grp = "Profiles"
 dual_mode = input.string("Current Session", "Left Profile", options=["Off", "Current Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The left display slot, drawn just left of the Right slot. Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous RTH / Previous ON = the last completed RTH / ON session. Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
-profile_mode = input.string("Composite", "Right Profile", options=["Off", "Current Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The right display slot, drawn nearest the right edge (the primary, nearest price). Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous RTH / Previous ON = the last completed RTH / ON session. Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
+profile_mode = input.string("Off", "Right Profile", options=["Off", "Current Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The right display slot, drawn nearest the right edge (the primary, nearest price). Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous RTH / Previous ON = the last completed RTH / ON session. Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
 hist_offset = input.int(180, "Base offset (bars)", minval=-500, maxval=500, group=grp, tooltip="Bars from the last candle to the profile's base. Positive = right margin; negative = left, into history.")
 restrict_5m = input.bool(false, "Restrict to 5m and below (use non-HD above)", group=grp, tooltip="Off (default): HD draws on every timeframe — it re-derives from 1-min sub-bars, so the profile keeps full resolution at any chart TF (it already trims poor-H/L, single prints, and prior-RTH lines on 1H+). On: above 5m the indicator draws nothing and shows a notice pointing to PB Volume Profile Levels (the non-HD version), e.g. to avoid duplicate levels when you run both, or to keep swing charts clean.")
 
@@ -35,8 +35,8 @@ grpPS = "Profile Settings (all profiles)"
 va_pct = input.float(70, "Value Area Volume %", minval=50, maxval=90, step=5, group=grpPS) / 100
 hvn_core_pct = input.float(80, "HVN core % of POC", minval=10, maxval=100, step=5, group=grpPS, tooltip="A price row joins the POC's HVN core while its volume stays at or above this % of POC volume.") / 100
 use_fullsize_vol = input.bool(true, "Use full-size (NQ/ES) volume on micro charts", group=grpPS, tooltip="On an MNQ/MES chart, build the profile from the full-size sibling (NQ/ES) — institutional, higher-notional, most-watched volume. The micros actually carry more contract count, but that's largely retail; the full-size profile is the one institutions defend and other traders/tools reference (so its levels are more self-fulfilling). Same price/tick, so all levels still apply to the micro.")
-row_ticks = input.int(1, "Volume row size (ticks)", minval=1, maxval=40, group=grpPS, tooltip="Bin size for volume-at-price, in ticks per row. 1 = full mintick resolution (0.25 on NQ/MNQ) — most precise but heaviest. Higher = coarser rows (e.g. 4 = 1-point rows on MNQ), which shrinks the profile ~linearly: roughly N× faster and N× less memory, at the cost of POC/VAH/VAL snapping to the coarser grid (worst case ±½ row). Purely a speed/precision dial — does not change which bars feed the profile.")
-row_size = syminfo.mintick * row_ticks
+row_size_pts = input.float(0.25, "Volume row size (pts)", minval=0.25, step=0.25, group=grpPS, tooltip="Bin size for volume-at-price, in points per row (stepped by one tick = 0.25 on NQ/ES). 0.25 = full mintick resolution — most precise but heaviest. Higher = coarser rows (e.g. 1.0 = 1-point rows), which shrinks the profile ~linearly: roughly N× faster and N× less memory, at the cost of POC/VAH/VAL snapping to the coarser grid (worst case ±½ row). Purely a speed/precision dial — does not change which bars feed the profile.")
+row_size = math.max(syminfo.mintick, math.round(row_size_pts / syminfo.mintick) * syminfo.mintick)
 
 grpPSL = "Per-Session Levels (follows Composite Session Basis)"
 psl_show   = input.bool(true, "Show per-session POC / VAH / VAL lines", group=grpPSL, tooltip="Draw each of the last N completed RTH sessions' POC, VAH and VAL as solid horizontal lines spanning that session's own bars — per-session reference levels in place, NOT the merged composite. Lower the session count if it gets too busy.")
@@ -52,11 +52,12 @@ hist_width = input.int(60, "Max width (bars)", minval=10, maxval=200, group=grpH
 on_gap = input.int(5, "Dual-view gap (bars)", minval=0, maxval=200, group=grpH, tooltip="Horizontal gap between the RTH and ON profiles when 'Show ON session alongside' is on.")
 show_bg = input.bool(false, "Solid background panel", group=grpH, tooltip="Draw an opaque panel behind the profile so it covers (rather than blends with) other indicators' lines/labels in that area. Bring this indicator to the front (right-click → Visual order) to keep it on top.")
 col_bg = input.color(color.white, "Background", group=grpH)
-col_total = input.color(color.new(color.black, 60), "Total", group=grpH)
-col_up = input.color(color.new(color.teal, 55), "Buyer", group=grpH)
-col_dn = input.color(color.new(color.red, 55), "Seller", group=grpH)
-col_bar_border = input.color(color.new(color.gray, 40), "Bar border", group=grpH, tooltip="Thin border around each volume bar. Set fully transparent (opacity 100) for no border.")
-border_min_range = input.float(0.0, "Bar border min range (pts, 0 = auto)", minval=0, group=grpH, tooltip="Hide volume-bar borders until the profile's high–low range reaches this many points. 0 = auto: 200 for NQ/MNQ, 80 for ES/MES.")
+col_total = input.color(color.new(color.aqua, 50), "Total (within value area)", group=grpH)
+col_above_va = input.color(color.new(color.lime, 45), "Above VAH", group=grpH, tooltip="Total-mode color for rows above the value-area high (VAH).")
+col_below_va = input.color(color.new(color.purple, 45), "Below VAL", group=grpH, tooltip="Total-mode color for rows below the value-area low (VAL).")
+col_up = input.color(color.new(color.teal, 45), "Buyer", group=grpH)
+col_dn = input.color(color.new(color.red, 45), "Seller", group=grpH)
+col_bar_border = input.color(color.white, "Bar border", group=grpH, tooltip="Thin border delineating each volume bar — consistent across instruments. Set fully transparent (opacity 100) for no border. (Bars are grid-aligned, so this reads as clean row definition, not a comb.)")
 
 // ---- Levels & Nodes ----
 grpN = "Levels & Nodes"
@@ -71,6 +72,7 @@ hvn_min_pct = input.float(60, "HVN min % of POC", minval=10, maxval=100, step=5,
 lvn_prom_pct = input.float(15, "LVN min prominence %", minval=1, maxval=90, step=5, group=grpN, tooltip="How deep a local volume trough must sit below its nearest flanking shelves (peaks) to mark as an LVN on the profile — measured as a % of the lower flanking shelf. This is a RELATIVE (prominence) test, so it catches thin notches in the profile BODY (between clusters), not just the absolute-thinnest tail rows. The deepest such notches across the whole profile are labelled, capped. Lower = more LVNs.") / 100
 lvn_max_pct = input.float(35, "LVN max % of POC (composite bands)", minval=1, maxval=90, step=5, group=grpN, tooltip="Absolute LVN cutoff (row volume ≤ this % of POC) used only for the COMPOSITE LVN bands' nesting when the composite is the displayed profile. The on-profile LVN nodes use 'LVN min prominence %' above instead.") / 100
 node_min_range = input.float(0.0, "Node min range (pts, 0 = auto)", minval=0, group=grpN, tooltip="Hide HVN/LVN nodes until the profile's high–low range reaches this many points. 0 = auto: 80 for NQ/MNQ, 30 for ES/MES.")
+node_min_gap = input.float(10.0, "Node min gap (MNQ pts, 0 = off)", minval=0, group=grpN, tooltip="Minimum vertical spacing between drawn nodes of the SAME type, in MNQ points (auto-scaled ~0.4× on ES/MES). When two HVNs (or two LVNs) fall within this gap, only the stronger is kept — declutters a dense high-volume shelf where many near-equal peaks would otherwise stack around the POC. Applies independently to HVN and LVN. 0 = off (draw the top nodes regardless of spacing).")
 col_hvn = input.color(color.aqua, "HVN", group=grpN)
 col_lvn = input.color(color.fuchsia, "LVN", group=grpN)
 
@@ -138,8 +140,8 @@ profile_symbol = use_fullsize_vol and is_micro ? syminfo.prefix + ":" + str.subs
 
 // Min profile range (pts) before HVN/LVN nodes show. Auto: 125 for NQ/MNQ, 50 for ES/MES.
 node_min_pts = node_min_range > 0 ? node_min_range : (str.contains(syminfo.root, "NQ") ? 125.0 : 50.0)
-// Min profile range (pts) before volume-bar borders show. Auto: 200 NQ/MNQ, 80 ES/MES.
-border_min_pts = border_min_range > 0 ? border_min_range : (str.contains(syminfo.root, "NQ") ? 200.0 : 80.0)
+// Node min-gap is entered in MNQ points; ES/MES ranges run ~0.4× the NQ range, so scale to match.
+node_gap_pts = str.contains(syminfo.root, "NQ") ? node_min_gap : node_min_gap * 0.4
 // Composite band height (pts). Auto: 13 NQ/MNQ, 2.6 ES/MES.
 comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (str.contains(syminfo.root, "NQ") ? 13.0 : 2.6)
 // TPO box size (pts/row) for the poor-high/low 'same level' test. Auto: 5 NQ/MNQ, 1 ES/MES.
@@ -436,8 +438,15 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
         float pmin = res.prices.first()
         float pmax = res.prices.last()
         float span = pmax - pmin
-        int rc = math.min(max_rows, math.max(1, n))
-        float bh = span > 0 ? span / rc : syminfo.mintick
+        // Downsample by a WHOLE number of source-grid rows so display rows tile the
+        // price axis at an integer multiple of row_size. A plain span/rc row height
+        // mis-aligns with the mintick grid, so neighbouring rows scoop 2 vs 3 source
+        // bins and alias into a spikey comb (worst on wide-range MNQ, where the grid
+        // count far exceeds the box budget). Grouping whole grid rows keeps bars even.
+        int grid_levels = span > 0 ? int(math.round(span / row_size)) + 1 : 1
+        int group = math.max(1, int(math.ceil(grid_levels / float(max_rows))))
+        int rc = int(math.ceil(grid_levels / float(group)))
+        float bh = span > 0 ? group * row_size : syminfo.mintick
 
         array<float> b_tot = array.new<float>(rc, 0.0)
         array<float> b_up = array.new<float>(rc, 0.0)
@@ -462,8 +471,7 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
             int bgx = base_x + dir * hist_width
             boxes.push(box.new(math.min(base_x, bgx), pmax, math.max(base_x, bgx), pmin, border_color=na, bgcolor=col_bg))
 
-        // Bar borders, like the HVN/LVN nodes, only show once the range is earned.
-        color bar_border = span >= border_min_pts ? col_bar_border : na
+        color bar_border = col_bar_border
         if show_hist and maxb > 0
             for b = 0 to rc - 1
                 float tot = b_tot.get(b)
@@ -480,7 +488,14 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
                         if (len - len_up) > 0
                             boxes.push(box.new(math.min(xu, xe), ylo, math.max(xu, xe), yhi, border_color=bar_border, border_width=1, bgcolor=col_dn))
                     else
-                        color bc = vol_mode == "Delta" ? (b_up.get(b) >= b_dn.get(b) ? col_up : col_dn) : col_total
+                        float rmid = (ylo + yhi) / 2
+                        color bc = col_total
+                        if vol_mode == "Delta"
+                            bc := b_up.get(b) >= b_dn.get(b) ? col_up : col_dn
+                        else if not na(res.val) and rmid < res.val
+                            bc := col_below_va
+                        else if not na(res.vah) and rmid > res.vah
+                            bc := col_above_va
                         int xe = base_x + dir * len
                         boxes.push(box.new(math.min(base_x, xe), ylo, math.max(base_x, xe), yhi, border_color=bar_border, border_width=1, bgcolor=bc))
 
@@ -539,12 +554,14 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
             log.info("[NODES] " + pname + " rows=" + str.tostring(rc) + " bucket_h=" + str.tostring(bh, "#.##") + "pt maxb=" + str.tostring(maxb, "#") + " hvn_th=" + str.tostring(maxb * hvn_min_pct, "#") + " lvn_prom>=" + str.tostring(lvn_prom_pct * 100, "#") + "% nodes: " + nstr)
 
         if show_va
-            string poc_x = node_tag_for(res.poc, bh, nd_price, nd_is_hvn, nd_used)
+            // Consume a node coincident with the POC so it doesn't stack a duplicate,
+            // but don't tag the POC itself — it's the volume peak, so "/ HVN" is noise.
+            node_tag_for(res.poc, bh, nd_price, nd_is_hvn, nd_used)
             color poc_txt = poc_mig == 1 ? color.green : (poc_mig == -1 ? color.red : lvl_poc)
             string poc_arrow = poc_mig == 1 ? "↑ " : (poc_mig == -1 ? "↓ " : "")
             if show_lvl_lines
                 lines.push(line.new(base_x, res.poc, bar_index + 2, res.poc, color=lvl_poc, width=lvl_width))
-            labels.push(label.new(lbl_x, res.poc, poc_arrow + "POC " + str.tostring(res.poc, format.mintick) + poc_x, style=lbl_style, color=color.new(lvl_poc, 70), textcolor=poc_txt, size=size.small))
+            labels.push(label.new(lbl_x, res.poc, poc_arrow + "POC " + str.tostring(res.poc, format.mintick), style=lbl_style, color=color.new(lvl_poc, 70), textcolor=poc_txt, size=size.small))
             if not na(res.vah)
                 string vah_x = node_tag_for(res.vah, bh, nd_price, nd_is_hvn, nd_used)
                 if show_lvl_lines
@@ -562,7 +579,14 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
         // composite bands already mark those), but the node LABELS are kept.
         int node_cap = 8
         if nd_price.size() > 0
-            for pass = 1 to node_cap
+            // Node min gap: skip a candidate that sits within node_gap_pts of an
+            // already-drawn node of the SAME type (stronger wins, since we pull in
+            // descending strength). Marking a skipped node used stops it recurring.
+            array<float> hvn_drawn = array.new<float>()
+            int drawn_h = 0
+            for pass = 1 to nd_price.size()
+                if drawn_h >= node_cap
+                    break
                 int best = -1
                 float bs = -1.0
                 for j = 0 to nd_price.size() - 1
@@ -575,10 +599,23 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
                     break
                 nd_used.set(best, true)
                 float yc = nd_price.get(best)
-                if not is_comp
-                    lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_hvn, 50), width=2))
-                labels.push(label.new(lbl_x, yc, "HVN", style=lbl_style, color=color.new(col_hvn, 85), textcolor=col_hvn, size=size.tiny))
-            for pass = 1 to node_cap
+                bool too_close = false
+                if node_gap_pts > 0 and hvn_drawn.size() > 0
+                    for d = 0 to hvn_drawn.size() - 1
+                        if math.abs(hvn_drawn.get(d) - yc) < node_gap_pts
+                            too_close := true
+                            break
+                if not too_close
+                    hvn_drawn.push(yc)
+                    drawn_h += 1
+                    if not is_comp
+                        lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_hvn, 50), width=2))
+                    labels.push(label.new(lbl_x, yc, "HVN", style=lbl_style, color=color.new(col_hvn, 85), textcolor=col_hvn, size=size.tiny))
+            array<float> lvn_drawn = array.new<float>()
+            int drawn_l = 0
+            for pass = 1 to nd_price.size()
+                if drawn_l >= node_cap
+                    break
                 int best = -1
                 float bs = -1.0
                 for j = 0 to nd_price.size() - 1
@@ -591,9 +628,18 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
                     break
                 nd_used.set(best, true)
                 float yc = nd_price.get(best)
-                if not is_comp
-                    lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_lvn, 50), width=2))
-                labels.push(label.new(lbl_x, yc, "LVN", style=lbl_style, color=color.new(col_lvn, 85), textcolor=col_lvn, size=size.tiny))
+                bool too_close = false
+                if node_gap_pts > 0 and lvn_drawn.size() > 0
+                    for d = 0 to lvn_drawn.size() - 1
+                        if math.abs(lvn_drawn.get(d) - yc) < node_gap_pts
+                            too_close := true
+                            break
+                if not too_close
+                    lvn_drawn.push(yc)
+                    drawn_l += 1
+                    if not is_comp
+                        lines.push(line.new(base_x, yc, bar_index + 2, yc, color=color.new(col_lvn, 50), width=2))
+                    labels.push(label.new(lbl_x, yc, "LVN", style=lbl_style, color=color.new(col_lvn, 85), textcolor=col_lvn, size=size.tiny))
 
         // Profile name tag, overlaid on the bars at the profile's vertical center (mid-height)
         // and right-justified against the profile's right edge, so it reads without scrolling
