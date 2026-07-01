@@ -281,9 +281,9 @@ if not na(price_weekly_vwap)
         utils.update_label(label_weekly_vwap, price_weekly_vwap, str.format("Week-to-Date VWAP ({0})", str.format_time(date_weekly_vwap, 'MM/dd')), offset = 23)
         utils.emphasize_label(label_weekly_vwap, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
         if input_show_weekly_vwap_dev
-            utils.update_label(label_weekly_vwap_upper1, weekly_vwap_upper1, "Weekly VWAP +1σ", offset = 23)
+            utils.update_label(label_weekly_vwap_upper1, weekly_vwap_upper1, "Weekly VWAP +1σ", offset = 1)
             utils.emphasize_label(label_weekly_vwap_upper1, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
-            utils.update_label(label_weekly_vwap_lower1, weekly_vwap_lower1, "Weekly VWAP -1σ", offset = 23)
+            utils.update_label(label_weekly_vwap_lower1, weekly_vwap_lower1, "Weekly VWAP -1σ", offset = 1)
             utils.emphasize_label(label_weekly_vwap_lower1, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
         else
             utils.update_label(label_weekly_vwap_upper1, 0, "", offset = 23)
