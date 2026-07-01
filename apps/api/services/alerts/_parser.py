@@ -175,6 +175,7 @@ MA_DISPLAY_NAMES = {
     "5m21EMA": "5m 21 EMA",
     "15m800EMA": "15m 800 EMA",
     "15m150SMA": "15m 150 SMA",
+    "D5SMA": "Daily 5 SMA",
     "D8EMA": "Daily 8 EMA",
     "D21EMA": "Daily 21 EMA",
     "D50SMA": "Daily 50 SMA",

@@ -671,9 +671,9 @@ def _make_day_check(
             "MA": LevelCheckResult(
                 source="MA",
                 status="ok",
-                present=["D8EMA", "D21EMA", "D50SMA", "D200SMA"],
+                present=["D5SMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
                 missing=[],
-                expected=["D8EMA", "D21EMA", "D50SMA", "D200SMA"],
+                expected=["D5SMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
             ),
             "2DVW": LevelCheckResult(
                 source="2DVW",

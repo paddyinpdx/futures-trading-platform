@@ -22,7 +22,7 @@ LEVEL_SOURCES: dict[str, list[str]] = {
     ],
     "VPL": ["vah", "poc", "val"],
     "RVW": ["rvw_d", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
-    "MA": ["D8EMA", "D21EMA", "D50SMA", "D200SMA"],
+    "MA": ["D5SMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
     "2DVW": ["2dvw"],
 }
 
@@ -64,6 +64,7 @@ PRIOR_DAY_LEVELS: frozenset[str] = frozenset(
         "poc",
         "vah",
         "val",
+        "D5SMA",
         "D8EMA",
         "D21EMA",
         "D50SMA",
