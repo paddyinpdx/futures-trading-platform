@@ -20,7 +20,7 @@ LEVEL_SOURCES: dict[str, list[str]] = {
         "on_low",
         "prior_halfback",
     ],
-    "VPL": ["vah", "poc", "val"],
+    "VPL": ["c_poc", "c_vah", "c_val"],
     "RVW": ["rvw_d", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
     "MA": ["D5SMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
     "2DVW": ["2dvw"],
@@ -52,8 +52,9 @@ DYNAMIC_SOURCES: frozenset[str] = frozenset()
 OVERNIGHT_LEVELS: frozenset[str] = frozenset({"on_high", "on_low"})
 
 # Prior-day levels — stored on day N but relevant for trading on day N+1.
-# Includes RTH structural levels (KDL), volume profile levels (VPL),
-# daily MAs (MA), and longer-period VWAPs (M/Q/Y) — all sent once daily at close.
+# Includes RTH structural levels (KDL), daily MAs (MA), and longer-period VWAPs
+# (M/Q/Y). VPL is excluded: its composite/session profiles now re-emit every 5m
+# (fresh intraday), so they no longer carry day-shift freshness semantics.
 # Single source of truth for which levels have day-shift freshness semantics.
 PRIOR_DAY_LEVELS: frozenset[str] = frozenset(
     {
@@ -61,9 +62,6 @@ PRIOR_DAY_LEVELS: frozenset[str] = frozenset(
         "prior_rth_low",
         "settlement",
         "prior_halfback",
-        "poc",
-        "vah",
-        "val",
         "D5SMA",
         "D8EMA",
         "D21EMA",

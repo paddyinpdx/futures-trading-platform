@@ -334,9 +334,15 @@ def parse_context_alert(
         if result:
             result["source"] = "KDL"
 
-    # Volume Profile Levels (batch, key:value format)
+    # Volume Profile Levels — new trailing-JSON feed (composite + session profiles)
+    # from volume-profile-hd.pine; falls back to the old batched key:value format
+    # (archived volume-profile-levels.pine) during the indicator swap.
     elif alert_type == "VPL":
-        result = _parse_level_alert("static", ticker, remaining, level_names, source="VPL")
+        _, vpl_blob = _pop_trailing_json(remaining)
+        if vpl_blob:
+            result = _parse_vpl_json(ticker, vpl_blob)
+        else:
+            result = _parse_level_alert("static", ticker, remaining, level_names, source="VPL")
         if result:
             result["source"] = "VPL"
 
@@ -474,6 +480,52 @@ def _parse_level_alert(
         result["gap"] = gap_metadata
 
     return result
+
+
+def _parse_vpl_json(ticker: str, blob: dict[str, object]) -> ParsedLevelsAlertDict:
+    """Parse the VPL trailing-JSON level feed from volume-profile-hd.pine.
+
+    Fans the composite + current-session POC/VAH/VAL into one levels row each
+    (c_poc/c_vah/c_val, s_poc/s_vah/s_val). HVN/LVN node arrays are accepted but
+    not yet ingested (phase 2). The composite display name carries the session
+    count + basis so the CONF alert body can name the context.
+    """
+    levels: dict[str, LevelPriceEntryDict] = {}
+
+    comp = blob.get("composite")
+    comp_suffix = ""
+    if isinstance(comp, dict):
+        bits: list[str] = []
+        sessions = comp.get("sessions")
+        if isinstance(sessions, (int, float)) and not isinstance(sessions, bool):
+            bits.append(f"{int(sessions)} sess")
+        basis = comp.get("basis")
+        if isinstance(basis, str) and basis:
+            bits.append(basis)
+        if bits:
+            comp_suffix = " (" + ", ".join(bits) + ")"
+
+    def _fan(scope: object, prefix: str, label: str, suffix: str) -> None:
+        if not isinstance(scope, dict):
+            return
+        for key, disp in (("poc", "POC"), ("vah", "VAH"), ("val", "VAL")):
+            v = scope.get(key)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                levels[f"{prefix}_{key}"] = {
+                    "price": round_price_for_ticker(float(v), ticker),
+                    "display_name": f"{label} {disp}{suffix}",
+                }
+
+    _fan(comp, "c", "Composite", comp_suffix)
+    _fan(blob.get("session"), "s", "Session", "")
+
+    return {
+        "type": "levels",
+        "alert_type": "static",
+        "ticker": ticker,
+        "current_price": None,
+        "levels": levels,
+    }
 
 
 def _parse_fvg_new_alert(

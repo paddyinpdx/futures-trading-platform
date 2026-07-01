@@ -657,9 +657,9 @@ def _make_day_check(
             "VPL": LevelCheckResult(
                 source="VPL",
                 status="ok",
-                present=["poc", "vah", "val"],
+                present=["c_poc", "c_vah", "c_val"],
                 missing=[],
-                expected=["poc", "vah", "val"],
+                expected=["c_poc", "c_vah", "c_val"],
             ),
             "RVW": LevelCheckResult(
                 source="RVW",

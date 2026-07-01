@@ -208,6 +208,32 @@ class TestContextAlertBackwardCompat:
         assert result["type"] == "levels"
         assert "settlement" in result["levels"]
 
+    def test_vpl_json(self):
+        msg = (
+            'VPL|MNQ1!|{"composite":{"poc":21050.0,"vah":21120.0,"val":20980.0,'
+            '"sessions":14,"basis":"globex","hvn":[],"lvn":[]},'
+            '"session":{"poc":21060.0,"vah":21100.0,"val":21010.0,"hvn":[],"lvn":[]}}'
+        )
+        result = parse_context_alert(msg)
+        assert result is not None
+        assert result["type"] == "levels"
+        assert result["source"] == "VPL"
+        lv = result["levels"]
+        assert lv["c_poc"]["price"] == 21050.0
+        assert lv["c_vah"]["price"] == 21120.0
+        assert lv["s_poc"]["price"] == 21060.0
+        assert lv["s_val"]["price"] == 21010.0
+        # composite display name carries session count + basis for the CONF body
+        assert "14 sess" in lv["c_poc"]["display_name"]
+        assert "globex" in lv["c_poc"]["display_name"]
+
+    def test_vpl_batched_fallback(self):
+        result = parse_context_alert("VPL|MES!|poc:6045|vah:6060|val:6030")
+        assert result is not None
+        assert result["type"] == "levels"
+        assert result["source"] == "VPL"
+        assert result["levels"]["poc"]["price"] == 6045
+
 
 # =============================================================================
 # Context alerts: WITH TVID

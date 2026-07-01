@@ -1341,6 +1341,7 @@ alert_quiet = hour(time, time_zone) >= 21 or hour(time, time_zone) < 5
 var float comp_alert_poc = na
 var float comp_alert_vah = na
 var float comp_alert_val = na
+var int comp_alert_sessions = na
 if is_rth_end
     [ca_lo, ca_hi] = cur_va()
     [ca_members, ca_oldest, ca_newest, ca_idxs] = composite_members(session_basis != "RTH only" ? hist_day : hist, composite_overlap_ref, session_va_within, ca_lo, ca_hi, comp_range_start, comp_range_end)
@@ -1348,6 +1349,7 @@ if is_rth_end
     comp_alert_poc := na(car) ? na : car.poc
     comp_alert_vah := na(car) ? na : car.vah
     comp_alert_val := na(car) ? na : car.val
+    comp_alert_sessions := ca_members.size()
 
 var array<bool> lvl_armed = array.new_bool(9, true)
 if tf_ok and barstate.isconfirmed
@@ -1366,6 +1368,27 @@ if tf_ok and barstate.isconfirmed
                 lvl_armed.set(i, false)
             else if dist > alert_approach_pts * 2
                 lvl_armed.set(i, true)
+
+// ============================================================================
+// KERYX VPL LEVEL FEED — every 5m bar close, publish the composite + current
+// developing-session POC/VAH/VAL as a trailing-JSON level webhook. Keryx fans
+// these into levels rows (c_poc/c_vah/c_val, s_poc/s_vah/s_val) for the native
+// confluence engine + Levels Data health, and computes proximity itself — so
+// this is levels-only (no "approaching" text). HVN/LVN nodes are a later phase
+// (empty arrays for now). 5m chart only; include in an "Any alert()" alert.
+// ============================================================================
+emit_vpl = input.bool(true, "Emit VPL level feed to Keryx", group=grpA, tooltip="Publish the composite + current-session POC/VAH/VAL to Keryx every 5m bar close as a JSON level webhook for the native confluence engine + Levels Data health. Levels only — Keryx computes proximity. Fires via alert(); include this indicator in an 'Any alert() function call' alert.")
+
+jnum(float x) => na(x) ? "null" : str.tostring(x)
+
+if emit_vpl and tf_ok and barstate.isconfirmed and timeframe.isminutes and timeframe.multiplier == 5
+    utils.ProfileResult sres = dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : na
+    float s_poc = na(sres) ? na : sres.poc
+    float s_vah = na(sres) ? na : sres.vah
+    float s_val = na(sres) ? na : sres.val
+    string basisStr = session_basis != "RTH only" ? "globex" : "rth"
+    string vplJson = '{"composite":{"poc":' + jnum(comp_alert_poc) + ',"vah":' + jnum(comp_alert_vah) + ',"val":' + jnum(comp_alert_val) + ',"sessions":' + (na(comp_alert_sessions) ? "null" : str.tostring(comp_alert_sessions)) + ',"basis":"' + basisStr + '","hvn":[],"lvn":[]},"session":{"poc":' + jnum(s_poc) + ',"vah":' + jnum(s_vah) + ',"val":' + jnum(s_val) + ',"hvn":[],"lvn":[]}}'
+    alert("VPL|" + syminfo.ticker + "|" + vplJson, alert.freq_once_per_bar_close)
 
 // When the 5m restriction is on and we're above 5m the indicator draws nothing — say so in
 // place of the profile, pointing to the non-HD PB Volume Profile Levels.
