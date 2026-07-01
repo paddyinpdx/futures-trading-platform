@@ -711,10 +711,16 @@ async def startup_event():
             log_info("Price polling will retry IBKR connection automatically")
 
     from events import init_event_bus
-    from services.tts_preferences import init_tts_preferences
+    from services.notification_preferences import init_notification_preferences
     from subscribers import register_subscribers, register_alert_subscribers
 
-    init_tts_preferences(_get_db_pool)
+    init_notification_preferences(_get_db_pool)
+
+    if db_pool:
+        from repositories.system_settings import SystemSettingsRepository
+        from services.notifications_settings import import_voice_yml_if_absent
+
+        await import_voice_yml_if_absent(SystemSettingsRepository(db_pool), voice_config)
 
     event_bus = init_event_bus()
     event_bus.set_db_pool(db_pool)
@@ -753,7 +759,7 @@ async def startup_event():
     if tts_enabled:
         # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
         # Time-based events (EOD close) are handled by TradeMonitoringService
-        asyncio.create_task(announcement_scheduler(voice_config))
+        asyncio.create_task(announcement_scheduler())
         # Candle-close narrative TTS — gated by tts_candle_close_narrative pref.
         asyncio.create_task(candle_close_scheduler())
 

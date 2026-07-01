@@ -57,8 +57,8 @@ from events import (
 )
 from utils.instruments import get_trade_pnl_dollars, is_market_open
 from utils.logger import log_debug, log_error, log_info, log_warning
-from services.pushover_service import send_push
-from services.tts_preferences import tts_enabled, tts_key_for_source
+from schemas.notifications import event_for_source
+from services.notification_preferences import send_event_push, tts_enabled
 from services.tts_service import announce
 from utils.transformers import serialize_for_json, transform_target_fields
 from utils.tts_formatters import (
@@ -233,7 +233,7 @@ class TradeMonitoringSubscriber:
             # Announce closed trades via TTS (skip during backtest)
             # Log is handled by trade_service.py close_trade (canonical log point)
             if closed_trades and not is_backtest:
-                if await tts_enabled("tts_trade_closes", event.ticker):
+                if await tts_enabled("lifecycle.closes"):
                     for trade in closed_trades:
                         announce(format_trade_close_for_tts(trade))
 
@@ -347,7 +347,7 @@ class TradePendingSubscriber:
 
             trade = event.trade
             ticker = trade.get("ticker", "unknown")
-            if await tts_enabled("tts_trade_opens", ticker):
+            if await tts_enabled("lifecycle.opens"):
                 direction = trade.get("direction", "unknown")
                 # limit_price arrives via the pending-trades LATERAL join from
                 # keryx_orders; fall back to entry_price if absent.
@@ -385,7 +385,7 @@ class TradePendingApprovalSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradePendingApprovalEvent", serialize_for_json(event.trade))
 
-            if await tts_enabled("tts_trade_opens", event.trade.get("ticker")):
+            if await tts_enabled("lifecycle.approval"):
                 announce(
                     format_pending_approval_trade_for_tts(
                         event.trade,
@@ -409,7 +409,7 @@ class TradePendingApprovalSubscriber:
                     f"{ticker} {direction.capitalize()} @ {entry_price:.2f} (APPROVAL REQUIRED)\n"
                 )
                 body += f"Source: {source} | ID: {trade_id}"
-                await send_push("Trade Approval Required", body, channel="alerts")
+                await send_event_push("lifecycle.approval", "Trade Approval Required", body)
             except Exception:  # noqa: BLE001 - push must never block
                 log_error("Failed to send pending-approval push notification")
 
@@ -435,7 +435,7 @@ class TradeTriggeredSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
-            if await tts_enabled("tts_trade_opens", event.trade.get("ticker")):
+            if await tts_enabled("lifecycle.opens"):
                 announce(
                     format_trade_open_for_tts(
                         event.trade, cast(Optional[str], event.trade.get("alert_source"))
@@ -472,7 +472,7 @@ class TradeOpenedSubscriber:
                     payload["alert_metadata"] = event.alert_metadata
                 await send_to_frontend("TradeOpenedEvent", payload)
 
-            if await tts_enabled("tts_trade_opens", event.trade.get("ticker")):
+            if await tts_enabled("lifecycle.opens"):
                 announce(format_trade_open_for_tts(event.trade, event.alert_source), icons="🎯")
 
             # Push notification
@@ -485,7 +485,7 @@ class TradeOpenedSubscriber:
                 source = event.alert_source or "?"
                 body = f"{ticker} {direction.capitalize()} @ {entry_price:.2f}\n"
                 body += f"Source: {source} | ID: {trade_id}"
-                await send_push("Trade Opened", body, channel="trades")
+                await send_event_push("lifecycle.opens", "Trade Opened", body)
             except Exception:  # noqa: BLE001 - push must never block
                 log_error("Failed to send trade opened push notification")
 
@@ -562,7 +562,7 @@ class TtsExitCoalescer:
             # working → remaining>0) is spoken solo here.
             if partial.remaining_quantity == 0:
                 continue
-            if not await tts_enabled("tts_trade_closes", partial.ticker):
+            if not await tts_enabled("lifecycle.partials"):
                 continue
             announce(
                 format_partial_close_for_tts(
@@ -648,7 +648,7 @@ class TradeClosedSubscriber:
             # the trade-level reason — masks Chunk-4's "unknown" Path-1/2 label.
             trade_id_str = str(event.trade.get("id", ""))
             bundle = get_tts_exit_coalescer().consume_for_close(trade_id_str)
-            if await tts_enabled("tts_trade_closes", event.trade.get("ticker")):
+            if await tts_enabled("lifecycle.closes"):
                 aggregated_reason = _aggregate_close_exit_reason(bundle, event.exit_reason)
                 trade_for_tts = cast(TradeRow, {**event.trade, "exit_reason": aggregated_reason})
                 announce(format_trade_close_for_tts(trade_for_tts))
@@ -669,7 +669,7 @@ class TradeClosedSubscriber:
                 )
                 body += f"{sign}{pnl_points:.2f} pts / {sign}${pnl_dollars:.2f}\n"
                 body += f"ID: {trade_id}"
-                await send_push("Trade Closed", body, channel="trades")
+                await send_event_push("lifecycle.closes", "Trade Closed", body)
             except Exception:  # noqa: BLE001 - push must never block
                 log_error("Failed to send trade closed push notification")
 
@@ -714,7 +714,7 @@ class TradePartialCloseSubscriber:
             # hits 0; if no close arrives within the coalesce window, the
             # buffered partials get spoken as solo events (the asymmetric
             # case: one bracket TP filled, the other still working).
-            if await tts_enabled("tts_trade_closes", event.ticker):
+            if await tts_enabled("lifecycle.partials"):
                 get_tts_exit_coalescer().add_partial(event)
 
             # Push notification — only when contracts remain. On final close
@@ -734,7 +734,7 @@ class TradePartialCloseSubscriber:
                         f"{event.remaining_quantity} remaining\n"
                         f"ID: {trade_id}"
                     )
-                    await send_push("Partial Close", body, channel="trades")
+                    await send_event_push("lifecycle.partials", "Partial Close", body)
                 except Exception:  # noqa: BLE001 - push must never block
                     log_error("Failed to send partial close push notification")
 
@@ -773,7 +773,7 @@ class TradePromotedToOpenSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradePromotedToOpenEvent", serialize_for_json(event.trade))
 
-            if await tts_enabled("tts_trade_opens", event.trade.get("ticker")):
+            if await tts_enabled("lifecycle.opens"):
                 announce(format_trade_open_for_tts(event.trade, event.alert_source), icons="🎯")
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradePromotedToOpenSubscriber: {e}")
@@ -828,7 +828,7 @@ class TradeCancelledSubscriber:
                 "expired": "expired",
             }
             label = label_map.get(event.reason, event.reason or "cancelled")
-            if await tts_enabled("tts_trade_opens", ticker):
+            if await tts_enabled("lifecycle.cancels"):
                 announce(f"{ticker} {direction} order {label}.", icons="🚫")
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeCancelledSubscriber: {e}")
@@ -868,8 +868,7 @@ class TradeAlertDisqualifiedSubscriber:
             if event.disqualification_reason.startswith("alert_ticker_mismatch"):
                 return
 
-            tts_key = tts_key_for_source(event.source)
-            if not await tts_enabled(tts_key, event.ticker):
+            if not await tts_enabled(event_for_source(event.source)):
                 return
 
             msg = format_qualification_result_for_tts(
@@ -982,8 +981,7 @@ class TradeAlertTTSSubscriber:
             # here, gated by per-source tts_enabled() preference. Push (below)
             # is a special subset on top: a phone notification for sources
             # that warrant escalation beyond TTS.
-            tts_key = tts_key_for_source(event.source)
-            if await tts_enabled(tts_key, event.ticker):
+            if await tts_enabled(event_for_source(event.source)):
                 direction_label = _DIRECTION_LABELS.get(event.direction or "", "Bearish")
                 if event.source == "VMVTREV":
                     msg = (
@@ -1017,14 +1015,14 @@ class TradeAlertTTSSubscriber:
                 direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
                 title = f"SPX BBREV {sig} ({direction_label})"
                 body = f"Buy {atm}{cp}"
-                await send_push(title, body, channel="alerts")
+                await send_event_push(event_for_source(event.source), title, body)
 
             # Push for VMVTREV 3-star confluence — P0, any time. Subject-only
             # shape (title duplicated as body since Pushover requires non-empty).
             if event.source == "VMVTREV":
                 direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
                 push_title = f"{direction_label} VMVTREV on {event.ticker} at {event.price:.2f}"
-                await send_push(push_title, push_title, channel="alerts")
+                await send_event_push(event_for_source(event.source), push_title, push_title)
 
             # Push for TRC regime change — P1 (Apple Watch buzz, not
             # screen-takeover). Regime changes are context, not actionable on
@@ -1038,7 +1036,7 @@ class TradeAlertTTSSubscriber:
                     f"{direction_label} {_trc_event_phrase(event)} on "
                     f"{event.ticker} at {event.price:.2f}"
                 )
-                await send_push(push_title, push_title, channel="alerts", priority=1)
+                await send_event_push(event_for_source(event.source), push_title, push_title)
 
             # Push for LRCTAG — linreg band tag/reversal. P1 to buzz the Apple
             # Watch. Title carries the tagged side (upper/lower) + price; body
@@ -1053,7 +1051,7 @@ class TradeAlertTTSSubscriber:
                 kind = "reversal" if confirmed else "tag"
                 title = f"{event.ticker} LRC {side} band {kind} at {event.price:.2f}"
                 body = f"{slope_dir} channel" if slope_dir else title
-                await send_push(title, body, channel="alerts", priority=1)
+                await send_event_push(event_for_source(event.source), title, body)
 
             # Push for HTFPVTSWP — HTF pivot sweep (External Range Liquidity).
             # P1 to buzz the Apple Watch. Title carries direction-friendly
@@ -1069,7 +1067,7 @@ class TradeAlertTTSSubscriber:
                 tf_label = f"{tf} " if tf else ""
                 title = f"{event.ticker} HTF pivot {kind} — {tf_label}{side} at {event.price:.2f}"
                 body = f"{setup} setup (HTF {side} taken)"
-                await send_push(title, body, channel="alerts", priority=1)
+                await send_event_push(event_for_source(event.source), title, body)
 
             # Push for POCHVNTAG — high-priority (P1 to buzz the Apple Watch),
             # ON-session-only (the operator is watching during RTH and
@@ -1093,14 +1091,14 @@ class TradeAlertTTSSubscriber:
                         if isinstance(poc_price, (int, float)) and poc_date
                         else title
                     )
-                    await send_push(title, body, channel="alerts", priority=1)
+                    await send_event_push(event_for_source(event.source), title, body)
 
             # Push for ADZX — PB Weighted AD zero-line cross. P1 (Apple Watch
             # buzz). Title names the line(s) that crossed; body carries both AD
             # values so the divergence is readable without expanding.
             if event.source == "ADZX":
                 title, body = _adzx_push(event)
-                await send_push(title, body, channel="alerts", priority=1)
+                await send_event_push(event_for_source(event.source), title, body)
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeAlertTTSSubscriber: {e}")
@@ -1137,8 +1135,7 @@ class ProfileConfigChangedSubscriber:
 
             if event.reason == "activated":
                 msg = f"Trading profile changed to {event.profile_name}"
-                if await tts_enabled("tts_profile_changes"):
-                    announce(msg, icons="⚙️")
+                announce(msg, icons="⚙️")
                 log_info(f"Profile activated: {msg}")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
@@ -1169,7 +1166,7 @@ class GapDetectedSubscriber:
                     },
                 )
 
-            if await tts_enabled("tts_gaps", event.ticker):
+            if await tts_enabled("market.gaps"):
                 direction = "up" if event.gap_type == "gap_up" else "down"
                 announce(
                     f"{event.ticker} gap {direction}. {abs(event.gap_size):.1f} points.",
@@ -1198,7 +1195,7 @@ class FvgNewSubscriber:
                 )
 
             low, high = event.bottom_price, event.top_price
-            if await tts_enabled("tts_fvg_new", event.ticker):
+            if await tts_enabled("market.fvg_new"):
                 announce(
                     f"{event.ticker} new {event.zone_type} zone, {low:.0f} to {high:.0f}.",
                     icons="🎯",
@@ -1206,7 +1203,7 @@ class FvgNewSubscriber:
 
             title = f"{event.ticker} — new {event.zone_type} FVG zone"
             body = f"{low:.2f} – {high:.2f} (width {high - low:.2f})"
-            await send_push(title, body, channel="alerts", priority=1)
+            await send_event_push("market.fvg_new", title, body)
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in FvgNewSubscriber: {e}")
 
@@ -1265,6 +1262,11 @@ def register_subscribers(
         event_bus.subscribe(
             "PriceUpdatedEvent", confluence_detector.handle, skip_during_backtest=True
         )
+
+        from subscribers.level_cross_subscriber import LevelCrossSubscriber
+
+        level_cross = LevelCrossSubscriber(get_db_pool=get_db_pool)
+        event_bus.subscribe("PriceUpdatedEvent", level_cross.handle, skip_during_backtest=True)
 
     if get_trading_engine is not None:
         monitoring = TradeMonitoringSubscriber(

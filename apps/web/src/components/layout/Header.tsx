@@ -2,7 +2,6 @@ import { api } from '@/api/client'
 import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
 import { AudioPlayer } from '@/components/common/AudioPlayer'
 import { ConnectionStatus } from '@/components/common/ConnectionStatus'
-import { TTSSettingsDialog } from '@/components/common/TTSSettingsDialog'
 import { IBKROrdersDialog } from '@/components/trading/IBKROrdersDialog'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -21,7 +20,6 @@ const formatDate = (dateStr: string): string => {
 
 export function Header() {
   const [showOrders, setShowOrders] = useState(false)
-  const [showTTSSettings, setShowTTSSettings] = useState(false)
   const {
     globalDate,
     isHistoricalMode,
@@ -124,17 +122,9 @@ export function Header() {
             )}
           </div>
           <ConnectionStatus />
-          <button
-            onClick={() => setShowTTSSettings(true)}
-            className='text-sm hover:opacity-70 cursor-pointer transition-opacity'
-            title='TTS Preferences'
-          >
-            📢
-          </button>
           <AudioPlayer />
         </div>
       </div>
-      <TTSSettingsDialog open={showTTSSettings} onOpenChange={setShowTTSSettings} />
       <IBKROrdersDialog
         isOpen={showOrders}
         onClose={() => setShowOrders(false)}

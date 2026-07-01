@@ -1,0 +1,202 @@
+"""
+Pydantic model for the Notifications feature — the single source of truth for all
+user-facing TTS + push settings.
+
+Stored as one JSONB blob under the ``notifications_config`` key in system_settings
+(the ``confluence_config`` pattern). This replaces the old scattered ``tts_*`` keys
+and adds per-event push control, user-defined custom rules, and the level-cross set.
+
+Scope rule (owner's): hardcoded system/safety notifications (IBKR/bracket CRITICAL,
+reconciliation, health, server errors, rollover, exit-fill warnings, trade-error and
+profile-change TTS) are NOT modelled here — they stay hardcoded in their call sites.
+This config governs *trading* notifications only. See plans/notifications-ui.md.
+
+Waking Hours are NOT persisted here — they live in the existing ``push_quiet_*``
+system_settings keys (the runtime pushover config reads them). The settings endpoint
+derives ``WakingHours`` from that quiet window on read and writes it back on save, so
+the API DTO stays whole while each field keeps a single storage home.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+# UI label -> Pushover semantics:
+#   waking     = P1, downgrades to P0 inside the quiet window (waking hours only)
+#   all_hours  = P1 with bypass_quiet_downgrade (buzzes at any hour)
+#   critical   = P2 emergency (repeats until acked, breaks through DND)
+PushPriorityT = Literal["waking", "all_hours", "critical"]
+VoiceRole = Literal["scheduled", "bullish", "bearish", "default"]
+ConditionType = Literal["time_of_day"]
+
+
+class EventNotify(BaseModel):
+    """How a single built-in event notifies. ``push_priority`` is ignored when
+    ``push`` is False."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tts: bool = True
+    push: bool = False
+    push_priority: PushPriorityT = "waking"
+
+
+class TimeCondition(BaseModel):
+    """Time-of-day trigger for a custom rule. The only condition type in v1; the
+    ``type`` discriminator is here so the model can grow price/PnL/session triggers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: ConditionType = "time_of_day"
+    time: str = Field(..., description="Trigger time, 'HH:MM' Pacific.")
+    days: list[str] = Field(
+        default_factory=lambda: ["mon", "tue", "wed", "thu", "fri"],
+        description="Weekdays the rule fires on (mon..sun).",
+    )
+    skip_holidays: bool = True
+    early_close_only: bool = False
+    skip_early_close: bool = False
+
+
+class CustomRule(BaseModel):
+    """A user-defined message spoken/pushed when its condition fires."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(..., description="Stable client-generated id (uuid).")
+    name: str = Field(..., description="Friendly label for the rule.")
+    message: str = Field(..., description="The text spoken / pushed.")
+    tts: bool = True
+    push: bool = False
+    push_priority: PushPriorityT = "waking"
+    voice: VoiceRole = "scheduled"
+    condition: TimeCondition
+    enabled: bool = True
+
+
+class WakingHours(BaseModel):
+    """The awake window (PT). Its complement is the push quiet window. Stored in the
+    ``push_quiet_*`` keys, not the blob — see module docstring."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    start: str = Field("05:30", description="Waking start (HH:MM PT) — the quiet window END.")
+    end: str = Field("22:00", description="Waking end (HH:MM PT) — the quiet window START.")
+
+
+def _default_voices() -> dict[VoiceRole, str]:
+    return {"scheduled": "Ruth", "bullish": "Ruth", "bearish": "Matthew", "default": "Ruth"}
+
+
+class NotificationsConfig(BaseModel):
+    """Full notifications configuration (the API DTO)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    waking_hours: WakingHours = Field(default_factory=WakingHours)
+    voices: dict[VoiceRole, str] = Field(default_factory=_default_voices)
+    events: dict[str, EventNotify] = Field(default_factory=dict)
+    custom_rules: list[CustomRule] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Event registry — the built-in events the tab manages. Defaults preserve today's
+# behavior: TTS on where the old tts_* default was True, push on where the event
+# pushes today (mapped to the nearest priority). Unknown event ids fail open to
+# (tts=True, push=False) in NotificationPreferences, so a new trade-alert source
+# still speaks by default with no config churn — matching the NWC design.
+# ---------------------------------------------------------------------------
+
+_ON = EventNotify(tts=True, push=True, push_priority="waking")
+_TTS_ONLY = EventNotify(tts=True, push=False)
+_TTS_OFF = EventNotify(tts=False, push=False)
+
+EVENT_DEFAULTS: dict[str, EventNotify] = {
+    # Trade alerts (+ CONF)
+    "trade_alerts.fvgrev": _TTS_ONLY,
+    "trade_alerts.bbrev_cross_spx": _ON,
+    "trade_alerts.bbrev_div_spx": _ON,
+    "trade_alerts.nwc": _TTS_ONLY,
+    "trade_alerts.wyckswp": _TTS_ONLY,  # TTS-only by design (no push)
+    "trade_alerts.qm": _ON,
+    "trade_alerts.lrctag": _ON,
+    "trade_alerts.htfpvtswp": _ON,
+    "trade_alerts.adzx": _ON,
+    "trade_alerts.trc": _ON,
+    "trade_alerts.vmvtrev": _ON,
+    "trade_alerts.vmvtreg": _TTS_OFF,  # retired 2026-06-13 (TRC replaced it)
+    "trade_alerts.pochvntag": _ON,
+    "trade_alerts.conf": _TTS_ONLY,  # confluence advisory (push_mode was Off)
+    "trade_alerts.manual": _ON,  # push priority is overridden by TV message tokens
+    # Trade lifecycle
+    "lifecycle.opens": _ON,
+    "lifecycle.closes": _ON,
+    "lifecycle.partials": _ON,
+    "lifecycle.approval": _ON,
+    "lifecycle.cancels": _TTS_ONLY,
+    "lifecycle.dir_bias_block": _ON,
+    # Market context
+    "market.gaps": _TTS_ONLY,
+    "market.fvg_new": _ON,
+    "market.candle_narrative": _TTS_OFF,
+    # Level crosses (dormant until now — default off, operator opts in)
+    "level_cross.prior_rth_high": _TTS_OFF,
+    "level_cross.prior_rth_low": _TTS_OFF,
+    "level_cross.on_high": _TTS_OFF,
+    "level_cross.on_low": _TTS_OFF,
+    "level_cross.settlement": _TTS_OFF,
+    "level_cross.poc": _TTS_OFF,
+    "level_cross.vah": _TTS_OFF,
+    "level_cross.val": _TTS_OFF,
+    "level_cross.prior_halfback": _TTS_OFF,
+}
+
+# level_cross event id -> (levels.source, levels.name) it fires on.
+LEVEL_CROSS_MAP: dict[str, tuple[str, str]] = {
+    "level_cross.prior_rth_high": ("KDL", "prior_rth_high"),
+    "level_cross.prior_rth_low": ("KDL", "prior_rth_low"),
+    "level_cross.on_high": ("KDL", "on_high"),
+    "level_cross.on_low": ("KDL", "on_low"),
+    "level_cross.settlement": ("KDL", "settlement"),
+    "level_cross.prior_halfback": ("KDL", "prior_halfback"),
+    "level_cross.poc": ("VPL", "poc"),
+    "level_cross.vah": ("VPL", "vah"),
+    "level_cross.val": ("VPL", "val"),
+}
+
+# Events routed to the louder "trades" Pushover app; everything else → "alerts".
+_TRADES_CHANNEL_EVENTS: frozenset[str] = frozenset(
+    {
+        "lifecycle.opens",
+        "lifecycle.closes",
+        "lifecycle.partials",
+        "lifecycle.dir_bias_block",
+    }
+)
+
+
+def channel_for(event_id: str) -> Literal["alerts", "trades"]:
+    """Pushover channel for an event. Fixed policy, not operator-configurable."""
+    return "trades" if event_id in _TRADES_CHANNEL_EVENTS else "alerts"
+
+
+def resolve_priority(priority: PushPriorityT) -> tuple[int, bool]:
+    """Map a UI priority label to (pushover_priority, bypass_quiet_downgrade)."""
+    if priority == "critical":
+        return 2, False
+    if priority == "all_hours":
+        return 1, True
+    return 1, False  # waking
+
+
+def event_for_source(source: str) -> str:
+    """Resolve the trade-alert event id for a webhook source (NWC-style: one id per
+    source, formation rides in the payload)."""
+    return f"trade_alerts.{source.lower()}"
+
+
+def default_notifications_config() -> NotificationsConfig:
+    return NotificationsConfig(events=dict(EVENT_DEFAULTS))

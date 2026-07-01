@@ -6,9 +6,9 @@ import { create } from 'zustand'
 type TabType =
   | 'dashboard'
   | 'alerts'
+  | 'notifications'
   | 'backtest'
   | 'profiles'
-  | 'confluence'
 
 interface Gap {
   ticker: string

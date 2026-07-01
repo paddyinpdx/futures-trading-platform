@@ -141,5 +141,4 @@ export interface ConfluenceConfig {
   use_rsi_overlay: boolean
   use_trc_overlay: boolean
   overlay_stale_min: number
-  push_mode: 'Off' | 'P1!' | 'P2'
 }

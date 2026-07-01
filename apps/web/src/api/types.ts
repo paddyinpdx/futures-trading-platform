@@ -9,6 +9,15 @@ export type {
 export type { Candle } from '../types/candle'
 export type { Level } from '../types/level'
 export type {
+  CustomRule,
+  EventNotify,
+  NotificationsConfig,
+  PushPriority,
+  TimeCondition,
+  VoiceRole,
+  WakingHours,
+} from '../types/notifications'
+export type {
   Bracket,
   EditableTarget,
   PartialExit,

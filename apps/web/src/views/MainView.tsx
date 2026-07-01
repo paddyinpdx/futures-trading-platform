@@ -12,8 +12,8 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { useEffect, useState } from 'react'
 import { Alerts } from './Alerts'
 import { Backtest } from './Backtest'
-import { Confluence } from './Confluence'
 import { Dashboard } from './Dashboard'
+import { Notifications } from './Notifications'
 import { TradingProfiles } from './TradingProfiles'
 
 export function MainView() {
@@ -136,10 +136,10 @@ export function MainView() {
                   )}
                 </TabsTrigger>
                 <TabsTrigger
-                  active={activeTab === 'confluence'}
-                  onClick={() => setActiveTab('confluence')}
+                  active={activeTab === 'notifications'}
+                  onClick={() => setActiveTab('notifications')}
                 >
-                  Confluence
+                  Notifications
                 </TabsTrigger>
                 <TabsTrigger
                   active={activeTab === 'profiles'}
@@ -185,8 +185,8 @@ export function MainView() {
       {activeTab === 'dashboard' && <Dashboard onEditPendingOrder={handleEditPendingOrder} />}
       {activeTab === 'alerts' && <Alerts />}
       {activeTab === 'backtest' && <Backtest />}
+      {activeTab === 'notifications' && <Notifications />}
       {activeTab === 'profiles' && <TradingProfiles />}
-      {activeTab === 'confluence' && <Confluence />}
 
       <ManualTradeDialog
         open={showManualTrade}

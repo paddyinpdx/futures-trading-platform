@@ -47,7 +47,8 @@ from services.alerts import (
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.rollover_service import adjust_alert_price, get_active_adjustment
 from utils.ticker import normalize_ticker
-from services.tts_preferences import tts_enabled, tts_key_for_source
+from schemas.notifications import event_for_source
+from services.notification_preferences import push_enabled, tts_enabled
 from services.tts_service import announce, select_icons
 from utils.tts_formatters import (
     format_qm_for_push,
@@ -352,10 +353,10 @@ async def _handle_tts_only_display_alert(
         tts_text = format_wyckswp_for_tts(ticker, direction, subtype, tf, adjusted_price)
         tts_icon = "💥"
 
-    if await tts_enabled(tts_key_for_source(source), ticker) and not in_quiet_window():
+    if await tts_enabled(event_for_source(source)) and not in_quiet_window():
         announce(tts_text, icons=tts_icon)
 
-    if push_title is not None:
+    if push_title is not None and await push_enabled(event_for_source(source)):
         await send_push(
             push_title,
             push_body,
@@ -503,38 +504,39 @@ async def handle_trade_alert(
                 r"\s*\bP[12]\b\s*", " ", clean_message, flags=re.IGNORECASE
             ).strip()
 
-            if await tts_enabled("tts_manual_alerts"):
+            if await tts_enabled("trade_alerts.manual"):
                 announce(clean_message, icons="📌")
-            # Pending alerts get a pushover heads-up too — except the reversal
-            # sources (FVGREV, HTFPVTSWP, LRCTAG), which are TTS-only by operator
-            # preference (their pending cadence is high enough that phone buzzes
-            # become noise).
-            if message.startswith("Pending ") and not any(
-                s in message for s in ("FVGREV", "HTFPVTSWP", "LRCTAG")
-            ):
-                await send_push(title="Pending Alert", message=clean_message, channel="alerts")
-            if is_p2:
-                await send_push(
-                    title="P2 TV Alert",
-                    message=clean_message,
-                    channel="alerts",
-                    priority=2,
-                )
-            elif is_p1_bypass:
-                await send_push(
-                    title="P1! TV Alert",
-                    message=clean_message,
-                    channel="alerts",
-                    priority=1,
-                    bypass_quiet_downgrade=True,
-                )
-            elif is_p1:
-                await send_push(
-                    title="P1 TV Alert",
-                    message=clean_message,
-                    channel="alerts",
-                    priority=1,
-                )
+            # Manual-alert pushes keep their TV-message-token priority (Pending / P1 /
+            # P1! / P2) — the Notifications tab's manual toggle only gates them on/off.
+            # Reversal sources (FVGREV, HTFPVTSWP, LRCTAG) stay TTS-only (their pending
+            # cadence is high enough that phone buzzes become noise).
+            if await push_enabled("trade_alerts.manual"):
+                if message.startswith("Pending ") and not any(
+                    s in message for s in ("FVGREV", "HTFPVTSWP", "LRCTAG")
+                ):
+                    await send_push(title="Pending Alert", message=clean_message, channel="alerts")
+                if is_p2:
+                    await send_push(
+                        title="P2 TV Alert",
+                        message=clean_message,
+                        channel="alerts",
+                        priority=2,
+                    )
+                elif is_p1_bypass:
+                    await send_push(
+                        title="P1! TV Alert",
+                        message=clean_message,
+                        channel="alerts",
+                        priority=1,
+                        bypass_quiet_downgrade=True,
+                    )
+                elif is_p1:
+                    await send_push(
+                        title="P1 TV Alert",
+                        message=clean_message,
+                        channel="alerts",
+                        priority=1,
+                    )
             result = {"action": "announced", "reason": "manual TV alert"}
 
         elif source.upper() in TTS_ONLY_DISPLAY_SOURCES:

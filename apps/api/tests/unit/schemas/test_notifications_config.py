@@ -1,0 +1,80 @@
+"""
+Unit tests for the NotificationsConfig schema + its helpers, and the ConfluenceConfig
+push_mode removal (old-shape configs must not 422). No DB / I/O.
+"""
+
+import pytest
+
+pytest.importorskip("pydantic", reason="pydantic required")
+
+from pydantic import ValidationError
+
+from schemas.confluence import ConfluenceConfig
+from schemas.notifications import (
+    EVENT_DEFAULTS,
+    LEVEL_CROSS_MAP,
+    NotificationsConfig,
+    channel_for,
+    default_notifications_config,
+    event_for_source,
+    resolve_priority,
+)
+
+
+def test_priority_resolution():
+    assert resolve_priority("waking") == (1, False)
+    assert resolve_priority("all_hours") == (1, True)
+    assert resolve_priority("critical") == (2, False)
+
+
+def test_channel_policy():
+    # Lifecycle position events → trades app; everything else → alerts.
+    assert channel_for("lifecycle.opens") == "trades"
+    assert channel_for("lifecycle.closes") == "trades"
+    assert channel_for("lifecycle.dir_bias_block") == "trades"
+    assert channel_for("lifecycle.approval") == "alerts"
+    assert channel_for("trade_alerts.fvgrev") == "alerts"
+    assert channel_for("market.gaps") == "alerts"
+    assert channel_for("level_cross.poc") == "alerts"
+
+
+def test_event_for_source_lowercases():
+    assert event_for_source("FVGREV") == "trade_alerts.fvgrev"
+    assert event_for_source("CONF") == "trade_alerts.conf"
+
+
+def test_defaults_preserve_behavior():
+    cfg = default_notifications_config()
+    # 9 trade-alert + lifecycle + market + 9 level-cross events all present.
+    assert len(cfg.events) == len(EVENT_DEFAULTS) == 33
+    # WYCKSWP is TTS-only by design (no push).
+    assert cfg.events["trade_alerts.wyckswp"].tts is True
+    assert cfg.events["trade_alerts.wyckswp"].push is False
+    # CONF defaults to TTS-only (old push_mode default was Off).
+    assert cfg.events["trade_alerts.conf"].push is False
+    # Retired VMVTREG is silent.
+    assert cfg.events["trade_alerts.vmvtreg"].tts is False
+    # Level crosses default fully off (operator opts in).
+    for eid in LEVEL_CROSS_MAP:
+        assert cfg.events[eid].tts is False
+        assert cfg.events[eid].push is False
+
+
+def test_level_cross_map_covers_all_level_events():
+    for eid in LEVEL_CROSS_MAP:
+        assert eid in EVENT_DEFAULTS
+    assert LEVEL_CROSS_MAP["level_cross.poc"] == ("VPL", "poc")
+    assert LEVEL_CROSS_MAP["level_cross.prior_rth_high"] == ("KDL", "prior_rth_high")
+
+
+def test_extra_keys_rejected():
+    with pytest.raises(ValidationError):
+        NotificationsConfig.model_validate({"nope": 1})
+
+
+def test_confluence_config_strips_removed_push_mode():
+    # A stored confluence_config from before the seam split still carries push_mode;
+    # extra="forbid" would 422 without the strip validator.
+    cc = ConfluenceConfig.model_validate({"enabled": True, "ticker": "MNQ", "push_mode": "P2"})
+    assert cc.enabled is True
+    assert not hasattr(cc, "push_mode")

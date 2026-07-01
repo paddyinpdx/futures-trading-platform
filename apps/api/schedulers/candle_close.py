@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from services.tts_preferences import tts_enabled
+from services.notification_preferences import tts_enabled
 from services.tts_service import announce
 from utils.instruments import is_trading_day
 from utils.logger import log_debug, log_error
@@ -62,7 +62,7 @@ async def candle_close_scheduler() -> None:
             in_window = _ACTIVE_START <= hh_mm_pt <= _ACTIVE_END
             is_tday, _ = is_trading_day(now_pt.date(), "SPX")
 
-            if in_window and is_tday and await tts_enabled("tts_candle_close_narrative"):
+            if in_window and is_tday and await tts_enabled("market.candle_narrative"):
                 timeframes = aligned_candle_close_timeframes(now)
                 message = format_candle_close_narrative_for_tts(timeframes)
                 log_debug(

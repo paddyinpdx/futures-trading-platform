@@ -32,6 +32,7 @@ from schemas.alerts import TradeAlertRequest
 from schemas.confluence import ConfluenceConfig
 from services.alerts.trade_alert_service import TradeAlertService
 from services.confluence_settings import load_confluence_config
+from utils.instruments import point_scale
 from utils.logger import log_error, log_info
 from utils.ticker import normalize_ticker
 
@@ -212,8 +213,7 @@ class ConfluenceDetectorSubscriber:
             if normalize_ticker(cfg.ticker) != ticker:
                 return
 
-            is_nq = "NQ" in ticker.upper()
-            scale = 1.0 if is_nq else 0.4
+            scale = point_scale(ticker)
             proximity = cfg.proximity_pts * scale
             cooldown = cfg.cooldown_pts * scale
 
@@ -286,8 +286,8 @@ class ConfluenceDetectorSubscriber:
         score: ConfluenceScore,
         named: list[tuple[str, str, float]],
     ) -> None:
-        from services.pushover_service import in_quiet_window, send_push
-        from services.tts_preferences import tts_enabled
+        from services.notification_preferences import send_event_push, tts_enabled
+        from services.pushover_service import in_quiet_window
         from services.tts_service import announce
 
         direction = "bullish" if score.setup_dir == 1 else "bearish"
@@ -361,18 +361,12 @@ class ConfluenceDetectorSubscriber:
         if not is_new:
             return
 
-        if await tts_enabled("tts_confluence") and not in_quiet_window():
+        if await tts_enabled("trade_alerts.conf") and not in_quiet_window():
             announce(spoken, icons="🧩")
 
-        if cfg.push_mode != "Off":
-            priority = 2 if cfg.push_mode == "P2" else 1
-            await send_push(
-                title=f"{root} {score.grade} {score.dir_word} confluence",
-                message=spoken,
-                channel="alerts",
-                priority=priority,
-                bypass_quiet_downgrade=cfg.push_mode == "P1!",
-            )
+        await send_event_push(
+            "trade_alerts.conf", f"{root} {score.grade} {score.dir_word} confluence", spoken
+        )
 
         log_info(
             f"CONF FIRED {score.grade} {score.dir_word} {root}@{event.price:.0f} "

@@ -1499,10 +1499,10 @@ class TradeOpeningSubscriber:
         )
 
         try:
-            from services.tts_preferences import tts_enabled
+            from services.notification_preferences import tts_enabled
             from services.tts_service import announce
 
-            if await tts_enabled("tts_trade_opens", ticker):
+            if await tts_enabled("lifecycle.dir_bias_block"):
                 announce(
                     format_directional_bias_block_for_tts(ticker, direction, source),
                     icons="⚠",
@@ -1511,12 +1511,12 @@ class TradeOpeningSubscriber:
             log_error("Failed to announce directional-bias block (TTS)")
 
         try:
-            from services.pushover_service import send_push
+            from services.notification_preferences import send_event_push
 
-            await send_push(
+            await send_event_push(
+                "lifecycle.dir_bias_block",
                 "Trade Blocked — Directional Bias",
                 format_directional_bias_block_for_push(ticker, direction, source),
-                channel="trades",
             )
         except Exception:  # noqa: BLE001 - push must never break the skip path
             log_error("Failed to send directional-bias block push")

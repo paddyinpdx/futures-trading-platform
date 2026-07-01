@@ -12,6 +12,7 @@ import type {
   IndicatorsHealth,
   Level,
   MarketStatus,
+  NotificationsConfig,
   OrderCapacity,
   Position,
   SourceFilterInfo,
@@ -991,17 +992,14 @@ class KeryxAPI {
 
     return response.json()
   }
-  // TTS Preferences
-  async getTTSPreferences(): Promise<{ toggles: Record<string, boolean> }> {
-    return this.request('/settings/tts')
+  async getNotificationsConfig(): Promise<NotificationsConfig> {
+    return this.request('/settings/notifications')
   }
 
-  async updateTTSPreferences(
-    updates: { toggles?: Record<string, boolean> },
-  ): Promise<{ toggles: Record<string, boolean> }> {
-    return this.request('/settings/tts', {
+  async updateNotificationsConfig(config: NotificationsConfig): Promise<NotificationsConfig> {
+    return this.request('/settings/notifications', {
       method: 'PUT',
-      body: JSON.stringify(updates),
+      body: JSON.stringify(config),
     })
   }
 }

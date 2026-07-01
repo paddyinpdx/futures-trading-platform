@@ -470,9 +470,8 @@ async def notify_trade_error(
             "timestamp": datetime.now(pytz.UTC).isoformat(),
         }
         await send_to_frontend("TradeErrorEvent", payload)
-    # TTS even during backtests would be noisy — only announce in live/sim mode
+    # TTS even during backtests would be noisy — only announce in live/sim mode.
+    # Trade-error TTS is a system/safety announcement (not operator-silenceable via
+    # the Notifications tab), so it fires unconditionally outside backtests.
     if not is_backtest_running():
-        from services.tts_preferences import tts_enabled
-
-        if await tts_enabled("tts_errors"):
-            announce(f"Trade error for {source}: {error_msg}", icons="🚨")
+        announce(f"Trade error for {source}: {error_msg}", icons="🚨")

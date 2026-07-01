@@ -228,21 +228,6 @@ class ErrorResponse(BaseModel):
     details: Optional[dict[str, Any]] = None
 
 
-# --- TTS Responses ---
-
-
-class TTSSettingsResponse(BaseModel):
-    """TTS settings: boolean toggles per announcement category."""
-
-    toggles: dict[str, bool]
-
-
-class TTSUpdateRequest(BaseModel):
-    """Update request for TTS preferences."""
-
-    toggles: Optional[dict[str, bool]] = None
-
-
 # --- Trade Responses ---
 
 

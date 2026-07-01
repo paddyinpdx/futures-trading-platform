@@ -38,7 +38,7 @@ async def _run(event: TradeAlertStoredEvent) -> AsyncMock:
     """Run the subscriber with TTS suppressed; return the send_push mock."""
     with (
         patch("subscribers.price_subscriber.tts_enabled", AsyncMock(return_value=False)),
-        patch("subscribers.price_subscriber.send_push", AsyncMock()) as mock_push,
+        patch("services.pushover_service.send_push", AsyncMock()) as mock_push,
     ):
         await TradeAlertTTSSubscriber().handle(event)
     return mock_push

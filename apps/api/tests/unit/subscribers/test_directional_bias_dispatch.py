@@ -91,7 +91,7 @@ class TestDirectionalBiasDispatch:
         with (
             patch("services.tts_service.announce", announce),
             patch("services.pushover_service.send_push", send_push),
-            patch("services.tts_preferences.tts_enabled", AsyncMock(return_value=True)),
+            patch("services.notification_preferences.tts_enabled", AsyncMock(return_value=True)),
         ):
             result = await subscriber.handle(event)
 
@@ -133,7 +133,7 @@ class TestDirectionalBiasDispatch:
         with (
             patch("services.tts_service.announce", announce),
             patch("services.pushover_service.send_push", send_push),
-            patch("services.tts_preferences.tts_enabled", AsyncMock(return_value=True)),
+            patch("services.notification_preferences.tts_enabled", AsyncMock(return_value=True)),
         ):
             await subscriber.handle(event)
 
@@ -183,7 +183,7 @@ class TestDirectionalBiasDispatch:
         with (
             patch("services.tts_service.announce", announce),
             patch("services.pushover_service.send_push", send_push),
-            patch("services.tts_preferences.tts_enabled", AsyncMock(return_value=True)),
+            patch("services.notification_preferences.tts_enabled", AsyncMock(return_value=True)),
         ):
             await subscriber.handle(event)
 

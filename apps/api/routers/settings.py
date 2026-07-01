@@ -5,47 +5,48 @@ Manages application settings that can be toggled at runtime.
 Settings persist to the database (system_settings table).
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from repositories import Repositories
 from schemas.confluence import ConfluenceConfig
-from schemas.responses import TTSSettingsResponse, TTSUpdateRequest
+from schemas.notifications import NotificationsConfig
 from services.confluence_settings import load_confluence_config, save_confluence_config
-from services.tts_preferences import TTS_DEFAULTS, get_tts_preferences
+from services.notification_preferences import get_notification_preferences
+from services.notifications_settings import (
+    load_notifications_config,
+    save_notifications_config,
+)
 from utils.dependencies import get_repositories
 
 router = APIRouter(prefix="/settings", tags=["Settings"])
 
 
-@router.get("/tts")
-async def get_tts_preferences_endpoint() -> TTSSettingsResponse:
-    """Get all TTS preferences."""
-    prefs = get_tts_preferences()
-    if prefs:
-        toggles = await prefs.get_all()
-        return TTSSettingsResponse(toggles=toggles)
-    return TTSSettingsResponse(toggles=dict(TTS_DEFAULTS))
-
-
-@router.put("/tts")
-async def update_tts_preferences(
-    request: TTSUpdateRequest,
+@router.get("/notifications")
+async def get_notifications_config(
     repos: Repositories = Depends(get_repositories),
-) -> TTSSettingsResponse:
-    """Update TTS preferences. Accepts boolean toggle keys."""
-    if request.toggles:
-        invalid_keys = set(request.toggles.keys()) - set(TTS_DEFAULTS.keys())
-        if invalid_keys:
-            raise HTTPException(status_code=400, detail=f"Unknown TTS keys: {sorted(invalid_keys)}")
-        for key, value in request.toggles.items():
-            await repos.system_settings.set(key, value)
+) -> NotificationsConfig:
+    """Get the full notifications config (event matrix, voices, custom rules, waking hours)."""
+    return await load_notifications_config(repos.system_settings)
 
-    prefs = get_tts_preferences()
+
+@router.put("/notifications")
+async def update_notifications_config(
+    config: NotificationsConfig,
+    repos: Repositories = Depends(get_repositories),
+) -> NotificationsConfig:
+    """Replace the notifications config. Body is the full validated object. Waking
+    hours are applied to the live pushover quiet window immediately (no restart)."""
+    enabled, quiet_start, quiet_end = await save_notifications_config(repos.system_settings, config)
+
+    from services.pushover_service import configure_quiet_downgrade
+
+    configure_quiet_downgrade(enabled=enabled, start=quiet_start, end=quiet_end)
+
+    prefs = get_notification_preferences()
     if prefs:
         prefs.invalidate()
-        toggles = await prefs.get_all()
-        return TTSSettingsResponse(toggles=toggles)
-    return TTSSettingsResponse(toggles=dict(TTS_DEFAULTS))
+
+    return await load_notifications_config(repos.system_settings)
 
 
 @router.get("/confluence")

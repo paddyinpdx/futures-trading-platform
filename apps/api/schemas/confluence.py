@@ -10,11 +10,10 @@ confluence-detector.pine. See plans/native-confluence-detector.md.
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 GradeLabel = Literal["B", "B+", "A", "A+"]
 AlertDirection = Literal["Both", "Long only", "Short only"]
-PushMode = Literal["Off", "P1!", "P2"]
 
 
 class ConfluenceSources(BaseModel):
@@ -78,9 +77,14 @@ class ConfluenceConfig(BaseModel):
         description="Treat an RSIDIR/TRCDIR read older than this (min) as neutral.",
     )
 
-    push_mode: PushMode = Field(
-        "Off", description="Push escalation: Off = TTS only, P1! = bypass quiet, P2 = emergency."
-    )
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_removed_keys(cls, data: object) -> object:
+        # push_mode moved to the Notifications tab (trade_alerts.conf) — drop it from
+        # stored configs so extra="forbid" doesn't 422 (or silently reset to defaults).
+        if isinstance(data, dict):
+            data.pop("push_mode", None)
+        return data
 
 
 def default_confluence_config() -> ConfluenceConfig:

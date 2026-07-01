@@ -41,7 +41,7 @@ async def _capture_push(event: TradeAlertStoredEvent) -> tuple[str, str]:
     """Run the subscriber with TTS suppressed and return (title, body)."""
     with (
         patch("subscribers.price_subscriber.tts_enabled", AsyncMock(return_value=False)),
-        patch("subscribers.price_subscriber.send_push", AsyncMock()) as mock_push,
+        patch("services.pushover_service.send_push", AsyncMock()) as mock_push,
     ):
         await TradeAlertTTSSubscriber().handle(event)
     mock_push.assert_called_once()

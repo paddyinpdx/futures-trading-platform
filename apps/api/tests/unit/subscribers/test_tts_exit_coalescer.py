@@ -119,7 +119,7 @@ class TestCoalesceOnTradeClosedEvent:
                 "subscribers.price_subscriber.should_suppress_broadcast",
                 return_value=True,
             ),
-            patch("subscribers.price_subscriber.send_push", new=AsyncMock()),
+            patch("services.pushover_service.send_push", new=AsyncMock()),
         ):
             partial_sub = TradePartialCloseSubscriber()
             closed_sub = TradeClosedSubscriber()
@@ -146,7 +146,7 @@ class TestCoalesceOnTradeClosedEvent:
                 "subscribers.price_subscriber.should_suppress_broadcast",
                 return_value=True,
             ),
-            patch("subscribers.price_subscriber.send_push", new=AsyncMock()),
+            patch("services.pushover_service.send_push", new=AsyncMock()),
         ):
             partial_sub = TradePartialCloseSubscriber()
             closed_sub = TradeClosedSubscriber()
@@ -177,7 +177,7 @@ class TestTimeoutSpeaksPartials:
                 "subscribers.price_subscriber.should_suppress_broadcast",
                 return_value=True,
             ),
-            patch("subscribers.price_subscriber.send_push", new=AsyncMock()),
+            patch("services.pushover_service.send_push", new=AsyncMock()),
             patch(
                 "subscribers.price_subscriber._tts_exit_coalescer",
                 TtsExitCoalescer(timeout_seconds=0.05),
@@ -210,7 +210,7 @@ class TestTimeoutSpeaksPartials:
                 "subscribers.price_subscriber.should_suppress_broadcast",
                 return_value=True,
             ),
-            patch("subscribers.price_subscriber.send_push", new=AsyncMock()),
+            patch("services.pushover_service.send_push", new=AsyncMock()),
             patch(
                 "subscribers.price_subscriber._tts_exit_coalescer",
                 TtsExitCoalescer(timeout_seconds=0.05),
@@ -248,7 +248,7 @@ class TestNoBundleNoConsumeSpeaksClose:
                 "subscribers.price_subscriber.should_suppress_broadcast",
                 return_value=True,
             ),
-            patch("subscribers.price_subscriber.send_push", new=AsyncMock()),
+            patch("services.pushover_service.send_push", new=AsyncMock()),
         ):
             closed_sub = TradeClosedSubscriber()
             await closed_sub.handle(_make_closed(trade_id, exit_reason="eod_close"))
