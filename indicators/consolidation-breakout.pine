@@ -25,11 +25,10 @@ grpDbg = 'Debug'
 enableLogging = input.bool(false, title = 'Debug Logging', group = grpDbg, tooltip = 'Emit log.info events for zone seed/break/draw/reject. View via Pine Logs.')
 
 grpCsv = 'CSV Logging'
-indicator_version = input.string('v0.1.0', title = 'Indicator Version', group = grpCsv, tooltip = 'Version tag recorded in the CSV header.')
 use_csv_logging = input.bool(false, title = 'Generate CSV for Backfill', group = grpCsv, tooltip = 'Enable to log CBO alerts to Pine Logs for historical ingestion.')
 
 if barstate.isfirst
-    utils.log_settings(indicator_version, 'lengthEMA=' + str.tostring(lengthEMA) + ',minBars=' + str.tostring(minBars) + ',maxRangeFrac=' + str.tostring(maxRangeFrac))
+    utils.log_settings('', 'lengthEMA=' + str.tostring(lengthEMA) + ',minBars=' + str.tostring(minBars) + ',maxRangeFrac=' + str.tostring(maxRangeFrac))
 
 iCol = color.new(#FFFFFF, 100)
 

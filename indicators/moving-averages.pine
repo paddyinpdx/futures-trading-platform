@@ -65,7 +65,7 @@ if barstate.isfirst
     settings_str := settings_str + ",show_5dma=" + str.tostring(input_show_5dma)
     settings_str := settings_str + ",show_ltf_mas=" + str.tostring(input_show_ltf_mas)
     settings_str := settings_str + ",show_labels=" + str.tostring(input_show_labels)
-    utils.log_settings("v1.4", settings_str)
+    utils.log_settings("", settings_str)
 
 // These are 1m and 5m moving averages, but to make the lines smooth, I use 1 minute in the request.security call.
 sma_1m_50_title = "1m 50 SMA"

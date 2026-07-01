@@ -11,9 +11,6 @@ const color none = color.new(color.black, 100)
 // Groups & Average Types
 const string g2 = "2-Day VWAP", const string g4 = "Market Hours", const string O = "open", const string H = "high", const string L = "low", const string C = "close", const string HL2 = "hl2", const string HLC3 = "hlc3", const string OHLC4 = "ohlc4", const string HLCC4 = "hlcc4"
 
-// Version tracking
-indicator_version = input.string("v2.0", "Indicator Version", group=g2,
-    tooltip="Version tag for this indicator configuration")
 
 // CSV Logging
 group_csv = "CSV LOGGING FOR BACKFILL"
@@ -46,7 +43,7 @@ source1 = input.string(HLC3, "VWAP Source        ", [O,H,L,C,HL2, HLC3, OHLC4, H
 if barstate.isfirst
     var string settings_str = na
     settings_str := "vwap_source=" + source1
-    pb_utils.log_settings(indicator_version, settings_str)
+    pb_utils.log_settings("", settings_str)
 
 
 // ------------------------------------------------------ CORE ------------------------------------------------------ {

@@ -3,9 +3,6 @@ indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_c
 
 import paddyinpdx/PBUtilsLib/50 as utils
 
-// Version tracking
-indicator_version = input.string("v1.4", "Indicator Version",
-    tooltip="Version tag for this indicator configuration")
 
 // CSV Logging
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="CSV Logging",
@@ -57,7 +54,7 @@ if barstate.isfirst
     settings_str := "show_halfback=" + str.tostring(input_show_halfback)
     settings_str := settings_str + ",show_fibs=" + str.tostring(input_show_fibs)
     settings_str := settings_str + ",rth_highs_lows_count=" + str.tostring(input_rth_high_lows_to_show)
-    utils.log_settings(indicator_version, settings_str)
+    utils.log_settings("", settings_str)
 
 is_initial_balance_period() => not na(time_close(timeframe.period, "0630-0730", time_zone))
 is_london_close() => not na(time_close(timeframe.period, "0745-0830", time_zone))

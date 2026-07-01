@@ -6,8 +6,6 @@ import paddyinpdx/PBUtilsLib/32 as utils
 // ============================================================================
 // SETTINGS
 // ============================================================================
-indicator_version = input.string("v1.1.0", "Indicator Version", group="Settings",
-    tooltip="Version tag for this indicator configuration")
 
 enableLogging = input.bool(false, "Debug Logging", group="Settings")
 rthOnly = input.bool(false, "RTH Only", group="Settings")
@@ -50,7 +48,7 @@ resBorder = input.color(color.new(color.orange, 60), "Resistance Border", group=
 if barstate.isfirst
     var string settings_str = na
     settings_str := "rth_only=" + str.tostring(rthOnly) + ",min_bars=" + str.tostring(minBars) + ",max_range=" + str.tostring(maxRange) + ",breakout_buffer=" + str.tostring(breakoutBuffer)
-    utils.log_settings(indicator_version, settings_str)
+    utils.log_settings("", settings_str)
 
 // RTH check
 is_rth() =>

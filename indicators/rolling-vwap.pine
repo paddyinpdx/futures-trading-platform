@@ -115,7 +115,7 @@ if barstate.isfirst
     settings_str := settings_str + ",yr_dev=" + str.tostring(input_show_yearly_vwap_dev)
     settings_str := settings_str + ",yr_dev_lines=" + str.tostring(input_show_yearly_vwap_dev_lines)
     settings_str := settings_str + ",qt_band_shade=" + str.tostring(input_shade_quarterly_band)
-    utils.log_settings("v1.4", settings_str)
+    utils.log_settings("", settings_str)
 
 // var arr_supported_intraday_timeframes_for_1d_vwap = array.from('30S', '1','5','15')
 var show_1d_vwap = timeframe.isseconds or timeframe.isminutes //array.includes(arr_supported_intraday_timeframes_for_1d_vwap, timeframe.period)
