@@ -60,8 +60,6 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.htfpvtswp', 'HTF Pivot Sweep (HTFPVTSWP)'],
   ['trade_alerts.adzx', 'AD Zero Cross (ADZX)'],
   ['trade_alerts.trc', 'Trend Regime Change (TRC)'],
-  ['trade_alerts.vmvtrev', 'VMVT Triple Confluence (VMVTREV)'],
-  ['trade_alerts.pochvntag', 'POC HVN Tag (POCHVNTAG)'],
   ['trade_alerts.conf', 'Confluence (CONF)'],
   ['trade_alerts.manual', 'Manual TV Alerts'],
 ]

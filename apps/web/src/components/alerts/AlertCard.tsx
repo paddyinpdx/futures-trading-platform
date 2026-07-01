@@ -15,8 +15,6 @@ const TRADE_ALERT_SOURCES = new Set([
   'FVGREV',
   'FVGCBO',
   'NWC',
-  'POCHVNTAG',
-  'VMVTREV',
   'VMVTREG',
   'LRCTAG',
   'HTFPVTSWP',
@@ -472,8 +470,6 @@ export function AlertCard({ alert }: AlertCardProps) {
         // Sources where bg color already conveys direction — drop the
         // leading direction token from the displayed body.
         const stripDirSources = new Set([
-          'POCHVNTAG',
-          'VMVTREV',
           'VMVTREG',
           'HTFPVTSWP',
           'FVGREV',

@@ -982,12 +982,11 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["metadata"] = hb_meta
                 return result
 
-            elif result["source"] in ("VMVTREV", "VMVTREG") and len(p) >= 3:
-                # VMVTREV / VMVTREG share format (after TVID extraction):
+            elif result["source"] == "VMVTREG" and len(p) >= 3:
+                # VMVTREG format (after TVID extraction):
                 #   p[0]=TICKER, p[1]=DIR, p[2]=CLOSE_PRICE
-                # Both informational. VMVTREV = 3-star confluence (double
-                # divergence + Parabolic SAR flip). VMVTREG = ADX regime
-                # change (gray dot transitions to green/red).
+                # Informational — ADX regime change (gray dot transitions to
+                # green/red). Retired 2026-06-13 (TRC replaced it), still parsed.
                 result["direction"] = p[1].lower()
                 try:
                     result["price"] = float(p[2])
@@ -1017,31 +1016,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 if chart_tf := _opt_tf(p, 6):
                     adzx_meta["chart_tf"] = chart_tf
                 result["metadata"] = adzx_meta
-                return result
-
-            elif result["source"] == "POCHVNTAG" and len(p) >= 6:
-                # POCHVNTAG format (after TVID extraction):
-                #   p[0]=TICKER, p[1]=DIR, p[2]=TOUCH_PRICE, p[3]=POC,
-                #   p[4]=POC_MM (zero-padded), p[5]=POC_DD (zero-padded),
-                #   p[6]=IS_VPOC ("1" if the POC was confirmed as a VPOC
-                #   at its next RTH close, else "0"; optional — defaults
-                #   to false for older indicator versions).
-                # Informational only — fires when price re-enters a prior
-                # RTH's POC HVN box. POC + date carry through to the push body.
-                result["direction"] = p[1].lower()
-                try:
-                    result["price"] = float(p[2])
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    pochvn_meta: TradeAlertMetadataDict = {
-                        "poc_price": float(p[3]),
-                        "poc_date": f"{p[4]}/{p[5]}",
-                        "is_vpoc": len(p) > 6 and p[6].strip() == "1",
-                    }
-                    result["metadata"] = pochvn_meta
-                except (ValueError, TypeError):
-                    pass
                 return result
 
             elif result["source"] == "LRCTAG" and _is_confirmed_reversal(p):

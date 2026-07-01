@@ -983,18 +983,11 @@ class TradeAlertTTSSubscriber:
             # that warrant escalation beyond TTS.
             if await tts_enabled(event_for_source(event.source)):
                 direction_label = _DIRECTION_LABELS.get(event.direction or "", "Bearish")
-                if event.source == "VMVTREV":
-                    msg = (
-                        f"{direction_label} VMVT triple confluence on "
-                        f"{event.ticker} at {event.price:.2f}"
-                    )
-                elif event.source == "TRC":
+                if event.source == "TRC":
                     msg = (
                         f"{direction_label} {_trc_event_phrase(event, tts=True)} on "
                         f"{event.ticker} at {event.price:.2f}"
                     )
-                elif event.source == "POCHVNTAG":
-                    msg = f"{direction_label} POC tag on {event.ticker} at {event.price:.2f}"
                 elif event.source == "ADZX":
                     msg = _adzx_tts(event)
                 else:
@@ -1016,13 +1009,6 @@ class TradeAlertTTSSubscriber:
                 title = f"SPX BBREV {sig} ({direction_label})"
                 body = f"Buy {atm}{cp}"
                 await send_event_push(event_for_source(event.source), title, body)
-
-            # Push for VMVTREV 3-star confluence — P0, any time. Subject-only
-            # shape (title duplicated as body since Pushover requires non-empty).
-            if event.source == "VMVTREV":
-                direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
-                push_title = f"{direction_label} VMVTREV on {event.ticker} at {event.price:.2f}"
-                await send_event_push(event_for_source(event.source), push_title, push_title)
 
             # Push for TRC regime change — P1 (Apple Watch buzz, not
             # screen-takeover). Regime changes are context, not actionable on
@@ -1068,30 +1054,6 @@ class TradeAlertTTSSubscriber:
                 title = f"{event.ticker} HTF pivot {kind} — {tf_label}{side} at {event.price:.2f}"
                 body = f"{setup} setup (HTF {side} taken)"
                 await send_event_push(event_for_source(event.source), title, body)
-
-            # Push for POCHVNTAG — high-priority (P1 to buzz the Apple Watch),
-            # ON-session-only (the operator is watching during RTH and
-            # doesn't want their watch buzzed then). Subject carries
-            # upper/lower + touch price; body carries the tagged box's POC
-            # date and price (mirrors the VPOC chart label). The indicator
-            # itself blacks out fires outside 15:00-06:30 PT, so this gate
-            # is a defense-in-depth fallback for the RTH+gap window.
-            if event.source == "POCHVNTAG":
-                from utils.time import is_on_session
-
-                if is_on_session():
-                    boundary = "upper" if event.direction == "bullish" else "lower"
-                    title = f"{event.ticker} tagged {boundary} POC HVN zone at {event.price:.2f}"
-                    meta = event.metadata or {}
-                    poc_price = meta.get("poc_price")
-                    poc_date = meta.get("poc_date")
-                    poc_label = "VPOC" if meta.get("is_vpoc") else "POC"
-                    body = (
-                        f"{poc_date} {poc_label} at {poc_price:.2f}"
-                        if isinstance(poc_price, (int, float)) and poc_date
-                        else title
-                    )
-                    await send_event_push(event_for_source(event.source), title, body)
 
             # Push for ADZX — PB Weighted AD zero-line cross. P1 (Apple Watch
             # buzz). Title names the line(s) that crossed; body carries both AD

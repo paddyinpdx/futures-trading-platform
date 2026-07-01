@@ -375,10 +375,6 @@ async def _resolve_source_filter(
 _ALWAYS_SHOWN_PAIRS = {
     ("BBREV_CROSS_SPX", "SPX"),
     ("BBREV_DIV_SPX", "SPX"),
-    ("POCHVNTAG", "MES"),
-    ("POCHVNTAG", "MNQ"),
-    ("VMVTREV", "MES"),
-    ("VMVTREV", "MNQ"),
     # VMVTREG retired 2026-06-13 (TTS + push dropped, lagged too much); TRC is
     # the sole "trend regime change" voice and takes its Alerts-page slot. VMVTREG
     # alerts still store but no longer surface here.

@@ -18,9 +18,7 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   // formation type rides in the payload (SUBTYPE|DIR|LABEL); AlertCard pulls the
   // spoken LABEL out of the message body to show alongside this badge.
   NWC: { textColor: 'text-emerald-500', icon: '💥', label: 'NWC' },
-  POCHVNTAG: { textColor: 'text-amber-500', icon: '🎯', label: 'POCHVNTAG' },
   HTFPVTSWP: { textColor: 'text-purple-500', icon: '🧹', label: 'HTFPVTSWP' },
-  VMVTREV: { textColor: 'text-yellow-500', icon: '⭐', label: 'VMVTREV' },
   VMVTREG: { textColor: 'text-orange-500', icon: '🚦', label: 'VMVTREG' },
   LRCTAG: { textColor: 'text-indigo-500', icon: '📐', label: 'LRCTAG' },
   EMATAG: { textColor: 'text-lime-500', icon: '📈', label: 'EMATAG' },

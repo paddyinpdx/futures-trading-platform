@@ -176,9 +176,7 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     "trade_alerts.htfpvtswp": _ON,
     "trade_alerts.adzx": _ON,
     "trade_alerts.trc": _ON,
-    "trade_alerts.vmvtrev": _ON,
     "trade_alerts.vmvtreg": _TTS_OFF,  # retired 2026-06-13 (TRC replaced it)
-    "trade_alerts.pochvntag": _ON,
     "trade_alerts.conf": _TTS_ONLY,  # confluence advisory (push_mode was Off)
     "trade_alerts.manual": _ON,  # push priority is overridden by TV message tokens
     # Trade lifecycle

@@ -464,11 +464,6 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     # HEARTBEAT field — stable per-indicator identifier (e.g. PB_NOTEWORTHY_CANDLES)
     indicator_name: str
 
-    # POCHVNTAG fields — POC + date of the POC HVN box that price re-entered
-    poc_price: float
-    poc_date: str  # Zero-padded MM/DD of the POC's RTH session (e.g. "05/26")
-    is_vpoc: bool  # True if the POC was confirmed as a VPOC (survived its next RTH untagged)
-
     # LRCTAG fields — linear-regression-channel σ-band tag (informational)
     side: str  # "upper" | "lower" — which σ band was tagged
     trigger_mult: float  # σ multiplier that fired (with- or against-trend)
