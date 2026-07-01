@@ -1,6 +1,6 @@
 import { api } from '@/api/client'
 import type { TradingProfile, TradingProfileSettings } from '@/api/types'
-import { Label, PathTip, Section } from '@/components/common/FormControls'
+import { InfoTip, Label, PathTip, Section } from '@/components/common/FormControls'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -1076,21 +1076,7 @@ function SourcePanel(
         />
         <Label path={enablePath} className='font-semibold text-base'>{title}</Label>
         {subtitle && <span className='text-xs text-muted-foreground'>{subtitle}</span>}
-        {info && (
-          <TooltipProvider delayDuration={200}>
-            <Tooltip>
-              <TooltipTrigger>
-                <Info size={14} className='text-muted-foreground' />
-              </TooltipTrigger>
-              <TooltipContent
-                side='right'
-                className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-              >
-                {info}
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        )}
+        {info && <InfoTip text={info} />}
       </div>
       {open && <div className='p-4 space-y-4'>{children}</div>}
     </div>

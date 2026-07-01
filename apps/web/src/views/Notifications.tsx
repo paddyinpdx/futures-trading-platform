@@ -9,13 +9,13 @@ import type {
   VoiceRole,
   WakingHours,
 } from '@/api/types'
-import { blurOnEnter, Label, PathTip, Section } from '@/components/common/FormControls'
+import { blurOnEnter, InfoTip, Label, PathTip, Section } from '@/components/common/FormControls'
 import { SaveStatusText } from '@/components/common/SaveStatusText'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useAutoSave } from '@/hooks/useAutoSave'
-import { Check, ChevronDown, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, RotateCcw, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -63,6 +63,13 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.conf', 'Confluence (CONF)'],
   ['trade_alerts.manual', 'Manual TV Alerts'],
 ]
+
+const MANUAL_PUSH_INFO =
+  'These TTS + push settings are the DEFAULT for manual TV alerts. Add a P1, P1!, '
+  + 'or P2 token to the alert message to OVERRIDE them — it pushes at that priority '
+  + 'even when Push is off. P1 = standard (silenced during quiet hours), P1! = bypasses '
+  + 'quiet hours, P2 = emergency (repeats until acknowledged). With no token, the alert '
+  + 'pushes at the priority above only when Push is on.'
 
 const LIFECYCLE_EVENTS: Array<[string, string]> = [
   ['lifecycle.opens', 'Trade Opened'],
@@ -320,12 +327,13 @@ export function Notifications() {
 
   const renderEventRow = (id: string, label: string) => {
     const ev = getEvent(id)
-    // Manual TV alerts carry their push priority in the TradingView message token
-    // (Pending/P1/P1!/P2), so the backend ignores this selector — disable it.
-    const manualPriority = id === 'trade_alerts.manual'
+    const isManual = id === 'trade_alerts.manual'
     return (
       <div key={id} className='flex items-center gap-4 py-1.5'>
-        <span className='text-sm flex-1'>{label}</span>
+        <span className='text-sm flex-1 flex items-center gap-1.5'>
+          {label}
+          {isManual && <InfoTip text={MANUAL_PUSH_INFO} />}
+        </span>
         {id === 'market.candle_narrative' && (
           <PathTip path='candle_narrative_min_tf'>
             <select
@@ -364,10 +372,10 @@ export function Notifications() {
         </div>
         <PrioritySelect
           value={ev.push_priority}
-          disabled={manualPriority || !ev.push}
+          disabled={!ev.push}
           onChange={(v) => setEvent(id, { push_priority: v })}
           path={`events.${id}.push_priority`}
-          title={manualPriority ? 'Priority set by the TradingView alert token' : undefined}
+          title={isManual ? 'Default priority — a P1/P1!/P2 message token overrides it' : undefined}
         />
       </div>
     )
@@ -461,7 +469,6 @@ export function Notifications() {
         defaultOpen={false}
         action={
           <Button size='sm' variant='outline' onClick={addMessage} disabled={!!draft}>
-            <Plus size={14} className='mr-1' />
             Add Message
           </Button>
         }
@@ -620,6 +627,7 @@ function PhoneticsTable(
 ) {
   const [newKey, setNewKey] = useState('')
   const [newVal, setNewVal] = useState('')
+  const [adding, setAdding] = useState(false)
 
   const omit = (k: string): Record<string, string> => {
     const next = { ...overrides }
@@ -627,12 +635,13 @@ function PhoneticsTable(
     return next
   }
   const normKey = (k: string) => (upper ? k.toUpperCase() : k.toLowerCase()).trim()
-  const addEntry = () => {
+  const saveEntry = () => {
     const k = normKey(newKey)
     if (!k) return
     onCommit({ ...overrides, [k]: newVal })
     setNewKey('')
     setNewVal('')
+    setAdding(false)
   }
 
   const defaultKeys = Object.keys(defaults)
@@ -677,32 +686,41 @@ function PhoneticsTable(
 
   return (
     <div className='space-y-2'>
-      <h4 className='text-sm font-medium'>{title}</h4>
+      <div className='flex items-center justify-between'>
+        <h4 className='text-sm font-medium'>{title}</h4>
+        {!adding && (
+          <Button size='sm' variant='outline' onClick={() => setAdding(true)}>
+            Add
+          </Button>
+        )}
+      </div>
       <div className='space-y-1'>
         {defaultKeys.map((k) => valueRow(k, false))}
         {extraKeys.map((k) => valueRow(k, true))}
       </div>
-      <div className='flex items-center gap-2 pt-1'>
-        <input
-          value={newKey}
-          onChange={(e) => setNewKey(e.target.value)}
-          placeholder={keyPlaceholder}
-          className={`${CTRL_CLS} w-32 font-mono`}
-        />
-        <input
-          value={newVal}
-          onChange={(e) => setNewVal(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') addEntry()
-          }}
-          placeholder='spoken as…'
-          className={`${CTRL_CLS} flex-1`}
-        />
-        <Button size='sm' variant='outline' onClick={addEntry} disabled={!normKey(newKey)}>
-          <Plus size={14} className='mr-1' />
-          Add
-        </Button>
-      </div>
+      {adding && (
+        <div className='flex items-center gap-2 pt-1'>
+          <input
+            value={newKey}
+            onChange={(e) => setNewKey(e.target.value)}
+            placeholder={keyPlaceholder}
+            className={`${CTRL_CLS} w-32 font-mono`}
+          />
+          <input
+            value={newVal}
+            onChange={(e) => setNewVal(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') saveEntry()
+            }}
+            placeholder='spoken as…'
+            className={`${CTRL_CLS} flex-1`}
+          />
+          <Button size='sm' onClick={saveEntry} disabled={!normKey(newKey)}>
+            <Check size={14} className='mr-1' />
+            Save
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { ChevronDown, Copy } from 'lucide-react'
+import { ChevronDown, Copy, Info } from 'lucide-react'
 import type { KeyboardEvent } from 'react'
 import type * as React from 'react'
 import { useState } from 'react'
@@ -8,6 +8,28 @@ import { useState } from 'react'
 // eslint-disable-next-line react-refresh/only-export-components -- shared form helper co-located with the controls
 export const blurOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
   if (e.key === 'Enter') e.currentTarget.blur()
+}
+
+// An "i" icon with a blue hover bubble — the shared version of the inline info
+// tooltips on the Trading Profiles page.
+export function InfoTip(
+  { text, side = 'right' }: { text: string; side?: 'top' | 'right' | 'bottom' | 'left' },
+) {
+  return (
+    <TooltipProvider delayDuration={200}>
+      <Tooltip>
+        <TooltipTrigger className='cursor-help'>
+          <Info size={14} className='text-muted-foreground' />
+        </TooltipTrigger>
+        <TooltipContent
+          side={side}
+          className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+        >
+          {text}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
 }
 
 export function Section(

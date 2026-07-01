@@ -1,15 +1,19 @@
 """
-Unit tests for the manual TV alert P1/P1!/P2 escalation path in handle_trade_alert.
+Unit tests for the manual TV alert push model in handle_trade_alert.
 
-Manual TV alerts (no source) fall through the `not source` branch. A bare "P1",
-"P1!", or "P2" token (word-boundary, case-insensitive) escalates the Pushover
-notification on the `alerts` channel, and is stripped from the TTS spoken text
-and the push body:
-  - P1  → priority-1 (silenced during quiet hours).
-  - P1! → priority-1 with bypass_quiet_downgrade=True (buzzes even inside the
-          asleep window — "push it no matter what").
-  - P2  → priority-2 emergency (repeats until acknowledged).
-Precedence P2 > P1! > P1 when more than one appears.
+Manual TV alerts (no source) fall through the `not source` branch. Push model:
+  * The Notifications-tab manual toggle + priority dropdown are the DEFAULT for
+    every manual alert. With no token and the toggle on, the alert pushes at the
+    configured priority; with the toggle off it does not push.
+  * A bare "P1", "P1!", or "P2" token (word-boundary, case-insensitive) OVERRIDES
+    the default — it always pushes at that priority, even when the toggle is off,
+    and is stripped from the TTS text and push body:
+      - P1  → priority-1 (silenced during quiet hours).
+      - P1! → priority-1 with bypass_quiet_downgrade=True (buzzes even asleep).
+      - P2  → priority-2 emergency (repeats until acknowledged).
+    Precedence P2 > P1! > P1 when more than one appears.
+  * Reversal-pending alerts ("Pending " + FVGREV/HTFPVTSWP/LRCTAG) stay TTS-only
+    unless explicitly tokened — their pending cadence would otherwise spam the phone.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -18,147 +22,100 @@ import pytest
 
 from handlers.alerts import handle_trade_alert
 
+_TOGGLE_ON = ("alerts", 1, False)  # push on, "waking" (the manual default)
+_TOGGLE_OFF = None
+
 
 @pytest.fixture
 def harness():
-    """Patch send_push, announce, and tts_enabled; return mocks for inspection."""
+    """Patch send_push, announce, tts_enabled, and push_target. Returns the mocks;
+    push_target defaults to the manual toggle ON at waking priority — set
+    ``push_target.return_value = _TOGGLE_OFF`` to simulate the toggle off."""
     with (
         patch("services.pushover_service.send_push", new=AsyncMock()) as send_push,
         patch("handlers.alerts.announce", new=MagicMock()) as announce,
         patch("handlers.alerts.tts_enabled", new=AsyncMock(return_value=True)) as tts_enabled,
+        patch("handlers.alerts.push_target", new=AsyncMock(return_value=_TOGGLE_ON)) as push_target,
     ):
-        yield send_push, announce, tts_enabled
+        yield send_push, announce, tts_enabled, push_target
 
 
-class TestManualAlertP1Escalation:
-    @pytest.mark.asyncio
-    async def test_no_p1_no_push_tts_unchanged(self, harness):
-        send_push, announce, _ = harness
-        await handle_trade_alert("Reversal at 6050", None, "fake_pool", None)
-        send_push.assert_not_called()
-        announce.assert_called_once_with("Reversal at 6050", icons="📌")
+class TestTokenOverridesToggle:
+    """A P1/P1!/P2 token pushes even when the manual push toggle is OFF."""
 
     @pytest.mark.asyncio
-    async def test_p1_trailing_strips_and_pushes(self, harness):
-        send_push, announce, _ = harness
+    async def test_p1_pushes_when_toggle_off(self, harness):
+        send_push, _, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
         await handle_trade_alert("Reversal at 6050 P1", None, "fake_pool", None)
-        announce.assert_called_once_with("Reversal at 6050", icons="📌")
         send_push.assert_called_once_with(
-            title="P1 TV Alert",
+            title="P1 TV Alert", message="Reversal at 6050", channel="alerts", priority=1
+        )
+
+    @pytest.mark.asyncio
+    async def test_p1_bang_pushes_when_toggle_off(self, harness):
+        send_push, _, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
+        await handle_trade_alert("Reversal at 6050 P1!", None, "fake_pool", None)
+        send_push.assert_called_once_with(
+            title="P1! TV Alert",
             message="Reversal at 6050",
             channel="alerts",
             priority=1,
+            bypass_quiet_downgrade=True,
+        )
+
+    @pytest.mark.asyncio
+    async def test_p2_pushes_when_toggle_off(self, harness):
+        send_push, _, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
+        await handle_trade_alert("Reversal at 6050 P2", None, "fake_pool", None)
+        send_push.assert_called_once_with(
+            title="P2 TV Alert", message="Reversal at 6050", channel="alerts", priority=2
+        )
+
+
+class TestTokenParsing:
+    """Token detection, stripping, and precedence (independent of the toggle)."""
+
+    @pytest.mark.asyncio
+    async def test_p1_trailing_strips_and_pushes(self, harness):
+        send_push, announce, _, _ = harness
+        await handle_trade_alert("Reversal at 6050 P1", None, "fake_pool", None)
+        announce.assert_called_once_with("Reversal at 6050", icons="📌")
+        send_push.assert_called_once_with(
+            title="P1 TV Alert", message="Reversal at 6050", channel="alerts", priority=1
         )
 
     @pytest.mark.asyncio
     async def test_p1_leading_strips_and_pushes(self, harness):
-        send_push, announce, _ = harness
+        send_push, announce, _, _ = harness
         await handle_trade_alert("P1 reversal at 6050", None, "fake_pool", None)
         announce.assert_called_once_with("reversal at 6050", icons="📌")
         send_push.assert_called_once_with(
-            title="P1 TV Alert",
-            message="reversal at 6050",
-            channel="alerts",
-            priority=1,
+            title="P1 TV Alert", message="reversal at 6050", channel="alerts", priority=1
         )
 
     @pytest.mark.asyncio
     async def test_p1_case_insensitive(self, harness):
-        send_push, announce, _ = harness
+        send_push, announce, _, _ = harness
         await handle_trade_alert("Reversal at 6050 p1", None, "fake_pool", None)
         announce.assert_called_once_with("Reversal at 6050", icons="📌")
         assert send_push.call_count == 1
         assert send_push.call_args.kwargs["priority"] == 1
 
     @pytest.mark.asyncio
-    async def test_word_boundary_does_not_match_p10(self, harness):
-        send_push, announce, _ = harness
-        await handle_trade_alert("Target P10 hit", None, "fake_pool", None)
-        send_push.assert_not_called()
-        announce.assert_called_once_with("Target P10 hit", icons="📌")
-
-    @pytest.mark.asyncio
-    async def test_word_boundary_does_not_match_tip1(self, harness):
-        send_push, announce, _ = harness
-        await handle_trade_alert("TIP1 noise", None, "fake_pool", None)
-        send_push.assert_not_called()
-        announce.assert_called_once_with("TIP1 noise", icons="📌")
-
-    @pytest.mark.asyncio
-    async def test_pending_with_p1_fires_both_pushes(self, harness):
-        send_push, announce, _ = harness
-        # Avoid "FVGREV" so the existing pending-push branch fires.
-        await handle_trade_alert("Pending breakout setup P1", None, "fake_pool", None)
-        announce.assert_called_once_with("Pending breakout setup", icons="📌")
-        # Pending push (priority default) + P1 push (priority=1)
-        assert send_push.call_count == 2
-        titles = [c.kwargs["title"] for c in send_push.call_args_list]
-        assert "Pending Alert" in titles
-        assert "P1 TV Alert" in titles
-        for call in send_push.call_args_list:
-            assert call.kwargs["message"] == "Pending breakout setup"
-            assert call.kwargs["channel"] == "alerts"
-
-
-class TestManualAlertP2Escalation:
-    @pytest.mark.asyncio
     async def test_p2_trailing_strips_and_pushes(self, harness):
-        send_push, announce, _ = harness
+        send_push, announce, _, _ = harness
         await handle_trade_alert("Reversal at 6050 P2", None, "fake_pool", None)
         announce.assert_called_once_with("Reversal at 6050", icons="📌")
         send_push.assert_called_once_with(
-            title="P2 TV Alert",
-            message="Reversal at 6050",
-            channel="alerts",
-            priority=2,
+            title="P2 TV Alert", message="Reversal at 6050", channel="alerts", priority=2
         )
 
-    @pytest.mark.asyncio
-    async def test_p2_case_insensitive(self, harness):
-        send_push, announce, _ = harness
-        await handle_trade_alert("Reversal at 6050 p2", None, "fake_pool", None)
-        announce.assert_called_once_with("Reversal at 6050", icons="📌")
-        assert send_push.call_count == 1
-        assert send_push.call_args.kwargs["priority"] == 2
-
-    @pytest.mark.asyncio
-    async def test_word_boundary_does_not_match_p20(self, harness):
-        send_push, announce, _ = harness
-        await handle_trade_alert("Target P20 hit", None, "fake_pool", None)
-        send_push.assert_not_called()
-        announce.assert_called_once_with("Target P20 hit", icons="📌")
-
-    @pytest.mark.asyncio
-    async def test_p2_outranks_p1_single_push(self, harness):
-        send_push, announce, _ = harness
-        await handle_trade_alert("P1 P2 reversal at 6050", None, "fake_pool", None)
-        # Both tokens stripped; only the P2 (emergency) push fires.
-        announce.assert_called_once_with("reversal at 6050", icons="📌")
-        send_push.assert_called_once_with(
-            title="P2 TV Alert",
-            message="reversal at 6050",
-            channel="alerts",
-            priority=2,
-        )
-
-    @pytest.mark.asyncio
-    async def test_pending_with_p2_fires_both_pushes(self, harness):
-        send_push, announce, _ = harness
-        await handle_trade_alert("Pending breakout setup P2", None, "fake_pool", None)
-        announce.assert_called_once_with("Pending breakout setup", icons="📌")
-        assert send_push.call_count == 2
-        titles = [c.kwargs["title"] for c in send_push.call_args_list]
-        assert "Pending Alert" in titles
-        assert "P2 TV Alert" in titles
-        for call in send_push.call_args_list:
-            assert call.kwargs["message"] == "Pending breakout setup"
-            assert call.kwargs["channel"] == "alerts"
-
-
-class TestManualAlertP1BypassEscalation:
     @pytest.mark.asyncio
     async def test_p1_bang_trailing_strips_and_bypasses(self, harness):
-        send_push, announce, _ = harness
+        send_push, announce, _, _ = harness
         await handle_trade_alert("Reversal at 6050 P1!", None, "fake_pool", None)
         announce.assert_called_once_with("Reversal at 6050", icons="📌")
         send_push.assert_called_once_with(
@@ -170,37 +127,24 @@ class TestManualAlertP1BypassEscalation:
         )
 
     @pytest.mark.asyncio
-    async def test_p1_bang_leading_strips_and_bypasses(self, harness):
-        send_push, announce, _ = harness
-        await handle_trade_alert("P1! reversal at 6050", None, "fake_pool", None)
-        announce.assert_called_once_with("reversal at 6050", icons="📌")
-        send_push.assert_called_once_with(
-            title="P1! TV Alert",
-            message="reversal at 6050",
-            channel="alerts",
-            priority=1,
-            bypass_quiet_downgrade=True,
-        )
-
-    @pytest.mark.asyncio
-    async def test_p1_bang_case_insensitive(self, harness):
-        send_push, announce, _ = harness
-        await handle_trade_alert("Reversal p1! now", None, "fake_pool", None)
-        announce.assert_called_once_with("Reversal now", icons="📌")
-        assert send_push.call_count == 1
-        assert send_push.call_args.kwargs["priority"] == 1
-        assert send_push.call_args.kwargs["bypass_quiet_downgrade"] is True
-
-    @pytest.mark.asyncio
     async def test_plain_p1_does_not_bypass(self, harness):
-        send_push, _, _ = harness
+        send_push, _, _, _ = harness
         await handle_trade_alert("Reversal at 6050 P1", None, "fake_pool", None)
         send_push.assert_called_once()
         assert "bypass_quiet_downgrade" not in send_push.call_args.kwargs
 
     @pytest.mark.asyncio
+    async def test_p2_outranks_p1_bang(self, harness):
+        send_push, announce, _, _ = harness
+        await handle_trade_alert("P1! P2 reversal at 6050", None, "fake_pool", None)
+        announce.assert_called_once_with("reversal at 6050", icons="📌")
+        send_push.assert_called_once_with(
+            title="P2 TV Alert", message="reversal at 6050", channel="alerts", priority=2
+        )
+
+    @pytest.mark.asyncio
     async def test_p1_bang_outranks_plain_p1(self, harness):
-        send_push, announce, _ = harness
+        send_push, announce, _, _ = harness
         await handle_trade_alert("P1 P1! reversal at 6050", None, "fake_pool", None)
         announce.assert_called_once_with("reversal at 6050", icons="📌")
         send_push.assert_called_once_with(
@@ -211,17 +155,79 @@ class TestManualAlertP1BypassEscalation:
             bypass_quiet_downgrade=True,
         )
 
+
+class TestWordBoundary:
+    """Tokens match on word boundaries only. Toggle OFF isolates the non-match
+    (so a false-positive would show up as an unexpected token push)."""
+
+    @pytest.mark.parametrize("msg", ["Target P10 hit", "TIP1 noise", "Target P20 hit"])
     @pytest.mark.asyncio
-    async def test_p2_outranks_p1_bang(self, harness):
-        send_push, announce, _ = harness
-        await handle_trade_alert("P1! P2 reversal at 6050", None, "fake_pool", None)
-        announce.assert_called_once_with("reversal at 6050", icons="📌")
+    async def test_non_token_substrings_do_not_push_when_off(self, harness, msg):
+        send_push, announce, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
+        await handle_trade_alert(msg, None, "fake_pool", None)
+        send_push.assert_not_called()
+        announce.assert_called_once_with(msg, icons="📌")
+
+
+class TestNoTokenUsesUISettings:
+    """With no token, the manual toggle + priority dropdown govern the push."""
+
+    @pytest.mark.asyncio
+    async def test_no_token_pushes_at_default_when_on(self, harness):
+        send_push, announce, _, _ = harness
+        await handle_trade_alert("Reversal at 6050", None, "fake_pool", None)
+        announce.assert_called_once_with("Reversal at 6050", icons="📌")
         send_push.assert_called_once_with(
-            title="P2 TV Alert",
-            message="reversal at 6050",
+            title="TV Alert",
+            message="Reversal at 6050",
             channel="alerts",
-            priority=2,
+            priority=1,
+            bypass_quiet_downgrade=False,
         )
+
+    @pytest.mark.asyncio
+    async def test_no_token_no_push_when_off(self, harness):
+        send_push, announce, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
+        await handle_trade_alert("Reversal at 6050", None, "fake_pool", None)
+        send_push.assert_not_called()
+        announce.assert_called_once_with("Reversal at 6050", icons="📌")
+
+    @pytest.mark.asyncio
+    async def test_no_token_uses_configured_priority(self, harness):
+        send_push, _, _, push_target = harness
+        push_target.return_value = ("alerts", 2, False)  # "critical"
+        await handle_trade_alert("Reversal at 6050", None, "fake_pool", None)
+        assert send_push.call_args.kwargs["priority"] == 2
+
+    @pytest.mark.asyncio
+    async def test_no_token_all_hours_bypasses(self, harness):
+        send_push, _, _, push_target = harness
+        push_target.return_value = ("alerts", 1, True)  # "all_hours"
+        await handle_trade_alert("Reversal at 6050", None, "fake_pool", None)
+        assert send_push.call_args.kwargs["bypass_quiet_downgrade"] is True
+
+    @pytest.mark.asyncio
+    async def test_pending_prefix_titles_the_push(self, harness):
+        send_push, _, _, _ = harness
+        await handle_trade_alert("Pending breakout setup", None, "fake_pool", None)
+        send_push.assert_called_once()
+        assert send_push.call_args.kwargs["title"] == "Pending Alert"
+
+    @pytest.mark.asyncio
+    async def test_reversal_pending_stays_tts_only(self, harness):
+        send_push, announce, _, _ = harness
+        await handle_trade_alert("Pending FVGREV reversal at 6050", None, "fake_pool", None)
+        send_push.assert_not_called()
+        announce.assert_called_once_with("Pending FVGREV reversal at 6050", icons="📌")
+
+    @pytest.mark.asyncio
+    async def test_reversal_pending_with_token_pushes(self, harness):
+        send_push, _, _, _ = harness
+        await handle_trade_alert("Pending FVGREV reversal at 6050 P2", None, "fake_pool", None)
+        send_push.assert_called_once()
+        assert send_push.call_args.kwargs["title"] == "P2 TV Alert"
 
 
 class TestPlainTextLevelKeywordRegression:
@@ -251,9 +257,9 @@ class TestPlainTextLevelKeywordRegression:
 
     @pytest.mark.asyncio
     async def test_vwap_approaching_announced(self, harness):
-        send_push, announce, _ = harness
+        send_push, announce, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
         await handle_trade_alert("MNQ approaching daily VWAP", None, "fake_pool", None)
-        # source stays None → manual-alert branch → TTS. (There is no proximity store to
-        # fall into anymore; it was removed.)
+        # source stays None → manual-alert branch → TTS. (Toggle off → no push.)
         announce.assert_called_once_with("MNQ approaching daily VWAP", icons="📌")
         send_push.assert_not_called()

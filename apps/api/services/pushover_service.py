@@ -55,8 +55,6 @@ def configure_quiet_downgrade(*, enabled: bool, start: str, end: str) -> None:
     _quiet_enabled = enabled
     _quiet_start = start
     _quiet_end = end
-    if enabled:
-        log_info(f"Pushover quiet-window downgrade active: P1→P0 {start}-{end} PT")
 
 
 def _in_quiet_window(at_hhmm: str | None = None) -> bool:

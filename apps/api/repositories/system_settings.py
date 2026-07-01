@@ -39,22 +39,15 @@ class SystemSettingsRepository(BaseRepository):
         if row is None:
             return default
         value = row["value"]
-        # Asyncpg returns JSONB primitives as strings - convert to Python types
-        if value == "null":
-            return None
-        if value == "true":
-            return True
-        if value == "false":
-            return False
-        # Try to parse as int/float
+        # asyncpg returns JSONB as its raw text — json.loads is the inverse of the
+        # json.dumps in set(). (The old hand-rolled null/bool/int/float decode forgot
+        # strings, so a stored "22:00" came back as the quoted '"22:00"' and re-dumping
+        # it on the next save accreted escaping layers.)
         if isinstance(value, str):
             try:
-                return int(value)
-            except ValueError:
-                try:
-                    return float(value)
-                except ValueError:
-                    pass
+                return json.loads(value)
+            except (ValueError, TypeError):
+                return value
         return value
 
     async def set(  # type: ignore[explicit-any]  # Settings store any JSON primitive
@@ -93,21 +86,11 @@ class SystemSettingsRepository(BaseRepository):
         result = {}
         for row in rows:
             value = row["value"]
-            # Asyncpg returns JSONB primitives as strings - convert to Python types
-            if value == "null":
-                value = None
-            elif value == "true":
-                value = True
-            elif value == "false":
-                value = False
-            elif isinstance(value, str):
+            if isinstance(value, str):
                 try:
-                    value = int(value)
-                except ValueError:
-                    try:
-                        value = float(value)
-                    except ValueError:
-                        pass
+                    value = json.loads(value)
+                except (ValueError, TypeError):
+                    pass
             result[row["key"]] = value
         return result
 
