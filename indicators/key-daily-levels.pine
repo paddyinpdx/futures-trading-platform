@@ -564,7 +564,7 @@ if barstate.islast
 
     // Current RTH IB — only after its 0630–0730 PT formation window closes.
     if show_ib_ranges and is_rth and not is_initial_balance_period
-        utils.update_label(ib_hb_label, ib.hb_curr, "IB HB", offset = 23)
+        utils.update_label(ib_hb_label, ib.hb_curr, "IB HB", offset = 1)
 
         if not ib_high_breached
             ib_high_breached := price_exceeded_percent(rth.high_curr, ib.high_curr, true, ib_high_low_breach_threshold)
@@ -572,17 +572,17 @@ if barstate.islast
             ib_low_breached := price_exceeded_percent(rth.low_curr, ib.low_curr, false, ib_high_low_breach_threshold)
 
         if ib_high_breached
-            utils.update_label(ib_high_label, ib.high_curr, "IB High", offset = 2)
+            utils.update_label(ib_high_label, ib.high_curr, "IB High", offset = 1)
             utils.emphasize_label(ib_high_label, initial_balance_color, color.orange)
         else
-            utils.update_label(ib_high_label, ib.high_curr, "IB High (HOD?)", bold = true, offset = 2)
+            utils.update_label(ib_high_label, ib.high_curr, "IB High (HOD?)", bold = true, offset = 1)
             utils.emphasize_label(ib_high_label, initial_balance_color, color.orange)
 
         if ib_low_breached
-            utils.update_label(ib_low_label, ib.low_curr, "IB Low", offset = 2)
+            utils.update_label(ib_low_label, ib.low_curr, "IB Low", offset = 1)
             utils.emphasize_label(ib_low_label, initial_balance_color, color.orange)
         else
-            utils.update_label(ib_low_label, ib.low_curr, "IB Low (LOD?)", bold = true, offset = 2)
+            utils.update_label(ib_low_label, ib.low_curr, "IB Low (LOD?)", bold = true, offset = 1)
             utils.emphasize_label(ib_low_label, initial_balance_color, color.orange)
     else
         ib_high_label.delete()
