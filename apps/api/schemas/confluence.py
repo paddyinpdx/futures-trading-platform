@@ -69,6 +69,11 @@ class ConfluenceConfig(BaseModel):
     grade_aplus: int = Field(5, ge=1, description="Net confluence total for an A+ grade.")
     min_grade: GradeLabel = Field("B+", description="Only alert at this grade or better.")
     alert_dir: AlertDirection = Field("Both", description="Which directional setups to alert on.")
+    require_vwap_for_grade: bool = Field(
+        True,
+        description="Require a VWAP (RVW) level on the setup side before a setup can grade or "
+        "alert — no VWAP confluence, no grade.",
+    )
 
     cooldown_pts: float = Field(
         50.0,

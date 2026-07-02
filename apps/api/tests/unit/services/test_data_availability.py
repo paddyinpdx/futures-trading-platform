@@ -2,11 +2,13 @@
 Unit tests for data availability service.
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import pytest
 
+from constants.levels import LEVEL_SOURCES, SOURCE_CADENCE
+from constants.market import PT_TZ
 from schemas.backtest import ContextDataDay
 from schemas.responses import DataHealthResponse
 from schemas.trading_profiles import ProfileSettings
@@ -23,6 +25,7 @@ from services.data_availability import (
     ZonesCheckResult,
     extract_requirements_from_profile,
 )
+from utils.instruments import is_market_open
 
 
 # =============================================================================
@@ -1128,3 +1131,37 @@ class TestContextDataDayModel:
         # Should not raise
         ctx = ContextDataDay.model_validate(data)
         assert ctx.levels["KDL"].status == "ok"
+
+
+class TestLevelStalenessGate:
+    """The level-staleness gate delegates to is_market_open(extended) — spot-check the
+    boundaries that matter for a futures feed (halt / weekend / overnight)."""
+
+    @staticmethod
+    def _pt(y, mo, d, h, mi):
+        return datetime(y, mo, d, h, mi, tzinfo=PT_TZ)
+
+    def _gate(self, dt):
+        return is_market_open("MNQ", dt, allow_extended_hours=True)
+
+    def test_weekday_overnight_expected(self):
+        # Wednesday 2026-07-01 23:30 PT — overnight Globex, feed streaming.
+        assert self._gate(self._pt(2026, 7, 1, 23, 30)) is True
+
+    def test_daily_maintenance_halt_not_expected(self):
+        # 14:30 PT falls in the 14:15–15:00 PT halt.
+        assert self._gate(self._pt(2026, 7, 2, 14, 30)) is False
+
+    def test_saturday_not_expected(self):
+        assert self._gate(self._pt(2026, 7, 4, 10, 0)) is False
+
+    def test_sunday_before_reopen_not_expected(self):
+        assert self._gate(self._pt(2026, 7, 5, 12, 0)) is False
+
+
+def test_every_level_source_has_a_cadence():
+    # Every source shown in Levels Data must carry a cadence label + threshold.
+    for source in LEVEL_SOURCES:
+        assert source in SOURCE_CADENCE, f"{source} missing from SOURCE_CADENCE"
+        assert SOURCE_CADENCE[source].label
+        assert SOURCE_CADENCE[source].stale_after_min > 0

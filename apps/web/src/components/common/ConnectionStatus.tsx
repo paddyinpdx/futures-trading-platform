@@ -311,23 +311,25 @@ function LevelsHealthTooltip({ health }: { health: AlertsHealth | null }) {
   return (
     <div className='space-y-2.5'>
       <div className='space-y-1'>
-        <div className='flex items-center justify-between'>
-          <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
-            Levels Data
-          </div>
-          <span className='text-[10px] text-blue-300/60'>{health.position_ticker}</span>
+        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+          Levels Data
         </div>
         {sources.length === 0
           ? <div className='text-xs text-blue-200'>No level sources</div>
           : sources.map(([source, check]) => {
             const missing = check.missing ?? []
             const stale = check.stale ?? []
+            const detail = missing.length > 0
+              ? `missing ${missing.length}`
+              : stale.length > 0
+              ? `stale ${stale.length}${check.stale_minutes ? ` · ${check.stale_minutes}m` : ''}`
+              : null
             return (
               <div
                 key={source}
                 className='flex items-center justify-between gap-3 text-xs'
               >
-                <div className='flex items-center gap-1.5'>
+                <div className='flex items-center gap-1.5 min-w-0'>
                   <StatusDot status={check.status} />
                   <span
                     className={check.status === 'ok'
@@ -338,19 +340,19 @@ function LevelsHealthTooltip({ health }: { health: AlertsHealth | null }) {
                   >
                     {LEVEL_SOURCE_LABELS[source] ?? source}
                   </span>
-                </div>
-                <span className='text-blue-300/60 text-[10px] shrink-0'>
-                  {missing.length > 0 && (
-                    <span className='text-destructive'>missing {missing.length}</span>
-                  )}
-                  {missing.length > 0 && stale.length > 0 && ' · '}
-                  {stale.length > 0 && (
-                    <span className='text-warning'>
-                      stale {stale.length}
-                      {check.stale_minutes ? ` (${check.stale_minutes}m)` : ''}
+                  {detail && (
+                    <span
+                      className={check.status === 'error'
+                        ? 'text-[10px] text-destructive/80'
+                        : 'text-[10px] text-warning/70'}
+                    >
+                      ({detail})
                     </span>
                   )}
-                  {missing.length === 0 && stale.length === 0 && <span>ok</span>}
+                </div>
+                <span className='text-blue-300/50 text-[10px] shrink-0'>
+                  {health.position_ticker}
+                  {check.expected_cadence ? ` (${check.expected_cadence} TF)` : ''}
                 </span>
               </div>
             )

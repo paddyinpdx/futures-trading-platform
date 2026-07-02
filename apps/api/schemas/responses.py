@@ -163,6 +163,10 @@ class DataHealthResponse(BaseModel):
         default=None, description="Minutes since last update (if stale)"
     )
     reason: Optional[str] = Field(default=None, description="Explanation of status")
+    expected_cadence: Optional[str] = Field(
+        default=None,
+        description="Expected reporting cadence label for a level source (e.g. '5m', '4h', 'daily')",
+    )
 
 
 class AlertsHealthResponse(BaseModel):

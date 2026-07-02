@@ -6,6 +6,7 @@ If a level appears in a tier but not in a registered source or computed set,
 import raises RuntimeError.
 """
 
+from dataclasses import dataclass
 from datetime import date
 
 # Source -> expected levels (for data availability checking via DB)
@@ -41,10 +42,32 @@ DAILY_EMA_SEEDS: dict[str, list[tuple[date, float]]] = {}
 PRIMARY_SOURCES: frozenset[str] = frozenset({"KDL", "VPL"})
 SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW", "2DVW"})
 
-# Dynamic sources: check staleness during market hours.
-# D/W VWAPs and 2DVW stream every 5m bar from TV, but M/Q/Y update once daily.
-# Mixed cadence makes a single staleness threshold inappropriate for RVW.
-DYNAMIC_SOURCES: frozenset[str] = frozenset()
+
+@dataclass(frozen=True)
+class SourceCadence:
+    """Expected reporting cadence for a level source — drives BOTH the live Levels-Data
+    staleness flag (`stale_after_min`) and the cadence label shown in the health tooltip
+    (`label`, mirroring the Indicator Heartbeats "5m TF" style)."""
+
+    stale_after_min: float
+    label: str
+
+
+# Expected emit cadence per level source, from observed prod cadence (2026-07):
+#   VPL / RVW / 2DVW stream every ~5m bar (RVW's M/Q/Y re-emit every bar too, not daily);
+#   MA re-emits on the 4h boundary (moving-averages.pine `timeframe.change('240')`);
+#   KDL prior-day / session levels arrive once daily (~15:05 PT, on_high/on_low ~06:35 PT).
+# `stale_after_min` = cadence + grace (a couple missed 5m bars; ~1h over MA's 4h to clear
+# the maintenance halt; KDL tolerates a full weekend so Fri→Mon prior-day levels don't
+# false-flag). Staleness is only evaluated when the feed is expected to be streaming
+# (see _level_feed_expected in data_availability.py).
+SOURCE_CADENCE: dict[str, SourceCadence] = {
+    "KDL": SourceCadence(66 * 60, "daily"),
+    "VPL": SourceCadence(15, "5m"),
+    "RVW": SourceCadence(15, "5m"),
+    "MA": SourceCadence(5 * 60, "4h"),
+    "2DVW": SourceCadence(15, "5m"),
+}
 
 # Overnight-session levels — require a preceding overnight session.
 # Sunday Globex open has no overnight (market closed Saturday), so these

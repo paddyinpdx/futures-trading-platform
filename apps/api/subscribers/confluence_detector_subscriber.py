@@ -46,8 +46,10 @@ _SOURCE_TO_TOGGLE = {
     "2DVW": "two_dvw",
 }
 # Dynamic sources move every bar — a stale one votes nothing (max-age gate).
-# Static sources (KDL/VPL) are session-cadence and exempt.
-_DYNAMIC_SOURCES = {"MA", "RVW", "2DVW"}
+# MA is exempt despite re-emitting: moving-averages.pine fires on a 4h cadence
+# (timeframe.change('240')), far longer than dynamic_level_max_age_min, and daily
+# MAs barely move intraday — so it's session-cadence like KDL/VPL, not per-bar.
+_DYNAMIC_SOURCES = {"RVW", "2DVW"}
 _GRADE_RANK = {"B": 0, "B+": 1, "A": 2, "A+": 3}
 
 _EVAL_INTERVAL_S = 5.0  # throttle: at most one evaluation per ticker per 5s
@@ -139,6 +141,7 @@ class ConfluenceScore:
     trc_signed: int
     conflict: bool
     should_fire: bool
+    vwap_required_unmet: bool = False
     contributing: list[dict[str, object]] = field(default_factory=list)
 
     @property
@@ -201,6 +204,10 @@ def score_confluence(
     )
     qualifies_grade = _GRADE_RANK[grade] >= _GRADE_RANK[cfg.min_grade]
 
+    rvw_vote = per_source.get("RVW", 0)
+    vwap_present = rvw_vote * setup_dir > 0  # RVW vote agrees in sign with the setup side
+    vwap_required_unmet = cfg.require_vwap_for_grade and setup_dir != 0 and not vwap_present
+
     return ConfluenceScore(
         net=net,
         total=total,
@@ -209,7 +216,10 @@ def score_confluence(
         rsi_signed=rsi_signed,
         trc_signed=trc_signed,
         conflict=conflict,
-        should_fire=qualifies_grade and dir_allowed and setup_dir != 0,
+        should_fire=(
+            qualifies_grade and dir_allowed and setup_dir != 0 and not vwap_required_unmet
+        ),
+        vwap_required_unmet=vwap_required_unmet,
         contributing=contributing,
     )
 
@@ -395,6 +405,8 @@ class ConfluenceDetectorSubscriber:
     ) -> str:
         if score.setup_dir == 0:
             return "no directional confluence"
+        if score.vwap_required_unmet:
+            return "no VWAP level on setup side (VWAP required for grade)"
         if _GRADE_RANK[score.grade] < _GRADE_RANK[cfg.min_grade]:
             return f"grade {score.grade} < min {cfg.min_grade}"
         if not score.should_fire:
@@ -465,13 +477,13 @@ class ConfluenceDetectorSubscriber:
         pairs: list[str] = []
         spoken_names: list[str] = []
         seen: set[str] = set()
-        for _src, label, lvl_price in named:
+        for src, label, lvl_price in named:
             on_side = (score.setup_dir == 1 and lvl_price < event.price) or (
                 score.setup_dir == -1 and lvl_price > event.price
             )
             if on_side and label not in seen:
                 seen.add(label)
-                pairs.append(f"{label}:{lvl_price:.2f}")
+                pairs.append(f"{label}:{lvl_price:.2f} ({src})")
                 spoken_names.append(label)
         if score.rsi_signed == 1:
             pairs.append(f"Adaptive RSI:{'bull' if score.setup_dir == 1 else 'bear'}")
@@ -482,6 +494,14 @@ class ConfluenceDetectorSubscriber:
         if score.trc_signed == -1:
             pairs.append("Trend Regime:counter")
             spoken_names.append("Trend Regime counter")
+        # Trailing vote-breakdown segment: the per-source signed votes (capped) that drove
+        # the net — the honest attribution the level:price pairs can't show (a source's vote
+        # is aggregated across its levels, not per-level). Card/DB only; never spoken.
+        if score.contributing:
+            vote_summary = " ".join(
+                f"{c['source']}{cast(int, c['vote']):+d}" for c in score.contributing
+            )
+            pairs.append(f"Σ {vote_summary} net{score.net:+d}")
         if not pairs:
             pairs.append("confluence:—")
             spoken_names.append("confluence")

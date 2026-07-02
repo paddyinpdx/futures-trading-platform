@@ -23,14 +23,14 @@ from typing import TYPE_CHECKING, Callable, Literal, Mapping, Optional, cast
 
 from constants.levels import (
     COMPUTED_LEVELS_BY_SOURCE,
-    DYNAMIC_SOURCES,
     LEVEL_SOURCES,
     OVERNIGHT_LEVELS,
     PRIMARY_SOURCES,
     PRIOR_DAY_LEVELS,
     SECONDARY_SOURCES,
+    SOURCE_CADENCE,
 )
-from constants.market import PT_TZ, RTH_CLOSE_TIME
+from constants.market import PT_TZ
 
 if TYPE_CHECKING:
     import asyncpg
@@ -43,7 +43,7 @@ from repositories.levels import LevelRepository
 from repositories.zones import ZoneRepository
 from schemas.trading_profiles import ExitSettings, ProfileSettings
 from services.historical_prices import get_historical_prices
-from utils.instruments import get_trading_days
+from utils.instruments import get_trading_days, is_market_open
 from utils.logger import log_debug, log_info, log_warning
 
 if TYPE_CHECKING:
@@ -55,9 +55,7 @@ if TYPE_CHECKING:
 # Level sources and tier definitions are in constants/levels.py (centralized registry).
 # This file defines staleness thresholds, conditions fields, and check logic.
 
-# Staleness thresholds (minutes) during market hours
-STALE_THRESHOLD_DYNAMIC_LEVELS = 5  # EMAs should update frequently
-STALE_THRESHOLD_PRIOR_DAY_LEVELS = 30 * 60  # 30 hours — prior-day levels arrive at 15:05 PT
+# Per-source staleness thresholds + cadence labels live in constants.levels.SOURCE_CADENCE.
 
 # Default zone proximity threshold for data availability checks.
 # Matches ZONE_HEALTH_MAX_DISTANCE constant in _qualification.py (50.0).
@@ -236,12 +234,6 @@ class DayCheckResult:
 # =============================================================================
 
 
-def _is_market_hours() -> bool:
-    """Check if current time is during market hours (before 1pm PT)."""
-    now_pt = datetime.now(PT_TZ)
-    return now_pt.time() < RTH_CLOSE_TIME
-
-
 async def check_latest(
     repos: "Repositories",
     ticker: str,
@@ -262,9 +254,10 @@ async def check_latest(
         DayCheckResult with current data status and staleness info
     """
     today = date.today()
-    should_check_staleness = _is_market_hours()
-
     now = datetime.now(PT_TZ)
+    # Streaming level feeds run the full CME Globex session; gate staleness on it so a
+    # legitimately-closed market (weekend, daily maintenance halt) isn't read as stale.
+    feed_expected = is_market_open(ticker, now, allow_extended_hours=True)
 
     # Check levels by source - get CURRENT levels
     levels_results: dict[str, LevelCheckResult] = {}
@@ -298,16 +291,12 @@ async def check_latest(
                         max_age = int(age_minutes)
             return found_stale, max_age
 
-        if should_check_staleness and source in DYNAMIC_SOURCES:
-            s, m = _check_staleness(present, STALE_THRESHOLD_DYNAMIC_LEVELS)
-            stale.extend(s)
-            if m is not None and (max_stale_minutes is None or m > max_stale_minutes):
-                max_stale_minutes = m
-
-        # Prior-day levels arrive at 15:05 PT daily — flag if older than 30 hours
-        prior_day_present = [n for n in present if n in PRIOR_DAY_LEVELS]
-        if prior_day_present:
-            s, m = _check_staleness(prior_day_present, STALE_THRESHOLD_PRIOR_DAY_LEVELS)
+        # Per-source cadence staleness — flag when the latest level for this source is
+        # older than its expected reporting interval, but only while the feed is expected
+        # to be streaming (weekend / daily-halt gaps are not staleness).
+        cadence = SOURCE_CADENCE.get(source)
+        if cadence and feed_expected:
+            s, m = _check_staleness(present, cadence.stale_after_min)
             stale.extend(s)
             if m is not None and (max_stale_minutes is None or m > max_stale_minutes):
                 max_stale_minutes = m
@@ -365,7 +354,7 @@ async def check_latest(
         levels=levels_results,
         conditions=conditions_result,
         zones=zones_result,
-        checked_staleness=should_check_staleness,
+        checked_staleness=feed_expected,
     )
 
 
@@ -603,6 +592,7 @@ async def check_live_data_health(
         # Attach auto-calculated levels for mixed sources (e.g., RVW)
         auto_calculated = COMPUTED_LEVELS_BY_SOURCE.get(source)
 
+        cadence = SOURCE_CADENCE.get(source)
         levels_health[source] = DataHealthResponse(
             status=level_result.status,
             count=len(level_result.present),
@@ -612,6 +602,7 @@ async def check_live_data_health(
             stale_minutes=level_result.stale_minutes,
             reason=reason,
             auto_calculated=auto_calculated,
+            expected_cadence=cadence.label if cadence else None,
         )
 
     # Add entries for fully-computed sources (MA, 2DVW) not in LEVEL_SOURCES

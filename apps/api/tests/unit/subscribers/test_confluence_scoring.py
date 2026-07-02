@@ -113,6 +113,38 @@ def test_alert_dir_filter_blocks_short():
     assert s.should_fire is False
 
 
+def test_vwap_required_blocks_without_rvw():
+    # net +3 B+ but no RVW on the setup side → blocked, reason flagged.
+    levels = [("KDL", 995.0), ("VPL", 996.0), ("MA", 997.0)]
+    s = score_confluence(PRICE, levels, _cfg(min_grade="B+"), rsi_dir=0, trc_dir=0)
+    assert s.grade == "B+"
+    assert s.should_fire is False
+    assert s.vwap_required_unmet is True
+
+
+def test_vwap_required_allows_with_rvw_on_setup_side():
+    levels = [("RVW", 995.0), ("VPL", 996.0)]  # net +2 long, RVW long
+    s = score_confluence(PRICE, levels, _cfg(grade_bplus=2), rsi_dir=0, trc_dir=0)
+    assert s.should_fire is True
+    assert s.vwap_required_unmet is False
+
+
+def test_vwap_required_ignores_opposing_rvw():
+    # RVW resists above (short vote) while setup is long → doesn't satisfy the requirement.
+    levels = [("KDL", 995.0), ("VPL", 996.0), ("MA", 994.0), ("RVW", 1005.0)]
+    s = score_confluence(PRICE, levels, _cfg(min_grade="B"), rsi_dir=0, trc_dir=0)
+    assert s.setup_dir == 1
+    assert s.vwap_required_unmet is True
+    assert s.should_fire is False
+
+
+def test_vwap_requirement_off_allows_without_rvw():
+    levels = [("KDL", 995.0), ("VPL", 996.0), ("MA", 997.0)]
+    s = score_confluence(PRICE, levels, _cfg(require_vwap_for_grade=False), rsi_dir=0, trc_dir=0)
+    assert s.should_fire is True
+    assert s.vwap_required_unmet is False
+
+
 def test_contributing_records_sources():
     levels = [("KDL", 995.0), ("MA", 1005.0)]
     s = score_confluence(PRICE, levels, _cfg(), rsi_dir=0, trc_dir=0)

@@ -188,6 +188,17 @@ export function ConfluenceSettingsDialog({ open, onOpenChange }: ConfluenceSetti
                 ))}
               </select>
             </Field>
+            <Field
+              label='VWAP level required for grade'
+              path='confluence.require_vwap_for_grade'
+            >
+              <input
+                type='checkbox'
+                className='h-4 w-4'
+                checked={c.require_vwap_for_grade}
+                onChange={(e) => commit({ ...c, require_vwap_for_grade: e.target.checked })}
+              />
+            </Field>
           </CardContent>
         </Card>
 

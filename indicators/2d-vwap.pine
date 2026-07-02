@@ -114,8 +114,15 @@ log_this_bar = is_5m_timeframe ? (bar_index % 2 == 0) : true
 if barstate.isconfirmed and log_this_bar and not na(vwap2d) and vwap2d > 0
     pb_utils.log_level(use_csv_logging, "All", 0, 0, "2DVW", "2D", vwap2d, "2-Day VWAP")
 
+// KERYX WEBHOOK — live 2DVW level alert every 5m bar (SOURCE|ticker|price, the shape
+// _parse_2dvw_alert expects). Mirrors rolling-vwap / moving-averages: the log_level above
+// is backfill-CSV only; THIS alert() is what feeds the live levels table. Its presence is
+// also what makes TradingView offer the "Any alert() function call" option in the dialog.
+if is_5m_timeframe and barstate.isconfirmed and not na(vwap2d) and vwap2d > 0
+    alert("2DVW|" + syminfo.ticker + "|" + str.tostring(vwap2d), alert.freq_once_per_bar)
+
 // (2-Day VWAP proximity "approaching" alert moved to Keryx's native level-cross
-// notifications — this indicator now only emits the 2DVW level feed above.)
+// notifications — this indicator emits the live 2DVW level feed via the alert() above.)
 
 // Confluence is now computed natively in Keryx from the 2DVW level webhooks — the
 // old input.source "Confluence Vote" plot (for confluence-detector.pine) was removed.

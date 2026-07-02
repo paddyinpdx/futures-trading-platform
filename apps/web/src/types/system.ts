@@ -78,6 +78,8 @@ export interface DataHealthCheck {
   last_updated?: string
   stale_minutes?: number
   reason?: string
+  /** Expected reporting cadence label for a level source (e.g. '5m', '4h', 'daily'). */
+  expected_cadence?: string
 }
 
 /** Response for GET /alerts/check-qual-data endpoint */
@@ -137,6 +139,7 @@ export interface ConfluenceConfig {
   grade_aplus: number
   min_grade: 'B' | 'B+' | 'A' | 'A+'
   alert_dir: 'Both' | 'Long only' | 'Short only'
+  require_vwap_for_grade: boolean
   cooldown_pts: number
   use_rsi_overlay: boolean
   use_trc_overlay: boolean
