@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # UI label -> Pushover semantics:
 #   waking     = P1, downgrades to P0 inside the quiet window (waking hours only)
@@ -60,19 +60,48 @@ class TimeCondition(BaseModel):
     skip_early_close: bool = False
 
 
+# Dropped when scheduled/random messages became TTS-only. Kept as a strip set so
+# extra="forbid" doesn't 422 on blobs still carrying these leaves (see the mode=before
+# validator on CustomRule).
+_REMOVED_MESSAGE_KEYS = {"tts", "push", "push_priority"}
+
+
 class CustomRule(BaseModel):
-    """A user-defined message spoken/pushed when its condition fires."""
+    """A user-defined message spoken when its time-of-day condition fires. TTS-only."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(..., description="Stable client-generated id (uuid).")
     name: str = Field(..., description="Friendly label for the rule.")
-    message: str = Field(..., description="The text spoken / pushed.")
-    tts: bool = True
-    push: bool = False
-    push_priority: PushPriorityT = "waking"
+    message: str = Field(..., description="The text spoken.")
     voice: VoiceRole = "scheduled"
     condition: TimeCondition
+    enabled: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_removed(cls, data: object) -> object:
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k not in _REMOVED_MESSAGE_KEYS}
+        return data
+
+
+class RandomMessage(BaseModel):
+    """A user-defined message spoken ``qty_per_session`` times at random moments across
+    the trading session. TTS-only; no time-of-day condition."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(..., description="Stable client-generated id (uuid).")
+    name: str = Field(..., description="Friendly label.")
+    message: str = Field(..., description="The text spoken.")
+    voice: VoiceRole = "scheduled"
+    qty_per_session: int = Field(
+        default=1,
+        ge=1,
+        le=100,
+        description="How many times this message is spoken at random during the session.",
+    )
     enabled: bool = True
 
 
@@ -100,6 +129,7 @@ class NotificationsConfig(BaseModel):
     voices: dict[VoiceRole, str] = Field(default_factory=_default_voices)
     events: dict[str, EventNotify] = Field(default_factory=dict)
     custom_rules: list[CustomRule] = Field(default_factory=list)
+    random_messages: list[RandomMessage] = Field(default_factory=list)
     level_cross_within_pts: float = Field(
         default=30.0,
         gt=0,

@@ -32,7 +32,12 @@ from routers.levels import router as levels_router
 from routers.trading import router as trading_router
 from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
-from schedulers import announcement_scheduler, candle_close_scheduler, wick_alert_scheduler
+from schedulers import (
+    announcement_scheduler,
+    candle_close_scheduler,
+    random_message_scheduler,
+    wick_alert_scheduler,
+)
 from services.price_service import get_ibkr_ingest_service
 from schemas.webhook import (
     PushNotificationRequest,
@@ -760,6 +765,7 @@ async def startup_event():
         # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
         # Time-based events (EOD close) are handled by TradeMonitoringService
         asyncio.create_task(announcement_scheduler())
+        asyncio.create_task(random_message_scheduler())
         # Candle-close narrative TTS — gated by tts_candle_close_narrative pref.
         asyncio.create_task(candle_close_scheduler())
 

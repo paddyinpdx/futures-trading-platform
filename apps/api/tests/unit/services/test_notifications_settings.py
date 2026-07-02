@@ -60,6 +60,54 @@ def test_parse_blob_fills_event_defaults():
     assert len(cfg.events) == len(EVENT_DEFAULTS)
 
 
+def test_custom_rule_strips_legacy_tts_push_keys():
+    # Blobs saved before scheduled messages became TTS-only carry tts/push/push_priority.
+    # The mode=before strip validator must drop them so extra="forbid" doesn't 422 the
+    # whole blob (which would silently reset every custom rule to defaults).
+    cfg = _parse_blob(
+        {
+            "custom_rules": [
+                {
+                    "id": "abc",
+                    "name": "Open",
+                    "message": "Market open",
+                    "tts": True,
+                    "push": True,
+                    "push_priority": "critical",
+                    "condition": {"type": "time_of_day", "time": "06:30"},
+                }
+            ]
+        }
+    )
+    assert len(cfg.custom_rules) == 1
+    assert cfg.custom_rules[0].message == "Market open"
+    assert not hasattr(cfg.custom_rules[0], "push")
+
+
+def test_random_messages_parse_and_persist():
+    cfg = _parse_blob(
+        {
+            "random_messages": [
+                {"id": "r1", "name": "Hydrate", "message": "Drink water", "qty_per_session": 3}
+            ]
+        }
+    )
+    assert cfg.random_messages[0].qty_per_session == 3
+    assert cfg.random_messages[0].enabled is True
+
+
+@pytest.mark.asyncio
+async def test_save_persists_random_messages():
+    repo = FakeSettingsRepo()
+    cfg = NotificationsConfig(
+        random_messages=[
+            {"id": "r1", "name": "Hydrate", "message": "Drink water", "qty_per_session": 2}
+        ]
+    )
+    await save_notifications_config(repo, cfg)
+    assert repo.store[NOTIFICATIONS_CONFIG_KEY]["random_messages"][0]["qty_per_session"] == 2
+
+
 def test_parse_blob_accepts_json_string_and_bad_input():
     cfg = _parse_blob(json.dumps({"voices": {"scheduled": "Joey"}}))
     assert cfg.voices["scheduled"] == "Joey"

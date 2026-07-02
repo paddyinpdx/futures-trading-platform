@@ -20,11 +20,18 @@ export interface CustomRule {
   id: string
   name: string
   message: string
-  tts: boolean
-  push: boolean
-  push_priority: PushPriority
   voice: VoiceRole
   condition: TimeCondition
+  enabled: boolean
+}
+
+export interface RandomMessage {
+  id: string
+  name: string
+  message: string
+  voice: VoiceRole
+  /** How many times this message is spoken at random during the session. */
+  qty_per_session: number
   enabled: boolean
 }
 
@@ -39,6 +46,7 @@ export interface NotificationsConfig {
   voices: Record<VoiceRole, string>
   events: Record<string, EventNotify>
   custom_rules: CustomRule[]
+  random_messages: RandomMessage[]
   level_cross_within_pts: number
   /** Minutes between level-cross notifications for the same level (per-level). 0 = off. */
   level_cross_cooldown_min: number

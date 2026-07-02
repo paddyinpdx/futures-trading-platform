@@ -14,6 +14,7 @@ export type {
   NotificationsConfig,
   PhoneticDefaults,
   PushPriority,
+  RandomMessage,
   TimeCondition,
   VoiceRole,
   WakingHours,

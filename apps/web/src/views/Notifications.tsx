@@ -5,6 +5,7 @@ import type {
   NotificationsConfig,
   PhoneticDefaults,
   PushPriority,
+  RandomMessage,
   TimeCondition,
   VoiceRole,
   WakingHours,
@@ -145,7 +146,10 @@ const LEVEL_CROSS_GROUPS: Array<[string, Array<[string, string]>]> = [
 
 const DEFAULT_EVENT: EventNotify = { tts: true, push: false, push_priority: 'waking' }
 
-// Custom rules render in ascending time-of-day order (zero-padded HH:MM sorts lexically).
+// The fields MessageCard renders (shared by Scheduled + Random messages).
+type MsgCommon = { id: string; name: string; message: string; voice: VoiceRole; enabled: boolean }
+
+// Scheduled messages render in ascending time-of-day order (zero-padded HH:MM sorts lexically).
 const sortRules = (rules: CustomRule[]): CustomRule[] =>
   [...rules].sort((a, b) => a.condition.time.localeCompare(b.condition.time))
 
@@ -204,7 +208,10 @@ export function Notifications() {
   const [config, setConfig] = useState<NotificationsConfig | null>(null)
   const [phoneticDefaults, setPhoneticDefaults] = useState<PhoneticDefaults | null>(null)
   const [draft, setDraft] = useState<CustomRule | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<CustomRule | null>(null)
+  const [randomDraft, setRandomDraft] = useState<RandomMessage | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<{ name: string; confirm: () => void } | null>(
+    null,
+  )
   const [loading, setLoading] = useState(true)
   // Mirror of the latest local config so blur-triggered flushes read fresh state
   // without threading the value through every input handler.
@@ -287,9 +294,6 @@ export function Notifications() {
       id: crypto.randomUUID(),
       name: '',
       message: '',
-      tts: true,
-      push: false,
-      push_priority: 'waking',
       voice: 'default',
       condition: {
         type: 'time_of_day',
@@ -324,6 +328,32 @@ export function Notifications() {
 
   const deleteRule = (id: string) =>
     commitNow({ ...config, custom_rules: config.custom_rules.filter((r) => r.id !== id) })
+
+  // Random messages mirror the scheduled-message handlers, minus the time condition.
+  const addRandom = () =>
+    setRandomDraft({
+      id: crypto.randomUUID(),
+      name: '',
+      message: '',
+      voice: 'default',
+      qty_per_session: 1,
+      enabled: true,
+    })
+  const patchRandomDraft = (patch: Partial<RandomMessage>) =>
+    setRandomDraft((d) => (d ? { ...d, ...patch } : d))
+  const saveRandomDraft = () => {
+    if (!randomDraft) return
+    commitNow({ ...config, random_messages: [randomDraft, ...config.random_messages] })
+    setRandomDraft(null)
+  }
+
+  const withRandom = (idx: number, patch: Partial<RandomMessage>): NotificationsConfig => ({
+    ...config,
+    random_messages: config.random_messages.map((m, i) => (i === idx ? { ...m, ...patch } : m)),
+  })
+
+  const deleteRandom = (id: string) =>
+    commitNow({ ...config, random_messages: config.random_messages.filter((m) => m.id !== id) })
 
   const renderEventRow = (id: string, label: string) => {
     const ev = getEvent(id)
@@ -462,9 +492,9 @@ export function Notifications() {
         </Card>
       </Section>
 
-      {/* Custom Notifications */}
+      {/* Scheduled Messages — spoken at a time-of-day condition */}
       <Section
-        title='Custom Notifications'
+        title='Scheduled Messages'
         collapsible
         defaultOpen={false}
         action={
@@ -474,35 +504,105 @@ export function Notifications() {
         }
       >
         {config.custom_rules.length === 0 && !draft
-          ? <p className='text-sm text-muted-foreground'>No custom notifications yet.</p>
+          ? <p className='text-sm text-muted-foreground'>No scheduled messages yet.</p>
           : (
             <div className='space-y-3'>
               {draft && (
-                <CustomRuleCard
+                <MessageCard
                   key={draft.id}
-                  rule={draft}
+                  msg={draft}
                   prefix='draft'
-                  onCommit={patchDraft}
-                  onEdit={patchDraft}
-                  onCommitCondition={patchDraftCondition}
-                  onEditCondition={patchDraftCondition}
+                  onEditField={patchDraft}
+                  onCommitField={patchDraft}
                   onFlush={() => {}}
                   onDelete={() => setDraft(null)}
                   onSave={saveDraft}
-                />
+                >
+                  <ConditionFields
+                    condition={draft.condition}
+                    prefix='draft'
+                    onCommit={patchDraftCondition}
+                    onEdit={patchDraftCondition}
+                    onFlush={() => {}}
+                  />
+                </MessageCard>
               )}
               {config.custom_rules.map((rule, idx) => (
-                <CustomRuleCard
+                <MessageCard
                   key={rule.id}
-                  rule={rule}
+                  msg={rule}
                   prefix={`custom_rules[${idx}]`}
-                  onCommit={(p) => commit(withRule(idx, p))}
-                  onEdit={(p) => setLocal(withRule(idx, p))}
-                  onCommitCondition={(p) => commit(withCondition(idx, p))}
-                  onEditCondition={(p) => setLocal(withCondition(idx, p))}
+                  onEditField={(p) => setLocal(withRule(idx, p))}
+                  onCommitField={(p) => commit(withRule(idx, p))}
                   onFlush={flush}
-                  onDelete={() => setPendingDelete(rule)}
-                />
+                  onDelete={() =>
+                    setPendingDelete({ name: rule.name, confirm: () => deleteRule(rule.id) })}
+                >
+                  <ConditionFields
+                    condition={rule.condition}
+                    prefix={`custom_rules[${idx}]`}
+                    onCommit={(p) => commit(withCondition(idx, p))}
+                    onEdit={(p) => setLocal(withCondition(idx, p))}
+                    onFlush={flush}
+                  />
+                </MessageCard>
+              ))}
+            </div>
+          )}
+      </Section>
+
+      {/* Random Messages — spoken N times at random moments across the session */}
+      <Section
+        title='Random Messages'
+        collapsible
+        defaultOpen={false}
+        action={
+          <Button size='sm' variant='outline' onClick={addRandom} disabled={!!randomDraft}>
+            Add Message
+          </Button>
+        }
+      >
+        {config.random_messages.length === 0 && !randomDraft
+          ? <p className='text-sm text-muted-foreground'>No random messages yet.</p>
+          : (
+            <div className='space-y-3'>
+              {randomDraft && (
+                <MessageCard
+                  key={randomDraft.id}
+                  msg={randomDraft}
+                  prefix='draft'
+                  onEditField={patchRandomDraft}
+                  onCommitField={patchRandomDraft}
+                  onFlush={() => {}}
+                  onDelete={() => setRandomDraft(null)}
+                  onSave={saveRandomDraft}
+                >
+                  <QtyField
+                    value={randomDraft.qty_per_session}
+                    prefix='draft'
+                    onEdit={(v) => patchRandomDraft({ qty_per_session: v })}
+                    onFlush={() => {}}
+                  />
+                </MessageCard>
+              )}
+              {config.random_messages.map((msg, idx) => (
+                <MessageCard
+                  key={msg.id}
+                  msg={msg}
+                  prefix={`random_messages[${idx}]`}
+                  onEditField={(p) => setLocal(withRandom(idx, p))}
+                  onCommitField={(p) => commit(withRandom(idx, p))}
+                  onFlush={flush}
+                  onDelete={() =>
+                    setPendingDelete({ name: msg.name, confirm: () => deleteRandom(msg.id) })}
+                >
+                  <QtyField
+                    value={msg.qty_per_session}
+                    prefix={`random_messages[${idx}]`}
+                    onEdit={(v) => setLocal(withRandom(idx, { qty_per_session: v }))}
+                    onFlush={flush}
+                  />
+                </MessageCard>
               ))}
             </div>
           )}
@@ -518,7 +618,7 @@ export function Notifications() {
         confirmText='Delete'
         variant='destructive'
         onConfirm={() => {
-          if (pendingDelete) deleteRule(pendingDelete.id)
+          pendingDelete?.confirm()
           setPendingDelete(null)
         }}
       />
@@ -765,22 +865,22 @@ function PhoneticsTable(
   )
 }
 
-function CustomRuleCard(
-  { rule, prefix, onCommit, onEdit, onCommitCondition, onEditCondition, onFlush, onDelete, onSave }:
-    {
-      rule: CustomRule
-      prefix: string
-      onCommit: (patch: Partial<CustomRule>) => void
-      onEdit: (patch: Partial<CustomRule>) => void
-      onCommitCondition: (patch: Partial<TimeCondition>) => void
-      onEditCondition: (patch: Partial<TimeCondition>) => void
-      onFlush: () => void
-      onDelete: () => void
-      onSave?: () => void
-    },
+// Shared card for a Scheduled or Random message: header + Name/Message/Voice, with the
+// type-specific bottom section (time condition or qty) passed as children.
+function MessageCard(
+  { msg, prefix, onEditField, onCommitField, onFlush, onDelete, onSave, children }: {
+    msg: MsgCommon
+    prefix: string
+    onEditField: (patch: Partial<MsgCommon>) => void
+    onCommitField: (patch: Partial<MsgCommon>) => void
+    onFlush: () => void
+    onDelete: () => void
+    onSave?: () => void
+    children: ReactNode
+  },
 ) {
   const isDraft = !!onSave
-  // Existing custom notifications start collapsed; a new draft opens so it can be filled in.
+  // Existing messages start collapsed; a new draft opens so it can be filled in.
   const [open, setOpen] = useState(isDraft)
   return (
     <Card className={isDraft ? 'overflow-hidden ring-1 ring-emerald-500/60' : 'overflow-hidden'}>
@@ -795,12 +895,12 @@ function CustomRuleCard(
           <ChevronDown size={16} className={open ? '' : '-rotate-90'} />
         </button>
         <Toggle
-          checked={rule.enabled}
-          onChange={(v) => onCommit({ enabled: v })}
+          checked={msg.enabled}
+          onChange={(v) => onCommitField({ enabled: v })}
           path={`${prefix}.enabled`}
         />
         <span className='font-medium text-sm flex-1'>
-          {rule.name || (isDraft ? 'New message' : 'Untitled rule')}
+          {msg.name || (isDraft ? 'New message' : 'Untitled message')}
         </span>
         {isDraft && (
           <Button size='sm' onClick={onSave}>
@@ -825,8 +925,8 @@ function CustomRuleCard(
             </Label>
             <PathTip path={`${prefix}.name`}>
               <input
-                value={rule.name}
-                onChange={(e) => onEdit({ name: e.target.value })}
+                value={msg.name}
+                onChange={(e) => onEditField({ name: e.target.value })}
                 onBlur={onFlush}
                 onKeyDown={blurOnEnter}
                 className={`${CTRL_CLS} flex-1`}
@@ -839,140 +939,151 @@ function CustomRuleCard(
             </Label>
             <PathTip path={`${prefix}.message`}>
               <textarea
-                value={rule.message}
-                onChange={(e) => onEdit({ message: e.target.value })}
+                value={msg.message}
+                onChange={(e) => onEditField({ message: e.target.value })}
                 onBlur={onFlush}
                 rows={2}
                 className={`${CTRL_CLS} flex-1 resize-y`}
               />
             </PathTip>
           </div>
-
-          <div className='flex items-center gap-4 flex-wrap'>
-            <span className='text-sm text-muted-foreground'>Type</span>
-            <label className='flex items-center gap-1.5 text-sm'>
-              <PathTip path={`${prefix}.tts`}>
-                <input
-                  type='checkbox'
-                  checked={rule.tts}
-                  onChange={(e) => onCommit({ tts: e.target.checked })}
-                  className='h-4 w-4'
-                />
-              </PathTip>
-              TTS
-            </label>
-            <label className='flex items-center gap-1.5 text-sm'>
-              <PathTip path={`${prefix}.push`}>
-                <input
-                  type='checkbox'
-                  checked={rule.push}
-                  onChange={(e) => onCommit({ push: e.target.checked })}
-                  className='h-4 w-4'
-                />
-              </PathTip>
-              Push
-            </label>
-            {rule.push && (
-              <PrioritySelect
-                value={rule.push_priority}
-                onChange={(v) => onCommit({ push_priority: v })}
-                path={`${prefix}.push_priority`}
-              />
-            )}
-          </div>
-
           <div className='flex items-center gap-2'>
             <Label path={`${prefix}.voice`} className='w-24 text-sm text-muted-foreground'>
               Voice
             </Label>
             <PathTip path={`${prefix}.voice`}>
               <select
-                value={rule.voice}
-                onChange={(e) => onCommit({ voice: e.target.value as VoiceRole })}
+                value={msg.voice}
+                onChange={(e) => onCommitField({ voice: e.target.value as VoiceRole })}
                 className={CTRL_CLS}
               >
                 {VOICE_ROLES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
               </select>
             </PathTip>
           </div>
-
-          <div className='space-y-2 border-t pt-3'>
-            <div className='flex items-center gap-2 flex-wrap'>
-              <span className='text-sm text-muted-foreground'>Condition</span>
-              <span className='text-sm'>Time of day</span>
-              <PathTip path={`${prefix}.condition.time`}>
-                <input
-                  type='time'
-                  value={rule.condition.time}
-                  onChange={(e) => onEditCondition({ time: e.target.value })}
-                  onBlur={onFlush}
-                  onKeyDown={blurOnEnter}
-                  className={CTRL_CLS}
-                />
-              </PathTip>
-            </div>
-            <div className='flex items-center gap-1.5 flex-wrap'>
-              {DAYS.map((day) => {
-                const active = rule.condition.days.includes(day)
-                return (
-                  <button
-                    key={day}
-                    type='button'
-                    onClick={() =>
-                      onCommitCondition({
-                        days: active
-                          ? rule.condition.days.filter((d) => d !== day)
-                          : [...rule.condition.days, day],
-                      })}
-                    className={`px-2 py-1 rounded text-xs uppercase border transition-colors ${
-                      active
-                        ? 'bg-emerald-500 text-white border-emerald-500'
-                        : 'bg-background text-muted-foreground border-border'
-                    }`}
-                  >
-                    {day}
-                  </button>
-                )
-              })}
-            </div>
-            <div className='flex items-center gap-4 flex-wrap'>
-              <label className='flex items-center gap-1.5 text-sm'>
-                <PathTip path={`${prefix}.condition.skip_holidays`}>
-                  <input
-                    type='checkbox'
-                    checked={rule.condition.skip_holidays}
-                    onChange={(e) => onCommitCondition({ skip_holidays: e.target.checked })}
-                    className='h-4 w-4'
-                  />
-                </PathTip>
-                Skip holidays
-              </label>
-              <label className='flex items-center gap-1.5 text-sm'>
-                <PathTip path={`${prefix}.condition.early_close_only`}>
-                  <input
-                    type='checkbox'
-                    checked={rule.condition.early_close_only}
-                    onChange={(e) => onCommitCondition({ early_close_only: e.target.checked })}
-                    className='h-4 w-4'
-                  />
-                </PathTip>
-                Early-close only
-              </label>
-              <label className='flex items-center gap-1.5 text-sm'>
-                <PathTip path={`${prefix}.condition.skip_early_close`}>
-                  <input
-                    type='checkbox'
-                    checked={rule.condition.skip_early_close}
-                    onChange={(e) => onCommitCondition({ skip_early_close: e.target.checked })}
-                    className='h-4 w-4'
-                  />
-                </PathTip>
-                Skip early-close
-              </label>
-            </div>
-          </div>
+          {children}
         </div>
       )}
     </Card>
+  )
+}
+
+function ConditionFields(
+  { condition, prefix, onCommit, onEdit, onFlush }: {
+    condition: TimeCondition
+    prefix: string
+    onCommit: (patch: Partial<TimeCondition>) => void
+    onEdit: (patch: Partial<TimeCondition>) => void
+    onFlush: () => void
+  },
+) {
+  return (
+    <div className='space-y-2 border-t pt-3'>
+      <div className='flex items-center gap-2 flex-wrap'>
+        <span className='text-sm text-muted-foreground'>Condition</span>
+        <span className='text-sm'>Time of day</span>
+        <PathTip path={`${prefix}.condition.time`}>
+          <input
+            type='time'
+            value={condition.time}
+            onChange={(e) => onEdit({ time: e.target.value })}
+            onBlur={onFlush}
+            onKeyDown={blurOnEnter}
+            className={CTRL_CLS}
+          />
+        </PathTip>
+      </div>
+      <div className='flex items-center gap-1.5 flex-wrap'>
+        {DAYS.map((day) => {
+          const active = condition.days.includes(day)
+          return (
+            <button
+              key={day}
+              type='button'
+              onClick={() =>
+                onCommit({
+                  days: active
+                    ? condition.days.filter((d) => d !== day)
+                    : [...condition.days, day],
+                })}
+              className={`px-2 py-1 rounded text-xs uppercase border transition-colors ${
+                active
+                  ? 'bg-emerald-500 text-white border-emerald-500'
+                  : 'bg-background text-muted-foreground border-border'
+              }`}
+            >
+              {day}
+            </button>
+          )
+        })}
+      </div>
+      <div className='flex items-center gap-4 flex-wrap'>
+        <label className='flex items-center gap-1.5 text-sm'>
+          <PathTip path={`${prefix}.condition.skip_holidays`}>
+            <input
+              type='checkbox'
+              checked={condition.skip_holidays}
+              onChange={(e) => onCommit({ skip_holidays: e.target.checked })}
+              className='h-4 w-4'
+            />
+          </PathTip>
+          Skip holidays
+        </label>
+        <label className='flex items-center gap-1.5 text-sm'>
+          <PathTip path={`${prefix}.condition.early_close_only`}>
+            <input
+              type='checkbox'
+              checked={condition.early_close_only}
+              onChange={(e) => onCommit({ early_close_only: e.target.checked })}
+              className='h-4 w-4'
+            />
+          </PathTip>
+          Early-close only
+        </label>
+        <label className='flex items-center gap-1.5 text-sm'>
+          <PathTip path={`${prefix}.condition.skip_early_close`}>
+            <input
+              type='checkbox'
+              checked={condition.skip_early_close}
+              onChange={(e) => onCommit({ skip_early_close: e.target.checked })}
+              className='h-4 w-4'
+            />
+          </PathTip>
+          Skip early-close
+        </label>
+      </div>
+    </div>
+  )
+}
+
+function QtyField(
+  { value, prefix, onEdit, onFlush }: {
+    value: number
+    prefix: string
+    onEdit: (v: number) => void
+    onFlush: () => void
+  },
+) {
+  return (
+    <div className='flex items-center gap-2 border-t pt-3'>
+      <Label path={`${prefix}.qty_per_session`} className='text-sm text-muted-foreground'>
+        Qty per session
+      </Label>
+      <PathTip path={`${prefix}.qty_per_session`}>
+        <input
+          type='number'
+          min={1}
+          step={1}
+          value={value}
+          onChange={(e) => onEdit(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
+          onBlur={onFlush}
+          onKeyDown={blurOnEnter}
+          className={`${CTRL_CLS} w-20`}
+        />
+      </PathTip>
+      <span className='text-xs text-muted-foreground'>
+        random times during the RTH session
+      </span>
+    </div>
   )
 }
