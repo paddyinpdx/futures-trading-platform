@@ -202,6 +202,19 @@ class TestContextAlertBackwardCompat:
         # −1σ band mirrored across the centerline: 2·6045.25 − 6060.25 = 6030.25
         assert result["levels"]["rvw_d_l1"]["price"] == 6030.25
 
+    def test_rvw_alt_daily_anchor_mirrored(self):
+        # The 15:00-anchored daily (rvw_dalt) is emitted alongside rvw_d for the
+        # confluence detector's 21:00→15:00 swap; its −1σ mirrors like every anchor.
+        result = parse_context_alert(
+            "RVW|MES!|rvw_d:6045.25|rvw_d_u1:6060.25|rvw_dalt:6040.0|rvw_dalt_u1:6052.0"
+        )
+        assert result is not None
+        assert result["levels"]["rvw_dalt"]["price"] == 6040.0
+        assert result["levels"]["rvw_dalt"]["display_name"] == "Daily VWAP (15:00)"
+        assert result["levels"]["rvw_dalt_u1"]["price"] == 6052.0
+        # 2·6040.0 − 6052.0 = 6028.0
+        assert result["levels"]["rvw_dalt_l1"]["price"] == 6028.0
+
     def test_kdl_legacy(self):
         result = parse_context_alert("KDL|MES!|settlement:6050|prior_close:6045")
         assert result is not None

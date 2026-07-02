@@ -198,7 +198,11 @@ stdev_quiet_alert = hour_tz >= 21 or hour_tz < 5
 show_dev_now = input_show_1d_vwap_deviation_lines
 show_dev_labels_now = show_dev_now and not stdev_quiet_alert
 
-price_1d_alternate_vwap = input_show_1d_alternate_vwap ? ta.vwap(hlc3, is_1d_alternate_vwap_reset) : na
+// The 15:00-PT-anchored VWAP + a true-1σ band, computed unconditionally for the
+// Keryx feed (independent of the display toggle). Keryx swaps this in for the daily
+// during 21:00–00:00 PT, when the freshly-reset 21:00 daily's σ bands are too tight.
+[alt_vwap_feed, alt_upper1_feed, _alt_lower1_feed] = ta.vwap(hlc3, is_1d_alternate_vwap_reset, 1.0)
+price_1d_alternate_vwap = input_show_1d_alternate_vwap ? alt_vwap_feed : na
 
 [price_weekly_vwap, weekly_vwap_upper1, weekly_vwap_lower1] = ta.vwap(hlc3, is_weekly_vwap_reset, input_vwap_band_mult)
 
@@ -644,6 +648,9 @@ if is_5m_timeframe and barstate.isconfirmed and not na(price_1d_vwap)
     rvwMsg = "RVW|" + syminfo.ticker
     rvwMsg += "|rvw_d:" + str.tostring(price_1d_vwap)
     rvwMsg += "|rvw_d_u1:" + str.tostring(price_1d_vwap + dev_sd_1d)
+    if not na(alt_vwap_feed) and not na(alt_upper1_feed)
+        rvwMsg += "|rvw_dalt:" + str.tostring(alt_vwap_feed)
+        rvwMsg += "|rvw_dalt_u1:" + str.tostring(alt_upper1_feed)
     rvwMsg += rvw_seg("rvw_w", price_weekly_vwap, weekly_vwap_upper1, band_mult_safe)
     rvwMsg += rvw_seg("rvw_m", price_monthly_vwap, monthly_vwap_upper1_sec, band_mult_safe)
     rvwMsg += rvw_seg("rvw_q", price_quarterly_vwap, quarterly_vwap_upper1_sec, band_mult_safe)

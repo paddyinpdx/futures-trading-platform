@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("pydantic", reason="pydantic required")
 
 from schemas.confluence import ConfluenceConfig
-from subscribers.confluence_detector_subscriber import score_confluence
+from subscribers.confluence_detector_subscriber import _dedup_rvw_levels, score_confluence
 
 
 def _cfg(**over) -> ConfluenceConfig:
@@ -119,3 +119,70 @@ def test_contributing_records_sources():
     by_src = {c["source"]: c for c in s.contributing}
     assert by_src["KDL"]["side"] == "long"
     assert by_src["MA"]["side"] == "short"
+
+
+# --- _dedup_rvw_levels (per-anchor + overlap collapse + daily-anchor swap) -------------
+
+
+def test_dedup_one_level_per_anchor_keeps_nearest():
+    # Monthly base + both bands all near price → a single survivor, the one nearest price.
+    rows = [
+        ("rvw_m", "Monthly VWAP", 992.0),
+        ("rvw_m_u1", "Monthly VWAP +1σ", 1008.0),
+        ("rvw_m_l1", "Monthly VWAP -1σ", 998.0),
+    ]
+    out = _dedup_rvw_levels(rows, PRICE, cluster_pts=0.0, in_alt_window=False)
+    assert out == [("Monthly VWAP -1σ", 998.0)]
+
+
+def test_dedup_distinct_anchors_survive_when_not_overlapping():
+    rows = [
+        ("rvw_d", "Daily VWAP", 998.0),
+        ("rvw_w", "Weekly VWAP", 980.0),
+        ("rvw_m", "Monthly VWAP", 1020.0),
+    ]
+    out = _dedup_rvw_levels(rows, PRICE, cluster_pts=5.0, in_alt_window=False)
+    assert {label for label, _ in out} == {"Daily VWAP", "Weekly VWAP", "Monthly VWAP"}
+
+
+def test_dedup_overlapping_anchors_collapse_to_nearest():
+    # Weekly ≈ daily just after a weekly reset — within cluster width → one vote.
+    rows = [
+        ("rvw_d", "Daily VWAP", 997.0),
+        ("rvw_w", "Weekly VWAP", 999.0),
+        ("rvw_m", "Monthly VWAP", 1020.0),
+    ]
+    out = _dedup_rvw_levels(rows, PRICE, cluster_pts=5.0, in_alt_window=False)
+    labels = {label for label, _ in out}
+    assert "Monthly VWAP" in labels
+    assert labels & {"Daily VWAP", "Weekly VWAP"} == {"Weekly VWAP"}  # nearer of the pair
+    assert len(out) == 2
+
+
+def test_dedup_daily_swap_out_of_window_uses_2100_anchor():
+    rows = [
+        ("rvw_d", "Daily VWAP", 998.0),
+        ("rvw_dalt", "Daily VWAP (15:00)", 995.0),
+    ]
+    out = _dedup_rvw_levels(rows, PRICE, cluster_pts=0.0, in_alt_window=False)
+    assert out == [("Daily VWAP", 998.0)]
+
+
+def test_dedup_daily_swap_in_window_uses_1500_anchor():
+    rows = [
+        ("rvw_d", "Daily VWAP", 998.0),
+        ("rvw_dalt", "Daily VWAP (15:00)", 995.0),
+    ]
+    out = _dedup_rvw_levels(rows, PRICE, cluster_pts=0.0, in_alt_window=True)
+    assert out == [("Daily VWAP (15:00)", 995.0)]
+
+
+def test_dedup_daily_swap_bands_follow_the_selected_anchor():
+    # In window, the 21:00 daily AND its bands drop; only the 15:00 anchor survives.
+    rows = [
+        ("rvw_d", "Daily VWAP", 999.0),
+        ("rvw_d_u1", "Daily VWAP +1σ", 1001.0),
+        ("rvw_dalt", "Daily VWAP (15:00)", 990.0),
+    ]
+    out = _dedup_rvw_levels(rows, PRICE, cluster_pts=0.0, in_alt_window=True)
+    assert out == [("Daily VWAP (15:00)", 990.0)]

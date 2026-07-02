@@ -35,6 +35,7 @@ from services.confluence_settings import load_confluence_config
 from utils.instruments import point_scale
 from utils.logger import log_error, log_info
 from utils.ticker import normalize_ticker
+from utils.time import to_pt
 
 # Map a level's source token → the ConfluenceConfig.sources field name.
 _SOURCE_TO_TOGGLE = {
@@ -55,10 +56,77 @@ _CFG_TTL_S = 30.0  # reload config at most this often
 # at most once per this interval per ticker, so a flat market still shows liveness +
 # the blocking reason without spamming INFO on every 5s eval.
 _STATE_LOG_S = 600.0
+# During 21:00–00:00 PT the freshly-reset 21:00 daily VWAP has meaninglessly tight σ
+# bands, so the detector swaps in the mature 15:00-anchored daily (rvw_dalt) instead.
+_ALT_DAILY_SWAP_HOUR_PT = 21
 
 
 def _age_minutes(created: datetime, now: datetime) -> float:
     return (now - created.astimezone(timezone.utc)).total_seconds() / 60.0
+
+
+# Each rvw_* level name maps to a canonical VWAP anchor so an anchor's centerline + ±1σ
+# bands collapse to one. The 15:00-anchored daily (rvw_dalt) shares the "daily" anchor
+# with the 21:00 daily (rvw_d) — the time-swap keeps exactly one of the two.
+_RVW_ANCHOR = {
+    "d": "daily",
+    "dalt": "daily",
+    "w": "weekly",
+    "m": "monthly",
+    "q": "quarterly",
+    "y": "yearly",
+}
+
+
+def _rvw_anchor(name_key: str) -> Optional[str]:
+    """Canonical anchor id for an rvw_* level name (band suffix stripped), else None."""
+    if not name_key.startswith("rvw_"):
+        return None
+    core = name_key.removeprefix("rvw_").removesuffix("_u1").removesuffix("_l1")
+    return _RVW_ANCHOR.get(core)
+
+
+def _dedup_rvw_levels(
+    rvw_rows: list[tuple[str, str, float]],
+    price: float,
+    cluster_pts: float,
+    in_alt_window: bool,
+) -> list[tuple[str, float]]:
+    """Reduce raw RVW level rows (name_key, display, price) to one representative per
+    VWAP anchor, then merge anchors that overlap in price. Returns (display, price)
+    survivors. See plans/confluence-vwap-dedup-and-daily-anchor-swap.md.
+
+    - Time-swap: during 21:00–00:00 PT the freshly-reset 21:00 daily (rvw_d*) is dropped
+      for the mature 15:00-anchored daily (rvw_dalt*); outside the window, the reverse.
+      Both share the "daily" anchor, so only one survives regardless.
+    - Per-anchor: keep the level nearest to price (its side sets the vote).
+    - Overlap: greedily merge anchor reps within cluster_pts, keeping nearest to price.
+    """
+    best_per_anchor: dict[str, tuple[str, float]] = {}
+    for name_key, display, lvl_price in rvw_rows:
+        anchor = _rvw_anchor(name_key)
+        if anchor is None:
+            continue
+        if anchor == "daily" and name_key.startswith("rvw_dalt") != in_alt_window:
+            continue
+        cur = best_per_anchor.get(anchor)
+        if cur is None or abs(lvl_price - price) < abs(cur[1] - price):
+            best_per_anchor[anchor] = (display, lvl_price)
+
+    reps = sorted(best_per_anchor.values(), key=lambda dp: dp[1])
+    if cluster_pts <= 0 or len(reps) <= 1:
+        return reps
+
+    survivors: list[tuple[str, float]] = []
+    cluster: list[tuple[str, float]] = [reps[0]]
+    for rep in reps[1:]:
+        if rep[1] - cluster[-1][1] <= cluster_pts:
+            cluster.append(rep)
+        else:
+            survivors.append(min(cluster, key=lambda dp: abs(dp[1] - price)))
+            cluster = [rep]
+    survivors.append(min(cluster, key=lambda dp: abs(dp[1] - price)))
+    return survivors
 
 
 @dataclass
@@ -244,6 +312,7 @@ class ConfluenceDetectorSubscriber:
             now = datetime.now(timezone.utc)
 
             named: list[tuple[str, str, float]] = []
+            rvw_rows: list[tuple[str, str, float]] = []
             for row in near:
                 src = (row.get("source") or "").upper()
                 if src not in enabled_sources:
@@ -256,7 +325,21 @@ class ConfluenceDetectorSubscriber:
                     ):
                         continue
                 label = row.get("display_name") or row.get("name") or src
-                named.append((src, str(label), float(row["price"])))
+                if src == "RVW":
+                    rvw_rows.append((str(row.get("name") or ""), str(label), float(row["price"])))
+                else:
+                    named.append((src, str(label), float(row["price"])))
+
+            # RVW anchors are collapsed to one level each (nearest to price) and overlapping
+            # anchors merged, so no single VWAP — or a stack of post-reset overlaps — dominates
+            # the RVW vote or clutters the payload. The 21:00 daily is swapped for the mature
+            # 15:00-anchored daily during 21:00–00:00 PT.
+            if rvw_rows:
+                in_alt_window = to_pt(now).hour >= _ALT_DAILY_SWAP_HOUR_PT
+                for lbl, px in _dedup_rvw_levels(
+                    rvw_rows, event.price, cfg.vwap_overlap_cluster_pts * scale, in_alt_window
+                ):
+                    named.append(("RVW", lbl, px))
 
             rsi_dir = 0
             trc_dir = 0

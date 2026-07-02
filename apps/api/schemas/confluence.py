@@ -53,6 +53,14 @@ class ConfluenceConfig(BaseModel):
         description="Drop MA/RVW/2DVW levels older than this (min) — a dead dynamic feed "
         "votes nothing rather than a frozen ghost. Static sources (KDL/VPL) exempt.",
     )
+    vwap_overlap_cluster_pts: float = Field(
+        5.0,
+        ge=0,
+        description="Collapse RVW anchor levels within this many MNQ pts (auto-scaled ×0.4 "
+        "on ES/MES) into a single vote — absorbs post-reset overlaps (weekly≈daily on the "
+        "first day of the week, etc.). Each VWAP anchor already contributes at most one level "
+        "(the one nearest price). 0 = no cross-anchor collapse.",
+    )
 
     sources: ConfluenceSources = Field(default_factory=ConfluenceSources)
 

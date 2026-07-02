@@ -189,6 +189,9 @@ RVW_DISPLAY_NAMES = {
     "rvw_d": "Daily VWAP",
     "rvw_d_u1": "Daily VWAP +1σ",
     "rvw_d_l1": "Daily VWAP -1σ",
+    "rvw_dalt": "Daily VWAP (15:00)",
+    "rvw_dalt_u1": "Daily VWAP (15:00) +1σ",
+    "rvw_dalt_l1": "Daily VWAP (15:00) -1σ",
     "rvw_w": "Weekly VWAP",
     "rvw_w_u1": "Weekly VWAP +1σ",
     "rvw_w_l1": "Weekly VWAP -1σ",
@@ -735,7 +738,7 @@ def _add_vwap_mirror_bands(levels: dict[str, LevelPriceEntryDict], ticker: str) 
     (rvw_d_u1) per VWAP; the −1σ band is exactly symmetric (2·CL − upper), so
     Keryx mirrors it here rather than doubling the webhook payload.
     """
-    for period in ("d", "w", "m", "q", "y"):
+    for period in ("d", "dalt", "w", "m", "q", "y"):
         cl = levels.get(f"rvw_{period}")
         upper = levels.get(f"rvw_{period}_u1")
         if cl and upper:
