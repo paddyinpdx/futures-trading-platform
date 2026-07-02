@@ -106,6 +106,25 @@ class NotificationsConfig(BaseModel):
         description="Fire a level-cross notification when price comes within this many "
         "MNQ points of a watched level (auto-scaled for MES). Re-arms when price backs off.",
     )
+    level_cross_cooldown_min: float = Field(
+        default=5.0,
+        ge=0,
+        description="Minimum minutes between level-cross notifications for the SAME level "
+        "(tracked per level). Suppresses repeats when price oscillates across the band. "
+        "0 = no time cooldown (only the proximity re-arm gates repeats).",
+    )
+    level_cross_cooldown_move_pts: float = Field(
+        default=50.0,
+        ge=0,
+        description="Bypass the level-cross cooldown when price has moved at least this many "
+        "MNQ points from where the level last fired (auto-scaled for MES) — so a genuinely "
+        "new swing still announces. 0 = time cooldown only (no move-based bypass).",
+    )
+    level_cross_include_price_in_tts: bool = Field(
+        default=False,
+        description="Include the crossing price in the spoken level-cross TTS. Off = the "
+        "level name + approach side only. Push text is unaffected.",
+    )
     # TTS pronunciation overrides, merged OVER constants/phonetics.py defaults. phonetics:
     # acronym (UPPER) -> spoken; word_phonetics: whole word (lower) -> spoken.
     phonetics: dict[str, str] = Field(default_factory=dict)

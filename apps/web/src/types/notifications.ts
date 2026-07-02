@@ -40,6 +40,12 @@ export interface NotificationsConfig {
   events: Record<string, EventNotify>
   custom_rules: CustomRule[]
   level_cross_within_pts: number
+  /** Minutes between level-cross notifications for the same level (per-level). 0 = off. */
+  level_cross_cooldown_min: number
+  /** Bypass the cooldown when price moved this many MNQ pts from the last fire. 0 = off. */
+  level_cross_cooldown_move_pts: number
+  /** Include the crossing price in the spoken level-cross TTS. */
+  level_cross_include_price_in_tts: boolean
   /** Acronym (UPPER) -> spoken. Merged OVER the server defaults. */
   phonetics: Record<string, string>
   /** Whole word (lower) -> spoken. Merged OVER the server defaults. */

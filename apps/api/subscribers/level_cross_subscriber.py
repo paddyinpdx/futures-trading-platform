@@ -52,6 +52,7 @@ class LevelCrossSubscriber:
         self.get_db_pool = get_db_pool
         self._armed: dict[tuple[str, str], bool] = {}
         self._last_eval: dict[str, float] = {}
+        self._last_fire: dict[tuple[str, str], tuple[float, float]] = {}  # key -> (mono ts, px)
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
         if event.time_context is not None or event.backtest_run_id is not None:
@@ -103,6 +104,9 @@ class LevelCrossSubscriber:
             scale = point_scale(ticker)
             within = config.level_cross_within_pts * scale
             rearm = within + _REARM_PTS * scale
+            cooldown_s = config.level_cross_cooldown_min * 60.0
+            cooldown_move = config.level_cross_cooldown_move_pts * scale
+            include_price = config.level_cross_include_price_in_tts
 
             for name, (lvl_price, label) in level_prices.items():
                 event_id, ev = watched[name]
@@ -112,8 +116,20 @@ class LevelCrossSubscriber:
 
                 if dist <= within and armed:
                     self._armed[key] = False
+                    # Per-level time cooldown, on top of the proximity re-arm: silently
+                    # disarm (still requires a retreat to re-arm) but skip the announcement
+                    # if this level fired within the cooldown window — UNLESS price has moved
+                    # cooldown_move pts from the last fire (a genuinely new swing).
+                    prev = self._last_fire.get(key)
+                    if cooldown_s > 0 and prev is not None and (mono - prev[0]) < cooldown_s:
+                        moved_enough = (
+                            cooldown_move > 0 and abs(event.price - prev[1]) >= cooldown_move
+                        )
+                        if not moved_enough:
+                            continue
+                    self._last_fire[key] = (mono, event.price)
                     side = "above" if event.price >= lvl_price else "below"
-                    await self._fire(event_id, ev, ticker, label, side, event.price)
+                    await self._fire(event_id, ev, ticker, label, side, event.price, include_price)
                 elif not armed and dist > rearm:
                     self._armed[key] = True
         except Exception as e:  # noqa: BLE001 — detection must never break the price stream
@@ -127,9 +143,11 @@ class LevelCrossSubscriber:
         label: str,
         side: str,
         price: float,
+        include_price: bool,
     ) -> None:
         if ev.tts:
-            announce(f"{ticker} approaching {label} from {side} at {price:.2f}", icons="📏")
+            at = f" at {price:.2f}" if include_price else ""
+            announce(f"{ticker} approaching {label} from {side}{at}", icons="📏")
         if ev.push:
             await send_event_push(
                 event_id, f"{ticker} approaching {label} ({side})", f"at {price:.2f}"

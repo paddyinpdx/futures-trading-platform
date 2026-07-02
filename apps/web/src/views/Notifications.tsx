@@ -545,8 +545,48 @@ export function Notifications() {
                 className={`${CTRL_CLS} w-20`}
               />
             </PathTip>
-            <span>pts (MNQ; MES automatically adjusted)</span>
+            <span>pts*</span>
           </div>
+          <div className='flex items-center gap-2 flex-wrap text-sm'>
+            <span>Notify cooldown</span>
+            <PathTip path='level_cross_cooldown_min'>
+              <input
+                type='number'
+                min={0}
+                step={1}
+                value={config.level_cross_cooldown_min}
+                onChange={(e) =>
+                  setLocal({ ...config, level_cross_cooldown_min: Number(e.target.value) })}
+                onBlur={flush}
+                onKeyDown={blurOnEnter}
+                className={`${CTRL_CLS} w-20`}
+              />
+            </PathTip>
+            <span>minutes (per level; 0 = off) unless price moves</span>
+            <PathTip path='level_cross_cooldown_move_pts'>
+              <input
+                type='number'
+                min={0}
+                step={1}
+                value={config.level_cross_cooldown_move_pts}
+                onChange={(e) =>
+                  setLocal({ ...config, level_cross_cooldown_move_pts: Number(e.target.value) })}
+                onBlur={flush}
+                onKeyDown={blurOnEnter}
+                className={`${CTRL_CLS} w-20`}
+              />
+            </PathTip>
+            <span>pts*</span>
+          </div>
+          <div className='flex items-center gap-3'>
+            <Toggle
+              checked={config.level_cross_include_price_in_tts}
+              onChange={(v) => commit({ ...config, level_cross_include_price_in_tts: v })}
+              path='level_cross_include_price_in_tts'
+            />
+            <Label path='level_cross_include_price_in_tts'>Include prices in TTS</Label>
+          </div>
+          <p className='text-xs text-muted-foreground'>* MNQ points; MES automatically adjusted.</p>
           {LEVEL_CROSS_GROUPS.map(([title, events]) => (
             <SubSection key={title} title={title}>
               <div className='divide-y divide-border/40'>

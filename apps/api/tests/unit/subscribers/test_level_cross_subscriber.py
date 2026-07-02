@@ -41,14 +41,29 @@ def _rows(price, created=None, name="c_poc", source="VPL", display="Composite PO
     ]
 
 
-def _install(monkeypatch, events, rows, within_pts=30.0):
+def _install(
+    monkeypatch,
+    events,
+    rows,
+    within_pts=30.0,
+    cooldown_min=0.0,
+    cooldown_move_pts=0.0,
+    include_price=False,
+):
     """Wire the module with a fake prefs (given events + proximity band) + fake levels
-    repo (returns `rows`). Returns (announce_mock, push_mock)."""
+    repo (returns `rows`). Returns (announce_mock, push_mock). Cooldown + move-bypass
+    default off so proximity/hysteresis tests aren't gated by them."""
     monkeypatch.setattr(mod, "_EVAL_INTERVAL_S", 0.0)
 
     prefs = MagicMock()
     prefs.config = AsyncMock(
-        return_value=NotificationsConfig(events=events, level_cross_within_pts=within_pts)
+        return_value=NotificationsConfig(
+            events=events,
+            level_cross_within_pts=within_pts,
+            level_cross_cooldown_min=cooldown_min,
+            level_cross_cooldown_move_pts=cooldown_move_pts,
+            level_cross_include_price_in_tts=include_price,
+        )
     )
     monkeypatch.setattr(mod, "get_notification_preferences", lambda: prefs)
 
@@ -128,6 +143,84 @@ async def test_hysteresis_suppresses_reentry_then_rearms(monkeypatch):
     await sub.handle(_event(1045.0))  # dist 45 > 30+10 rearm band → re-arm
     await sub.handle(_event(1010.0))  # within again → fire
     assert announce.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_cooldown_suppresses_same_level_refire(monkeypatch):
+    announce, _ = _install(
+        monkeypatch,
+        {"level_cross.poc": EventNotify(tts=True, push=False)},
+        _rows(1000.0),
+        cooldown_min=5.0,
+    )
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock["t"])
+    sub = _subscriber()
+    await sub.handle(_event(1050.0))  # outside band
+    await sub.handle(_event(1010.0))  # fire #1
+    assert announce.call_count == 1
+
+    clock["t"] = 1100.0  # +100s, within the 300s cooldown
+    await sub.handle(_event(1045.0))  # retreat past rearm band → re-arm
+    await sub.handle(_event(1010.0))  # armed + within, but cooldown → suppressed
+    assert announce.call_count == 1
+
+    clock["t"] = 1400.0  # +400s from fire #1 → cooldown elapsed
+    await sub.handle(_event(1045.0))  # re-arm
+    await sub.handle(_event(1010.0))  # fire #2
+    assert announce.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_cooldown_bypassed_when_price_moves_far_enough(monkeypatch):
+    # Level at 1000, 30-pt band → in-band prices span up to 60 pts (approach from below
+    # vs above). A 50-pt move between fires clears the cooldown even inside its window.
+    announce, _ = _install(
+        monkeypatch,
+        {"level_cross.poc": EventNotify(tts=True, push=False)},
+        _rows(1000.0),
+        cooldown_min=5.0,
+        cooldown_move_pts=50.0,
+    )
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock["t"])
+    sub = _subscriber()
+    await sub.handle(_event(900.0))  # outside band
+    await sub.handle(_event(971.0))  # within, from below → fire #1 (last px 971)
+    assert announce.call_count == 1
+
+    clock["t"] = 1100.0  # +100s, inside the 300s cooldown
+    await sub.handle(_event(1045.0))  # dist 45 > 40 rearm → re-arm
+    await sub.handle(_event(1029.0))  # within, moved |1029-971|=58 ≥ 50 → bypass → fire #2
+    assert announce.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_price_excluded_from_tts_by_default(monkeypatch):
+    announce, _ = _install(
+        monkeypatch, {"level_cross.poc": EventNotify(tts=True, push=False)}, _rows(1000.0)
+    )
+    sub = _subscriber()
+    await sub.handle(_event(1050.0))
+    await sub.handle(_event(1010.0))
+    text = announce.call_args[0][0]
+    assert text == "MNQ approaching Composite POC from above"
+
+
+@pytest.mark.asyncio
+async def test_price_included_in_tts_when_enabled(monkeypatch):
+    announce, push = _install(
+        monkeypatch,
+        {"level_cross.poc": EventNotify(tts=True, push=True)},
+        _rows(1000.0),
+        include_price=True,
+    )
+    sub = _subscriber()
+    await sub.handle(_event(1050.0))
+    await sub.handle(_event(1010.0))
+    assert announce.call_args[0][0] == "MNQ approaching Composite POC from above at 1010.00"
+    # Push text always carries the price regardless of the TTS toggle.
+    assert push.call_args[0][2] == "at 1010.00"
 
 
 @pytest.mark.asyncio
