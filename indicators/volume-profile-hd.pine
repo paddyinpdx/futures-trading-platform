@@ -1211,6 +1211,18 @@ if tf_ok and not is_htf_chart and sp_levels.size() > 0
         i -= 1
 
 
+// Keryx VPL composite feed values — refreshed from the LIVE on-chart composite (comp_res)
+// inside the block below, so the emitted CPOC/CVAH/CVAL track the chart intraday. In the
+// default "Most recent session" overlap mode the composite re-selects members as today's
+// developing session fills, so it MOVES intraday — a close-only cache went stale all
+// session (the level-cross detector then fired against yesterday's bands).
+var float comp_alert_poc = na
+var float comp_alert_vah = na
+var float comp_alert_val = na
+var int comp_alert_sessions = na
+var float comp_alert_hvn1 = na
+var float comp_alert_lvn1 = na
+
 if tf_ok and barstate.islast
     for bx in g_boxes
         box.delete(bx)
@@ -1313,6 +1325,17 @@ if tf_ok and barstate.islast
             draw_comp_level(comp_res.vah, col_vah, "CVAH", comp_band_height_pts, g_boxes, g_labels)
             draw_comp_level(comp_res.val, col_val, "CVAL", comp_band_height_pts, g_boxes, g_labels)
 
+    // Refresh the Keryx VPL composite feed from this same live composite (declared just
+    // above the islast guard) so the 5m emit sends exactly what the chart draws — not a
+    // value cached at the prior RTH close. HVN/LVN #1 use the raw band resolution, as the
+    // old cache did.
+    comp_alert_poc := na(comp_res) ? na : comp_res.poc
+    comp_alert_vah := na(comp_res) ? na : comp_res.vah
+    comp_alert_val := na(comp_res) ? na : comp_res.val
+    comp_alert_sessions := comp_members.size()
+    comp_alert_hvn1 := na(comp_res) ? na : top_composite_node(comp_res, comp_band_rows, comp_hvn_pct, true, node_width)
+    comp_alert_lvn1 := na(comp_res) ? na : top_composite_node(comp_res, comp_band_rows, comp_lvn_pct, false, node_width)
+
     // Right (primary) display slot — resolved from profile_mode via the shared slot resolver.
     [res_rth, main_name, main_is_comp, main_is_sess] = resolve_slot(profile_mode, comp_res, comp_name)
 
@@ -1410,26 +1433,9 @@ if tf_ok and show_prth and not na(prth_val)
     utils.update_label(lbl_prth_val, prth_val, "Prev RTH VAL", offset=23, line_color=col_prth_val, bold=true)
     utils.emphasize_label(lbl_prth_val, col_prth_val, color.white)
 
-// --- Composite level cache — feeds the Keryx VPL feed below ----------------------
-// Composite levels change only at a session boundary — cache them, recomputed when a
-// new RTH completes (hist just grew), so the 5m VPL emit stays cheap. (Proximity
-// "approaching" alerts moved to Keryx's native level-cross notifications.)
-var float comp_alert_poc = na
-var float comp_alert_vah = na
-var float comp_alert_val = na
-var int comp_alert_sessions = na
-var float comp_alert_hvn1 = na
-var float comp_alert_lvn1 = na
-if is_rth_end
-    [ca_lo, ca_hi] = cur_va()
-    [ca_members, ca_oldest, ca_newest, ca_idxs] = composite_members(session_basis != "RTH only" ? hist_day : hist, composite_overlap_ref, session_va_within, ca_lo, ca_hi, comp_range_start, comp_range_end)
-    utils.ProfileResult car = build_composite(ca_members, va_pct, hvn_core_pct)
-    comp_alert_poc := na(car) ? na : car.poc
-    comp_alert_vah := na(car) ? na : car.vah
-    comp_alert_val := na(car) ? na : car.val
-    comp_alert_sessions := ca_members.size()
-    comp_alert_hvn1 := top_composite_node(car, comp_band_rows, comp_hvn_pct, true, node_width)
-    comp_alert_lvn1 := top_composite_node(car, comp_band_rows, comp_lvn_pct, false, node_width)
+// (The Keryx VPL composite feed values — comp_alert_* — are refreshed live from comp_res
+// inside the barstate.islast block above, so they track the chart intraday instead of
+// freezing at the prior RTH close.)
 
 // ============================================================================
 // KERYX VPL LEVEL FEED — every 5m bar close, publish the composite + current
