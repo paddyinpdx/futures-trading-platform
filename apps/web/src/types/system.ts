@@ -117,24 +117,21 @@ export interface IndicatorsHealth {
   indicators: IndicatorStatus[]
 }
 
-/** One level-source group: master enable + per-level opt-outs (absent name = enabled) +
- * per-level weight overrides (registry name → weight; absent = 1.0). */
+/** One level-source group: per-level weight overrides only (registry name → weight; absent =
+ * the level's registry default). Weight 0 disables the level — there is no enable flag. */
 export interface LevelSourceConfig {
-  enabled: boolean
-  disabled_levels: string[]
   weights: Record<string, number>
 }
 
-/** GET /settings/confluence/levels-catalog — the static source→levels catalog for the UI. */
+/** GET /settings/confluence/levels-catalog — the display-grouped level catalog for the UI. A
+ * group may mix sources, so each level carries its own source + its registry default weight. */
 export type LevelCatalog = Array<{
-  source: string
-  label: string
-  levels: Array<{ name: string; label: string }>
+  group: string
+  levels: Array<{ source: string; name: string; label: string; default_weight: number }>
 }>
 
-/** GET/PUT /settings/confluence — native confluence engine config (advisory only). */
+/** GET/PUT /settings/confluence — native confluence engine config (advisory only, always on). */
 export interface ConfluenceConfig {
-  enabled: boolean
   ticker: string
   proximity_pts: number
   per_source_vote_cap: number
@@ -151,8 +148,26 @@ export interface ConfluenceConfig {
   use_rsi_overlay: boolean
   use_trc_overlay: boolean
   overlay_stale_min: number
-  use_slope_weighting: boolean
   slope_deadband_pts: number
   slope_scale_pts: number
-  slope_max_factor: number
+}
+
+/** Prior-RTH failed-breakout reversal detector (advisory only). Only enabled/ticker/
+ * rth_level are UI-exposed; the rest are backtest-decided constants in the JSON config. */
+export interface PriorRthFailedBreakoutConfig {
+  ticker: 'MES' | 'MNQ' | 'both'
+  rth_level: 'high' | 'low' | 'both'
+  takeout_mode: 'wick' | 'close'
+  min_move_mes_pts: number
+  min_move_mnq_pts: number
+  run_start_pt: string
+  min_hold_bars: number
+  split_pt: string
+  break_buffer_pts: number
+  cooldown_min: number
+}
+
+/** GET/PUT /settings/scenarios — native scenario detectors config (advisory only). */
+export interface ScenariosConfig {
+  prior_rth_failed_breakout: PriorRthFailedBreakoutConfig
 }

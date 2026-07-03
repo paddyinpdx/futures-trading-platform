@@ -6,6 +6,7 @@ import { configService, log } from '@/services/config'
 import { schedulerService } from '@/services/scheduler'
 import { wsService } from '@/services/websocket'
 import { useAlertsStore } from '@/stores/useAlertsStore'
+import { useNativeAlertsStore } from '@/stores/useNativeAlertsStore'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { useEffect } from 'react'
@@ -202,6 +203,24 @@ export function useWebSocket() {
           timestamp: data.timestamp,
           qualification_details: data.qualification_details,
           trade_skip_reason: data.disqualification_reason,
+          has_trade: false,
+        })
+      },
+
+      // Native advisory alerts (CONF, scenarios) — stored publish_event=False, so they
+      // never ride the trade pipeline. This is their only live-push path onto the
+      // Native Alerts feed.
+      NativeAlertStoredEvent: (data) => {
+        useNativeAlertsStore.getState().addNativeAlert({
+          id: data.id,
+          ticker: data.ticker,
+          source: data.source,
+          message: data.message,
+          direction: data.direction ?? 'bullish',
+          price: data.price,
+          alert_type: 'trade',
+          icons: data.icons,
+          timestamp: data.timestamp,
           has_trade: false,
         })
       },

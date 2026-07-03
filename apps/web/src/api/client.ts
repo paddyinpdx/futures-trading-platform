@@ -17,6 +17,7 @@ import type {
   OrderCapacity,
   PhoneticDefaults,
   Position,
+  ScenariosConfig,
   SourceFilterInfo,
   SystemStatus,
   Trade,
@@ -483,10 +484,14 @@ class KeryxAPI {
     hoursFilter?: string,
     excludeBacktest?: boolean,
     backtestRunId?: string,
+    native?: boolean,
   ): Promise<{ items: Alert[]; source_filter: SourceFilterInfo | null }> {
     let path = `/alerts?limit=${limit}&offset=${offset}`
     if (alertType) {
       path += `&alert_type=${alertType}`
+    }
+    if (native) {
+      path += `&native=true`
     }
     if (startDate) {
       path += `&start_date=${startDate}`
@@ -541,6 +546,17 @@ class KeryxAPI {
 
   async getConfluenceLevelCatalog(): Promise<LevelCatalog> {
     return this.request('/settings/confluence/levels-catalog')
+  }
+
+  async getScenariosConfig(): Promise<ScenariosConfig> {
+    return this.request('/settings/scenarios')
+  }
+
+  async updateScenariosConfig(config: ScenariosConfig): Promise<ScenariosConfig> {
+    return this.request('/settings/scenarios', {
+      method: 'PUT',
+      body: JSON.stringify(config),
+    })
   }
 
   async getCandles(ticker: string, date: string, interval = 5): Promise<Candle[]> {

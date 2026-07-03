@@ -38,3 +38,12 @@ def normalize_ticker(ticker: str) -> str:
         )
 
     return stripped
+
+
+def native_ticker_allowed(cfg_ticker: str, ticker: str) -> bool:
+    """Whether a native detector configured for `cfg_ticker` (MES / MNQ / both) should run on the
+    already-normalized `ticker` of an incoming price tick. Shared by the confluence and scenario
+    detectors, which use the same three-value ticker model."""
+    if cfg_ticker.lower() == "both":
+        return ticker in _FUTURES_BASES
+    return normalize_ticker(cfg_ticker) == ticker

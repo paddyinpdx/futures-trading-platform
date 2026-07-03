@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 import pytz
 
+from constants.alert_sources import NATIVE_ALERT_SOURCES
 from constants.market import TIMEZONE_PT
 from domain.types import (
     GapRow,
@@ -93,6 +94,7 @@ class AlertRepository(BaseRepository):
         source_ticker_pairs: Optional[set[tuple[str, str]]] = None,
         hours_filter: str = "all",
         backtest_run_id: Optional[UUID] = None,
+        native_mode: Optional[Literal["only", "exclude"]] = None,
     ) -> list[TradeAlertWithQualification]:
         """
         Get trade alerts with optional date filtering.
@@ -138,6 +140,17 @@ class AlertRepository(BaseRepository):
             params.append(sources_list)
             params.append(tickers_list)
             param_idx += 2
+
+        # Native-source scoping: "only" (Native Alerts feed) or "exclude" (TV feed).
+        # Profile-independent — the native advisory sources are in no trading profile.
+        if native_mode is not None:
+            is_only = native_mode == "only"
+            quantifier = "ANY" if is_only else "ALL"
+            date_conditions.append(
+                f"a.source {'=' if is_only else '<>'} {quantifier}(${param_idx}::text[])"
+            )
+            params.append(list(NATIVE_ALERT_SOURCES))
+            param_idx += 1
 
         # Filter by trading hours
         if hours_filter == "rth":

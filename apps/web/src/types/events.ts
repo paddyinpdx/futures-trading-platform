@@ -31,6 +31,7 @@ export type WebSocketEventType =
   // Alert Events
   | 'TradeAlertQualifiedEvent'
   | 'TradeAlertDisqualifiedEvent'
+  | 'NativeAlertStoredEvent'
   // Market Events
   | 'GapDetectedEvent'
   | 'GapFilledEvent'
@@ -237,6 +238,18 @@ export interface TradeAlertDisqualifiedEventData {
   qualification_details: Record<string, unknown> | null
 }
 
+/** Native advisory alert (CONF, scenarios) pushed to the Native Alerts feed. */
+export interface NativeAlertStoredEventData {
+  id: string
+  ticker: string
+  source: string
+  message: string
+  direction: 'bullish' | 'bearish' | null
+  price: number
+  icons: string
+  timestamp: string
+}
+
 // =============================================================================
 // Market Events
 // =============================================================================
@@ -326,6 +339,7 @@ export interface WebSocketMessageHandlers {
   // Alert Events
   TradeAlertQualifiedEvent?: (data: TradeAlertQualifiedEventData) => void
   TradeAlertDisqualifiedEvent?: (data: TradeAlertDisqualifiedEventData) => void
+  NativeAlertStoredEvent?: (data: NativeAlertStoredEventData) => void
   // Market Events
   GapDetectedEvent?: (data: GapDetectedEventData) => void
   GapFilledEvent?: (data: GapFilledEventData) => void

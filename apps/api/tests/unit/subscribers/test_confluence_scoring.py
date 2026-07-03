@@ -18,6 +18,7 @@ from subscribers.confluence_detector_subscriber import (
     _bucket_start,
     _canonical_level_name,
     _dedup_rvw_levels,
+    _fvg_edges,
     _MaTracker,
     _slope_factor,
     score_confluence,
@@ -140,7 +141,7 @@ def test_vwap_required_blocks_without_rvw():
 
 def test_vwap_required_allows_with_rvw_on_setup_side():
     levels = [("RVW", 995.0), ("VPL", 996.0)]  # net +2 long, RVW long
-    s = _score(PRICE, levels, _cfg(grade_bplus=2), rsi_dir=0, trc_dir=0)
+    s = _score(PRICE, levels, _cfg(grade_bplus=2, min_grade="B+"), rsi_dir=0, trc_dir=0)
     assert s.should_fire is True
     assert s.vwap_required_unmet is False
 
@@ -156,7 +157,9 @@ def test_vwap_required_ignores_opposing_rvw():
 
 def test_vwap_requirement_off_allows_without_rvw():
     levels = [("KDL", 995.0), ("VPL", 996.0), ("MA", 997.0)]
-    s = _score(PRICE, levels, _cfg(require_vwap_for_grade=False), rsi_dir=0, trc_dir=0)
+    s = _score(
+        PRICE, levels, _cfg(require_vwap_for_grade=False, min_grade="B+"), rsi_dir=0, trc_dir=0
+    )
     assert s.should_fire is True
     assert s.vwap_required_unmet is False
 
@@ -172,15 +175,23 @@ def test_contributing_records_sources():
 # --- _dedup_rvw_levels (per-anchor + overlap collapse + daily-anchor swap) -------------
 
 
-def test_dedup_one_level_per_anchor_keeps_nearest():
-    # Monthly base + both bands all near price → a single survivor, the one nearest price.
+def test_dedup_bands_are_independent_levels():
+    # De-collapsed: the centerline and each σ band vote independently (each mapped to its own
+    # band-distinct registry name), so all three survive when not price-clustered.
     rows = [
         ("rvw_m", "Monthly VWAP", 992.0),
         ("rvw_m_u1", "Monthly VWAP +1σ", 1008.0),
         ("rvw_m_l1", "Monthly VWAP -1σ", 998.0),
     ]
     out = _dedup_rvw_levels(rows, PRICE, cluster_pts=0.0, in_alt_window=False)
-    assert out == [("rvw_m", "Monthly VWAP -1σ", 998.0)]
+    assert {reg for reg, _, _ in out} == {"rvw_m", "rvw_m_u1", "rvw_m_l1"}
+
+
+def test_dedup_tight_band_merges_with_centerline():
+    # A σ band within cluster width of its centerline still collapses to one vote (nearest price).
+    rows = [("rvw_d", "Daily VWAP", 999.0), ("rvw_d_u1", "Daily VWAP +1σ", 1002.0)]
+    out = _dedup_rvw_levels(rows, PRICE, cluster_pts=5.0, in_alt_window=False)
+    assert out == [("rvw_d", "Daily VWAP", 999.0)]
 
 
 def test_dedup_distinct_anchors_survive_when_not_overlapping():
@@ -236,15 +247,15 @@ def test_dedup_daily_swap_bands_follow_the_selected_anchor():
     assert out == [("rvw_d", "Daily VWAP (15:00)", 990.0)]
 
 
-def test_canonical_level_name_maps_rvw_variants_to_registry_anchor():
-    # RVW band + alt-daily variants collapse to their registry anchor name so the
-    # per-level enable/disable config matches at anchor granularity.
+def test_canonical_level_name_maps_rvw_variants_to_band_registry():
+    # RVW variants map to their BAND-distinct registry name; the 15:00 alt-daily folds into the
+    # daily family so its centerline/bands share the daily registry names.
     assert _canonical_level_name("RVW", "rvw_d") == "rvw_d"
-    assert _canonical_level_name("RVW", "rvw_d_u1") == "rvw_d"
-    assert _canonical_level_name("RVW", "rvw_d_l1") == "rvw_d"
+    assert _canonical_level_name("RVW", "rvw_d_u1") == "rvw_d_u1"
+    assert _canonical_level_name("RVW", "rvw_d_l1") == "rvw_d_l1"
     assert _canonical_level_name("RVW", "rvw_dalt") == "rvw_d"
-    assert _canonical_level_name("RVW", "rvw_dalt_u1") == "rvw_d"
-    assert _canonical_level_name("RVW", "rvw_w") == "rvw_w"
+    assert _canonical_level_name("RVW", "rvw_dalt_u1") == "rvw_d_u1"
+    assert _canonical_level_name("RVW", "rvw_w_l1") == "rvw_w_l1"
 
 
 def test_canonical_level_name_is_identity_for_static_sources():
@@ -301,7 +312,7 @@ def test_ma_tracker_value_none_until_period_met():
 
 
 def test_unit_weight_reduces_to_integer_model():
-    # All weights 1.0, slope off → identical to the prior integer scoring.
+    # All weights 1.0, no slope on these levels → identical to the prior integer scoring.
     levels = [ScoredLevel("KDL", 995.0), ScoredLevel("VPL", 996.0), ScoredLevel("MA", 997.0)]
     s = score_confluence(PRICE, levels, _cfg(), 0, 0)
     assert s.net == 3.0 and s.total == 3.0 and s.grade == "B+"
@@ -321,32 +332,22 @@ def test_fractional_weight_lowers_contribution():
     assert s.net == 1.0
 
 
-def test_slope_off_ignores_slope():
-    # A steeply falling support would be gated if slope were on; off → still full +1.
-    levels = [ScoredLevel("IMA", 995.0, weight=1.0, slope=-5.0)]
-    s = score_confluence(PRICE, levels, _cfg(require_vwap_for_grade=False), 0, 0)
-    assert s.net == 1.0
-
-
-def test_slope_on_diverging_support_attenuates_to_zero():
-    levels = [ScoredLevel("IMA", 995.0, weight=1.0, slope=-5.0)]  # falling support = diverging
-    cfg = _cfg(require_vwap_for_grade=False, use_slope_weighting=True, slope_scale_pts=5.0)
+def test_slope_diverging_support_attenuates_to_zero():
+    # Slope weighting is always on: a falling support (against the long) is negated at scale.
+    levels = [ScoredLevel("IMA", 995.0, weight=1.0, slope=-5.0)]  # falling support = against
+    cfg = _cfg(require_vwap_for_grade=False, slope_scale_pts=5.0)
     assert score_confluence(PRICE, levels, cfg, 0, 0).net == 0.0
 
 
-def test_slope_on_converging_support_amplifies_to_ceiling():
-    levels = [ScoredLevel("IMA", 995.0, weight=1.0, slope=+5.0)]  # rising support = converging
-    cfg = _cfg(
-        require_vwap_for_grade=False,
-        use_slope_weighting=True,
-        slope_scale_pts=5.0,
-        slope_max_factor=2.0,
-    )
+def test_slope_aligned_support_amplifies_to_ceiling():
+    levels = [ScoredLevel("IMA", 995.0, weight=1.0, slope=+5.0)]  # rising support = aligned
+    cfg = _cfg(require_vwap_for_grade=False, slope_scale_pts=5.0)
+    # aligned = +5, clamp(5/5)=+1 → factor 2 (the fixed ceiling now the ±1 clamp).
     assert score_confluence(PRICE, levels, cfg, 0, 0).net == 2.0
 
 
 def test_slope_factor_flat_and_deadband_are_full():
-    cfg = _cfg(use_slope_weighting=True, slope_scale_pts=5.0, slope_deadband_pts=1.0)
+    cfg = _cfg(slope_scale_pts=5.0, slope_deadband_pts=1.0)
     assert _slope_factor(0.0, 1, cfg) == 1.0  # flat
     assert _slope_factor(0.5, 1, cfg) == 1.0  # within deadband → full
     assert _slope_factor(0.5, -1, cfg) == 1.0  # resistance, tiny slope → full
@@ -354,6 +355,52 @@ def test_slope_factor_flat_and_deadband_are_full():
 
 def test_slope_factor_resistance_side():
     # Resistance (above price, side −1): a FALLING MA (slope<0) converges into price → amplify.
-    cfg = _cfg(use_slope_weighting=True, slope_scale_pts=5.0, slope_max_factor=2.0)
-    assert _slope_factor(-5.0, -1, cfg) == 2.0  # falling resistance = converging
-    assert _slope_factor(+5.0, -1, cfg) == 0.0  # rising resistance = diverging
+    cfg = _cfg(slope_scale_pts=5.0)
+    assert _slope_factor(-5.0, -1, cfg) == 2.0  # falling resistance = aligned (with the short)
+    assert _slope_factor(+5.0, -1, cfg) == 0.0  # rising resistance = against → negated
+
+
+# --- _fvg_edges (nearest active FVG on the approach side) ------------------------------
+
+
+def test_fvg_demand_below_pristine_uses_top_edge():
+    # Demand zone fully below price, pristine → near (upper) edge = top; no supply.
+    d, s = _fvg_edges([("demand", 995.0, 990.0, 1.0)], PRICE, 15.0, 1.5, 1.5)
+    assert d == 995.0
+    assert s is None
+
+
+def test_fvg_supply_above_pristine_uses_bottom_edge():
+    d, s = _fvg_edges([("supply", 1010.0, 1005.0, 1.0)], PRICE, 15.0, 1.5, 1.5)
+    assert s == 1005.0
+    assert d is None
+
+
+def test_fvg_penetration_shifts_edge_inward():
+    # Demand [990,1000] half-eaten (health 0.5) → edge = 1000 − 0.5×10 = 995 (deeper than top).
+    d, _ = _fvg_edges([("demand", 1000.0, 990.0, 0.5)], PRICE, 15.0, 1.5, 1.5)
+    assert d == 995.0
+
+
+def test_fvg_nearest_demand_wins():
+    zones = [("demand", 985.0, 980.0, 1.0), ("demand", 996.0, 992.0, 1.0)]
+    d, _ = _fvg_edges(zones, PRICE, 15.0, 1.5, 1.5)
+    assert d == 996.0  # nearer PRICE=1000 than 985
+
+
+def test_fvg_beyond_proximity_excluded():
+    d, _ = _fvg_edges([("demand", 980.0, 975.0, 1.0)], PRICE, 15.0, 1.5, 1.5)
+    assert d is None  # edge 980 is 20 pts from price, beyond proximity 15
+
+
+def test_fvg_zero_weight_skips_side():
+    zones = [("demand", 995.0, 990.0, 1.0), ("supply", 1010.0, 1005.0, 1.0)]
+    d, s = _fvg_edges(zones, PRICE, 15.0, w_demand=0.0, w_supply=1.5)
+    assert d is None
+    assert s == 1005.0
+
+
+def test_fvg_wrong_side_excluded():
+    # A demand zone whose upper edge sits ABOVE price does not vote long.
+    d, _ = _fvg_edges([("demand", 1005.0, 1002.0, 1.0)], PRICE, 15.0, 1.5, 1.5)
+    assert d is None

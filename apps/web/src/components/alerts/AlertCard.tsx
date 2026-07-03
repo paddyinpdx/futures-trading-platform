@@ -25,6 +25,8 @@ const TRADE_ALERT_SOURCES = new Set([
   'TRC',
   // Native confluence engine advisory alerts (never trades) — source-based badge.
   'CONF',
+  // Native scenario detector — Prior-RTH Failed Breakout (never trades).
+  'PRTHFB',
 ])
 
 // Alert/zone TVIDs are 6, 10 (yyMMddHHmm), or 12 digits (matches the backend

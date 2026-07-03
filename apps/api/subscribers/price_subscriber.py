@@ -1230,6 +1230,15 @@ def register_subscribers(
         level_cross = LevelCrossSubscriber(get_db_pool=get_db_pool)
         event_bus.subscribe("PriceUpdatedEvent", level_cross.handle, skip_during_backtest=True)
 
+        # Native scenario detectors — advisory setup alerts (Prior-RTH Failed Breakout).
+        # LIVE ONLY: aggregates the price stream into 5m bars, never opens a trade.
+        from subscribers.scenario_detector_subscriber import ScenarioDetectorSubscriber
+
+        scenario_detector = ScenarioDetectorSubscriber(get_db_pool=get_db_pool)
+        event_bus.subscribe(
+            "PriceUpdatedEvent", scenario_detector.handle, skip_during_backtest=True
+        )
+
     if get_trading_engine is not None:
         monitoring = TradeMonitoringSubscriber(
             get_trading_engine=get_trading_engine,

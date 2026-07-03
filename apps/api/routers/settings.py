@@ -10,8 +10,10 @@ from fastapi import APIRouter, Depends
 from repositories import Repositories
 from schemas.confluence import ConfluenceConfig
 from schemas.notifications import NotificationsConfig
+from schemas.scenarios import ScenariosConfig
 from services.confluence_settings import load_confluence_config, save_confluence_config
 from services.notification_preferences import get_notification_preferences
+from services.scenario_settings import load_scenarios_config, save_scenarios_config
 from services.notifications_settings import (
     load_notifications_config,
     save_notifications_config,
@@ -76,23 +78,48 @@ async def update_confluence_config(
     return await load_confluence_config(repos.system_settings)
 
 
+@router.get("/scenarios")
+async def get_scenarios_config(
+    repos: Repositories = Depends(get_repositories),
+) -> ScenariosConfig:
+    """Get the native scenario detectors config (advisory TTS/push only)."""
+    return await load_scenarios_config(repos.system_settings)
+
+
+@router.put("/scenarios")
+async def update_scenarios_config(
+    config: ScenariosConfig,
+    repos: Repositories = Depends(get_repositories),
+) -> ScenariosConfig:
+    """Replace the scenario detectors config. Body is the full validated object."""
+    await save_scenarios_config(repos.system_settings, config)
+    return await load_scenarios_config(repos.system_settings)
+
+
 @router.get("/confluence/levels-catalog")
 async def get_confluence_levels_catalog() -> list[dict[str, object]]:
-    """The static source→levels catalog (from the LEVEL_SOURCES registry + label maps) that
-    drives the per-level enable checkboxes on the Native Alerts → Confluences tab."""
+    """The display-grouped level catalog (CONFLUENCE_LEVEL_GROUPS) that drives the per-level
+    weight inputs on the Native Alerts → Confluences tab. Each level carries its own (source,
+    name) — a display group may mix sources (VWAP = RVW + 2DVW) — plus its registry default
+    weight so the UI shows the effective default until the operator overrides it."""
     from constants.levels import (
+        CONFLUENCE_LEVEL_GROUPS,
+        LEVEL_DEFAULT_WEIGHTS,
         LEVEL_DISPLAY_LABELS,
-        SOURCE_GROUP_LABELS,
-        all_confluence_sources,
     )
 
     return [
         {
-            "source": src,
-            "label": SOURCE_GROUP_LABELS.get(src, src),
+            "group": group,
             "levels": [
-                {"name": name, "label": LEVEL_DISPLAY_LABELS.get(name, name)} for name in names
+                {
+                    "source": src,
+                    "name": name,
+                    "label": LEVEL_DISPLAY_LABELS.get(name, name),
+                    "default_weight": LEVEL_DEFAULT_WEIGHTS.get(name, 1.0),
+                }
+                for src, name in levels
             ],
         }
-        for src, names in all_confluence_sources().items()
+        for group, levels in CONFLUENCE_LEVEL_GROUPS
     ]

@@ -1,6 +1,6 @@
 import { api } from '@/api/client'
 import type { ConfluenceConfig, LevelCatalog, LevelSourceConfig } from '@/api/types'
-import { blurOnEnter, Section } from '@/components/common/FormControls'
+import { blurOnEnter, InfoTip, Section } from '@/components/common/FormControls'
 import { SaveStatusText } from '@/components/common/SaveStatusText'
 import { Card, CardContent } from '@/components/ui/card'
 import { useAutoSave } from '@/hooks/useAutoSave'
@@ -11,19 +11,28 @@ import { toast } from 'sonner'
 const NUM = 'w-28 px-3 py-2 bg-background border rounded-md text-sm font-mono'
 const SEL = 'px-3 py-2 bg-background border rounded-md text-sm'
 
-// JSON path shown as a hover hint, mirroring the profiles-page convention.
+// JSON path shown as a hover hint (profiles-page convention); an optional `info` adds the
+// blue "i" bubble (InfoTip) that explains how the setting works, like the Profiles page.
 function Field(
-  { label, path, children }: { label: string; path: string; children: React.ReactNode },
+  { label, path, info, children }: {
+    label: string
+    path: string
+    info?: string
+    children: React.ReactNode
+  },
 ) {
   return (
     <div className='flex items-center justify-between gap-4 py-1.5'>
-      <span className='text-sm' title={path}>{label}</span>
+      <span className='flex items-center gap-1.5 text-sm' title={path}>
+        {label}
+        {info && <InfoTip text={info} />}
+      </span>
       {children}
     </div>
   )
 }
 
-const EMPTY_GROUP: LevelSourceConfig = { enabled: true, disabled_levels: [], weights: {} }
+const EMPTY_GROUP: LevelSourceConfig = { weights: {} }
 
 export function ConfluencesTab() {
   const [cfg, setCfg] = useState<ConfluenceConfig | null>(null)
@@ -63,17 +72,9 @@ export function ConfluencesTab() {
 
   const group = (c: ConfluenceConfig, src: string): LevelSourceConfig =>
     c.sources[src] ?? EMPTY_GROUP
-  const setGroup = (c: ConfluenceConfig, src: string, next: LevelSourceConfig) =>
-    commit({ ...c, sources: { ...c.sources, [src]: next } })
-  const toggleLevel = (c: ConfluenceConfig, src: string, name: string, on: boolean) => {
-    const g = group(c, src)
-    const disabled = on
-      ? g.disabled_levels.filter((n) => n !== name)
-      : [...g.disabled_levels, name]
-    setGroup(c, src, { ...g, disabled_levels: disabled })
-  }
-  const levelWeight = (c: ConfluenceConfig, src: string, name: string): number =>
-    group(c, src).weights?.[name] ?? 1
+  // Effective weight = operator override if set, else the level's registry default. 0 = off.
+  const levelWeight = (c: ConfluenceConfig, src: string, name: string, dflt: number): number =>
+    group(c, src).weights?.[name] ?? dflt
   // Pure — edit local state only; the number input flushes (saves) on blur.
   const withLevelWeight = (c: ConfluenceConfig, src: string, name: string, w: number) => {
     const g = group(c, src)
@@ -98,36 +99,27 @@ export function ConfluencesTab() {
 
     return (
       <div className='space-y-4'>
-        <p className='text-sm text-muted-foreground'>
-          Advisory level-confluence heads-up (TTS / push only). Never opens a trade.
-        </p>
-        <p className='text-xs text-muted-foreground'>
-          Notification settings for CONF alerts are on the Notifications tab.
-        </p>
-
         <Card>
           <CardContent className='pt-4 divide-y divide-border/40'>
-            <Field label='Enabled' path='confluence.enabled'>
-              <input
-                type='checkbox'
-                className='h-4 w-4'
-                checked={c.enabled}
-                onChange={(e) => commit({ ...c, enabled: e.target.checked })}
-              />
-            </Field>
             <Field label='Ticker' path='confluence.ticker'>
-              <input
-                className={NUM}
+              <select
+                className={SEL}
                 value={c.ticker}
-                onChange={(e) => setLocal({ ...c, ticker: e.target.value })}
-                onBlur={flush}
-                onKeyDown={blurOnEnter}
-              />
+                onChange={(e) => commit({ ...c, ticker: e.target.value })}
+              >
+                <option value='both'>Both</option>
+                <option value='MES'>MES</option>
+                <option value='MNQ'>MNQ</option>
+              </select>
             </Field>
             <Field label='Proximity (MNQ pts, ×0.4 on ES/MES)' path='confluence.proximity_pts'>
               {num('proximity_pts', 0.5)}
             </Field>
-            <Field label='Per-source vote cap' path='confluence.per_source_vote_cap'>
+            <Field
+              label='Per-source vote cap'
+              path='confluence.per_source_vote_cap'
+              info='Ceiling on any single source&apos;s summed contribution (both directions). Stops one dense source — a stack of MAs or VWAP bands — from dominating: its levels still count, but the source total is clamped to ± this many points.'
+            >
               {num('per_source_vote_cap')}
             </Field>
             <Field label='Dynamic level max age (min)' path='confluence.dynamic_level_max_age_min'>
@@ -136,10 +128,15 @@ export function ConfluencesTab() {
             <Field
               label='VWAP overlap cluster (MNQ pts, 0=off)'
               path='confluence.vwap_overlap_cluster_pts'
+              info='Collapse RVW levels within this many MNQ pts (×0.4 on ES/MES) to a single vote — absorbs post-reset overlaps (weekly≈daily) and a σ band coinciding with its centerline, so a VWAP cluster does not over-count. 0 = no clustering.'
             >
               {num('vwap_overlap_cluster_pts', 0.5)}
             </Field>
-            <Field label='Re-alert cooldown (MNQ pts, 0=off)' path='confluence.cooldown_pts'>
+            <Field
+              label='Re-alert cooldown (MNQ pts, 0=off)'
+              path='confluence.cooldown_pts'
+              info='After a CONF fires, price must travel this many MNQ pts (×0.4 on ES/MES) before it can fire again — throttles repeat alerts while price lingers at the same confluence. 0 = no cooldown.'
+            >
               {num('cooldown_pts', 1)}
             </Field>
           </CardContent>
@@ -148,74 +145,42 @@ export function ConfluencesTab() {
         <Card>
           <CardContent className='pt-4 space-y-4'>
             <div className='text-xs uppercase tracking-wide text-muted-foreground'>
-              Level sources
+              Level weights <span className='normal-case'>— 0 disables a level</span>
             </div>
-            {catalog.map(({ source, label, levels }) => {
-              const g = group(c, source)
-              return (
-                <Section
-                  key={source}
-                  title={label}
-                  collapsible
-                  defaultOpen={false}
-                  action={
-                    <label
-                      className='flex items-center gap-2 text-sm text-muted-foreground'
-                      title={`confluence.sources.${source}.enabled`}
+            {catalog.map(({ group: groupLabel, levels }) => (
+              <Section
+                key={groupLabel}
+                title={groupLabel}
+                titleClassName='text-sm font-semibold'
+                collapsible
+                defaultOpen={false}
+              >
+                <div className='divide-y divide-border/40'>
+                  {levels.map((lvl) => (
+                    <Field
+                      key={`${lvl.source}:${lvl.name}`}
+                      label={lvl.label}
+                      path={`confluence.sources.${lvl.source}.weights.${lvl.name}`}
                     >
                       <input
-                        type='checkbox'
-                        className='h-4 w-4'
-                        checked={g.enabled}
-                        onChange={(e) => setGroup(c, source, { ...g, enabled: e.target.checked })}
+                        type='number'
+                        step={0.25}
+                        min={0}
+                        className='w-20 px-2 py-1 bg-background border rounded-md text-sm font-mono'
+                        title='Weight (importance ×). 0 disables the level; 1.0 = normal.'
+                        value={levelWeight(c, lvl.source, lvl.name, lvl.default_weight)}
+                        onChange={(e) =>
+                          setLocal(
+                            withLevelWeight(c, lvl.source, lvl.name, Number(e.target.value)),
+                          )}
+                        onBlur={flush}
+                        onKeyDown={blurOnEnter}
                       />
-                      Enabled
-                    </label>
-                  }
-                >
-                  <div
-                    className={g.enabled
-                      ? 'divide-y divide-border/40'
-                      : 'divide-y divide-border/40 opacity-50'}
-                  >
-                    {levels.map((lvl) => {
-                      const on = !g.disabled_levels.includes(lvl.name)
-                      return (
-                        <Field
-                          key={lvl.name}
-                          label={lvl.label}
-                          path={`confluence.sources.${source}.weights.${lvl.name}`}
-                        >
-                          <div className='flex items-center gap-3'>
-                            <input
-                              type='number'
-                              step={0.5}
-                              min={0}
-                              className='w-16 px-2 py-1 bg-background border rounded-md text-sm font-mono disabled:opacity-40'
-                              title='Weight (importance ×). 1.0 = normal.'
-                              disabled={!on}
-                              value={levelWeight(c, source, lvl.name)}
-                              onChange={(e) =>
-                                setLocal(
-                                  withLevelWeight(c, source, lvl.name, Number(e.target.value)),
-                                )}
-                              onBlur={flush}
-                              onKeyDown={blurOnEnter}
-                            />
-                            <input
-                              type='checkbox'
-                              className='h-4 w-4'
-                              checked={on}
-                              onChange={(e) => toggleLevel(c, source, lvl.name, e.target.checked)}
-                            />
-                          </div>
-                        </Field>
-                      )
-                    })}
-                  </div>
-                </Section>
-              )
-            })}
+                    </Field>
+                  ))}
+                </div>
+              </Section>
+            ))}
           </CardContent>
         </Card>
 
@@ -269,7 +234,11 @@ export function ConfluencesTab() {
             <div className='text-xs uppercase tracking-wide text-muted-foreground pb-2'>
               Directional overlays
             </div>
-            <Field label='Adaptive RSI overlay (±1)' path='confluence.use_rsi_overlay'>
+            <Field
+              label='Adaptive RSI overlay (±1)'
+              path='confluence.use_rsi_overlay'
+              info='Folds the Adaptive-RSI indicator (RSIDIR) into the score as a ±1 vote: +1 when RSI agrees with the setup direction, −1 when it conflicts. When levels tie, RSI can set the direction. A read older than the overlay stale window counts as neutral (0).'
+            >
               <input
                 type='checkbox'
                 className='h-4 w-4'
@@ -277,7 +246,11 @@ export function ConfluencesTab() {
                 onChange={(e) => commit({ ...c, use_rsi_overlay: e.target.checked })}
               />
             </Field>
-            <Field label='Trend Regime overlay (−1 counter)' path='confluence.use_trc_overlay'>
+            <Field
+              label='Trend Regime overlay (−1 counter)'
+              path='confluence.use_trc_overlay'
+              info='Applies a −1 penalty when the Trend-Regime indicator (TRCDIR) points counter to the setup direction — discourages fading a strong trend. It only ever subtracts (never adds); agreeing or stale = neutral (0).'
+            >
               <input
                 type='checkbox'
                 className='h-4 w-4'
@@ -294,29 +267,21 @@ export function ConfluencesTab() {
         <Card>
           <CardContent className='pt-4 divide-y divide-border/40'>
             <div className='text-xs uppercase tracking-wide text-muted-foreground pb-2'>
-              Slope weighting
+              Slope weighting <span className='normal-case'>— always on</span>
             </div>
-            <p className='text-xs text-muted-foreground pb-2'>
-              Multiplies a dynamic level's vote by its slope: converging amplifies, flat = 1×,
-              diverging attenuates toward 0. Applies only to levels that carry a slope (today the
-              Intraday MAs). Calibrate the scale against the “IMA …(slope±)” detector logs.
-            </p>
-            <Field label='Enable slope weighting' path='confluence.use_slope_weighting'>
-              <input
-                type='checkbox'
-                className='h-4 w-4'
-                checked={c.use_slope_weighting}
-                onChange={(e) => commit({ ...c, use_slope_weighting: e.target.checked })}
-              />
-            </Field>
-            <Field label='Deadband (pts/bar, flat = full)' path='confluence.slope_deadband_pts'>
+            <Field
+              label='Deadband (pts/bar, flat = full)'
+              path='confluence.slope_deadband_pts'
+              info='Aligned slope (pts/bar) at or below this counts as flat — the level votes at full weight (factor 1.0). A noise guard so a nearly-flat MA is not treated as sloping.'
+            >
               {num('slope_deadband_pts', 0.1)}
             </Field>
-            <Field label='Scale (pts/bar per 1.0 factor)' path='confluence.slope_scale_pts'>
+            <Field
+              label='Scale (pts/bar for full ±1 factor)'
+              path='confluence.slope_scale_pts'
+              info='Aligned slope (pts/bar) that produces a full ±1 factor shift: factor = 1 + clamp(slope×side / scale, −1, +1) → 0…2. Smaller = slope bites harder; a steep aligned slope doubles the vote, a steep opposing slope drives it to 0.'
+            >
               {num('slope_scale_pts', 0.5)}
-            </Field>
-            <Field label='Max amplification (converging)' path='confluence.slope_max_factor'>
-              {num('slope_max_factor', 0.25)}
             </Field>
           </CardContent>
         </Card>
@@ -327,7 +292,7 @@ export function ConfluencesTab() {
   return (
     <div className='space-y-4'>
       <div className='flex items-center justify-between gap-3'>
-        <h3 className='text-lg font-semibold'>Confluence Detector</h3>
+        <h3 className='text-lg font-semibold'>Confluence Alert Configuration</h3>
         <SaveStatusText status={status} />
       </div>
       {loading || !cfg

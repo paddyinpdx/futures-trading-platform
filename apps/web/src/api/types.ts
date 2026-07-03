@@ -48,6 +48,8 @@ export type {
   LevelSourceConfig,
   MarketStatus,
   OrderCapacity,
+  PriorRthFailedBreakoutConfig,
+  ScenariosConfig,
   SystemStatus,
 } from '../types/system'
 export type { Trade } from '../types/trade'

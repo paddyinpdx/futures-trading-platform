@@ -61,7 +61,8 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.htfpvtswp', 'HTF Pivot Sweep (HTFPVTSWP)'],
   ['trade_alerts.adzx', 'AD Zero Cross (ADZX)'],
   ['trade_alerts.trc', 'Trend Regime Change (TRC)'],
-  ['trade_alerts.conf', 'Confluence (CONF)'],
+  ['trade_alerts.conf', 'Confluence Alerts'],
+  ['native_alerts.prior_rth_failed_breakout', 'Native Alerts'],
   ['trade_alerts.manual', 'Manual TV Alerts'],
 ]
 

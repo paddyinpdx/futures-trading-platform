@@ -379,10 +379,6 @@ _ALWAYS_SHOWN_PAIRS = {
     # the sole "trend regime change" voice and takes its Alerts-page slot. VMVTREG
     # alerts still store but no longer surface here.
     ("TRC", "MNQ"),
-    # CONF — native confluence engine advisory alerts (publish_event=False, never
-    # qualifies). Always shown so the operator sees A+ setups regardless of profile.
-    ("CONF", "MES"),
-    ("CONF", "MNQ"),
 }
 
 
@@ -402,6 +398,12 @@ async def get_alerts(
     ),
     hours_filter: Literal["rth", "extended", "all"] = Query(
         default="all", description="Filter by trading hours: rth, extended, or all"
+    ),
+    native: bool = Query(
+        default=False,
+        description="When true, return ONLY Keryx-native advisory alerts (CONF, scenario) "
+        "for the Native Alerts feed, profile-independent. When false (TV Alerts feed), "
+        "native sources are excluded.",
     ),
     exclude_backtest: bool = Query(
         default=True,
@@ -429,6 +431,19 @@ async def get_alerts(
             offset=offset,
         )
         items = [_format_level_alert(dict(a)) for a in level_alerts]
+    elif native:
+        # Native Alerts feed: only Keryx-generated advisory sources, independent of
+        # any trading profile (they're in none). No backtest split — native alerts
+        # are live-only advisories.
+        trade_alerts = await repos.alerts.get_trade_alerts(
+            start_date=parsed_start,
+            end_date=parsed_end,
+            limit=limit,
+            offset=offset,
+            hours_filter=hours_filter,
+            native_mode="only",
+        )
+        items = [_format_trade_alert(dict(a)) for a in trade_alerts]
     else:
         # Resolve source+ticker filter from profile settings
         pairs, source_filter = await _resolve_source_filter(
@@ -460,6 +475,7 @@ async def get_alerts(
             source_ticker_pairs=pairs,
             hours_filter=hours_filter,
             backtest_run_id=resolved_run_id,
+            native_mode="exclude",
         )
         items = [_format_trade_alert(dict(a)) for a in trade_alerts]
 

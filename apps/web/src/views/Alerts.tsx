@@ -24,9 +24,6 @@ const TRADE_OPENING_SOURCES = new Set([
   'EMATAG',
   'WYCKSWP',
   'QM',
-  // CONF — advisory confluence heads-up (never trades), but the operator wants it
-  // visible under "Show Trade Alerts Only" (display-only inclusion).
-  'CONF',
 ])
 
 export function Alerts() {

@@ -24,12 +24,13 @@ from typing import Callable, Optional, cast
 
 import asyncpg
 
-from constants.levels import CONFLUENCE_COMPUTED_MAS, ComputedMaSpec
+from constants.levels import CONFLUENCE_COMPUTED_MAS, LEVEL_DEFAULT_WEIGHTS, ComputedMaSpec
 from constants.market import TIMEZONE_PT
 from events.types import PriceUpdatedEvent
 from repositories.directional_states import DirectionalStateRepository
 from repositories.levels import LevelRepository
 from repositories.system_settings import SystemSettingsRepository
+from repositories.zones import ZoneRepository
 from schemas.alerts import TradeAlertRequest
 from schemas.confluence import ConfluenceConfig
 from services.alerts.trade_alert_service import TradeAlertService
@@ -38,7 +39,7 @@ from services.price_fetch_service import PriceFetchService
 from utils.indicators import build_candles_from_ticks, compute_ema, compute_sma
 from utils.instruments import point_scale
 from utils.logger import log_error, log_info
-from utils.ticker import normalize_ticker
+from utils.ticker import native_ticker_allowed, normalize_ticker
 from utils.time import to_pt, today_pt
 
 # Dynamic sources move every bar — a stale one votes nothing (max-age gate).
@@ -52,6 +53,7 @@ _GRADE_RANK = {"B": 0, "B+": 1, "A": 2, "A+": 3}
 # never TradingView-sourced, never in the levels table. Warmup pulls enough history to
 # seed the longest MA; slope is the MA delta over _IMA_SLOPE_LOOKBACK completed bars.
 _IMA_SOURCE = "IMA"
+_FVG_SOURCE = "FVG"
 _IMA_WARMUP_DAYS = 10  # matches the FVGREV trend-filter floor; one-time per ticker
 _IMA_SLOPE_LOOKBACK = 3  # bars back for the slope delta (tune when weighting lands)
 _IMA_CLOSES_MARGIN = 30  # keep this many completed bars beyond `period`
@@ -160,13 +162,19 @@ _ANCHOR_TO_REGISTRY = {
 
 
 def _canonical_level_name(src: str, raw_name: str) -> str:
-    """Map a stored level's raw `name` to its LEVEL_SOURCES registry key, so per-level
-    enable/disable is checked at anchor granularity. Identity for static sources; RVW band
-    variants (rvw_d_u1, rvw_dalt…) collapse to their anchor (rvw_d)."""
+    """Map a stored level's raw `name` to its LEVEL_SOURCES registry key, so the per-level weight
+    is looked up at BAND granularity (centerline + each ±1σ band are distinct votes). Identity for
+    static sources. RVW: fold the 15:00 alt-daily into the daily family, keeping the band suffix —
+    rvw_dalt→rvw_d, rvw_dalt_u1→rvw_d_u1, rvw_w_l1→rvw_w_l1."""
     if src == "RVW":
         anchor = _rvw_anchor(raw_name)
         if anchor is not None:
-            return _ANCHOR_TO_REGISTRY.get(anchor, raw_name)
+            reg = _ANCHOR_TO_REGISTRY.get(anchor, raw_name)
+            if raw_name.endswith("_u1"):
+                return f"{reg}_u1"
+            if raw_name.endswith("_l1"):
+                return f"{reg}_l1"
+            return reg
     return raw_name
 
 
@@ -176,33 +184,34 @@ def _dedup_rvw_levels(
     cluster_pts: float,
     in_alt_window: bool,
 ) -> list[tuple[str, str, float]]:
-    """Reduce raw RVW level rows (name_key, display, price) to one representative per
-    VWAP anchor, then merge anchors that overlap in price. Returns (registry_name, display,
-    price) survivors — the registry name (rvw_d/w/m/q/y) drives the per-level weight lookup.
-    See plans/confluence-vwap-dedup-and-daily-anchor-swap.md.
+    """Resolve raw RVW level rows (name_key, display, price) to scoreable levels. Maps each to its
+    band-distinct registry name (rvw_d / rvw_d_u1 / rvw_d_l1 / …) so the centerline and each ±1σ
+    band vote at their OWN weight, then price-clusters within cluster_pts (keeping nearest to
+    price). A σ band well clear of its centerline stays an independent vote; a tight band, or a
+    post-reset weekly≈daily overlap, collapses to one. Returns (registry_name, display, price),
+    nearest-first. See plans/confluence-vwap-dedup-and-daily-anchor-swap.md +
+    plans/confluence-catalog-reorg.md.
 
-    - Time-swap: during 21:00–00:00 PT the freshly-reset 21:00 daily (rvw_d*) is dropped
-      for the mature 15:00-anchored daily (rvw_dalt*); outside the window, the reverse.
-      Both share the "daily" anchor, so only one survives regardless.
-    - Per-anchor: keep the level nearest to price (its side sets the vote).
-    - Overlap: greedily merge anchor reps within cluster_pts, keeping nearest to price.
+    - Time-swap: during 21:00–00:00 PT the freshly-reset 21:00 daily (rvw_d*) is dropped for the
+      mature 15:00-anchored daily (rvw_dalt*); outside the window, the reverse. Both fold into the
+      same rvw_d* registry names, so only one daily family survives.
+    - Per registry name: keep the level nearest to price.
+    - Overlap: greedily merge reps within cluster_pts, keeping nearest to price.
     """
-    best_per_anchor: dict[str, tuple[str, float]] = {}
+    seen: dict[str, tuple[str, float]] = {}
     for name_key, display, lvl_price in rvw_rows:
         anchor = _rvw_anchor(name_key)
         if anchor is None:
             continue
         if anchor == "daily" and name_key.startswith("rvw_dalt") != in_alt_window:
             continue
-        cur = best_per_anchor.get(anchor)
+        reg = _canonical_level_name("RVW", name_key)
+        cur = seen.get(reg)
         if cur is None or abs(lvl_price - price) < abs(cur[1] - price):
-            best_per_anchor[anchor] = (display, lvl_price)
+            seen[reg] = (display, lvl_price)
 
     reps = sorted(
-        (
-            (_ANCHOR_TO_REGISTRY.get(anchor, anchor), display, lvl_price)
-            for anchor, (display, lvl_price) in best_per_anchor.items()
-        ),
+        ((reg, display, lvl_price) for reg, (display, lvl_price) in seen.items()),
         key=lambda ndp: ndp[2],
     )
     if cluster_pts <= 0 or len(reps) <= 1:
@@ -233,15 +242,16 @@ class ScoredLevel:
 
 
 def _slope_factor(slope: float, side: int, cfg: ConfluenceConfig) -> float:
-    """Continuous multiplier on a level's contribution from its slope RELATIVE to the side it
-    votes. aligned = slope × side: >0 converging (MA moving into price) amplifies up to
-    slope_max_factor, ≈0 flat = 1.0, <0 diverging attenuates toward 0. A slow MA's slope is a
-    trustworthy direction signal, so the ramp is gentle and bounded."""
+    """Signed directional multiplier on a level's contribution from its slope RELATIVE to the
+    side it votes. aligned = slope × side (pts/bar): >0 the level slopes WITH its vote (rising
+    support / falling resistance) → reinforces; <0 it slopes against → undermines. Returns
+    1 + clamp(aligned / slope_scale_pts, −1, +1) ∈ [0, 2]: a steep opposing slope negates the
+    vote (→0), a steep aligned slope doubles it (→2), flat = 1. slope_deadband_pts guards noise."""
     aligned = slope * side
     if abs(aligned) <= cfg.slope_deadband_pts:
         return 1.0
     excess = aligned - (cfg.slope_deadband_pts if aligned > 0 else -cfg.slope_deadband_pts)
-    return max(0.0, min(cfg.slope_max_factor, 1.0 + excess / cfg.slope_scale_pts))
+    return 1.0 + max(-1.0, min(1.0, excess / cfg.slope_scale_pts))
 
 
 def _side_and_factor(
@@ -250,11 +260,7 @@ def _side_and_factor(
     """A level's approach side (below price → +1 long, above → −1 short, at → 0) and its slope
     multiplier — the single rule shared by the scorer and the payload's weight annotation."""
     side = 1 if lvl_price < price else (-1 if lvl_price > price else 0)
-    factor = (
-        _slope_factor(slope, side, cfg)
-        if cfg.use_slope_weighting and slope is not None and side != 0
-        else 1.0
-    )
+    factor = _slope_factor(slope, side, cfg) if slope is not None and side != 0 else 1.0
     return side, factor
 
 
@@ -274,9 +280,50 @@ class NamedLevel:
 
 
 def _level_weight(cfg: ConfluenceConfig, source: str, name: str) -> float:
-    """Operator's per-level weight override (registry name → weight); absent = 1.0."""
+    """Effective per-level weight: the operator's override if set, else the registry default
+    (LEVEL_DEFAULT_WEIGHTS, else 1.0). Weight 0 casts the level out — callers skip it."""
     grp = cfg.sources.get(source)
-    return grp.weights.get(name, 1.0) if grp else 1.0
+    if grp is not None and name in grp.weights:
+        return grp.weights[name]
+    return LEVEL_DEFAULT_WEIGHTS.get(name, 1.0)
+
+
+def _fvg_edges(
+    zones: list[tuple[str, float, float, float]],
+    price: float,
+    proximity: float,
+    w_demand: float,
+    w_supply: float,
+) -> tuple[Optional[float], Optional[float]]:
+    """From active FVG zones (name, top, bottom, health), the nearest demand (upper edge ≤ price)
+    and supply (lower edge ≥ price) edges within proximity. Each edge is shifted inward by
+    penetration (damage = 1 − health): demand = top − damage×depth, supply = bottom + damage×depth
+    — the 'current, not original' boundary. A 0 weight skips that side. Returns (demand_edge,
+    supply_edge); either None if no qualifying zone."""
+    demand_edge: Optional[float] = None
+    supply_edge: Optional[float] = None
+    for name, top, bottom, health in zones:
+        depth = top - bottom
+        if depth < 0:
+            continue
+        damage = 1.0 - health
+        if name == "demand" and w_demand != 0:
+            edge = top - damage * depth
+            if (
+                edge <= price
+                and price - edge <= proximity
+                and (demand_edge is None or edge > demand_edge)
+            ):
+                demand_edge = edge
+        elif name == "supply" and w_supply != 0:
+            edge = bottom + damage * depth
+            if (
+                edge >= price
+                and edge - price <= proximity
+                and (supply_edge is None or edge < supply_edge)
+            ):
+                supply_edge = edge
+    return demand_edge, supply_edge
 
 
 @dataclass
@@ -474,26 +521,50 @@ class ConfluenceDetectorSubscriber:
         cfg: ConfluenceConfig,
         price: float,
         proximity: float,
-        enabled_sources: set[str],
     ) -> None:
-        if _IMA_SOURCE not in enabled_sources:
-            return
-        grp = cfg.sources.get(_IMA_SOURCE)
-        disabled = grp.disabled_levels if grp else []
         for spec in CONFLUENCE_COMPUTED_MAS:
             tr = st.ima.get(spec.name)
-            if tr is None or tr.value is None or spec.name in disabled:
+            if tr is None or tr.value is None:
+                continue
+            weight = _level_weight(cfg, _IMA_SOURCE, spec.name)
+            if weight == 0:
                 continue
             if abs(tr.value - price) <= proximity:
-                named.append(
-                    NamedLevel(
-                        _IMA_SOURCE,
-                        spec.display,
-                        tr.value,
-                        _level_weight(cfg, _IMA_SOURCE, spec.name),
-                        tr.slope,
-                    )
-                )
+                named.append(NamedLevel(_IMA_SOURCE, spec.display, tr.value, weight, tr.slope))
+
+    async def _append_fvg_levels(
+        self,
+        named: list[NamedLevel],
+        cfg: ConfluenceConfig,
+        ticker: str,
+        price: float,
+        proximity: float,
+        pool: asyncpg.Pool,
+    ) -> None:
+        """Append the nearest active FVG on each approach side as a computed level. A demand zone
+        (support below price) votes long off its dynamic UPPER edge; a supply zone (resistance
+        above) votes short off its dynamic LOWER edge. The edge tracks penetration via zone health
+        — top − (1−health)×depth for demand, bottom + (1−health)×depth for supply, the 'current,
+        not original' boundary — but health does NOT scale the weight. Read live from the `zones`
+        table (never a TradingView level row)."""
+        w_demand = _level_weight(cfg, _FVG_SOURCE, "demand")
+        w_supply = _level_weight(cfg, _FVG_SOURCE, "supply")
+        if w_demand == 0 and w_supply == 0:
+            return
+        zones = [
+            (
+                str(z["zone_type"] or "").lower(),
+                float(z["top"]),
+                float(z["bottom"]),
+                float(z["health"]),
+            )
+            for z in await ZoneRepository(pool).get_current_zones(ticker)
+        ]
+        demand_edge, supply_edge = _fvg_edges(zones, price, proximity, w_demand, w_supply)
+        if demand_edge is not None:
+            named.append(NamedLevel(_FVG_SOURCE, "Demand Zone", demand_edge, w_demand))
+        if supply_edge is not None:
+            named.append(NamedLevel(_FVG_SOURCE, "Supply Zone", supply_edge, w_supply))
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
         # Live only — backtests replay PriceUpdatedEvent but have no level/price feed
@@ -509,19 +580,19 @@ class ConfluenceDetectorSubscriber:
 
         try:
             cfg = await self._refresh_cfg(pool)
-            if cfg is None or not cfg.enabled:
-                self._note_config("no config loaded" if cfg is None else "disabled")
+            if cfg is None:
+                self._note_config("no config loaded")
                 return
-            # Only build the multi-field enabled note when the config object actually
-            # changed — within the 30s cache TTL it's the same instance every tick.
+            # Only build the multi-field note when the config object actually changed —
+            # within the 30s cache TTL it's the same instance every tick.
             if cfg is not self._noted_cfg:
                 self._noted_cfg = cfg
                 self._note_config(
-                    f"enabled ticker={cfg.ticker} prox={cfg.proximity_pts}pt "
+                    f"active ticker={cfg.ticker} prox={cfg.proximity_pts}pt "
                     f"min_grade={cfg.min_grade} dir={cfg.alert_dir} "
                     f"rsi={cfg.use_rsi_overlay} trc={cfg.use_trc_overlay}"
                 )
-            if normalize_ticker(cfg.ticker) != ticker:
+            if not native_ticker_allowed(cfg.ticker, ticker):
                 return
 
             st = self._state.get(ticker)
@@ -531,15 +602,8 @@ class ConfluenceDetectorSubscriber:
 
             # The intraday MAs are accumulated one close per completed bar, so their series
             # must see EVERY tick — maintain them before the scoring throttle (cheap after
-            # the one-time warmup). Skipped entirely when the IMA group is disabled: no warmup
-            # fetch, no per-bar recompute for votes nobody scores; a re-enable re-seeds fresh
-            # (state cleared) rather than resuming with a gap of missed bars.
-            ima_grp = cfg.sources.get(_IMA_SOURCE)
-            if ima_grp is None or ima_grp.enabled:
-                await self._maintain_intraday_mas(st, ticker, pool, event)
-            elif st.ima_seeded:
-                st.ima = {}
-                st.ima_seeded = False
+            # the one-time warmup). Per-level opt-out is handled at scoring time.
+            await self._maintain_intraday_mas(st, ticker, pool, event)
 
             # Throttle only the DB-querying scoring eval to once per _EVAL_INTERVAL_S.
             mono = time.monotonic()
@@ -552,7 +616,9 @@ class ConfluenceDetectorSubscriber:
             proximity = cfg.proximity_pts * scale
             cooldown = cfg.cooldown_pts * scale
 
-            enabled_sources = {src for src, grp in cfg.sources.items() if grp.enabled}
+            # The known confluence sources — a DB level row from any other source is ignored;
+            # a known source's individual level is silenced by a 0 weight (checked below).
+            confluence_sources = set(cfg.sources)
 
             level_repo = LevelRepository(pool)
             near = await level_repo.get_levels_near_price(ticker, event.price, proximity)
@@ -562,11 +628,12 @@ class ConfluenceDetectorSubscriber:
             rvw_rows: list[tuple[str, str, float]] = []
             for row in near:
                 src = (row.get("source") or "").upper()
-                if src not in enabled_sources:
+                if src not in confluence_sources:
                     continue
                 raw_name = str(row.get("name") or "")
                 canonical = _canonical_level_name(src, raw_name)
-                if canonical in cfg.sources[src].disabled_levels:
+                weight = _level_weight(cfg, src, canonical)
+                if weight == 0:
                     continue
                 if src in _DYNAMIC_SOURCES:
                     created = row.get("timestamp")
@@ -579,11 +646,7 @@ class ConfluenceDetectorSubscriber:
                 if src == "RVW":
                     rvw_rows.append((raw_name, str(label), float(row["price"])))
                 else:
-                    named.append(
-                        NamedLevel(
-                            src, str(label), float(row["price"]), _level_weight(cfg, src, canonical)
-                        )
-                    )
+                    named.append(NamedLevel(src, str(label), float(row["price"]), weight))
 
             # RVW anchors are collapsed to one level each (nearest to price) and overlapping
             # anchors merged, so no single VWAP — or a stack of post-reset overlaps — dominates
@@ -597,9 +660,10 @@ class ConfluenceDetectorSubscriber:
                 ):
                     named.append(NamedLevel("RVW", lbl, px, _level_weight(cfg, "RVW", name_key)))
 
-            # Natively-computed intraday MAs (IMA) within proximity — honoring the IMA source
-            # enable + per-level toggles. Their slope multiplies the vote when use_slope_weighting.
-            self._append_intraday_mas(named, st, cfg, event.price, proximity, enabled_sources)
+            # Natively-computed intraday MAs (IMA) within proximity — skipping any zero-weighted
+            # level. Their slope multiplies the vote (signed slope weighting, always on).
+            self._append_intraday_mas(named, st, cfg, event.price, proximity)
+            await self._append_fvg_levels(named, cfg, ticker, event.price, proximity, pool)
 
             rsi_dir = 0
             trc_dir = 0
@@ -721,16 +785,19 @@ class ConfluenceDetectorSubscriber:
         return " | IMA " + " ".join(parts) if parts else ""
 
     @staticmethod
-    def _weight_tag(lvl: NamedLevel, price: float, cfg: ConfluenceConfig) -> str:
-        """A ` w2×sf1.3`-style annotation when a level's weight ≠ 1 or its slope factor is
-        active — so the card shows why it counted more/less. Empty for a plain unit level."""
-        _, factor = _side_and_factor(price, lvl.price, lvl.slope, cfg)
-        tag = ""
-        if abs(lvl.weight - 1.0) > 1e-9:
-            tag += f" w{lvl.weight:g}"
-        if abs(factor - 1.0) > 1e-9:
-            tag += f"×sf{factor:.2f}"
-        return tag
+    def _level_points(
+        lvl: NamedLevel, price: float, cfg: ConfluenceConfig
+    ) -> tuple[int, float, str]:
+        """The level's approach side, its signed contribution (weight × side × slope_factor), and a
+        compact slope note (↑/↓ when slope weighting bent the factor) — so the card shows each
+        level's actual points and WHY it counted more/less. This is the per-level (uncapped) share;
+        the trailing Σ segment carries the per-source capped truth."""
+        side, factor = _side_and_factor(price, lvl.price, lvl.slope, cfg)
+        pts = lvl.weight * side * factor
+        note = ""
+        if lvl.slope is not None and abs(factor - 1.0) > 1e-9:
+            note = " ↑" if lvl.slope > 0 else " ↓"
+        return side, pts, note
 
     async def _fire(
         self,
@@ -758,15 +825,12 @@ class ConfluenceDetectorSubscriber:
         spoken_names: list[str] = []
         seen: set[str] = set()
         for lvl in named:
-            on_side = (score.setup_dir == 1 and lvl.price < event.price) or (
-                score.setup_dir == -1 and lvl.price > event.price
-            )
-            if on_side and lvl.label not in seen:
-                seen.add(lvl.label)
-                pairs.append(
-                    f"{lvl.label}:{lvl.price:.2f} ({lvl.source}{self._weight_tag(lvl, event.price, cfg)})"
-                )
-                spoken_names.append(lvl.label)
+            side, pts, note = self._level_points(lvl, event.price, cfg)
+            if side != score.setup_dir or lvl.label in seen:
+                continue
+            seen.add(lvl.label)
+            pairs.append(f"{lvl.label}:{lvl.price:.2f} ({lvl.source} {pts:+.2g}{note})")
+            spoken_names.append(lvl.label)
         if score.rsi_signed == 1:
             pairs.append(f"Adaptive RSI:{'bull' if score.setup_dir == 1 else 'bear'}")
             spoken_names.append("Adaptive RSI")
@@ -837,6 +901,19 @@ class ConfluenceDetectorSubscriber:
 
         await send_event_push(
             "trade_alerts.conf", f"{root} {score.grade} {score.dir_word} confluence", spoken
+        )
+
+        from services.native_alert_broadcast import broadcast_native_alert
+
+        await broadcast_native_alert(
+            alert_id=alert_id,
+            ticker=ticker,
+            source="CONF",
+            price=event.price,
+            message=message,
+            icons="🧩",
+            direction=direction,
+            timestamp=event.timestamp,
         )
 
         log_info(

@@ -33,12 +33,20 @@ export function InfoTip(
 }
 
 export function Section(
-  { title, action, children, collapsible, defaultOpen = true }: {
+  {
+    title,
+    action,
+    children,
+    collapsible,
+    defaultOpen = true,
+    titleClassName = 'text-lg font-semibold',
+  }: {
     title: string
     action?: React.ReactNode
     children: React.ReactNode
     collapsible?: boolean
     defaultOpen?: boolean
+    titleClassName?: string
   },
 ) {
   const [open, setOpen] = useState(defaultOpen)
@@ -50,13 +58,13 @@ export function Section(
             <button
               type='button'
               onClick={() => setOpen((o) => !o)}
-              className='flex items-center gap-2 text-lg font-semibold hover:text-foreground/80 cursor-pointer'
+              className={`flex items-center gap-2 ${titleClassName} hover:text-foreground/80 cursor-pointer`}
             >
               <ChevronDown size={18} className={open ? '' : '-rotate-90'} />
               {title}
             </button>
           )
-          : <h3 className='text-lg font-semibold'>{title}</h3>}
+          : <h3 className={titleClassName}>{title}</h3>}
         {action}
       </div>
       {(!collapsible || open) && children}

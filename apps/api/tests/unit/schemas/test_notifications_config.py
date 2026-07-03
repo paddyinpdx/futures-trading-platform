@@ -45,9 +45,9 @@ def test_event_for_source_lowercases():
 
 def test_defaults_preserve_behavior():
     cfg = default_notifications_config()
-    # trade-alert + lifecycle + market + 38 level-cross events (9 KDL/VPL + 21 MA/VWAP
-    # + 8 VPL session/prior/HVN-LVN).
-    assert len(cfg.events) == len(EVENT_DEFAULTS) == 60
+    # trade-alert (incl. native_alerts scenario) + lifecycle + market + 38 level-cross
+    # events (9 KDL/VPL + 21 MA/VWAP + 8 VPL session/prior/HVN-LVN).
+    assert len(cfg.events) == len(EVENT_DEFAULTS) == 61
     # WYCKSWP is TTS-only by design (no push).
     assert cfg.events["trade_alerts.wyckswp"].tts is True
     assert cfg.events["trade_alerts.wyckswp"].push is False
@@ -73,9 +73,13 @@ def test_extra_keys_rejected():
         NotificationsConfig.model_validate({"nope": 1})
 
 
-def test_confluence_config_strips_removed_push_mode():
-    # A stored confluence_config from before the seam split still carries push_mode;
-    # extra="forbid" would 422 without the strip validator.
-    cc = ConfluenceConfig.model_validate({"enabled": True, "ticker": "MNQ", "push_mode": "P2"})
-    assert cc.enabled is True
+def test_confluence_config_strips_removed_keys():
+    # A stored confluence_config from before the various seam changes still carries the removed
+    # push_mode / enabled / slope_max_factor; extra="forbid" would 422 without the strip validator.
+    cc = ConfluenceConfig.model_validate(
+        {"enabled": True, "ticker": "MNQ", "push_mode": "P2", "slope_max_factor": 2.0}
+    )
+    assert cc.ticker == "MNQ"
     assert not hasattr(cc, "push_mode")
+    assert not hasattr(cc, "enabled")
+    assert not hasattr(cc, "slope_max_factor")

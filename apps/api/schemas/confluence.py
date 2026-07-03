@@ -30,21 +30,18 @@ _LEGACY_SOURCE_FIELDS = {
 
 
 class LevelSourceConfig(BaseModel):
-    """One level-source group: a master enable, per-level opt-outs, and per-level weight
-    overrides. A level name absent from `disabled_levels` is enabled; absent from `weights`
-    carries weight 1.0 — so newly-registered levels default on at unit weight without a config
-    migration. Level names are the registry keys (prior_rth_high, c_poc, rvw_d, 1m200SMA…)."""
+    """One level-source group: per-level weight overrides only (registry name → weight). A level
+    absent from `weights` carries its registry default (LEVEL_DEFAULT_WEIGHTS, else 1.0) — so a
+    newly-registered level participates without a config migration. **Weight 0 casts the level
+    out (no vote)** — there is no separate enable flag; the weight IS the on/off. Level names are
+    the registry keys (prior_rth_high, c_poc, rvw_d_u1, supply, 1m200SMA…)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = Field(True, description="Master toggle for the whole source group.")
-    disabled_levels: list[str] = Field(
-        default_factory=list, description="Registry level names excluded from confluence."
-    )
     weights: dict[str, float] = Field(
         default_factory=dict,
-        description="Per-level importance overrides (registry name → weight). Absent = 1.0. "
-        "A level's confluence contribution is weight × side × slope_factor.",
+        description="Per-level importance overrides (registry name → weight). Absent = registry "
+        "default. 0 = disabled. Contribution is weight × side × slope_factor.",
     )
 
 
@@ -53,8 +50,9 @@ class ConfluenceConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    enabled: bool = Field(False, description="Master switch for the confluence engine.")
-    ticker: str = Field("MNQ", description="Ticker to evaluate confluence on (e.g. MNQ, MES).")
+    ticker: str = Field(
+        "both", description="Ticker(s) to evaluate confluence on: MES, MNQ, or both."
+    )
 
     proximity_pts: float = Field(
         15.0,
@@ -87,7 +85,7 @@ class ConfluenceConfig(BaseModel):
     grade_bplus: float = Field(3.0, gt=0, description="Weighted total for a B+ grade.")
     grade_a: float = Field(4.0, gt=0, description="Weighted total for an A grade.")
     grade_aplus: float = Field(5.0, gt=0, description="Weighted total for an A+ grade.")
-    min_grade: GradeLabel = Field("B+", description="Only alert at this grade or better.")
+    min_grade: GradeLabel = Field("A", description="Only alert at this grade or better.")
     alert_dir: AlertDirection = Field("Both", description="Which directional setups to alert on.")
     require_vwap_for_grade: bool = Field(
         True,
@@ -110,14 +108,11 @@ class ConfluenceConfig(BaseModel):
         description="Treat an RSIDIR/TRCDIR read older than this (min) as neutral.",
     )
 
-    # Slope weighting (applies only to levels that carry a slope — today the natively-computed
-    # intraday MAs). A level's slope, relative to the side it votes, multiplies its contribution:
-    # converging amplifies (up to slope_max_factor), flat = 1, diverging attenuates toward 0.
-    # Defaults are neutral (off) — calibrate slope_scale_pts against the logged live slopes first.
-    use_slope_weighting: bool = Field(
-        False,
-        description="Multiply a level's vote by its slope factor (converging/flat/diverging).",
-    )
+    # Slope weighting is ALWAYS ON (no toggle) and applies to levels that carry a slope — the
+    # natively-computed intraday MAs (and the RVW levels once their slope tracker lands). A level's
+    # slope, RELATIVE to the side it votes, is a signed multiplier: aligned (with the vote)
+    # reinforces up to 2×, flat = 1×, against attenuates toward 0 (a steep opposing slope negates
+    # the vote). Calibrate slope_scale_pts against the logged live slopes.
     slope_deadband_pts: float = Field(
         0.0,
         ge=0,
@@ -126,11 +121,9 @@ class ConfluenceConfig(BaseModel):
     slope_scale_pts: float = Field(
         3.0,
         gt=0,
-        description="Aligned slope (pts/bar) beyond the deadband that shifts the factor by 1.0. "
-        "Smaller = slope bites harder. Calibrate against the '| IMA …(slope±)' heartbeat.",
-    )
-    slope_max_factor: float = Field(
-        2.0, ge=1, description="Ceiling on the converging-slope amplification (floor is 0)."
+        description="Aligned slope (pts/bar) beyond the deadband that shifts the factor by 1.0 "
+        "(clamped to ±1 → factor 0…2). Smaller = slope bites harder. Calibrate against the "
+        "'| IMA …(slope±)' heartbeat.",
     )
 
     @model_validator(mode="before")
@@ -141,7 +134,14 @@ class ConfluenceConfig(BaseModel):
         # push_mode moved to the Notifications tab (trade_alerts.conf) — drop it from
         # stored configs so extra="forbid" doesn't 422 (or silently reset to defaults).
         data.pop("push_mode", None)
-        # Old flat sources ({"vpl": true, ...}) → per-group ({"VPL": {enabled, disabled_levels}}).
+        # The master enable was removed — the confluence engine is always on. Drop a
+        # stored `enabled` so old blobs don't 422 under extra="forbid".
+        data.pop("enabled", None)
+        # slope_max_factor retired (the signed slope factor is fixed to ±1 → 0…2) and slope
+        # weighting is now always-on (no use_slope_weighting toggle). Strip both.
+        data.pop("slope_max_factor", None)
+        data.pop("use_slope_weighting", None)
+        # Old flat sources ({"vpl": true, ...}) → per-group ({"VPL": {weights: {}}}).
         # Detected by any legacy lowercase field key; the migrated blob is re-saved on next write.
         sources = data.get("sources")
         if isinstance(sources, dict) and any(k in _LEGACY_SOURCE_FIELDS for k in sources):
@@ -150,15 +150,30 @@ class ConfluenceConfig(BaseModel):
                 token = _LEGACY_SOURCE_FIELDS.get(old_key)
                 if token is None or not isinstance(enabled, bool):
                     continue
-                migrated.setdefault(token, {"enabled": enabled, "disabled_levels": []})
+                migrated.setdefault(token, {"weights": {}})
             data["sources"] = migrated
+        elif isinstance(sources, dict):
+            for grp in sources.values():
+                if not isinstance(grp, dict):
+                    continue
+                # The removed per-group enable — strip so old blobs don't 422 under extra="forbid".
+                grp.pop("enabled", None)
+                # `disabled_levels` retired: a disabled level is now weight 0. Fold any stored
+                # names into the weights map (without clobbering an explicit weight already set).
+                disabled = grp.pop("disabled_levels", None)
+                if isinstance(disabled, list) and disabled:
+                    weights = grp.setdefault("weights", {})
+                    if isinstance(weights, dict):
+                        for name in disabled:
+                            if isinstance(name, str):
+                                weights.setdefault(name, 0.0)
         return data
 
     @model_validator(mode="after")
     def _backfill_missing_sources(self) -> "ConfluenceConfig":
-        # Any known source absent from a stored blob defaults to enabled — so a newly-added
-        # source (e.g. the computed IMA group) is on for pre-existing configs without a
-        # migration, and "absent" never silently means "disabled."
+        # Any known source absent from a stored blob defaults to active (all its levels on) —
+        # so a newly-added source (e.g. the computed IMA group) participates for pre-existing
+        # configs without a migration, and "absent" never silently means "disabled."
         for src in all_confluence_sources():
             self.sources.setdefault(src, LevelSourceConfig())
         return self

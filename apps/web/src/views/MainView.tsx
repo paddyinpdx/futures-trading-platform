@@ -140,7 +140,7 @@ export function MainView() {
                   active={activeTab === 'native'}
                   onClick={() => setActiveTab('native')}
                 >
-                  Native Alerts
+                  Native Trade Alerts
                 </TabsTrigger>
                 <TabsTrigger
                   active={activeTab === 'notifications'}

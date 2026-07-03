@@ -676,17 +676,19 @@ async def _check_overlay_health(
 
     cfg = await load_confluence_config(repos.system_settings)
     used = {"RSIDIR": cfg.use_rsi_overlay, "TRCDIR": cfg.use_trc_overlay}
+    # The overlay feeds are per-ticker; when the detector runs "both", report MNQ's health.
+    overlay_ticker = "MNQ" if cfg.ticker.lower() == "both" else cfg.ticker
     now = now_pt()
 
     overlays: dict[str, DataHealthResponse] = {}
     warnings: list[str] = []
     for source, label in _OVERLAY_FEEDS:
-        row = await repos.directional_states.get(cfg.ticker, source)
+        row = await repos.directional_states.get(overlay_ticker, source)
         if row is None:
             overlays[source] = DataHealthResponse(
                 status="error", expected=[label], reason="No feed received"
             )
-            if cfg.enabled and used[source]:
+            if used[source]:
                 warnings.append(f"Overlay ({label}): no feed received")
             continue
 
