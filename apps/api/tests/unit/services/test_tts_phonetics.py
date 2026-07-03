@@ -34,3 +34,22 @@ def test_config_overrides_merge_over_defaults(monkeypatch):
     assert normalize_for_speech("CONF") == "confluence"  # new acronym added
     assert normalize_for_speech("POC") == "P O C"  # untouched default still present
     assert normalize_for_speech("close the gap") == "klohz the gapp"  # word override + add
+
+
+def test_double_quotes_spoken_as_quote_end_quote(monkeypatch):
+    monkeypatch.setattr(npmod, "_instance", None)
+    # Commas fence the span so Polly pauses around it.
+    assert normalize_for_speech('watch the "big level"') == "watch the, quote big level end quote"
+    assert (
+        normalize_for_speech('tap the "big level" then fade')
+        == "tap the, quote big level end quote, then fade"
+    )
+    # Multiple quoted spans in one message.
+    assert (
+        normalize_for_speech('the "high" then the "low"')
+        == "the, quote high end quote, then the, quote low end quote"
+    )
+    # A lone unmatched quote is left as-is (Polly speaks it silently anyway).
+    assert normalize_for_speech('a lone " mark') == 'a lone " mark'
+    # Single quotes / apostrophes are untouched.
+    assert normalize_for_speech("don't touch it") == "don't touch it"

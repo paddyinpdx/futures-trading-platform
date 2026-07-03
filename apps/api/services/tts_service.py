@@ -194,8 +194,16 @@ def normalize_for_speech(text: str) -> str:
     result = result.replace("->", " to ")
     result = result.replace("=>", " implies ")
 
-    # 12. CLEAN UP: Collapse multiple spaces
-    result = re.sub(r"\s+", " ", result).strip()
+    # 12. QUOTED SPANS: 'watch the "big level"' → 'watch the, quote big level end quote,'.
+    # Polly speaks plain text, so straight double quotes are otherwise silent — spoken
+    # aloud they'd be lost. Commas fence the span so Polly pauses around it. Only balanced
+    # straight-double-quote pairs are marked; a lone unmatched " stays silent. Single
+    # quotes are left alone (apostrophes/contractions).
+    result = re.sub(r'"([^"]+)"', r", quote \1 end quote, ", result)
+
+    # 13. CLEAN UP: drop space before the step-12 commas, collapse spaces, trim edge commas.
+    result = re.sub(r"\s+,", ",", result)
+    result = re.sub(r"\s+", " ", result).strip(" ,")
 
     return result
 
