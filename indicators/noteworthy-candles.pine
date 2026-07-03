@@ -2,7 +2,7 @@
 indicator("PB Noteworthy Candles", overlay=true, max_labels_count=500)
 
 import paddyinpdx/PBUtilsLib/50 as utils
-import paddyinpdx/PBSignalLib/8 as sig
+import paddyinpdx/PBSignalLib/7 as sig
 
 // ============================================================================
 // PURPOSE
