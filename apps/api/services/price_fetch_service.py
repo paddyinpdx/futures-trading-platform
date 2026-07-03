@@ -19,7 +19,8 @@ from typing import TYPE_CHECKING, Callable, Optional, cast
 
 from repositories.contract_rollovers import ContractRolloverRepository
 from repositories.prices import PriceRepository
-from utils.logger import log_info
+from utils.logger import log_info, log_warning
+from utils.time import today_pt
 
 if TYPE_CHECKING:
     import asyncpg
@@ -242,6 +243,25 @@ class PriceFetchService:
             return _offset_map_cache[ticker]
 
         roll_schedule = await self._load_roll_schedule(db_pool, ticker)
+
+        # Guard against the silent-underadjustment bug: a roll that has already
+        # happened but whose offset_points is NULL is dropped from the map below,
+        # which silently under-adjusts every contract before it (the 2026-07 MES
+        # Jun-15 incident). Future rolls with NULL are expected (not yet measured).
+        today = today_pt()
+        missing = [
+            r
+            for r in roll_schedule
+            if r["offset_points"] is None and cast(date, r["roll_date"]) <= today
+        ]
+        if missing:
+            earliest = min(cast(date, r["roll_date"]) for r in missing)
+            log_warning(
+                f"PriceFetchService: {ticker} has {len(missing)} past rollover(s) with NULL "
+                f"offset_points (earliest {earliest}). Continuous prices for contracts before the "
+                f"missing roll(s) are UNDER-ADJUSTED. Fix: "
+                f"python3 scripts/compute_roll_offsets.py --ticker {ticker}"
+            )
 
         contract_offsets: dict[str, float] = {}
         cumulative = 0.0
