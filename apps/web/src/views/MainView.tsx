@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react'
 import { Alerts } from './Alerts'
 import { Backtest } from './Backtest'
 import { Dashboard } from './Dashboard'
+import { NativeAlerts } from './NativeAlerts'
 import { Notifications } from './Notifications'
 import { TradingProfiles } from './TradingProfiles'
 
@@ -128,12 +129,18 @@ export function MainView() {
                   active={activeTab === 'alerts'}
                   onClick={() => setActiveTab('alerts')}
                 >
-                  Alerts
+                  TradingView Alerts
                   {todayAlertsCount > 0 && dateTitle === 'Today' && activeTab !== 'alerts' && (
                     <Badge className='ml-2 bg-red-600 text-white hover:bg-red-700'>
                       {todayAlertsCount}
                     </Badge>
                   )}
+                </TabsTrigger>
+                <TabsTrigger
+                  active={activeTab === 'native'}
+                  onClick={() => setActiveTab('native')}
+                >
+                  Native Alerts
                 </TabsTrigger>
                 <TabsTrigger
                   active={activeTab === 'notifications'}
@@ -184,6 +191,7 @@ export function MainView() {
 
       {activeTab === 'dashboard' && <Dashboard onEditPendingOrder={handleEditPendingOrder} />}
       {activeTab === 'alerts' && <Alerts />}
+      {activeTab === 'native' && <NativeAlerts />}
       {activeTab === 'backtest' && <Backtest />}
       {activeTab === 'notifications' && <Notifications />}
       {activeTab === 'profiles' && <TradingProfiles />}

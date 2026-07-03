@@ -11,6 +11,7 @@ import type {
   DataAvailabilityResponse,
   IndicatorsHealth,
   Level,
+  LevelCatalog,
   MarketStatus,
   NotificationsConfig,
   OrderCapacity,
@@ -536,6 +537,10 @@ class KeryxAPI {
       method: 'PUT',
       body: JSON.stringify(config),
     })
+  }
+
+  async getConfluenceLevelCatalog(): Promise<LevelCatalog> {
+    return this.request('/settings/confluence/levels-catalog')
   }
 
   async getCandles(ticker: string, date: string, interval = 5): Promise<Candle[]> {

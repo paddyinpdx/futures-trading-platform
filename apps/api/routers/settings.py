@@ -74,3 +74,25 @@ async def update_confluence_config(
     """Replace the confluence engine config. Body is the full validated object."""
     await save_confluence_config(repos.system_settings, config)
     return await load_confluence_config(repos.system_settings)
+
+
+@router.get("/confluence/levels-catalog")
+async def get_confluence_levels_catalog() -> list[dict[str, object]]:
+    """The static source→levels catalog (from the LEVEL_SOURCES registry + label maps) that
+    drives the per-level enable checkboxes on the Native Alerts → Confluences tab."""
+    from constants.levels import (
+        LEVEL_DISPLAY_LABELS,
+        SOURCE_GROUP_LABELS,
+        all_confluence_sources,
+    )
+
+    return [
+        {
+            "source": src,
+            "label": SOURCE_GROUP_LABELS.get(src, src),
+            "levels": [
+                {"name": name, "label": LEVEL_DISPLAY_LABELS.get(name, name)} for name in names
+            ],
+        }
+        for src, names in all_confluence_sources().items()
+    ]

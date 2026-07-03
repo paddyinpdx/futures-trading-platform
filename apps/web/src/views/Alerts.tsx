@@ -1,17 +1,15 @@
 import { api } from '@/api/client'
 import type { TradingProfile } from '@/api/types'
 import { AlertCard } from '@/components/alerts/AlertCard'
-import { ConfluenceSettingsDialog } from '@/components/alerts/ConfluenceSettingsDialog'
 import { UploadModal } from '@/components/common/UploadModal'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { formatDateForTitle } from '@/lib/utils'
 import { useAlertsFiltersStore } from '@/stores/useAlertsFiltersStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
-import { Settings, Upload, X } from 'lucide-react'
+import { Upload, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 // Sources kept visible under the "Show Trade Alerts Only" display filter. WYCKSWP
@@ -51,7 +49,6 @@ export function Alerts() {
   const defaultProfileSet = useRef(false)
 
   const [showTradeAlertsUpload, setShowTradeAlertsUpload] = useState(false)
-  const [showConfluenceSettings, setShowConfluenceSettings] = useState(false)
 
   // Load profiles on mount
   useEffect(() => {
@@ -106,16 +103,8 @@ export function Alerts() {
     <div className='space-y-6'>
       {/* Header */}
       <div className='flex items-center justify-between'>
-        <h2 className='text-2xl font-bold'>Trade Alerts for {formatDateForTitle(globalDate)}</h2>
+        <h2 className='text-2xl font-bold'>TradingView Alerts</h2>
         <div className='flex items-center gap-2'>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => setShowConfluenceSettings(true)}
-            title='Confluence detector settings'
-          >
-            <Settings className='w-4 h-4' />
-          </Button>
           <Button
             variant='outline'
             size='sm'
@@ -275,11 +264,6 @@ export function Alerts() {
           // Set the date picker to the start of the uploaded range
           setGlobalDate(dateRange.start)
         }}
-      />
-
-      <ConfluenceSettingsDialog
-        open={showConfluenceSettings}
-        onOpenChange={setShowConfluenceSettings}
       />
     </div>
   )

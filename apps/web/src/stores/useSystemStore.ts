@@ -6,6 +6,7 @@ import { create } from 'zustand'
 type TabType =
   | 'dashboard'
   | 'alerts'
+  | 'native'
   | 'notifications'
   | 'backtest'
   | 'profiles'

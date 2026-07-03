@@ -41,10 +41,11 @@ export type {
 export type {
   AlertsHealth,
   ConfluenceConfig,
-  ConfluenceSources,
   DataHealthCheck,
   IndicatorsHealth,
   IndicatorStatus,
+  LevelCatalog,
+  LevelSourceConfig,
   MarketStatus,
   OrderCapacity,
   SystemStatus,

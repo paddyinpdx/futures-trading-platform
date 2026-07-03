@@ -117,14 +117,20 @@ export interface IndicatorsHealth {
   indicators: IndicatorStatus[]
 }
 
-/** Which level sources feed the confluence engine. */
-export interface ConfluenceSources {
-  vpl: boolean
-  kdl: boolean
-  ma: boolean
-  rvw: boolean
-  '2dvw': boolean
+/** One level-source group: master enable + per-level opt-outs (absent name = enabled) +
+ * per-level weight overrides (registry name → weight; absent = 1.0). */
+export interface LevelSourceConfig {
+  enabled: boolean
+  disabled_levels: string[]
+  weights: Record<string, number>
 }
+
+/** GET /settings/confluence/levels-catalog — the static source→levels catalog for the UI. */
+export type LevelCatalog = Array<{
+  source: string
+  label: string
+  levels: Array<{ name: string; label: string }>
+}>
 
 /** GET/PUT /settings/confluence — native confluence engine config (advisory only). */
 export interface ConfluenceConfig {
@@ -133,7 +139,8 @@ export interface ConfluenceConfig {
   proximity_pts: number
   per_source_vote_cap: number
   dynamic_level_max_age_min: number
-  sources: ConfluenceSources
+  vwap_overlap_cluster_pts: number
+  sources: Record<string, LevelSourceConfig>
   grade_bplus: number
   grade_a: number
   grade_aplus: number
@@ -144,4 +151,8 @@ export interface ConfluenceConfig {
   use_rsi_overlay: boolean
   use_trc_overlay: boolean
   overlay_stale_min: number
+  use_slope_weighting: boolean
+  slope_deadband_pts: number
+  slope_scale_pts: number
+  slope_max_factor: number
 }
