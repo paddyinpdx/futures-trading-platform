@@ -176,6 +176,36 @@ def format_qm_for_push(
     return title, body
 
 
+# 3HL / 3LH (pivot-tracker.pine) — successive-pivot heads-up on the same TTS-only
+# companion path as WYCKSWP/QM. The source token IS the pattern; both share one
+# operator toggle. Speaks the payload LABEL ("3 higher lows") and pushes only for
+# the TFs the indicator flags (≥15m, metadata.push).
+def format_successive_pivots_for_tts(
+    ticker: str, direction: str | None, label: str, price: float | None
+) -> str:
+    """Spoken phrase for a 3HL/3LH run: direction + the payload LABEL + ticker +
+    price, e.g. "Bullish 3 higher lows at MNQ 20150." The price clause is dropped
+    when price is missing."""
+    dir_token = f"{direction} " if direction else ""
+    spoken = f"{dir_token}{label}".strip()
+    spoken = spoken[:1].upper() + spoken[1:]
+    price_clause = f" {int(price)}" if price is not None else ""
+    return f"{spoken} at {_spoken_ticker(ticker)}{price_clause}."
+
+
+def format_successive_pivots_for_push(
+    ticker: str, label: str, direction: str | None, tf: str | None, price: float | None
+) -> tuple[str, str]:
+    """(title, body) for a 3HL/3LH push. Title "{ticker} {label} ({TF}m)"; body
+    "{Direction} at {price}". Fired only for the TFs the indicator flags (≥15m)."""
+    title = f"{ticker} {label} ({tf}m)" if tf else f"{ticker} {label}"
+    dir_label = {"bullish": "Bullish", "bearish": "Bearish", "neutral": "Neutral"}.get(
+        direction or "", ""
+    )
+    price_clause = f" at {price:.2f}" if price is not None else ""
+    return title, f"{dir_label}{price_clause}".strip()
+
+
 _SOURCE_NAMES: dict[str, str] = {
     "FVGREV": "FVG reversal",
     "BBREV_CROSS": "B B reversal",

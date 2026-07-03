@@ -40,10 +40,14 @@ TRADE_ALERT_SOURCES: frozenset[str] = frozenset(
 # rationale as the TRADE_ALERT_SOURCES duplication above).
 #   WYCKSWP — wyckoff-spring-upthrust.pine spring/upthrust reversals (companion)
 #   QM      — quasimodo.pine over-and-under reversals (companion)
+#   3HL/3LH — pivot-tracker.pine successive-pivot runs (companion, multi-TF; the
+#             source token IS the pattern; both share one notification toggle)
 TTS_ONLY_DISPLAY_SOURCES: frozenset[str] = frozenset(
     {
         "WYCKSWP",
         "QM",
+        "3HL",
+        "3LH",
     }
 )
 

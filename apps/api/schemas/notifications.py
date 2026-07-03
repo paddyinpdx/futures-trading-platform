@@ -238,6 +238,10 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     # the higher timeframes (NWC ≥15m, WYCKSWP ≥1H) — so lower TFs stay TTS-only even
     # with the toggle on, and the toggle is the master kill-switch for all their pushes.
     "trade_alerts.nwc": _ON,
+    # 3HL + 3LH (successive-pivot runs) share ONE toggle (event_for_source maps both
+    # to this id). Mirrors NWC: push on by default, but the indicator only stamps a
+    # push token at ≥15m so lower TFs stay TTS-only.
+    "trade_alerts.successive_pivots": _ON,
     "trade_alerts.wyckswp": _ON,
     "trade_alerts.qm": _ON,
     "trade_alerts.lrctag": _ON,
@@ -319,7 +323,10 @@ def resolve_priority(priority: PushPriorityT) -> tuple[int, bool]:
 
 def event_for_source(source: str) -> str:
     """Resolve the trade-alert event id for a webhook source (NWC-style: one id per
-    source, formation rides in the payload)."""
+    source, formation rides in the payload). 3HL/3LH are two sources (the token IS
+    the pattern) but share ONE operator toggle."""
+    if source.upper() in ("3HL", "3LH"):
+        return "trade_alerts.successive_pivots"
     return f"trade_alerts.{source.lower()}"
 
 

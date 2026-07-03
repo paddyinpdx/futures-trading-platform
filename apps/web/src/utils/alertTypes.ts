@@ -34,6 +34,12 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   // direction-driven in getAlertTypeBadgeClasses: ↗️ long / ↘️ short. The ↗️
   // here is the fallback when direction is absent.
   QM: { textColor: 'text-amber-500', icon: '↗️', label: 'QM' },
+  // pivot-tracker.pine successive-pivot runs — companion (TTS/push only, never
+  // trades). Two sources, one per pattern (direction is fixed per source, so the
+  // icon lives here, not in getAlertTypeBadgeClasses): 3HL = higher-lows base
+  // (bullish), 3LH = lower-highs base (bearish).
+  '3HL': { textColor: 'text-green-400', icon: '📈', label: '3HL' },
+  '3LH': { textColor: 'text-red-400', icon: '📉', label: '3LH' },
   // Native confluence engine — advisory only (never trades). The badge label is
   // made dynamic ("CONF {grade}") in AlertCard from the alert grade; this is the
   // base label/icon. Direction tint comes from the bg as with the other sources.

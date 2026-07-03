@@ -53,6 +53,8 @@ from services.tts_service import announce, select_icons
 from utils.tts_formatters import (
     format_qm_for_push,
     format_qm_for_tts,
+    format_successive_pivots_for_push,
+    format_successive_pivots_for_tts,
     format_wyckswp_for_push,
     format_wyckswp_for_tts,
     qm_push_priority,
@@ -290,7 +292,7 @@ async def _handle_tts_only_display_alert(
     icons: str,
     db_pool,
 ) -> dict[str, object]:
-    """Companion-notification path for TTS_ONLY_DISPLAY_SOURCES (WYCKSWP, QM).
+    """Companion-notification path for TTS_ONLY_DISPLAY_SOURCES (WYCKSWP, QM, 3HL, 3LH).
 
     Stores the alert in trade_alerts for Alerts-page visibility but with
     ``publish_event=False`` — so it NEVER publishes TradeAlertStoredEvent and
@@ -300,8 +302,10 @@ async def _handle_tts_only_display_alert(
     TTS speaks (gated by the source's TTS pref + the night-time quiet window).
     Push is source-specific: QM fires a Pushover notification at a per-TF priority
     (5m/15m = P0, 30m/1H/4H = P1; the P1 highs bypass the quiet downgrade so a
-    high-timeframe reversal still buzzes the phone overnight). WYCKSWP is TTS-only
-    — no push (operator pref: too noisy as a TTS-aware companion source).
+    high-timeframe reversal still buzzes the phone overnight). WYCKSWP and 3HL/3LH
+    push only when the indicator flagged the alert for push (metadata.push, stamped
+    for WYCKSWP ≥1H / 3HL/3LH ≥15m) — a P1 buzz that bypasses the quiet downgrade.
+    3HL and 3LH are distinct sources but share one operator toggle (event_for_source).
     """
     from services.pushover_service import in_quiet_window, send_push
 
@@ -337,10 +341,10 @@ async def _handle_tts_only_display_alert(
     tf = cast(str | None, metadata.get("tf"))
     level = cast("float | None", metadata.get("level"))
 
-    # Per-source handling for the companion reversals on this path. Both speak via
-    # TTS; both can push — QM at a per-TF priority, WYCKSWP only when the indicator
-    # flagged the alert for push (metadata.push, stamped for TF ≥ 1H). push_title stays
-    # None otherwise. A 3rd companion source would justify a source→handler dispatch map.
+    # Per-source handling for the companion reversals on this path. All speak via
+    # TTS; each can push — QM at a per-TF priority, WYCKSWP/3HL/3LH only when the
+    # indicator flagged the alert for push (metadata.push, stamped for the higher TFs:
+    # WYCKSWP ≥1H, 3HL/3LH ≥15m). push_title stays None otherwise.
     push_title: str | None = None
     push_body = ""
     priority = 0
@@ -349,6 +353,15 @@ async def _handle_tts_only_display_alert(
         tts_icon = "🔄"
         priority = qm_push_priority(tf)
         push_title, push_body = format_qm_for_push(ticker, direction, tf, adjusted_price, level)
+    elif source.upper() in ("3HL", "3LH"):
+        label = cast(str, metadata.get("label") or "")
+        tts_text = format_successive_pivots_for_tts(ticker, direction, label, adjusted_price)
+        tts_icon = "🪜"
+        if metadata.get("push"):
+            priority = 1  # HTF (≥15m) heads-up — P1 buzz, bypasses the quiet downgrade
+            push_title, push_body = format_successive_pivots_for_push(
+                ticker, label, direction, tf, adjusted_price
+            )
     else:
         subtype = cast(str | None, metadata.get("subtype"))
         tts_text = format_wyckswp_for_tts(ticker, direction, subtype, tf, adjusted_price)

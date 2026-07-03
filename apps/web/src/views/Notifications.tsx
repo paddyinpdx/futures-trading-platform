@@ -55,6 +55,7 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.spx_0dte_rev_cross', 'SPX 0DTE Rev Cross'],
   ['trade_alerts.spx_0dte_rev_div', 'SPX 0DTE Rev Divergence'],
   ['trade_alerts.nwc', 'Noteworthy Candle (NWC)'],
+  ['trade_alerts.successive_pivots', 'Successive Pivots (3HL/3LH)'],
   ['trade_alerts.wyckswp', 'Wyckoff Spring/Upthrust'],
   ['trade_alerts.qm', 'Quasimodo (QM)'],
   ['trade_alerts.lrctag', 'Linear Regression Channel Tag (LRCTAG)'],
@@ -66,12 +67,13 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.manual', 'Manual TV Alerts'],
 ]
 
-// Per-event caveat shown by the push control: these sources only push above a TF
-// threshold (the indicator stamps the push token itself), so the toggle is a master
-// on/off but lower timeframes stay TTS-only.
+// Per-event caveat shown as an InfoTip beside the event label: these sources only
+// push above a TF threshold (the indicator stamps the push token itself), so the
+// toggle is a master on/off but lower timeframes stay TTS-only.
 const EVENT_PUSH_TF_NOTE: Record<string, string> = {
-  'trade_alerts.nwc': '* Push for 15m TF and higher',
-  'trade_alerts.wyckswp': '* Push for 1H TF and higher',
+  'trade_alerts.nwc': 'Push for 15m TF and higher',
+  'trade_alerts.successive_pivots': 'Push for 15m TF and higher',
+  'trade_alerts.wyckswp': 'Push for 1H TF and higher',
 }
 
 const MIN_CONFLUENCE_INFO =
@@ -383,9 +385,7 @@ export function Notifications() {
         <span className='text-sm flex-1 flex items-center gap-1.5'>
           {label}
           {isManual && <InfoTip text={MANUAL_PUSH_INFO} />}
-          {EVENT_PUSH_TF_NOTE[id] && (
-            <span className='text-xs text-muted-foreground'>{EVENT_PUSH_TF_NOTE[id]}</span>
-          )}
+          {EVENT_PUSH_TF_NOTE[id] && <InfoTip text={EVENT_PUSH_TF_NOTE[id]} />}
         </span>
         {id === 'market.candle_narrative' && (
           <PathTip path='candle_narrative_min_tf'>

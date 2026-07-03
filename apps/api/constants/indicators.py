@@ -60,6 +60,10 @@ EXPECTED_INDICATORS: list[tuple[str, str, str | None, str]] = [
     # multi-TF). Heartbeat emits timeframe.period = "15"; the 06:30 PT bar confirms
     # at 06:45.
     ("PB_QUASIMODO", "MNQ", "15", "06:45"),
+    # PB Pivot Tracker — 3HL/3LH successive-pivot runs on a 5m chart (multi-TF via
+    # request.security). emit_heartbeat("PB_PIVOT_TRACKER") fires on the 06:30 PT
+    # bar (5m → 06:35). Distinct from PB_PIVOT_REVERSAL (pivot-reversal.pine).
+    ("PB_PIVOT_TRACKER", "MNQ", "5", "06:35"),
 ]
 
 # Alert source -> heartbeat indicator. Derived from each .pine file's alert()
@@ -78,6 +82,8 @@ SOURCE_TO_INDICATOR: dict[str, str] = {
     "TRC": "PB_TREND_REGIME_CHANGE",
     "WYCKSWP": "PB_WYCKOFF_SPRING_UPTHRUST",
     "QM": "PB_QUASIMODO",
+    "3HL": "PB_PIVOT_TRACKER",
+    "3LH": "PB_PIVOT_TRACKER",
 }
 
 # indicator_name -> (expected_ticker, expected_tf)

@@ -1209,6 +1209,36 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     log_warning(f"QM parse error: could not parse payload from {parts}")
                 return result  # Fully parsed
 
+            elif result["source"] in ("3HL", "3LH") and len(p) >= 5:
+                # 3HL / 3LH payload (after TVID extraction; no trailing JSON):
+                #   p[0]=TICKER, p[1]=DIR (bullish/bearish),
+                #   p[2]=LABEL (spoken phrase, e.g. "3 higher lows"),
+                #   p[3]=PRICE (confirming pivot close — no OHLC candle),
+                #   p[4]=TF ("5"/"15"/"30"/"60" — drives push), p[5]="P1" (push, optional).
+                # pivot-tracker.pine successive-pivot heads-up; the SOURCE token IS
+                # the pattern (3HL = higher-lows base, 3LH = lower-highs base — no
+                # SUBTYPE field). COMPANION notification source: NOT in
+                # TRADE_ALERT_SOURCES, so it never publishes TradeAlertStoredEvent /
+                # reaches the qualifier — handled by the dedicated TTS-only branch in
+                # handle_trade_alert. The indicator stamps "P1" only for TFs at/above
+                # its push threshold (≥15m) so Keryx pushes without a per-source TF rule.
+                result["direction"] = p[1].lower()
+                result["pattern_type"] = result["source"]
+                try:
+                    result["price"] = float(p[3])
+                    pivot_run_meta: TradeAlertMetadataDict = {
+                        "label": p[2],
+                        "tf": p[4],
+                    }
+                    if len(p) > 5 and p[5].strip().lower() == "p1":
+                        pivot_run_meta["push"] = True
+                    if tvid != "000000":
+                        pivot_run_meta["tvid"] = tvid
+                    result["metadata"] = pivot_run_meta
+                except (ValueError, TypeError):
+                    log_warning(f"3HL/3LH parse error: could not parse payload from {parts}")
+                return result  # Fully parsed
+
             elif result["source"] == "TRC" and len(p) >= 3:
                 # TRC ("trend regime change") payload (after TVID extraction):
                 #   p[0]=TICKER, p[1]=DIR (bullish/bearish), p[2]=PRICE,

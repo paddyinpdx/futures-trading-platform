@@ -63,9 +63,14 @@ CONTEXT_ALERT_SOURCES = {
 #             companion; TF rides in the payload JSON, driving push priority)
 #   QM      — quasimodo.pine over-and-under reversals (manual companion; same
 #             TF-in-payload → push-priority scheme)
+#   3HL/3LH — pivot-tracker.pine successive-pivot heads-up (manual companion;
+#             the source token IS the pattern; TF rides in the payload, ≥15m
+#             stamps a P1 push token; both share one Keryx notification toggle)
 TTS_ONLY_DISPLAY_SOURCES = {
     "WYCKSWP",
     "QM",
+    "3HL",
+    "3LH",
 }
 
 # Directional-overlay sources for the native confluence engine. NOT trade alerts

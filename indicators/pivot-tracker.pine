@@ -57,7 +57,7 @@ sweep_right_len      = input.int(8,        title="HTF Lookahead Period",        
 
 // Display — every on-chart visual. Brooms are deliberately distinct from
 // pivot-reversal.pine's triangle markers.
-show_chart_pivots     = input.bool(true,   title="Show Chart TF Pivots",                     group="Display",
+show_chart_pivots     = input.bool(false,  title="Show Chart TF Pivots",                     group="Display",
      tooltip="Show the chart-timeframe pivots — their green/red lines + labels (and the 🎯 fib-boundary + (1H) HTF tags that ride on those labels). Off hides the whole chart-TF pivot layer; coincident HTF levels then draw their own labels instead of tagging.")
 show_htf_pivots       = input.bool(true,   title="Show HTF Pivots",                          group="Display",
      tooltip="Show the HTF (Source Timeframe) pivots — line + label together. A level coinciding with a chart-TF pivot tags THAT pivot's label, e.g. '30150.25 06/11 (1H)' (no duplicate); an HTF-only level draws its own line + label in the chart-TF style. On sweep a 🧹 is appended.")
@@ -87,6 +87,32 @@ show_fib_chart        = input.bool(false,  title="Show Key Fib Levels from Chart
 show_fib_htf          = input.bool(false,  title="Show Key Fib Levels from HTF Pivots",      group="Display",
      tooltip="38.2 / 50 / 61.8 retracement between the latest HTF (Source Timeframe) pivot high and low.")
 
+// --- 3HL / 3LH (successive-pivot compression runs) ---
+// 3HL = N+ successively HIGHER pivot lows (bullish base); 3LH = N+ successively LOWER
+// pivot highs (bearish base). Each run is strictly monotonic (a counter-pivot resets it),
+// tight in price (TF-scaled band) AND in time (per-gap bar spacing). Detected MULTI-TF
+// from one chart — 5m/15m/30m/1H via request.security, mirroring noteworthy-candles.pine.
+// Deploy on 5m and it fans out; only TFs >= the chart TF are scanned (1H is the ceiling).
+run_grp = "3HL / 3LH Detection"
+show_run_patterns = input.bool(true, title="Show 3HL / 3LH labels", group=run_grp,
+     tooltip="Draw the 3HL (green, below the confirming higher low, pointing up) / 3LH (red, above the confirming lower high, pointing down) labels, TF-tagged by superscript (3HL⁵ / 3HL¹⁵ / 3HL³⁰ / 3HL⁶⁰). Detection + alerts are independent of this — off just hides the on-chart labels.")
+run_alert = input.bool(true, title="Fire 3HL / 3LH alerts", group=run_grp,
+     tooltip="Emit a 3HL / 3LH alert on each qualifying run, per detecting timeframe. The source token IS the pattern (3HL / 3LH); the payload carries the TF, and a |P1 push segment is appended for 15m and higher so Keryx pushes those (5m stays TTS-only).")
+run_min_count = input.int(3, title="Min Consecutive Pivots", minval=3, group=run_grp,
+     tooltip="Minimum pivots in the monotonic run to qualify ('3' in 3HL/3LH — 3 or more).")
+run_range_mnq_1h = input.float(150.0, title="Max Range (MNQ @1H, pts)", group=run_grp,
+     tooltip="Price compression band, in MNQ @ 1H points (default 150). Auto-scales linearly with the DETECTING timeframe (30m≈75, 15m≈37.5, 5m≈12.5) and by ticker (MES ≈ 0.3× MNQ). The run's most-recent pivots must sit within this band of the latest pivot.")
+run_max_bars = input.int(15, title="Max Bar Spacing", minval=2, group=run_grp,
+     tooltip="Horizontal gate (bars): each CONSECUTIVE pivot must sit within this many bars of the one before it (per-gap spacing, in the detecting TF's own bars). A wider gap ends the qualifying window. Applies to both 3HL and 3LH.")
+run_tf5  = input.bool(true, title="5m",  group=run_grp, inline="rtf", tooltip="Which timeframes to scan for 3HL / 3LH (each only when it is >= the chart TF). Run the indicator on 5m to cover all four.")
+run_tf15 = input.bool(true, title="15m", group=run_grp, inline="rtf")
+run_tf30 = input.bool(true, title="30m", group=run_grp, inline="rtf")
+run_tf60 = input.bool(true, title="1H",  group=run_grp, inline="rtf")
+
+// MNQ @ 1H is the reference; ticker ~ index-level ratio (NQ ~20k / ES ~6k ≈ 0.3). The TF
+// term is applied per-detecting-TF inside f_pivots (from each request.security context).
+run_ticker_scale = syminfo.root == "MNQ" ? 1.0 : 0.3
+
 // Debug — kept last so the group sits at the bottom of the settings panel.
 debug = input.bool(false, title="Debug Mode", group="Debug",
      tooltip="General indicator debug: Pine-log tracing of the chart-TF pivot lifecycle and weekly high/low logic, bar-index markers drawn on the chart, and each pivot's week index appended to its label. Broad — distinct from HTF Sweep Logging below, which traces only the separate HTF sweep-pivot pool.")
@@ -96,6 +122,36 @@ enable_htf_logging   = input.bool(false,   title="HTF Sweep Logging",          g
 // === VARIABLES ===
 var array<Pivot> pivots = array.new<Pivot>()
 var array<HtfSweepPivot> htf_sweep_pivots = array.new<HtfSweepPivot>()
+
+// 3HL / 3LH multi-TF run state — one independent set per detecting TF (5/15/30/60). Each
+// holds the CURRENT monotonic run only: price + bar-index parallel arrays (cleared the
+// instant a counter-pivot breaks monotonicity), plus a rising-edge latch (hlQ/lhQ) so each
+// qualifying run fires once. Fed in chart scope from request.security pivots, so the
+// stateful mutation stays OUT of the security context (avoids intrabar-repaint corruption).
+var array<float> hlP5 = array.new<float>()
+var array<int>   hlB5 = array.new<int>()
+var array<float> lhP5 = array.new<float>()
+var array<int>   lhB5 = array.new<int>()
+var bool hlQ5 = false
+var bool lhQ5 = false
+var array<float> hlP15 = array.new<float>()
+var array<int>   hlB15 = array.new<int>()
+var array<float> lhP15 = array.new<float>()
+var array<int>   lhB15 = array.new<int>()
+var bool hlQ15 = false
+var bool lhQ15 = false
+var array<float> hlP30 = array.new<float>()
+var array<int>   hlB30 = array.new<int>()
+var array<float> lhP30 = array.new<float>()
+var array<int>   lhB30 = array.new<int>()
+var bool hlQ30 = false
+var bool lhQ30 = false
+var array<float> hlP60 = array.new<float>()
+var array<int>   hlB60 = array.new<int>()
+var array<float> lhP60 = array.new<float>()
+var array<int>   lhB60 = array.new<int>()
+var bool hlQ60 = false
+var bool lhQ60 = false
 
 // Variables to track weekly high and low
 var int current_week_index = 0
@@ -377,6 +433,91 @@ cleanup_pivots() =>
         if not na(old_pivot.pivot_label)
             label.delete(old_pivot.pivot_label)
 
+// 3HL / 3LH run tracker (one shared impl; `isHL` selects direction). Push the new pivot
+// onto the current monotonic run (higher low for HL, lower high for LH); a counter-pivot
+// clears the run and restarts it. Then walk back from the latest pivot counting the
+// contiguous suffix that stays within BOTH the price band (`rng` of the latest pivot) AND
+// the per-gap bar spacing (`max_bars` between consecutive pivots) — that suffix is the
+// tight compression. Returns whether it reaches run_min_count. The price/bar arrays are
+// passed in (per-TF state lives in chart scope) and mutated in place.
+update_run(array<float> runP, array<int> runB, float px, int pb, float rng, int max_bars, bool isHL) =>
+    n = array.size(runP)
+    mono = n == 0 or (isHL ? px > array.get(runP, n - 1) : px < array.get(runP, n - 1))
+    if not mono
+        array.clear(runP)
+        array.clear(runB)
+    array.push(runP, px)
+    array.push(runB, pb)
+    while array.size(runP) > 30
+        array.shift(runP)
+        array.shift(runB)
+    m = array.size(runP)
+    last_p = array.get(runP, m - 1)
+    cnt = 1
+    if m >= 2
+        for i = m - 2 to 0
+            within = isHL ? last_p - array.get(runP, i) <= rng : array.get(runP, i) - last_p <= rng
+            gap_ok = array.get(runB, i + 1) - array.get(runB, i) <= max_bars
+            if within and gap_ok
+                cnt += 1
+            else
+                break
+    cnt >= run_min_count
+
+// Minutes string ("5"/"15"/"60") → superscript digits ("⁵"/"¹⁵"/"⁶⁰") for the TF-tagged
+// label. Superscript DIGITS render clean in the TV font (letters like ᴴ don't), so 1H is
+// tagged "⁶⁰" not "¹ᴴ".
+tf_sup(_tf) =>
+    r = ""
+    if not na(_tf)
+        for i = 0 to str.length(_tf) - 1
+            c = str.substring(_tf, i, i + 1)
+            r := r + (c == "0" ? "⁰" : c == "1" ? "¹" : c == "2" ? "²" : c == "3" ? "³" : c == "4" ? "⁴" : c == "5" ? "⁵" : c == "6" ? "⁶" : c == "7" ? "⁷" : c == "8" ? "⁸" : c == "9" ? "⁹" : c)
+    r
+
+// 3HL / 3LH webhook — the source token IS the pattern (deliberately its own source, NOT
+// NWC). Carries DIR + spoken LABEL + the confirming pivot PRICE + the detecting TF; a
+// trailing |P1 push segment is appended for TF >= 15m so Keryx pushes those (5m stays
+// TTS-only). freq_all so several TFs firing on one chart bar each alert. Both 3HL and 3LH
+// share one Keryx notification toggle ("Successive Pivots").
+f_fire_run(_src, _dir, _label, _price, _tf) =>
+    tvid = utils.generate_tvid()
+    tfMin = str.tonumber(_tf)
+    pushTok = not na(tfMin) and tfMin >= 15 ? "|P1" : ""
+    msg = _src + "|" + tvid + "|" + syminfo.ticker + "|" + _dir + "|" + _label + "|" + str.tostring(_price) + "|" + _tf + pushTok
+    alert(msg, alert.freq_all)
+
+// Stateless per-TF pivot fetch — called chart-native AND inside request.security for each
+// detecting TF. Returns this TF's confirmed pivot high/low (na when none), each pivot's
+// formation time + bar index (for the label + per-gap spacing), the TF-scaled price band
+// (timeframe.in_seconds() here reflects the REQUESTED TF, so scaling is automatic), and the
+// bar time (for the caller's pulse gate). No persistent state — mutation is in chart scope.
+f_pivots() =>
+    ph = ta.pivothigh(high, lookback, lookahead)
+    pl = ta.pivotlow(low, lookback, lookahead)
+    pth = na(ph) ? na : time[lookback]
+    pbh = na(ph) ? na : bar_index[lookback]
+    ptl = na(pl) ? na : time[lookback]
+    pbl = na(pl) ? na : bar_index[lookback]
+    rng = run_range_mnq_1h * run_ticker_scale * (timeframe.in_seconds() / 3600.0)
+    [ph, pth, pbh, pl, ptl, pbl, rng, time]
+
+// Process ONE side (HL or LH) of ONE TF: on an active bar carrying a fresh pivot, extend
+// the run and, on the RISING EDGE of qualification, draw the TF-tagged label + fire the
+// alert. `latch` in / new latch out (Pine can't reassign a passed bool); the price/bar
+// arrays mutate in place. A broken run resets the latch so the next run re-fires.
+f_run_side(array<float> runP, array<int> runB, bool latch, bool active, float px, int pt, int pb, float rng, bool isHL, string tf) =>
+    bool q = latch
+    if active and not na(px)
+        fired = update_run(runP, runB, px, pb, rng, run_max_bars, isHL)
+        if fired and not latch
+            if show_run_patterns
+                label.new(pt, px, (isHL ? "3HL" : "3LH") + tf_sup(tf), xloc = xloc.bar_time, style = isHL ? label.style_label_up : label.style_label_down, color = color.new(isHL ? color.green : color.red, 20), textcolor = color.white, size = size.small)
+            if run_alert
+                f_fire_run(isHL ? "3HL" : "3LH", isHL ? "bullish" : "bearish", isHL ? "3 higher lows" : "3 lower highs", px, tf)
+        q := fired
+    q
+
 // === WEEKLY HIGH/LOW TRACKING ===
 var date_week = 0
 [hour_tz, minute_tz] = utils.current_hour_and_minute()
@@ -420,7 +561,7 @@ if not na(htf_high) and barstate.isconfirmed
     // Call cleanup only after adding
     cleanup_pivots()
 
-// Process new pivot lows  
+// Process new pivot lows
 if not na(htf_low) and barstate.isconfirmed
     is_weekly_low = htf_low <= weekly_low_price
     new_pivot = create_pivot(htf_low, bar_index[lookback], time[lookback], false, is_weekly_low)
@@ -1035,7 +1176,37 @@ if show_sweep_markers and not na(sweep_bear_price)
     label.new(bar_index, high + sweep_marker_offset, "🧹", style=label.style_none, textcolor=color.red, size=size.normal,
          tooltip="Swept " + tf_label + " high " + str.tostring(sweep_bear_price, format.mintick) + (na(sweep_bear_time) ? "" : " · formed " + str.format_time(sweep_bear_time, "MM/dd HH:mm", TIMEZONE)))
 
-// No heartbeat here — PB_PIVOT_REVERSAL liveness comes from pivot-reversal.pine
-// (the 1m deployment). This indicator feeds Keryx no data, so it needs none.
+// ============================================
+// 3HL / 3LH MULTI-TF DETECTION + ALERTS
+// ============================================
+// Fan out pivot detection across 5m/15m/30m/1H from one chart (mirrors
+// noteworthy-candles.pine's U-Turn multi-TF path). f_pivots is STATELESS — the raw pivots
+// come back via request.security, and all the run-tracking state lives in chart scope (the
+// hlP*/hlB*/… arrays above), updated once per HTF close on the pulse edge (t != t[1]). Each
+// TF only fires when it is >= the chart TF (a source finer than the chart is degenerate via
+// request.security), so on a 5m chart all four run; on 1H only 1H; above 1H none.
+chart_sec_run = timeframe.in_seconds()
+[ph5, pth5, pbh5, pl5, ptl5, pbl5, rng5, t5]         = request.security(syminfo.tickerid, "5",  f_pivots())
+[ph15, pth15, pbh15, pl15, ptl15, pbl15, rng15, t15] = request.security(syminfo.tickerid, "15", f_pivots())
+[ph30, pth30, pbh30, pl30, ptl30, pbl30, rng30, t30] = request.security(syminfo.tickerid, "30", f_pivots())
+[ph60, pth60, pbh60, pl60, ptl60, pbl60, rng60, t60] = request.security(syminfo.tickerid, "60", f_pivots())
+
+run_active5  = run_tf5  and 300  >= chart_sec_run and barstate.isconfirmed and not na(t5)  and t5  != t5[1]
+run_active15 = run_tf15 and 900  >= chart_sec_run and barstate.isconfirmed and not na(t15) and t15 != t15[1]
+run_active30 = run_tf30 and 1800 >= chart_sec_run and barstate.isconfirmed and not na(t30) and t30 != t30[1]
+run_active60 = run_tf60 and 3600 >= chart_sec_run and barstate.isconfirmed and not na(t60) and t60 != t60[1]
+
+hlQ5  := f_run_side(hlP5,  hlB5,  hlQ5,  run_active5,  pl5,  ptl5,  pbl5,  rng5,  true,  "5")
+lhQ5  := f_run_side(lhP5,  lhB5,  lhQ5,  run_active5,  ph5,  pth5,  pbh5,  rng5,  false, "5")
+hlQ15 := f_run_side(hlP15, hlB15, hlQ15, run_active15, pl15, ptl15, pbl15, rng15, true,  "15")
+lhQ15 := f_run_side(lhP15, lhB15, lhQ15, run_active15, ph15, pth15, pbh15, rng15, false, "15")
+hlQ30 := f_run_side(hlP30, hlB30, hlQ30, run_active30, pl30, ptl30, pbl30, rng30, true,  "30")
+lhQ30 := f_run_side(lhP30, lhB30, lhQ30, run_active30, ph30, pth30, pbh30, rng30, false, "30")
+hlQ60 := f_run_side(hlP60, hlB60, hlQ60, run_active60, pl60, ptl60, pbl60, rng60, true,  "60")
+lhQ60 := f_run_side(lhP60, lhB60, lhQ60, run_active60, ph60, pth60, pbh60, rng60, false, "60")
+
+// Liveness heartbeat (like noteworthy-candles.pine) — now that this indicator feeds Keryx
+// 3HL / 3LH alerts, it registers with the Alerts Data health indicator as PB_PIVOT_TRACKER.
+utils.emit_heartbeat("PB_PIVOT_TRACKER")
 
 

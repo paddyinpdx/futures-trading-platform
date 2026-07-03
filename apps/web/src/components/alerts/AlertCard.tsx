@@ -32,6 +32,8 @@ const TRADE_ALERT_SOURCES = new Set([
   // Companion (TTS/push only, never trades) — uses the source-based badge.
   'WYCKSWP',
   'QM',
+  '3HL',
+  '3LH',
   'TRC',
   // Native confluence engine advisory alerts (never trades) — source-based badge.
   'CONF',
@@ -469,6 +471,14 @@ export function AlertCard({ alert }: AlertCardProps) {
           bodyParts.length = 0
           const label = parts[hasTvid ? 4 : 3]
           if (label) bodyParts.push(label)
+        }
+        // For 3HL/3LH: badge (📈/📉) + bg carry direction. The useful body is the
+        // formation LABEL + detecting TF (3HL|TVID|TICKER|DIR|LABEL|PRICE|TF[|P1]).
+        if (['3HL', '3LH'].includes(alert.source?.toUpperCase() ?? '')) {
+          bodyParts.length = 0
+          const label = parts[hasTvid ? 4 : 3]
+          const tf = TF_DISPLAY[parts[hasTvid ? 6 : 5]]
+          if (label) bodyParts.push(tf ? `${label} · ${tf}` : label)
         }
         // For TRC: icon (🐂/🐻) + bg carry direction. Show price + the trigger
         // token (initial/re-entry) so re-entries are distinguishable on the row

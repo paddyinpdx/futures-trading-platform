@@ -47,7 +47,7 @@ def test_defaults_preserve_behavior():
     cfg = default_notifications_config()
     # trade-alert (incl. native_alerts scenario) + lifecycle + market + 38 level-cross
     # events (9 KDL/VPL + 21 MA/VWAP + 8 VPL session/prior/HVN-LVN).
-    assert len(cfg.events) == len(EVENT_DEFAULTS) == 61
+    assert len(cfg.events) == len(EVENT_DEFAULTS) == 62
     # NWC + WYCKSWP default to TTS + push; the indicator only stamps a push token on
     # the higher timeframes (NWC ≥15m, WYCKSWP ≥1H), so the toggle being on doesn't
     # push the lower-TF formations.

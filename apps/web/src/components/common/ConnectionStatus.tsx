@@ -205,6 +205,7 @@ const INDICATOR_FILENAMES: Record<string, string> = {
   PB_TREND_REGIME_CHANGE: 'trend-regime-change',
   PB_WYCKOFF_SPRING_UPTHRUST: 'wyckoff-spring-upthrust',
   PB_QUASIMODO: 'quasimodo',
+  PB_PIVOT_TRACKER: 'pivot-tracker',
 }
 
 // Pine reports timeframe.period as a raw resolution string ("1", "5",
