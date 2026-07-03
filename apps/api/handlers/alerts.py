@@ -53,6 +53,7 @@ from services.tts_service import announce, select_icons
 from utils.tts_formatters import (
     format_qm_for_push,
     format_qm_for_tts,
+    format_wyckswp_for_push,
     format_wyckswp_for_tts,
     qm_push_priority,
 )
@@ -337,9 +338,9 @@ async def _handle_tts_only_display_alert(
     level = cast("float | None", metadata.get("level"))
 
     # Per-source handling for the companion reversals on this path. Both speak via
-    # TTS; they diverge on push — QM fires a per-TF-priority Pushover notification,
-    # WYCKSWP is TTS-only (operator pref). push_title stays None for the no-push
-    # source. A 3rd companion source would justify a source→handler dispatch map.
+    # TTS; both can push — QM at a per-TF priority, WYCKSWP only when the indicator
+    # flagged the alert for push (metadata.push, stamped for TF ≥ 1H). push_title stays
+    # None otherwise. A 3rd companion source would justify a source→handler dispatch map.
     push_title: str | None = None
     push_body = ""
     priority = 0
@@ -352,6 +353,11 @@ async def _handle_tts_only_display_alert(
         subtype = cast(str | None, metadata.get("subtype"))
         tts_text = format_wyckswp_for_tts(ticker, direction, subtype, tf, adjusted_price)
         tts_icon = "💥"
+        if metadata.get("push"):
+            priority = 1  # HTF (≥1H) heads-up — P1 buzz, bypasses the quiet downgrade
+            push_title, push_body = format_wyckswp_for_push(
+                ticker, direction, subtype, tf, adjusted_price
+            )
 
     if await tts_enabled(event_for_source(source)) and not in_quiet_window():
         announce(tts_text, icons=tts_icon)

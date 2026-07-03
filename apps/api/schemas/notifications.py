@@ -155,6 +155,22 @@ class NotificationsConfig(BaseModel):
         description="Include the crossing price in the spoken level-cross TTS. Off = the "
         "level name + approach side only. Push text is unaffected.",
     )
+    level_cross_confluence_pts: float = Field(
+        default=15.0,
+        gt=0,
+        description="When two or more watched levels sit within this many MNQ points of each "
+        "other (auto-scaled for MES), announce them together with confluence phrasing instead "
+        "of one announcement per level. Each clustered level's cooldown/re-arm state still "
+        "updates as if it had fired on its own.",
+    )
+    level_cross_min_confluence: int = Field(
+        default=3,
+        ge=1,
+        description="Minimum number of watched levels within level_cross_confluence_pts of each "
+        "other before a level cross is announced. 3 (default) = only announce a real confluence; "
+        "1 = single-level crosses also announce (no confluence required). Levels below the "
+        "threshold still update their cooldown/re-arm state.",
+    )
     # TTS pronunciation overrides, merged OVER constants/phonetics.py defaults. phonetics:
     # acronym (UPPER) -> spoken; word_phonetics: whole word (lower) -> spoken.
     phonetics: dict[str, str] = Field(default_factory=dict)
@@ -218,8 +234,11 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     "trade_alerts.fvgrev": _TTS_ONLY,
     "trade_alerts.spx_0dte_rev_cross": _ON,
     "trade_alerts.spx_0dte_rev_div": _ON,
-    "trade_alerts.nwc": _TTS_ONLY,
-    "trade_alerts.wyckswp": _TTS_ONLY,  # TTS-only by design (no push)
+    # NWC + WYCKSWP push on by default, but the indicator only stamps a push token on
+    # the higher timeframes (NWC ≥15m, WYCKSWP ≥1H) — so lower TFs stay TTS-only even
+    # with the toggle on, and the toggle is the master kill-switch for all their pushes.
+    "trade_alerts.nwc": _ON,
+    "trade_alerts.wyckswp": _ON,
     "trade_alerts.qm": _ON,
     "trade_alerts.lrctag": _ON,
     "trade_alerts.htfpvtswp": _ON,

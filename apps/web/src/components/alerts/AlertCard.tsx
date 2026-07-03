@@ -11,6 +11,16 @@ interface AlertCardProps {
   alert: Alert
 }
 
+// NWC/Wyckoff-style raw TF ("5"/"15"/"60"/…) → display label for the alert body.
+const TF_DISPLAY: Record<string, string> = {
+  '1': '1m',
+  '5': '5m',
+  '15': '15m',
+  '30': '30m',
+  '60': '1H',
+  '240': '4H',
+}
+
 const TRADE_ALERT_SOURCES = new Set([
   'FVGREV',
   'FVGCBO',
@@ -442,12 +452,13 @@ export function AlertCard({ alert }: AlertCardProps) {
         if (alert.source?.toUpperCase() === 'LRCTAG' && bodyParts.length >= 2) {
           bodyParts.splice(0, 2)
         }
-        // For NWC: badge carries the source, bg carries direction. The useful
-        // body is the formation LABEL (NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C).
+        // For NWC: badge carries the source, bg carries direction. The useful body is
+        // the formation LABEL + detecting TF (NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C|TF[|p1]).
         if (alert.source?.toUpperCase() === 'NWC') {
           bodyParts.length = 0
           const label = parts[hasTvid ? 5 : 4]
-          if (label) bodyParts.push(label)
+          const tf = TF_DISPLAY[parts[hasTvid ? 10 : 9]]
+          if (label) bodyParts.push(tf ? `${label} · ${tf}` : label)
         }
         // For WYCKSWP/QM: arrow + bg carry direction. The useful body is the
         // formation LABEL (SOURCE|TVID|TICKER|DIR|LABEL|O|H|L|C|{json}).

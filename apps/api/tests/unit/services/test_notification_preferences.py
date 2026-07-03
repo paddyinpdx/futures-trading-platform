@@ -19,8 +19,8 @@ async def test_class_defaults_without_db():
     prefs = NotificationPreferences(lambda: None)
     assert await prefs.tts_enabled("trade_alerts.fvgrev") is True
     assert await prefs.push_enabled("trade_alerts.fvgrev") is False
-    # WYCKSWP push off, lifecycle.opens push on (trades, P1).
-    assert await prefs.push_target("trade_alerts.wyckswp") is None
+    # WYCKSWP push on by default (alerts, P1), lifecycle.opens push on (trades, P1).
+    assert await prefs.push_target("trade_alerts.wyckswp") == ("alerts", 1, False)
     assert await prefs.push_target("lifecycle.opens") == ("trades", 1, False)
 
 

@@ -243,8 +243,8 @@ def select_icons(message: str) -> str:
     if "opposite body" in msg_lower:
         icons.append(ICON_OPPOSITE_BODY)
 
-    # Momentum / Pin bar (directional arrow)
-    if "momentum" in msg_lower or "pin bar" in msg_lower:
+    # Momentum / large wick (directional arrow)
+    if "momentum" in msg_lower or "large wick" in msg_lower:
         icons.append(ICON_MOMENTUM_UP if is_bullish else ICON_MOMENTUM_DOWN)
 
     # Moving averages (EMA/SMA) - but not if trend/trending (same icon)

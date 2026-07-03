@@ -43,7 +43,8 @@ _WYCKSWP_TF_SPOKEN: dict[str, str] = {
     "60": "one hour",
     "240": "four hour",
 }
-_WYCKSWP_TF_LABEL: dict[str, str] = {
+_TF_LABEL: dict[str, str] = {
+    "1": "1m",
     "5": "5m",
     "15": "15m",
     "30": "30m",
@@ -100,6 +101,34 @@ def format_wyckswp_for_tts(
     return f"{_spoken_ticker(ticker)} {tf_clause}{bias} {spoken}{price_clause}."
 
 
+def format_wyckswp_for_push(
+    ticker: str, direction: str | None, subtype: str | None, tf: str | None, price: float | None
+) -> tuple[str, str]:
+    """(title, body) for the WYCKSWP Pushover notification. Title "{Formation} {TF} —
+    {ticker}"; body is the spoken phrase. Fired only for the higher timeframes the
+    indicator flags for push (≥1H)."""
+    is_bullish = direction in ("long", "bullish")
+    _, formation = _wyckswp_formation(subtype, is_bullish)
+    tf_label = _TF_LABEL.get(tf or "")
+    title = f"{formation} {tf_label} — {ticker}" if tf_label else f"{formation} — {ticker}"
+    return title, format_wyckswp_for_tts(ticker, direction, subtype, tf, price)
+
+
+def format_nwc_for_push(
+    ticker: str, label: str, direction: str | None, tf: str | None, price: float | None
+) -> tuple[str, str]:
+    """(title, body) for an NWC ("noteworthy candle") push. Title "{ticker} {label}
+    ({TF})"; body "{Direction} at {price}". Fired only for the TFs the indicator flags
+    for push (≥15m)."""
+    tf_label = _TF_LABEL.get(tf or "")
+    title = f"{ticker} {label} ({tf_label})" if tf_label else f"{ticker} {label}"
+    dir_label = {"bullish": "Bullish", "bearish": "Bearish", "neutral": "Neutral"}.get(
+        direction or "", ""
+    )
+    price_clause = f" at {price:.2f}" if price is not None else ""
+    return title, f"{dir_label}{price_clause}".strip()
+
+
 # QM (quasimodo.pine) — companion notification source on the same TTS-only path
 # as WYCKSWP. Unlike WYCKSWP (TTS-only, no push), QM still pushes at a per-TF
 # priority (5m/15m = 0 normal, 30m/1H/4H = 1 high) and reuses the shared TF
@@ -139,7 +168,7 @@ def format_qm_for_push(
 ) -> tuple[str, str]:
     """(title, body) for the QM Pushover notification. Title "Quasimodo {TF} —
     {ticker}"; body is the spoken phrase plus the QM (left-shoulder) level."""
-    tf_label = _WYCKSWP_TF_LABEL.get(tf or "")
+    tf_label = _TF_LABEL.get(tf or "")
     title = f"Quasimodo {tf_label} — {ticker}" if tf_label else f"Quasimodo — {ticker}"
     body = format_qm_for_tts(ticker, direction, tf, price)
     if level is not None:

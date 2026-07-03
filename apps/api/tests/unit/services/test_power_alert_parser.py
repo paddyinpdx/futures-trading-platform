@@ -55,3 +55,24 @@ class TestNwcPayload:
         meta = result.get("metadata") or {}
         assert meta["subtype"] == "u15"
         assert meta["label"] == "15 minute U-Turn"
+
+    def test_tf_and_push_token_captured(self):
+        """New wire fields: trailing TF + optional p1 push token (TF ≥ 15m)."""
+        msg = "NWC|444444|MNQ1!|pin|bullish|large wick|25400|25420|25390|25418|15|p1"
+        meta = parse_trade_alert(msg).get("metadata") or {}
+        assert meta["tf"] == "15"
+        assert meta["push"] is True
+
+    def test_no_push_token_when_absent(self):
+        """5m formation: TF captured, no push flag → TTS only."""
+        msg = "NWC|444444|MNQ1!|pin|bullish|large wick|25400|25420|25390|25418|5"
+        meta = parse_trade_alert(msg).get("metadata") or {}
+        assert meta["tf"] == "5"
+        assert "push" not in meta
+
+    def test_legacy_payload_without_tf_still_parses(self):
+        """Old wire (no TF field) parses fine — TF/push are optional."""
+        msg = "NWC|444444|MNQ1!|engulf|bullish|engulfing|25400|25420|25390|25418"
+        meta = parse_trade_alert(msg).get("metadata") or {}
+        assert meta["subtype"] == "engulf"
+        assert "tf" not in meta and "push" not in meta

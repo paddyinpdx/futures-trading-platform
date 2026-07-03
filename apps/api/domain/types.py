@@ -478,6 +478,7 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     # WYCKSWP fields — wyckoff-spring-upthrust.pine spring/upthrust reversals
     # (companion notification source, TTS + push only — never opens a trade).
     tf: str  # detecting timeframe "5"/"15"/"30"/"60"/"240" — drives push priority
+    push: bool  # indicator asked for a push (TF crossed the source's push threshold — NWC ≥15m, WYCKSWP ≥1H)
     level: float  # swept range edge (support for springs, resistance for upthrusts)
     terminal: bool  # True for the violent Terminal Shakeout / Upthrust variant
 

@@ -223,12 +223,14 @@ f_alert(tvid, dir, label, sub, level, pen, reclaim, term) =>
     alert(msg, alert.freq_once_per_bar)
 
 // HTF alert — carries the detecting timeframe's OHLC + level (not the chart bar's).
-// tf is the detecting HTF ("15"/"30"/"60"/"240") so Keryx can set push priority.
+// tf is the detecting HTF ("15"/"30"/"60"/"240"). A "push":true flag is added for TF >= 1H
+// (60/240) so Keryx pushes those; 5m/15m/30m stay TTS-only (owner: push 1H and higher only).
 f_fire_htf(tf, dir, label, sub, level, pen, vr, term, o, h, l, c) =>
     tvid = utils.generate_tvid()
+    pushFld = (tf == "60" or tf == "240") ? ',"push":true' : ''
     j = '{"level":' + str.tostring(level, '#.##') + ',"penetration_pts":' + str.tostring(pen, '#.##') +
          ',"vol_ratio":' + (na(vr) ? 'null' : str.tostring(vr, '#.##')) + ',"subtype":"' + sub +
-         '","confirm_mode":"recovery_close","terminal":' + (term ? 'true' : 'false') + ',"gated":false,"tf":"' + tf + '"}'
+         '","confirm_mode":"recovery_close","terminal":' + (term ? 'true' : 'false') + ',"gated":false,"tf":"' + tf + '"' + pushFld + '}'
     msg = "WYCKSWP|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + label + "|" +
          str.tostring(o) + "|" + str.tostring(h) + "|" + str.tostring(l) + "|" + str.tostring(c) + "|" + j
     alert(msg, alert.freq_once_per_bar)

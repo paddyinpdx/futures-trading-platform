@@ -59,12 +59,27 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.qm', 'Quasimodo (QM)'],
   ['trade_alerts.lrctag', 'Linear Regression Channel Tag (LRCTAG)'],
   ['trade_alerts.htfpvtswp', 'HTF Pivot Sweep (HTFPVTSWP)'],
-  ['trade_alerts.adzx', 'AD Zero Cross (ADZX)'],
+  ['trade_alerts.adzx', 'Weighted/Unweighted AD Cross (ADZX)'],
   ['trade_alerts.trc', 'Trend Regime Change (TRC)'],
   ['trade_alerts.conf', 'Confluence Alerts'],
   ['native_alerts.prior_rth_failed_breakout', 'Native Alerts'],
   ['trade_alerts.manual', 'Manual TV Alerts'],
 ]
+
+// Per-event caveat shown by the push control: these sources only push above a TF
+// threshold (the indicator stamps the push token itself), so the toggle is a master
+// on/off but lower timeframes stay TTS-only.
+const EVENT_PUSH_TF_NOTE: Record<string, string> = {
+  'trade_alerts.nwc': '* Push for 15m TF and higher',
+  'trade_alerts.wyckswp': '* Push for 1H TF and higher',
+}
+
+const MIN_CONFLUENCE_INFO =
+  'Only announce a level cross when at least this many watched levels sit within the '
+  + 'confluence distance of each other — so you hear about genuine confluences, not every '
+  + 'single level touch. 1 = announce every cross (no confluence required). These key levels '
+  + 'are ALWAYS announced on a cross, regardless of this setting: Prior RTH High, Prior RTH '
+  + 'Low, Composite POC/VAH/VAL, and Prior-RTH VAH/VAL.'
 
 const MANUAL_PUSH_INFO =
   'These TTS + push settings are the DEFAULT for manual TV alerts. Add a P1, P1!, '
@@ -129,13 +144,17 @@ const VWAP_PERIODS: Array<[string, string]> = [
   ['y', 'Yearly'],
 ]
 
+const vwapRows = ([p, label]: [string, string]): Array<[string, string]> => [
+  [`level_cross.vwap_${p}`, `${label} VWAP`],
+  [`level_cross.vwap_${p}_u1`, `${label} VWAP +1σ`],
+  [`level_cross.vwap_${p}_l1`, `${label} VWAP −1σ`],
+]
+
+// 2-Day sits between Daily and Weekly (it's a short-horizon VWAP, closest to Daily).
 const LEVEL_CROSS_VWAPS: Array<[string, string]> = [
-  ...VWAP_PERIODS.flatMap(([p, label]): Array<[string, string]> => [
-    [`level_cross.vwap_${p}`, `${label} VWAP`],
-    [`level_cross.vwap_${p}_u1`, `${label} VWAP +1σ`],
-    [`level_cross.vwap_${p}_l1`, `${label} VWAP −1σ`],
-  ]),
+  ...VWAP_PERIODS.filter(([p]) => p === 'd').flatMap(vwapRows),
   ['level_cross.vwap_2d', '2-Day VWAP'],
+  ...VWAP_PERIODS.filter(([p]) => p !== 'd').flatMap(vwapRows),
 ]
 
 const LEVEL_CROSS_GROUPS: Array<[string, Array<[string, string]>]> = [
@@ -364,6 +383,9 @@ export function Notifications() {
         <span className='text-sm flex-1 flex items-center gap-1.5'>
           {label}
           {isManual && <InfoTip text={MANUAL_PUSH_INFO} />}
+          {EVENT_PUSH_TF_NOTE[id] && (
+            <span className='text-xs text-muted-foreground'>{EVENT_PUSH_TF_NOTE[id]}</span>
+          )}
         </span>
         {id === 'market.candle_narrative' && (
           <PathTip path='candle_narrative_min_tf'>
@@ -678,6 +700,40 @@ export function Notifications() {
               />
             </PathTip>
             <span>pts*</span>
+          </div>
+          <div className='flex items-center gap-2 flex-wrap text-sm'>
+            <span className='flex items-center gap-1.5'>
+              Only announce a confluence of at least
+              <InfoTip text={MIN_CONFLUENCE_INFO} />
+            </span>
+            <PathTip path='level_cross_min_confluence'>
+              <input
+                type='number'
+                min={1}
+                step={1}
+                value={config.level_cross_min_confluence}
+                onChange={(e) =>
+                  setLocal({ ...config, level_cross_min_confluence: Number(e.target.value) })}
+                onBlur={flush}
+                onKeyDown={blurOnEnter}
+                className={`${CTRL_CLS} w-20`}
+              />
+            </PathTip>
+            <span>levels within</span>
+            <PathTip path='level_cross_confluence_pts'>
+              <input
+                type='number'
+                min={1}
+                step={1}
+                value={config.level_cross_confluence_pts}
+                onChange={(e) =>
+                  setLocal({ ...config, level_cross_confluence_pts: Number(e.target.value) })}
+                onBlur={flush}
+                onKeyDown={blurOnEnter}
+                className={`${CTRL_CLS} w-20`}
+              />
+            </PathTip>
+            <span>pts* (1 = no confluence required)</span>
           </div>
           <div className='flex items-center gap-3'>
             <Toggle

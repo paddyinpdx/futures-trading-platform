@@ -1,11 +1,11 @@
 """
 Tests for the WYCKSWP companion-notification path in handle_trade_alert.
 
-WYCKSWP routes to a DEDICATED TTS-only branch (`_handle_tts_only_display_alert`)
-that stores with ``publish_event=False`` — so it never publishes
-TradeAlertStoredEvent and never reaches the qualifier / trade-opening path — and
-fires TTS directly. WYCKSWP is TTS-only: it speaks (outside the night-time quiet
-window, when its TTS pref is on) but NEVER sends a push (operator preference).
+WYCKSWP routes to a DEDICATED branch (`_handle_tts_only_display_alert`) that stores
+with ``publish_event=False`` — so it never publishes TradeAlertStoredEvent and never
+reaches the qualifier / trade-opening path — and fires TTS directly. It speaks on every
+timeframe (outside the night-time quiet window, when its TTS pref is on) but only PUSHES
+when the indicator flags the alert for push (``metadata.push``, stamped for TF ≥ 1H).
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -19,10 +19,11 @@ _SPRING_5M = (
     '{"level":24090.0,"subtype":"spring","confirm_mode":"recovery_close",'
     '"terminal":false,"gated":false,"tf":"5"}'
 )
+# 1H alert carries push=true (the indicator stamps it for TF ≥ 1H).
 _TERMINAL_UPTHRUST_1H = (
     "WYCKSWP|2606161205|MNQ1!|short|Terminal upthrust 1H|24100|24180|24090|24110|"
     '{"level":24150.0,"subtype":"terminal","confirm_mode":"recovery_close",'
-    '"terminal":true,"gated":false,"tf":"60"}'
+    '"terminal":true,"gated":false,"tf":"60","push":true}'
 )
 
 
@@ -40,6 +41,7 @@ def harness():
         patch("handlers.alerts.TradeAlertService") as MockService,
         patch("handlers.alerts.announce", new=MagicMock()) as announce,
         patch("handlers.alerts.tts_enabled", new=AsyncMock(return_value=True)) as tts_enabled,
+        patch("handlers.alerts.push_enabled", new=AsyncMock(return_value=True)),
         patch("services.pushover_service.send_push", new=AsyncMock()) as send_push,
         patch("services.pushover_service.in_quiet_window", new=MagicMock(return_value=False)) as qw,
     ):
@@ -94,19 +96,33 @@ class TestWyckswpTtsGating:
         send_push.assert_not_called()
 
 
-class TestWyckswpNeverPushes:
-    """WYCKSWP is TTS-only — no push on any timeframe (operator preference)."""
+class TestWyckswpTfGatedPush:
+    """WYCKSWP pushes only when the indicator flags it (metadata.push, TF ≥ 1H)."""
 
     @pytest.mark.asyncio
     async def test_5m_does_not_push(self, harness):
+        # 5m alert carries no push flag → TTS only.
         _, _, _, send_push, _ = harness
         await handle_trade_alert(_SPRING_5M, None, "fake_pool", None)
         send_push.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_1h_does_not_push(self, harness):
+    async def test_1h_pushes_p1(self, harness):
         _, _, _, send_push, _ = harness
         await handle_trade_alert(_TERMINAL_UPTHRUST_1H, None, "fake_pool", None)
+        send_push.assert_awaited_once()
+        # P1 with the quiet-downgrade bypass so a 1H reversal still buzzes overnight.
+        assert send_push.call_args.kwargs["priority"] == 1
+        assert send_push.call_args.kwargs["bypass_quiet_downgrade"] is True
+        title = send_push.call_args.args[0]
+        assert "Terminal Upthrust" in title and "1H" in title
+
+    @pytest.mark.asyncio
+    async def test_1h_no_push_when_toggle_off(self, harness):
+        # Master kill-switch: push toggle off → no push even with the token.
+        _, _, _, send_push, _ = harness
+        with patch("handlers.alerts.push_enabled", new=AsyncMock(return_value=False)):
+            await handle_trade_alert(_TERMINAL_UPTHRUST_1H, None, "fake_pool", None)
         send_push.assert_not_called()
 
 

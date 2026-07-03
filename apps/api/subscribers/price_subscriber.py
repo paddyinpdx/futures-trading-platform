@@ -62,6 +62,7 @@ from services.notification_preferences import send_event_push, tts_enabled
 from services.tts_service import announce
 from utils.transformers import serialize_for_json, transform_target_fields
 from utils.tts_formatters import (
+    format_nwc_for_push,
     format_pending_approval_trade_for_tts,
     format_pending_trade_for_tts,
     format_qualification_result_for_tts,
@@ -1060,6 +1061,20 @@ class TradeAlertTTSSubscriber:
             # values so the divergence is readable without expanding.
             if event.source == "ADZX":
                 title, body = _adzx_push(event)
+                await send_event_push(event_for_source(event.source), title, body)
+
+            # Push for NWC — the indicator stamps metadata.push only for TFs at/above its
+            # push threshold (≥15m); 5m/lower formations stay TTS-only. send_event_push
+            # no-ops when the operator has NWC push toggled off (master kill-switch).
+            meta = event.metadata or {}
+            if event.source == "NWC" and meta.get("push"):
+                title, body = format_nwc_for_push(
+                    event.ticker,
+                    str(meta.get("label") or "noteworthy candle"),
+                    event.direction,
+                    str(meta.get("tf") or ""),
+                    event.price,
+                )
                 await send_event_push(event_for_source(event.source), title, body)
 
         except Exception as e:  # noqa: BLE001 - event handler boundary

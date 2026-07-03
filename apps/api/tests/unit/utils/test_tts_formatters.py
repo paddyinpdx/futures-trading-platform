@@ -92,9 +92,9 @@ class TestFormatTradeAlertForTts:
 
     def test_nwc_no_price_omits_price(self):
         msg = format_trade_alert_for_tts(
-            "NWC", "MNQ", "bullish", None, "NWC|444|MNQ1!|pin|bullish|pin bar|x|x|x|x"
+            "NWC", "MNQ", "bullish", None, "NWC|444|MNQ1!|pin|bullish|large wick|x|x|x|x"
         )
-        assert msg == "Bullish pin bar at MNQ."
+        assert msg == "Bullish large wick at MNQ."
 
 
 class TestFormatQualificationResultForTts:

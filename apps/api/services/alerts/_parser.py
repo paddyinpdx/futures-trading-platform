@@ -1088,7 +1088,11 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
             elif result["source"] == "NWC" and len(p) >= 8:
                 # NWC ("noteworthy candle") payload (after TVID extraction):
                 #   p[0]=TICKER, p[1]=SUBTYPE, p[2]=DIR, p[3]=LABEL,
-                #   p[4]=O, p[5]=H, p[6]=L, p[7]=C
+                #   p[4]=O, p[5]=H, p[6]=L, p[7]=C, p[8]=TF, p[9]="p1" (push, optional)
+                # TF = detecting timeframe ("5"/"15"/…); the indicator stamps "p1" only
+                # for TFs at/above its push threshold (≥15m) so Keryx pushes without a
+                # per-source TF rule. TF/p1 are trailing + optional (tolerates the
+                # indicator rollout landing before or after this parser).
                 # Single generic heads-up source from noteworthy-candles.pine. The
                 # formation type lives in SUBTYPE (machine code, e.g. "engulf")
                 # + LABEL (spoken phrase, e.g. "engulfing"); adding a new
@@ -1112,6 +1116,10 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                         "alert_candle_low": alert_candle_low,
                         "alert_candle_close": alert_candle_close,
                     }
+                    if len(p) > 8 and p[8]:
+                        nwc_meta["tf"] = p[8]
+                    if len(p) > 9 and p[9].strip().lower() == "p1":
+                        nwc_meta["push"] = True
                     if tvid != "000000":
                         nwc_meta["tvid"] = tvid
                     result["metadata"] = nwc_meta
@@ -1151,6 +1159,10 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                         wyck_meta["level"] = float(lvl)
                     if trailing_meta.get("terminal"):
                         wyck_meta["terminal"] = True
+                    if trailing_meta.get("push"):
+                        # Indicator stamps push=true only for TFs at/above its push
+                        # threshold (≥1H) so Keryx pushes without a per-source TF rule.
+                        wyck_meta["push"] = True
                     if tvid != "000000":
                         wyck_meta["tvid"] = tvid
                     result["metadata"] = wyck_meta

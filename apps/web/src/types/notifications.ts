@@ -54,6 +54,10 @@ export interface NotificationsConfig {
   level_cross_cooldown_move_pts: number
   /** Include the crossing price in the spoken level-cross TTS. */
   level_cross_include_price_in_tts: boolean
+  /** MNQ pts within which multiple levels group into one confluence announcement. */
+  level_cross_confluence_pts: number
+  /** Min levels within confluence_pts before a cross announces. 3 = confluence only; 1 = all. */
+  level_cross_min_confluence: number
   /** Acronym (UPPER) -> spoken. Merged OVER the server defaults. */
   phonetics: Record<string, string>
   /** Whole word (lower) -> spoken. Merged OVER the server defaults. */

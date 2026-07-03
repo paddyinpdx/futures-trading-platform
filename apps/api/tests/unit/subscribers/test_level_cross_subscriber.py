@@ -29,16 +29,18 @@ def _event(price, *, time_context=None, backtest_run_id=None):
     )
 
 
+def _row(name, price, display, source="VPL", created=None):
+    return {
+        "name": name,
+        "display_name": display,
+        "price": price,
+        "source": source,
+        "timestamp": created or datetime.now(timezone.utc),
+    }
+
+
 def _rows(price, created=None, name="c_poc", source="VPL", display="Composite POC"):
-    return [
-        {
-            "name": name,
-            "display_name": display,
-            "price": price,
-            "source": source,
-            "timestamp": created or datetime.now(timezone.utc),
-        }
-    ]
+    return [_row(name, price, display, source=source, created=created)]
 
 
 def _install(
@@ -49,6 +51,8 @@ def _install(
     cooldown_min=0.0,
     cooldown_move_pts=0.0,
     include_price=False,
+    confluence_pts=15.0,
+    min_confluence=1,
 ):
     """Wire the module with a fake prefs (given events + proximity band) + fake levels
     repo (returns `rows`). Returns (announce_mock, push_mock). Cooldown + move-bypass
@@ -63,6 +67,8 @@ def _install(
             level_cross_cooldown_min=cooldown_min,
             level_cross_cooldown_move_pts=cooldown_move_pts,
             level_cross_include_price_in_tts=include_price,
+            level_cross_confluence_pts=confluence_pts,
+            level_cross_min_confluence=min_confluence,
         )
     )
     monkeypatch.setattr(mod, "get_notification_preferences", lambda: prefs)
@@ -254,3 +260,181 @@ async def test_backtest_guard(monkeypatch):
     await sub.handle(_event(1005.0, backtest_run_id="abc"))
     await sub.handle(_event(1005.0, time_context=object()))
     announce.assert_not_called()
+
+
+_CONFLUENCE_EVENTS = {
+    "level_cross.poc": EventNotify(tts=True, push=False),
+    "level_cross.vah": EventNotify(tts=True, push=False),
+}
+
+
+@pytest.mark.asyncio
+async def test_confluence_groups_nearby_levels(monkeypatch):
+    # POC 1000 + VAH 1010 are 10 pts apart (≤ 15 confluence) → one grouped announcement.
+    announce, _ = _install(
+        monkeypatch,
+        _CONFLUENCE_EVENTS,
+        [_row("c_poc", 1000.0, "Composite POC"), _row("c_vah", 1010.0, "Composite VAH")],
+    )
+    sub = _subscriber()
+    await sub.handle(_event(1100.0))  # both outside band
+    await sub.handle(_event(1005.0))  # both within band → single confluence fire
+    announce.assert_called_once()
+    text = announce.call_args[0][0]
+    assert "confluence of levels from" in text
+    assert "Composite POC" in text and "Composite VAH" in text
+
+
+@pytest.mark.asyncio
+async def test_confluence_includes_average_price_when_enabled(monkeypatch):
+    announce, _ = _install(
+        monkeypatch,
+        _CONFLUENCE_EVENTS,
+        [_row("c_poc", 1000.0, "Composite POC"), _row("c_vah", 1010.0, "Composite VAH")],
+        include_price=True,
+    )
+    sub = _subscriber()
+    await sub.handle(_event(1100.0))
+    await sub.handle(_event(998.0))  # below both → "from below"; avg 1000+1010 = 1005.00
+    assert (
+        announce.call_args[0][0]
+        == "MNQ approaching a confluence of levels around 1005.00 from below: "
+        "Composite POC, Composite VAH"
+    )
+
+
+@pytest.mark.asyncio
+async def test_far_apart_levels_not_grouped(monkeypatch):
+    # 1000 + 1025 are 25 pts apart (> 15) → two separate single-level announcements.
+    announce, _ = _install(
+        monkeypatch,
+        _CONFLUENCE_EVENTS,
+        [_row("c_poc", 1000.0, "Composite POC"), _row("c_vah", 1025.0, "Composite VAH")],
+    )
+    sub = _subscriber()
+    await sub.handle(_event(1100.0))
+    await sub.handle(_event(1012.0))  # dist 12 + 13, both ≤ 30 band → both fire, un-grouped
+    assert announce.call_count == 2
+    texts = [c[0][0] for c in announce.call_args_list]
+    assert all("confluence" not in t for t in texts)
+
+
+@pytest.mark.asyncio
+async def test_confluence_member_cooldown_is_per_level(monkeypatch):
+    # Both members fire together, so both get their cooldown stamped. When they re-approach
+    # inside the cooldown window they stay suppressed — proving the grouped fire updated each
+    # member's _last_fire as if it had fired alone.
+    announce, _ = _install(
+        monkeypatch,
+        _CONFLUENCE_EVENTS,
+        [_row("c_poc", 1000.0, "Composite POC"), _row("c_vah", 1010.0, "Composite VAH")],
+        cooldown_min=5.0,
+    )
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock["t"])
+    sub = _subscriber()
+    await sub.handle(_event(1100.0))
+    await sub.handle(_event(1005.0))  # grouped fire → both stamped
+    assert announce.call_count == 1
+
+    clock["t"] = 1100.0  # +100s, inside cooldown
+    await sub.handle(_event(1055.0))  # retreat past rearm for POC → re-arm POC
+    await sub.handle(_event(1002.0))  # POC back in band but within cooldown → suppressed
+    assert announce.call_count == 1
+
+
+# on_high / on_low / settlement are NOT on the always-announce exempt list, so they
+# genuinely exercise the min_confluence threshold.
+_NONEXEMPT_EVENTS = {
+    "level_cross.on_high": EventNotify(tts=True, push=False),
+    "level_cross.on_low": EventNotify(tts=True, push=False),
+    "level_cross.settlement": EventNotify(tts=True, push=False),
+}
+
+
+@pytest.mark.asyncio
+async def test_min_confluence_suppresses_lone_level(monkeypatch):
+    # Single non-exempt level in band, min_confluence=2 → no announcement (not a confluence).
+    announce, _ = _install(
+        monkeypatch,
+        {"level_cross.on_high": EventNotify(tts=True, push=False)},
+        [_row("on_high", 1000.0, "Overnight High", source="KDL")],
+        min_confluence=2,
+    )
+    sub = _subscriber()
+    await sub.handle(_event(1050.0))
+    await sub.handle(_event(1010.0))  # lone level → suppressed
+    announce.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_min_confluence_still_announces_clusters(monkeypatch):
+    announce, _ = _install(
+        monkeypatch,
+        _NONEXEMPT_EVENTS,
+        [
+            _row("on_high", 1000.0, "Overnight High", source="KDL"),
+            _row("on_low", 1010.0, "Overnight Low", source="KDL"),
+        ],
+        min_confluence=2,
+    )
+    sub = _subscriber()
+    await sub.handle(_event(1100.0))
+    await sub.handle(_event(1005.0))  # 2-level cluster meets the threshold → announces
+    announce.assert_called_once()
+    assert "confluence of levels" in announce.call_args[0][0]
+
+
+@pytest.mark.asyncio
+async def test_min_confluence_three_suppresses_two_but_fires_three(monkeypatch):
+    announce, _ = _install(
+        monkeypatch,
+        _NONEXEMPT_EVENTS,
+        [
+            _row("on_high", 1000.0, "Overnight High", source="KDL"),
+            _row("on_low", 1008.0, "Overnight Low", source="KDL"),
+            _row("settlement", 1016.0, "Settlement", source="KDL"),
+        ],
+        min_confluence=3,
+    )
+    sub = _subscriber()
+    await sub.handle(_event(1100.0))
+    await sub.handle(
+        _event(980.0)
+    )  # on_high(20)+on_low(28) in band; settlement(36) out → 2-cluster
+    announce.assert_not_called()  # below threshold of 3 → suppressed
+    await sub.handle(_event(1050.0))  # retreat so on_high/on_low re-arm
+    await sub.handle(_event(1008.0))  # all 3 within band, within 8 pts → 3-cluster fires
+    announce.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_exempt_level_announces_alone_despite_threshold(monkeypatch):
+    # A prior-RTH high (exempt) fires on its own even with min_confluence=3.
+    announce, _ = _install(
+        monkeypatch,
+        {"level_cross.prior_rth_high": EventNotify(tts=True, push=False)},
+        [_row("prior_rth_high", 1000.0, "Prior RTH High", source="KDL")],
+        min_confluence=3,
+    )
+    sub = _subscriber()
+    await sub.handle(_event(1050.0))
+    await sub.handle(_event(1010.0))  # lone but exempt → announces
+    announce.assert_called_once()
+    assert "Prior RTH High" in announce.call_args[0][0]
+
+
+@pytest.mark.asyncio
+async def test_min_confluence_lone_level_still_updates_cooldown(monkeypatch):
+    # A suppressed lone (non-exempt) level must still disarm so it doesn't spam later.
+    announce, _ = _install(
+        monkeypatch,
+        {"level_cross.on_high": EventNotify(tts=True, push=False)},
+        [_row("on_high", 1000.0, "Overnight High", source="KDL")],
+        min_confluence=2,
+    )
+    sub = _subscriber()
+    await sub.handle(_event(1050.0))
+    await sub.handle(_event(1010.0))  # lone → suppressed, but disarmed
+    announce.assert_not_called()
+    assert sub._armed[("MNQ", "on_high")] is False

@@ -2,7 +2,7 @@
 indicator("PB Noteworthy Candles", overlay=true, max_labels_count=500)
 
 import paddyinpdx/PBUtilsLib/50 as utils
-import paddyinpdx/PBSignalLib/6 as sig
+import paddyinpdx/PBSignalLib/8 as sig
 
 // ============================================================================
 // PURPOSE
@@ -10,8 +10,9 @@ import paddyinpdx/PBSignalLib/6 as sig
 // On-chart visualization + webhook "heads-up" alerts for noteworthy candle
 // moves/formations. Detection is delegated to PBSignalLib so this script and
 // the correlator stay in sync. Patterns: PWR (impulse), VREV/UTURN/E
-// (reclaim funnel), PIN (pinbar), CMB (Volman combi — local-only). RCLM
-// (reclaim) is detected indicator-side, not in the library.
+// (reclaim funnel), PIN (large wick), CMB (Volman combi). All are fully gated in
+// PBSignalLib so request.security runs the identical detector at every timeframe
+// (the multi-TF fan-out). RCLM (reclaim) is the exception — still indicator-side.
 //
 // This indicator is NEVER used to open trades. Every formation fires the SAME
 // single alert source — NWC ("noteworthy candle") — and the formation type
@@ -162,6 +163,7 @@ kPinTail       = input.float(0.60, "Pinbar Tail Dominance", minval=0.40, maxval=
 kPinBody       = input.float(0.33, "Pinbar Max Body/Range", minval=0.10, maxval=0.60, step=0.05, group="PIN")
 kPinRange      = input.float(1.0, "Pinbar Min Range Multiplier", minval=0.5, maxval=5.0, step=0.1, group="PIN")
 kPinMinWickMnq = input.float(20.0, "Pinbar Min Wick (pts)", minval=0.0, step=0.5, group="PIN", tooltip="MNQ points (5m reference; log-scaled per TF).")
+kPinMaxOppWick = input.float(0.50, "Max Opposing Wick / Rejection Wick", minval=0.0, maxval=1.0, step=0.05, group="PIN", tooltip="Reject a pin whose opposite wick exceeds this fraction of the dominant rejection wick — a two-sided candle is indecision, not a clean rejection. 0.50 = opposing wick must be under half the rejection wick.")
 alertOnPin     = input.bool(true, "Fire webhook/CSV alerts for PIN", group="PIN")
 usePinAtrGate   = input.bool(true, "Session-ATR Wick Gate", group="PIN",
      tooltip="Require the dominant (rejection) wick ≥ multiplier × session ATR. The session ATR resets at RTH start and RTH end, so the wick floor tracks the current volatility regime instead of a fixed point floor.")
@@ -185,7 +187,7 @@ kSoldiersWickPct    = input.float(55.0, "Max Wick %% of Body (per bar)",      mi
      tooltip="Each bar's combined upper+lower wick must be less than this %% of its own body. Lower = more 'unhesitating'.")
 alertOnSoldiers     = input.bool(true,  "Fire webhook/CSV alerts for SOLDIERS", group="SOLDIERS")
 
-// CMB — local-only, not in PBSignalLib (continuation breakout, not a reversal)
+// CMB — continuation breakout (not a reversal). Detected in PBSignalLib (gated, multi-TF).
 enableCmb  = input.bool(false, "Enable CMB path", group="CMB")
 kCmbBody   = input.float(0.40, "Combi Bar Max Body/Range", minval=0.10, maxval=0.60, step=0.05, group="CMB")
 alertOnCmb = input.bool(true, "Fire webhook/CSV alerts for CMB", group="CMB")
@@ -305,12 +307,31 @@ cfg = sig.SignalConfig.new(
      kPinBody       = kPinBody,
      kPinRange      = kPinRange,
      kPinMinWickMes = kPinMinWickMnq / MNQ_PT_SCALE,
+     kPinMaxOppWick = kPinMaxOppWick,
+     usePinAtrGate  = usePinAtrGate,
+     kPinAtrWickMult = kPinAtrWickMult,
+     kPinAtrMinBars = kPinAtrMinBars,
+     usePinLocationGate = usePinLocationGate,
+     pinSwingLb     = pinSwingLb,
+     kPinSweepMargin = kPinSweepMargin,
+     requirePinReclaim = requirePinReclaim,
+     enableE        = enableE,
+     useEAtrGate    = useEAtrGate,
+     kEAtrBodyMult  = kEAtrBodyMult,
+     kEAtrMinBars   = kEAtrMinBars,
+     eCooldownBars  = eCooldownBars,
+     eCooldownResetOpp = eCooldownResetOpp,
+     enableCmb      = enableCmb,
+     kCmbBody       = kCmbBody,
      enableRclm     = false,
      enableSoldiers      = enableSoldiers,
      kSoldiersMinBodyMes = kSoldiersMinBodyMnq / MNQ_PT_SCALE,
      kSoldiersWickPct    = kSoldiersWickPct)
 
-[pwrUp, pwrDn, vrevUp, vrevDn, uturnUp, uturnDn, eUp, eDn, pinUp, pinDn, _rclmUp, _rclmDn, sldUp, sldDn, negUp, negDn, sigTime] = sig.detect_signals(cfg)
+// eUp/eDn + pinUp/pinDn arrive FULLY GATED from the library (ATR + location for pin,
+// ATR + cooldown for E); cmbUp/cmbDn are the combi breakout. So request.security runs
+// the identical gated detector at every TF (the multi-TF fan-out below).
+[pwrUp, pwrDn, vrevUp, vrevDn, uturnUp, uturnDn, eUp, eDn, pinUp, pinDn, _rclmUp, _rclmDn, sldUp, sldDn, cmbUp, cmbDn, negUp, negDn, sigTime] = sig.detect_signals(cfg)
 
 // ============================================================================
 // MULTI-TF U DETECTION — 5m chart-native + 15m/30m/1H via request.security.
@@ -326,6 +347,34 @@ f_u_htf() =>
     [fU, fD, _rU, _rD, lb, tO, tH, tL, tC, tB, tTime, cov, fop, mbr, mwp, _mba, fr, mr, ff] = sig.uturn_detail(cfg)
     [fU, fD, time, open, high, low, close, lb, tO, tH, tL, tC, tB, tTime, cov, fop, mbr, mwp, fr, mr, ff]
 
+// Prioritized formation pick — the single source of truth for subtype/label/dir,
+// shared by the chart-native fire and the HTF fan-out so the priority ladder + label
+// phrasing live in ONE place. Inputs are the already-toggle-folded per-formation OK
+// flags (priority order pwr > soldiers > engulf > vrev > pin > rclm > combi) plus the
+// direction sources. RCLM is chart-only, so the HTF caller passes rclmOk = false.
+f_nwc_pick(pwrOk, sldOk, eOk, vrevOk, pinOk, rclmOk, pinBull, rclmBull, cmbBull, barBull) =>
+    _sub = pwrOk ? "pwr" : sldOk ? "soldiers" : eOk ? "engulf" : vrevOk ? "vrev" : pinOk ? "pin" : rclmOk ? "rclm" : "combi"
+    _lbl = pwrOk ? "power move" : sldOk ? "three soldiers" : eOk ? "engulfing" : vrevOk ? "V reversal" : pinOk ? "large wick" : rclmOk ? "reclaim" : "combi breakout"
+    _dir = _sub == "pin" ? (pinBull ? "bullish" : "bearish") : _sub == "rclm" ? (rclmBull ? "bullish" : "bearish") : _sub == "combi" ? (cmbBull ? "bullish" : "bearish") : (barBull ? "bullish" : "bearish")
+    [_sub, _lbl, _dir]
+
+// Full-formation multi-TF helper — same shape as f_u_htf but for pwr/soldiers/engulf/
+// vrev/pin/combi. detect_signals is FULLY GATED in the library, so running it in an HTF
+// context via request.security yields the identical fired verdict at that TF (DRY — one
+// detector, one gate set, every timeframe). Selection is f_nwc_pick (shared with the
+// chart-TF fire). U-Turn is excluded (its own u5/u15/u30/u60 path); RCLM is excluded
+// (chart-only). Returns the ONE prioritized fired formation.
+f_nwc_htf() =>
+    [pU, pD, vU, vD, _uU, _uD, eU, eD, piU, piD, _rU, _rD, sU, sD, cU, cD, _nU, _nD, t] = sig.detect_signals(cfg)
+    isPwrH  = (pU or pD) and alertOnPwr
+    isSldH  = (sU or sD) and alertOnSoldiers
+    isEH    = (eU or eD) and alertOnE
+    isVrevH = (vU or vD) and alertOnVrev
+    isPinH  = (piU or piD) and alertOnPin
+    firedH  = isPwrH or isSldH or isEH or isVrevH or isPinH or cU or cD
+    [subH, lblH, dirH] = f_nwc_pick(isPwrH, isSldH, isEH, isVrevH, isPinH, false, piU, false, cU, close > open)
+    [firedH, subH, lblH, dirH, open, high, low, close, t]
+
 // 5m U — chart-native (chart context = 5m); no request.security. Only meaningful
 // on a 5m chart (mtfG5 gates the fire/log on is5mChart). u5_u/u5_d are the FIRED
 // verdict (post-filter included); ff5 carries the rejection reason when not fired.
@@ -339,6 +388,18 @@ t5 = time
 [u15_u, u15_d, t15, o15, h15, l15, c15, lb15, tO15, tH15, tL15, tC15, tB15, tT15, cov15, fop15, mbm15, mwp15, fr15, mr15, ff15] = request.security(syminfo.tickerid, "15", f_u_htf())
 [u30_u, u30_d, t30, o30, h30, l30, c30, lb30, tO30, tH30, tL30, tC30, tB30, tT30, cov30, fop30, mbm30, mwp30, fr30, mr30, ff30] = request.security(syminfo.tickerid, "30", f_u_htf())
 [u60_u, u60_d, t60, o60, h60, l60, c60, lb60, tO60, tH60, tL60, tC60, tB60, tT60, cov60, fop60, mbm60, mwp60, fr60, mr60, ff60] = request.security(syminfo.tickerid, "60", f_u_htf())
+
+// Full-formation multi-TF (pwr/soldiers/engulf/vrev/pin/combi). Gated STRICTLY ABOVE the
+// chart TF (> chartSec) because the chart-native fire already emits the chart timeframe —
+// unlike U (no chart-native fire off a 5m chart, so it uses >=). Pulse-gated on the HTF
+// close edge (nt != nt[1]).
+[nf15, ns15, nl15, nd15, no15, nh15, nlw15, nc15, nt15] = request.security(syminfo.tickerid, "15", f_nwc_htf())
+[nf30, ns30, nl30, nd30, no30, nh30, nlw30, nc30, nt30] = request.security(syminfo.tickerid, "30", f_nwc_htf())
+[nf60, ns60, nl60, nd60, no60, nh60, nlw60, nc60, nt60] = request.security(syminfo.tickerid, "60", f_nwc_htf())
+chartSecN = timeframe.in_seconds()
+gN15 = 900  > chartSecN and not na(nt15) and nt15 != nt15[1] and nf15
+gN30 = 1800 > chartSecN and not na(nt30) and nt30 != nt30[1] and nf30
+gN60 = 3600 > chartSecN and not na(nt60) and nt60 != nt60[1] and nf60
 
 // Pulse gates — true on the chart bar where the HTF bar just closed. Each U TF
 // is also gated to >= the chart TF: a U-Turn from a source finer than the chart
@@ -382,52 +443,14 @@ if barstate.isconfirmed and not na(sessTr)
     sessTrSum += sessTr
     sessTrCnt += 1
 
-// E NOISE GATE — adaptive body floor + cooldown. The library only floors E on
-// a fixed point target body (regime-blind) with no cooldown, so E machine-guns
-// through chop.
-eBody      = math.abs(close - open)
-eAtrActive = useEAtrGate and sessTrCnt >= kEAtrMinBars and not na(sessAtr)
-eAtrOk     = not eAtrActive or eBody >= kEAtrBodyMult * sessAtr
-
-var int _lastEBar = na
-var int _lastEDir = 0
-eDir      = eUp ? 1 : eDn ? -1 : 0
-eCdActive = not na(_lastEBar) and (bar_index - _lastEBar) < eCooldownBars
-eSameDir  = _lastEDir != 0 and _lastEDir == eDir
-eCdOk     = eCooldownBars == 0 or not eCdActive or (eCooldownResetOpp and not eSameDir)
-
-eFireUp = enableE and eUp and eAtrOk and eCdOk
-eFireDn = enableE and eDn and eAtrOk and eCdOk
-if (eFireUp or eFireDn) and barstate.isconfirmed
-    _lastEBar := bar_index
-    _lastEDir := eDir
-
-// PIN NOISE GATE — the dominant (rejection) wick must clear an ATR multiple,
-// layered on the library's fixed point wick floor.
-pinUpWick    = high - math.max(open, close)
-pinLoWick    = math.min(open, close) - low
-pinSigWick   = pinUp ? pinLoWick : pinDn ? pinUpWick : 0.0
-pinAtrActive = usePinAtrGate and sessTrCnt >= kPinAtrMinBars and not na(sessAtr)
-pinAtrOk     = not pinAtrActive or pinSigWick >= kPinAtrWickMult * sessAtr
-pinShapeUp = pinUp and pinAtrOk
-pinShapeDn = pinDn and pinAtrOk
-
-// PIN location context — a meaningful pin sweeps the prior-N extreme and closes
-// back inside it; a mid-leg pin's wick never reaches that extreme (sweep <= 0).
-// The gate sits behind usePinLocationGate as a before/after A/B scaffold (rip the
-// toggle out once validated, leaving the gate hardwired).
-pinPriorHi = ta.highest(high[1], pinSwingLb)
-pinPriorLo = ta.lowest(low[1], pinSwingLb)
-pinSweep   = pinShapeUp ? pinPriorLo - low : pinShapeDn ? high - pinPriorHi : 0.0
-pinReclaim = pinShapeUp ? close > pinPriorLo : pinShapeDn ? close < pinPriorHi : false
-pinSweepMarginAbs = not na(sessAtr) ? kPinSweepMargin * sessAtr : 0.0
-pinLocOk   = not usePinLocationGate or (pinSweep >= pinSweepMarginAbs and (not requirePinReclaim or pinReclaim))
-pinLocFail = pinSweep < pinSweepMarginAbs ? "no_sweep" : (requirePinReclaim and not pinReclaim) ? "no_reclaim" : ""
-
-pinFireUp  = pinShapeUp and pinLocOk
-pinFireDn  = pinShapeDn and pinLocOk
-pinBlockUp = pinShapeUp and usePinLocationGate and not pinLocOk
-pinBlockDn = pinShapeDn and usePinLocationGate and not pinLocOk
+// E, PIN and CMB are now FULLY GATED inside the library (ATR + location for PIN,
+// ATR + cooldown for E) so every request.security TF gets identical verdicts — no
+// chart-side re-gating. eBody stays: the chart-side RCLM anchor gate below uses it.
+eBody   = math.abs(close - open)
+eFireUp = eUp
+eFireDn = eDn
+pinFireUp = pinUp
+pinFireDn = pinDn
 
 isPwrSignal   = pwrUp or pwrDn
 isVrevSignal  = vrevUp or vrevDn
@@ -499,26 +522,10 @@ isRclmSignal = rclmUp or rclmDn
 // outside RTH are mostly noise from gap fills).
 inRth = timeframe.in_seconds() >= 3600 ? not na(time(timeframe.period, "0600-1300:23456", "America/Los_Angeles")) : utils.is_rth_session()
 
-// ============================================================================
-// CMB — Combi (Volman) — local-only, not in library
-// 2-bar small-body pause + breakout. Visual + alert; repaints intra-bar.
-// ============================================================================
-cmbBar1Rng  = high[1] - low[1]
-cmbBar2Rng  = high[2] - low[2]
-cmbBar1Body = math.abs(close[1] - open[1])
-cmbBar2Body = math.abs(close[2] - open[2])
-cmbBar1Ok   = cmbBar1Rng > 0 and (cmbBar1Body / cmbBar1Rng) <= kCmbBody
-cmbBar2Ok   = cmbBar2Rng > 0 and (cmbBar2Body / cmbBar2Rng) <= kCmbBody
-cmbAnyGreen     = (close[1] > open[1]) or (close[2] > open[2])
-cmbAnyRed       = (close[1] < open[1]) or (close[2] < open[2])
-cmbBullishCombi = cmbAnyGreen and not cmbAnyRed
-cmbBearishCombi = cmbAnyRed   and not cmbAnyGreen
-isCombiBull     = enableCmb and cmbBar1Ok and cmbBar2Ok and cmbBullishCombi
-isCombiBear     = enableCmb and cmbBar1Ok and cmbBar2Ok and cmbBearishCombi
-combiHi     = math.max(high[1], high[2])
-combiLo     = math.min(low[1], low[2])
-cmbBull = isCombiBull and (barstate.isconfirmed ? (close > combiHi and isUp) : close > combiHi)
-cmbBear = isCombiBear and (barstate.isconfirmed ? (close < combiLo and isDn) : close < combiLo)
+// CMB — Combi (Volman) breakout. Now detected in the library (gated, multi-TF-ready);
+// the chart consumes its verdict like every other formation.
+cmbBull = cmbUp
+cmbBear = cmbDn
 isCmbSignal = cmbBull or cmbBear
 
 // ============================================================================
@@ -590,44 +597,32 @@ if barstate.isconfirmed
 
 // ============================================================================
 // ALERTS — single generic "noteworthy candle" source
-// Format: NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C
+// Format: NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C|TF[|p1]
 //   SUBTYPE ∈ {pwr, soldiers, engulf, vrev, pin, rclm, combi, u5, u15, u30, u60}
 //   LABEL is the spoken phrase (Keryx speaks it verbatim, prepending DIR).
+//   TF = detecting timeframe in minutes; "p1" appended for TF ≥ 15m (Keryx push gate).
 //   Chart-TF priority: pwr > soldiers > engulf > vrev > pin > rclm > combi.
 //   u5/u15/u30/u60 fire on the multi-TF path below.
 // freq_all so several formations on the same bar (e.g. a chart-TF hit plus an
 // HTF U close) each fire rather than being collapsed to one.
 // ============================================================================
+// TF rides on the wire so Keryx can show it + push-gate. A "p1" token is appended for
+// TF >= 15m (the push threshold) so Keryx pushes without its own per-TF rule; 5m/lower
+// stay TTS-only. _tf is the detecting timeframe in minutes ("5"/"15"/"30"/"60"…).
 f_fire_nwc(_subtype, _label, _dir, _o, _h, _l, _c, _tf) =>
     tvid = utils.generate_tvid()
+    tfMin = str.tonumber(_tf)
+    pushTok = not na(tfMin) and tfMin >= 15 ? "|p1" : ""
     msg  = "NWC|" + tvid + "|" + syminfo.ticker + "|" + _subtype + "|" + _dir + "|" + _label + "|" +
-           str.tostring(_o) + "|" + str.tostring(_h) + "|" + str.tostring(_l) + "|" + str.tostring(_c)
+           str.tostring(_o) + "|" + str.tostring(_h) + "|" + str.tostring(_l) + "|" + str.tostring(_c) +
+           "|" + _tf + pushTok
     alert(msg, alert.freq_all)
     if inRth
         f_add_alert(_subtype, tvid, _dir, _label, _tf)
 
 if isAlertFire and barstate.isconfirmed
-    subtype = (isPwrSignal and alertOnPwr) ? "pwr" :
-          (isSldSignal   and alertOnSoldiers) ? "soldiers" :
-          (isESignal     and alertOnE)        ? "engulf" :
-          (isVrevSignal  and alertOnVrev)     ? "vrev" :
-          (isPinSignal   and alertOnPin)      ? "pin" :
-          (isRclmSignal  and alertOnRclm)     ? "rclm" :
-          "combi"
-    label = (isPwrSignal and alertOnPwr) ? "power move" :
-          (isSldSignal   and alertOnSoldiers) ? "three soldiers" :
-          (isESignal     and alertOnE)        ? "engulfing" :
-          (isVrevSignal  and alertOnVrev)     ? "V reversal" :
-          (isPinSignal   and alertOnPin)      ? "pin bar" :
-          (isRclmSignal  and alertOnRclm)     ? "reclaim" :
-          "combi breakout"
-    // RCLM direction from its own reclaim flag; PIN from tail side; CMB from
-    // breakout side; everything else from bar direction.
-    dir = subtype == "rclm"  ? (rclmUp ? "bullish" : "bearish") :
-          subtype == "pin"   ? (pinUp  ? "bullish" : "bearish") :
-          subtype == "combi" ? (cmbBull ? "bullish" : "bearish") :
-          (isUp ? "bullish" : "bearish")
-    f_fire_nwc(subtype, label, dir, open, high, low, close, "")
+    [subtype, label, dir] = f_nwc_pick(isPwrSignal and alertOnPwr, isSldSignal and alertOnSoldiers, isESignal and alertOnE, isVrevSignal and alertOnVrev, isPinSignal and alertOnPin, isRclmSignal and alertOnRclm, pinUp, rclmUp, cmbBull, isUp)
+    f_fire_nwc(subtype, label, dir, open, high, low, close, timeframe.period)
     if enableLogging
         log.info("NWC " + subtype + " " + dir +
                  (negUp or negDn ? " neg" : "") +
@@ -677,6 +672,13 @@ if barstate.isconfirmed and inRth
         f_fire_nwc("u30", "30 minute U-Turn", u30_u ? "bullish" : "bearish", o30, h30, l30, c30, "30")
     if mtfFire60
         f_fire_nwc("u60", "1 hour U-Turn", u60_u ? "bullish" : "bearish", o60, h60, l60, c60, "60")
+    // Full-formation HTF fires (pwr/soldiers/engulf/vrev/pin/combi) on each HTF close.
+    if gN15
+        f_fire_nwc(ns15, nl15, nd15, no15, nh15, nlw15, nc15, "15")
+    if gN30
+        f_fire_nwc(ns30, nl30, nd30, no30, nh30, nlw30, nc30, "30")
+    if gN60
+        f_fire_nwc(ns60, nl60, nd60, no60, nh60, nlw60, nc60, "60")
 
 // U diagnostics — 24/5 (not RTH-gated, so a rejected "obvious" U is always
 // explainable). FIRE logs the match; BLOCK logs the nearest candidate + the
@@ -699,26 +701,20 @@ if barstate.isconfirmed and enableLogging
     else if mtfBlock60
         f_log_u_dbg("U60", "BLOCK", lb60, tO60, tH60, tL60, tC60, tB60, tT60, o60, h60, l60, c60, cov60, fop60, mbm60, mwp60, fr60, mr60, ff60)
 
-// PIN diagnostics — one line per pin that passes shape+ATR, tagged FIRE (survived
-// the location gate, or gate off) or BLOCK (gate on, rejected) with the reason and
-// the sweep/reclaim values. ctx= echoes the toggle so an A/B capture is self-labeling.
-if barstate.isconfirmed and enableLogging and (pinFireUp or pinFireDn or pinBlockUp or pinBlockDn)
-    pinStatus  = (pinFireUp or pinFireDn) ? "FIRE" : "BLOCK"
-    pinDirStr  = pinShapeUp ? "bull" : "bear"
+// PIN diagnostics — one line per fired (fully-gated) large-wick. The ATR + location
+// gate internals now live in PBSignalLib, so the chart logs the surviving verdict only.
+if barstate.isconfirmed and enableLogging and (pinFireUp or pinFireDn)
+    pinDirStr  = pinFireUp ? "bull" : "bear"
     pinRng     = high - low
-    pinTailW   = pinShapeUp ? (math.min(open, close) - low) : (high - math.max(open, close))
+    pinTailW   = pinFireUp ? (math.min(open, close) - low) : (high - math.max(open, close))
     pinTailPct = pinRng > 0 ? pinTailW / pinRng * 100.0 : 0.0
-    log.info("PIN " + pinStatus + (pinStatus == "BLOCK" ? " (" + pinLocFail + ")" : "") + " " + pinDirStr +
+    log.info("PIN FIRE " + pinDirStr +
              " bar=" + str.tostring(bar_index) +
              " t=" + str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles") +
              " O=" + str.tostring(open, "#.##") + " H=" + str.tostring(high, "#.##") +
              " L=" + str.tostring(low, "#.##") + " C=" + str.tostring(close, "#.##") +
              " tail=" + str.tostring(pinTailPct, "#.#") + "%" +
-             " prior" + (pinShapeUp ? "Lo" : "Hi") + "=" + str.tostring(pinShapeUp ? pinPriorLo : pinPriorHi, "#.##") + "/" + str.tostring(pinSwingLb) +
-             " sweep=" + str.tostring(pinSweep, "#.##") + "/" + str.tostring(pinSweepMarginAbs, "#.##") +
-             " reclaim=" + (pinReclaim ? "Y" : "N") +
-             " rth=" + (inRth ? "Y" : "N") +
-             " ctx=" + (usePinLocationGate ? "on" : "off"))
+             " rth=" + (inRth ? "Y" : "N"))
 
 // Rebuild alert table once per tick on the live bar
 if barstate.islast

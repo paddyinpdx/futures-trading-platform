@@ -12,14 +12,21 @@ alerts.
 Hysteresis: after firing it disarms until price backs off beyond the band + `rearm_pts`,
 so loitering near a level doesn't spam. Levels are read from the `levels` table (latest
 per name), stale ones are ignored. Advisory only — never trades.
-Design: plans/notifications-ui.md.
+
+Confluence: when two or more announcing levels sit within `level_cross_confluence_pts` of
+each other, they're spoken as one "confluence of levels" heads-up (with the cluster's average
+price when prices are enabled) instead of one announcement per level. `level_cross_min_confluence`
+suppresses clusters smaller than the threshold — except a hardcoded set of always-announce key
+levels (prior RTH high/low, composite + prior-RTH POC/VAH/VAL) that fire even alone. Each
+clustered level's arm + cooldown state still updates as if it had fired on its own.
+Design: plans/notifications-ui.md, plans/tf-push-confluence-tts-and-wick-migration.md.
 """
 
 from __future__ import annotations
 
 import time
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Callable, NamedTuple, Optional
 
 import asyncpg
 
@@ -40,9 +47,36 @@ _MAX_LEVEL_AGE_MIN = 30 * 60
 _REARM_PTS = 10.0  # NQ points beyond the proximity band price must retreat before re-arm
 _ALL_LEVELS_DISTANCE = 1e9  # get_levels_near_price with a huge threshold = all latest levels
 
+# Levels important enough to always announce on a cross, even alone — min_confluence
+# never suppresses these (owner's hardcoded exceptions). levels.name values:
+# prior RTH high/low, composite POC/VAH/VAL, prior-RTH VAH/VAL.
+_CONFLUENCE_EXEMPT_NAMES = frozenset(
+    {"prior_rth_high", "prior_rth_low", "c_poc", "c_vah", "c_val", "p_vah", "p_val"}
+)
+
 
 def _age_minutes(created: datetime, now: datetime) -> float:
     return (now - created.astimezone(timezone.utc)).total_seconds() / 60.0
+
+
+class _LevelHit(NamedTuple):
+    name: str
+    event_id: str
+    price: float
+    label: str
+    ev: EventNotify
+
+
+def _cluster(hits: list[_LevelHit], within_pts: float) -> list[list[_LevelHit]]:
+    """Single-linkage grouping of price-sorted hits: consecutive levels no more than
+    `within_pts` apart join the same confluence cluster."""
+    clusters: list[list[_LevelHit]] = []
+    for hit in hits:
+        if clusters and hit.price - clusters[-1][-1].price <= within_pts:
+            clusters[-1].append(hit)
+        else:
+            clusters.append([hit])
+    return clusters
 
 
 class LevelCrossSubscriber:
@@ -106,8 +140,15 @@ class LevelCrossSubscriber:
             rearm = within + _REARM_PTS * scale
             cooldown_s = config.level_cross_cooldown_min * 60.0
             cooldown_move = config.level_cross_cooldown_move_pts * scale
+            confluence = config.level_cross_confluence_pts * scale
+            min_confluence = config.level_cross_min_confluence
             include_price = config.level_cross_include_price_in_tts
 
+            # First pass: arm/disarm + cooldown gate, identical per-level semantics to before,
+            # but instead of announcing inline we collect the levels that WOULD announce this
+            # tick. A level that clusters with others still had its arm + cooldown state updated
+            # here exactly as if it fired alone (owner's requirement).
+            hits: list[_LevelHit] = []
             for name, (lvl_price, label) in level_prices.items():
                 event_id, ev = watched[name]
                 key = (ticker, name)
@@ -128,27 +169,51 @@ class LevelCrossSubscriber:
                         if not moved_enough:
                             continue
                     self._last_fire[key] = (mono, event.price)
-                    side = "above" if event.price >= lvl_price else "below"
-                    await self._fire(event_id, ev, ticker, label, side, event.price, include_price)
+                    hits.append(_LevelHit(name, event_id, lvl_price, label, ev))
                 elif not armed and dist > rearm:
                     self._armed[key] = True
+
+            # Second pass: cluster the announcing levels whose prices sit within `confluence`
+            # pts of each other (single-linkage on the sorted list), then speak once per cluster.
+            # A cluster smaller than min_confluence is skipped (its members' arm/cooldown state
+            # was still updated above) so only clusters that meet the threshold announce — UNLESS
+            # it contains an always-announce level (prior RTH high/low, composite/prior POC-VAH-VAL),
+            # which is exempt from the confluence requirement.
+            hits.sort(key=lambda h: h.price)
+            for cluster in _cluster(hits, confluence):
+                exempt = any(h.name in _CONFLUENCE_EXEMPT_NAMES for h in cluster)
+                if len(cluster) < min_confluence and not exempt:
+                    continue
+                await self._announce(cluster, ticker, event.price, include_price)
         except Exception as e:  # noqa: BLE001 — detection must never break the price stream
             log_error(f"Level-cross detector error: {e}")
 
-    async def _fire(
-        self,
-        event_id: str,
-        ev: EventNotify,
-        ticker: str,
-        label: str,
-        side: str,
-        price: float,
-        include_price: bool,
+    async def _announce(
+        self, cluster: list[_LevelHit], ticker: str, price: float, include_price: bool
     ) -> None:
-        if ev.tts:
+        tts_on = any(h.ev.tts for h in cluster)
+        push_on = any(h.ev.push for h in cluster)
+
+        avg = sum(h.price for h in cluster) / len(cluster)
+        side = "above" if price >= avg else "below"
+
+        if len(cluster) == 1:
+            h = cluster[0]
             at = f" at {price:.2f}" if include_price else ""
-            announce(f"{ticker} approaching {label} from {side}{at}", icons="📏")
-        if ev.push:
-            await send_event_push(
-                event_id, f"{ticker} approaching {label} ({side})", f"at {price:.2f}"
-            )
+            tts_text = f"{ticker} approaching {h.label} from {side}{at}"
+            push_title = f"{ticker} approaching {h.label} ({side})"
+            push_body = f"at {price:.2f}"
+        else:
+            names = ", ".join(h.label for h in cluster)
+            around = f" around {avg:.2f}" if include_price else ""
+            tts_text = f"{ticker} approaching a confluence of levels{around} from {side}: {names}"
+            push_title = f"{ticker} approaching a confluence of levels ({side})"
+            push_body = f"{names} — around {avg:.2f}"
+
+        if tts_on:
+            announce(tts_text, icons="📏")
+        if push_on:
+            # Route the push off the first push-enabled member (channel is always "alerts"
+            # for level-cross; its priority carries the notification).
+            event_id = next((h.event_id for h in cluster if h.ev.push), cluster[0].event_id)
+            await send_event_push(event_id, push_title, push_body)

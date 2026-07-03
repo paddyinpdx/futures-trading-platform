@@ -16,6 +16,10 @@
 
 library("PBSignalLib", overlay=false)
 
+// Session-scoped ATR (PIN/E noise gates) needs RTH awareness. Imported so the gate
+// logic lives here — one gated detect_signals runs at every TF via request.security.
+import paddyinpdx/PBUtilsLib/50 as utils
+
 // ============================================================================
 // SignalConfig UDT — all tunable detection params with sane defaults matching
 // noteworthy-candles.pine v0.24. Construct with `SignalConfig.new()` for defaults, or
@@ -74,6 +78,28 @@ export type SignalConfig
     float kPinBody       = 0.33
     float kPinRange      = 1.0
     float kPinMinWickMes = 8.0
+    // Opposing-wick indecision guard: reject a pin whose opposite wick exceeds this
+    // fraction of the dominant (rejection) wick — a two-sided candle is indecision,
+    // not a clean rejection. 0.50 = opposing wick must be < half the rejection wick.
+    float kPinMaxOppWick = 0.50
+    // PIN ATR + location gates (relocated from noteworthy-candles.pine so every TF gets them).
+    bool  usePinAtrGate     = true
+    float kPinAtrWickMult   = 1.0
+    int   kPinAtrMinBars    = 5
+    bool  usePinLocationGate = true
+    int   pinSwingLb        = 6
+    float kPinSweepMargin   = 0.3
+    bool  requirePinReclaim = true
+    // ENGULF (E) gate — its own enable + adaptive body floor + cooldown (relocated).
+    bool  enableE           = true
+    bool  useEAtrGate       = true
+    float kEAtrBodyMult     = 1.3
+    int   kEAtrMinBars      = 5
+    int   eCooldownBars     = 10
+    bool  eCooldownResetOpp = true
+    // COMBI (CMB) — Volman combi breakout (relocated).
+    bool  enableCmb         = false
+    float kCmbBody          = 0.40
     // RCLM
     bool  enableRclm     = true
     int   kRclmAnchor    = 5
@@ -168,10 +194,13 @@ f_uturn_dir(SignalConfig cfg, int sign, float minTgPts, float body) =>
     [matched, capLb, capTO, capTH, capTL, capTC, capTB, capTime, capCov, capFop, capMbr, capMwp, capMba, ff]
 
 // ============================================================================
-// detect_signals(cfg) — Returns a tuple of 17 values:
+// detect_signals(cfg) — Returns a tuple of 19 values:
 //   [pwrUp, pwrDn, vrevUp, vrevDn, uturnUp, uturnDn, eUp, eDn,
-//    pinUp, pinDn, rclmUp, rclmDn, soldiersUp, soldiersDn,
+//    pinUp, pinDn, rclmUp, rclmDn, soldiersUp, soldiersDn, cmbUp, cmbDn,
 //    negationUp, negationDn, time]
+// pinUp/pinDn and eUp/eDn are FULLY GATED (ATR + location for pin; ATR + cooldown for
+// E) so request.security(detect_signals) yields the same verdict at every TF. cmbUp/
+// cmbDn are the Volman combi breakout. rclmUp/rclmDn stay off unless cfg.enableRclm.
 //
 // Funnel priority for the reclaim family (most precise wins):
 //   U > E > VREV > RCLM. If a bar qualifies as U bull, E/VREV/RCLM bull
@@ -209,6 +238,23 @@ export detect_signals(SignalConfig cfg) =>
     isUp      = close > open
     isDn      = close < open
     closeTail = isUp ? high - close : isDn ? close - low : 0.0
+
+    // Session-scoped ATR (resets at RTH boundaries) — baseline for the PIN + E noise
+    // gates below. Computed here (per-call context) so it evaluates in every
+    // request.security TF, not just the chart TF. Signal bar is compared against the
+    // baseline of prior bars, not folded into it until confirmed.
+    sessRth = utils.is_rth_session()
+    sessNew = sessRth != sessRth[1]
+    sessTr  = ta.tr(true)
+    var float sessTrSum = 0.0
+    var int   sessTrCnt = 0
+    if sessNew
+        sessTrSum := 0.0
+        sessTrCnt := 0
+    sessAtr = sessTrCnt > 0 ? sessTrSum / sessTrCnt : na
+    if barstate.isconfirmed and not na(sessTr)
+        sessTrSum += sessTr
+        sessTrCnt += 1
 
     medianRange = ta.median(rng,  cfg.n)[1]
     medianBody  = ta.median(body, cfg.n)[1]
@@ -351,6 +397,23 @@ export detect_signals(SignalConfig cfg) =>
         soldiersUp := threeBull and bodiesOkS and wickOkS and progressBull and openAdvBull
         soldiersDn := threeBear and bodiesOkS and wickOkS and progressBear and openAdvBear
 
+    // COMBI (CMB) — Volman combi breakout (relocated for multi-TF parity). Two prior
+    // small-bodied same-side bars, then this bar breaks their combined extreme in the
+    // trend direction. Confirmed form (close > combiHi and isUp) — the fired verdict.
+    cmbUp = false
+    cmbDn = false
+    if cfg.enableCmb
+        cmbBar1Rng  = high[1] - low[1]
+        cmbBar2Rng  = high[2] - low[2]
+        cmbBar1Ok   = cmbBar1Rng > 0 and (math.abs(close[1] - open[1]) / cmbBar1Rng) <= cfg.kCmbBody
+        cmbBar2Ok   = cmbBar2Rng > 0 and (math.abs(close[2] - open[2]) / cmbBar2Rng) <= cfg.kCmbBody
+        cmbAnyGreen = (close[1] > open[1]) or (close[2] > open[2])
+        cmbAnyRed   = (close[1] < open[1]) or (close[2] < open[2])
+        combiHi     = math.max(high[1], high[2])
+        combiLo     = math.min(low[1], low[2])
+        cmbUp := cmbBar1Ok and cmbBar2Ok and cmbAnyGreen and not cmbAnyRed and close > combiHi and isUp
+        cmbDn := cmbBar1Ok and cmbBar2Ok and cmbAnyRed and not cmbAnyGreen and close < combiLo and isDn
+
     // PIN
     upperTail      = high - math.max(open, close)
     lowerTail      = math.min(open, close) - low
@@ -358,8 +421,30 @@ export detect_signals(SignalConfig cfg) =>
     pinBodyOk      = rng > 0 and (body / rng) <= cfg.kPinBody
     lowerTailFr    = rng > 0 ? lowerTail / rng : 0.0
     upperTailFr    = rng > 0 ? upperTail / rng : 0.0
-    pinConfirmBull = cfg.enablePin and pinRangeOk and pinBodyOk and lowerTailFr >= cfg.kPinTail and lowerTailFr > upperTailFr and lowerTail >= kPinMinWickPts
-    pinConfirmBear = cfg.enablePin and pinRangeOk and pinBodyOk and upperTailFr >= cfg.kPinTail and upperTailFr > lowerTailFr and upperTail >= kPinMinWickPts
+    // Opposing wick must be under kPinMaxOppWick × the dominant wick (no division →
+    // safe even if a wick is 0). Kills two-sided indecision candles that clear the
+    // dominant-tail thresholds but have a nearly-as-long opposite wick.
+    pinOppOkBull   = upperTail <= cfg.kPinMaxOppWick * lowerTail
+    pinOppOkBear   = lowerTail <= cfg.kPinMaxOppWick * upperTail
+    pinConfirmBull = cfg.enablePin and pinRangeOk and pinBodyOk and lowerTailFr >= cfg.kPinTail and lowerTailFr > upperTailFr and lowerTail >= kPinMinWickPts and pinOppOkBull
+    pinConfirmBear = cfg.enablePin and pinRangeOk and pinBodyOk and upperTailFr >= cfg.kPinTail and upperTailFr > lowerTailFr and upperTail >= kPinMinWickPts and pinOppOkBear
+
+    // PIN ATR + location gates (relocated from the indicator for multi-TF parity).
+    // ATR: the dominant rejection wick must clear an ATR multiple. Location: a real
+    // pin sweeps the prior-N extreme and closes back inside it (mid-leg pins don't).
+    pinSigWick   = pinConfirmBull ? lowerTail : pinConfirmBear ? upperTail : 0.0
+    pinAtrActive = cfg.usePinAtrGate and sessTrCnt >= cfg.kPinAtrMinBars and not na(sessAtr)
+    pinAtrOk     = not pinAtrActive or pinSigWick >= cfg.kPinAtrWickMult * sessAtr
+    pinShapeBull = pinConfirmBull and pinAtrOk
+    pinShapeBear = pinConfirmBear and pinAtrOk
+    pinPriorHi   = ta.highest(high[1], cfg.pinSwingLb)
+    pinPriorLo   = ta.lowest(low[1],   cfg.pinSwingLb)
+    pinSweep     = pinShapeBull ? pinPriorLo - low : pinShapeBear ? high - pinPriorHi : 0.0
+    pinReclaim   = pinShapeBull ? close > pinPriorLo : pinShapeBear ? close < pinPriorHi : false
+    pinSweepMarginAbs = not na(sessAtr) ? cfg.kPinSweepMargin * sessAtr : 0.0
+    pinLocOk     = not cfg.usePinLocationGate or (pinSweep >= pinSweepMarginAbs and (not cfg.requirePinReclaim or pinReclaim))
+    pinFireBull  = pinShapeBull and pinLocOk
+    pinFireBear  = pinShapeBear and pinLocOk
 
     // RCLM anchors (per-call-context var arrays).
     // Anchors seed off any reversal-shaped fired signal: PWR (when directional),
@@ -370,8 +455,8 @@ export detect_signals(SignalConfig cfg) =>
     var array<int>   bullAnchorBars  = array.new<int>()
     var array<float> bullAnchorOpens = array.new<float>()
 
-    hasCurrentBearSig = ((isPwrSignal or isVrevDn) and isDn) or pinConfirmBear or uturnBear or eRawDn
-    hasCurrentBullSig = ((isPwrSignal or isVrevUp) and isUp) or pinConfirmBull or uturnBull or eRawUp
+    hasCurrentBearSig = ((isPwrSignal or isVrevDn) and isDn) or pinFireBear or uturnBear or eRawDn
+    hasCurrentBullSig = ((isPwrSignal or isVrevUp) and isUp) or pinFireBull or uturnBull or eRawUp
 
     if hasCurrentBearSig
         array.push(bearAnchorBars, bar_index)
@@ -403,18 +488,34 @@ export detect_signals(SignalConfig cfg) =>
                 array.remove(bullAnchorOpens, i)
                 bearReclaimed := true
 
+    // E ATR + cooldown gates (relocated). Adaptive body floor + per-context cooldown so
+    // E doesn't machine-gun through chop. Keyed off the raw E verdict; state via var.
+    eAtrActiveE = cfg.useEAtrGate and sessTrCnt >= cfg.kEAtrMinBars and not na(sessAtr)
+    eAtrOkE     = not eAtrActiveE or body >= cfg.kEAtrBodyMult * sessAtr
+    var int _lastEBar = na
+    var int _lastEDir = 0
+    eDirE       = eRawUp ? 1 : eRawDn ? -1 : 0
+    eCdActiveE  = not na(_lastEBar) and (bar_index - _lastEBar) < cfg.eCooldownBars
+    eSameDirE   = _lastEDir != 0 and _lastEDir == eDirE
+    eCdOkE      = cfg.eCooldownBars == 0 or not eCdActiveE or (cfg.eCooldownResetOpp and not eSameDirE)
+    eGateOk     = cfg.enableE and eAtrOkE and eCdOkE
+
     // ========================================================================
     // FUNNEL PRIORITY GATING — most precise wins (same direction only).
     //   U > E > VREV > RCLM   (PWR and PIN are independent of the funnel)
     // ========================================================================
     finalUturnUp = uturnBull
     finalUturnDn = uturnBear
-    finalEUp     = eRawUp and not finalUturnUp
-    finalEDn     = eRawDn and not finalUturnDn
+    finalEUp     = eRawUp and eGateOk and not finalUturnUp
+    finalEDn     = eRawDn and eGateOk and not finalUturnDn
     finalVrevUp  = isVrevUp and not finalUturnUp and not finalEUp
     finalVrevDn  = isVrevDn and not finalUturnDn and not finalEDn
     finalRclmUp  = bullReclaimed and not finalUturnUp and not finalEUp and not finalVrevUp
     finalRclmDn  = bearReclaimed and not finalUturnDn and not finalEDn and not finalVrevDn
+
+    if finalEUp or finalEDn
+        _lastEBar := bar_index
+        _lastEDir := eDirE
 
     pwrUp_  = isPwrSignal and isUp
     pwrDn_  = isPwrSignal and isDn
@@ -427,8 +528,8 @@ export detect_signals(SignalConfig cfg) =>
     var bool _prevAnyBullSig = false
     var bool _prevAnyBearSig = false
 
-    currentAnyBullSig = pwrUp_ or finalUturnUp or finalEUp or finalVrevUp or pinConfirmBull or finalRclmUp or soldiersUp
-    currentAnyBearSig = pwrDn_ or finalUturnDn or finalEDn or finalVrevDn or pinConfirmBear or finalRclmDn or soldiersDn
+    currentAnyBullSig = pwrUp_ or finalUturnUp or finalEUp or finalVrevUp or pinFireBull or finalRclmUp or soldiersUp or cmbUp
+    currentAnyBearSig = pwrDn_ or finalUturnDn or finalEDn or finalVrevDn or pinFireBear or finalRclmDn or soldiersDn or cmbDn
 
     negationUp = currentAnyBullSig and _prevAnyBearSig
     negationDn = currentAnyBearSig and _prevAnyBullSig
@@ -436,7 +537,7 @@ export detect_signals(SignalConfig cfg) =>
     _prevAnyBullSig := currentAnyBullSig
     _prevAnyBearSig := currentAnyBearSig
 
-    [pwrUp_, pwrDn_, finalVrevUp, finalVrevDn, finalUturnUp, finalUturnDn, finalEUp, finalEDn, pinConfirmBull, pinConfirmBear, finalRclmUp, finalRclmDn, soldiersUp, soldiersDn, negationUp, negationDn, time]
+    [pwrUp_, pwrDn_, finalVrevUp, finalVrevDn, finalUturnUp, finalUturnDn, finalEUp, finalEDn, pinFireBull, pinFireBear, finalRclmUp, finalRclmDn, soldiersUp, soldiersDn, cmbUp, cmbDn, negationUp, negationDn, time]
 
 // ============================================================================
 // uturn_detail(cfg) — full U-Turn verdict + diagnostics for the CURRENT bar's

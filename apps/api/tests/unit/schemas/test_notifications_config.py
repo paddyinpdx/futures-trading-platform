@@ -48,9 +48,12 @@ def test_defaults_preserve_behavior():
     # trade-alert (incl. native_alerts scenario) + lifecycle + market + 38 level-cross
     # events (9 KDL/VPL + 21 MA/VWAP + 8 VPL session/prior/HVN-LVN).
     assert len(cfg.events) == len(EVENT_DEFAULTS) == 61
-    # WYCKSWP is TTS-only by design (no push).
+    # NWC + WYCKSWP default to TTS + push; the indicator only stamps a push token on
+    # the higher timeframes (NWC ≥15m, WYCKSWP ≥1H), so the toggle being on doesn't
+    # push the lower-TF formations.
     assert cfg.events["trade_alerts.wyckswp"].tts is True
-    assert cfg.events["trade_alerts.wyckswp"].push is False
+    assert cfg.events["trade_alerts.wyckswp"].push is True
+    assert cfg.events["trade_alerts.nwc"].push is True
     # CONF defaults to TTS-only (old push_mode default was Off).
     assert cfg.events["trade_alerts.conf"].push is False
     # Retired VMVTREG is silent.
