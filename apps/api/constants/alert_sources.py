@@ -68,6 +68,20 @@ NATIVE_ALERT_SOURCES: frozenset[str] = frozenset(
     }
 )
 
+# Indicator-detected "Level Crosses" notifications (moving-averages.pine webhooks).
+# Advisory only: NOT in TRADE_ALERT_SOURCES (no qualify / no trade path) and NEVER
+# stored (no trade_alerts row). Handled by _handle_indicator_level_cross in
+# handlers/alerts.py — ephemeral TTS/push gated on their level_cross.* events
+# (INDICATOR_LEVEL_CROSS_EVENTS in schemas/notifications.py).
+#   EMAX5  — 5m 8/21 EMA golden/death cross (any symbol)
+#   E21TAG — 5m 21-EMA touch-and-go tag (SPX only; the indicator gates the webhook)
+INDICATOR_LEVEL_CROSS_SOURCES: frozenset[str] = frozenset(
+    {
+        "EMAX5",
+        "E21TAG",
+    }
+)
+
 # Directional-overlay sources for the native confluence engine. NOT trade alerts
 # and NOT levels — each carries a current bull/bear/none read that the engine folds
 # into a confluence grade. Routed to the context (level) stream like other non-trade

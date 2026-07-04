@@ -160,11 +160,20 @@ const LEVEL_CROSS_VWAPS: Array<[string, string]> = [
   ...VWAP_PERIODS.filter(([p]) => p !== 'd').flatMap(vwapRows),
 ]
 
+// Indicator-detected crosses (moving-averages.pine webhooks), not native price-vs-level
+// crosses — the proximity band above doesn't apply to them. Event ids match
+// INDICATOR_LEVEL_CROSS_EVENTS in schemas/notifications.py.
+const LEVEL_CROSS_INDICATOR: Array<[string, string]> = [
+  ['level_cross.ema_cross_5m', '5m Golden/Death Cross'],
+  ['level_cross.spx_ema21_tag', '5m SPX 21 EMA Tag'],
+]
+
 const LEVEL_CROSS_GROUPS: Array<[string, Array<[string, string]>]> = [
   ['Key Levels', LEVEL_CROSS_KEY_LEVELS],
   ['Moving Averages', LEVEL_CROSS_MOVING_AVGS],
   ['Volume Profile', LEVEL_CROSS_VOLUME_PROFILE],
   ['VWAPs', LEVEL_CROSS_VWAPS],
+  ['Indicator Events', LEVEL_CROSS_INDICATOR],
 ]
 
 const DEFAULT_EVENT: EventNotify = { tts: true, push: false, push_priority: 'waking' }

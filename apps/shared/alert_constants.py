@@ -77,6 +77,19 @@ TTS_ONLY_DISPLAY_SOURCES = {
     "HREV",
 }
 
+# Indicator-detected "Level Crosses" notification sources (moving-averages.pine).
+# Advisory: NOT in TRADE_ALERT_SOURCES and NEVER stored (no trade_alerts row) — routed
+# to the trade stream so the API trade consumer picks them up, then handled by the
+# dedicated _handle_indicator_level_cross branch in handle_trade_alert (ephemeral
+# TTS/push gated on their level_cross.* events). Mirror of the same set in
+# apps/api/constants/alert_sources.py.
+#   EMAX5  — 5m 8/21 EMA golden/death cross (any symbol)
+#   E21TAG — 5m 21-EMA touch-and-go tag (SPX only; the indicator gates the webhook)
+INDICATOR_LEVEL_CROSS_SOURCES = {
+    "EMAX5",
+    "E21TAG",
+}
+
 # Directional-overlay sources for the native confluence engine. NOT trade alerts
 # and NOT levels — each carries a current bull/bear/none read the engine folds into
 # a confluence grade. They carry a pipe source, so get_alert_type routes them to the
@@ -121,7 +134,12 @@ def get_alert_type(message: str) -> str:
     # HEARTBEAT is a liveness ping handled inside handle_trade_alert
     # (short-circuits before any trade logic). Routed via the trade stream
     # so the API's trade consumer picks it up.
-    if source == "HEARTBEAT" or source in TRADE_ALERT_SOURCES or source in TTS_ONLY_DISPLAY_SOURCES:
+    if (
+        source == "HEARTBEAT"
+        or source in TRADE_ALERT_SOURCES
+        or source in TTS_ONLY_DISPLAY_SOURCES
+        or source in INDICATOR_LEVEL_CROSS_SOURCES
+    ):
         return "trade"
     else:
         # CONTEXT sources are stored by the context handler; an unrecognized source

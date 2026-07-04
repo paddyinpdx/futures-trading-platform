@@ -137,8 +137,8 @@ if input_show_labels and show_ltf_mas
 group_cross = "5m 8/21 Cross & Trend Warning"
 input_show_cross_markers = input.bool(true, "Show Cross Markers (🌟/💀)", group=group_cross,
      tooltip="Plot 🌟 below a golden cross (8 EMA crossing above 21) and 💀 above a death cross (8 below 21) on the 5m chart.")
-input_cross_tts = input.bool(true, "Send 5m Cross TTS Alert", group=group_cross,
-     tooltip="Fire a plain-text manual alert ('5m golden/death cross on TICKER at PRICE') that Keryx speaks via TTS. Not stored — TTS only. Requires the 'tts_manual_alerts' toggle on in Keryx.")
+input_cross_tts = input.bool(true, "Send 5m Cross Notification", group=group_cross,
+     tooltip="Fire an EMAX5 webhook on each 5m 8/21 golden/death cross → Keryx 'Level Crosses' notification (Notifications → Level Crosses → Indicator Events → '5m Golden/Death Cross'; TTS on by default, push opt-in). Fires on whatever symbol the chart is on; needs an 'Any alert() function call' webhook alert on that chart. Ephemeral — not stored.")
 cross_cooldown = input.int(5, "Cross Cooldown (bars)", minval=0, group=group_cross,
      tooltip="Suppress a new 8/21 cross — marker, TTS alert, and trend-warning regime — within this many bars of the last cross that fired. Filters whipsaws when the 8 and 21 EMAs chop across each other. 0 = no cooldown.")
 input_show_trend_warn = input.bool(true, "Show Strong-Trend Warning Label", group=group_cross,
@@ -201,9 +201,13 @@ death_cross  = show_ltf_mas and cross_cooldown_ok and raw_death_cross
 plotshape(input_show_cross_markers and golden_cross ? crossover_yval - 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text="🌟", title="Golden Cross")
 plotshape(input_show_cross_markers and death_cross  ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text="💀", title="Death Cross")
 
+// Structured "Level Crosses" notification webhook → Keryx level_cross.ema_cross_5m
+// (ephemeral TTS/push, not stored). LABEL carries the full spoken phrase; DIR drives
+// the icon/side. Fires on any symbol (MES/MNQ/SPX) the chart runs on.
 if input_cross_tts and (golden_cross or death_cross) and barstate.isconfirmed
     cross_word = golden_cross ? "golden" : "death"
-    cross_msg = "5m " + cross_word + " cross on " + syminfo.root + " at " + str.tostring(close, format.mintick)
+    cross_dir = golden_cross ? "bullish" : "bearish"
+    cross_msg = "EMAX5|" + syminfo.ticker + "|" + cross_dir + "|5m " + cross_word + " cross|" + str.tostring(close, format.mintick)
     alert(cross_msg, alert.freq_once_per_bar)
 
 // Stamp the last fired cross for the marker/TTS cooldown. The trend-warning regime
@@ -555,6 +559,128 @@ if (new_4h or is_new_day) and not na(sma_5d_val[1])
         alert(maMsg, alert.freq_once_per_bar)
     if is_new_day
         utils.log_trade_alert(csv_log_ma, "All", 0, 0, maMsg)
+
+// ============================================================================
+// SPX CONTEXT-STUDY CSV LOG — per-bar MA features + 8/21 cross, 5m-21-EMA side-flip,
+// and 21-EMA touch-and-go tag events. Feeds scripts/analysis/spx_0dte_context_edge.py.
+// Run on the 5m SPX chart alongside the adaptive-RSI, Weighted-AD and SPX-0DTE
+// indicators; every row is keyed by the same ISO PT bar-close timestamp (log_trade_alert
+// prepends it) so the four dumps join. Independent of the daily-MA backfill toggle above.
+// ============================================================================
+group_ctx = "SPX Context Study (CSV)"
+log_ctx = input.bool(false, "Generate CSV: SPX context study", group=group_ctx,
+     tooltip="Per-bar MA features + 8/21 cross, 5m-21-EMA ≥N-bar side-flip, and 21-EMA touch-and-go tag events → Pine Logs (download as CSV). Separate from the daily-MA backfill toggle. 5m chart.")
+tagBuf = input.float(5.0, "21-EMA Tag Buffer (pts)", minval=0.0, step=0.5, group=group_ctx,
+     tooltip="An extreme within this many pts of the 5m 21 EMA counts as 'tagging' it (touch-and-go).")
+tagWin = input.int(6, "21-EMA Tag reversal window (bars)", minval=1, group=group_ctx,
+     tooltip="After a tag, a close back through the 8 EMA within this many 5m bars confirms the reversal.")
+tagMinRun = input.float(15.0, "21-EMA Tag Min Run-Up/Down (pts)", minval=0.0, step=1.0, group=group_ctx,
+     tooltip="The approach must originate at least this far on the FAR side of the 21 EMA before a tag counts — price must have run ≥ this many pts up from below (bearish) / down from above (bullish) into the tag, so a shallow drift into the 21 doesn't qualify. Chart-symbol points (15 tuned for SPX).")
+tagCooldown = input.int(6, "21-EMA Tag Cooldown (same-dir bars)", minval=0, group=group_ctx,
+     tooltip="Suppress a new tag of the SAME direction within this many 5m bars of the last one that fired, so a sustained rejection doesn't spam duplicate tags. Per-direction — an opposite-direction tag is never muted. 0 = no cooldown.")
+input_show_tag_markers = input.bool(true, "Show 21-EMA Tag markers (🏷️)", group=group_ctx,
+     tooltip="Plot a 🏷️ at each confirmed 21-EMA touch-and-go tag (red/above = bearish, green/below = bullish). Renders on the SPX chart only (the tag study runs there); other symbols still log to CSV when enabled.")
+input_tag_tts = input.bool(true, "Send 21-EMA Tag Notification (SPX only)", group=group_ctx,
+     tooltip="On a confirmed 21-EMA touch-and-go tag, fire an E21TAG webhook → Keryx 'Level Crosses' notification (Notifications → Level Crosses → Indicator Events → '5m SPX 21 EMA Tag'; TTS on by default, push opt-in). SPX only. Needs an 'Any alert() function call' webhook alert on the SPX chart. Ephemeral — not stored.")
+
+// Per-bar MA feature row.
+if log_ctx and barstate.isconfirmed and is_5m_timeframe
+    macMsg = "MACTX|" + str.tostring(ema_5m_8, "#.##") + "|" + str.tostring(ema_5m_21, "#.##") + "|" +
+         str.tostring(ema_5m_8 - ema_5m_21, "#.##") + "|" + str.tostring(sma_1m_200, "#.##") + "|" +
+         str.tostring(sma_1m_200_diff, "#.###") + "|" + str.tostring(ema_hourly_8, "#.##") + "|" +
+         str.tostring(ema_daily_8, "#.##") + "|" + str.tostring(ema_daily_21, "#.##") + "|" +
+         str.tostring(sma_daily_50, "#.##") + "|" + str.tostring(sma_daily_200, "#.##") + "|" +
+         str.tostring(sma_5d_val, "#.##") + "|" + str.tostring(trend_regime) + "|" +
+         str.tostring(fan, "#.##") + "|" + str.tostring(adx_val, "#.#")
+    utils.log_trade_alert(log_ctx, "All", 0, 0, macMsg)
+
+// 8/21 cross event (reuses the golden/death cross the marker/TTS already compute).
+if log_ctx and (golden_cross or death_cross) and barstate.isconfirmed
+    crMsg = "MACROSS|" + (golden_cross ? "golden" : "death") + "|" + str.tostring(close, "#.##")
+    utils.log_trade_alert(log_ctx, "All", 0, 0, crMsg)
+
+// 5m-21-EMA side FLIP — close back through the 21 EMA after a run of closes on the other
+// side. State counts consecutive same-side closes; on a flip it emits the length of the
+// side just left (filter ≥6 offline). 5m chart only so bars are clean 5m.
+var int e21_side = 0
+var int e21_run = 0
+if is_5m_timeframe and barstate.isconfirmed and not na(ema_5m_21)
+    this_side = close >= ema_5m_21 ? 1 : -1
+    if e21_side == 0
+        e21_side := this_side
+        e21_run := 1
+    else if this_side == e21_side
+        e21_run += 1
+    else
+        if log_ctx
+            flMsg = "E21FLIP|" + (this_side == 1 ? "above" : "below") + "|" + str.tostring(e21_run) + "|" + str.tostring(close, "#.##")
+            utils.log_trade_alert(log_ctx, "All", 0, 0, flMsg)
+        e21_side := this_side
+        e21_run := 1
+
+// 5m-21-EMA TOUCH-AND-GO TAG — an extreme comes within tagBuf of the 21 EMA (approaching
+// from one side, not accepting through it), then a bar closes back through the 8 EMA within
+// tagWin bars → a reversal off the 21. Bearish = tag from below then close < 8 EMA; bullish
+// = tag from above then close > 8 EMA. The confirmation must be a LATER bar than the tag —
+// never the same candle that tagged the 21 (a same-bar reversal isn't a touch-and-go).
+var int tag_dir = 0
+var int tag_bar = na
+var float tag_gap = na
+var float run_below = 0.0
+var float run_above = 0.0
+var int last_bear_tag = na
+var int last_bull_tag = na
+if is_5m_timeframe and barstate.isconfirmed and not na(ema_5m_21) and not na(ema_5m_8)
+    // Run-up/down into the tag: the approach must originate ≥ tagMinRun pts on the FAR
+    // side of the 21 EMA. Track the deepest excursion on the current side; reset when
+    // price accepts through the 21 (a new approach leg begins).
+    if close < ema_5m_21
+        run_below := math.max(run_below, ema_5m_21 - low)
+        run_above := 0.0
+    else if close > ema_5m_21
+        run_above := math.max(run_above, high - ema_5m_21)
+        run_below := 0.0
+    from_below = close[1] < ema_5m_21
+    from_above = close[1] > ema_5m_21
+    if from_below and high >= ema_5m_21 - tagBuf and close <= ema_5m_21 and run_below >= tagMinRun
+        tag_dir := -1
+        tag_bar := bar_index
+        tag_gap := math.abs(ema_5m_21 - high)
+    else if from_above and low <= ema_5m_21 + tagBuf and close >= ema_5m_21 and run_above >= tagMinRun
+        tag_dir := 1
+        tag_bar := bar_index
+        tag_gap := math.abs(low - ema_5m_21)
+    if tag_dir == -1 and (close > ema_5m_21 or bar_index - tag_bar > tagWin)
+        tag_dir := 0
+    if tag_dir == 1 and (close < ema_5m_21 or bar_index - tag_bar > tagWin)
+        tag_dir := 0
+    fired_bear = tag_dir == -1 and close < ema_5m_8 and bar_index > tag_bar
+    fired_bull = tag_dir == 1 and close > ema_5m_8 and bar_index > tag_bar
+    // Per-direction cooldown: suppress a same-direction tag within tagCooldown bars of the
+    // last one that fired. A confirmed-but-muted tag still consumes tag_dir (no re-fire).
+    bear_ok = na(last_bear_tag) or bar_index - last_bear_tag >= tagCooldown
+    bull_ok = na(last_bull_tag) or bar_index - last_bull_tag >= tagCooldown
+    if fired_bear or fired_bull
+        if (fired_bear and bear_ok) or (fired_bull and bull_ok)
+            if fired_bear
+                last_bear_tag := bar_index
+            else
+                last_bull_tag := bar_index
+            if log_ctx
+                tgMsg = "E21TAG|" + (fired_bear ? "bear" : "bull") + "|" + str.tostring(tag_gap, "#.##") + "|" + str.tostring(close, "#.##")
+                utils.log_trade_alert(log_ctx, "All", 0, 0, tgMsg)
+            // Structured "Level Crosses" notification webhook → Keryx level_cross.spx_ema21_tag.
+            // SPX only (the 0DTE-relevant 5m EMAs live on the SPX chart); ephemeral, not stored.
+            if input_tag_tts and syminfo.ticker == "SPX"
+                tag_dir_word = fired_bear ? "bearish" : "bullish"
+                alert("E21TAG|" + syminfo.ticker + "|" + tag_dir_word + "|" + tag_dir_word + " 5m 21 EMA tag|" + str.tostring(close, format.mintick), alert.freq_once_per_bar)
+            if input_show_tag_markers and syminfo.ticker == "SPX"
+                label.new(bar_index, fired_bear ? high : low, "🏷️",
+                     style = fired_bear ? label.style_label_down : label.style_label_up,
+                     color = fired_bear ? color.new(color.red, 20) : color.new(color.green, 20),
+                     textcolor = color.white, size = size.tiny,
+                     tooltip = (fired_bear ? "Bearish" : "Bullish") + " 21-EMA tag (touch-and-go): tagged the 5m 21 EMA within " + str.tostring(tag_gap, "#.#") + "pts, then closed back through the 8 EMA.")
+        tag_dir := 0
 
 // Confluence is now computed natively in Keryx from the MA level webhooks — the
 // old input.source "Confluence Vote" plot (for confluence-detector.pine) was removed.

@@ -283,6 +283,20 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     **{eid: _TTS_OFF for eid in _EXTRA_LEVEL_CROSS},
     # VPL session / prior / HVN-LVN — same default-off posture.
     **{eid: _TTS_OFF for eid in _VPL_EXTRA_LEVEL_CROSS},
+    # Indicator-detected level crosses (moving-averages.pine webhooks; ephemeral, not
+    # stored). TTS ON by default (preserves the old manual-path cross announcement);
+    # push off — operator opts in per event. NOT in LEVEL_CROSS_MAP (webhook-driven,
+    # not a native price-vs-level cross).
+    "level_cross.ema_cross_5m": _TTS_ONLY,
+    "level_cross.spx_ema21_tag": _TTS_ONLY,
+}
+
+# Indicator webhook source -> its level_cross.* event id. These fire from
+# moving-averages.pine (EMAX5 cross, E21TAG 21-EMA tag), NOT from LevelCrossSubscriber,
+# so they live outside LEVEL_CROSS_MAP; _handle_indicator_level_cross resolves the event.
+INDICATOR_LEVEL_CROSS_EVENTS: dict[str, str] = {
+    "EMAX5": "level_cross.ema_cross_5m",
+    "E21TAG": "level_cross.spx_ema21_tag",
 }
 
 # level_cross event id -> (levels.source, levels.name) it fires on.

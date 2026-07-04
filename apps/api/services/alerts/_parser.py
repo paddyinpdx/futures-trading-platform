@@ -28,6 +28,7 @@ from typing import Callable, Optional, cast
 
 from constants.alert_sources import (
     DIRECTIONAL_STATE_SOURCES,
+    INDICATOR_LEVEL_CROSS_SOURCES,
     TRADE_ALERT_SOURCES,
     TTS_ONLY_DISPLAY_SOURCES,
 )
@@ -276,6 +277,7 @@ def is_context_alert(message: str) -> bool:
     if (
         alert_type in TRADE_ALERT_SOURCES
         or alert_type in TTS_ONLY_DISPLAY_SOURCES
+        or alert_type in INDICATOR_LEVEL_CROSS_SOURCES
         or alert_type == "HEARTBEAT"
     ):
         return False
@@ -1236,6 +1238,27 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     if tvid != "000000":
                         pivot_run_meta["tvid"] = tvid
                     result["metadata"] = pivot_run_meta
+                except (ValueError, TypeError):
+                    log_warning(
+                        f"{result['source']} parse error: could not parse payload from {parts}"
+                    )
+                return result  # Fully parsed
+
+            elif result["source"] in INDICATOR_LEVEL_CROSS_SOURCES and len(p) >= 4:
+                # EMAX5 (5m 8/21 EMA golden/death cross) / E21TAG (5m 21-EMA touch-and-go
+                # tag) — moving-averages.pine "Level Crosses" notification webhooks
+                # (no TVID, no trailing JSON):
+                #   p[0]=TICKER, p[1]=DIR (bullish/bearish),
+                #   p[2]=LABEL (full spoken phrase — "5m golden cross" /
+                #        "bullish 5m 21 EMA tag"), p[3]=PRICE.
+                # Advisory: NOT in TRADE_ALERT_SOURCES; ephemeral (never stored) —
+                # _handle_indicator_level_cross fires TTS/push on the source's
+                # level_cross.* event and returns.
+                result["direction"] = p[1].lower()
+                result["pattern_type"] = result["source"]
+                try:
+                    result["price"] = float(p[3])
+                    result["metadata"] = {"label": p[2]}
                 except (ValueError, TypeError):
                     log_warning(
                         f"{result['source']} parse error: could not parse payload from {parts}"

@@ -33,7 +33,11 @@ from domain.types import (
     ParsedZoneNewAlertDict,
 )
 
-from constants.alert_sources import TRADE_ALERT_SOURCES, TTS_ONLY_DISPLAY_SOURCES
+from constants.alert_sources import (
+    INDICATOR_LEVEL_CROSS_SOURCES,
+    TRADE_ALERT_SOURCES,
+    TTS_ONLY_DISPLAY_SOURCES,
+)
 from services.alerts._parser import (
     extract_price_from_message,
     parse_context_alert,
@@ -47,8 +51,13 @@ from services.alerts import (
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.rollover_service import adjust_alert_price, get_active_adjustment
 from utils.ticker import normalize_ticker
-from schemas.notifications import event_for_source
-from services.notification_preferences import push_enabled, push_target, tts_enabled
+from schemas.notifications import INDICATOR_LEVEL_CROSS_EVENTS, event_for_source
+from services.notification_preferences import (
+    push_enabled,
+    push_target,
+    send_event_push,
+    tts_enabled,
+)
 from services.tts_service import announce, select_icons
 from utils.tts_formatters import (
     format_qm_for_push,
@@ -282,6 +291,33 @@ async def handle_context_alert(
         )
 
     return {"status": "ok", "type": parsed["type"]}
+
+
+async def _handle_indicator_level_cross(
+    parsed: Mapping[str, object],
+    ticker: str,
+    source: str,
+    message: str,
+) -> dict[str, object]:
+    """Ephemeral Level-Crosses notification for indicator-detected events from
+    moving-averages.pine: the 5m 8/21 EMA cross (EMAX5) and the 5m 21-EMA touch-and-go
+    tag (E21TAG). Unlike the native level crosses (LevelCrossSubscriber, price-vs-level),
+    these arrive by webhook — so they gate on their own level_cross.* events but are NOT
+    stored (no trade_alerts row) and never touch the trade path. The full spoken phrase
+    rides in metadata.label (e.g. "5m golden cross" / "bullish 5m 21 EMA tag")."""
+    meta = cast(dict[str, object], parsed.get("metadata") or {})
+    label = meta.get("label")
+    price = parsed.get("price")
+    if not isinstance(label, str) or not isinstance(price, (int, float)):
+        log_info(f"Skipping malformed {source} alert: {message}", "⚠️")
+        return {"action": "skipped", "reason": f"malformed {source} alert"}
+
+    event_id = INDICATOR_LEVEL_CROSS_EVENTS[source.upper()]
+    tts_text = f"{label} on {ticker} at {price:.2f}"
+    if await tts_enabled(event_id):
+        announce(tts_text, icons="📏")
+    await send_event_push(event_id, f"{ticker} {label}", tts_text)
+    return {"action": "announced", "reason": f"{source} level-cross"}
 
 
 async def _handle_tts_only_display_alert(
@@ -578,6 +614,9 @@ async def handle_trade_alert(
             result = await _handle_tts_only_display_alert(
                 parsed, ticker, source, message, icons, db_pool
             )
+
+        elif source.upper() in INDICATOR_LEVEL_CROSS_SOURCES:
+            result = await _handle_indicator_level_cross(parsed, ticker, source, message)
 
         elif source.upper() in TRADE_ALERT_SOURCES:
             direction = parsed.get("direction")

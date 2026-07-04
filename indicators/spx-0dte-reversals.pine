@@ -54,6 +54,19 @@ ad_relative_band_pct = input.float(30.0, "Relative Band (% of session max gap)",
 // CSV Logging
 group_csv = "CSV Logging"
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv)
+// Separate per-bar context dump for scripts/analysis/spx_0dte_context_edge.py — the SPXSIG
+// signal events + a per-bar SPXCTX feature row (both %B, MES trend/level context, Weighted-AD
+// state). Runs on the 5m SPX chart alongside the RSI / MA / Weighted-AD indicators; the ISO
+// PT bar-close timestamp is prepended so the four dumps join on it.
+log_ctx = input.bool(false, "Generate CSV: SPX context study", group=group_csv,
+     tooltip="Per-bar SPXCTX features + SPXSIG signal rows → Pine Logs (download as CSV). Separate from the backfill toggle. Pair with the same toggle on the RSI / MA / Weighted-AD indicators.")
+
+// Context ⭐ — mark a signal when the market context does NOT strongly oppose the reversal.
+group_star = "Context Star (agreement filter)"
+star_on = input.bool(true, "⭐ signals not strongly opposed by context", group=group_star,
+     tooltip="Add a ⭐ to a cross signal when the agreement score (below) clears the threshold. Study (Apr–Jul 2026, SPX 5m): reversals with score ≤ −3 (strong multi-indicator opposition) were a ~49% coin flip; ≥ −2 won ~62%. ANNOTATE-ONLY — never suppresses a signal. In-sample; needs out-of-sample confirmation before it drives anything.")
+star_min = input.int(-2, "Min context score for ⭐ (−4..+4)", minval=-4, maxval=4, group=group_star,
+     tooltip="The ⭐ appears when the agreement score is ≥ this. Score = 4 votes (AD state + MES-vs-VWAP + MES 8/21 spread + SPX 8/21 regime), each −1 (opposes the trade) / 0 (neutral) / +1 (agrees). Default −2 = 'not strongly opposed', the validated cliff (≤ −3 is the coin-flip bucket).")
 
 // Compute BB %B entirely in MES's context (all sessions) and return the result.
 // This ensures overnight bars feed into the BB calculation.
@@ -81,6 +94,30 @@ f_trend_data() =>
 
 // SPX RTH-only BB %B (chart's own data)
 bbr_spx = f_bbr()
+
+// ── Context agreement (drives the ⭐ on the signals below) ────────────────────
+// Computed HERE, above the signal labels, so a fired signal can be starred. Four
+// directional reads in ABSOLUTE market terms (+1 bullish / −1 bearish / 0 neutral):
+// AD state, MES vs its 1d VWAP, MES 5m 8/21 spread, SPX 5m 8/21 regime. f_ctx_score()
+// tallies them vs the trade direction (agree +1 / oppose −1). Self-contained in this
+// indicator — mirrors scripts/analysis/spx_0dte_context_edge.py::_agreement_core, the
+// validated set. Weights source of truth = sector-boxes.pine; keep in sync.
+[weighted_ad, non_weighted_ad] = request.security(syminfo.tickerid, ad_source_tf, utils.weighted_ad_data(5.5, 2.2, 10.5, 11.9, 1.9, 8.4, 3.2, 1.8, 8.1, 34.8, 11.9))
+[ad_base, weighted_uncommitted, ad_near_zero, ad_detail, ad_cross_note, _ad_up_x, _ad_dn_x, ad_persistent, ad_dynamic_band, ad_flip_state, ad_flip_bars] = utils.ad_state(weighted_ad, non_weighted_ad, ad_near_zero_band, ad_relative_band_pct, ad_div_threshold, ad_cross_lookback)
+mes_5m_spread = request.security("MES1!", "5", ta.ema(close, 8) - ta.ema(close, 21))
+spx_e8  = ta.ema(close, 8)
+spx_e21 = ta.ema(close, 21)
+
+ctxAdR   = ad_base == "long" or ad_base == "bear_failing" ? 1 : (ad_base == "short" or ad_base == "bull_failing" ? -1 : 0)
+ctxVwapR = na(mes_vwap_t) or na(mes_close_t) or math.abs(mes_close_t - mes_vwap_t) <= 1 ? 0 : (mes_close_t > mes_vwap_t ? 1 : -1)
+ctxSprR  = na(mes_5m_spread) or math.abs(mes_5m_spread) <= 0.5 ? 0 : (mes_5m_spread > 0 ? 1 : -1)
+ctxE821R = spx_e8 > spx_e21 ? 1 : (spx_e8 < spx_e21 ? -1 : 0)
+
+// Sum of the four reads' agreement (+1) / opposition (−1) with the trade direction.
+// Each read is already +1/−1/0 in absolute terms, so agreement = read for a call and
+// −read for a put — i.e. the signed sum flipped by direction.
+f_ctx_score(bool isCall) =>
+    (isCall ? 1 : -1) * (ctxAdR + ctxVwapR + ctxSprR + ctxE821R)
 
 // Crossover detection (on MES — the backtested signal source)
 // Tracks overextension peaks/troughs independently from divergence detector.
@@ -291,49 +328,54 @@ bgcolor(bear_div ? color.new(#F23645, 80) : na, offset=-1, title="Bearish Div Si
 
 atm5 = math.round(close / 5) * 5
 
-// Track recent divergence (within 3 bars) for confluence detection
-var int last_bull_div_bar = na
-var int last_bear_div_bar = na
-if bull_div
-    last_bull_div_bar := bar_index
-if bear_div
-    last_bear_div_bar := bar_index
-
-bull_confluence = is_bullish and not na(last_bull_div_bar) and (bar_index - last_bull_div_bar) <= 3
-bear_confluence = is_bearish and not na(last_bear_div_bar) and (bar_index - last_bear_div_bar) <= 3
-
 // --- Labels, Alerts & CSV Logging (confirmed bars only to avoid mid-candle firing) ---
+// The ⭐ marks a context-agreement pass (score ≥ star_min): the reversal is NOT strongly
+// opposed by AD + MES trend + SPX 8/21. Replaces the retired div-confluence star (no edge).
+// Annotate-only — the signal fires either way; SPXSIG logs the star flag + raw score so the
+// threshold can keep being tuned offline as n grows.
 if is_bullish and barstate.isconfirmed
-    lbl_text = bull_confluence ? str.tostring(atm5) + "C ⭐" : str.tostring(atm5) + "C"
-    label.new(bar_index, bbr_mes, lbl_text, style=label.style_label_up, color=bull_confluence ? color.new(#4FC3F7, 0) : color.new(#089981, 20), textcolor=color.white, size=size.small)
+    ctx_score = f_ctx_score(true)
+    starred = star_on and ctx_score >= star_min
+    label.new(bar_index, bbr_mes, str.tostring(atm5) + "C" + (starred ? " ⭐" : ""), style=label.style_label_up, color=color.new(#089981, 20), textcolor=color.white, size=size.small)
     strike_str = str.tostring(atm5) + "C"
-    confluence_str = bull_confluence ? "|⭐" : ""
     settings_str = "|" + str.tostring(overext, "#.##") + "|" + str.tostring(pen, "#.##") + "|" + str.tostring(cross_lookback) + "|" + str.tostring(bbr_mes, "#.####")
-    msg = utils.get_alert_text("SPX_0DTE_REV_CROSS", "bullish", "BB %B crossover", close) + "|" + strike_str + confluence_str + settings_str
+    msg = utils.get_alert_text("SPX_0DTE_REV_CROSS", "bullish", "BB %B crossover", close) + "|" + strike_str + settings_str
     alert(msg, alert.freq_once_per_bar)
     utils.log_trade_alert(use_csv_logging, "All", 0, 0, msg)
+    if log_ctx
+        sigMsg = "SPXSIG|call|cross|" + str.tostring(atm5) + "|" + str.tostring(bbr_mes, "#.####") + "|" + str.tostring(overext, "#.##") + "|" + str.tostring(pen, "#.##") + "|" + str.tostring(cross_lookback) + "|" + (starred ? "1" : "0") + "|" + str.tostring(ctx_score)
+        utils.log_trade_alert(log_ctx, "All", 0, 0, sigMsg)
 
 if is_bearish and barstate.isconfirmed
-    lbl_text = bear_confluence ? str.tostring(atm5) + "P ⭐" : str.tostring(atm5) + "P"
-    label.new(bar_index, bbr_mes, lbl_text, style=label.style_label_down, color=bear_confluence ? color.new(#4FC3F7, 0) : color.new(#F23645, 20), textcolor=color.white, size=size.small)
+    ctx_score = f_ctx_score(false)
+    starred = star_on and ctx_score >= star_min
+    label.new(bar_index, bbr_mes, str.tostring(atm5) + "P" + (starred ? " ⭐" : ""), style=label.style_label_down, color=color.new(#F23645, 20), textcolor=color.white, size=size.small)
     strike_str = str.tostring(atm5) + "P"
-    confluence_str = bear_confluence ? "|⭐" : ""
     settings_str = "|" + str.tostring(overext, "#.##") + "|" + str.tostring(pen, "#.##") + "|" + str.tostring(cross_lookback) + "|" + str.tostring(bbr_mes, "#.####")
-    msg = utils.get_alert_text("SPX_0DTE_REV_CROSS", "bearish", "BB %B crossover", close) + "|" + strike_str + confluence_str + settings_str
+    msg = utils.get_alert_text("SPX_0DTE_REV_CROSS", "bearish", "BB %B crossover", close) + "|" + strike_str + settings_str
     alert(msg, alert.freq_once_per_bar)
     utils.log_trade_alert(use_csv_logging, "All", 0, 0, msg)
+    if log_ctx
+        sigMsg = "SPXSIG|put|cross|" + str.tostring(atm5) + "|" + str.tostring(bbr_mes, "#.####") + "|" + str.tostring(overext, "#.##") + "|" + str.tostring(pen, "#.##") + "|" + str.tostring(cross_lookback) + "|" + (starred ? "1" : "0") + "|" + str.tostring(ctx_score)
+        utils.log_trade_alert(log_ctx, "All", 0, 0, sigMsg)
 
 if bull_div and barstate.isconfirmed
     msg = utils.get_alert_text("SPX_0DTE_REV_DIV", "bullish", "Bullish divergence", close) + "|" + str.tostring(atm5) + "C"
     alert(msg, alert.freq_once_per_bar)
     csv_msg = msg + "|" + str.tostring(ref_trough_bbr, "#.####") + "|" + str.tostring(ref_trough_price, "#.##") + "|" + str.tostring(bbr_mes[1], "#.####") + "|" + str.tostring(low[1], "#.##")
     utils.log_trade_alert(use_csv_logging, "All", 0, 0, csv_msg)
+    if log_ctx
+        div_score = f_ctx_score(true)
+        utils.log_trade_alert(log_ctx, "All", 0, 0, "SPXSIG|call|div|" + str.tostring(atm5) + "|" + str.tostring(bbr_mes, "#.####") + "|" + str.tostring(overext, "#.##") + "|" + str.tostring(pen, "#.##") + "|" + str.tostring(cross_lookback) + "|" + ((star_on and div_score >= star_min) ? "1" : "0") + "|" + str.tostring(div_score))
 
 if bear_div and barstate.isconfirmed
     msg = utils.get_alert_text("SPX_0DTE_REV_DIV", "bearish", "Bearish divergence", close) + "|" + str.tostring(atm5) + "P"
     alert(msg, alert.freq_once_per_bar)
     csv_msg = msg + "|" + str.tostring(ref_peak_bbr, "#.####") + "|" + str.tostring(ref_peak_price, "#.##") + "|" + str.tostring(bbr_mes[1], "#.####") + "|" + str.tostring(high[1], "#.##")
     utils.log_trade_alert(use_csv_logging, "All", 0, 0, csv_msg)
+    if log_ctx
+        div_score = f_ctx_score(false)
+        utils.log_trade_alert(log_ctx, "All", 0, 0, "SPXSIG|put|div|" + str.tostring(atm5) + "|" + str.tostring(bbr_mes, "#.####") + "|" + str.tostring(overext, "#.##") + "|" + str.tostring(pen, "#.##") + "|" + str.tostring(cross_lookback) + "|" + ((star_on and div_score >= star_min) ? "1" : "0") + "|" + str.tostring(div_score))
 
 // =========================================================================
 // Status Table — 8 directional filters × 2 rows (MES, MNQ).
@@ -407,7 +449,6 @@ mes_rth         = ticker.modify("MES1!", session=session.regular)
 [mes_m1_sma200, mes_m1_sma200_slope] = request.security("MES1!",     "1",              f_sma200_slope())
 [mes_5d,        mes_5d_slope]        = request.security(mes_extended, timeframe.period, f_5d_slope(mes_5d_rth_basis))
 [mes_h1_ema8,   mes_h1_ema8_slope]   = request.security("MES1!",     "60",             f_h1_ema8_slope())
-mes_5m_spread   = request.security("MES1!",   "5",              ta.ema(close, 8) - ta.ema(close, 21))
 mes_prev_settle = request.security(mes_extended, timeframe.period, f_prev_settlement(), lookahead=barmerge.lookahead_off)
 [mes_gap_dir, mes_gap_filled] = request.security(mes_rth, timeframe.period, utils.gap_data())
 
@@ -507,12 +548,8 @@ mnq_gap_color    = mnq_gap_dir == "none" or mnq_gap_filled ? c_gray : mnq_gap_di
 mnq_on_color     = na(mnq_on_h) or na(mnq_close_t) ? c_gray : mnq_close_t > mnq_on_h + mnq_thresh ? c_green : mnq_close_t < mnq_on_l - mnq_thresh ? c_red : math.abs(mnq_close_t - mnq_on_h) <= mnq_thresh or math.abs(mnq_close_t - mnq_on_l) <= mnq_thresh ? c_yellow : c_gray
 mnq_vwap_color   = na(mnq_close_t) or na(mnq_vwap_t) ? c_gray : mnq_close_t > mnq_vwap_t + mnq_thresh ? c_green : mnq_close_t < mnq_vwap_t - mnq_thresh ? c_red : c_yellow
 
-// Weighted AD signals — market-wide, so cells are merged across both rows.
-// Source of truth for sector weights is sector-boxes.pine; keep these in sync.
-[weighted_ad, non_weighted_ad] = request.security(syminfo.tickerid, ad_source_tf, utils.weighted_ad_data(5.5, 2.2, 10.5, 11.9, 1.9, 8.4, 3.2, 1.8, 8.1, 34.8, 11.9))
-
-// Cumulative AD bias state — shared interpretation lives in the lib.
-[ad_base, weighted_uncommitted, ad_near_zero, ad_detail, ad_cross_note, _ad_up_x, _ad_dn_x, ad_persistent, ad_dynamic_band, ad_flip_state, ad_flip_bars] = utils.ad_state(weighted_ad, non_weighted_ad, ad_near_zero_band, ad_relative_band_pct, ad_div_threshold, ad_cross_lookback)
+// Weighted AD state (weighted_ad / non_weighted_ad / ad_base / …) is computed EARLY —
+// just after the %B lines — so the signal ⭐ can use it; see there.
 
 // Color: solid green/red for clean directional reads, lime/orange for LEAN tint
 // (gap < dynamic_band), amber for warning states (bull_failing / bear_failing),
@@ -590,5 +627,22 @@ if show_status_table and barstate.islast
 var table bbrev_warning_table = table.new(position.bottom_center, columns=1, rows=1, border_width=1)
 if barstate.islast
     table.cell(bbrev_warning_table, 0, 0, "BBREV alerts are best on RANGE days. Avoid SPX options contrary to Weighted AD or quiet market.", bgcolor=color.new(color.orange, 50), text_color=color.red, text_size=size.small)
+
+// ─── SPX Context-Study CSV (per-bar features) ────────────────────────────────
+// Both %B lines, MES trend/level context (vs 1d VWAP, ON range, 5m 8/21 spread,
+// settlement), the strong-trend flags, and the full Weighted-AD state — one row per
+// confirmed 5m bar, joined to the SPXSIG signals above by the prepended PT bar-close
+// timestamp. na fields render "NaN" (e.g. ON range before it reveals) → treated as
+// missing by the analyzer. Feeds scripts/analysis/spx_0dte_context_edge.py.
+if log_ctx and barstate.isconfirmed
+    ctxMsg = "SPXCTX|" + str.tostring(bbr_spx, "#.####") + "|" + str.tostring(bbr_mes, "#.####") + "|" +
+         str.tostring(mes_close_t - mes_vwap_t, "#.##") + "|" + str.tostring(mes_close_t - on_high_locked, "#.##") + "|" +
+         str.tostring(mes_close_t - on_low_locked, "#.##") + "|" + str.tostring(mes_5m_spread, "#.##") + "|" +
+         str.tostring(mes_close_t - mes_prev_settle, "#.##") + "|" + mes_gap_dir + "|" + str.tostring(mes_gap_filled) + "|" +
+         str.tostring(is_strong_up) + "|" + str.tostring(is_strong_down) + "|" + ad_base + "|" +
+         str.tostring(weighted_ad, "#.##") + "|" + str.tostring(non_weighted_ad, "#.##") + "|" +
+         str.tostring(weighted_uncommitted) + "|" + str.tostring(ad_near_zero) + "|" +
+         str.tostring(_ad_up_x) + "|" + str.tostring(_ad_dn_x) + "|" + ad_flip_state
+    utils.log_trade_alert(log_ctx, "All", 0, 0, ctxMsg)
 
 utils.emit_heartbeat("PB_SPX_0DTE_REV")

@@ -480,3 +480,18 @@ string cv_dirstr = cv_dir == 1 ? 'bull' : (cv_dir == -1 ? 'bear' : 'none')
 if cv_enabled and barstate.isconfirmed
     alert('RSIDIR|' + syminfo.ticker + '|' + timeframe.period + '|' + cv_dirstr, alert.freq_once_per_bar_close)
 
+// ─── SPX Context-Study CSV (per-bar adaptive-RSI features) ───────────────────
+// Feeds scripts/analysis/spx_0dte_context_edge.py. Run on the 5m SPX chart next to the
+// MA / Weighted-AD / SPX-0DTE indicators; the ISO PT bar-close timestamp is prepended
+// (matching utils.format_time_iso) so the four dumps join on it. No utils import here,
+// so the timestamp is built inline. Download via the Pine Logs panel.
+grp_ctx = 'SPX Context Study'
+log_ctx = input.bool(false, 'Generate CSV: SPX context study', group = grp_ctx,
+     tooltip = 'Per-bar adaptive-RSI features (RSI value, OB/OS, divergence, RSIDIR) → Pine Logs (download as CSV). Pair with the same toggle on the MA / Weighted-AD / SPX-0DTE indicators on the 5m SPX chart.')
+if log_ctx and barstate.isconfirmed
+    rsiTs = str.format_time(time_close, "yyyy-MM-dd'T'HH:mm:ss", 'America/Los_Angeles')
+    rsiCtx = 'RSICTX|' + str.tostring(myRSI, '#.##') + '|' + str.tostring(RSI_H, '#.##') + '|' +
+         str.tostring(RSI_L, '#.##') + '|' + str.tostring(isOB_OHLC) + '|' + str.tostring(isOS_OHLC) + '|' +
+         str.tostring(bullDiv) + '|' + str.tostring(bearDiv) + '|' + cv_dirstr
+    log.info(rsiTs + ',' + rsiCtx)
+
