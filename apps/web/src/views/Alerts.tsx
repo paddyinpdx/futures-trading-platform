@@ -26,6 +26,7 @@ const TRADE_OPENING_SOURCES = new Set([
   'QM',
   '3HL',
   '3LH',
+  'HREV',
 ])
 
 export function Alerts() {

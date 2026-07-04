@@ -292,7 +292,7 @@ async def _handle_tts_only_display_alert(
     icons: str,
     db_pool,
 ) -> dict[str, object]:
-    """Companion-notification path for TTS_ONLY_DISPLAY_SOURCES (WYCKSWP, QM, 3HL, 3LH).
+    """Companion-notification path for TTS_ONLY_DISPLAY_SOURCES (WYCKSWP, QM, 3HL, 3LH, HREV).
 
     Stores the alert in trade_alerts for Alerts-page visibility but with
     ``publish_event=False`` — so it NEVER publishes TradeAlertStoredEvent and
@@ -306,6 +306,8 @@ async def _handle_tts_only_display_alert(
     push only when the indicator flagged the alert for push (metadata.push, stamped
     for WYCKSWP ≥1H / 3HL/3LH ≥15m) — a P1 buzz that bypasses the quiet downgrade.
     3HL and 3LH are distinct sources but share one operator toggle (event_for_source).
+    HREV (the "h"-pattern reversal) is a top-tier setup: the indicator stamps P1 on
+    every fire — both the "possible" heads-up and the confirm — so both buzz.
     """
     from services.pushover_service import in_quiet_window, send_push
 
@@ -353,12 +355,15 @@ async def _handle_tts_only_display_alert(
         tts_icon = "🔄"
         priority = qm_push_priority(tf)
         push_title, push_body = format_qm_for_push(ticker, direction, tf, adjusted_price, level)
-    elif source.upper() in ("3HL", "3LH"):
+    elif source.upper() in ("3HL", "3LH", "HREV"):
+        # 3HL/3LH stamp |P1 only at the TFs the indicator flags (≥15m); HREV stamps it on
+        # every fire (possible + confirmed). Both honor metadata.push identically here — the
+        # "when to push" decision is made indicator-side by whether |P1 was on the wire.
         label = cast(str, metadata.get("label") or "")
         tts_text = format_successive_pivots_for_tts(ticker, direction, label, adjusted_price)
-        tts_icon = "🪜"
+        tts_icon = "🪝" if source.upper() == "HREV" else "🪜"
         if metadata.get("push"):
-            priority = 1  # HTF (≥15m) heads-up — P1 buzz, bypasses the quiet downgrade
+            priority = 1  # P1 buzz, bypasses the quiet downgrade
             push_title, push_body = format_successive_pivots_for_push(
                 ticker, label, direction, tf, adjusted_price
             )

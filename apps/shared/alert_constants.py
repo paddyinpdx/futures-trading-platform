@@ -66,11 +66,15 @@ CONTEXT_ALERT_SOURCES = {
 #   3HL/3LH — pivot-tracker.pine successive-pivot heads-up (manual companion;
 #             the source token IS the pattern; TF rides in the payload, ≥15m
 #             stamps a P1 push token; both share one Keryx notification toggle)
+#   HREV    — pivot-tracker.pine "h"-pattern reversal (manual companion; the source
+#             token IS the pattern; the LABEL distinguishes possible vs confirmed;
+#             the indicator stamps a P1 push token on every fire)
 TTS_ONLY_DISPLAY_SOURCES = {
     "WYCKSWP",
     "QM",
     "3HL",
     "3LH",
+    "HREV",
 }
 
 # Directional-overlay sources for the native confluence engine. NOT trade alerts

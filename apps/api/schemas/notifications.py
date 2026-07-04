@@ -242,6 +242,10 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     # to this id). Mirrors NWC: push on by default, but the indicator only stamps a
     # push token at ≥15m so lower TFs stay TTS-only.
     "trade_alerts.successive_pivots": _ON,
+    # HREV ("h"-pattern reversal). Single source → its own toggle. Top-tier setup:
+    # the indicator stamps a P1 push token on every fire (possible + confirmed), so
+    # this toggle is the master kill-switch for those pushes.
+    "trade_alerts.hrev": _ON,
     "trade_alerts.wyckswp": _ON,
     "trade_alerts.qm": _ON,
     "trade_alerts.lrctag": _ON,

@@ -56,6 +56,7 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.spx_0dte_rev_div', 'SPX 0DTE Rev Divergence'],
   ['trade_alerts.nwc', 'Noteworthy Candle (NWC)'],
   ['trade_alerts.successive_pivots', 'Successive Pivots (3HL/3LH)'],
+  ['trade_alerts.hrev', 'h-Pattern Reversal (HREV)'],
   ['trade_alerts.wyckswp', 'Wyckoff Spring/Upthrust'],
   ['trade_alerts.qm', 'Quasimodo (QM)'],
   ['trade_alerts.lrctag', 'Linear Regression Channel Tag (LRCTAG)'],

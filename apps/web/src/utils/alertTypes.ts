@@ -40,6 +40,10 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   // (bullish), 3LH = lower-highs base (bearish).
   '3HL': { textColor: 'text-green-400', icon: '📈', label: '3HL' },
   '3LH': { textColor: 'text-red-400', icon: '📉', label: '3LH' },
+  // pivot-tracker.pine "h"-pattern reversal — companion (TTS/push only, never
+  // trades). Single source; the payload LABEL distinguishes "possible" vs
+  // confirmed. Direction tint (bullish h / bearish inverted h) comes from the bg.
+  HREV: { textColor: 'text-teal-400', icon: '🪝', label: 'HREV' },
   // Native confluence engine — advisory only (never trades). The badge label is
   // made dynamic ("CONF {grade}") in AlertCard from the alert grade; this is the
   // base label/icon. Direction tint comes from the bg as with the other sources.

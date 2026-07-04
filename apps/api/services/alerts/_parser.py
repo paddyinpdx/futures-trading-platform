@@ -1209,19 +1209,20 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     log_warning(f"QM parse error: could not parse payload from {parts}")
                 return result  # Fully parsed
 
-            elif result["source"] in ("3HL", "3LH") and len(p) >= 5:
-                # 3HL / 3LH payload (after TVID extraction; no trailing JSON):
+            elif result["source"] in ("3HL", "3LH", "HREV") and len(p) >= 5:
+                # 3HL / 3LH / HREV payload (after TVID extraction; no trailing JSON):
                 #   p[0]=TICKER, p[1]=DIR (bullish/bearish),
-                #   p[2]=LABEL (spoken phrase, e.g. "3 higher lows"),
-                #   p[3]=PRICE (confirming pivot close — no OHLC candle),
+                #   p[2]=LABEL (spoken phrase — "3 higher lows"; or for HREV the
+                #        stage phrase "possible H pattern forming" / "H pattern confirmed"),
+                #   p[3]=PRICE (confirming close — no OHLC candle),
                 #   p[4]=TF ("5"/"15"/"30"/"60" — drives push), p[5]="P1" (push, optional).
-                # pivot-tracker.pine successive-pivot heads-up; the SOURCE token IS
-                # the pattern (3HL = higher-lows base, 3LH = lower-highs base — no
-                # SUBTYPE field). COMPANION notification source: NOT in
-                # TRADE_ALERT_SOURCES, so it never publishes TradeAlertStoredEvent /
-                # reaches the qualifier — handled by the dedicated TTS-only branch in
-                # handle_trade_alert. The indicator stamps "P1" only for TFs at/above
-                # its push threshold (≥15m) so Keryx pushes without a per-source TF rule.
+                # pivot-tracker.pine companion heads-ups; the SOURCE token IS the
+                # pattern (3HL = higher-lows base, 3LH = lower-highs base, HREV = the
+                # "h"-pattern reversal — no SUBTYPE field). COMPANION notification
+                # sources: NOT in TRADE_ALERT_SOURCES, so they never publish
+                # TradeAlertStoredEvent / reach the qualifier — handled by the dedicated
+                # TTS-only branch in handle_trade_alert. 3HL/3LH stamp "P1" only for TFs
+                # ≥15m; HREV stamps "P1" on every fire (both possible + confirmed).
                 result["direction"] = p[1].lower()
                 result["pattern_type"] = result["source"]
                 try:
@@ -1236,7 +1237,9 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                         pivot_run_meta["tvid"] = tvid
                     result["metadata"] = pivot_run_meta
                 except (ValueError, TypeError):
-                    log_warning(f"3HL/3LH parse error: could not parse payload from {parts}")
+                    log_warning(
+                        f"{result['source']} parse error: could not parse payload from {parts}"
+                    )
                 return result  # Fully parsed
 
             elif result["source"] == "TRC" and len(p) >= 3:

@@ -42,12 +42,15 @@ TRADE_ALERT_SOURCES: frozenset[str] = frozenset(
 #   QM      — quasimodo.pine over-and-under reversals (companion)
 #   3HL/3LH — pivot-tracker.pine successive-pivot runs (companion, multi-TF; the
 #             source token IS the pattern; both share one notification toggle)
+#   HREV    — pivot-tracker.pine "h"-pattern reversal (companion; the source token
+#             IS the pattern; the payload LABEL distinguishes "possible" vs confirmed)
 TTS_ONLY_DISPLAY_SOURCES: frozenset[str] = frozenset(
     {
         "WYCKSWP",
         "QM",
         "3HL",
         "3LH",
+        "HREV",
     }
 )
 

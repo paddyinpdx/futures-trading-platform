@@ -34,6 +34,7 @@ const TRADE_ALERT_SOURCES = new Set([
   'QM',
   '3HL',
   '3LH',
+  'HREV',
   'TRC',
   // Native confluence engine advisory alerts (never trades) — source-based badge.
   'CONF',
@@ -472,9 +473,11 @@ export function AlertCard({ alert }: AlertCardProps) {
           const label = parts[hasTvid ? 4 : 3]
           if (label) bodyParts.push(label)
         }
-        // For 3HL/3LH: badge (📈/📉) + bg carry direction. The useful body is the
-        // formation LABEL + detecting TF (3HL|TVID|TICKER|DIR|LABEL|PRICE|TF[|P1]).
-        if (['3HL', '3LH'].includes(alert.source?.toUpperCase() ?? '')) {
+        // For 3HL/3LH/HREV: badge + bg carry direction. The useful body is the
+        // formation LABEL + detecting TF — same payload shape for all three
+        // (SRC|TVID|TICKER|DIR|LABEL|PRICE|TF[|P1]). HREV's LABEL is the stage
+        // phrase ("possible H pattern forming" / "H pattern confirmed").
+        if (['3HL', '3LH', 'HREV'].includes(alert.source?.toUpperCase() ?? '')) {
           bodyParts.length = 0
           const label = parts[hasTvid ? 4 : 3]
           const tf = TF_DISPLAY[parts[hasTvid ? 6 : 5]]

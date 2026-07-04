@@ -84,6 +84,7 @@ SOURCE_TO_INDICATOR: dict[str, str] = {
     "QM": "PB_QUASIMODO",
     "3HL": "PB_PIVOT_TRACKER",
     "3LH": "PB_PIVOT_TRACKER",
+    "HREV": "PB_PIVOT_TRACKER",
 }
 
 # indicator_name -> (expected_ticker, expected_tf)
