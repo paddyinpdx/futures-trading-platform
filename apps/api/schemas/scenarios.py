@@ -6,8 +6,10 @@ Stored as a single JSONB blob under the ``scenarios_config`` key in system_setti
 setup detector: it emits a native alert when its multi-stage pattern completes but never
 qualifies or opens a trade. Operator-tweakable from Native Alerts → Scenarios.
 
-First scenario: **Prior-RTH Failed Breakout** (bull-trap / bear-trap reversal). Fields
-map 1:1 to the flags of scripts/analysis/prev_rth_high_low_reclaim_failure.py.
+First scenario: **Prior-RTH Failed Breakout** (bull-trap / bear-trap reversal). It is the
+live port of scripts/analysis/prev_rth_high_low_reclaim_failure.py — most fields mirror that
+script's flags, but live drops the post-split stay-out (hold-end / extreme-invalidation) and
+adds a cooldown, and the split default is widened (09:00 vs the script's 08:00).
 See plans/native-alerts-feed-and-scenarios.md.
 """
 
@@ -37,19 +39,18 @@ class PriorRthFailedBreakoutConfig(BaseModel):
     before the split time — a bull-trap (short the failed high) / bear-trap (long the
     failed low). The advisory fires at the **reclaim**, the actionable reversal moment.
 
-    The detector is always on. Only `ticker` and `rth_level` are UI-exposed; the remaining
-    fields are backtest-decided constants — edit them via PUT /settings/scenarios only if a
-    re-validation calls for it.
+    The detector is always on. Nothing is UI-exposed — every field is a backtest-decided
+    constant, edited via PUT /settings/scenarios only if a re-validation calls for it.
+    `ticker` and `rth_level` are fixed at `both` (the operator has no reason to narrow them).
     """
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    ticker: ScenarioTicker = Field("both", description="Watch MES, MNQ, or both.")
+    # --- Backtest-decided constants (not UI-exposed) ---
+    ticker: ScenarioTicker = Field("both", description="Watch MES, MNQ, or both (fixed at both).")
     rth_level: ScenarioLevel = Field(
-        "both", description="Watch the prior RTH high, the prior RTH low, or both."
+        "both", description="Watch the prior RTH high, low, or both (fixed at both)."
     )
-
-    # --- Backtest-decided constants below (not UI-exposed) ---
     takeout_mode: TakeoutMode = Field(
         "wick",
         description="'wick' = a 5m bar pokes beyond the level — the superset that catches both "
@@ -73,8 +74,9 @@ class PriorRthFailedBreakoutConfig(BaseModel):
         description="Min 5m bars held beyond the level to count as accepted (1 = a single sweep).",
     )
     split_pt: str = Field(
-        "08:00",
-        description="PT deadline — the take-out → hold → reclaim must complete before this.",
+        "09:00",
+        description="PT deadline — the take-out → hold → reclaim must complete before this. "
+        "Widened from 08:00 to 09:00 to catch late-forming morning traps.",
     )
     break_buffer_pts: float = Field(
         0.0, ge=0, description="Hysteresis pts a close/wick must clear to count as beyond/lost."

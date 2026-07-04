@@ -25,7 +25,7 @@ def test_defaults_are_both_ticker_both_level():
     assert prthfb.min_move_mes_pts == 25.0
     assert prthfb.min_move_mnq_pts == 100.0
     assert prthfb.run_start_pt == "05:30"
-    assert prthfb.split_pt == "08:00"
+    assert prthfb.split_pt == "09:00"
 
 
 def test_round_trip_dump_and_validate():

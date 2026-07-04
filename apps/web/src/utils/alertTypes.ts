@@ -50,7 +50,7 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   CONF: { textColor: 'text-violet-500', icon: '🧩', label: 'CONF' },
   // Native scenario detector — Prior-RTH Failed Breakout (advisory only, never
   // trades). Direction tint (bull-trap short / bear-trap long) comes from the bg.
-  PRTHFB: { textColor: 'text-yellow-500', icon: '🎯', label: 'Failed Breakout' },
+  PRTHFB: { textColor: 'text-yellow-500', icon: '📉', label: 'Failed Breakout' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }

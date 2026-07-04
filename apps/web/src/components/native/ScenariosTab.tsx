@@ -1,113 +1,68 @@
-import { api } from '@/api/client'
-import type { PriorRthFailedBreakoutConfig, ScenariosConfig } from '@/api/types'
-import { SaveStatusText } from '@/components/common/SaveStatusText'
 import { Card, CardContent } from '@/components/ui/card'
-import { useAutoSave } from '@/hooks/useAutoSave'
-import { Loader2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
-
-const SEL = 'px-3 py-2 bg-background border rounded-md text-sm'
-
-function Field(
-  { label, path, children }: { label: string; path: string; children: React.ReactNode },
-) {
-  return (
-    <div className='flex items-center justify-between gap-4 py-1.5'>
-      <span className='text-sm' title={path}>{label}</span>
-      {children}
-    </div>
-  )
-}
 
 export function ScenariosTab() {
-  const [cfg, setCfg] = useState<ScenariosConfig | null>(null)
-  const [loading, setLoading] = useState(true)
-  const cfgRef = useRef<ScenariosConfig | null>(null)
-  const { status, saveDebounced } = useAutoSave(
-    (c: ScenariosConfig) => api.updateScenariosConfig(c),
-  )
-
-  useEffect(() => {
-    api.getScenariosConfig()
-      .then((c) => {
-        cfgRef.current = c
-        setCfg(c)
-      })
-      .catch((e) => toast.error(`Failed to load scenarios config: ${e.message}`))
-      .finally(() => setLoading(false))
-  }, [])
-
-  const commit = (next: ScenariosConfig) => {
-    cfgRef.current = next
-    setCfg(next)
-    saveDebounced(next)
-  }
-
-  const renderPrthfb = (c: ScenariosConfig) => {
-    const s = c.prior_rth_failed_breakout
-    const setS = (next: PriorRthFailedBreakoutConfig) =>
-      commit({ ...c, prior_rth_failed_breakout: next })
-
-    return (
+  return (
+    <div className='space-y-4'>
+      <h3 className='text-lg font-semibold'>Scenario Alert Configuration</h3>
       <Card>
-        <CardContent className='space-y-4 pt-4'>
+        <CardContent className='space-y-4 pt-4 text-sm text-muted-foreground'>
           <div className='space-y-1'>
-            <span className='text-base font-semibold'>🎯 Prior-RTH Failed Breakout</span>
-            <p className='max-w-prose text-sm text-muted-foreground'>
-              Price sweeps or temporarily holds beyond the prior RTH session's high or low but then
-              fails to ultimately reclaim it, leading to a failed break (bull-trap short / bear-trap
-              long).
+            <span className='text-base font-semibold text-foreground'>
+              📉 Prior-RTH Failed Breakout
+            </span>
+            <p>
+              Price pushes beyond yesterday's regular-session (RTH) high or low — often on a
+              pre-market data-release run-up — but can't hold there and falls back through the level
+              before mid-morning. That failed push traps the breakout crowd: a failed{' '}
+              <strong>high</strong> is a bull-trap (short it); a failed <strong>low</strong>{' '}
+              is a bear-trap (long it). The advisory fires at the <strong>reclaim</strong>{' '}
+              — the 5-minute close back through the level — the actionable reversal moment, not the
+              initial poke.
             </p>
           </div>
 
-          <div className='divide-y divide-border/40'>
-            <Field label='Ticker' path='scenarios.prior_rth_failed_breakout.ticker'>
-              <select
-                className={SEL}
-                value={s.ticker}
-                onChange={(e) =>
-                  setS({ ...s, ticker: e.target.value as PriorRthFailedBreakoutConfig['ticker'] })}
-              >
-                <option value='both'>Both</option>
-                <option value='MES'>MES</option>
-                <option value='MNQ'>MNQ</option>
-              </select>
-            </Field>
-            <Field label='RTH Level' path='scenarios.prior_rth_failed_breakout.rth_level'>
-              <select
-                className={SEL}
-                value={s.rth_level}
-                onChange={(e) =>
-                  setS({
-                    ...s,
-                    rth_level: e.target.value as PriorRthFailedBreakoutConfig['rth_level'],
-                  })}
-              >
-                <option value='both'>Both</option>
-                <option value='high'>High</option>
-                <option value='low'>Low</option>
-              </select>
-            </Field>
+          <div className='space-y-1'>
+            <span className='font-semibold text-foreground'>
+              What it looks for (all within 06:30–08:55 PT)
+            </span>
+            <ol className='list-decimal space-y-1 pl-5'>
+              <li>
+                <strong>Take-out</strong>{' '}
+                — a 5m bar pokes beyond the prior RTH level (a wick is enough; catches both a pure
+                sweep and a close-beyond-then-fail).
+              </li>
+              <li>
+                <strong>Run-in</strong>{' '}
+                — the move into that poke was real: ≥25 pts on MES / ≥100 pts on MNQ, measured from
+                the session extreme back through the pre-market run (from 05:30 PT).
+              </li>
+              <li>
+                <strong>Hold</strong> — at least one 5m bar sat beyond the level.
+              </li>
+              <li>
+                <strong>Reclaim</strong>{' '}
+                — price closes back through to the correct side of the level before the 09:00 split.
+                That reclaim bar is the trigger.
+              </li>
+            </ol>
           </div>
+
+          <p>
+            <strong className='text-foreground'>Timing model:</strong>{' '}
+            the whole take-out → hold → reclaim must complete before the 09:00 split — the window
+            encodes the assumption that these traps form in the morning (widened from 08:00 to 09:00
+            to catch late-forming traps).
+          </p>
+
+          <p>
+            <strong className='text-foreground'>Fixed behavior:</strong> watches{' '}
+            <strong>both MES and MNQ</strong> and <strong>both</strong>{' '}
+            the prior RTH high and low. Fires once per distinct formation per session, with a
+            30-minute cooldown per ticker. Reconstructs earlier bars on startup, so a trap that
+            formed before the app was watching is still caught.
+          </p>
         </CardContent>
       </Card>
-    )
-  }
-
-  return (
-    <div className='space-y-4'>
-      <div className='flex items-center justify-between gap-3'>
-        <h3 className='text-lg font-semibold'>Scenario Alert Configuration</h3>
-        <SaveStatusText status={status} />
-      </div>
-      {loading || !cfg
-        ? (
-          <div className='flex items-center justify-center py-16 text-muted-foreground'>
-            <Loader2 className='mr-2 h-5 w-5 animate-spin' /> Loading scenarios…
-          </div>
-        )
-        : renderPrthfb(cfg)}
     </div>
   )
 }

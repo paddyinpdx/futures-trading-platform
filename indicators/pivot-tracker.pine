@@ -589,7 +589,7 @@ f_run_side(array<float> runP, array<int> runB, bool latch, bool active, float px
         fired = update_run(runP, runB, px, pb, rng, run_max_bars, isHL)
         if fired and not latch
             if show_run_patterns
-                label.new(pt, px, (isHL ? "3HL" : "3LH") + tf_sup(tf), xloc = xloc.bar_time, style = isHL ? label.style_label_up : label.style_label_down, color = color.new(isHL ? color.green : color.red, 20), textcolor = color.white, size = size.small)
+                label.new(pt, px, isHL ? "3HL" : "3LH", xloc = xloc.bar_time, style = isHL ? label.style_label_up : label.style_label_down, color = color.new(isHL ? color.green : color.red, 20), textcolor = color.white, size = size.small)
             if run_alert
                 f_fire_run(isHL ? "3HL" : "3LH", isHL ? "bullish" : "bearish", isHL ? "3 higher lows" : "3 lower highs", px, tf)
         q := fired
@@ -734,7 +734,7 @@ process_h(HCand c, bool is_bull, float anchor_piv, int piv_t, float origin_now, 
             arch = s * (c.htop - c.anchor)
             r_reclaim = c.htop - s * h_bo_frac * arch
             if s * close > s * r_reclaim
-                sfx = " " + str.tostring(c.dbg_id)
+                sfx = h_debug ? " " + str.tostring(c.dbg_id) : ""
                 if h_alert
                     f_fire_h(is_bull, close, false)
                 if h_show

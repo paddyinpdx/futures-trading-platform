@@ -42,7 +42,7 @@ from utils.logger import log_error, log_info
 from utils.ticker import native_ticker_allowed, normalize_ticker
 from utils.time import to_pt
 
-_ICON = "🎯"
+_ICON = "📉"
 _SOURCE = "PRTHFB"
 _EVENT_ID = "native_alerts.prior_rth_failed_breakout"
 _BUCKET_MIN = 5

@@ -125,9 +125,9 @@ export function NativeAlerts() {
       {view !== 'feed' && (
         <button
           onClick={() => setView('feed')}
-          className='flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground'
+          className='flex items-center gap-1 text-sm text-blue-500 hover:text-blue-400'
         >
-          <ChevronLeft className='h-4 w-4' /> Back to feed
+          <ChevronLeft className='h-4 w-4' /> Back to alerts feed
         </button>
       )}
 
