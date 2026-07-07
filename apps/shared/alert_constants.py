@@ -90,6 +90,15 @@ INDICATOR_LEVEL_CROSS_SOURCES = {
     "E21TAG",
 }
 
+# IB-Related Forecast alert sources (key-daily-levels.pine IB cockpit). Advisory: NOT
+# in TRADE_ALERT_SOURCES and NEVER stored — routed to the trade stream so the API trade
+# consumer picks them up, then handled by _handle_ib_forecast in handle_trade_alert
+# (ephemeral TTS/push gated on trade_alerts.ibfx). Mirror in apps/api/constants.
+#   IBFX — IB trend/fade/target/no-commit forecast
+IB_FORECAST_SOURCES = {
+    "IBFX",
+}
+
 # Directional-overlay sources for the native confluence engine. NOT trade alerts
 # and NOT levels — each carries a current bull/bear/none read the engine folds into
 # a confluence grade. They carry a pipe source, so get_alert_type routes them to the
@@ -139,6 +148,7 @@ def get_alert_type(message: str) -> str:
         or source in TRADE_ALERT_SOURCES
         or source in TTS_ONLY_DISPLAY_SOURCES
         or source in INDICATOR_LEVEL_CROSS_SOURCES
+        or source in IB_FORECAST_SOURCES
     ):
         return "trade"
     else:

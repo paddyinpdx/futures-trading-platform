@@ -133,9 +133,9 @@ create_session_box(int _left_bar_index, float _top_price, int _right_bar_index, 
 create_historical_high_low_line(float price, int _bar_index, color _color, int line_width) => line.new(x1 = _bar_index, y1 = price, x2 = bar_index + 23, y2 = price, color = _color, width = line_width, style = line.style_dotted)
 create_historical_high_low_label(float price, string _text, color _color) => label.new(bar_index + 23, price, _text, style=label.style_label_left, color=color.new(_color, 70), textcolor=color.black, size=size.small, text_formatting = text.format_bold)
 calculate_halfback(float _high, float _low) => _high - ((_high - _low) / 2)
-// IB Trend Cockpit alert payload — wire-ready for Keryx (source token IBTD; LABEL spoken
+// IB-Related Forecast alert payload — wire-ready for Keryx (source token IBFX; LABEL spoken
 // verbatim). tvid built inline (yyMMddHHmm of the confirm bar's close) to avoid a util bump.
-cockpit_payload(string dir, string lbl, float price) => "IBTD|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(math.round_to_mintick(price))
+cockpit_payload(string dir, string lbl, float price) => "IBFX|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(math.round_to_mintick(price))
 // Fade-study lookups keyed by the fail's PT minute-of-day. fade_p = P(fade MFE >= 0.5×IB)
 // per 30-min bucket; fade_peak = the median time the fade's MFE prints (early fails run
 // their peak sooner). From ib_false_breakout_traversal.py.

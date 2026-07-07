@@ -64,6 +64,7 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.adzx', 'Weighted/Unweighted AD Cross (ADZX)'],
   ['trade_alerts.trc', 'Trend Regime Change (TRC)'],
   ['trade_alerts.conf', 'Confluence Alerts'],
+  ['trade_alerts.ibfx', 'IB-Related Forecast Alerts'],
   ['native_alerts.prior_rth_failed_breakout', 'Native Alerts'],
   ['trade_alerts.manual', 'Manual TV Alerts'],
 ]

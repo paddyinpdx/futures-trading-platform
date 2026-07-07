@@ -82,6 +82,19 @@ INDICATOR_LEVEL_CROSS_SOURCES: frozenset[str] = frozenset(
     }
 )
 
+# IB-Related Forecast alerts (key-daily-levels.pine IB cockpit webhooks). Advisory
+# only: NOT in TRADE_ALERT_SOURCES (no qualify / no trade path) and NEVER stored (no
+# trade_alerts row) — a freeform probabilistic heads-up spoken from the payload LABEL.
+# Handled by _handle_ib_forecast in handlers/alerts.py — ephemeral TTS/push gated on
+# the trade_alerts.ibfx event (resolved via event_for_source). Mirror of the same set
+# in apps/shared/alert_constants.py.
+#   IBFX — IB trend/fade/target/no-commit forecast (MES/MNQ/SPX; 5m chart)
+IB_FORECAST_SOURCES: frozenset[str] = frozenset(
+    {
+        "IBFX",
+    }
+)
+
 # Directional-overlay sources for the native confluence engine. NOT trade alerts
 # and NOT levels — each carries a current bull/bear/none read that the engine folds
 # into a confluence grade. Routed to the context (level) stream like other non-trade

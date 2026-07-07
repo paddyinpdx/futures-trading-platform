@@ -34,6 +34,7 @@ from domain.types import (
 )
 
 from constants.alert_sources import (
+    IB_FORECAST_SOURCES,
     INDICATOR_LEVEL_CROSS_SOURCES,
     TRADE_ALERT_SOURCES,
     TTS_ONLY_DISPLAY_SOURCES,
@@ -318,6 +319,31 @@ async def _handle_indicator_level_cross(
         announce(tts_text, icons="📏")
     await send_event_push(event_id, f"{ticker} {label}", tts_text)
     return {"action": "announced", "reason": f"{source} level-cross"}
+
+
+async def _handle_ib_forecast(
+    parsed: Mapping[str, object],
+    ticker: str,
+    source: str,
+    message: str,
+) -> dict[str, object]:
+    """Ephemeral IB-Related Forecast notification (IBFX) from key-daily-levels.pine's
+    IB cockpit. A freeform probabilistic heads-up (trend watch / fade / target reached /
+    no-commit) spoken verbatim from the payload LABEL — NOT a trade setup, so it is NOT
+    stored (no trade_alerts row) and never touches the trade path. Gates on its own
+    trade_alerts.ibfx event (via event_for_source); TTS-only by default."""
+    meta = cast(dict[str, object], parsed.get("metadata") or {})
+    label = meta.get("label")
+    if not isinstance(label, str) or not label:
+        log_info(f"Skipping malformed {source} alert: {message}", "⚠️")
+        return {"action": "skipped", "reason": f"malformed {source} alert"}
+
+    event_id = event_for_source(source)
+    tts_text = f"{label} on {ticker}"
+    if await tts_enabled(event_id):
+        announce(tts_text, icons="🧭")
+    await send_event_push(event_id, f"{ticker} IB forecast", tts_text)
+    return {"action": "announced", "reason": f"{source} IB forecast"}
 
 
 async def _handle_tts_only_display_alert(
@@ -617,6 +643,9 @@ async def handle_trade_alert(
 
         elif source.upper() in INDICATOR_LEVEL_CROSS_SOURCES:
             result = await _handle_indicator_level_cross(parsed, ticker, source, message)
+
+        elif source.upper() in IB_FORECAST_SOURCES:
+            result = await _handle_ib_forecast(parsed, ticker, source, message)
 
         elif source.upper() in TRADE_ALERT_SOURCES:
             direction = parsed.get("direction")
