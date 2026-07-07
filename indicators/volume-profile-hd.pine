@@ -1102,12 +1102,12 @@ draw_single_prints(array<float> phi, array<float> plo, string tag, int dms, int 
             float bot = bots.get(s)
             bool isRange = top > bot + tpo_box / 2
             lines.push(line.new(baseX, top, bar_index + 1, top, color=scol, width=2))
-            label ltop = label.new(bar_index + 1, top, sp_label(tag, false, isRange, dstr), style=label.style_label_left, size=size.small)
+            label ltop = label.new(bar_index + 23, top, sp_label(tag, false, isRange, dstr), style=label.style_label_left, size=size.small)
             utils.emphasize_label(ltop, color.new(color.white, 30), scol)
             labels.push(ltop)
             if isRange
                 lines.push(line.new(baseX, bot, bar_index + 1, bot, color=scol, width=2))
-                label lbot = label.new(bar_index + 1, bot, sp_label(tag, true, isRange, dstr), style=label.style_label_left, size=size.small)
+                label lbot = label.new(bar_index + 23, bot, sp_label(tag, true, isRange, dstr), style=label.style_label_left, size=size.small)
                 utils.emphasize_label(lbot, color.new(color.white, 30), scol)
                 labels.push(lbot)
 
@@ -1145,10 +1145,10 @@ graduate_sp(array<float> phi, array<float> plo, string tag, int dms) =>
             float bot = bots.get(s)
             bool isRange = top > bot + tpo_box / 2
             line lnT = line.new(bar_index, top, bar_index + 1, top, color=scol, width=2)
-            label lbT = label.new(bar_index + 1, top, sp_label(tag, false, isRange, dstr), style=label.style_label_left, size=size.small)
+            label lbT = label.new(bar_index + 23, top, sp_label(tag, false, isRange, dstr), style=label.style_label_left, size=size.small)
             utils.emphasize_label(lbT, color.new(color.white, 30), scol)
             line lnB = isRange ? line.new(bar_index, bot, bar_index + 1, bot, color=scol, width=2) : na
-            label lbB = isRange ? label.new(bar_index + 1, bot, sp_label(tag, true, isRange, dstr), style=label.style_label_left, size=size.small) : na
+            label lbB = isRange ? label.new(bar_index + 23, bot, sp_label(tag, true, isRange, dstr), style=label.style_label_left, size=size.small) : na
             if isRange
                 utils.emphasize_label(lbB, color.new(color.white, 30), scol)
             sp_levels.push(SPLevel.new(top, bot, false, false, lnT, lnB, lbT, lbB))
@@ -1203,11 +1203,11 @@ if tf_ok and not is_htf_chart and sp_levels.size() > 0
             sp_levels.remove(i)
         else
             line.set_x2(sp.lnTop, bar_index + 1)
-            label.set_x(sp.lbTop, bar_index + 1)
+            label.set_x(sp.lbTop, bar_index + 23)
             if not na(sp.lnBot)
                 line.set_x2(sp.lnBot, bar_index + 1)
             if not na(sp.lbBot)
-                label.set_x(sp.lbBot, bar_index + 1)
+                label.set_x(sp.lbBot, bar_index + 23)
         i -= 1
 
 

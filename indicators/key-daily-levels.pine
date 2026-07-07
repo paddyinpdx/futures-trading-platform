@@ -15,7 +15,7 @@ var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
 var input_show_avoid_trading_period = input.bool(true, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
 var input_show_bar_index_for_rth = input(false, "Show Bar Index for RTH")
-var input_show_fibs = input(true, title = "Show Fibs")
+var input_show_fibs = input(false, title = "Show Fibs")
 var input_show_rth_opens = input(false, title = "Show RTH Opens")
 var input_show_rth_closes = input(false, title = "Show RTH Closes")
 var input_rth_high_lows_to_show = input.int(3, "Number of RTH Highs/Lows to Show", minval=1, maxval=20)
@@ -25,6 +25,31 @@ var input_show_gap_box = input.bool(true, "Show Gap Fill Boxes", group=grp_gaps)
 var input_show_gap_label = input.bool(false, "Show Gap Direction Labels", group=grp_gaps, tooltip="Show the 'GAP UP'/'GAP DOWN' label (date + points) on each gap box. Independent of the gap box itself and of the gap fib retrace label.")
 var input_show_gap_fib = input.bool(true, "Show Most Recent Gap Fib Label", group=grp_gaps, tooltip="Show the 50% retrace fib label and line for the most recent unfilled gap until it fills or you toggle this off. Renders on all timeframes (including 1H+) and across sessions.")
 var input_historical_gap_days = input.int(20, "Max Unfilled Gaps to Track", minval=1, maxval=50, group=grp_gaps)
+
+grp_cockpit = "IB Trend Cockpit"
+var input_show_cockpit = input.bool(true, "Show IB Trend-Day Cockpit", group=grp_cockpit, tooltip="Project data-derived profit targets from the IB edges, color the IB lines by commit state, and fire trend-day heads-up alerts. From the IB-excursion study: trend days (~20% of sessions) break the IB and COMMIT early (~08:00 PT), then run ~1× the IB range; non-trend days commit late (~09:30) and run ~0.5×. Pure IB structure — works on MES, MNQ, SPX. Use a 5m chart.")
+var input_cockpit_t1 = input.float(0.8, "T1 target (×IB)", step=0.1, group=grp_cockpit, tooltip="First profit target as a multiple of IB range, projected from the broken IB edge. Study optimum ≈0.8× both sides. MNQ's IB runs relatively wider — tighten toward 0.7×.")
+var input_cockpit_long_stretch = input.float(1.2, "Long stretch (×IB)", step=0.1, group=grp_cockpit, tooltip="Runner target for LONGS. Up trend days run a median ~1.0–1.2× the IB.")
+var input_cockpit_short_stretch = input.float(2.0, "Short stretch (×IB)", step=0.1, group=grp_cockpit, tooltip="Runner target for SHORTS — set FARTHER than the long stretch. Down trend days run a median ~1.7× with a fat tail (max ~9×), so the short runner holds the expectancy.")
+var input_cockpit_early_min = input.int(480, "Early-commit cutoff (PT min)", minval=390, maxval=780, group=grp_cockpit, tooltip="A commit at/before this bar-open minute = green 'trend watch'. 480 = 08:00 PT (the study's decision time; trend days commit ~07:55).")
+var input_cockpit_late_min = input.int(570, "Late-commit cutoff (PT min)", minval=390, maxval=780, group=grp_cockpit, tooltip="A commit after this is amber 'lower odds' — non-trend days commit ~09:30. 570 = 09:30 PT.")
+var input_cockpit_nocommit_min = input.int(510, "No-commit heads-up (PT min)", minval=390, maxval=780, group=grp_cockpit, tooltip="If price is still inside the IB at this time, fire a 'balance day so far' heads-up. 510 = 08:30 PT.")
+var input_cockpit_al_commit = input.bool(true, "Alert: commit / trend watch", group=grp_cockpit)
+var input_cockpit_al_inval = input.bool(true, "Alert: invalidation (closed back inside)", group=grp_cockpit)
+var input_cockpit_al_target = input.bool(true, "Alert: target reached", group=grp_cockpit)
+var input_cockpit_al_nocommit = input.bool(true, "Alert: no-commit / balance", group=grp_cockpit)
+var input_show_scenario = input.bool(true, "Show Scenario Odds on IB labels", group=grp_cockpit, tooltip="Fold the both-direction scenario into the IB High / IB Low labels: an active-edge headline (TREND↑/↓ or FADE↑/↓ + target) with a text-color bias, plus an ℹ️ tooltip carrying the full odds/target/timing. Same event tree from the two IB studies — every IB-edge break either HOLDS (~18–21%, a trend, continue-study targets) or FAILS (~79–82%, a false break → fade-study MFE from the failed edge, peak ~11:00 PT). Targets are instrument-tuned: S&P (MES/ES/SPX) fade 0.6/0.7×IB, Nasdaq (MNQ/NQ) 0.5/0.55×IB.")
+
+// Baked-in stats from scripts/analysis/ib_false_breakout_traversal.py (MES full history):
+// fade a confirmed false breakout back toward the IB. ×IB targets are side-specific
+// (a failed IB-LOW break / long runs farther than a failed IB-HIGH break / short).
+// ×IB targets are instrument-specific — the fade-MFE study runs shorter in ×IB on the
+// Nasdaq (MNQ 0.48/0.55, 82% fail) than the S&P (MES 0.57/0.70, 79% fail); SPX/ES → MES.
+_is_nasdaq = syminfo.root == "MNQ" or syminfo.root == "NQ"
+FADE_TGT_SHORT = _is_nasdaq ? 0.5 : 0.6 // ×IB, fade a failed IB high (short)
+FADE_TGT_LONG = _is_nasdaq ? 0.55 : 0.7 // ×IB, fade a failed IB low (long)
+HOLD_BASE_PCT = _is_nasdaq ? 18 : 21 // % of IB-edge commits that HOLD (trend) rather than fail
+FADE_LINE_COL = #e040fb // fade target line — bright magenta, a distinct hue from the green/red trend targets
 
 var bool rthLevelsSent = false
 var bool onLevelsSent = false
@@ -70,6 +95,9 @@ is_initial_balance_period = is_initial_balance_period()
 is_avoid_trading_period = is_avoid_trading_period()
 is_asleep = is_asleep()
 is_futures = utils.is_futures()
+// SPX cash shares the RTH/IB session with the futures, so it gets the same IB
+// high/low lines + labels (but NOT the overnight-session labels — cash has no ON).
+is_spx = syminfo.ticker == "SPX"
 is_settlement_time = utils.is_settlement_time()
 // HTF chart guard — on 1H+ timeframes, hide all horizontal lines and most labels for
 // a clean swing-trading view. Session-boundary backgrounds, a small set of Prev RTH
@@ -105,6 +133,21 @@ create_session_box(int _left_bar_index, float _top_price, int _right_bar_index, 
 create_historical_high_low_line(float price, int _bar_index, color _color, int line_width) => line.new(x1 = _bar_index, y1 = price, x2 = bar_index + 23, y2 = price, color = _color, width = line_width, style = line.style_dotted)
 create_historical_high_low_label(float price, string _text, color _color) => label.new(bar_index + 23, price, _text, style=label.style_label_left, color=color.new(_color, 70), textcolor=color.black, size=size.small, text_formatting = text.format_bold)
 calculate_halfback(float _high, float _low) => _high - ((_high - _low) / 2)
+// IB Trend Cockpit alert payload — wire-ready for Keryx (source token IBTD; LABEL spoken
+// verbatim). tvid built inline (yyMMddHHmm of the confirm bar's close) to avoid a util bump.
+cockpit_payload(string dir, string lbl, float price) => "IBTD|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(math.round_to_mintick(price))
+// Fade-study lookups keyed by the fail's PT minute-of-day. fade_p = P(fade MFE >= 0.5×IB)
+// per 30-min bucket; fade_peak = the median time the fade's MFE prints (early fails run
+// their peak sooner). From ib_false_breakout_traversal.py.
+f_fade_p(int m) => _is_nasdaq ? (m < 480 ? 54 : m < 510 ? 63 : m < 540 ? 57 : m < 570 ? 48 : m < 600 ? 56 : m < 660 ? 31 : 41) : (m < 480 ? 60 : m < 510 ? 59 : m < 540 ? 69 : m < 570 ? 54 : m < 600 ? 56 : m < 660 ? 50 : 43)
+f_fade_peak(int m) => m <= 510 ? "~10:00" : "~12:00"
+f_hhmm(int m) => str.tostring(math.floor(m / 60)) + ":" + (m % 60 < 10 ? "0" : "") + str.tostring(m % 60)
+
+// IB-size lean (Option B). tag = glanceable frame; lean = the pre-break verb; tip = the
+// ticker-specific odds (narrow/avg/wide) that MODULATE every following break/fade read.
+f_ibsz_tag(int sz) => sz == 1 ? "NARROW" : sz == 2 ? "AVG" : sz == 3 ? "WIDE" : ""
+f_ibsz_lean(int sz) => sz == 1 ? "fade breaks" : sz == 2 ? "play the break" : sz == 3 ? "rotational" : ""
+f_ibsz_tip(int sz) => sz == 1 ? "Narrow IB (vs recent 20): a break here usually FAILS — fade " + (_is_nasdaq ? "89" : "79") + "%, trend " + (_is_nasdaq ? "9" : "20") + "%, ~" + (_is_nasdaq ? "2" : "1") + "% contained. Lean into the fade; the IB low holds more often than the high." : sz == 3 ? "Wide IB (vs recent 20): rotational — ~9% fully contained (~2× base), fade " + (_is_nasdaq ? "67" : "72") + "%, but a break that HOLDS earns respect (trend " + (_is_nasdaq ? "24" : "19") + "%)." : sz == 2 ? "Average IB (vs recent 20): no size edge — a break fades ~" + (_is_nasdaq ? "78" : "76") + "%, trends ~" + (_is_nasdaq ? "19" : "20") + "%. Let the break decide." : ""
 calculate_fibs(float _high, float _low, float halfback) =>
     fib_382 = (_high - _low) * .382
     fib_618 = (_high - _low) * .618
@@ -180,6 +223,32 @@ var ext = Session.new()
 
 var label at_zone_label = na
 
+// IB Trend Cockpit — commit state machine + drawing objects
+var int cockpit_committed = 0 // 0 inside · 1 up · -1 down
+var int cockpit_commit_min = na
+var bool cockpit_nocommit_fired = false
+var bool cockpit_t1_fired = false
+var bool cockpit_stretch_fired = false
+var line cockpit_lt1 = na
+var line cockpit_lst = na
+var line cockpit_st1 = na
+var line cockpit_sst = na
+var label cockpit_state_lbl = na
+var label cockpit_t1_lbl = na
+var label cockpit_st_lbl = na
+var int cockpit_fade = 0 // 0 none · 1 fade-long (failed IB low) · -1 fade-short (failed IB high)
+var int cockpit_fail_min = na
+var float cockpit_fade_tgt = na // latched fade target price — persists the whole session once a fade fires
+var int cockpit_fade_latch = 0 // latched fade direction (survives a re-break; only session reset clears it)
+var line cockpit_fade_line = na
+var label cockpit_fade_lbl = na
+// IB-size lean (Option B): classify today's IB range against a trailing window of prior
+// sessions' IB ranges (terciles) → narrow / avg / wide, mapped to ticker-specific odds.
+var array<float> ib_hist = array.new<float>() // completed sessions' IB ranges (persists across days)
+var int cockpit_ib_size = 0 // 0 unknown · 1 narrow · 2 avg · 3 wide
+var bool cockpit_ib_size_set = false // classified + pushed once this session
+CKP_IB_WIN = 20 // trailing sessions for the narrow/wide terciles
+
 // Reset values at session starts
 if new_on
     on.open := open
@@ -210,6 +279,18 @@ if new_rth
 
     rthLevelsSent := false
     onLevelsSent := false
+
+    cockpit_committed := 0
+    cockpit_commit_min := na
+    cockpit_nocommit_fired := false
+    cockpit_t1_fired := false
+    cockpit_stretch_fired := false
+    cockpit_fade := 0
+    cockpit_fail_min := na
+    cockpit_fade_tgt := na
+    cockpit_fade_latch := 0
+    cockpit_ib_size := 0
+    cockpit_ib_size_set := false
 
     // Detect gap at RTH open using previous day's finalized high/low
     todayGapDistance := na
@@ -276,12 +357,12 @@ if new_initial_balance
     ib.high_curr := high
     ib.low_curr := low
     ib.hb_curr := calculate_halfback(high, low)
-    ib.high_low_box := create_session_box(bar_index, ib.high_curr, bar_index, ib.low_curr, na, input_show_ib_ranges ? ib_box_color : na)
+    ib.high_low_box := create_session_box(bar_index, ib.high_curr, bar_index, ib.low_curr, na, (input_show_ib_ranges and not is_htf_chart) ? ib_box_color : na)
 
 if new_london_close
     lc.high_curr := high
     lc.low_curr := low
-    lc.high_low_box := create_session_box(bar_index, lc.high_curr, bar_index, lc.low_curr, london_close_color, na)
+    lc.high_low_box := create_session_box(bar_index, lc.high_curr, bar_index, lc.low_curr, not is_htf_chart ? london_close_color : na, na)
 
 if new_avoid_trading_period
     at.high_curr := high
@@ -411,6 +492,21 @@ if is_initial_balance_period and (timeframe.isseconds or timeframe.isminutes)
         ib.high_low_box.set_bottom(ib.low_curr)
         ib.high_low_box.set_right(bar_index)
 
+// IB-size lean: the instant the IB finalizes, bucket its range against the trailing window
+// of prior sessions (terciles → narrow/avg/wide), then record it for future days. Guarded to
+// fire once per session on a confirmed bar so the history array isn't re-pushed each tick.
+if is_rth and not is_initial_balance_period and not cockpit_ib_size_set and not na(ib.high_curr) and barstate.isconfirmed and (timeframe.isseconds or timeframe.isminutes) and not is_above_15m
+    _ib_rng = ib.high_curr - ib.low_curr
+    if _ib_rng > 0
+        if array.size(ib_hist) >= 5
+            _p33 = array.percentile_linear_interpolation(ib_hist, 33.33)
+            _p67 = array.percentile_linear_interpolation(ib_hist, 66.67)
+            cockpit_ib_size := _ib_rng < _p33 ? 1 : _ib_rng > _p67 ? 3 : 2
+        array.push(ib_hist, _ib_rng)
+        if array.size(ib_hist) > CKP_IB_WIN
+            array.shift(ib_hist)
+        cockpit_ib_size_set := true
+
 if is_london_close
     lc.high_curr := math.max(high, nz(lc.high_curr, high))
     lc.low_curr := math.min(low, nz(lc.low_curr, low))
@@ -457,6 +553,87 @@ if end_rth and input_show_background and not na(rth.high_low_box)
 if end_ext and not na(ext.high_low_box)
     ext.high_low_box.set_bgcolor(ext_color)
 
+// ============================================================================
+// IB TREND COCKPIT — commit / invalidation / target / no-commit heads-up
+// Reuses the frozen post-IB levels (ib.high_curr / ib.low_curr). "Commit" = a 5m
+// CLOSE at-or-beyond the IB edge (reach-or-break, the study's validated trigger);
+// invalidation = a close back inside on the committed side. Alerts fire realtime only.
+// ============================================================================
+cockpit_intraday = (timeframe.isseconds or timeframe.isminutes) and not is_above_15m
+cockpit_ib_range = nz(ib.high_curr) - nz(ib.low_curr)
+cockpit_active = input_show_cockpit and is_rth and not is_initial_balance_period and cockpit_intraday and not na(ib.high_curr) and cockpit_ib_range > 0
+if cockpit_active and barstate.isconfirmed
+    _c_min = _hour_tz * 60 + _minute_tz
+    c_lt1 = ib.high_curr + input_cockpit_t1 * cockpit_ib_range
+    c_lst = ib.high_curr + input_cockpit_long_stretch * cockpit_ib_range
+    c_st1 = ib.low_curr - input_cockpit_t1 * cockpit_ib_range
+    c_sst = ib.low_curr - input_cockpit_short_stretch * cockpit_ib_range
+
+    if cockpit_committed == 0
+        if close >= ib.high_curr
+            cockpit_committed := 1
+            cockpit_commit_min := _c_min
+            cockpit_fade := 0
+            if input_cockpit_al_commit
+                phrase = _c_min <= input_cockpit_early_min ? "committed above the initial balance, trend watch, long, first target " + str.tostring(math.round_to_mintick(c_lt1)) : _c_min > input_cockpit_late_min ? "late break above the initial balance, lower trend odds, target " + str.tostring(math.round_to_mintick(c_lt1)) : "broke above the initial balance, target " + str.tostring(math.round_to_mintick(c_lt1))
+                alert(cockpit_payload("up", phrase, c_lt1), alert.freq_once_per_bar)
+        else if close <= ib.low_curr
+            cockpit_committed := -1
+            cockpit_commit_min := _c_min
+            cockpit_fade := 0
+            if input_cockpit_al_commit
+                phrase = _c_min <= input_cockpit_early_min ? "committed below the initial balance, trend watch, short, first target " + str.tostring(math.round_to_mintick(c_st1)) : _c_min > input_cockpit_late_min ? "late break below the initial balance, lower trend odds, target " + str.tostring(math.round_to_mintick(c_st1)) : "broke below the initial balance, target " + str.tostring(math.round_to_mintick(c_st1))
+                alert(cockpit_payload("down", phrase, c_st1), alert.freq_once_per_bar)
+    else
+        // A committed break that closes back inside = a confirmed FALSE BREAKOUT → fade
+        // the other way (fade-study). cockpit_fade drives the scenario readout + fade line.
+        if cockpit_committed == 1 and close < ib.high_curr
+            cockpit_committed := 0
+            cockpit_fade := -1
+            cockpit_fail_min := _c_min
+            cockpit_t1_fired := false
+            cockpit_stretch_fired := false
+            fade_tp = ib.high_curr - FADE_TGT_SHORT * cockpit_ib_range
+            cockpit_fade_tgt := fade_tp
+            cockpit_fade_latch := -1
+            if input_cockpit_al_inval
+                alert(cockpit_payload("down", "false break above the initial balance confirmed, fade short, target " + str.tostring(math.round_to_mintick(fade_tp)) + ", " + str.tostring(f_fade_p(_c_min)) + " percent reach half the initial balance width, peak " + f_fade_peak(_c_min), fade_tp), alert.freq_once_per_bar)
+        else if cockpit_committed == -1 and close > ib.low_curr
+            cockpit_committed := 0
+            cockpit_fade := 1
+            cockpit_fail_min := _c_min
+            cockpit_t1_fired := false
+            cockpit_stretch_fired := false
+            fade_tp = ib.low_curr + FADE_TGT_LONG * cockpit_ib_range
+            cockpit_fade_tgt := fade_tp
+            cockpit_fade_latch := 1
+            if input_cockpit_al_inval
+                alert(cockpit_payload("up", "false break below the initial balance confirmed, fade long, target " + str.tostring(math.round_to_mintick(fade_tp)) + ", " + str.tostring(f_fade_p(_c_min)) + " percent reach half the initial balance width, peak " + f_fade_peak(_c_min), fade_tp), alert.freq_once_per_bar)
+
+    if cockpit_committed == 1
+        if not cockpit_t1_fired and high >= c_lt1
+            cockpit_t1_fired := true
+            if input_cockpit_al_target
+                alert(cockpit_payload("up", "reached the first target, " + str.tostring(math.round_to_mintick(c_lt1)) + ", stretch " + str.tostring(math.round_to_mintick(c_lst)), c_lt1), alert.freq_once_per_bar)
+        if not cockpit_stretch_fired and high >= c_lst
+            cockpit_stretch_fired := true
+            if input_cockpit_al_target
+                alert(cockpit_payload("up", "reached the long stretch target, " + str.tostring(math.round_to_mintick(c_lst)), c_lst), alert.freq_once_per_bar)
+    if cockpit_committed == -1
+        if not cockpit_t1_fired and low <= c_st1
+            cockpit_t1_fired := true
+            if input_cockpit_al_target
+                alert(cockpit_payload("down", "reached the first target, " + str.tostring(math.round_to_mintick(c_st1)) + ", down trend days run far, stretch " + str.tostring(math.round_to_mintick(c_sst)) + " — trail it", c_st1), alert.freq_once_per_bar)
+        if not cockpit_stretch_fired and low <= c_sst
+            cockpit_stretch_fired := true
+            if input_cockpit_al_target
+                alert(cockpit_payload("down", "reached the short stretch target, " + str.tostring(math.round_to_mintick(c_sst)), c_sst), alert.freq_once_per_bar)
+
+    if cockpit_committed == 0 and cockpit_fade == 0 and not cockpit_nocommit_fired and _c_min >= input_cockpit_nocommit_min
+        cockpit_nocommit_fired := true
+        if input_cockpit_al_nocommit
+            alert(cockpit_payload("flat", "still inside the initial balance, balance day so far, no trend setup", ib.hb_curr), alert.freq_once_per_bar)
+
 // Global scope plots
 // Pre-Market
 plot(is_rth and not is_htf_chart ? on.high_curr : na, "Previous ON High", color=high_color, style=on_style, linewidth=1, display = display.all - display.price_scale)
@@ -498,19 +675,12 @@ plot(not na(rth[1]) and input_show_rth_closes and not is_htf_chart ? (rth[1]).cl
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2, display = display.all - display.price_scale)
 
-price_exceeded_percent(priceToCompare, priceLevel, above = true, percent_threshold = .2) =>
-    percent_diff = 0.0
-    if above
-        percent_diff := ((priceToCompare - priceLevel) / priceLevel) * 100
-    else
-        percent_diff := ((priceLevel - priceToCompare) / priceLevel) * 100
-    // log.info(str.format("{0}", percent_diff))
-    if percent_diff > percent_threshold
-        true
-    else
-        false
-
-ib_high_low_breach_threshold = syminfo.ticker == 'MES1!' ? .07 : .2
+plot(is_rth ? ib.high_curr : na, "IB High", color = color.orange, display = display.data_window)
+plot(is_rth ? ib.low_curr : na, "IB Low", color = color.orange, display = display.data_window)
+plot(is_rth ? ib.hb_curr : na, "IB HB", color = color.orange, display = display.data_window)
+plot(ib.high_final, "Prev IB High", color = color.orange, display = display.data_window)
+plot(ib.low_final, "Prev IB Low", color = color.orange, display = display.data_window)
+plot(ib.hb_final, "Prev IB HB", color = color.orange, display = display.data_window)
 
 if barstate.islast
     // Use var here instead of a property of a UDT to ensure the labels only get created once and then updated from then on.
@@ -530,20 +700,13 @@ if barstate.islast
     var rth_curr_fib_618_label = utils.create_label(fib_618, color = color.new(color.purple, 50))
     var rth_curr_fib_786_label = utils.create_label(fib_786, color = color.new(color.maroon, 50))
 
-    var ib_high_breached = false
-    var ib_low_breached = false
-    show_ib_ranges = input_show_ib_ranges and is_futures and not is_htf_chart
+    show_ib_ranges = input_show_ib_ranges and (is_futures or is_spx) and not is_htf_chart
 
     // When yesterday's high/low was made in its first hour, Prev IB and Prev RTH
     // share a price — and their labels stack at the same x-offset. Collapse onto the
     // RTH label (which appends "& IB High/Low") instead of hiding one behind the other.
     prev_ib_high_on_rth = input_show_ib_ranges and not na(ib.high_final) and not na((rth[1]).high_final) and ib.high_final == (rth[1]).high_final
     prev_ib_low_on_rth = input_show_ib_ranges and not na(ib.low_final) and not na((rth[1]).low_final) and ib.low_final == (rth[1]).low_final
-
-    // Breach state tracks the *current* IB only; reset while it's still forming.
-    if is_initial_balance_period
-        ib_high_breached := false
-        ib_low_breached := false
 
     // Previous RTH IB — always shown when ranges are on (a static reference level,
     // like Prev RTH High/Low: every session and timeframe, including HTF charts).
@@ -552,38 +715,113 @@ if barstate.islast
             ib_prev_high_label.delete()
         else
             utils.update_label(ib_prev_high_label, ib.high_final, "Prev IB High", offset = 23)
+            utils.emphasize_label(ib_prev_high_label, initial_balance_color, color.orange)
         if prev_ib_low_on_rth
             ib_prev_low_label.delete()
         else
             utils.update_label(ib_prev_low_label, ib.low_final, "Prev IB Low", offset = 23)
+            utils.emphasize_label(ib_prev_low_label, initial_balance_color, color.orange)
         utils.update_label(ib_prev_hb_label, ib.hb_final, "Prev IB HB", offset = 23)
+        utils.emphasize_label(ib_prev_hb_label, initial_balance_color, color.orange)
     else
         ib_prev_high_label.delete()
         ib_prev_hb_label.delete()
         ib_prev_low_label.delete()
 
-    // Current RTH IB — only after its 0630–0730 PT formation window closes.
+    // Current RTH IB — only after its 0630–0730 PT formation window closes. The IB edge
+    // labels double as the Scenario Odds readout: an active-edge headline + text-color bias +
+    // an ℹ️ tooltip with the full both-direction odds/target/timing (from the two IB studies).
     if show_ib_ranges and is_rth and not is_initial_balance_period
         utils.update_label(ib_hb_label, ib.hb_curr, "IB HB", offset = 1)
 
-        if not ib_high_breached
-            ib_high_breached := price_exceeded_percent(rth.high_curr, ib.high_curr, true, ib_high_low_breach_threshold)
-        if not ib_low_breached
-            ib_low_breached := price_exceeded_percent(rth.low_curr, ib.low_curr, false, ib_high_low_breach_threshold)
+        scn = input_show_cockpit and input_show_scenario
+        _rng = ib.high_curr - ib.low_curr
+        _t1p = str.tostring(int(math.round(input_cockpit_t1 * _rng)))
+        _lstp = str.tostring(int(math.round(input_cockpit_long_stretch * _rng)))
+        _sstp = str.tostring(int(math.round(input_cockpit_short_stretch * _rng)))
+        _fsp = str.tostring(int(math.round(FADE_TGT_SHORT * _rng)))
+        _flp = str.tostring(int(math.round(FADE_TGT_LONG * _rng)))
+        _hold = str.tostring(HOLD_BASE_PCT)
+        _failp = str.tostring(100 - HOLD_BASE_PCT)
+        _fsx = str.tostring(FADE_TGT_SHORT)
+        _flx = str.tostring(FADE_TGT_LONG)
+        _late = cockpit_commit_min > input_cockpit_late_min
+        _amber = color.new(#ffb74d, 0)
+        _grn = color.new(#26a69a, 0)
+        _red = color.new(#ef5350, 0)
+        fade_hi_tp = ib.high_curr - FADE_TGT_SHORT * _rng
+        fade_lo_tp = ib.low_curr + FADE_TGT_LONG * _rng
 
-        if ib_high_breached
-            utils.update_label(ib_high_label, ib.high_curr, "IB High", offset = 1)
-            utils.emphasize_label(ib_high_label, initial_balance_color, color.orange)
-        else
-            utils.update_label(ib_high_label, ib.high_curr, "IB High (HOD?)", bold = true, offset = 1)
-            utils.emphasize_label(ib_high_label, initial_balance_color, color.orange)
+        // Composite tip = the persistent IB-SIZE frame + the evolving price-action state,
+        // consolidated onto whichever edge is in play (both edges pre-break, the active edge
+        // once a break/fail picks a side). The size read MODULATES the state (a narrow-IB break
+        // fades harder; a wide-IB hold earns more respect) — see f_ibsz_tip.
+        sz = cockpit_ib_size
+        sz_known = scn and sz != 0
+        _tag = f_ibsz_tag(sz)
+        hi_pfx = sz_known ? _tag + " IB" : "IB High"
+        lo_pfx = sz_known ? _tag + " IB" : "IB Low"
 
-        if ib_low_breached
-            utils.update_label(ib_low_label, ib.low_curr, "IB Low", offset = 1)
-            utils.emphasize_label(ib_low_label, initial_balance_color, color.orange)
-        else
-            utils.update_label(ib_low_label, ib.low_curr, "IB Low (LOD?)", bold = true, offset = 1)
-            utils.emphasize_label(ib_low_label, initial_balance_color, color.orange)
+        hi_head = "IB High"
+        hi_col = color.orange
+        lo_head = "IB Low"
+        lo_col = color.orange
+        if scn
+            if cockpit_committed == 0 and cockpit_fade == 0
+                if sz_known
+                    hi_head := _tag + " IB · " + f_ibsz_lean(sz)
+                    lo_head := _tag + " IB · " + f_ibsz_lean(sz)
+            else
+                if cockpit_committed == 1
+                    hi_head := hi_pfx + " · TREND↑ T1 +" + _t1p + "p"
+                    hi_col := _late ? _amber : _grn
+                else if cockpit_fade == -1
+                    hi_head := hi_pfx + " · FADE↓ " + str.tostring(math.round_to_mintick(fade_hi_tp))
+                    hi_col := _red
+                if cockpit_committed == -1
+                    lo_head := lo_pfx + " · TREND↓ T1 −" + _t1p + "p"
+                    lo_col := _late ? _amber : _red
+                else if cockpit_fade == 1
+                    lo_head := lo_pfx + " · FADE↑ " + str.tostring(math.round_to_mintick(fade_lo_tp))
+                    lo_col := _grn
+
+        _statetip = ""
+        if scn
+            if cockpit_fade == -1
+                _statetip := "FALSE HIGH confirmed " + f_hhmm(cockpit_fail_min) + " → fade SHORT.\n▼ Target " + str.tostring(math.round_to_mintick(fade_hi_tp)) + " (" + _fsp + "p, " + _fsx + "×IB); " + str.tostring(f_fade_p(cockpit_fail_min)) + "% run ≥ ½IB; MFE typically peaks " + f_fade_peak(cockpit_fail_min) + ".\n▲ A re-break above re-opens the long (base " + _hold + "%)."
+            else if cockpit_fade == 1
+                _statetip := "FALSE LOW confirmed " + f_hhmm(cockpit_fail_min) + " → fade LONG.\n▲ Target " + str.tostring(math.round_to_mintick(fade_lo_tp)) + " (" + _flp + "p, " + _flx + "×IB); " + str.tostring(f_fade_p(cockpit_fail_min)) + "% run ≥ ½IB; MFE typically peaks " + f_fade_peak(cockpit_fail_min) + ".\n▼ A re-break below re-opens the short (base " + _hold + "%)."
+            else if cockpit_committed == 1
+                _statetip := "TREND ↑ live" + (_late ? " (late — lower odds)" : "") + ".\n▲ Long: T1 +" + _t1p + "p (0.8×IB, ~55% fill) · stretch +" + _lstp + "p.\n▼ Fade risk: " + _failp + "% of IB breaks fail — a close back inside flips to fade SHORT ~" + _fsx + "×IB."
+            else if cockpit_committed == -1
+                _statetip := "TREND ↓ live" + (_late ? " (late — lower odds)" : "") + ".\n▼ Short: T1 −" + _t1p + "p · stretch −" + _sstp + "p (down runs far).\n▲ Fade risk: " + _failp + "% of IB breaks fail — a close back inside flips to fade LONG ~" + _flx + "×IB."
+            else
+                _statetip := "Inside the IB — both scenarios live.\n▲ Up-break: HOLD " + _hold + "% → trend +" + _t1p + "p (else FAIL " + _failp + "% → fade SHORT ~" + _fsx + "×IB).\n▼ Dn-break: HOLD " + _hold + "% → trend −" + _t1p + "p (else FAIL " + _failp + "% → fade LONG ~" + _flx + "×IB).\nEarly break skews trend; a close back inside confirms the fade."
+
+        _sizetip = sz_known ? f_ibsz_tip(sz) : ""
+        _tip = _sizetip != "" ? _sizetip + "\n\n" + _statetip : _statetip
+
+        hi_tip = ""
+        lo_tip = ""
+        if scn
+            if cockpit_committed == 0 and cockpit_fade == 0
+                hi_tip := _tip
+                lo_tip := _tip
+            else
+                if cockpit_committed == 1 or cockpit_fade == -1
+                    hi_tip := _tip
+                if cockpit_committed == -1 or cockpit_fade == 1
+                    lo_tip := _tip
+
+        _inside = scn and cockpit_committed == 0 and cockpit_fade == 0
+        show_hi = scn and (_inside or cockpit_committed == 1 or cockpit_fade == -1)
+        show_lo = scn and (_inside or cockpit_committed == -1 or cockpit_fade == 1)
+        utils.update_label(ib_high_label, ib.high_curr, show_hi ? hi_head + " ℹ️" : "IB High", offset = 1)
+        utils.emphasize_label(ib_high_label, initial_balance_color, hi_col)
+        label.set_tooltip(ib_high_label, show_hi ? hi_tip : "")
+        utils.update_label(ib_low_label, ib.low_curr, show_lo ? lo_head + " ℹ️" : "IB Low", offset = 1)
+        utils.emphasize_label(ib_low_label, initial_balance_color, lo_col)
+        label.set_tooltip(ib_low_label, show_lo ? lo_tip : "")
     else
         ib_high_label.delete()
         ib_low_label.delete()
@@ -604,6 +842,103 @@ if barstate.islast
         line.set_y2(ib_high_line, na)
         line.set_y1(ib_low_line, na)
         line.set_y2(ib_low_line, na)
+
+    // IB Trend Cockpit — target extensions + commit-state color (reuses the IB lines above).
+    if input_show_cockpit and show_ib_ranges and is_rth and not is_initial_balance_period and not na(ib.high_low_box) and not na(ib.high_curr) and (ib.high_curr - ib.low_curr) > 0
+        ib_range_c = ib.high_curr - ib.low_curr
+        d_lt1 = ib.high_curr + input_cockpit_t1 * ib_range_c
+        d_lst = ib.high_curr + input_cockpit_long_stretch * ib_range_c
+        d_st1 = ib.low_curr - input_cockpit_t1 * ib_range_c
+        d_sst = ib.low_curr - input_cockpit_short_stretch * ib_range_c
+        c_late = cockpit_commit_min > input_cockpit_late_min
+        state_col = cockpit_committed == 1 ? (c_late ? color.new(#ffb74d, 0) : color.new(#26a69a, 0)) : cockpit_committed == -1 ? (c_late ? color.new(#ffb74d, 0) : color.new(#ef5350, 0)) : color.orange
+        long_col = cockpit_committed == 1 ? state_col : color.new(color.gray, 55)
+        short_col = cockpit_committed == -1 ? state_col : color.new(color.gray, 55)
+        int ib_left_c = box.get_left(ib.high_low_box)
+
+        line.set_color(ib_high_line, cockpit_committed == 1 ? state_col : color.orange)
+        line.set_color(ib_low_line, cockpit_committed == -1 ? state_col : color.orange)
+
+        if na(cockpit_lt1)
+            cockpit_lt1 := line.new(ib_left_c, d_lt1, bar_index, d_lt1, xloc = xloc.bar_index, style = line.style_dashed, width = 1)
+            cockpit_lst := line.new(ib_left_c, d_lst, bar_index, d_lst, xloc = xloc.bar_index, style = line.style_dotted, width = 1)
+            cockpit_st1 := line.new(ib_left_c, d_st1, bar_index, d_st1, xloc = xloc.bar_index, style = line.style_dashed, width = 1)
+            cockpit_sst := line.new(ib_left_c, d_sst, bar_index, d_sst, xloc = xloc.bar_index, style = line.style_dotted, width = 1)
+            cockpit_state_lbl := label.new(bar_index, ib.high_curr, "", style = label.style_label_left, color = color.new(color.gray, 100), textcolor = color.orange, size = size.small)
+            cockpit_t1_lbl := label.new(bar_index, d_lt1, "", style = label.style_label_left, color = color.new(color.gray, 100), size = size.small)
+            cockpit_st_lbl := label.new(bar_index, d_lst, "", style = label.style_label_left, color = color.new(color.gray, 100), size = size.small)
+            cockpit_fade_line := line.new(ib_left_c, ib.hb_curr, bar_index, ib.hb_curr, xloc = xloc.bar_index, width = 3)
+            cockpit_fade_lbl := label.new(bar_index, ib.hb_curr, "", style = label.style_label_left, color = color.new(color.gray, 100), textcolor = FADE_LINE_COL, size = size.small)
+
+        line.set_xy1(cockpit_lt1, ib_left_c, d_lt1)
+        line.set_xy2(cockpit_lt1, bar_index, d_lt1)
+        line.set_color(cockpit_lt1, long_col)
+        line.set_xy1(cockpit_lst, ib_left_c, d_lst)
+        line.set_xy2(cockpit_lst, bar_index, d_lst)
+        line.set_color(cockpit_lst, long_col)
+        line.set_xy1(cockpit_st1, ib_left_c, d_st1)
+        line.set_xy2(cockpit_st1, bar_index, d_st1)
+        line.set_color(cockpit_st1, short_col)
+        line.set_xy1(cockpit_sst, ib_left_c, d_sst)
+        line.set_xy2(cockpit_sst, bar_index, d_sst)
+        line.set_color(cockpit_sst, short_col)
+
+        _past_nocommit = (_hour_tz * 60 + _minute_tz) >= input_cockpit_nocommit_min
+        _ib_state = cockpit_committed == 1 ? "Trend ↑" + (c_late ? " (late)" : "") : cockpit_committed == -1 ? "Trend ↓" + (c_late ? " (late)" : "") : "Balance"
+        state_txt = (cockpit_committed != 0 or _past_nocommit) ? "IB-Based " + _ib_state : ""
+        label.set_xy(cockpit_state_lbl, ib_left_c - 1, cockpit_committed == -1 ? ib.low_curr : ib.high_curr)
+        label.set_text(cockpit_state_lbl, state_txt)
+        label.set_textcolor(cockpit_state_lbl, state_col)
+        label.set_style(cockpit_state_lbl, label.style_label_upper_left)
+
+        show_t = cockpit_committed != 0
+        t1_price = cockpit_committed == -1 ? d_st1 : d_lt1
+        st_price = cockpit_committed == -1 ? d_sst : d_lst
+        label.set_xy(cockpit_t1_lbl, bar_index + 1, t1_price)
+        label.set_xy(cockpit_st_lbl, bar_index + 1, st_price)
+        if show_t
+            label.set_text(cockpit_t1_lbl, "T1 " + str.tostring(math.round_to_mintick(t1_price)))
+            utils.emphasize_label(cockpit_t1_lbl, state_col)
+            label.set_text(cockpit_st_lbl, "stretch " + str.tostring(math.round_to_mintick(st_price)))
+            utils.emphasize_label(cockpit_st_lbl, state_col)
+        else
+            label.set_text(cockpit_t1_lbl, "")
+            label.set_color(cockpit_t1_lbl, color.new(color.gray, 100))
+            label.set_text(cockpit_st_lbl, "")
+            label.set_color(cockpit_st_lbl, color.new(color.gray, 100))
+
+        // Fade target line — solid magenta, a distinct hue from the green/red trend targets.
+        // Latched: once a fade fires it stays drawn the WHOLE session (survives a hit or a
+        // re-break); only the session reset clears it. Direction/odds/timing → IB labels' ℹ️.
+        if not na(cockpit_fade_tgt)
+            line.set_xy1(cockpit_fade_line, ib_left_c, cockpit_fade_tgt)
+            line.set_xy2(cockpit_fade_line, bar_index, cockpit_fade_tgt)
+            line.set_color(cockpit_fade_line, FADE_LINE_COL)
+            label.set_xy(cockpit_fade_lbl, bar_index + 1, cockpit_fade_tgt)
+            label.set_text(cockpit_fade_lbl, (cockpit_fade_latch == -1 ? "Fade ↓ " : "Fade ↑ ") + str.tostring(math.round_to_mintick(cockpit_fade_tgt)) + " ℹ️")
+            utils.emphasize_label(cockpit_fade_lbl, FADE_LINE_COL)
+            label.set_tooltip(cockpit_fade_lbl, "Book the fade AT this target — it's a peak, not support/resistance (rarely holds).\nFade-of-the-fade: look for consolidation ~0930–1130, then a breakdown. Don't short the target blind — the overshoot ≈ the reversal (~coin flip). Wait for the heat to stall + a key 1m wedge break, THEN enter.\nReversal ≈ 0.5×IB → target the IB edge (~40% round-trip); typically peaks ~11:45. MNQ has friendlier heat than MES; best leg = long after a failed IB-high fade.")
+        else
+            line.set_y1(cockpit_fade_line, na)
+            line.set_y2(cockpit_fade_line, na)
+            label.set_text(cockpit_fade_lbl, "")
+    else if not na(cockpit_lt1)
+        line.set_y1(cockpit_lt1, na)
+        line.set_y2(cockpit_lt1, na)
+        line.set_y1(cockpit_lst, na)
+        line.set_y2(cockpit_lst, na)
+        line.set_y1(cockpit_st1, na)
+        line.set_y2(cockpit_st1, na)
+        line.set_y1(cockpit_sst, na)
+        line.set_y2(cockpit_sst, na)
+        line.set_color(ib_high_line, color.orange)
+        line.set_color(ib_low_line, color.orange)
+        line.set_y1(cockpit_fade_line, na)
+        line.set_y2(cockpit_fade_line, na)
+        label.set_text(cockpit_state_lbl, "")
+        label.set_text(cockpit_t1_lbl, "")
+        label.set_text(cockpit_st_lbl, "")
+        label.set_text(cockpit_fade_lbl, "")
 
     if input_show_rth_opens and not is_htf_chart
         utils.update_label(rth_prev_open_label, (rth[1]).open_final, "Prev RTH Open", offset = 23)
