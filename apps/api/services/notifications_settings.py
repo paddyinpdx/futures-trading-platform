@@ -93,7 +93,7 @@ async def save_notifications_config(
     """Persist the blob and the derived quiet window. Returns the
     (downgrade_enabled, quiet_start, quiet_end) tuple so the caller can push it into
     the live pushover service."""
-    blob = config.model_dump(include={"voices", "events", "custom_rules", "random_messages"})
+    blob = config.model_dump(exclude={"waking_hours"})
     await repo.set(NOTIFICATIONS_CONFIG_KEY, blob)
 
     enabled, quiet_start, quiet_end = waking_to_quiet(config.waking_hours)
@@ -149,6 +149,6 @@ async def import_voice_yml_if_absent(  # type: ignore[explicit-any]  # YAML conf
     )
     await repo.set(
         NOTIFICATIONS_CONFIG_KEY,
-        config.model_dump(include={"voices", "events", "custom_rules", "random_messages"}),
+        config.model_dump(exclude={"waking_hours"}),
     )
     log_info(f"Seeded notifications_config from voice.yml ({len(rules)} custom rules).")

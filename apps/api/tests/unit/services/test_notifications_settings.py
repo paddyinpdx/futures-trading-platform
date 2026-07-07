@@ -108,6 +108,26 @@ async def test_save_persists_random_messages():
     assert repo.store[NOTIFICATIONS_CONFIG_KEY]["random_messages"][0]["qty_per_session"] == 2
 
 
+@pytest.mark.asyncio
+async def test_save_persists_all_non_waking_fields_round_trip():
+    # Regression: save used an include={} allow-list that dropped every field added
+    # after the original four (all level_cross_* settings, phonetics, candle narrative),
+    # so e.g. the "Include prices in TTS" toggle reset to default on the next load.
+    repo = FakeSettingsRepo()
+    cfg = NotificationsConfig(
+        level_cross_include_price_in_tts=True,
+        level_cross_within_pts=12.5,
+        phonetics={"FVGREV": "eff vee gee rev"},
+        candle_narrative_min_tf="1h",
+    )
+    await save_notifications_config(repo, cfg)
+    loaded = await load_notifications_config(repo)
+    assert loaded.level_cross_include_price_in_tts is True
+    assert loaded.level_cross_within_pts == 12.5
+    assert loaded.phonetics["FVGREV"] == "eff vee gee rev"
+    assert loaded.candle_narrative_min_tf == "1h"
+
+
 def test_parse_blob_accepts_json_string_and_bad_input():
     cfg = _parse_blob(json.dumps({"voices": {"scheduled": "Joey"}}))
     assert cfg.voices["scheduled"] == "Joey"
