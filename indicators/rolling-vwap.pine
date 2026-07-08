@@ -2,7 +2,7 @@
 indicator("PB Rolling VWAP", overlay=true, max_labels_count=500, max_lines_count=500, max_boxes_count=200)
 
 import algotraderdev/polylineplus/1 as pp
-import paddyinpdx/PBUtilsLib/111 as utils
+import paddyinpdx/PBUtilsLib/114 as utils
 
 var time_zone = "America/Los_Angeles"
 
@@ -905,3 +905,161 @@ if fade_in_window[1] and not fade_in_window and barstate.isconfirmed
 
 // Confluence is now computed natively in Keryx from the RVW level webhooks — the
 // old input.source "Confluence Vote" plot (for confluence-detector.pine) was removed.
+
+// ============================================================================
+// VWAP ±1σ BAND REVERSAL COCKPIT (VWBR) — cross → confirmed-reclaim → fade/continuation.
+// A real-time port of scripts/analysis/vwap_sigma_cross_reclaim.py at its recommended
+// config (confirmed reclaim + 8-EMA gate). MANUAL AID, TTS-only advisory — never a trade
+// source. Reuses the daily VWAP ±1σ band above (price_1d_vwap ± dev_sd_1d). 5m chart only.
+//   CROSS      = fresh 5m close beyond ±1σ (prior close inside), RTH, ≤ last-cross.
+//   RECLAIM    = two closes inside within 3 candles (one non-close pullback allowed if the
+//                3rd closes inside AND beyond that candle's extreme in the reclaim dir) AND
+//                the confirming close is across the 5m 8-EMA on the reclaim side → FADE.
+//   NO-RECLAIM = window elapses still beyond the band → trend CONTINUATION (don't fade).
+// Study rates (both instruments, BOTH SIDES): ~72% reclaim; of reclaims 47% MES / 37% MNQ
+// traverse to the opposite σ, ~50% relose (continuation); ~28% never reclaim (down runs far).
+// ============================================================================
+grp_vwbr = "VWAP Band Reversal (1σ)"
+input_vwbr_on = input.bool(true, "Show VWAP Band Reversal Cockpit", group=grp_vwbr, tooltip="Cross → confirmed-reclaim → fade/continuation cockpit on the daily VWAP ±1σ band. 5m chart only. A fresh close beyond ±1σ that then reclaims (2 closes / 3-candle follow-through + an 8-EMA cross) is a fade back toward VWAP; a break that holds past the window is a trend continuation.")
+input_vwbr_tts = input.bool(true, "Send VWBR TTS (reclaim + continuation)", group=grp_vwbr, tooltip="Speak the actionable reclaim (fade) and the no-reclaim continuation heads-up. The raw cross is chart-marker-only. TTS-only; routes to Keryx as the advisory source VWBR.")
+input_vwbr_win = input.int(60, "Reclaim window (min)", minval=15, maxval=180, group=grp_vwbr, tooltip="Minutes after the cross a confirmed reclaim may still fire. Study default 60. Past this, still-beyond-band = continuation.")
+input_vwbr_last = input.int(720, "Last cross (PT min)", minval=390, maxval=780, group=grp_vwbr, tooltip="Ignore fresh crosses after this PT minute-of-day so a full reclaim window fits inside RTH. 720 = 12:00 PT (study default).")
+input_vwbr_ema = input.int(8, "5m EMA length", minval=1, group=grp_vwbr, tooltip="The confirming reclaim close must sit across this EMA on the reclaim side (upper→below, lower→above). Study default 8.")
+input_vwbr_buf = input.float(0.0, "Band buffer (pts)", minval=0, group=grp_vwbr, tooltip="Points past ±1σ a close must clear to count as a cross / reclaim (hysteresis). 0 = exact.")
+
+vwbr_active = input_vwbr_on and is_5m_timeframe and fade_have_sig
+vwbr_ema = ta.ema(close, input_vwbr_ema)
+vwbr_upper = price_1d_vwap + dev_sd_1d
+vwbr_lower = price_1d_vwap - dev_sd_1d
+vwbr_tmin = hour_tz * 60 + minute_tz
+vwbr_in_rth = vwbr_tmin >= 390 and vwbr_tmin < 780
+
+// VWBR advisory payload for Keryx (source token VWBR; LABEL spoken verbatim, PRICE = target).
+vwbr_payload(string dir, string lbl, float price) => "VWBR|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(math.round_to_mintick(price))
+
+// Streaming confirmed-reclaim sub-state (one side). Given this bar's facts + the carried
+// candidate (c1 = first inside-close bar, pull = the pattern-B pullback bar), return whether
+// a confirmed reclaim completes on THIS bar plus the updated c1/pull carriers. Mirrors
+// _scan_side's two-close / 3-candle-follow-through logic, bar by bar.
+f_vwbr_rcl(bool ins, bool emaok, bool ft_ok, int c1, int pull) =>
+    int _c1 = c1
+    int _pull = pull
+    bool done = false
+    if na(_c1)
+        if ins
+            _c1 := bar_index
+    else
+        int gap = bar_index - _c1
+        if gap == 1
+            if ins and emaok
+                done := true
+            else if ins
+                _c1 := bar_index
+            else
+                _pull := bar_index
+        else if gap == 2 and not na(_pull)
+            if ins and emaok and ft_ok
+                done := true
+            else
+                _c1 := ins ? bar_index : na
+                _pull := na
+        else
+            _c1 := ins ? bar_index : na
+            _pull := na
+    [done, _c1, _pull]
+
+var int vwbr_up_phase = 0  // 0 idle · 1 crossed (awaiting reclaim) · 2 done
+var int vwbr_up_cross_min = 0
+var int vwbr_up_c1 = na
+var int vwbr_up_pull = na
+var int vwbr_dn_phase = 0
+var int vwbr_dn_cross_min = 0
+var int vwbr_dn_c1 = na
+var int vwbr_dn_pull = na
+var array<label> vwbr_lbls = array.new<label>()
+var array<line> vwbr_lns = array.new<line>()
+
+if fade_rth_in and not fade_rth_in[1]
+    vwbr_up_phase := 0
+    vwbr_dn_phase := 0
+    vwbr_up_c1 := na
+    vwbr_dn_c1 := na
+    vwbr_up_pull := na
+    vwbr_dn_pull := na
+    if array.size(vwbr_lbls) > 0
+        for i = 0 to array.size(vwbr_lbls) - 1
+            label.delete(array.get(vwbr_lbls, i))
+        array.clear(vwbr_lbls)
+    if array.size(vwbr_lns) > 0
+        for i = 0 to array.size(vwbr_lns) - 1
+            line.delete(array.get(vwbr_lns, i))
+        array.clear(vwbr_lns)
+
+_vwbr_tip(bool isShort) =>
+    (isShort ? "Upper 1σ reclaimed + 8-EMA cross → fade SHORT." : "Lower 1σ reclaimed + 8-EMA cross → fade LONG.") + "\n" + (isShort ? "▼" : "▲") + " Target VWAP " + str.tostring(math.round_to_mintick(price_1d_vwap)) + ", stretch " + (isShort ? "−1σ " + str.tostring(math.round_to_mintick(vwbr_lower)) : "+1σ " + str.tostring(math.round_to_mintick(vwbr_upper))) + ".\nStudy: ~72% of crosses reclaim; of reclaims ~47% MES / 37% MNQ traverse to the opposite σ, ~50% relose (continuation). Scale at VWAP — it's a peak, not S/R."
+
+// Orange-square continuation marker tooltip — the ~28% no-reclaim tail (trend, don't fade).
+_vwbr_cont_tip(bool isUp) =>
+    (isUp ? "Upper 1σ break HELD past the reclaim window → trend UP, NOT a fade." : "Lower 1σ break HELD past the reclaim window → trend DOWN, NOT a fade.") + "\n~28% of ±1σ crosses never reclaim (the trend tail); down-side holds run farthest (MNQ no-reclaim MFE ~172p median).\nDon't fade — the broken band is acting as " + (isUp ? "support" : "resistance") + ", not a reversal level."
+
+if vwbr_active and barstate.isconfirmed and not na(vwbr_upper[1])
+    // ---- UPPER band (cross above +1σ → fade SHORT on reclaim) ----
+    up_ins = close < vwbr_upper - input_vwbr_buf
+    up_ema = close < vwbr_ema
+    up_ft = false
+    if not na(vwbr_up_pull)
+        up_ft := close < low[bar_index - vwbr_up_pull]
+    if vwbr_up_phase == 0
+        if vwbr_in_rth and vwbr_tmin <= input_vwbr_last and close > vwbr_upper + input_vwbr_buf and close[1] <= vwbr_upper[1] + input_vwbr_buf
+            vwbr_up_phase := 1
+            vwbr_up_cross_min := vwbr_tmin
+            vwbr_up_c1 := na
+            vwbr_up_pull := na
+    else if vwbr_up_phase == 1
+        if vwbr_tmin > vwbr_up_cross_min + input_vwbr_win or vwbr_tmin >= 780
+            vwbr_up_phase := 2
+            if close > vwbr_upper
+                array.push(vwbr_lbls, label.new(bar_index, vwbr_upper, "", yloc=yloc.price, style=label.style_square, color=color.new(color.orange, 15), size=size.small, tooltip=_vwbr_cont_tip(true)))
+                if input_vwbr_tts
+                    alert(vwbr_payload("up", "upper VWAP band break holding past the hour, trend up, not a fade", vwbr_upper), alert.freq_once_per_bar)
+        else
+            [d, nc1, npull] = f_vwbr_rcl(up_ins, up_ema, up_ft, vwbr_up_c1, vwbr_up_pull)
+            vwbr_up_c1 := nc1
+            vwbr_up_pull := npull
+            if d
+                vwbr_up_phase := 2
+                array.push(vwbr_lns, line.new(bar_index, price_1d_vwap, bar_index + 8, price_1d_vwap, color=color.new(color.red, 0), style=line.style_dashed, width=1))
+                array.push(vwbr_lbls, label.new(bar_index, vwbr_upper, "fade↓ tgt " + str.tostring(math.round_to_mintick(price_1d_vwap)) + " ℹ️", style=label.style_label_right, color=color.new(color.red, 15), textcolor=color.white, size=size.small, tooltip=_vwbr_tip(true)))
+                if input_vwbr_tts
+                    alert(vwbr_payload("short", "upper VWAP band reclaimed, 8 EMA crossed down, fade short, target VWAP " + str.tostring(math.round_to_mintick(price_1d_vwap)) + ", then " + str.tostring(math.round_to_mintick(vwbr_lower)), price_1d_vwap), alert.freq_once_per_bar)
+
+    // ---- LOWER band (cross below −1σ → fade LONG on reclaim) ----
+    dn_ins = close > vwbr_lower + input_vwbr_buf
+    dn_ema = close > vwbr_ema
+    dn_ft = false
+    if not na(vwbr_dn_pull)
+        dn_ft := close > high[bar_index - vwbr_dn_pull]
+    if vwbr_dn_phase == 0
+        if vwbr_in_rth and vwbr_tmin <= input_vwbr_last and close < vwbr_lower - input_vwbr_buf and close[1] >= vwbr_lower[1] - input_vwbr_buf
+            vwbr_dn_phase := 1
+            vwbr_dn_cross_min := vwbr_tmin
+            vwbr_dn_c1 := na
+            vwbr_dn_pull := na
+    else if vwbr_dn_phase == 1
+        if vwbr_tmin > vwbr_dn_cross_min + input_vwbr_win or vwbr_tmin >= 780
+            vwbr_dn_phase := 2
+            if close < vwbr_lower
+                array.push(vwbr_lbls, label.new(bar_index, vwbr_lower, "", yloc=yloc.price, style=label.style_square, color=color.new(color.orange, 15), size=size.small, tooltip=_vwbr_cont_tip(false)))
+                if input_vwbr_tts
+                    alert(vwbr_payload("down", "lower VWAP band break holding past the hour, trend down runs far, not a fade", vwbr_lower), alert.freq_once_per_bar)
+        else
+            [d2, nc12, npull2] = f_vwbr_rcl(dn_ins, dn_ema, dn_ft, vwbr_dn_c1, vwbr_dn_pull)
+            vwbr_dn_c1 := nc12
+            vwbr_dn_pull := npull2
+            if d2
+                vwbr_dn_phase := 2
+                array.push(vwbr_lns, line.new(bar_index, price_1d_vwap, bar_index + 8, price_1d_vwap, color=color.new(color.green, 0), style=line.style_dashed, width=1))
+                array.push(vwbr_lbls, label.new(bar_index, vwbr_lower, "fade↑ tgt " + str.tostring(math.round_to_mintick(price_1d_vwap)) + " ℹ️", style=label.style_label_right, color=color.new(color.green, 15), textcolor=color.white, size=size.small, tooltip=_vwbr_tip(false)))
+                if input_vwbr_tts
+                    alert(vwbr_payload("long", "lower VWAP band reclaimed, 8 EMA crossed up, fade long, target VWAP " + str.tostring(math.round_to_mintick(price_1d_vwap)) + ", then " + str.tostring(math.round_to_mintick(vwbr_upper)), price_1d_vwap), alert.freq_once_per_bar)
+

@@ -28,7 +28,7 @@ from typing import Callable, Optional, cast
 
 from constants.alert_sources import (
     DIRECTIONAL_STATE_SOURCES,
-    IB_FORECAST_SOURCES,
+    FORECAST_ADVISORY_SOURCES,
     INDICATOR_LEVEL_CROSS_SOURCES,
     TRADE_ALERT_SOURCES,
     TTS_ONLY_DISPLAY_SOURCES,
@@ -279,7 +279,7 @@ def is_context_alert(message: str) -> bool:
         alert_type in TRADE_ALERT_SOURCES
         or alert_type in TTS_ONLY_DISPLAY_SOURCES
         or alert_type in INDICATOR_LEVEL_CROSS_SOURCES
-        or alert_type in IB_FORECAST_SOURCES
+        or alert_type in FORECAST_ADVISORY_SOURCES
         or alert_type == "HEARTBEAT"
     ):
         return False
@@ -1267,15 +1267,15 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     )
                 return result  # Fully parsed
 
-            elif result["source"] in IB_FORECAST_SOURCES and len(p) >= 4:
-                # IBFX ("IB-Related Forecast") — key-daily-levels.pine IB cockpit webhook.
-                # The 10-digit yyMMddHHmm tvid is stripped by _detect_tvid, leaving:
-                #   p[0]=TICKER, p[1]=DIR (up/down/flat), p[2]=LABEL (full spoken phrase,
-                #   e.g. "false break above the initial balance confirmed, fade short,
-                #   target 6118 …"), p[3]=PRICE (the forecast level/target).
-                # Advisory: NOT in TRADE_ALERT_SOURCES; ephemeral (never stored) —
-                # _handle_ib_forecast speaks the LABEL and fires TTS/push on
-                # trade_alerts.ibfx, then returns.
+            elif result["source"] in FORECAST_ADVISORY_SOURCES and len(p) >= 4:
+                # Ephemeral advisory forecast (IBFX from key-daily-levels.pine, VWBR from
+                # rolling-vwap.pine) — identical wire shape. The 10-digit yyMMddHHmm tvid is
+                # stripped by _detect_tvid, leaving:
+                #   p[0]=TICKER, p[1]=DIR (up/down/flat/short/long), p[2]=LABEL (full spoken
+                #   phrase, e.g. "upper VWAP band reclaimed …, fade short, target 6118 …"),
+                #   p[3]=PRICE (the forecast target). Advisory: NOT in TRADE_ALERT_SOURCES;
+                # ephemeral (never stored) — the forecast-advisory handler speaks the LABEL
+                # and fires TTS/push on the source's event (via event_for_source), then returns.
                 result["direction"] = p[1].lower()
                 result["pattern_type"] = result["source"]
                 try:

@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/50 as utils
+import paddyinpdx/PBUtilsLib/114 as utils
 
 
 // CSV Logging
@@ -38,7 +38,9 @@ var input_cockpit_al_size = input.bool(true, "Alert: IB size lean", group=grp_co
 var input_cockpit_al_commit = input.bool(true, "Alert: look above / below", group=grp_cockpit)
 var input_cockpit_al_inval = input.bool(true, "Alert: failed look (fade)", group=grp_cockpit)
 var input_cockpit_al_nocommit = input.bool(true, "Alert: no-commit / balance", group=grp_cockpit)
-var input_cockpit_al_price = input.bool(true, "Speak target price in alerts", group=grp_cockpit, tooltip="Append ' at <price>' to the spoken IB forecast alerts. Off = terse phrase only (check the on-chart label/tooltip for the level).")
+var input_cockpit_al_price = input.bool(true, "Speak target price in alerts", group=grp_cockpit, tooltip="Append ', target <price>' to the spoken IB forecast alerts. Off = terse phrase only (check the on-chart label/tooltip for the level).")
+var input_cockpit_al_dbl = input.bool(true, "Alert: both edges swept (rotation / flip)", group=grp_cockpit, tooltip="After a failed IB-edge break, if price then commits the OPPOSITE edge, speak the double-sided read: it usually FAILS again (full rotation ~70%), and the ~1/3 that HOLD are a range→trend flip that runs ~1×IB. Fires a rotation-watch on the 2nd commit, then a flip-confirmed or rotation-confirmed resolution. From ib_double_sided_failed_breakout.py.")
+var input_cockpit_dbl_flip_min = input.int(690, "Flip-confirm time (PT min)", minval=390, maxval=780, group=grp_cockpit, tooltip="If the opposite (second) edge is still HELD at this time, call the range→trend flip confirmed. 690 = 11:30 PT — the study's second-leg MFE prints ~11:55–12:10, and the flip develops a median ~2h after the first fail.")
 var input_show_scenario = input.bool(true, "Show Scenario Odds on IB labels", group=grp_cockpit, tooltip="Fold the both-direction scenario into the IB High / IB Low labels: an active-edge headline (TREND↑/↓ or FADE↑/↓ + target) with a text-color bias, plus an ℹ️ tooltip carrying the full odds/target/timing. Same event tree from the two IB studies — every IB-edge break either HOLDS (~18–21%, a trend, continue-study targets) or FAILS (~79–82%, a false break → fade-study MFE from the failed edge, peak ~11:00 PT). Targets are instrument-tuned: S&P (MES/ES/SPX) fade 0.6/0.7×IB, Nasdaq (MNQ/NQ) 0.5/0.55×IB.")
 
 // Baked-in stats from scripts/analysis/ib_false_breakout_traversal.py (MES full history):
@@ -51,6 +53,15 @@ FADE_TGT_SHORT = _is_nasdaq ? 0.5 : 0.6 // ×IB, fade a failed IB high (short)
 FADE_TGT_LONG = _is_nasdaq ? 0.55 : 0.7 // ×IB, fade a failed IB low (long)
 HOLD_BASE_PCT = _is_nasdaq ? 18 : 21 // % of IB-edge commits that HOLD (trend) rather than fail
 FADE_LINE_COL = #e040fb // fade target line — bright magenta, a distinct hue from the green/red trend targets
+// Both-edges-swept ("double-sided") study, scripts/analysis/ib_double_sided_failed_breakout.py:
+// after a first-leg false breakout, the OPPOSITE edge commits only ~26% MES / 18% MNQ; of
+// those it HOLDS (range→trend flip) only ~1/3, else FAILS again (full rotation ~70%). When it
+// DOES hold, the second leg runs ~1×IB (held-only MFE 1.38× MES / 1.05× MNQ). Hold% is
+// side-specific — the up-flip (failed low → break high) is the weaker side, esp. Nasdaq.
+DBL_FLIP_TGT = _is_nasdaq ? 1.0 : 1.3 // ×IB — second leg's run WHEN it holds (held-only MFE)
+DBL_HOLD_UP = _is_nasdaq ? 17 : 32 // % hold: up-flip (failed LOW → break HIGH)
+DBL_HOLD_DN = _is_nasdaq ? 28 : 29 // % hold: down-flip (failed HIGH → break LOW)
+DBL_FLIP_COL = #00bcd4 // flip target line — cyan, distinct from fade magenta + trend green/red
 
 var bool rthLevelsSent = false
 var bool onLevelsSent = false
@@ -144,6 +155,13 @@ f_fade_p(int m) => _is_nasdaq ? (m < 480 ? 54 : m < 510 ? 63 : m < 540 ? 57 : m 
 f_fade_peak(int m) => m <= 510 ? "~10:00" : "~12:00"
 f_hhmm(int m) => str.tostring(math.floor(m / 60)) + ":" + (m % 60 < 10 ? "0" : "") + str.tostring(m % 60)
 
+// Both-edges-swept phrasing. dir: 1 = up-flip (failed low → break high) · -1 = down-flip
+// (failed high → break low). Hold% is side-specific (up-flip is the weaker side).
+f_dbl_hold(int dir) => dir == 1 ? DBL_HOLD_UP : DBL_HOLD_DN
+f_dbl_watch(int dir) => "both initial balance edges now swept, the second " + (dir == 1 ? "look above" : "look below") + " usually fails too, rotation more likely, only about " + str.tostring(f_dbl_hold(dir)) + " percent hold into a trend, so let it prove it"
+f_dbl_flip(int dir) => "the second edge is holding past midday, a range to trend flip, respect the " + (dir == 1 ? "up" : "down") + " trend"
+f_dbl_rotation() => "the second edge failed too, a full both-sides rotation, a balance day"
+
 // IB-size lean (Option B). tag = glanceable frame; lean = the pre-break verb; tip = the
 // ticker-specific odds (narrow/avg/wide) that MODULATE every following break/fade read.
 f_ibsz_tag(int sz) => sz == 1 ? "NARROW" : sz == 2 ? "AVG" : sz == 3 ? "WIDE" : ""
@@ -157,10 +175,12 @@ f_ib_lead(int sz) =>
 // Size-driven expectation, flipped by the trailing-tercile bucket (narrow/unknown → fade).
 f_look_expect(int sz) => sz == 3 ? "expect follow-through" : sz == 2 ? "let the look decide" : "expect a failed look and fade"
 f_size_expect(int sz) => sz == 3 ? "expect rotation, but respect a look that holds" : sz == 2 ? "no size edge, let the first look decide" : "expect a look above or below to fail"
-// Spoken-alert builder: "<lead>, <body>[ at <price>]". Price suffix behind the toggle and
-// only where a target exists (say_price=false for the size-set / no-commit heads-ups).
+// Spoken-alert builder: "<lead>, <body>[, target <price>]". The price is always a TARGET
+// (fade target / T1 trend target), never an entry — say "target" so it can't be misheard
+// as a fill price. Suffix behind the toggle, only where a target exists (say_price=false
+// for the size-set / no-commit heads-ups).
 f_ibfx_say(int sz, string body, float price, bool say_price) =>
-    _px = (say_price and input_cockpit_al_price) ? " at " + str.tostring(math.round_to_mintick(price)) : ""
+    _px = (say_price and input_cockpit_al_price) ? ", target " + str.tostring(math.round_to_mintick(price)) : ""
     f_ib_lead(sz) + ", " + body + _px
 f_ibsz_tip(int sz) => sz == 1 ? "Narrow IB (vs recent 20): a break here usually FAILS — fade " + (_is_nasdaq ? "89" : "79") + "%, trend " + (_is_nasdaq ? "9" : "20") + "%, ~" + (_is_nasdaq ? "2" : "1") + "% contained. Lean into the fade; the IB low holds more often than the high." : sz == 3 ? "Wide IB (vs recent 20): rotational — ~9% fully contained (~2× base), fade " + (_is_nasdaq ? "67" : "72") + "%, but a break that HOLDS earns respect (trend " + (_is_nasdaq ? "24" : "19") + "%)." : sz == 2 ? "Average IB (vs recent 20): no size edge — a break fades ~" + (_is_nasdaq ? "78" : "76") + "%, trends ~" + (_is_nasdaq ? "19" : "20") + "%. Let the break decide." : ""
 calculate_fibs(float _high, float _low, float halfback) =>
@@ -255,6 +275,12 @@ var float cockpit_fade_tgt = na // latched fade target price — persists the wh
 var int cockpit_fade_latch = 0 // latched fade direction (survives a re-break; only session reset clears it)
 var line cockpit_fade_line = na
 var label cockpit_fade_lbl = na
+var int cockpit_dbl = 0 // both-edges-swept 2nd leg: 0 none · 1 up-flip · -1 down-flip
+var int cockpit_dbl_outcome = 0 // 0 watching · 1 flipped (held→trend) · -1 rotated (failed)
+var int cockpit_dbl_min = na // PT minute the 2nd (opposite) edge committed
+var float cockpit_dbl_tgt = na // flip target price (~1×IB beyond the 2nd edge)
+var line cockpit_dbl_line = na
+var label cockpit_dbl_lbl = na
 // IB-size lean (Option B): classify today's IB range against a trailing window of prior
 // sessions' IB ranges (terciles) → narrow / avg / wide, mapped to ticker-specific odds.
 var array<float> ib_hist = array.new<float>() // completed sessions' IB ranges (persists across days)
@@ -300,6 +326,10 @@ if new_rth
     cockpit_fail_min := na
     cockpit_fade_tgt := na
     cockpit_fade_latch := 0
+    cockpit_dbl := 0
+    cockpit_dbl_outcome := 0
+    cockpit_dbl_min := na
+    cockpit_dbl_tgt := na
     cockpit_ib_size := 0
     cockpit_ib_size_set := false
 
@@ -580,22 +610,38 @@ if cockpit_active and barstate.isconfirmed
     _c_min = _hour_tz * 60 + _minute_tz
     c_lt1 = ib.high_curr + input_cockpit_t1 * cockpit_ib_range
     c_st1 = ib.low_curr - input_cockpit_t1 * cockpit_ib_range
+    // Narrow/unknown IB expects the look to FAIL (f_look_expect) — quoting the T1 TREND
+    // target then contradicts the spoken "fade" (and the fade level arrives on the
+    // follow-up invalidation alert). Only speak T1 when the read leans trend (avg/wide).
+    _say_t1 = cockpit_ib_size >= 2
 
     if cockpit_committed == 0
         if close >= ib.high_curr
             cockpit_committed := 1
             cockpit_commit_min := _c_min
             cockpit_fade := 0
-            if input_cockpit_al_commit
+            if cockpit_fade_latch == 1 and cockpit_dbl == 0
+                cockpit_dbl := 1
+                cockpit_dbl_min := _c_min
+                cockpit_dbl_tgt := ib.high_curr + DBL_FLIP_TGT * cockpit_ib_range
+                if input_cockpit_al_dbl
+                    alert(cockpit_payload("up", f_ibfx_say(cockpit_ib_size, f_dbl_watch(1), cockpit_dbl_tgt, true), cockpit_dbl_tgt), alert.freq_once_per_bar)
+            else if input_cockpit_al_commit
                 phrase = (_c_min <= input_cockpit_early_min ? "an early look above" : _c_min > input_cockpit_late_min ? "a late look above" : "a look above") + ", " + f_look_expect(cockpit_ib_size)
-                alert(cockpit_payload("up", f_ibfx_say(cockpit_ib_size, phrase, c_lt1, true), c_lt1), alert.freq_once_per_bar)
+                alert(cockpit_payload("up", f_ibfx_say(cockpit_ib_size, phrase, c_lt1, _say_t1), c_lt1), alert.freq_once_per_bar)
         else if close <= ib.low_curr
             cockpit_committed := -1
             cockpit_commit_min := _c_min
             cockpit_fade := 0
-            if input_cockpit_al_commit
+            if cockpit_fade_latch == -1 and cockpit_dbl == 0
+                cockpit_dbl := -1
+                cockpit_dbl_min := _c_min
+                cockpit_dbl_tgt := ib.low_curr - DBL_FLIP_TGT * cockpit_ib_range
+                if input_cockpit_al_dbl
+                    alert(cockpit_payload("down", f_ibfx_say(cockpit_ib_size, f_dbl_watch(-1), cockpit_dbl_tgt, true), cockpit_dbl_tgt), alert.freq_once_per_bar)
+            else if input_cockpit_al_commit
                 phrase = (_c_min <= input_cockpit_early_min ? "an early look below" : _c_min > input_cockpit_late_min ? "a late look below" : "a look below") + ", " + f_look_expect(cockpit_ib_size)
-                alert(cockpit_payload("down", f_ibfx_say(cockpit_ib_size, phrase, c_st1, true), c_st1), alert.freq_once_per_bar)
+                alert(cockpit_payload("down", f_ibfx_say(cockpit_ib_size, phrase, c_st1, _say_t1), c_st1), alert.freq_once_per_bar)
     else
         // A committed break that closes back inside = a confirmed FALSE BREAKOUT → fade
         // the other way (fade-study). cockpit_fade drives the scenario readout + fade line.
@@ -606,7 +652,11 @@ if cockpit_active and barstate.isconfirmed
             fade_tp = ib.high_curr - FADE_TGT_SHORT * cockpit_ib_range
             cockpit_fade_tgt := fade_tp
             cockpit_fade_latch := -1
-            if input_cockpit_al_inval
+            if cockpit_dbl == 1 and cockpit_dbl_outcome == 0
+                cockpit_dbl_outcome := -1
+                if input_cockpit_al_dbl
+                    alert(cockpit_payload("flat", f_ibfx_say(cockpit_ib_size, f_dbl_rotation(), fade_tp, false), fade_tp), alert.freq_once_per_bar)
+            else if input_cockpit_al_inval
                 alert(cockpit_payload("down", f_ibfx_say(cockpit_ib_size, "a look above has failed, expect a fade short", fade_tp, true), fade_tp), alert.freq_once_per_bar)
         else if cockpit_committed == -1 and close > ib.low_curr
             cockpit_committed := 0
@@ -615,8 +665,17 @@ if cockpit_active and barstate.isconfirmed
             fade_tp = ib.low_curr + FADE_TGT_LONG * cockpit_ib_range
             cockpit_fade_tgt := fade_tp
             cockpit_fade_latch := 1
-            if input_cockpit_al_inval
+            if cockpit_dbl == -1 and cockpit_dbl_outcome == 0
+                cockpit_dbl_outcome := -1
+                if input_cockpit_al_dbl
+                    alert(cockpit_payload("flat", f_ibfx_say(cockpit_ib_size, f_dbl_rotation(), fade_tp, false), fade_tp), alert.freq_once_per_bar)
+            else if input_cockpit_al_inval
                 alert(cockpit_payload("up", f_ibfx_say(cockpit_ib_size, "a look below has failed, expect a fade long", fade_tp, true), fade_tp), alert.freq_once_per_bar)
+
+    if cockpit_dbl != 0 and cockpit_dbl_outcome == 0 and cockpit_committed == cockpit_dbl and _c_min >= input_cockpit_dbl_flip_min and _c_min > cockpit_dbl_min
+        cockpit_dbl_outcome := 1
+        if input_cockpit_al_dbl
+            alert(cockpit_payload(cockpit_dbl == 1 ? "up" : "down", f_ibfx_say(cockpit_ib_size, f_dbl_flip(cockpit_dbl), cockpit_dbl_tgt, true), cockpit_dbl_tgt), alert.freq_once_per_bar)
 
     if cockpit_committed == 0 and cockpit_fade == 0 and not cockpit_nocommit_fired and _c_min >= input_cockpit_nocommit_min
         cockpit_nocommit_fired := true
@@ -773,6 +832,12 @@ if barstate.islast
                 else if cockpit_fade == 1
                     lo_head := lo_pfx + " · FADE↑ " + str.tostring(math.round_to_mintick(fade_lo_tp))
                     lo_col := _grn
+            if cockpit_dbl == 1
+                hi_head := hi_pfx + (cockpit_dbl_outcome == 1 ? " · FLIP↑ ✓ " + str.tostring(math.round_to_mintick(cockpit_dbl_tgt)) : cockpit_dbl_outcome == -1 ? " · ROTATION ✓" : " · 2nd leg · " + str.tostring(f_dbl_hold(1)) + "% flip")
+                hi_col := cockpit_dbl_outcome == 1 ? _grn : _amber
+            else if cockpit_dbl == -1
+                lo_head := lo_pfx + (cockpit_dbl_outcome == 1 ? " · FLIP↓ ✓ " + str.tostring(math.round_to_mintick(cockpit_dbl_tgt)) : cockpit_dbl_outcome == -1 ? " · ROTATION ✓" : " · 2nd leg · " + str.tostring(f_dbl_hold(-1)) + "% flip")
+                lo_col := cockpit_dbl_outcome == 1 ? _red : _amber
 
         _statetip = ""
         if scn
@@ -786,25 +851,22 @@ if barstate.islast
                 _statetip := "TREND ↓ live" + (_late ? " (late — lower odds)" : "") + ".\n▼ Short: T1 −" + _t1p + "p · stretch −" + _sstp + "p (down runs far).\n▲ Fade risk: " + _failp + "% of IB breaks fail — a close back inside flips to fade LONG ~" + _flx + "×IB."
             else
                 _statetip := "Inside the IB — both scenarios live.\n▲ Up-break: HOLD " + _hold + "% → trend +" + _t1p + "p (else FAIL " + _failp + "% → fade SHORT ~" + _fsx + "×IB).\n▼ Dn-break: HOLD " + _hold + "% → trend −" + _t1p + "p (else FAIL " + _failp + "% → fade LONG ~" + _flx + "×IB).\nEarly break skews trend; a close back inside confirms the fade."
+            if cockpit_dbl != 0
+                _du = cockpit_dbl == 1
+                _dh = str.tostring(f_dbl_hold(cockpit_dbl))
+                _df = str.tostring(100 - f_dbl_hold(cockpit_dbl))
+                _dtgt = str.tostring(math.round_to_mintick(cockpit_dbl_tgt))
+                _dstate = cockpit_dbl_outcome == 1 ? "FLIP CONFIRMED — held past " + f_hhmm(input_cockpit_dbl_flip_min) + ". Respect the " + (_du ? "up" : "down") + "-trend; target " + _dtgt + " (" + str.tostring(DBL_FLIP_TGT) + "×IB)." : cockpit_dbl_outcome == -1 ? "ROTATION CONFIRMED — closed back inside. Balance day, expect chop back through the IB." : "WATCH: no leading tell separates the two — a close back inside = rotation; still beyond the edge at " + f_hhmm(input_cockpit_dbl_flip_min) + " = the flip. Let it prove it, don't front-run" + (_is_nasdaq ? " (Nasdaq up-flips are the weakest)" : "") + "."
+                _statetip := "BOTH IB EDGES SWEPT — the IB " + (_du ? "low" : "high") + " already false-broke, now the IB " + (_du ? "high" : "low") + " has committed (" + (_du ? "up" : "down") + "-flip).\nUsually FAILS again: ~" + _df + "% full rotation, only ~" + _dh + "% HOLD into a trend (median ~2h to develop, MFE ~midday).\n" + _dstate
 
         _sizetip = sz_known ? f_ibsz_tip(sz) : ""
         _tip = _sizetip != "" ? _sizetip + "\n\n" + _statetip : _statetip
 
-        hi_tip = ""
-        lo_tip = ""
-        if scn
-            if cockpit_committed == 0 and cockpit_fade == 0
-                hi_tip := _tip
-                lo_tip := _tip
-            else
-                if cockpit_committed == 1 or cockpit_fade == -1
-                    hi_tip := _tip
-                if cockpit_committed == -1 or cockpit_fade == 1
-                    lo_tip := _tip
-
-        _inside = scn and cockpit_committed == 0 and cockpit_fade == 0
-        show_hi = scn and (_inside or cockpit_committed == 1 or cockpit_fade == -1)
-        show_lo = scn and (_inside or cockpit_committed == -1 or cockpit_fade == 1)
+        _inside = scn and cockpit_committed == 0 and cockpit_fade == 0 and cockpit_dbl == 0
+        show_hi = scn and (_inside or cockpit_committed == 1 or cockpit_fade == -1 or cockpit_dbl == 1)
+        show_lo = scn and (_inside or cockpit_committed == -1 or cockpit_fade == 1 or cockpit_dbl == -1)
+        hi_tip = show_hi ? _tip : ""
+        lo_tip = show_lo ? _tip : ""
         utils.update_label(ib_high_label, ib.high_curr, show_hi ? hi_head + " ℹ️" : "IB High", offset = 1)
         utils.emphasize_label(ib_high_label, initial_balance_color, hi_col)
         label.set_tooltip(ib_high_label, show_hi ? hi_tip : "")
@@ -858,6 +920,8 @@ if barstate.islast
             cockpit_st_lbl := label.new(bar_index, d_lst, "", style = label.style_label_left, color = color.new(color.gray, 100), size = size.small)
             cockpit_fade_line := line.new(ib_left_c, ib.hb_curr, bar_index, ib.hb_curr, xloc = xloc.bar_index, width = 3)
             cockpit_fade_lbl := label.new(bar_index, ib.hb_curr, "", style = label.style_label_left, color = color.new(color.gray, 100), textcolor = FADE_LINE_COL, size = size.small)
+            cockpit_dbl_line := line.new(ib_left_c, ib.hb_curr, bar_index, ib.hb_curr, xloc = xloc.bar_index, style = line.style_dashed, width = 3)
+            cockpit_dbl_lbl := label.new(bar_index, ib.hb_curr, "", style = label.style_label_left, color = color.new(color.gray, 100), textcolor = DBL_FLIP_COL, size = size.small)
 
         line.set_xy1(cockpit_lt1, ib_left_c, d_lt1)
         line.set_xy2(cockpit_lt1, bar_index, d_lt1)
@@ -886,14 +950,23 @@ if barstate.islast
         label.set_xy(cockpit_t1_lbl, bar_index + 1, t1_price)
         label.set_xy(cockpit_st_lbl, bar_index + 1, st_price)
         if show_t
-            label.set_text(cockpit_t1_lbl, "T1 " + str.tostring(math.round_to_mintick(t1_price)))
+            _dn = cockpit_committed == -1
+            _arrow = _dn ? "↓" : "↑"
+            _t1_pts = int(math.round(input_cockpit_t1 * ib_range_c))
+            _strx = _dn ? input_cockpit_short_stretch : input_cockpit_long_stretch
+            _str_pts = int(math.round(_strx * ib_range_c))
+            label.set_text(cockpit_t1_lbl, "Trend T1 " + _arrow + " " + str.tostring(math.round_to_mintick(t1_price)) + " ℹ️")
+            label.set_tooltip(cockpit_t1_lbl, "First TREND target — where a HELD break runs (" + str.tostring(input_cockpit_t1) + "×IB, " + str.tostring(_t1_pts) + "p from the IB " + (_dn ? "low" : "high") + ").\nPays only if the look HOLDS — but ~" + str.tostring(HOLD_BASE_PCT) + "% of IB breaks hold; ~" + str.tostring(100 - HOLD_BASE_PCT) + "% FAIL → the higher-odds play is usually the magenta Fade line.\nBeyond T1: 'stretch' runner " + str.tostring(_strx) + "×IB (" + str.tostring(_str_pts) + "p)" + (_dn ? " — down-trends run far." : "."))
             utils.emphasize_label(cockpit_t1_lbl, state_col)
-            label.set_text(cockpit_st_lbl, "stretch " + str.tostring(math.round_to_mintick(st_price)))
+            label.set_text(cockpit_st_lbl, "stretch " + _arrow + " " + str.tostring(math.round_to_mintick(st_price)) + " ℹ️")
+            label.set_tooltip(cockpit_st_lbl, "Runner beyond T1 (" + str.tostring(_strx) + "×IB, " + str.tostring(_str_pts) + "p from the IB " + (_dn ? "low" : "high") + ") — hold a piece for the trend-day tail." + (_dn ? " Down-trends run a median ~1.7×IB with a fat tail (max ~9×)." : " Up-trends top out ~1.0–1.2×IB."))
             utils.emphasize_label(cockpit_st_lbl, state_col)
         else
             label.set_text(cockpit_t1_lbl, "")
+            label.set_tooltip(cockpit_t1_lbl, "")
             label.set_color(cockpit_t1_lbl, color.new(color.gray, 100))
             label.set_text(cockpit_st_lbl, "")
+            label.set_tooltip(cockpit_st_lbl, "")
             label.set_color(cockpit_st_lbl, color.new(color.gray, 100))
 
         // Fade target line — solid magenta, a distinct hue from the green/red trend targets.
@@ -911,6 +984,21 @@ if barstate.islast
             line.set_y1(cockpit_fade_line, na)
             line.set_y2(cockpit_fade_line, na)
             label.set_text(cockpit_fade_lbl, "")
+
+        // Both-edges-swept flip target — dashed cyan, ~1×IB beyond the 2nd edge. Shown while
+        // watching + after a confirmed flip; hidden on rotation (the target never materializes).
+        if not na(cockpit_dbl_tgt) and cockpit_dbl_outcome != -1
+            line.set_xy1(cockpit_dbl_line, ib_left_c, cockpit_dbl_tgt)
+            line.set_xy2(cockpit_dbl_line, bar_index, cockpit_dbl_tgt)
+            line.set_color(cockpit_dbl_line, DBL_FLIP_COL)
+            label.set_xy(cockpit_dbl_lbl, bar_index + 1, cockpit_dbl_tgt)
+            label.set_text(cockpit_dbl_lbl, (cockpit_dbl_outcome == 1 ? "Flip ✓ " : "Flip? ") + (cockpit_dbl == 1 ? "↑ " : "↓ ") + str.tostring(math.round_to_mintick(cockpit_dbl_tgt)) + " ℹ️")
+            utils.emphasize_label(cockpit_dbl_lbl, DBL_FLIP_COL)
+            label.set_tooltip(cockpit_dbl_lbl, "Both IB edges swept → if the second (" + (cockpit_dbl == 1 ? "up" : "down") + ") break HOLDS past " + f_hhmm(input_cockpit_dbl_flip_min) + " it's a range→trend flip; this ~" + str.tostring(DBL_FLIP_TGT) + "×IB target is what it runs when it holds. But ~" + str.tostring(100 - f_dbl_hold(cockpit_dbl)) + "% rotate instead — let it prove it.")
+        else
+            line.set_y1(cockpit_dbl_line, na)
+            line.set_y2(cockpit_dbl_line, na)
+            label.set_text(cockpit_dbl_lbl, "")
     else if not na(cockpit_lt1)
         line.set_y1(cockpit_lt1, na)
         line.set_y2(cockpit_lt1, na)
@@ -924,10 +1012,13 @@ if barstate.islast
         line.set_color(ib_low_line, color.orange)
         line.set_y1(cockpit_fade_line, na)
         line.set_y2(cockpit_fade_line, na)
+        line.set_y1(cockpit_dbl_line, na)
+        line.set_y2(cockpit_dbl_line, na)
         label.set_text(cockpit_state_lbl, "")
         label.set_text(cockpit_t1_lbl, "")
         label.set_text(cockpit_st_lbl, "")
         label.set_text(cockpit_fade_lbl, "")
+        label.set_text(cockpit_dbl_lbl, "")
 
     if input_show_rth_opens and not is_htf_chart
         utils.update_label(rth_prev_open_label, (rth[1]).open_final, "Prev RTH Open", offset = 23)

@@ -99,6 +99,15 @@ IB_FORECAST_SOURCES = {
     "IBFX",
 }
 
+# VWAP ±1σ band reversal cockpit (rolling-vwap.pine VWBR). Same ephemeral-advisory
+# contract as IBFX: NOT in TRADE_ALERT_SOURCES, NEVER stored, routed to the trade stream
+# so the API trade consumer picks it up, then handled by the forecast-advisory handler
+# (TTS/push gated on trade_alerts.vwbr). Mirror in apps/api/constants.
+#   VWBR — daily-VWAP ±1σ cross → confirmed-reclaim → fade / continuation (MES/MNQ; 5m chart)
+VWAP_REVERSAL_SOURCES = {
+    "VWBR",
+}
+
 # Directional-overlay sources for the native confluence engine. NOT trade alerts
 # and NOT levels — each carries a current bull/bear/none read the engine folds into
 # a confluence grade. They carry a pipe source, so get_alert_type routes them to the
@@ -149,6 +158,7 @@ def get_alert_type(message: str) -> str:
         or source in TTS_ONLY_DISPLAY_SOURCES
         or source in INDICATOR_LEVEL_CROSS_SOURCES
         or source in IB_FORECAST_SOURCES
+        or source in VWAP_REVERSAL_SOURCES
     ):
         return "trade"
     else:

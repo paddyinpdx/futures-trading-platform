@@ -255,6 +255,7 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     "trade_alerts.vmvtreg": _TTS_OFF,  # retired 2026-06-13 (TRC replaced it)
     "trade_alerts.conf": _TTS_ONLY,  # confluence advisory (push_mode was Off)
     "trade_alerts.ibfx": _TTS_ONLY,  # IB-Related Forecast (ephemeral, never stored)
+    "trade_alerts.vwbr": _TTS_ONLY,  # VWAP band reversal (ephemeral, never stored)
     "trade_alerts.manual": _ON,  # P1/P1!/P2 payload tokens override this toggle + priority
     # Native scenario detectors (advisory only, fire at the setup's actionable moment).
     # Same default as the Confluence advisory (TTS-only) — surfaced as "Native Alerts".

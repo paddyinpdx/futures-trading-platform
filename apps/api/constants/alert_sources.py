@@ -85,7 +85,7 @@ INDICATOR_LEVEL_CROSS_SOURCES: frozenset[str] = frozenset(
 # IB-Related Forecast alerts (key-daily-levels.pine IB cockpit webhooks). Advisory
 # only: NOT in TRADE_ALERT_SOURCES (no qualify / no trade path) and NEVER stored (no
 # trade_alerts row) — a freeform probabilistic heads-up spoken from the payload LABEL.
-# Handled by _handle_ib_forecast in handlers/alerts.py — ephemeral TTS/push gated on
+# Handled by _handle_forecast_advisory in handlers/alerts.py — ephemeral TTS/push gated on
 # the trade_alerts.ibfx event (resolved via event_for_source). Mirror of the same set
 # in apps/shared/alert_constants.py.
 #   IBFX — IB trend/fade/target/no-commit forecast (MES/MNQ/SPX; 5m chart)
@@ -94,6 +94,30 @@ IB_FORECAST_SOURCES: frozenset[str] = frozenset(
         "IBFX",
     }
 )
+
+# VWAP ±1σ band reversal cockpit (rolling-vwap.pine VWBR). Same ephemeral-advisory
+# contract as IBFX — NOT in TRADE_ALERT_SOURCES, NEVER stored — a cross → confirmed-reclaim
+# → fade / continuation heads-up spoken from the payload LABEL. Handled by the shared
+# forecast-advisory handler in handlers/alerts.py, gated on trade_alerts.vwbr. Mirror of
+# the same set in apps/shared/alert_constants.py.
+#   VWBR — daily-VWAP ±1σ cross/reclaim reversal (MES/MNQ; 5m chart)
+VWAP_REVERSAL_SOURCES: frozenset[str] = frozenset(
+    {
+        "VWBR",
+    }
+)
+
+# Ephemeral advisory forecast sources — identical wire shape (SRC|tvid|TICKER|DIR|LABEL|
+# PRICE) and identical ephemeral handling (trade-stream routed, never stored, TTS/push
+# spoken from LABEL). The parser treats the whole set the same way.
+FORECAST_ADVISORY_SOURCES: frozenset[str] = IB_FORECAST_SOURCES | VWAP_REVERSAL_SOURCES
+
+# Per-source presentation for the shared forecast-advisory handler: (icon, push label).
+# A new advisory source is a one-line entry here — no new dispatch branch in handlers/alerts.py.
+FORECAST_ADVISORY_META: dict[str, tuple[str, str]] = {
+    "IBFX": ("🧭", "IB forecast"),
+    "VWBR": ("〰️", "VWAP reversal"),
+}
 
 # Directional-overlay sources for the native confluence engine. NOT trade alerts
 # and NOT levels — each carries a current bull/bear/none read that the engine folds
