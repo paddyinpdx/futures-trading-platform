@@ -18,15 +18,20 @@ from constants.alert_sources import (
 from schemas.notifications import EVENT_DEFAULTS, event_for_source
 from services.alerts._parser import is_context_alert, parse_trade_alert
 
-# IBFX|tvid(yyMMddHHmm)|TICKER|DIR|LABEL|PRICE  (tvid stripped by _detect_tvid)
+# IBFX|tvid(yyMMddHHmm)|TICKER|DIR|LABEL|PRICE  (tvid stripped by _detect_tvid).
+# LABEL is the terse spoken phrase ("<size> initial balance, <body>[ at <price>]"); Keryx
+# prepends the ticker at announce time.
 _FADE_SHORT = (
     "IBFX|2607071005|MES1!|down|"
-    "false break above the initial balance confirmed, fade short, target 6118|6118.0"
+    "narrow initial balance, a look above has failed, expect a fade short at 6482|6482.0"
 )
-_TREND_UP = "IBFX|2607071005|SPX|up|reached the first target, 6540, stretch 6560|6540"
+_LOOK_UP = (
+    "IBFX|2607071005|SPX|up|"
+    "narrow initial balance, an early look above, expect a failed look and fade at 6524|6524"
+)
 _NO_COMMIT = (
     "IBFX|2607071005|MNQ1!|flat|"
-    "still inside the initial balance, balance day so far, no trend setup|24000.0"
+    "wide initial balance, still no look above or below, expect a balance day|24000.0"
 )
 
 
@@ -57,20 +62,24 @@ class TestIbForecastParse:
         assert r["source"] == "IBFX"
         assert r["ticker"] == "MES"  # MES1! normalized, tvid consumed
         assert r["direction"] == "down"
-        assert r["price"] == 6118.0
-        assert r["metadata"]["label"].startswith("false break above the initial balance")
+        assert r["price"] == 6482.0
+        assert r["metadata"]["label"] == (
+            "narrow initial balance, a look above has failed, expect a fade short at 6482"
+        )
 
-    def test_trend_up_label_carries_full_phrase(self):
-        r = parse_trade_alert(_TREND_UP)
+    def test_look_up_label_carries_full_phrase(self):
+        r = parse_trade_alert(_LOOK_UP)
         assert r["source"] == "IBFX"
         assert r["ticker"] == "SPX"
         assert r["direction"] == "up"
-        assert r["price"] == 6540
-        assert r["metadata"]["label"] == "reached the first target, 6540, stretch 6560"
+        assert r["price"] == 6524
+        assert r["metadata"]["label"] == (
+            "narrow initial balance, an early look above, expect a failed look and fade at 6524"
+        )
 
     def test_no_commit_flat_direction(self):
         r = parse_trade_alert(_NO_COMMIT)
         assert r["ticker"] == "MNQ"
         assert r["direction"] == "flat"
         assert r["price"] == 24000.0
-        assert "no trend setup" in r["metadata"]["label"]
+        assert "expect a balance day" in r["metadata"]["label"]

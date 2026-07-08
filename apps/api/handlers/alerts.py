@@ -339,7 +339,7 @@ async def _handle_ib_forecast(
         return {"action": "skipped", "reason": f"malformed {source} alert"}
 
     event_id = event_for_source(source)
-    tts_text = f"{label} on {ticker}"
+    tts_text = f"{ticker}, {label}"
     if await tts_enabled(event_id):
         announce(tts_text, icons="🧭")
     await send_event_push(event_id, f"{ticker} IB forecast", tts_text)

@@ -34,10 +34,11 @@ var input_cockpit_short_stretch = input.float(2.0, "Short stretch (×IB)", step=
 var input_cockpit_early_min = input.int(480, "Early-commit cutoff (PT min)", minval=390, maxval=780, group=grp_cockpit, tooltip="A commit at/before this bar-open minute = green 'trend watch'. 480 = 08:00 PT (the study's decision time; trend days commit ~07:55).")
 var input_cockpit_late_min = input.int(570, "Late-commit cutoff (PT min)", minval=390, maxval=780, group=grp_cockpit, tooltip="A commit after this is amber 'lower odds' — non-trend days commit ~09:30. 570 = 09:30 PT.")
 var input_cockpit_nocommit_min = input.int(510, "No-commit heads-up (PT min)", minval=390, maxval=780, group=grp_cockpit, tooltip="If price is still inside the IB at this time, fire a 'balance day so far' heads-up. 510 = 08:30 PT.")
-var input_cockpit_al_commit = input.bool(true, "Alert: commit / trend watch", group=grp_cockpit)
-var input_cockpit_al_inval = input.bool(true, "Alert: invalidation (closed back inside)", group=grp_cockpit)
-var input_cockpit_al_target = input.bool(true, "Alert: target reached", group=grp_cockpit)
+var input_cockpit_al_size = input.bool(true, "Alert: IB size lean", group=grp_cockpit)
+var input_cockpit_al_commit = input.bool(true, "Alert: look above / below", group=grp_cockpit)
+var input_cockpit_al_inval = input.bool(true, "Alert: failed look (fade)", group=grp_cockpit)
 var input_cockpit_al_nocommit = input.bool(true, "Alert: no-commit / balance", group=grp_cockpit)
+var input_cockpit_al_price = input.bool(true, "Speak target price in alerts", group=grp_cockpit, tooltip="Append ' at <price>' to the spoken IB forecast alerts. Off = terse phrase only (check the on-chart label/tooltip for the level).")
 var input_show_scenario = input.bool(true, "Show Scenario Odds on IB labels", group=grp_cockpit, tooltip="Fold the both-direction scenario into the IB High / IB Low labels: an active-edge headline (TREND↑/↓ or FADE↑/↓ + target) with a text-color bias, plus an ℹ️ tooltip carrying the full odds/target/timing. Same event tree from the two IB studies — every IB-edge break either HOLDS (~18–21%, a trend, continue-study targets) or FAILS (~79–82%, a false break → fade-study MFE from the failed edge, peak ~11:00 PT). Targets are instrument-tuned: S&P (MES/ES/SPX) fade 0.6/0.7×IB, Nasdaq (MNQ/NQ) 0.5/0.55×IB.")
 
 // Baked-in stats from scripts/analysis/ib_false_breakout_traversal.py (MES full history):
@@ -147,6 +148,20 @@ f_hhmm(int m) => str.tostring(math.floor(m / 60)) + ":" + (m % 60 < 10 ? "0" : "
 // ticker-specific odds (narrow/avg/wide) that MODULATE every following break/fade read.
 f_ibsz_tag(int sz) => sz == 1 ? "NARROW" : sz == 2 ? "AVG" : sz == 3 ? "WIDE" : ""
 f_ibsz_lean(int sz) => sz == 1 ? "fade breaks" : sz == 2 ? "play the break" : sz == 3 ? "rotational" : ""
+f_ibsz_word(int sz) => sz == 1 ? "narrow" : sz == 2 ? "average" : sz == 3 ? "wide" : ""
+// The initial-balance lead every spoken alert opens on ("<size> initial balance"); Keryx
+// prepends the ticker. Size word omitted until the trailing-tercile window fills.
+f_ib_lead(int sz) =>
+    _w = f_ibsz_word(sz)
+    (_w == "" ? "" : _w + " ") + "initial balance"
+// Size-driven expectation, flipped by the trailing-tercile bucket (narrow/unknown → fade).
+f_look_expect(int sz) => sz == 3 ? "expect follow-through" : sz == 2 ? "let the look decide" : "expect a failed look and fade"
+f_size_expect(int sz) => sz == 3 ? "expect rotation, but respect a look that holds" : sz == 2 ? "no size edge, let the first look decide" : "expect a look above or below to fail"
+// Spoken-alert builder: "<lead>, <body>[ at <price>]". Price suffix behind the toggle and
+// only where a target exists (say_price=false for the size-set / no-commit heads-ups).
+f_ibfx_say(int sz, string body, float price, bool say_price) =>
+    _px = (say_price and input_cockpit_al_price) ? " at " + str.tostring(math.round_to_mintick(price)) : ""
+    f_ib_lead(sz) + ", " + body + _px
 f_ibsz_tip(int sz) => sz == 1 ? "Narrow IB (vs recent 20): a break here usually FAILS — fade " + (_is_nasdaq ? "89" : "79") + "%, trend " + (_is_nasdaq ? "9" : "20") + "%, ~" + (_is_nasdaq ? "2" : "1") + "% contained. Lean into the fade; the IB low holds more often than the high." : sz == 3 ? "Wide IB (vs recent 20): rotational — ~9% fully contained (~2× base), fade " + (_is_nasdaq ? "67" : "72") + "%, but a break that HOLDS earns respect (trend " + (_is_nasdaq ? "24" : "19") + "%)." : sz == 2 ? "Average IB (vs recent 20): no size edge — a break fades ~" + (_is_nasdaq ? "78" : "76") + "%, trends ~" + (_is_nasdaq ? "19" : "20") + "%. Let the break decide." : ""
 calculate_fibs(float _high, float _low, float halfback) =>
     fib_382 = (_high - _low) * .382
@@ -227,8 +242,6 @@ var label at_zone_label = na
 var int cockpit_committed = 0 // 0 inside · 1 up · -1 down
 var int cockpit_commit_min = na
 var bool cockpit_nocommit_fired = false
-var bool cockpit_t1_fired = false
-var bool cockpit_stretch_fired = false
 var line cockpit_lt1 = na
 var line cockpit_lst = na
 var line cockpit_st1 = na
@@ -283,8 +296,6 @@ if new_rth
     cockpit_committed := 0
     cockpit_commit_min := na
     cockpit_nocommit_fired := false
-    cockpit_t1_fired := false
-    cockpit_stretch_fired := false
     cockpit_fade := 0
     cockpit_fail_min := na
     cockpit_fade_tgt := na
@@ -506,6 +517,8 @@ if is_rth and not is_initial_balance_period and not cockpit_ib_size_set and not 
         if array.size(ib_hist) > CKP_IB_WIN
             array.shift(ib_hist)
         cockpit_ib_size_set := true
+        if cockpit_ib_size != 0 and input_show_cockpit and input_cockpit_al_size
+            alert(cockpit_payload("flat", f_ibfx_say(cockpit_ib_size, f_size_expect(cockpit_ib_size), ib.hb_curr, false), ib.hb_curr), alert.freq_once_per_bar)
 
 if is_london_close
     lc.high_curr := math.max(high, nz(lc.high_curr, high))
@@ -565,9 +578,7 @@ cockpit_active = input_show_cockpit and is_rth and not is_initial_balance_period
 if cockpit_active and barstate.isconfirmed
     _c_min = _hour_tz * 60 + _minute_tz
     c_lt1 = ib.high_curr + input_cockpit_t1 * cockpit_ib_range
-    c_lst = ib.high_curr + input_cockpit_long_stretch * cockpit_ib_range
     c_st1 = ib.low_curr - input_cockpit_t1 * cockpit_ib_range
-    c_sst = ib.low_curr - input_cockpit_short_stretch * cockpit_ib_range
 
     if cockpit_committed == 0
         if close >= ib.high_curr
@@ -575,15 +586,15 @@ if cockpit_active and barstate.isconfirmed
             cockpit_commit_min := _c_min
             cockpit_fade := 0
             if input_cockpit_al_commit
-                phrase = _c_min <= input_cockpit_early_min ? "committed above the initial balance, trend watch, long, first target " + str.tostring(math.round_to_mintick(c_lt1)) : _c_min > input_cockpit_late_min ? "late break above the initial balance, lower trend odds, target " + str.tostring(math.round_to_mintick(c_lt1)) : "broke above the initial balance, target " + str.tostring(math.round_to_mintick(c_lt1))
-                alert(cockpit_payload("up", phrase, c_lt1), alert.freq_once_per_bar)
+                phrase = (_c_min <= input_cockpit_early_min ? "an early look above" : _c_min > input_cockpit_late_min ? "a late look above" : "a look above") + ", " + f_look_expect(cockpit_ib_size)
+                alert(cockpit_payload("up", f_ibfx_say(cockpit_ib_size, phrase, c_lt1, true), c_lt1), alert.freq_once_per_bar)
         else if close <= ib.low_curr
             cockpit_committed := -1
             cockpit_commit_min := _c_min
             cockpit_fade := 0
             if input_cockpit_al_commit
-                phrase = _c_min <= input_cockpit_early_min ? "committed below the initial balance, trend watch, short, first target " + str.tostring(math.round_to_mintick(c_st1)) : _c_min > input_cockpit_late_min ? "late break below the initial balance, lower trend odds, target " + str.tostring(math.round_to_mintick(c_st1)) : "broke below the initial balance, target " + str.tostring(math.round_to_mintick(c_st1))
-                alert(cockpit_payload("down", phrase, c_st1), alert.freq_once_per_bar)
+                phrase = (_c_min <= input_cockpit_early_min ? "an early look below" : _c_min > input_cockpit_late_min ? "a late look below" : "a look below") + ", " + f_look_expect(cockpit_ib_size)
+                alert(cockpit_payload("down", f_ibfx_say(cockpit_ib_size, phrase, c_st1, true), c_st1), alert.freq_once_per_bar)
     else
         // A committed break that closes back inside = a confirmed FALSE BREAKOUT → fade
         // the other way (fade-study). cockpit_fade drives the scenario readout + fade line.
@@ -591,48 +602,25 @@ if cockpit_active and barstate.isconfirmed
             cockpit_committed := 0
             cockpit_fade := -1
             cockpit_fail_min := _c_min
-            cockpit_t1_fired := false
-            cockpit_stretch_fired := false
             fade_tp = ib.high_curr - FADE_TGT_SHORT * cockpit_ib_range
             cockpit_fade_tgt := fade_tp
             cockpit_fade_latch := -1
             if input_cockpit_al_inval
-                alert(cockpit_payload("down", "false break above the initial balance confirmed, fade short, target " + str.tostring(math.round_to_mintick(fade_tp)) + ", " + str.tostring(f_fade_p(_c_min)) + " percent reach half the initial balance width, peak " + f_fade_peak(_c_min), fade_tp), alert.freq_once_per_bar)
+                alert(cockpit_payload("down", f_ibfx_say(cockpit_ib_size, "a look above has failed, expect a fade short", fade_tp, true), fade_tp), alert.freq_once_per_bar)
         else if cockpit_committed == -1 and close > ib.low_curr
             cockpit_committed := 0
             cockpit_fade := 1
             cockpit_fail_min := _c_min
-            cockpit_t1_fired := false
-            cockpit_stretch_fired := false
             fade_tp = ib.low_curr + FADE_TGT_LONG * cockpit_ib_range
             cockpit_fade_tgt := fade_tp
             cockpit_fade_latch := 1
             if input_cockpit_al_inval
-                alert(cockpit_payload("up", "false break below the initial balance confirmed, fade long, target " + str.tostring(math.round_to_mintick(fade_tp)) + ", " + str.tostring(f_fade_p(_c_min)) + " percent reach half the initial balance width, peak " + f_fade_peak(_c_min), fade_tp), alert.freq_once_per_bar)
-
-    if cockpit_committed == 1
-        if not cockpit_t1_fired and high >= c_lt1
-            cockpit_t1_fired := true
-            if input_cockpit_al_target
-                alert(cockpit_payload("up", "reached the first target, " + str.tostring(math.round_to_mintick(c_lt1)) + ", stretch " + str.tostring(math.round_to_mintick(c_lst)), c_lt1), alert.freq_once_per_bar)
-        if not cockpit_stretch_fired and high >= c_lst
-            cockpit_stretch_fired := true
-            if input_cockpit_al_target
-                alert(cockpit_payload("up", "reached the long stretch target, " + str.tostring(math.round_to_mintick(c_lst)), c_lst), alert.freq_once_per_bar)
-    if cockpit_committed == -1
-        if not cockpit_t1_fired and low <= c_st1
-            cockpit_t1_fired := true
-            if input_cockpit_al_target
-                alert(cockpit_payload("down", "reached the first target, " + str.tostring(math.round_to_mintick(c_st1)) + ", down trend days run far, stretch " + str.tostring(math.round_to_mintick(c_sst)) + " — trail it", c_st1), alert.freq_once_per_bar)
-        if not cockpit_stretch_fired and low <= c_sst
-            cockpit_stretch_fired := true
-            if input_cockpit_al_target
-                alert(cockpit_payload("down", "reached the short stretch target, " + str.tostring(math.round_to_mintick(c_sst)), c_sst), alert.freq_once_per_bar)
+                alert(cockpit_payload("up", f_ibfx_say(cockpit_ib_size, "a look below has failed, expect a fade long", fade_tp, true), fade_tp), alert.freq_once_per_bar)
 
     if cockpit_committed == 0 and cockpit_fade == 0 and not cockpit_nocommit_fired and _c_min >= input_cockpit_nocommit_min
         cockpit_nocommit_fired := true
         if input_cockpit_al_nocommit
-            alert(cockpit_payload("flat", "still inside the initial balance, balance day so far, no trend setup", ib.hb_curr), alert.freq_once_per_bar)
+            alert(cockpit_payload("flat", f_ibfx_say(cockpit_ib_size, "still no look above or below, expect a balance day", ib.hb_curr, false), ib.hb_curr), alert.freq_once_per_bar)
 
 // Global scope plots
 // Pre-Market
