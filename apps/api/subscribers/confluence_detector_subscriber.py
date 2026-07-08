@@ -19,13 +19,13 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional, cast
 
 import asyncpg
 
 from constants.levels import CONFLUENCE_COMPUTED_MAS, LEVEL_DEFAULT_WEIGHTS, ComputedMaSpec
-from constants.market import TIMEZONE_PT
+from constants.market import RTH_CLOSE_TIME, RTH_OPEN_TIME, TIMEZONE_PT
 from events.types import PriceUpdatedEvent
 from repositories.directional_states import DirectionalStateRepository
 from repositories.levels import LevelRepository
@@ -264,6 +264,68 @@ def _side_and_factor(
     return side, factor
 
 
+def _session_key(now: datetime) -> tuple[date, str]:
+    """Identify the current RTH-or-ON trading session — the swing extremes and the fired-zone
+    dedup list reset when this key changes. RTH is 06:30–13:00 PT; everything else is the ON
+    session, labeled by the trading date it feeds into so the key is stable across midnight."""
+    pt = to_pt(now)
+    t = pt.time()
+    if RTH_OPEN_TIME <= t < RTH_CLOSE_TIME:
+        return pt.date(), "RTH"
+    if t >= RTH_CLOSE_TIME:
+        return (pt + timedelta(days=1)).date(), "ON"
+    return pt.date(), "ON"
+
+
+def _update_swing(
+    swing_hi: Optional[float], swing_lo: Optional[float], price: float, approach: float
+) -> tuple[float, float]:
+    """Rolling swing extremes with an `approach`-pt reversal reset. swing_hi/swing_lo track the
+    current leg; once price has retraced `approach` off an extreme, the OPPOSITE extreme collapses
+    to price so the next leg measures fresh. approach ≤ 0 keeps plain running extremes."""
+    if swing_hi is None or swing_lo is None:
+        return price, price
+    hi = max(swing_hi, price)
+    lo = min(swing_lo, price)
+    fell = hi - price
+    rose = price - lo
+    if approach > 0:
+        if fell >= approach:
+            lo = price
+        if rose >= approach:
+            hi = price
+    return hi, lo
+
+
+def _approach_met(
+    swing_hi: Optional[float],
+    swing_lo: Optional[float],
+    price: float,
+    setup_dir: int,
+    approach: float,
+) -> bool:
+    """Whether price has swung `approach` pts INTO the setup: a long (support below) needs a fall
+    of `approach` from the swing high; a short (resistance above) needs a rise of `approach` from
+    the swing low. approach ≤ 0 disables the gate (always met)."""
+    if approach <= 0:
+        return True
+    if swing_hi is None or swing_lo is None:
+        return False
+    if setup_dir == 1:
+        return (swing_hi - price) >= approach
+    if setup_dir == -1:
+        return (price - swing_lo) >= approach
+    return False
+
+
+def _zone_already_fired(
+    fired: list[tuple[int, float]], price: float, setup_dir: int, band: float
+) -> bool:
+    """True if a same-direction confluence already fired this session within `band` pts of price —
+    the once-per-session, per-zone dedup (price-zone + direction identity)."""
+    return any(d == setup_dir and abs(price - px) <= band for d, px in fired)
+
+
 @dataclass(frozen=True)
 class NamedLevel:
     """A near-price level the detector collected — carries the display label (for the payload)
@@ -424,7 +486,18 @@ def score_confluence(
 
 
 class _TickerState:
-    __slots__ = ("armed", "last_alert_px", "last_grade", "last_state_log", "ima", "ima_seeded")
+    __slots__ = (
+        "armed",
+        "last_alert_px",
+        "last_grade",
+        "last_state_log",
+        "ima",
+        "ima_seeded",
+        "swing_hi",
+        "swing_lo",
+        "fired_zones",
+        "session_key",
+    )
 
     def __init__(self) -> None:
         self.armed: bool = True
@@ -433,6 +506,12 @@ class _TickerState:
         self.last_state_log: float = 0.0
         self.ima: dict[str, _MaTracker] = {}
         self.ima_seeded: bool = False
+        # Rolling swing extremes for the approach gate + the per-session per-zone dedup, both
+        # reset when session_key rolls over (RTH/ON boundary).
+        self.swing_hi: Optional[float] = None
+        self.swing_lo: Optional[float] = None
+        self.fired_zones: list[tuple[int, float]] = []
+        self.session_key: Optional[tuple[date, str]] = None
 
 
 class ConfluenceDetectorSubscriber:
@@ -615,6 +694,7 @@ class ConfluenceDetectorSubscriber:
             scale = point_scale(ticker)
             proximity = cfg.proximity_pts * scale
             cooldown = cfg.cooldown_pts * scale
+            approach = cfg.approach_pts * scale
 
             # The known confluence sources — a DB level row from any other source is ignored;
             # a known source's individual level is silenced by a 0 weight (checked below).
@@ -623,6 +703,15 @@ class ConfluenceDetectorSubscriber:
             level_repo = LevelRepository(pool)
             near = await level_repo.get_levels_near_price(ticker, event.price, proximity)
             now = datetime.now(timezone.utc)
+
+            skey = _session_key(now)
+            if skey != st.session_key:
+                st.session_key = skey
+                st.swing_hi = st.swing_lo = None
+                st.fired_zones = []
+            st.swing_hi, st.swing_lo = _update_swing(
+                st.swing_hi, st.swing_lo, event.price, approach
+            )
 
             named: list[NamedLevel] = []
             rvw_rows: list[tuple[str, str, float]] = []
@@ -688,15 +777,22 @@ class ConfluenceDetectorSubscriber:
                 or cooldown <= 0
                 or abs(event.price - st.last_alert_px) >= cooldown
             )
-            fired = qualifies and st.armed and moved
+            approached = _approach_met(
+                st.swing_hi, st.swing_lo, event.price, score.setup_dir, approach
+            )
+            deduped = _zone_already_fired(st.fired_zones, event.price, score.setup_dir, proximity)
+            fired = qualifies and st.armed and moved and approached and not deduped
             if fired:
                 st.last_alert_px = event.price
                 st.armed = False
+                st.fired_zones.append((score.setup_dir, event.price))
                 await self._fire(pool, ticker, event, cfg, score, named, st)
             elif not qualifies:
                 st.armed = True
 
-            self._maybe_log_state(ticker, event.price, named, score, cfg, mono, st, moved, fired)
+            self._maybe_log_state(
+                ticker, event.price, named, score, cfg, mono, st, moved, fired, approached, deduped
+            )
         except Exception as e:  # noqa: BLE001 — detection must never break the price stream
             log_error(f"Confluence detector error: {e}")
 
@@ -710,7 +806,12 @@ class ConfluenceDetectorSubscriber:
 
     @staticmethod
     def _no_fire_reason(
-        score: ConfluenceScore, cfg: ConfluenceConfig, armed: bool, moved: bool
+        score: ConfluenceScore,
+        cfg: ConfluenceConfig,
+        armed: bool,
+        moved: bool,
+        approached: bool,
+        deduped: bool,
     ) -> str:
         if score.setup_dir == 0:
             return "no directional confluence"
@@ -722,6 +823,10 @@ class ConfluenceDetectorSubscriber:
             return f"{score.dir_word} blocked by alert_dir={cfg.alert_dir}"
         if not armed:
             return "disarmed (awaiting drop below grade to re-arm)"
+        if not approached:
+            return f"no {cfg.approach_pts:g}pt approach into the level yet"
+        if deduped:
+            return "already alerted this zone this session"
         if not moved:
             return "within cooldown of last alert"
         return "eligible"
@@ -737,6 +842,8 @@ class ConfluenceDetectorSubscriber:
         st: _TickerState,
         moved: bool,
         fired: bool,
+        approached: bool,
+        deduped: bool,
     ) -> None:
         """One throttled line explaining the current confluence state — emitted on a
         grade-bucket change or every _STATE_LOG_S, whichever first. Surfaces near-level
@@ -760,8 +867,17 @@ class ConfluenceDetectorSubscriber:
         log_info(
             f"CONF {ticker}@{price:.0f}: {len(named)} near [{votes}] "
             f"net {score.net:+g} total {score.total:g} {score.grade}{overlays} — "
-            f"{self._no_fire_reason(score, cfg, st.armed, moved)}{self._ima_log_segment(st)}"
+            f"{self._no_fire_reason(score, cfg, st.armed, moved, approached, deduped)}"
+            f"{self._swing_log_segment(st, price)}{self._ima_log_segment(st)}"
         )
+
+    @staticmethod
+    def _swing_log_segment(st: _TickerState, price: float) -> str:
+        """Current swing travel into the level (fall from swing high / rise from swing low) —
+        the calibration data for approach_pts."""
+        if st.swing_hi is None or st.swing_lo is None:
+            return ""
+        return f" | swing ↓{st.swing_hi - price:.0f}/↑{price - st.swing_lo:.0f}"
 
     @staticmethod
     def _ready_imas(st: _TickerState) -> list[tuple[ComputedMaSpec, float, float]]:

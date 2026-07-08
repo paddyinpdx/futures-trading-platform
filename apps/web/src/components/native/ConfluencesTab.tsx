@@ -139,6 +139,13 @@ export function ConfluencesTab() {
             >
               {num('cooldown_pts', 1)}
             </Field>
+            <Field
+              label='Approach into level (MNQ pts, 0=off)'
+              path='confluence.approach_pts'
+              info='Require price to have swung this far (MNQ pts, ×0.4 on ES/MES) INTO the confluence before alerting — fallen this far from the swing high for a long (support), risen this far from the swing low for a short (resistance). Filters churn/drift-in setups where price never really approached. Swing extremes reset on a same-size reversal and at each RTH/ON boundary. 0 = no approach gate.'
+            >
+              {num('approach_pts', 5)}
+            </Field>
           </CardContent>
         </Card>
 

@@ -145,6 +145,7 @@ export interface ConfluenceConfig {
   alert_dir: 'Both' | 'Long only' | 'Short only'
   require_vwap_for_grade: boolean
   cooldown_pts: number
+  approach_pts: number
   use_rsi_overlay: boolean
   use_trc_overlay: boolean
   overlay_stale_min: number

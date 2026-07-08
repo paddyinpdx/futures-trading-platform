@@ -99,6 +99,15 @@ class ConfluenceConfig(BaseModel):
         description="Price must travel this far (MNQ pts) before re-alerting. Auto-scaled "
         "×0.4 on ES/MES. 0 = no points cooldown.",
     )
+    approach_pts: float = Field(
+        100.0,
+        ge=0,
+        description="Require an approach INTO the confluence before alerting: price must have "
+        "swung this far (MNQ pts, auto-scaled ×0.4 on ES/MES) into the level — fallen this far "
+        "from the swing high for a long (support), risen this far from the swing low for a short "
+        "(resistance). Filters churn/drift-in setups where price never really approached. Swing "
+        "extremes reset on a same-size reversal and at each RTH/ON boundary. 0 = no approach gate.",
+    )
 
     use_rsi_overlay: bool = Field(True, description="Fold the RSIDIR ±1 directional vote in.")
     use_trc_overlay: bool = Field(True, description="Fold the TRCDIR counter-regime −1 penalty in.")

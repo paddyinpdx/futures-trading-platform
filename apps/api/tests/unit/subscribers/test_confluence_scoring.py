@@ -9,18 +9,23 @@ import pytest
 
 pytest.importorskip("pydantic", reason="pydantic required")
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 from constants.levels import ComputedMaSpec
 from schemas.confluence import ConfluenceConfig
 from subscribers.confluence_detector_subscriber import (
     ScoredLevel,
+    _approach_met,
     _bucket_start,
     _canonical_level_name,
     _dedup_rvw_levels,
     _fvg_edges,
     _MaTracker,
+    _session_key,
     _slope_factor,
+    _update_swing,
+    _zone_already_fired,
     score_confluence,
 )
 
@@ -404,3 +409,96 @@ def test_fvg_wrong_side_excluded():
     # A demand zone whose upper edge sits ABOVE price does not vote long.
     d, _ = _fvg_edges([("demand", 1005.0, 1002.0, 1.0)], PRICE, 15.0, 1.5, 1.5)
     assert d is None
+
+
+# --- Approach gate: rolling swing extremes + the N-pt approach-into-level requirement ---
+
+
+def test_update_swing_seeds_on_first_tick():
+    assert _update_swing(None, None, 1000.0, 100.0) == (1000.0, 1000.0)
+
+
+def test_update_swing_extends_running_extremes():
+    # Rising then a lower low, no full reversal → extremes just extend.
+    hi, lo = _update_swing(1000.0, 1000.0, 1030.0, 100.0)  # up 30
+    assert (hi, lo) == (1030.0, 1000.0)
+    hi, lo = _update_swing(hi, lo, 980.0, 100.0)  # down 20 below the low
+    assert (hi, lo) == (1030.0, 980.0)
+
+
+def test_update_swing_reversal_collapses_opposite_extreme():
+    # From a swing high of 1100 (recent low 1050), a fall of ≥100 to 1000 confirms a down-leg →
+    # swing_lo resets to price so a later up-approach measures from this bottom, not a stale low,
+    # while the swing high (the down-approach reference) is preserved.
+    hi, lo = _update_swing(1100.0, 1050.0, 1000.0, 100.0)  # fell 100 from the high
+    assert lo == 1000.0  # opposite extreme collapsed
+    assert hi == 1100.0  # the down-approach reference is preserved
+
+
+def test_approach_gate_off_when_zero():
+    assert _approach_met(None, None, 1000.0, 1, 0.0) is True
+
+
+def test_approach_long_needs_fall_from_swing_high():
+    # Long (support below): needs price to have fallen `approach` from the swing high.
+    assert _approach_met(1100.0, 1000.0, 1000.0, 1, 100.0) is True  # fell exactly 100
+    assert _approach_met(1050.0, 1000.0, 1000.0, 1, 100.0) is False  # only fell 50
+
+
+def test_approach_short_needs_rise_from_swing_low():
+    # Short (resistance above): needs price to have risen `approach` from the swing low.
+    assert _approach_met(1000.0, 900.0, 1000.0, -1, 100.0) is True  # rose exactly 100
+    assert _approach_met(1000.0, 960.0, 1000.0, -1, 100.0) is False  # only rose 40
+
+
+def test_approach_none_direction_never_met():
+    assert _approach_met(1100.0, 900.0, 1000.0, 0, 100.0) is False
+
+
+def test_approach_unseeded_extremes_not_met():
+    assert _approach_met(None, None, 1000.0, 1, 100.0) is False
+
+
+# --- Per-session per-zone dedup (price-zone + direction) -------------------------------
+
+
+def test_zone_dedup_suppresses_same_direction_within_band():
+    fired = [(1, 20150.0)]
+    assert _zone_already_fired(fired, 20158.0, 1, 15.0) is True  # within 15 pts, same dir
+
+
+def test_zone_dedup_allows_new_zone():
+    fired = [(1, 20150.0)]
+    assert _zone_already_fired(fired, 20080.0, 1, 15.0) is False  # 70 pts away → new zone
+
+
+def test_zone_dedup_is_direction_specific():
+    fired = [(1, 20150.0)]  # a long fired here
+    assert _zone_already_fired(fired, 20150.0, -1, 15.0) is False  # a short at the same price fires
+
+
+def test_zone_dedup_empty_never_suppresses():
+    assert _zone_already_fired([], 20150.0, 1, 15.0) is False
+
+
+# --- Session key (RTH/ON boundary that resets swing + dedup state) --------------------
+
+_PT = ZoneInfo("America/Los_Angeles")
+
+
+def test_session_key_rth_window():
+    # 09:00 PT on a weekday → RTH, labeled by the calendar date.
+    dt = datetime(2026, 7, 8, 9, 0, tzinfo=_PT).astimezone(timezone.utc)
+    assert _session_key(dt) == (date(2026, 7, 8), "RTH")
+
+
+def test_session_key_evening_on_labels_next_day():
+    # 14:00 PT (after the 13:00 close) → ON session feeding the next trading date.
+    dt = datetime(2026, 7, 8, 14, 0, tzinfo=_PT).astimezone(timezone.utc)
+    assert _session_key(dt) == (date(2026, 7, 9), "ON")
+
+
+def test_session_key_overnight_stable_across_midnight():
+    # 02:00 PT the next morning is the SAME ON session as the prior evening.
+    dt = datetime(2026, 7, 9, 2, 0, tzinfo=_PT).astimezone(timezone.utc)
+    assert _session_key(dt) == (date(2026, 7, 9), "ON")
