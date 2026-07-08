@@ -335,8 +335,9 @@ if new_rth
 
             if input_show_gap_box
                 gap_color = color.new(color.gray, 85)
-                border_clr = color.new(color.gray, 100)
-                array.unshift(gapBoxes, box.new(bar_index, box_top, bar_index, box_bottom, bgcolor = gap_color, border_color = border_clr, border_width = 1, extend = extend.right))
+                // border_width = 0: the box is zero-width (x1 == x2), so any border
+                // renders its left edge as a stray vertical line down to box_bottom.
+                array.unshift(gapBoxes, box.new(bar_index, box_top, bar_index, box_bottom, bgcolor = gap_color, border_color = na, border_width = 0, extend = extend.right))
             else
                 array.unshift(gapBoxes, box(na))
 
