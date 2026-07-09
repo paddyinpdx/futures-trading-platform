@@ -953,6 +953,27 @@ class KeryxAPI {
     return token ? { Authorization: `Bearer ${token}` } : {}
   }
 
+  /**
+   * A long backfill can outlast the reverse proxy, which answers with its own HTML
+   * page. Parsing that as JSON reported "Unexpected token '<'" and hid the real
+   * cause — the request timed out while the write completed server-side.
+   */
+  private async errorFromResponse(response: Response): Promise<Error> {
+    const body = await response.text()
+    try {
+      const parsed = JSON.parse(body)
+      return new Error(parsed.message || parsed.detail || `HTTP ${response.status}`)
+    } catch {
+      if (response.status === 504 || response.status === 524) {
+        return new Error(
+          `HTTP ${response.status}: the request timed out at the proxy. The upload may `
+            + `still be running server-side — check before retrying.`,
+        )
+      }
+      return new Error(`HTTP ${response.status}: ${response.statusText || 'request failed'}`)
+    }
+  }
+
   async previewBackfillUpload(file: File, dataType?: string): Promise<{
     filename: string
     data_type: string
@@ -985,8 +1006,7 @@ class KeryxAPI {
     })
 
     if (!response.ok) {
-      const error = await response.json()
-      throw new Error(error.message || error.detail || `HTTP ${response.status}`)
+      throw await this.errorFromResponse(response)
     }
 
     return response.json()
@@ -1018,8 +1038,7 @@ class KeryxAPI {
     })
 
     if (!response.ok) {
-      const error = await response.json()
-      throw new Error(error.message || error.detail || `HTTP ${response.status}`)
+      throw await this.errorFromResponse(response)
     }
 
     return response.json()

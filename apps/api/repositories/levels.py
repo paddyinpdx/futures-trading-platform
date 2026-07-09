@@ -5,11 +5,11 @@ Handles all database operations for levels (static and dynamic price levels).
 """
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import List, Optional, cast
 
 from constants.levels import PRIOR_DAY_LEVELS
 from domain.types import (
+    BackfillLevelRow,
     LevelAtTimeRow,
     LevelLookupDict,
     LevelNearPriceRow,
@@ -373,36 +373,39 @@ class LevelRepository(BaseRepository):
 
     # ── Backfill methods ─────────────────────────────────────────────
 
-    async def insert_backfill_level(
-        self,
-        created_at: datetime,
-        ticker: str,
-        name: str,
-        price: Decimal,
-        source: str,
-        display_name: str,
-        tv_alert_message: str,
-    ) -> bool:
-        """Insert a level from CSV backfill.
+    async def insert_backfill_levels(self, rows: list[BackfillLevelRow]) -> int:
+        """Insert a chunk of backfill levels in one statement. Returns rows inserted.
 
-        Additive backfill inserts without clearing the range first, so an exact
-        collision against idx_levels_backfill_unique is routine rather than a bug.
+        A batched indicator payload fans one CSV line out into every level it carries —
+        an RVW line becomes 18 rows — so a 10,000-line export is 180,000 inserts. One
+        round trip each puts the request behind the reverse proxy's timeout; the
+        operator sees an HTML error page while the write quietly completes.
+
+        Additive backfill inserts without clearing the range first, so a collision
+        against idx_levels_backfill_unique is routine rather than a bug — the count
+        of RETURNING rows is the number that actually landed.
         """
-        result = await self.execute(
+        if not rows:
+            return 0
+        returned = await self.fetch(
             """
             INSERT INTO levels (created_at, ticker, name, price, source, display_name, tv_alert_message)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            SELECT * FROM unnest(
+                $1::timestamptz[], $2::text[], $3::text[], $4::numeric[],
+                $5::text[], $6::text[], $7::text[]
+            )
             ON CONFLICT DO NOTHING
+            RETURNING 1
             """,
-            created_at,
-            ticker,
-            name,
-            price,
-            source,
-            display_name,
-            tv_alert_message,
+            [r["created_at"] for r in rows],
+            [r["ticker"] for r in rows],
+            [r["name"] for r in rows],
+            [r["price"] for r in rows],
+            [r["source"] for r in rows],
+            [r["display_name"] for r in rows],
+            [r["tv_alert_message"] for r in rows],
         )
-        return "INSERT 0 1" in result
+        return len(returned)
 
     async def find_rows_covered_by_live_data(
         self,
@@ -441,23 +444,27 @@ class LevelRepository(BaseRepository):
         )
         return {int(r["idx"]) for r in rows}
 
-    async def count_live_rows_in_range(
+    async def count_live_rows_by_name(
         self,
         ticker: str,
         source: str,
         names: list[str],
         start: datetime,
         end: datetime,
-    ) -> int:
-        """Count unreplaced live rows a backfill would sit on top of. Preview only."""
+    ) -> dict[str, int]:
+        """Count unreplaced live rows per name that a backfill would sit on top of.
+
+        Preview only. One statement for the whole source rather than one per name.
+        """
         if not names:
-            return 0
-        row = await self.fetchrow(
+            return {}
+        rows = await self.fetch(
             """
-            SELECT count(*) AS n FROM levels
+            SELECT name, count(*) AS n FROM levels
             WHERE ticker = $1 AND source = $2 AND name = ANY($3)
               AND replaced_by_backfill_id IS NULL
               AND created_at >= $4 AND created_at <= $5
+            GROUP BY name
             """,
             ticker,
             source,
@@ -465,7 +472,7 @@ class LevelRepository(BaseRepository):
             start,
             end,
         )
-        return int(row["n"]) if row else 0
+        return {str(r["name"]): int(r["n"]) for r in rows}
 
     async def soft_replace_by_source_ticker_daterange(
         self,

@@ -59,6 +59,10 @@ ZONE_BACKFILL_CUTOFF = datetime(2025, 1, 1, tzinfo=timezone.utc)
 # Zone fill sources that invalidate rather than create zones
 _ZONE_FILL_SOURCES = ("FVGFILL", "SUPFILL", "RESFILL")
 
+# Rows per batched level INSERT. A 10,000-line RVW export fans out to 180,000 rows
+# (18 names per line); one round trip each ran ~3 minutes and timed out the proxy.
+_LEVEL_INSERT_CHUNK = 5000
+
 router = APIRouter(prefix="/alerts/backfill", tags=["Alerts"])
 
 
@@ -888,15 +892,25 @@ async def build_coverage_preview(
     rows: list[BackfillLevelRow],
 ) -> list[CoveragePreview]:
     """Per-series comparison of the CSV against the live data it would land on."""
+    series = _group_levels_by_series(rows)
+
+    # One count query per source, not per name — the preview sits behind the same
+    # request timeout the upload does, and a batched payload carries ~18 names.
+    counts: dict[tuple[str, str], dict[str, int]] = {}
+    for ticker, source in {(t, s) for t, s, _ in series}:
+        source_items = [items for (t, s, _), items in series.items() if (t, s) == (ticker, source)]
+        stamps = [ts for items in source_items for _, ts in items]
+        names = [n for (t, s, n) in series if (t, s) == (ticker, source)]
+        counts[(ticker, source)] = await repos.levels.count_live_rows_by_name(
+            ticker, source, names, min(stamps), max(stamps)
+        )
+
     preview: list[CoveragePreview] = []
-    for (ticker, source, name), items in sorted(_group_levels_by_series(rows).items()):
+    for (ticker, source, name), items in sorted(series.items()):
         timestamps = [ts for _, ts in items]
         tolerance = _coverage_tolerance(timestamps)
         covered = await repos.levels.find_rows_covered_by_live_data(
             ticker, source, name, timestamps, tolerance
-        )
-        live_rows = await repos.levels.count_live_rows_in_range(
-            ticker, source, [name], min(timestamps), max(timestamps)
         )
         preview.append(
             CoveragePreview(
@@ -905,7 +919,7 @@ async def build_coverage_preview(
                 name=name,
                 csv_rows=len(items),
                 csv_median_spacing_s=int(_median_spacing(timestamps).total_seconds()),
-                live_rows_in_range=live_rows,
+                live_rows_in_range=counts[(ticker, source)].get(name, 0),
                 rows_that_would_insert=len(items) - len(covered),
             )
         )
@@ -1032,24 +1046,14 @@ async def insert_rows_by_type(
                 skipped_duplicates += 1
 
     elif row_type == "levels":
-        for level_row in cast(list[BackfillLevelRow], rows):
-            if level_row["price"] <= 0:
-                skipped_zero_price += 1
-                continue
+        priced = [r for r in cast(list[BackfillLevelRow], rows) if r["price"] > 0]
+        skipped_zero_price += len(rows) - len(priced)
 
-            was_inserted = await repos.levels.insert_backfill_level(
-                level_row["created_at"],
-                level_row["ticker"],
-                level_row["name"],
-                level_row["price"],
-                level_row["source"],
-                level_row["display_name"],
-                level_row["tv_alert_message"],
-            )
-            if was_inserted:
-                inserted += 1
-            else:
-                skipped_duplicates += 1
+        for start in range(0, len(priced), _LEVEL_INSERT_CHUNK):
+            chunk = priced[start : start + _LEVEL_INSERT_CHUNK]
+            chunk_inserted = await repos.levels.insert_backfill_levels(chunk)
+            inserted += chunk_inserted
+            skipped_duplicates += len(chunk) - chunk_inserted
 
     elif row_type == "zones":
         for zone_row in cast(list[BackfillZoneRow], rows):

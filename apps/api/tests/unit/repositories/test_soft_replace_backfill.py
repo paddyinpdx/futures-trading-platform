@@ -111,10 +111,20 @@ class TestLevelsSoftReplace:
         )
 
         # Insert new level with same key — should succeed (partial unique index)
-        inserted = await repo.insert_backfill_level(
-            ts, "MES", "on_high", Decimal("6090"), "KDL", "ON High", "KDL|MES|on_high|6090"
+        inserted = await repo.insert_backfill_levels(
+            [
+                {
+                    "created_at": ts,
+                    "ticker": "MES",
+                    "name": "on_high",
+                    "price": Decimal("6090"),
+                    "source": "KDL",
+                    "display_name": "ON High",
+                    "tv_alert_message": "KDL|MES|on_high:6090",
+                }
+            ]
         )
-        assert inserted is True
+        assert inserted == 1
 
         # Both rows exist in DB
         count = await db.fetchval(
