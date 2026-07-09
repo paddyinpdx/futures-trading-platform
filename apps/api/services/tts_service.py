@@ -396,8 +396,6 @@ async def process_and_broadcast_alert(
         log_debug(f"TTS suppressed: {alert_text}")
         return
 
-    log_info(f"TTS: {alert_text}", "🔊")
-
     # Normalize for TTS pronunciation
     phrase_to_synthesize = normalize_for_speech(alert_text)
 
@@ -427,6 +425,10 @@ async def process_and_broadcast_alert(
         log_info("No clients connected to receive audio.", "⚠️")
         return
 
+    # Single centralized per-utterance INFO log: every spoken TTS funnels through here
+    # (all announce() callers + the main.py rollover path), and reaching this point means
+    # it passed suppression, generated audio, and has a client to hear it — i.e. it IS said.
+    log_info(f"TTS: {alert_text}", "🔊")
     broadcast_tasks = [ws.send(final_payload_to_send) for ws in active_ws]
     await asyncio.gather(*broadcast_tasks, return_exceptions=True)
 

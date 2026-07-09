@@ -38,7 +38,7 @@ from services.confluence_settings import load_confluence_config
 from services.price_fetch_service import PriceFetchService
 from utils.indicators import build_candles_from_ticks, compute_ema, compute_sma
 from utils.instruments import point_scale
-from utils.logger import log_error, log_info
+from utils.logger import log_debug, log_error, log_info
 from utils.ticker import native_ticker_allowed, normalize_ticker
 from utils.time import to_pt, today_pt
 
@@ -591,7 +591,7 @@ class ConfluenceDetectorSubscriber:
             st.ima[spec.name] = tr
         st.ima_seeded = True
         ready = [s.name for s in CONFLUENCE_COMPUTED_MAS if st.ima[s.name].value is not None]
-        log_info(f"CONF IMA seeded {ticker}: ready={ready or 'none (warming from stream)'}")
+        log_debug(f"CONF IMA seeded {ticker}: ready={ready or 'none (warming from stream)'}")
 
     def _append_intraday_mas(
         self,
@@ -802,7 +802,7 @@ class ConfluenceDetectorSubscriber:
         re-logging on every 5s eval."""
         if note != self._cfg_note:
             self._cfg_note = note
-            log_info(f"CONF config: {note}")
+            log_debug(f"CONF config: {note}")
 
     @staticmethod
     def _no_fire_reason(
@@ -864,7 +864,7 @@ class ConfluenceDetectorSubscriber:
             overlays += f" RSI{'+' if score.rsi_signed > 0 else '-'}"
         if score.trc_signed:
             overlays += " TRC-"
-        log_info(
+        log_debug(
             f"CONF {ticker}@{price:.0f}: {len(named)} near [{votes}] "
             f"net {score.net:+g} total {score.total:g} {score.grade}{overlays} — "
             f"{self._no_fire_reason(score, cfg, st.armed, moved, approached, deduped)}"
@@ -934,11 +934,9 @@ class ConfluenceDetectorSubscriber:
 
         # The inputs that drove the score, as name:value pairs for the alert body — each
         # near-level on the setup side carries its PRICE (there is no Levels page to look
-        # it up), and the directional overlays carry their bias. Spoken text keeps names
-        # only (prices are noise read aloud). A non-unit weight / active slope factor is
-        # annotated so the card shows WHY a level counted more or less.
+        # it up), and the directional overlays carry their bias. A non-unit weight / active
+        # slope factor is annotated so the card shows WHY a level counted more or less.
         pairs: list[str] = []
-        spoken_names: list[str] = []
         seen: set[str] = set()
         for lvl in named:
             side, pts, note = self._level_points(lvl, event.price, cfg)
@@ -946,16 +944,12 @@ class ConfluenceDetectorSubscriber:
                 continue
             seen.add(lvl.label)
             pairs.append(f"{lvl.label}:{lvl.price:.2f} ({lvl.source} {pts:+.2g}{note})")
-            spoken_names.append(lvl.label)
         if score.rsi_signed == 1:
             pairs.append(f"Adaptive RSI:{'bull' if score.setup_dir == 1 else 'bear'}")
-            spoken_names.append("Adaptive RSI")
         elif score.rsi_signed == -1:
             pairs.append("Adaptive RSI:counter")
-            spoken_names.append("Adaptive RSI counter")
         if score.trc_signed == -1:
             pairs.append("Trend Regime:counter")
-            spoken_names.append("Trend Regime counter")
         # Trailing vote-breakdown segment: the per-source signed votes (capped) that drove
         # the net — the honest attribution the level:price pairs can't show (a source's vote
         # is aggregated across its levels, not per-level). Card/DB only; never spoken.
@@ -966,13 +960,12 @@ class ConfluenceDetectorSubscriber:
             pairs.append(f"Σ {vote_summary} net{score.net:+g}")
         if not pairs:
             pairs.append("confluence:—")
-            spoken_names.append("confluence")
 
         # Stored payload: pipe-delimited GRADE|DIR|name:price|name:price|… — the AlertCard
         # reads GRADE for the badge, drops GRADE+DIR (shown by badge + tint), and renders
-        # the name:price pairs as the body. Spoken/push text is a readable sentence.
+        # the name:price pairs as the body. Spoken/push text is a terse readable sentence.
         message = f"{score.grade}|{score.dir_word}|" + "|".join(pairs)
-        spoken = f"{root} {score.grade} {score.dir_word} confluence — " + ", ".join(spoken_names)
+        spoken = f"{root} grade {score.grade} {direction} confluence setup at {event.price:.0f}"
         metadata: dict[str, object] = {
             "detector": "CONF",
             "grade": score.grade,
@@ -1015,9 +1008,7 @@ class ConfluenceDetectorSubscriber:
         if await tts_enabled("trade_alerts.conf") and not in_quiet_window():
             announce(spoken, icons="🧩")
 
-        await send_event_push(
-            "trade_alerts.conf", f"{root} {score.grade} {score.dir_word} confluence", spoken
-        )
+        await send_event_push("trade_alerts.conf", spoken, spoken)
 
         from services.native_alert_broadcast import broadcast_native_alert
 

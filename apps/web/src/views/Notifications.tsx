@@ -65,6 +65,7 @@ const TRADE_ALERT_EVENTS: Array<[string, string]> = [
   ['trade_alerts.trc', 'Trend Regime Change (TRC)'],
   ['trade_alerts.conf', 'Confluence Alerts'],
   ['trade_alerts.ibfx', 'IB-Related Forecast Alerts'],
+  ['trade_alerts.vwbr', 'VWAP Band Reversal (VWBR)'],
   ['native_alerts.prior_rth_failed_breakout', 'Native Alerts'],
   ['trade_alerts.manual', 'Manual TV Alerts'],
 ]
@@ -83,7 +84,7 @@ const MIN_CONFLUENCE_INFO =
   + 'confluence distance of each other — so you hear about genuine confluences, not every '
   + 'single level touch. 1 = announce every cross (no confluence required). These key levels '
   + 'are ALWAYS announced on a cross, regardless of this setting: Prior RTH High, Prior RTH '
-  + 'Low, Composite POC/VAH/VAL, and Prior-RTH VAH/VAL.'
+  + 'Low, Overnight High, and Overnight Low.'
 
 const MANUAL_PUSH_INFO =
   'These TTS + push settings are the DEFAULT for manual TV alerts. Add a P1, P1!, '
@@ -744,7 +745,7 @@ export function Notifications() {
                 className={`${CTRL_CLS} w-20`}
               />
             </PathTip>
-            <span>pts* (1 = no confluence required)</span>
+            <span>pts*</span>
           </div>
           <div className='flex items-center gap-3'>
             <Toggle

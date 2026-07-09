@@ -17,7 +17,7 @@ Confluence: when two or more announcing levels sit within `level_cross_confluenc
 each other, they're spoken as one "confluence of levels" heads-up (with the cluster's average
 price when prices are enabled) instead of one announcement per level. `level_cross_min_confluence`
 suppresses clusters smaller than the threshold — except a hardcoded set of always-announce key
-levels (prior RTH high/low, composite + prior-RTH POC/VAH/VAL) that fire even alone. Each
+levels (prior RTH high/low and overnight high/low) that fire even alone. Each
 clustered level's arm + cooldown state still updates as if it had fired on its own.
 Design: plans/notifications-ui.md, plans/tf-push-confluence-tts-and-wick-migration.md.
 """
@@ -49,10 +49,8 @@ _ALL_LEVELS_DISTANCE = 1e9  # get_levels_near_price with a huge threshold = all 
 
 # Levels important enough to always announce on a cross, even alone — min_confluence
 # never suppresses these (owner's hardcoded exceptions). levels.name values:
-# prior RTH high/low, composite POC/VAH/VAL, prior-RTH VAH/VAL.
-_CONFLUENCE_EXEMPT_NAMES = frozenset(
-    {"prior_rth_high", "prior_rth_low", "c_poc", "c_vah", "c_val", "p_vah", "p_val"}
-)
+# prior RTH high/low and overnight high/low only.
+_CONFLUENCE_EXEMPT_NAMES = frozenset({"prior_rth_high", "prior_rth_low", "on_high", "on_low"})
 
 
 def _age_minutes(created: datetime, now: datetime) -> float:
