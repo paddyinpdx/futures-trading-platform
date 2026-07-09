@@ -846,23 +846,49 @@ class TestStoreGap:
 
     @pytest.mark.asyncio
     async def test_closes_previous_gaps(self, db):
-        """Should mark previous unfilled gaps as filled."""
+        """A prior SESSION's unfilled gap is retired when today's gap arrives.
+
+        One day back is always a prior session whatever the wall clock says — the
+        session boundary is 15:00 PT, so NOW() - 1 hour could fall either side of it.
+        """
         repo = AlertRepository(db)
 
-        # Insert first gap with explicit earlier timestamp to avoid unique constraint
-        # (store_gap uses NOW() which is fixed within a transaction)
         await db.execute(
             """
             INSERT INTO gaps (ticker, distance, direction, fill_price, created_at)
-            VALUES ('SPX', 10.0, 'up', 5990.00, NOW() - INTERVAL '1 hour')
+            VALUES ('SPX', 10.0, 'up', 5990.00, NOW() - INTERVAL '1 day')
             """
         )
         await repo.store_gap(ticker="SPX", distance=15.0, direction="down", fill_price=6010.00)
 
-        # First gap should be filled
         rows = await db.fetch("SELECT * FROM gaps WHERE ticker = 'SPX' ORDER BY created_at")
         assert rows[0]["filled_at"] is not None
         assert rows[1]["filled_at"] is None
+
+    @pytest.mark.asyncio
+    async def test_same_session_redelivery_is_ignored(self, db):
+        """TradingView redelivers the ON payload; a gap is once-per-session state.
+
+        MES took five identical KDL ON payloads on 2026-07-08. Each one inserted a row
+        AND stamped its predecessor filled_at=NOW() — a fill that never happened.
+        """
+        repo = AlertRepository(db)
+
+        await repo.store_gap(ticker="SPX", distance=15.0, direction="up", fill_price=5990.00)
+        await repo.store_gap(ticker="SPX", distance=15.0, direction="up", fill_price=5990.00)
+
+        rows = await db.fetch("SELECT * FROM gaps WHERE ticker = 'SPX'")
+        assert len(rows) == 1, "the redelivery must not insert a second row"
+        assert rows[0]["filled_at"] is None, "and must not fabricate a fill on the original"
+
+    @pytest.mark.asyncio
+    async def test_other_ticker_in_same_session_still_stores(self, db):
+        repo = AlertRepository(db)
+
+        await repo.store_gap(ticker="SPX", distance=15.0, direction="up", fill_price=5990.00)
+        await repo.store_gap(ticker="MES", distance=22.5, direction="down", fill_price=7529.50)
+
+        assert await db.fetchval("SELECT count(*) FROM gaps") == 2
 
 
 class TestMarkFilledGaps:

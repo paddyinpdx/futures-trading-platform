@@ -16,9 +16,10 @@ import bisect
 import csv
 import io
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Literal, Optional, cast
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel
@@ -53,6 +54,7 @@ from services.trading._zone_health_tracker import (
 )
 from utils.logger import log_info, log_warning
 from utils.ticker import normalize_ticker
+from utils.time import to_pt, trading_date_for
 
 # Zones before this date are dropped during CSV backfill — no price data exists to compute health
 ZONE_BACKFILL_CUTOFF = datetime(2025, 1, 1, tzinfo=timezone.utc)
@@ -186,6 +188,68 @@ async def _backfill_zone_health(repos: Repositories, tickers: set[str]) -> tuple
         )
 
     return total_updated, total_killed
+
+
+async def _backfill_gap_fills(
+    repos: Repositories, tickers: set[str], start: datetime
+) -> tuple[int, int]:
+    """Resolve `filled_at` on backfilled gaps by replaying prices. Returns (filled, open).
+
+    Post-step after gap ingestion, the counterpart to _backfill_zone_health. Without it
+    every backfilled gap reads as open forever — a phantom magnet for the assessment
+    skill and for TimeContext-fed backtests.
+
+    Mirrors the two live mechanisms exactly: mark_filled_gaps stamps a gap the moment
+    price reaches fill_price, and store_gap retires whatever is still open when the next
+    session's gap arrives. Only the newest gap has no successor; if price never reached
+    it, that one is genuinely still open.
+    """
+    from services.price_fetch_service import get_price_fetch_service
+
+    pfs = get_price_fetch_service()
+    if pfs is None:
+        # Without the offset map a back-adjusted fill_price would be compared against raw
+        # contract prices — the June 2026 MES roll alone is 64.5 points, enough to invent
+        # a crossing. Leaving filled_at NULL is recoverable; a fabricated fill is not.
+        log_warning("Gap fill post-step skipped: PriceFetchService not initialized")
+        return 0, 0
+
+    total_filled = 0
+    total_open = 0
+
+    for ticker in sorted(tickers):
+        gaps = await repos.alerts.get_gaps_from(ticker, start)
+        updates: list[tuple[datetime, UUID]] = []
+
+        for i, gap in enumerate(gaps):
+            if gap["filled_at"] is not None:
+                continue
+
+            window_end = gaps[i + 1]["created_at"] if i + 1 < len(gaps) else None
+            gap_date = to_pt(gap["created_at"]).date()
+            contract = await repos.prices.get_contract_ticker_for_date(ticker, gap_date)
+            offset = await pfs.get_price_offset(ticker, gap_date)
+
+            # fill_price is TV back-adjusted; prices are raw contract. Meet in the raw frame.
+            crossed = await repos.prices.find_first_price_cross(
+                ticker,
+                contract,
+                gap["created_at"],
+                window_end,
+                gap["direction"],
+                gap["fill_price"] - Decimal(str(offset)),
+            )
+
+            if crossed is not None:
+                updates.append((crossed, gap["id"]))
+            elif window_end is not None:
+                updates.append((window_end, gap["id"]))
+            else:
+                total_open += 1
+
+        total_filled += await repos.alerts.mark_gaps_filled(updates)
+
+    return total_filled, total_open
 
 
 def _clean_price(raw: str) -> Decimal:
@@ -894,6 +958,33 @@ async def drop_rows_already_covered(
     return kept, len(drop)
 
 
+async def drop_gaps_already_covered(
+    repos: Repositories,
+    rows: list[BackfillGapRow],
+) -> tuple[list[BackfillGapRow], int]:
+    """Keep only the gap rows for sessions the live feed never recorded.
+
+    A gap is once-per-session-per-ticker STATE, not a sampled series: KDL emits one at
+    the 06:30 bar and store_gap retires the prior one. So a same-session live row means
+    skip outright — the levels tolerance window doesn't apply, and a second gap on a day
+    is never legitimate. Without this the CSV's :00.000000 stamp slips past the
+    (ticker, created_at) unique index and doubles the day.
+    """
+    if not rows:
+        return rows, 0
+
+    live_sessions: set[tuple[str, date]] = set()
+    for ticker in {r["ticker"] for r in rows}:
+        earliest = min(r["created_at"] for r in rows if r["ticker"] == ticker)
+        for gap in await repos.alerts.get_gaps_from(ticker, earliest):
+            live_sessions.add((ticker, trading_date_for(gap["created_at"])))
+
+    kept = [
+        r for r in rows if (r["ticker"], trading_date_for(r["created_at"])) not in live_sessions
+    ]
+    return kept, len(rows) - len(kept)
+
+
 async def build_coverage_preview(
     repos: Repositories,
     rows: list[BackfillLevelRow],
@@ -1279,6 +1370,17 @@ async def commit_csv_upload(
                 f"already covered by live data; inserting {len(kept)} into gaps"
             )
 
+    if not force_replace and parsed_rows_by_type.get("gaps"):
+        csv_gaps = cast(list[BackfillGapRow], parsed_rows_by_type["gaps"])
+        kept_gaps, skipped_gaps = await drop_gaps_already_covered(repos, csv_gaps)
+        parsed_rows_by_type["gaps"] = cast(list[BackfillRow], kept_gaps)
+        total_skipped_covered += skipped_gaps
+        if skipped_gaps:
+            log_info(
+                f"Backfill additive skip: {skipped_gaps} of {len(csv_gaps)} gap rows "
+                f"land on sessions the live feed already recorded"
+            )
+
     # Insert rows by type
     total_inserted = 0
     total_skipped_duplicates = 0
@@ -1298,6 +1400,16 @@ async def commit_csv_upload(
         if zone_tickers:
             health_updated, health_killed = await _backfill_zone_health(repos, zone_tickers)
             log_info(f"Zone health post-step: {health_updated} degraded, {health_killed} killed")
+
+    # Post-step: replay price data against newly inserted gaps to resolve filled_at
+    if parsed_rows_by_type.get("gaps"):
+        inserted_gaps = cast(list[BackfillGapRow], parsed_rows_by_type["gaps"])
+        gaps_filled, gaps_open = await _backfill_gap_fills(
+            repos,
+            {r["ticker"] for r in inserted_gaps},
+            min(r["created_at"] for r in inserted_gaps),
+        )
+        log_info(f"Gap fill post-step: {gaps_filled} resolved, {gaps_open} left open")
 
     # Get date range
     timestamps = [r["created_at"] for r in all_rows]

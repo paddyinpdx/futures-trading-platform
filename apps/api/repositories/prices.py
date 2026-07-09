@@ -5,7 +5,8 @@ Handles all database operations for underlying prices.
 """
 
 from datetime import date, datetime
-from typing import Optional
+from decimal import Decimal
+from typing import Optional, cast
 
 import asyncpg
 import pytz
@@ -589,6 +590,45 @@ class PriceRepository(BaseRepository):
             start,
         )
         return [(r["created_at"], float(r["price"])) for r in rows]
+
+    async def find_first_price_cross(
+        self,
+        ticker: str,
+        contract_ticker: Optional[str],
+        start: datetime,
+        end: Optional[datetime],
+        direction: str,
+        threshold: Decimal,
+    ) -> Optional[datetime]:
+        """First tick in [start, end) that reaches `threshold` in the raw contract frame.
+
+        `contract_ticker` pins the frame. Without it a window running past a rollover
+        would test a back-adjusted threshold against the new contract's prices — the
+        June 2026 MES roll alone is 64.5 points, enough to invent a crossing.
+
+        Gap semantics: an 'up' gap fills when price falls to the level, 'down' when it
+        rises to it. `end=None` searches to the present.
+        """
+        ticker = self.normalize_ticker(ticker)
+        row = await self.fetchrow(
+            """
+            SELECT created_at FROM prices
+            WHERE ticker = $1
+              AND created_at >= $2
+              AND ($3::timestamptz IS NULL OR created_at < $3)
+              AND ($4::text IS NULL OR contract_ticker = $4)
+              AND CASE WHEN $5 = 'up' THEN price <= $6 ELSE price >= $6 END
+            ORDER BY created_at
+            LIMIT 1
+            """,
+            ticker,
+            start,
+            end,
+            contract_ticker,
+            direction,
+            threshold,
+        )
+        return cast(Optional[datetime], row["created_at"]) if row else None
 
     async def get_on_session_stats(
         self, ticker: str, on_start: datetime, on_end: datetime

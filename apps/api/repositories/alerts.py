@@ -31,7 +31,7 @@ from domain.types import (
     TradeAlertWithQualification,
 )
 from utils.logger import log_debug, log_info
-from utils.time import session_range_utc
+from utils.time import now_pt, session_range_utc, trading_date_for
 
 from .base import BaseRepository
 
@@ -1142,7 +1142,13 @@ class AlertRepository(BaseRepository):
         tv_alert_message: Optional[str] = None,
     ) -> None:
         """
-        Store gap information, clearing any previous unfilled gaps for this ticker.
+        Store today's gap, retiring any prior unfilled gap for this ticker.
+
+        A gap is once-per-session state: key-daily-levels.pine emits it at the first
+        confirmed RTH bar and it describes the whole day. TradingView redelivers that
+        same alert — MES received five identical ON payloads on 2026-07-08 — and without
+        a session guard each redelivery inserted a fresh row AND stamped the previous
+        one filled_at=NOW(), fabricating a fill at the moment of the redelivery.
 
         Args:
             ticker: Ticker symbol
@@ -1151,6 +1157,22 @@ class AlertRepository(BaseRepository):
             fill_price: Price where gap would be filled
             tv_alert_message: Original TradingView alert message
         """
+        session_start, session_end = session_range_utc(trading_date_for(now_pt()))
+        already_stored = await self.fetchrow(
+            """
+            SELECT 1 FROM gaps
+            WHERE ticker = $1 AND created_at >= $2 AND created_at < $3
+              AND replaced_by_backfill_id IS NULL
+            LIMIT 1
+        """,
+            ticker,
+            session_start,
+            session_end,
+        )
+        if already_stored:
+            log_debug(f"Gap already stored this session for {ticker}; ignoring redelivery")
+            return
+
         # Mark any existing unfilled gaps as filled (new RTH day started)
         await self.execute(
             """
@@ -1213,6 +1235,35 @@ class AlertRepository(BaseRepository):
 
         return cast(list[GapRow], [dict(g) for g in filled_gaps])
 
+    async def get_gaps_from(self, ticker: str, start: datetime) -> list[GapRow]:
+        """Live (unreplaced) gaps for a ticker from `start` onwards, oldest first."""
+        rows = await self.fetch(
+            """
+            SELECT * FROM gaps
+            WHERE ticker = $1 AND created_at >= $2 AND replaced_by_backfill_id IS NULL
+            ORDER BY created_at
+        """,
+            ticker,
+            start,
+        )
+        return cast(list[GapRow], [dict(r) for r in rows])
+
+    async def mark_gaps_filled(self, updates: list[tuple[datetime, UUID]]) -> int:
+        """Stamp each gap with the moment it actually filled. Backfill post-step only —
+        live fills go through mark_filled_gaps, which stamps NOW()."""
+        if not updates:
+            return 0
+        await self.execute(
+            """
+            UPDATE gaps SET filled_at = u.filled_at
+            FROM unnest($1::timestamptz[], $2::uuid[]) AS u(filled_at, gap_id)
+            WHERE gaps.id = u.gap_id
+        """,
+            [filled_at for filled_at, _ in updates],
+            [gap_id for _, gap_id in updates],
+        )
+        return len(updates)
+
     async def insert_backfill_gap(
         self,
         created_at: datetime,
@@ -1227,6 +1278,7 @@ class AlertRepository(BaseRepository):
             """
             INSERT INTO gaps (ticker, distance, direction, fill_price, created_at, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT DO NOTHING
         """,
             ticker,
             distance,
