@@ -8,6 +8,7 @@ three key:value fields on one batched KDL line — one line yields at most one g
 from datetime import datetime
 from decimal import Decimal
 
+from constants.market import PT_TZ
 from routers.alerts_backfill import _extract_gap_rows, parse_row_by_type
 
 
@@ -35,10 +36,28 @@ class TestExtractGapRows:
         assert gap["direction"] == "up"
         assert gap["distance"] == Decimal("25.5")
         assert gap["fill_price"] == Decimal("5970")
-        assert gap["created_at"] == datetime(2026, 1, 22, 6, 35, 0)
+        assert gap["created_at"] == PT_TZ.localize(datetime(2026, 1, 22, 6, 35, 0))
         assert "gap:25.5" in gap["tv_alert_message"]
         assert "gapfill:5970" in gap["tv_alert_message"]
         assert "gapdir:up" in gap["tv_alert_message"]
+
+    def test_gap_timestamp_is_comparable_with_level_timestamps(self):
+        """Gap and level rows land in the same list; min()/max() must not raise.
+
+        _extract_gap_rows used to leave its timestamps naive while parse_row_by_type
+        localized to PT. Nothing caught it because the old per-level KDL CSV never
+        emitted gap rows at all — once KDL logged its batched payload, the first
+        gap row made every upload die on "can't compare offset-naive and
+        offset-aware datetimes".
+        """
+        row = _kdl("2026-01-22T06:35:00", "MES1!", "on_high:6080|gap:25.5|gapfill:5970|gapdir:up")
+        gap_rows = _extract_gap_rows([row])
+        level_rows = parse_row_by_type(row, "levels")
+        assert isinstance(level_rows, list)
+
+        stamps = [r["created_at"] for r in gap_rows] + [r["created_at"] for r in level_rows]
+        assert all(s.tzinfo is not None for s in stamps)
+        assert min(stamps) == max(stamps)  # would raise TypeError on a mixed set
 
     def test_skips_incomplete_gap(self):
         """Missing one of the 3 fields → no gap record."""

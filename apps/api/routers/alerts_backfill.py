@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from constants.alert_sources import TRADE_ALERT_SOURCES
 from constants.levels import LEVEL_SOURCES
+from constants.market import PT_TZ
 from context import invalidate_cache_for_date
 from domain.types import (
     BackfillGapRow,
@@ -190,6 +191,18 @@ async def _backfill_zone_health(repos: Repositories, tickers: set[str]) -> tuple
 def _clean_price(raw: str) -> Decimal:
     """Parse a price string, stripping currency formatting ($, commas)."""
     return Decimal(raw.replace("$", "").replace(",", ""))
+
+
+def _parse_csv_timestamp(raw: str) -> datetime:
+    """Parse Pine's leading ISO timestamp, which is naive PT.
+
+    Every CSV row must go through here. A path that leaves the timestamp naive
+    produces rows that cannot be compared against the aware ones (min/max over the
+    mixed set raises TypeError), and asyncpg would fall back to the OS timezone,
+    which differs between the dev Mac and Linode.
+    """
+    ts = datetime.fromisoformat(raw.strip())
+    return PT_TZ.localize(ts) if ts.tzinfo is None else ts
 
 
 # Type definitions
@@ -441,7 +454,7 @@ def _extract_gap_rows(raw_rows: list[dict[str, str]]) -> list[BackfillGapRow]:
             continue
 
         try:
-            timestamp = datetime.fromisoformat(message.partition(",")[0].strip())
+            timestamp = _parse_csv_timestamp(message.partition(",")[0])
         except ValueError:
             continue
 
@@ -498,16 +511,10 @@ def parse_row_by_type(
     # whose internal commas must not be mistaken for field separators. A naive
     # split(",") shreds that blob and forces the pipe-format branch to miss.
     # Legacy comma-delimited payloads (no pipes) are still comma-split below.
-    # Pine exports naive timestamps in PT — localize explicitly so asyncpg
-    # doesn't fall back to the OS timezone (which differs between dev Mac and Linode).
     ts_str, _, remainder = message.partition(",")
 
-    from constants.market import PT_TZ
-
     try:
-        timestamp = datetime.fromisoformat(ts_str.strip())
-        if timestamp.tzinfo is None:
-            timestamp = PT_TZ.localize(timestamp)
+        timestamp = _parse_csv_timestamp(ts_str)
     except (ValueError, IndexError):
         raise ValueError(
             f"Missing or invalid timestamp in first field. Expected ISO format (e.g., 2026-01-22T06:35:00). "
