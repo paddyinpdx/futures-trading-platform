@@ -960,6 +960,15 @@ class KeryxAPI {
     date_range: { start: string; end: string }
     sample_rows: Record<string, string>[]
     settings: Record<string, string> | null
+    coverage: {
+      ticker: string
+      source: string
+      name: string
+      csv_rows: number
+      csv_median_spacing_s: number
+      live_rows_in_range: number
+      rows_that_would_insert: number
+    }[]
   }> {
     const formData = new FormData()
     formData.append('file', file)
@@ -988,6 +997,7 @@ class KeryxAPI {
     data_type: string
     total_rows: number
     inserted: number
+    skipped_already_covered: number
     skipped_duplicates: number
     skipped_zero_price: number
     errors: number

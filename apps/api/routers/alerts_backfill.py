@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel
 
 from constants.alert_sources import TRADE_ALERT_SOURCES
+from constants.levels import LEVEL_SOURCES
 from context import invalidate_cache_for_date
 from domain.types import (
     BackfillGapRow,
@@ -32,13 +33,13 @@ from domain.types import (
     BackfillRow,
     BackfillTradeAlertRow,
     BackfillZoneRow,
+    ParsedLevelsAlertDict,
+    ParsedSingleLevelAlertDict,
 )
 from repositories import Repositories
 from services.alerts._parser import (
-    KDL_DISPLAY_NAMES,
-    MA_DISPLAY_NAMES,
-    VPL_DISPLAY_NAMES,
     _detect_tvid,
+    parse_context_alert,
     parse_trade_alert,
 )
 from utils.dependencies import get_repositories
@@ -57,9 +58,6 @@ ZONE_BACKFILL_CUTOFF = datetime(2025, 1, 1, tzinfo=timezone.utc)
 
 # Zone fill sources that invalidate rather than create zones
 _ZONE_FILL_SOURCES = ("FVGFILL", "SUPFILL", "RESFILL")
-
-# KDL gap field names — extracted separately as gap records, not levels
-_GAP_FIELD_NAMES = {"gap", "gapfill", "gapdir"}
 
 router = APIRouter(prefix="/alerts/backfill", tags=["Alerts"])
 
@@ -194,18 +192,13 @@ def _clean_price(raw: str) -> Decimal:
 DataType = Literal["trade_alerts", "levels", "zones", "level_alerts", "auto"]
 
 # Source prefix to data type mapping for smart (auto-detect) backfill routing.
-# The trade-alert half is DERIVED from the canonical TRADE_ALERT_SOURCES so it
-# can't drift — a source added there routes here automatically. An unmapped
+# The trade-alert and level halves are DERIVED from their canonical registries so
+# they can't drift — a source added there routes here automatically. An unmapped
 # source skips the row with an "Unknown source prefix" error (see
 # parse_csv_rows), so a stale hand-list silently dropped rows in auto mode.
 SOURCE_TO_TYPE: dict[str, DataType] = {
     **{source: "trade_alerts" for source in TRADE_ALERT_SOURCES},
-    # Levels
-    "MA": "levels",
-    "KDL": "levels",
-    "VPL": "levels",
-    "RVW": "levels",
-    "2DVW": "levels",
+    **{source: "levels" for source in LEVEL_SOURCES},
     # Zones
     "FVGNEW": "zones",
     "FVGFILL": "zones",
@@ -218,6 +211,23 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
 }
 
 
+class CoveragePreview(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+    """What a level CSV would do to data already on file, per (ticker, source, name).
+
+    A backfill that inserts 280 rows into a range already holding 21,535 live rows
+    at 12x the density is destroying data, not repairing it. That has to be visible
+    before the upload, not inferrable from a bare `replaced` count afterwards.
+    """
+
+    ticker: str
+    source: str
+    name: str
+    csv_rows: int
+    csv_median_spacing_s: int
+    live_rows_in_range: int
+    rows_that_would_insert: int
+
+
 class UploadPreview(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
     """Preview of CSV data before ingestion"""
 
@@ -227,6 +237,7 @@ class UploadPreview(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseMo
     date_range: dict[str, str]  # {"start": "2024-01-01", "end": "2024-01-31"}
     sample_rows: list[dict[str, str]]  # Stringified preview rows for display
     settings: Optional[dict[str, str]] = None
+    coverage: list[CoveragePreview] = []
 
 
 class UploadResult(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
@@ -235,8 +246,9 @@ class UploadResult(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseMod
     filename: str
     data_type: str
     total_rows: int
-    replaced: int  # Records deleted before insert (same source + date range)
+    replaced: int  # Rows soft-replaced. Always 0 unless force_replace was set.
     inserted: int
+    skipped_already_covered: int  # Rows the live feed already covers (additive mode)
     skipped_duplicates: int
     skipped_zero_price: int
     errors: int
@@ -405,53 +417,55 @@ def _stagger_duplicate_trade_alert_timestamps(rows: list[BackfillRow]) -> None:
 def _extract_gap_rows(raw_rows: list[dict[str, str]]) -> list[BackfillGapRow]:
     """Extract gap records from KDL CSV rows.
 
-    Gap data comes as separate CSV rows (gap, gapfill, gapdir) that need to be
-    combined into a single gap record per (timestamp, ticker).
+    The KDL payload carries gap, gapfill and gapdir as three key:value fields on
+    the same batched line, so one line yields at most one gap record. A gap needs
+    all three to be actionable; a line carrying only some of them is not a gap.
     """
-    gap_fields: dict[tuple[datetime, str], dict[str, str]] = {}
+    result: list[BackfillGapRow] = []
+    seen: set[tuple[datetime, str]] = set()
 
     for row in raw_rows:
         message = row.get("Message", "").strip()
         if not message:
             continue
-        parts = [p.strip() for p in message.split(",")]
+        _, _, remainder = message.partition(",")
+        remainder = remainder.strip()
+
+        # Only the handful of KDL lines that actually carry a gap are worth parsing —
+        # parse_row_by_type already parsed every other line for its levels.
+        if not remainder.upper().startswith("KDL|") or "gapdir:" not in remainder:
+            continue
+
         try:
-            timestamp = datetime.fromisoformat(parts[0])
-            rest = parts[1:]
-        except (ValueError, IndexError):
+            timestamp = datetime.fromisoformat(message.partition(",")[0].strip())
+        except ValueError:
             continue
 
-        if len(rest) != 1 or "|" not in rest[0]:
+        parsed = parse_context_alert(remainder)
+        if not parsed or parsed.get("type") != "levels":
             continue
 
-        level_parts = rest[0].split("|")
-        if len(level_parts) < 4 or level_parts[0] != "KDL":
+        gap = cast(ParsedLevelsAlertDict, parsed).get("gap") or {}
+        if not all(k in gap for k in ("distance", "fill_price", "direction")):
             continue
 
-        field_name = level_parts[2]
-        if field_name not in _GAP_FIELD_NAMES:
-            continue
-
-        ticker = normalize_ticker(level_parts[1])
+        ticker = normalize_ticker(str(parsed["ticker"]))
         key = (timestamp, ticker)
-        if key not in gap_fields:
-            gap_fields[key] = {}
-        gap_fields[key][field_name] = level_parts[3]
+        if key in seen:
+            continue
+        seen.add(key)
 
-    result: list[BackfillGapRow] = []
-    for (timestamp, ticker), fields in gap_fields.items():
-        if "gap" in fields and "gapfill" in fields and "gapdir" in fields:
-            result.append(
-                {
-                    "created_at": timestamp,
-                    "ticker": ticker,
-                    "source": "KDL",
-                    "distance": Decimal(fields["gap"]),
-                    "direction": fields["gapdir"],
-                    "fill_price": Decimal(fields["gapfill"]),
-                    "tv_alert_message": f"KDL|{ticker}|gap:{fields['gap']}|gapfill:{fields['gapfill']}|gapdir:{fields['gapdir']}",
-                }
-            )
+        result.append(
+            {
+                "created_at": timestamp,
+                "ticker": ticker,
+                "source": "KDL",
+                "distance": Decimal(str(gap["distance"])),
+                "direction": gap["direction"],
+                "fill_price": Decimal(str(gap["fill_price"])),
+                "tv_alert_message": remainder,
+            }
+        )
 
     return result
 
@@ -566,74 +580,57 @@ def parse_row_by_type(
         return result
 
     elif data_type == "levels":
-        # Check for pipe-delimited format (new unified format from TradingView)
-        # Format: KDL|ticker|level_name|price|display_name
-        if len(parts) == 1 and "|" in parts[0]:
-            tv_alert_message = parts[0]
-            level_parts = tv_alert_message.split("|")
+        # The CSV carries the exact webhook payload, so backfill and live share one
+        # parser. That is what lets a single batched RVW line yield all 18 names
+        # (centerlines, +1σ bands, and the −1σ bands the parser mirrors) instead of
+        # the 5 centerlines a per-level CSV format could afford under TV's 10K-row
+        # Pine Logs cap. It also removes the name-canonicalization drift that made
+        # backfill rows land under different names than the live rows they replaced.
+        if len(parts) != 1 or "|" not in parts[0]:
+            raise ValueError(
+                f"Expected a pipe-delimited webhook payload after the timestamp, got: {remainder[:80]}"
+            )
 
-            if len(level_parts) < 4:
-                raise ValueError(
-                    f"Expected at least 4 pipe-delimited fields, got {len(level_parts)}: {tv_alert_message}"
-                )
+        tv_alert_message = parts[0]
+        parsed_ctx = parse_context_alert(tv_alert_message)
+        if not parsed_ctx:
+            raise ValueError(f"Failed to parse level alert: {tv_alert_message[:100]}")
 
-            source = level_parts[0]
-            ticker = normalize_ticker(level_parts[1])
-            level_name = level_parts[2]
+        ticker = normalize_ticker(str(parsed_ctx["ticker"]))
+        source = str(parsed_ctx.get("source", ""))
 
-            # Gap fields are extracted separately as gap records, not levels
-            if level_name in _GAP_FIELD_NAMES:
-                return None
+        if parsed_ctx["type"] == "level":
+            single = cast(ParsedSingleLevelAlertDict, parsed_ctx)
+            return {
+                "created_at": timestamp,
+                "ticker": ticker,
+                "name": single["name"],
+                "price": _clean_price(str(single["price"])),
+                "display_name": single["display_name"],
+                "source": source,
+                "tv_alert_message": tv_alert_message,
+            }
 
-            try:
-                price = _clean_price(level_parts[3])
-            except InvalidOperation as e:
-                raise ValueError(f"Invalid price: {e}")
-            # Use canonical display names to match live webhook parser
-            if source == "KDL" and level_name in KDL_DISPLAY_NAMES:
-                display_name = KDL_DISPLAY_NAMES[level_name]
-            elif source == "VPL" and level_name in VPL_DISPLAY_NAMES:
-                display_name = VPL_DISPLAY_NAMES[level_name]
-            elif len(level_parts) >= 5:
-                display_name = level_parts[4]
-            else:
-                display_name = MA_DISPLAY_NAMES.get(level_name, level_name)
-        else:
-            # Legacy comma-separated format: source,ticker,level_name,price,display_name
-            if len(parts) < 5:
-                raise ValueError(f"Expected 5 fields, got {len(parts)}")
+        if parsed_ctx["type"] != "levels":
+            raise ValueError(f"Not a level alert: {tv_alert_message[:100]}")
 
-            source = parts[0]
-            ticker = normalize_ticker(parts[1])
-            level_name = parts[2]
-            try:
-                price = _clean_price(parts[3])
-            except InvalidOperation as e:
-                raise ValueError(f"Invalid price: {e}")
-            display_name = parts[4]
-            tv_alert_message = message
-
-        # RVW source: transform raw CSV period name to canonical storage form.
-        # The CSV log emits "D"/"W"/"M"/"Q"/"Y"; storage (and the live webhook
-        # parser) key on "rvw_d"/"rvw_w"/... so backfill and live rows collide.
-        if source.upper() == "RVW":
-            level_name = f"rvw_{level_name.lower().replace('+', 'p').replace('-', 'm')}"
-
-        # 2DVW source: Pine's CSV log emits period "2D" (like RVW's "D"), but the
-        # live parser (_parse_2dvw_alert) stores the level as "2dvw". Canonicalize
-        # here so backfill and live rows collide on the same (source, name) key.
-        if source.upper() == "2DVW":
-            level_name = "2dvw"
-
-        return {
-            "created_at": timestamp,
-            "ticker": ticker,
-            "name": level_name,
-            "price": price,
-            "display_name": display_name,
-            "source": source,
-            "tv_alert_message": tv_alert_message,
-        }
+        # `gap`/`gapdir` never reach `levels` — the parser routes them to gap metadata,
+        # which _extract_gap_rows picks up. `gap_fill` IS a level, exactly as live stores it.
+        batch = cast(ParsedLevelsAlertDict, parsed_ctx)
+        level_rows: list[BackfillRow] = []
+        for level_name, entry in batch.get("levels", {}).items():
+            level_rows.append(
+                {
+                    "created_at": timestamp,
+                    "ticker": ticker,
+                    "name": level_name,
+                    "price": _clean_price(str(entry["price"])),
+                    "display_name": entry["display_name"] or level_name,
+                    "source": source,
+                    "tv_alert_message": tv_alert_message,
+                }
+            )
+        return level_rows or None
 
     elif data_type == "zones":
         # Check for pipe-delimited format (new unified format from TradingView)
@@ -760,10 +757,12 @@ def parse_row_by_type(
 async def preview_csv_upload(
     file: UploadFile = File(...),
     data_type: Optional[DataType] = None,
+    repos: Repositories = Depends(get_repositories),
 ) -> UploadPreview:
     """
     Preview CSV file before ingestion.
-    Returns first 10 rows and date range without inserting.
+    Returns first 10 rows, date range, and — for level CSVs — a per-series
+    comparison against the live data already on file, without inserting.
 
     If data_type is not provided:
     - First tries to detect from filename
@@ -804,6 +803,12 @@ async def preview_csv_upload(
         sample: dict[str, str] = {k: str(v) for k, v in row.items()}
         sample_rows.append(sample)
 
+    coverage: list[CoveragePreview] = []
+    if parsed_rows_by_type.get("levels"):
+        coverage = await build_coverage_preview(
+            repos, cast(list[BackfillLevelRow], parsed_rows_by_type["levels"])
+        )
+
     # Report detected types in data_type field
     detected_types = list(parsed_rows_by_type.keys())
     type_summary = data_type if data_type != "auto" else f"auto ({', '.join(detected_types)})"
@@ -815,7 +820,96 @@ async def preview_csv_upload(
         date_range=date_range,
         sample_rows=sample_rows,
         settings=settings if settings else None,
+        coverage=coverage,
     )
+
+
+# A CSV row that lands within half its own bar spacing of an existing live row would
+# bury denser data under coarser. The floor keeps a same-cadence re-export from being
+# swallowed by clock jitter (live lands on :02s, CSV on :00s); the ceiling stops a
+# once-a-day CSV row from claiming to cover an entire trading session.
+_COVERAGE_TOLERANCE_FLOOR = timedelta(seconds=60)
+_COVERAGE_TOLERANCE_CEILING = timedelta(hours=2)
+
+
+def _median_spacing(timestamps: list[datetime]) -> timedelta:
+    """Median interval between consecutive timestamps. Degenerate input → the floor."""
+    if len(timestamps) < 2:
+        return _COVERAGE_TOLERANCE_FLOOR * 2
+    ordered = sorted(timestamps)
+    deltas = sorted((b - a).total_seconds() for a, b in zip(ordered, ordered[1:], strict=False))
+    return timedelta(seconds=deltas[len(deltas) // 2])
+
+
+def _coverage_tolerance(timestamps: list[datetime]) -> timedelta:
+    half = _median_spacing(timestamps) / 2
+    return max(_COVERAGE_TOLERANCE_FLOOR, min(half, _COVERAGE_TOLERANCE_CEILING))
+
+
+def _group_levels_by_series(
+    rows: list[BackfillLevelRow],
+) -> dict[tuple[str, str, str], list[tuple[int, datetime]]]:
+    """Bucket level rows into (ticker, source, name) series, keeping CSV row indices."""
+    series: dict[tuple[str, str, str], list[tuple[int, datetime]]] = {}
+    for idx, row in enumerate(rows):
+        key = (str(row["ticker"]), str(row["source"]), str(row["name"]))
+        series.setdefault(key, []).append((idx, row["created_at"]))
+    return series
+
+
+async def drop_rows_already_covered(
+    repos: Repositories,
+    rows: list[BackfillLevelRow],
+) -> tuple[list[BackfillLevelRow], int]:
+    """Keep only the level rows that fall in a hole. Returns (kept, skipped_count).
+
+    This is what makes a backfill additive: it fills gaps in the live feed and
+    yields everywhere the live feed already spoke. Tolerance is derived per series
+    from the CSV's own cadence, so a thinned export (10m, or once-a-day) correctly
+    recognises the denser 5m live rows it would otherwise displace.
+    """
+    drop: set[int] = set()
+    for (ticker, source, name), items in _group_levels_by_series(rows).items():
+        timestamps = [ts for _, ts in items]
+        tolerance = _coverage_tolerance(timestamps)
+        covered = await repos.levels.find_rows_covered_by_live_data(
+            ticker, source, name, timestamps, tolerance
+        )
+        drop.update(items[i][0] for i in covered)
+
+    if not drop:
+        return rows, 0
+    kept = [row for idx, row in enumerate(rows) if idx not in drop]
+    return kept, len(drop)
+
+
+async def build_coverage_preview(
+    repos: Repositories,
+    rows: list[BackfillLevelRow],
+) -> list[CoveragePreview]:
+    """Per-series comparison of the CSV against the live data it would land on."""
+    preview: list[CoveragePreview] = []
+    for (ticker, source, name), items in sorted(_group_levels_by_series(rows).items()):
+        timestamps = [ts for _, ts in items]
+        tolerance = _coverage_tolerance(timestamps)
+        covered = await repos.levels.find_rows_covered_by_live_data(
+            ticker, source, name, timestamps, tolerance
+        )
+        live_rows = await repos.levels.count_live_rows_in_range(
+            ticker, source, [name], min(timestamps), max(timestamps)
+        )
+        preview.append(
+            CoveragePreview(
+                ticker=ticker,
+                source=source,
+                name=name,
+                csv_rows=len(items),
+                csv_median_spacing_s=int(_median_spacing(timestamps).total_seconds()),
+                live_rows_in_range=live_rows,
+                rows_that_would_insert=len(items) - len(covered),
+            )
+        )
+    return preview
 
 
 async def clear_date_range_for_backfill(
@@ -920,7 +1014,7 @@ async def insert_rows_by_type(
             raw_metadata = trade_row.get("metadata")
             metadata_json = json.dumps(raw_metadata) if raw_metadata else None
 
-            await repos.alerts.insert_backfill_trade_alert(
+            alert_id = await repos.alerts.insert_backfill_trade_alert(
                 created_at=trade_row["created_at"],
                 ticker=trade_row["ticker"],
                 source=trade_row["source"],
@@ -932,7 +1026,10 @@ async def insert_rows_by_type(
                 alert_tvid=trade_row.get("alert_tvid"),
                 zone_tvid=trade_row.get("zone_tvid"),
             )
-            inserted += 1
+            if alert_id is not None:
+                inserted += 1
+            else:
+                skipped_duplicates += 1
 
     elif row_type == "levels":
         for level_row in cast(list[BackfillLevelRow], rows):
@@ -1024,6 +1121,7 @@ async def insert_rows_by_type(
 async def commit_csv_upload(
     file: UploadFile = File(...),
     data_type: Optional[DataType] = None,
+    force_replace: bool = False,
     repos: Repositories = Depends(get_repositories),
 ) -> UploadResult:
     """
@@ -1036,6 +1134,12 @@ async def commit_csv_upload(
 
     Auto mode enables smart routing where each row is routed to its appropriate
     table based on the source prefix (e.g., MAC -> trade_alerts, MA -> levels).
+
+    Additive by default: level rows the live feed already covers are skipped, and
+    nothing on file is replaced. `force_replace=true` restores the destructive
+    behavior for the "the indicator was wrong, re-import this range" case — it
+    soft-replaces every matching row across the CSV's full span, which will bury
+    dense live data under a thinned export if the CSV overruns the dead window.
     """
     content = (await file.read()).decode("utf-8")
 
@@ -1104,7 +1208,7 @@ async def commit_csv_upload(
 
     total_replaced = 0
     for row_type, rows in parsed_rows_by_type.items():
-        if not rows:
+        if not rows or not force_replace:
             continue
 
         # Exclude fill rows from replacement scope — they invalidate zones, not create them
@@ -1149,6 +1253,20 @@ async def commit_csv_upload(
             level_names,
         )
         total_replaced += replaced
+
+    # In additive mode, yield every level row the live feed already covers. Without
+    # this a thinned export (10m, or once-a-day) sits alongside the 5m live rows it
+    # was meant to replace — and after force_replace it would sit in their place.
+    total_skipped_covered = 0
+    if not force_replace and parsed_rows_by_type.get("levels"):
+        level_rows = cast(list[BackfillLevelRow], parsed_rows_by_type["levels"])
+        kept, total_skipped_covered = await drop_rows_already_covered(repos, level_rows)
+        parsed_rows_by_type["levels"] = cast(list[BackfillRow], kept)
+        if total_skipped_covered:
+            log_info(
+                f"Backfill additive skip: {total_skipped_covered} of {len(level_rows)} level rows "
+                f"already covered by live data; inserting {len(kept)} into gaps"
+            )
 
     # Insert rows by type
     total_inserted = 0
@@ -1199,6 +1317,7 @@ async def commit_csv_upload(
         total_rows=len(all_rows),
         replaced=total_replaced,
         inserted=total_inserted,
+        skipped_already_covered=total_skipped_covered,
         skipped_duplicates=total_skipped_duplicates,
         skipped_zero_price=total_skipped_zero_price,
         errors=len(parse_errors),

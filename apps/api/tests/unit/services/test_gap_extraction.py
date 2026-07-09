@@ -1,7 +1,8 @@
 """
 Tests for gap field extraction from KDL CSV rows.
 
-Tests the _extract_gap_rows function and gap field skipping in parse_row_by_type.
+The CSV carries the exact webhook payload, so gap, gapfill and gapdir arrive as
+three key:value fields on one batched KDL line — one line yields at most one gap.
 """
 
 from datetime import datetime
@@ -10,15 +11,21 @@ from decimal import Decimal
 from routers.alerts_backfill import _extract_gap_rows, parse_row_by_type
 
 
+def _kdl(ts: str, ticker: str, fields: str) -> dict[str, str]:
+    return {"Message": f"{ts},KDL|{ticker}|{fields}"}
+
+
 class TestExtractGapRows:
     """Tests for _extract_gap_rows."""
 
     def test_extracts_complete_gap(self):
-        """All 3 gap fields for same timestamp+ticker → one gap record."""
+        """All 3 gap fields on the batched line → one gap record."""
         rows = [
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gap|25.5"},
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gapfill|5970"},
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gapdir|up"},
+            _kdl(
+                "2026-01-22T06:35:00",
+                "MES1!",
+                "on_high:6080|on_low:5945|gap:25.5|gapfill:5970|gapdir:up",
+            )
         ]
         gaps = _extract_gap_rows(rows)
         assert len(gaps) == 1
@@ -35,60 +42,41 @@ class TestExtractGapRows:
 
     def test_skips_incomplete_gap(self):
         """Missing one of the 3 fields → no gap record."""
-        rows = [
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gap|25.5"},
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gapfill|5970"},
-            # Missing gapdir
-        ]
-        gaps = _extract_gap_rows(rows)
-        assert len(gaps) == 0
+        rows = [_kdl("2026-01-22T06:35:00", "MES1!", "on_high:6080|gap:25.5|gapfill:5970")]
+        assert _extract_gap_rows(rows) == []
 
     def test_multiple_tickers(self):
         """Separate gap records per ticker."""
         rows = [
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gap|25.5"},
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gapfill|5970"},
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gapdir|up"},
-            {"Message": "2026-01-22T06:35:00,KDL|MNQ1!|gap|100"},
-            {"Message": "2026-01-22T06:35:00,KDL|MNQ1!|gapfill|21500"},
-            {"Message": "2026-01-22T06:35:00,KDL|MNQ1!|gapdir|down"},
+            _kdl("2026-01-22T06:35:00", "MES1!", "gap:25.5|gapfill:5970|gapdir:up"),
+            _kdl("2026-01-22T06:35:00", "MNQ1!", "gap:100|gapfill:21500|gapdir:down"),
         ]
         gaps = _extract_gap_rows(rows)
         assert len(gaps) == 2
-        tickers = {g["ticker"] for g in gaps}
-        assert tickers == {"MES", "MNQ"}
+        assert {g["ticker"] for g in gaps} == {"MES", "MNQ"}
 
     def test_multiple_days(self):
         """Gap records for different timestamps are separate."""
         rows = [
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gap|25.5"},
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gapfill|5970"},
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gapdir|up"},
-            {"Message": "2026-01-23T06:35:00,KDL|MES1!|gap|10"},
-            {"Message": "2026-01-23T06:35:00,KDL|MES1!|gapfill|6000"},
-            {"Message": "2026-01-23T06:35:00,KDL|MES1!|gapdir|down"},
+            _kdl("2026-01-22T06:35:00", "MES1!", "gap:25.5|gapfill:5970|gapdir:up"),
+            _kdl("2026-01-23T06:35:00", "MES1!", "gap:10|gapfill:6000|gapdir:down"),
         ]
-        gaps = _extract_gap_rows(rows)
-        assert len(gaps) == 2
+        assert len(_extract_gap_rows(rows)) == 2
 
-    def test_ignores_non_gap_fields(self):
-        """Normal KDL level rows are ignored."""
-        rows = [
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|on_high|6080"},
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|on_low|5945"},
-        ]
-        gaps = _extract_gap_rows(rows)
-        assert len(gaps) == 0
+    def test_same_bar_emitted_once(self):
+        """A repeated line for the same (timestamp, ticker) yields one gap, not two."""
+        line = _kdl("2026-01-22T06:35:00", "MES1!", "gap:25.5|gapfill:5970|gapdir:up")
+        assert len(_extract_gap_rows([line, dict(line)])) == 1
+
+    def test_ignores_lines_without_gap_fields(self):
+        """A KDL line carrying only levels produces no gap."""
+        rows = [_kdl("2026-01-22T06:35:00", "MES1!", "on_high:6080|on_low:5945")]
+        assert _extract_gap_rows(rows) == []
 
     def test_ignores_non_kdl_sources(self):
         """Gap field names from non-KDL sources are ignored."""
-        rows = [
-            {"Message": "2026-01-22T06:35:00,MA|MES1!|gap|25.5"},
-            {"Message": "2026-01-22T06:35:00,MA|MES1!|gapfill|5970"},
-            {"Message": "2026-01-22T06:35:00,MA|MES1!|gapdir|up"},
-        ]
-        gaps = _extract_gap_rows(rows)
-        assert len(gaps) == 0
+        rows = [{"Message": "2026-01-22T06:35:00,MA|MES1!|D8EMA|6048.75"}]
+        assert _extract_gap_rows(rows) == []
 
     def test_empty_rows(self):
         """No rows → no gaps."""
@@ -98,50 +86,48 @@ class TestExtractGapRows:
         """Rows with bad format are silently skipped."""
         rows = [
             {"Message": ""},
-            {"Message": "not-a-timestamp,KDL|MES1!|gap|25.5"},
-            {"Message": "2026-01-22T06:35:00,too|few"},
+            {"Message": "not-a-timestamp,KDL|MES1!|gap:25.5|gapfill:5970|gapdir:up"},
+            {"Message": "2026-01-22T06:35:00,too-few"},
         ]
-        gaps = _extract_gap_rows(rows)
-        assert len(gaps) == 0
+        assert _extract_gap_rows(rows) == []
 
     def test_down_gap(self):
         """Down gap direction is captured correctly."""
-        rows = [
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gap|15.75"},
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gapfill|6020"},
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gapdir|down"},
-        ]
+        rows = [_kdl("2026-01-22T06:35:00", "MES1!", "gap:15.75|gapfill:6020|gapdir:down")]
         gaps = _extract_gap_rows(rows)
         assert len(gaps) == 1
         assert gaps[0]["direction"] == "down"
         assert gaps[0]["fill_price"] == Decimal("6020")
 
 
-class TestGapFieldSkipping:
-    """Tests that gap fields are skipped in the level parser."""
+class TestBatchedLevelParsing:
+    """A batched KDL line fans out into one level row per key:value pair."""
 
-    def test_gap_field_returns_none(self):
-        """Gap distance field should return None, not be stored as a level."""
-        result = parse_row_by_type({"Message": "2026-01-22T06:35:00,KDL|MES1!|gap|25.5"}, "levels")
-        assert result is None
-
-    def test_gapfill_field_returns_none(self):
-        """Gap fill price field should return None."""
+    def test_batched_line_yields_all_levels(self):
         result = parse_row_by_type(
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|gapfill|5970"}, "levels"
+            _kdl("2026-01-22T06:35:00", "MES1!", "on_high:6080|on_low:5945"), "levels"
         )
-        assert result is None
+        assert isinstance(result, list)
+        by_name = {r["name"]: r for r in result}
+        assert set(by_name) == {"on_high", "on_low"}
+        assert by_name["on_high"]["price"] == Decimal("6080")
+        assert by_name["on_high"]["ticker"] == "MES"
+        assert by_name["on_high"]["source"] == "KDL"
 
-    def test_gapdir_field_returns_none(self):
-        """Gap direction field should return None (previously threw ValueError)."""
-        result = parse_row_by_type({"Message": "2026-01-22T06:35:00,KDL|MES1!|gapdir|up"}, "levels")
-        assert result is None
-
-    def test_normal_level_still_parses(self):
-        """Non-gap KDL fields still parse normally."""
+    def test_gap_and_gapdir_are_not_levels(self):
+        """gap/gapdir route to gap metadata; gap_fill IS a level, as live stores it."""
         result = parse_row_by_type(
-            {"Message": "2026-01-22T06:35:00,KDL|MES1!|on_high|6080"}, "levels"
+            _kdl("2026-01-22T06:35:00", "MES1!", "on_high:6080|gap:25.5|gapfill:5970|gapdir:up"),
+            "levels",
         )
-        assert result is not None
-        assert result["name"] == "on_high"
-        assert result["price"] == Decimal("6080")
+        assert isinstance(result, list)
+        names = {r["name"] for r in result}
+        assert "gap" not in names
+        assert "gapdir" not in names
+        assert names == {"on_high", "gap_fill"}
+
+    def test_trailing_chart_tf_is_inert(self):
+        """The bare TF token has no colon, so it never becomes a phantom level."""
+        result = parse_row_by_type(_kdl("2026-01-22T06:35:00", "MES1!", "on_high:6080|5"), "levels")
+        assert isinstance(result, list)
+        assert {r["name"] for r in result} == {"on_high"}

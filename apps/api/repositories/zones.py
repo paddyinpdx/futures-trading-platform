@@ -277,6 +277,7 @@ class ZoneRepository(BaseRepository):
             """
             INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message, tvid)
             VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT DO NOTHING
             """,
             created_at,
             ticker,

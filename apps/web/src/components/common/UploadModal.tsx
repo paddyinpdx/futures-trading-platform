@@ -17,6 +17,16 @@ interface UploadModalProps {
   onSuccess?: (dateRange: { start: string; end: string }) => void
 }
 
+interface CoverageRow {
+  ticker: string
+  source: string
+  name: string
+  csv_rows: number
+  csv_median_spacing_s: number
+  live_rows_in_range: number
+  rows_that_would_insert: number
+}
+
 interface PreviewData {
   filename: string
   data_type: string
@@ -24,6 +34,7 @@ interface PreviewData {
   date_range: { start: string; end: string }
   sample_rows: Record<string, string>[]
   settings: Record<string, string> | null
+  coverage: CoverageRow[]
 }
 
 interface UploadResult {
@@ -31,10 +42,18 @@ interface UploadResult {
   data_type: string
   total_rows: number
   inserted: number
+  skipped_already_covered: number
   skipped_duplicates: number
   skipped_zero_price: number
   errors: number
   date_range: { start: string; end: string }
+}
+
+function formatSpacing(seconds: number): string {
+  if (seconds >= 86400) return `${Math.round(seconds / 86400)}d`
+  if (seconds >= 3600) return `${Math.round(seconds / 3600)}h`
+  if (seconds >= 60) return `${Math.round(seconds / 60)}m`
+  return `${seconds}s`
 }
 
 export function UploadModal({ open, onOpenChange, onSuccess }: UploadModalProps) {
@@ -201,6 +220,50 @@ export function UploadModal({ open, onOpenChange, onSuccess }: UploadModalProps)
                 </div>
               </div>
 
+              {preview.coverage.length > 0 && (
+                <div className='border rounded-lg overflow-hidden'>
+                  <div className='bg-muted px-3 py-2 text-xs font-medium text-muted-foreground'>
+                    Coverage — rows already carried by the live feed are skipped
+                  </div>
+                  <div className='max-h-48 overflow-auto'>
+                    <table className='w-full text-xs'>
+                      <thead className='bg-muted/50 sticky top-0'>
+                        <tr>
+                          <th className='px-2 py-1 text-left font-medium'>Level</th>
+                          <th className='px-2 py-1 text-right font-medium'>CSV rows</th>
+                          <th className='px-2 py-1 text-right font-medium'>Spacing</th>
+                          <th className='px-2 py-1 text-right font-medium'>Live rows</th>
+                          <th className='px-2 py-1 text-right font-medium'>Will insert</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {preview.coverage.map((c) => (
+                          <tr key={`${c.ticker}-${c.source}-${c.name}`} className='border-t'>
+                            <td className='px-2 py-1'>
+                              {c.ticker} {c.name}
+                            </td>
+                            <td className='px-2 py-1 text-right'>{c.csv_rows}</td>
+                            <td className='px-2 py-1 text-right'>
+                              {formatSpacing(c.csv_median_spacing_s)}
+                            </td>
+                            <td className='px-2 py-1 text-right'>{c.live_rows_in_range}</td>
+                            <td
+                              className={`px-2 py-1 text-right font-medium ${
+                                c.rows_that_would_insert === 0
+                                  ? 'text-muted-foreground'
+                                  : 'text-green-600'
+                              }`}
+                            >
+                              {c.rows_that_would_insert}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               {/* Sample rows table */}
               <div className='border rounded-lg overflow-hidden'>
                 <div className='bg-muted px-3 py-2 text-xs font-medium text-muted-foreground'>
@@ -251,6 +314,12 @@ export function UploadModal({ open, onOpenChange, onSuccess }: UploadModalProps)
                   <span className='text-muted-foreground'>Duplicates skipped:</span>
                   <span className='ml-2 font-medium'>{result.skipped_duplicates}</span>
                 </div>
+                {result.skipped_already_covered > 0 && (
+                  <div>
+                    <span className='text-muted-foreground'>Already covered:</span>
+                    <span className='ml-2 font-medium'>{result.skipped_already_covered}</span>
+                  </div>
+                )}
                 {result.skipped_zero_price > 0 && (
                   <div>
                     <span className='text-muted-foreground'>Zero-price skipped:</span>

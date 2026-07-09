@@ -383,11 +383,16 @@ class LevelRepository(BaseRepository):
         display_name: str,
         tv_alert_message: str,
     ) -> bool:
-        """Insert a level from CSV backfill. Soft-replace clears the range first."""
+        """Insert a level from CSV backfill.
+
+        Additive backfill inserts without clearing the range first, so an exact
+        collision against idx_levels_backfill_unique is routine rather than a bug.
+        """
         result = await self.execute(
             """
             INSERT INTO levels (created_at, ticker, name, price, source, display_name, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT DO NOTHING
             """,
             created_at,
             ticker,
@@ -398,6 +403,69 @@ class LevelRepository(BaseRepository):
             tv_alert_message,
         )
         return "INSERT 0 1" in result
+
+    async def find_rows_covered_by_live_data(
+        self,
+        ticker: str,
+        source: str,
+        name: str,
+        timestamps: list[datetime],
+        tolerance: timedelta,
+    ) -> set[int]:
+        """Return the 0-based indices of the timestamps the live feed already covers.
+
+        A backfill fills holes; it must not lay a coarse CSV row on top of a denser
+        live one. ``tolerance`` is half the CSV's own row spacing, so a 10-minute CSV
+        row yields to a live 5-minute row while a row in a genuine hole finds nothing.
+
+        Costs one index probe per timestamp, all inside a single statement.
+        """
+        if not timestamps:
+            return set()
+        rows = await self.fetch(
+            """
+            SELECT c.idx - 1 AS idx
+            FROM unnest($4::timestamptz[]) WITH ORDINALITY AS c(ts, idx)
+            WHERE EXISTS (
+                SELECT 1 FROM levels l
+                WHERE l.ticker = $1 AND l.source = $2 AND l.name = $3
+                  AND l.replaced_by_backfill_id IS NULL
+                  AND l.created_at BETWEEN c.ts - $5::interval AND c.ts + $5::interval
+            )
+            """,
+            ticker,
+            source,
+            name,
+            timestamps,
+            tolerance,
+        )
+        return {int(r["idx"]) for r in rows}
+
+    async def count_live_rows_in_range(
+        self,
+        ticker: str,
+        source: str,
+        names: list[str],
+        start: datetime,
+        end: datetime,
+    ) -> int:
+        """Count unreplaced live rows a backfill would sit on top of. Preview only."""
+        if not names:
+            return 0
+        row = await self.fetchrow(
+            """
+            SELECT count(*) AS n FROM levels
+            WHERE ticker = $1 AND source = $2 AND name = ANY($3)
+              AND replaced_by_backfill_id IS NULL
+              AND created_at >= $4 AND created_at <= $5
+            """,
+            ticker,
+            source,
+            names,
+            start,
+            end,
+        )
+        return int(row["n"]) if row else 0
 
     async def soft_replace_by_source_ticker_daterange(
         self,

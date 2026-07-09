@@ -68,15 +68,9 @@ class TestBackfillCSVRouting:
                 "FVGREV,TESTSPX,bearish,6045.00,80,Supply zone reversal",
             ),
             # MA levels (should go to levels)
-            self._create_csv_row(
-                base_time + timedelta(minutes=1), "MA,TESTSPX,5m8EMA,6048.50,5m 8 EMA"
-            ),
-            self._create_csv_row(
-                base_time + timedelta(minutes=2), "MA,TESTSPX,5m21EMA,6047.25,5m 21 EMA"
-            ),
-            self._create_csv_row(
-                base_time + timedelta(minutes=3), "MA,TESTSPX,D21EMA,6100.00,Daily 21 EMA"
-            ),
+            self._create_csv_row(base_time + timedelta(minutes=1), "MA|TESTSPX|5m8EMA|6048.50"),
+            self._create_csv_row(base_time + timedelta(minutes=2), "MA|TESTSPX|5m21EMA|6047.25"),
+            self._create_csv_row(base_time + timedelta(minutes=3), "MA|TESTSPX|D21EMA|6100.00|5"),
         ]
 
         csv_content = self._create_csv_content(csv_rows)
@@ -182,13 +176,13 @@ class TestBackfillCSVRouting:
         """
         Verify MA records have correct field mapping in levels table.
 
-        CSV format: source,ticker,level_name,price,display_name
-        Must map to: source, ticker, name, price, display_name columns correctly.
+        CSV carries the webhook payload: MA|ticker|level_name|price[|chartTF].
+        The display_name comes from the shared parser's MA_DISPLAY_NAMES, not the CSV.
         """
         base_time = datetime.now() - timedelta(days=102)
 
         csv_rows = [
-            self._create_csv_row(base_time, "MA,TESTSPX3,5m8EMA,6789.12,5m 8 EMA"),
+            self._create_csv_row(base_time, "MA|TESTSPX3|5m8EMA|6789.12"),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -314,7 +308,7 @@ class TestBackfillCSVRouting:
         base_time = datetime.now() - timedelta(days=104)
 
         csv_rows = [
-            self._create_csv_row(base_time, "KDL,TESTSPX5,PrevHigh,6100.00,Previous Day High"),
+            self._create_csv_row(base_time, "KDL|TESTSPX5|prior_rth_high:6100.00"),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -354,9 +348,7 @@ class TestBackfillPreview:
 
         csv_rows = [
             self._create_csv_row(base_time, "FVGREV,SPX,bullish,6050.00,75,Demand zone reversal"),
-            self._create_csv_row(
-                base_time + timedelta(minutes=1), "MA,SPX,5m8EMA,6048.50,5m 8 EMA"
-            ),
+            self._create_csv_row(base_time + timedelta(minutes=1), "MA|SPX|5m8EMA|6048.50"),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -376,7 +368,7 @@ class TestBackfillPreview:
         base_time = datetime.now() - timedelta(days=111)
 
         csv_rows = [
-            self._create_csv_row(base_time, "MA,SPX,5m8EMA,6048.50,5m 8 EMA"),
+            self._create_csv_row(base_time, "MA|SPX|5m8EMA|6048.50"),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -411,9 +403,7 @@ class TestBackfillEdgeCases:
 
         csv_rows = [
             self._create_csv_row(base_time, "UNKNOWN,SPX,foo,bar,baz"),
-            self._create_csv_row(
-                base_time + timedelta(minutes=1), "MA,SPX,5m8EMA,6048.50,5m 8 EMA"
-            ),
+            self._create_csv_row(base_time + timedelta(minutes=1), "MA|SPX|5m8EMA|6048.50"),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -607,11 +597,11 @@ class TestBackfillAllSourcePrefixes:
 
         # Test each level source
         sources = [
-            ("MA", "MA,TESTALL2,5m8EMA,6048.50,5m 8 EMA"),
-            ("KDL", "KDL,TESTALL2,PrevHigh,6100.00,Previous Day High"),
-            ("VPL", "VPL,TESTALL2,poc,6080.00,POC"),
-            ("RVW", "RVW,TESTALL2,D,6045.25,Daily RVWAP"),
-            ("2DVW", "2DVW,TESTALL2,2dvw,6042.75,2-Day VWAP"),
+            ("MA", "MA|TESTALL2|5m8EMA|6048.50"),
+            ("KDL", "KDL|TESTALL2|prior_rth_high:6100.00"),
+            ("VPL", "VPL|TESTALL2|poc:6080.00"),
+            ("RVW", "RVW|TESTALL2|rvw_d:6045.25"),
+            ("2DVW", "2DVW|TESTALL2|6042.75"),
         ]
 
         for i, (source, message) in enumerate(sources):
@@ -903,8 +893,11 @@ class TestGlobalMaxTsReplacement:
 
     @pytest.mark.asyncio
     async def test_global_max_ts_replaces_beyond_source_range(self, client, db_pool):
-        """FVGREV alert at T+3h should be replaced when FVGNEW rows extend to T+4h,
-        even though no FVGREV rows exist past T+1h."""
+        """Under force_replace, an FVGREV alert at T+3h is replaced when FVGNEW rows
+        extend to T+4h, even though no FVGREV rows exist past T+1h.
+
+        Replacement only happens under force_replace — the default upload is additive.
+        """
         base = datetime(2024, 6, 1, 10, 0, 0)
         ticker = "GMTST"
 
@@ -938,7 +931,7 @@ class TestGlobalMaxTsReplacement:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_global_max.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/alerts/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload?force_replace=true", files=files)
         assert response.status_code == 200, f"Upload failed: {response.text}"
 
         # The pre-existing FVGREV at T+3h should be replaced
@@ -965,3 +958,54 @@ class TestGlobalMaxTsReplacement:
         # Cleanup
         await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = $1", ticker)
         await db_pool.execute("DELETE FROM zones WHERE ticker = $1", ticker)
+
+    @pytest.mark.asyncio
+    async def test_default_upload_is_additive(self, client, db_pool):
+        """A default upload replaces nothing and skips rows the live feed already covers.
+
+        This is the 2026-07-09 regression: a thinned 10-minute CSV took ownership of the
+        full day and buried the dense 5-minute live rows it overlapped. Here the CSV is
+        10-minute and the live rows 5-minute over the same hour; every CSV row must find
+        a live row within half its own spacing and yield, leaving the live data intact.
+        """
+        base = datetime(2024, 7, 1, 10, 0, 0)
+        ticker = "ADDTST"
+
+        for i in range(12):  # 5-minute live rows across the hour
+            await db_pool.execute(
+                """
+                INSERT INTO levels (created_at, ticker, name, price, source, display_name,
+                                    tv_alert_message)
+                VALUES ($1, $2, 'rvw_d', 6000, 'RVW', 'Daily VWAP', 'live')
+                """,
+                base + timedelta(minutes=5 * i),
+                ticker,
+            )
+
+        # 10-minute CSV covering the same hour, plus one row in a genuine hole at T+2h
+        csv_rows = [
+            self._create_csv_row(base + timedelta(minutes=10 * i), f"RVW|{ticker}|rvw_d:6001")
+            for i in range(6)
+        ]
+        csv_rows.append(self._create_csv_row(base + timedelta(hours=2), f"RVW|{ticker}|rvw_d:6002"))
+        csv_content = self._create_csv_content(csv_rows)
+
+        files = {"file": ("test_additive.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+        response = await client.post("/alerts/backfill/upload", files=files)
+        assert response.status_code == 200, f"Upload failed: {response.text}"
+        result = response.json()
+
+        assert result["replaced"] == 0, "Additive upload must replace nothing"
+        assert result["skipped_already_covered"] == 6, (
+            f"All 6 overlapping rows should yield, got {result['skipped_already_covered']}"
+        )
+        assert result["inserted"] == 1, "Only the row in the hole should insert"
+
+        live_intact = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM levels WHERE ticker = $1 AND price = 6000"
+            " AND replaced_by_backfill_id IS NULL",
+            ticker,
+        )
+        assert live_intact == 12, f"All 12 live rows must survive, got {live_intact}"
+
+        await db_pool.execute("DELETE FROM levels WHERE ticker = $1", ticker)

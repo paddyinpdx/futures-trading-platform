@@ -579,17 +579,21 @@ class AlertRepository(BaseRepository):
         metadata: str | None = None,
         alert_tvid: str | None = None,
         zone_tvid: str | None = None,
-    ) -> UUID:
-        """Insert a trade alert from CSV backfill. Soft-replace clears the range first.
+    ) -> UUID | None:
+        """Insert a trade alert from CSV backfill. Returns None if the row already exists.
 
         backfill_history_id is the FK to the backfill_history row that produced
         this insert — written to `created_by_backfill_id` so BT runs can later
         filter to backfill-only alerts (the default) vs live-only alerts.
+
+        Additive backfill does not clear the range first, so a collision against
+        idx_trade_alerts_backfill_unique means the alert is already on file.
         """
         row = await self.fetchrow(
             """
             INSERT INTO trade_alerts (created_at, ticker, source, bias, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid, created_by_backfill_id)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            ON CONFLICT DO NOTHING
             RETURNING id
             """,
             created_at,
@@ -604,8 +608,7 @@ class AlertRepository(BaseRepository):
             zone_tvid,
             backfill_history_id,
         )
-        assert row is not None
-        return UUID(str(row["id"]))
+        return UUID(str(row["id"])) if row else None
 
     # ── Level alert backfill methods ────────────────────────────────
 
