@@ -613,9 +613,12 @@ f_fire_nwc(_subtype, _label, _dir, _o, _h, _l, _c, _tf) =>
     tvid = utils.generate_tvid()
     tfMin = str.tonumber(_tf)
     pushTok = not na(tfMin) and tfMin >= 15 ? "|p1" : ""
+    // Chart TF appended AFTER the optional push token: Keryx tests p[9] == "p1" by equality,
+    // so a trailing TF can never be mistaken for a push flag. _tf above is the DETECTING
+    // timeframe (multi-TF fan-out); timeframe.period is the chart this indicator runs on.
     msg  = "NWC|" + tvid + "|" + syminfo.ticker + "|" + _subtype + "|" + _dir + "|" + _label + "|" +
            str.tostring(_o) + "|" + str.tostring(_h) + "|" + str.tostring(_l) + "|" + str.tostring(_c) +
-           "|" + _tf + pushTok
+           "|" + _tf + pushTok + "|" + timeframe.period
     alert(msg, alert.freq_all)
     if inRth
         f_add_alert(_subtype, tvid, _dir, _label, _tf)

@@ -1482,7 +1482,9 @@ if emit_vpl and tf_ok and barstate.isconfirmed and timeframe.isminutes and timef
     float p_val = na(last_rth) ? na : last_rth.val
     string basisStr = session_basis != "RTH only" ? "globex" : "rth"
     string vplJson = '{"composite":{"poc":' + jnum(comp_alert_poc) + ',"vah":' + jnum(comp_alert_vah) + ',"val":' + jnum(comp_alert_val) + ',"sessions":' + (na(comp_alert_sessions) ? "null" : str.tostring(comp_alert_sessions)) + ',"basis":"' + basisStr + '","hvn":' + jarr(comp_alert_hvn1) + ',"lvn":' + jarr(comp_alert_lvn1) + '},"session":{"poc":' + jnum(s_poc) + ',"vah":' + jnum(s_vah) + ',"val":' + jnum(s_val) + ',"hvn":[],"lvn":[]},"prior":{"poc":' + jnum(p_poc) + ',"vah":' + jnum(p_vah) + ',"val":' + jnum(p_val) + '}}'
-    alert("VPL|" + syminfo.ticker + "|" + vplJson, alert.freq_once_per_bar_close)
+    // Chart TF goes BEFORE the JSON blob: Keryx's _pop_trailing_json requires the blob to be
+    // the final pipe field, so a trailing TF would silently drop VPL to the legacy key:value path.
+    alert("VPL|" + syminfo.ticker + "|" + timeframe.period + "|" + vplJson, alert.freq_once_per_bar_close)
 
 // When the 5m restriction is on and we're above 5m the indicator draws nothing — say so in
 // place of the profile, pointing to the non-HD PB Volume Profile Levels.

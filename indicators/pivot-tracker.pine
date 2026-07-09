@@ -579,7 +579,10 @@ f_fire_run(_src, _dir, _label, _price, _tf) =>
     tvid = utils.generate_tvid()
     tfMin = str.tonumber(_tf)
     pushTok = not na(tfMin) and tfMin >= 15 ? "|P1" : ""
-    msg = _src + "|" + tvid + "|" + syminfo.ticker + "|" + _dir + "|" + _label + "|" + str.tostring(_price) + "|" + _tf + pushTok
+    // Chart TF appended AFTER the optional push token: Keryx tests p[5] == "p1" by equality,
+    // so a trailing TF can never be mistaken for a push flag. _tf is the DETECTING timeframe
+    // (5/15/30/60 via request.security); timeframe.period is the chart this runs on.
+    msg = _src + "|" + tvid + "|" + syminfo.ticker + "|" + _dir + "|" + _label + "|" + str.tostring(_price) + "|" + _tf + pushTok + "|" + timeframe.period
     alert(msg, alert.freq_all)
 
 // Stateless per-TF pivot fetch — called chart-native AND inside request.security for each
@@ -624,7 +627,7 @@ f_fire_h(bool is_bull, float conf_px, int stage, string tf) =>
     side = is_bull ? "above" : "below"
     lbl = stage == 0 ? "possible " + kind + " forming" : stage == 1 ? kind + " confirmed" : "possible " + kind + " may have confirmed due to a close " + side + " the apex"
     push = h_push ? "|P1" : ""
-    msg = "HREV|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(conf_px) + "|" + tf + push
+    msg = "HREV|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(conf_px) + "|" + tf + push + "|" + timeframe.period
     alert(msg, alert.freq_all)
 
 // Recolor a failed candidate's debug labels to inverted (white box, solid direction-color

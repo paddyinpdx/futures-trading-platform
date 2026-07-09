@@ -8,14 +8,8 @@ var time_zone = "America/Los_Angeles"
 
 // CSV Logging
 group_csv = "CSV LOGGING FOR BACKFILL"
-CSV_MODE_OFF = "Off"
-CSV_MODE_DAILY = "Generate Daily VWAP CSV"
-CSV_MODE_NON_DAILY = "Generate Non-Daily VWAP CSV"
-csv_mode_input = input.string(CSV_MODE_OFF, "Mode", group=group_csv,
-    options=[CSV_MODE_OFF, CSV_MODE_DAILY, CSV_MODE_NON_DAILY],
-    tooltip="Run two separate exports when backfilling: one for Daily VWAP (dense intraday) and one for Non-Daily (W/M/Q/Y, sparse). Keeps each export under TV's 10K row cap.")
-log_daily_csv = csv_mode_input == CSV_MODE_DAILY
-log_non_daily_csv = csv_mode_input == CSV_MODE_NON_DAILY
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
+    tooltip="Logs the exact webhook payload — all centerlines and σ bands on one line per bar. One export covers every VWAP; TV's 10K-row cap then buys ~69 days at the 10m log cadence.")
 
 // σ bands inverted: upper = green, lower = red. Each σ line's transparency matches its
 // label (set via emphasize_label below): inner 30 → mid 45 → outer 60.
@@ -610,52 +604,49 @@ if input_show_vwap_table and barstate.islast
 else if not input_show_vwap_table
     table.clear(vwap_table, 0, 0, 4, 1)
 
-// CSV BACKFILL (any timeframe)
+// KERYX WEBHOOK + CSV BACKFILL — one payload, one parser.
 // ============================================================================
-// Daily VWAP: every bar (intraday level, updates continuously).
-// W/M/Q/Y VWAPs: once per day (stable, saves CSV rows for deeper history).
-// Live alerts (below) still stream D/W every 5m bar for real-time context.
+// Batched key:value: centerline + the +1σ band per VWAP; Keryx mirrors the −1σ by
+// reflection (2·CL − upper). Daily σ is the lib's raw stdev; W/M/Q/Y σ divides out
+// the display band multiplier so the emitted band is always exactly 1σ regardless
+// of the on-chart multiplier input. na centerline/band/mult → empty string (skip
+// that VWAP). Daily is inline — it has no multiplier divide and emits
+// unconditionally off price_1d_vwap.
+//
+// The CSV logs this SAME string, so a backfill replays it through the live parser
+// and recovers all 18 names. The old per-level log_level() calls could only afford
+// 5 centerlines under TV's 10K-row Pine Logs cap (18 names x 288 bars/day would
+// have reached back under 2 days), which is why the σ bands were unbackfillable
+// and why W/M/Q/Y needed a separate once-a-day export mode.
 // ============================================================================
-// Daily VWAP: every other bar on 5m chart (~10m intervals), every bar on other TFs.
-// On higher TFs the natural cadence already matches/exceeds 10m, so bar_index % 2
-// would over-thin. Export from 10m chart to get 2x the chart history at 10m cadence.
-log_d_this_bar = is_5m_timeframe ? (bar_index % 2 == 0) : true
-if barstate.isconfirmed and log_d_this_bar
-    if not na(price_1d_vwap)
-        utils.log_level(log_daily_csv, "All", 0, 0, "RVW", "D", price_1d_vwap, "Daily VWAP")
-
-is_new_day_any_tf = timeframe.change('D') and barstate.isconfirmed
-if (is_new_day_any_tf or is_daily_bar)
-    if not na(price_weekly_vwap)
-        utils.log_level(log_non_daily_csv, "All", 0, 0, "RVW", "W", price_weekly_vwap, "Weekly VWAP")
-    if not na(price_monthly_vwap)
-        utils.log_level(log_non_daily_csv, "All", 0, 0, "RVW", "M", price_monthly_vwap, "Monthly VWAP")
-    if not na(price_quarterly_vwap)
-        utils.log_level(log_non_daily_csv, "All", 0, 0, "RVW", "Q", price_quarterly_vwap, "Quarterly VWAP")
-    if not na(price_yearly_vwap)
-        utils.log_level(log_non_daily_csv, "All", 0, 0, "RVW", "Y", price_yearly_vwap, "Yearly VWAP")
-
-// KERYX WEBHOOK — live RVW level alerts (batched key:value, the shape Keryx parses).
-// Centerline + the +1σ band per VWAP; Keryx mirrors the −1σ by reflection (2·CL − upper).
-// Daily σ is the lib's raw stdev; W/M/Q/Y σ divides out the display band multiplier so the
-// emitted band is always exactly 1σ regardless of the on-chart multiplier input.
-// One W/M/Q/Y segment: centerline + a true-1σ +band (display multiplier divided out).
-// na centerline/band/mult → empty string (skip that VWAP). Daily stays inline below —
-// it has no multiplier divide and emits unconditionally off price_1d_vwap.
 rvw_seg(string key, float vwap, float upper1, float mult) =>
     na(vwap) or na(upper1) or na(mult) ? "" : "|" + key + ":" + str.tostring(vwap) + "|" + key + "_u1:" + str.tostring(vwap + (upper1 - vwap) / mult)
-if is_5m_timeframe and barstate.isconfirmed and not na(price_1d_vwap)
-    rvwMsg = "RVW|" + syminfo.ticker
-    rvwMsg += "|rvw_d:" + str.tostring(price_1d_vwap)
-    rvwMsg += "|rvw_d_u1:" + str.tostring(price_1d_vwap + dev_sd_1d)
+
+rvw_payload() =>
+    m = "RVW|" + syminfo.ticker
+    m += "|rvw_d:" + str.tostring(price_1d_vwap)
+    m += "|rvw_d_u1:" + str.tostring(price_1d_vwap + dev_sd_1d)
     if not na(alt_vwap_feed) and not na(alt_upper1_feed)
-        rvwMsg += "|rvw_dalt:" + str.tostring(alt_vwap_feed)
-        rvwMsg += "|rvw_dalt_u1:" + str.tostring(alt_upper1_feed)
-    rvwMsg += rvw_seg("rvw_w", price_weekly_vwap, weekly_vwap_upper1, band_mult_safe)
-    rvwMsg += rvw_seg("rvw_m", price_monthly_vwap, monthly_vwap_upper1_sec, band_mult_safe)
-    rvwMsg += rvw_seg("rvw_q", price_quarterly_vwap, quarterly_vwap_upper1_sec, band_mult_safe)
-    rvwMsg += rvw_seg("rvw_y", price_yearly_vwap, yearly_vwap_upper1_sec, band_mult_safe)
-    alert(rvwMsg, alert.freq_once_per_bar)
+        m += "|rvw_dalt:" + str.tostring(alt_vwap_feed)
+        m += "|rvw_dalt_u1:" + str.tostring(alt_upper1_feed)
+    m += rvw_seg("rvw_w", price_weekly_vwap, weekly_vwap_upper1, band_mult_safe)
+    m += rvw_seg("rvw_m", price_monthly_vwap, monthly_vwap_upper1_sec, band_mult_safe)
+    m += rvw_seg("rvw_q", price_quarterly_vwap, quarterly_vwap_upper1_sec, band_mult_safe)
+    m += rvw_seg("rvw_y", price_yearly_vwap, yearly_vwap_upper1_sec, band_mult_safe)
+    // Bare trailing chart TF (no "key:" prefix) — _parse_level_alert skips colon-less
+    // tokens, so this is inert to the level parser while giving coverage its TF.
+    m += "|" + timeframe.period
+    m
+
+// Log every other bar on a 5m chart (~10m), every bar on other TFs — on higher TFs
+// the natural cadence already meets or exceeds 10m, so bar_index % 2 would over-thin.
+log_this_bar = is_5m_timeframe ? (bar_index % 2 == 0) : true
+if barstate.isconfirmed and not na(price_1d_vwap)
+    rvwMsg = rvw_payload()
+    if is_5m_timeframe
+        alert(rvwMsg, alert.freq_once_per_bar)
+    if log_this_bar
+        utils.log_trade_alert(use_csv_logging, "All", 0, 0, rvwMsg, time_close)
 
 // (VWAP/σ proximity "approaching" alerts moved to Keryx's native level-cross
 // notifications — this indicator now only emits the RVW level feed above.)

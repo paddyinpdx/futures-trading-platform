@@ -515,7 +515,7 @@ if is_rth and (timeframe.isseconds or timeframe.isminutes)
                         array.set(gapLabels, i, label(na))
                     // Fire gap_filled alert (realtime only)
                     if barstate.isrealtime
-                        alert("KDL|" + syminfo.ticker + "|event:gap_filled|gapdir:" + dir + "|gapfill:" + str.tostring(fill_price, "#.##"), alert.freq_once_per_bar)
+                        alert("KDL|" + syminfo.ticker + "|event:gap_filled|gapdir:" + dir + "|gapfill:" + str.tostring(fill_price, "#.##") + "|" + timeframe.period, alert.freq_once_per_bar)
 
     // === GAP LABEL REPOSITIONING ===
     if array.size(gapLabels) > 0
@@ -1204,13 +1204,6 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
 if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_on and is_rth_alert_time and not rthLevelsSent and not na(rth.settlement)
     rthLevelsSent := true
 
-    // CSV Logging for backfill — RTH levels use rth (current day, just closed)
-    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "prior_rth_close", nz(rth.close_final, 0), "Prior RTH Close")
-    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "settlement", nz(rth.settlement, 0), "Settlement")
-    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "prior_rth_high", nz(rth.high_final, 0), "Prior RTH High")
-    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "prior_rth_low", nz(rth.low_final, 0), "Prior RTH Low")
-    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "prior_halfback", nz(rth.hb_final, 0), "Prior Halfback")
-
     // Webhook alert — batched RTH structural levels (Keryx parses the key:value pairs)
     rthMsg = "KDL|" + syminfo.ticker
     rthMsg += "|prior_rth_close:" + str.tostring(nz(rth.close_final, 0))
@@ -1218,15 +1211,18 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
     rthMsg += "|prior_rth_high:" + str.tostring(nz(rth.high_final, 0))
     rthMsg += "|prior_rth_low:" + str.tostring(nz(rth.low_final, 0))
     rthMsg += "|prior_halfback:" + str.tostring(nz(rth.hb_final, 0))
+    // Bare trailing chart TF (no "key:" prefix) — _parse_level_alert skips colon-less tokens,
+    // so this is inert to the level parser while giving coverage its (ticker, source, tf) key.
+    rthMsg += "|" + timeframe.period
     alert(rthMsg, alert.freq_once_per_bar)
+
+    // The CSV logs the SAME payload the webhook sends, so backfill replays it through
+    // the live parser. One line per emission, not one per level.
+    utils.log_trade_alert(use_csv_logging, "All", 0, 0, rthMsg, time_close)
 
 // ON Levels + Gap — sent at first confirmed RTH bar (~6:35 AM PT next morning)
 if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_rth and not onLevelsSent
     onLevelsSent := true
-
-    // CSV Logging for backfill — ON levels only (RTH levels now logged at 15:00 PT above)
-    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "on_high", nz(on.high_curr, 0), "ON High")
-    utils.log_level(use_csv_logging, "All", 0, 0, "KDL", "on_low", nz(on.low_curr, 0), "ON Low")
 
     // Webhook alert — batched ON session levels (+ gap data when today gapped)
     onMsg = "KDL|" + syminfo.ticker
@@ -1236,7 +1232,12 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
         onMsg += "|gap:" + str.tostring(todayGapDistance, "#.##")
         onMsg += "|gapfill:" + str.tostring(todayGapFillPrice, "#.##")
         onMsg += "|gapdir:" + todayGapDirection
+    onMsg += "|" + timeframe.period
     alert(onMsg, alert.freq_once_per_bar)
+
+    // Gap fields ride the same line, so backfill now recovers gaps too — the old
+    // per-level CSV never emitted them.
+    utils.log_trade_alert(use_csv_logging, "All", 0, 0, onMsg, time_close)
 
 // Key-level proximity is delegated to Keryx (from the KDL level webhooks above); the
 // old in-Pine "approaching …" TTS alerts were removed.

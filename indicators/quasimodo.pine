@@ -195,8 +195,11 @@ f_json(level, head, base, headExt, trig, sub, retr, volR, volSpk) =>
 
 f_alert(tvid, dir, label, sub, level, head, base, headExt, trig, retr, volR, volSpk) =>
     j   = f_json(level, head, base, headExt, trig, sub, retr, volR, volSpk)
+    // Chart TF sits BEFORE the JSON blob — Keryx's _pop_trailing_json requires the blob to be
+    // the final pipe field.
     msg = "QM|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + label + "|" +
-         str.tostring(open) + "|" + str.tostring(high) + "|" + str.tostring(low) + "|" + str.tostring(close) + "|" + j
+         str.tostring(open) + "|" + str.tostring(high) + "|" + str.tostring(low) + "|" + str.tostring(close) +
+         "|" + timeframe.period + "|" + j
     alert(msg, alert.freq_once_per_bar_close)
 
 gauge_close_str(utils.ClosedTrade ct) =>

@@ -218,8 +218,11 @@ f_json(level, pen, reclaim, vr, atrv, rw, sub, cmode, term) =>
 
 f_alert(tvid, dir, label, sub, level, pen, reclaim, term) =>
     j   = f_json(level, pen, reclaim, volRatio, atr, rangeWidth, sub, 'recovery_close', term)
+    // Chart TF sits BEFORE the JSON blob — Keryx's _pop_trailing_json requires the blob to be
+    // the final pipe field. Distinct from the detecting TF carried inside the JSON.
     msg = "WYCKSWP|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + label + "|" +
-         str.tostring(open) + "|" + str.tostring(high) + "|" + str.tostring(low) + "|" + str.tostring(close) + "|" + j
+         str.tostring(open) + "|" + str.tostring(high) + "|" + str.tostring(low) + "|" + str.tostring(close) +
+         "|" + timeframe.period + "|" + j
     alert(msg, alert.freq_once_per_bar)
 
 // HTF alert — carries the detecting timeframe's OHLC + level (not the chart bar's).
@@ -232,7 +235,8 @@ f_fire_htf(tf, dir, label, sub, level, pen, vr, term, o, h, l, c) =>
          ',"vol_ratio":' + (na(vr) ? 'null' : str.tostring(vr, '#.##')) + ',"subtype":"' + sub +
          '","confirm_mode":"recovery_close","terminal":' + (term ? 'true' : 'false') + ',"gated":false,"tf":"' + tf + '"' + pushFld + '}'
     msg = "WYCKSWP|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + label + "|" +
-         str.tostring(o) + "|" + str.tostring(h) + "|" + str.tostring(l) + "|" + str.tostring(c) + "|" + j
+         str.tostring(o) + "|" + str.tostring(h) + "|" + str.tostring(l) + "|" + str.tostring(c) +
+         "|" + timeframe.period + "|" + j
     alert(msg, alert.freq_once_per_bar)
 
 gauge_close_str(utils.ClosedTrade ct) =>

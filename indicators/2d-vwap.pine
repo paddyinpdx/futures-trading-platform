@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB 2-Day VWAP", overlay=true, max_bars_back=0)
 import liquid-trader/UtilityLibrary/5 as util
-import paddyinpdx/PBUtilsLib/50 as pb_utils
+import paddyinpdx/PBUtilsLib/114 as pb_utils
 
 // ---------------------------------------------------- SETTINGS ---------------------------------------------------- {
 
@@ -103,23 +103,25 @@ if not na(vwapLabel) and not na(vwap2d)
 // }
 
 // ============================================================================
-// KERYX CSV BACKFILL (any timeframe)
+// KERYX WEBHOOK + CSV BACKFILL — one payload, one parser.
 // ============================================================================
-// Log every other bar (~10m on 5m chart) to extend CSV history depth.
-// Live alerts (below) still fire every 5m bar.
-// Log every other bar on 5m chart (~10m intervals), every bar on other TFs.
-// On higher TFs the natural cadence already matches/exceeds 10m, so bar_index % 2
-// would over-thin. Export from 10m chart to get 2x the chart history at 10m cadence.
+// SOURCE|ticker|price|chartTF, the shape _parse_2dvw_alert expects. The alert() is
+// what feeds the live levels table (and is what makes TradingView offer the "Any
+// alert() function call" option in the dialog); the CSV logs the SAME string so a
+// backfill replays it through the live parser rather than a divergent CSV format.
+// The trailing chart TF keys coverage on (ticker, source, chart TF), so an alert
+// accidentally created on the wrong chart period surfaces as its own row instead
+// of masquerading as a dead 5m feed.
+//
+// Log every other bar on a 5m chart (~10m), every bar on other TFs — on higher TFs
+// the natural cadence already meets or exceeds 10m, so bar_index % 2 would over-thin.
 log_this_bar = is_5m_timeframe ? (bar_index % 2 == 0) : true
-if barstate.isconfirmed and log_this_bar and not na(vwap2d) and vwap2d > 0
-    pb_utils.log_level(use_csv_logging, "All", 0, 0, "2DVW", "2D", vwap2d, "2-Day VWAP")
-
-// KERYX WEBHOOK — live 2DVW level alert every 5m bar (SOURCE|ticker|price, the shape
-// _parse_2dvw_alert expects). Mirrors rolling-vwap / moving-averages: the log_level above
-// is backfill-CSV only; THIS alert() is what feeds the live levels table. Its presence is
-// also what makes TradingView offer the "Any alert() function call" option in the dialog.
-if is_5m_timeframe and barstate.isconfirmed and not na(vwap2d) and vwap2d > 0
-    alert("2DVW|" + syminfo.ticker + "|" + str.tostring(vwap2d), alert.freq_once_per_bar)
+if barstate.isconfirmed and not na(vwap2d) and vwap2d > 0
+    vwapMsg = "2DVW|" + syminfo.ticker + "|" + str.tostring(vwap2d) + "|" + timeframe.period
+    if is_5m_timeframe
+        alert(vwapMsg, alert.freq_once_per_bar)
+    if log_this_bar
+        pb_utils.log_trade_alert(use_csv_logging, "All", 0, 0, vwapMsg, time_close)
 
 // (2-Day VWAP proximity "approaching" alert moved to Keryx's native level-cross
 // notifications — this indicator emits the live 2DVW level feed via the alert() above.)
