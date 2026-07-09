@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB Pivot Tracker", overlay=true, max_lines_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/81 as utils
+import paddyinpdx/PBUtilsLib/114 as utils
 import algotraderdev/polylineplus/1 as pp
 
 // === UDT DEFINITION ===
@@ -42,14 +42,29 @@ type HCand
     float delta   = na    // pole length (origin→anchor), always stored > 0
     float htop    = na    // running arch extreme since arm (the h's right-leg high/low)
     int   htop_t  = na    // time of the current arch apex (debug visual)
+    int   htop_bar = na   // bar of the current arch apex — arch age = bar_index - htop_bar (gates "possible")
     int   origin_bar = na // bar the pole origin was learned (for staleness diagnosis)
     int   origin_t = na   // time of the pole-origin pivot (debug visual)
     int   anchor_bar = na // true anchor pivot bar = bar 0 of the detection window
     int   dbg_id  = na    // per-candidate id shared by its pole/anchor/arch/H labels + logs
     label pole_lbl   = na // debug label refs, kept so a failed setup can be recolored
     label anchor_lbl = na
+    line  anchor_conn = na // dotted connector from the offset anchor label back to its candle
     bool  fb_watch = false // in the failed-break watch: a deep (0.62) pullback fired "possible"; htop is frozen, watching for a 0.50 reclaim
     int   fb_bar   = na    // bar the failed-break watch started (window countdown)
+    bool  apex_broke = false // fired the "close beyond a confirmed apex" heads-up once for this arch epoch
+    line  ov_cap  = na     // live overlay: cap-ceiling line (the max valid apex)
+    line  ov_trig = na     // live overlay: current trigger line (r62 possible / r50 reclaim)
+    label ov_apex = na     // live overlay: marker at the running apex
+    label ov_hud  = na     // live overlay: apex/cap/trigger readout
+
+// One row of the h-debug event log (last 30 detector events, newest first).
+type HEv
+    int    t             // bar time of the event
+    color  col           // row color = outcome (arm/possible/fire/reject/drop)
+    string tag           // direction + TF, e.g. "▲5" / "▼15"
+    string ev            // event + id, e.g. "ARM 739" / "✕cap 741" / "FIRE 738"
+    string det           // the deciding metric (pole pts / arch ratio / bars…)
 
 // === INPUTS ===
 lookback = input.int(4, title="Lookback Period", minval=1, group="Chart TF Pivot Detection")
@@ -145,26 +160,30 @@ h_grp = "h-Reversal (HREV)"
 h_show    = input.bool(true,  "Show h labels",          group=h_grp)
 h_alert   = input.bool(true,  "Fire h alerts",          group=h_grp)
 h_push    = input.bool(true,  "Push h alerts (|P1)",    group=h_grp, tooltip="Append |P1 so Keryx pushes HREV. Off = TTS-only. (5m 3HL stays TTS-only by convention, but the h is rarer / higher-conviction, so push defaults on.)")
+h_tf15 = input.bool(true, "Also scan 15m", group=h_grp, inline="htf", tooltip="From a chart BELOW a given TF, also detect + fire h's on 15m / 30m / 1H (labeled H15 / H30 / H60), mirroring the 3HL multi-TF fan-out. Each scans only when it is above the chart TF (the chart TF itself is the native path with full debug visuals). Run on 5m to cover all three.")
+h_tf30 = input.bool(true, "30m", group=h_grp, inline="htf")
+h_tf60 = input.bool(true, "1H",  group=h_grp, inline="htf")
 h_pole_tf = input.string("15", "Pivot-Marker TF",     group=h_grp, options=["15","30","60"], tooltip="Timeframe for the reference pivot markers ('{n} min pivot' tags — debug overlay only). The pole origin is now a rolling swing extreme (Pole Window), not these pivots.")
 h_pole_lb = input.int(4,       "Pivot-Marker Lookback", group=h_grp, minval=1, tooltip="Lookback/lookahead for the reference-overlay pivots on the Marker TF (debug visual only — no longer the pole origin).")
 h_pole_win = input.int(30,     "Pole Window (bars)",   group=h_grp, minval=2, tooltip="Pole origin = the highest high / lowest low over this many chart bars (a rolling swing extreme, available immediately). Replaces the confirmed-HTF-pivot origin, which lagged ~1h and missed the tops of fast drops. Long enough to reach the top of a typical drop; too long picks up unrelated old highs.")
 h_align_htf = input.bool(false, "Origin on HTF Pivot",  group=h_grp, tooltip="Require the pole ORIGIN to sit on a Pivot-Marker-TF pivot instead of the rolling swing extreme. ON: origin = the most-extreme HTF pivot (highest high / lowest low) within the Pole Window, so 'pole N' coincides with a '{n} min pivot' tag. Trade-off: HTF pivots confirm ~lookback bars late, so on a fast drop the origin can lag the true top; if no qualifying HTF pivot is in the window, no pole arms. OFF (default) = rolling extreme, no lag.")
-h_pole_min_mnq = input.float(150.0, "Min Pole (MNQ pts)", group=h_grp, tooltip="Minimum POLE length — move from the pole-origin pivot to the anchor (MNQ points; auto-scaled ~0.3x for MES). The 'strong trend' gate.")
+h_pole_min_mnq = input.float(150.0, "Min Pole (MNQ @1H, pts)", group=h_grp, tooltip="Minimum POLE length — move from the pole-origin pivot to the anchor. Expressed as an MNQ @1H reference: auto-scaled ~0.3x for MES AND by √(chart TF / 1H) since a pole is a trend leg (magnitude ~ σ·√time). On the 5m chart that lands ~13 MES / 43 MNQ; the raw 150 was a 1H-sized floor mis-applied at 5m, which rejected normal 5m h's. The 'strong trend' gate.")
 h_pole_max_age = input.int(36, "Max Pole-Origin Age (bars)", group=h_grp, minval=1, tooltip="The pole origin must have formed within this many chart bars, else the pole is stale: an old faraway pivot makes Min-Pole toothless (a huge delta clears 250 with no real recent leg) — the cause of poles that don't look 250pt. Tune from the poleAge value in the h logs.")
 h_undul_max = input.int(2, "Max Pole Undulations", group=h_grp, minval=1, tooltip="Reject the pole if it has THIS MANY (or more) significant counter-retraces between the pole START and the anchor — a wavy 'up and down' pole isn't a clean strong leg. Set very high to disable. Counted over the whole pole (origin→anchor) off the chart-TF undulation pivots, NOT the coarse 15m markers.")
 h_undul_frac = input.float(0.62, "Undulation Retrace (frac of leg)", group=h_grp, minval=0.2, maxval=1.0, step=0.02, tooltip="A counter-move (a bounce up in a down-pole) that gives back at least this fraction of the preceding trend-leg counts as one undulation. Default 0.62.")
+h_undul_min_mnq = input.float(0.0, "Min Undulation Move (MNQ @1H, pts)", group=h_grp, minval=0.0, tooltip="A counter-retrace must ALSO give back at least this many points (in addition to the fraction above) to count as an undulation — an absolute floor that filters sub-threshold noise. Expressed as an MNQ @1H reference: auto-scaled ~0.3x for MES AND by √(chart TF / 1H), exactly like Min Pole. Without it the 2-bar undulation pivots are pure noise with no magnitude gate, so 'wavy' rejected differently on MES vs MNQ even when the pole looked equally straight. 0 (default) = fraction-only (original behavior); raise it to make one undulation mean the same dollar wiggle on both tickers. Tune from the undul=/n= values in the h logs.")
 h_undul_lb = input.int(2, "Undulation Pivot Lookback", group=h_grp, minval=1, tooltip="Left/right strength for the CHART-TF (5m) pivots the undulation check reads. The 15m Pivot-Marker pivots (lookback 4) are far too sparse — a pole holds 0-1 of them, so nothing to count. These finer 5m pivots capture the intra-pole wiggles you see. Lower = more sensitive (catches smaller swings); raise to only count larger undulations.")
 h_arch_max = input.float(0.5, "Max Arch (frac of pole)", group=h_grp, minval=0.1, maxval=0.95, step=0.05, tooltip="The ARCH (the h's hump / right leg) may rise at most this fraction of the pole, measured at ANY point up to confirmation. Higher = the move recovered too far = not an h → drop.")
-h_confirm_bars = input.int(5, "Min Arch Age (bars)", group=h_grp, minval=1, tooltip="The arch must be at least this many bars past the anchor before a close-based confirm can fire — gives the bounce time to actually form.")
+h_confirm_bars = input.int(5, "Min Arch Age (bars)", group=h_grp, minval=1, tooltip="The arch APEX (top of the hump) must be at least this many bars old before a 'possible' can fire — measured from the apex, not the anchor. Because the apex is a running extreme, each new high/low resets the age to 0, so the bounce must peak and hold this many bars before a 0.62 pullback counts. Prevents 'possible' firing on a same-bar spike-and-reject or a fresh apex right after arm (the arch hasn't formed yet).")
 h_poss_frac = input.float(0.62, "Possible-h Retrace (frac of arch)", group=h_grp, minval=0.1, maxval=1.0, step=0.02, tooltip="A 5m close past this retracement of the ARCH (from the apex toward the anchor) fires the 'possible h' heads-up AND starts the failed-break watch. Deep pullback, default 0.62 (a fib level). Sensitive by design.")
 h_bo_frac = input.float(0.5, "Failed-Break Reclaim (frac of arch)", group=h_grp, minval=0.1, maxval=1.0, step=0.02, tooltip="After the 0.62 pullback, a 5m close back ABOVE this retracement level (0.50 = the apex→anchor midpoint) within the Failed-Break Window CONFIRMS the h (the pullback failed / price reclaimed). No reclaim in time = trend continuing, pole kept for another arch.")
 h_fb_bars = input.int(6, "Failed-Break Window (bars)", group=h_grp, minval=1, tooltip="Bars after the 0.62 'possible' pullback within which price must reclaim the Failed-Break Reclaim level to confirm. Past this with no reclaim, the trend is deemed to be continuing: the pole stays intact and the arch resets to watch for another bounce.")
 h_spring_mnq = input.float(20.0, "Spring Undercut (MNQ pts)", group=h_grp, minval=0.0, tooltip="How far the confirming retest may dip BELOW the anchor (above, for bear) and still count as a double-bottom / spring confirm rather than a pole extension. Only an undercut BEYOND this re-anchors (true continuation — pole was longer). MNQ points, auto-scaled ~0.3x for MES. The 7.75pt base wiggle that used to move the anchor to a later candle sits well inside this.")
 h_max_bars = input.int(20,    "Detection Window (bars)", group=h_grp, minval=2, tooltip="The arch must form AND confirm within this many bars of the ANCHOR — anchor is bar 0, detection stops after bar 20. Past the window the candidate is dropped. Measured from the true anchor pivot bar, not its confirmation bar.")
 h_log     = input.bool(false, "h Logging",             group=h_grp, tooltip="Dense Pine logs (Logs tab) — every arm / drop / skip / fire with the full pole/arch/anchor/confirm detail. On while tuning.")
-h_debug   = input.bool(false, "h Debug Visuals",       group=h_grp, tooltip="On each fired H, draw a right-pointing 'pole' label at the pole-origin pivot and an 'arch' label at the arch apex, so you can verify the detector's read of the setup.")
-h_table_show = input.bool(false, "h Stats Table",      group=h_grp, tooltip="Top-right table: bull/bear confirmed-h counts + timestamps of the last 30 fires. Independent of Debug Visuals — handy for watching how a tweak moves the counts.")
-h_pole_min = h_pole_min_mnq * run_ticker_scale
+h_debug   = input.bool(false, "h Debug Visuals",       group=h_grp, tooltip="Pole/anchor/arch labels on each candidate, the ✕ reject marks, AND a top-right event log of the last 30 detector events (arm / possible / fire / ✕cap / drop) with dir·TF, id and the deciding metric — so you can trace exactly how each H was detected or rejected. Supersedes the h Stats Table while on.")
+h_overlay = input.bool(true,  "h Live Candidate Overlay", group=h_grp, tooltip="While h Debug Visuals is on, every ACTIVE (armed, not-yet-fired) candidate draws its live state each bar: a dashed cap-ceiling line (the max valid apex), the current trigger line (r62 for the possible, r50 for the reclaim once watching), an apex ◆ marker, and a readout of those prices. Answers 'why isn't a possible firing?' by eye — apex vs cap, price vs the r62 line. Deleted the moment the candidate fires or drops.")
+h_table_show = input.bool(false, "h Stats Table",      group=h_grp, tooltip="Top-right table: bull/bear confirmed-h counts (over the last 30) + timestamp AND detecting TF of each fire, across ALL enabled TFs (native chart TF + 15/30/60). Independent of Debug Visuals — handy for watching how a tweak moves the counts and which TFs fire.")
 h_spring_max = h_spring_mnq * run_ticker_scale
 
 // Debug — kept last so the group sits at the bottom of the settings panel.
@@ -217,11 +236,13 @@ var int   last_origin_low_bar = na
 var int   last_origin_high_t = na
 var int   last_origin_low_t = na
 var array<int> h_seq = array.new<int>(1, 0)
-var int h_bull_count = 0
-var int h_bear_count = 0
-var array<int>  h_hist_t    = array.new<int>()   // fire times of the last 30 confirmed h's
-var array<bool> h_hist_bull = array.new<bool>()  // direction of each
-var table h_table = table.new(position.top_right, 2, 32, border_width=1)
+var color h_dbg_barcol = na                    // debug candle tint: teal = possible / apex-break fired, lime = confirm fired (h_debug only)
+var array<int>    h_hist_t    = array.new<int>()     // fire times of the last 30 confirmed h's (all TFs)
+var array<bool>   h_hist_bull = array.new<bool>()    // direction of each
+var array<string> h_hist_tf   = array.new<string>()  // detecting TF of each (native chart TF or 15/30/60)
+var table h_table = table.new(position.top_right, 3, 32, border_width=1)
+var array<HEv> h_evs = array.new<HEv>()   // last 30 HREV detector events for the h-debug log (newest at index 0)
+var table h_evtbl = table.new(position.top_right, 4, 31, border_width=1)
 var array<int>   h_piv_t    = array.new<int>()   // recent HTF pivots (time / price / is-high / bar) for pole-straightness + HTF-align
 var array<float> h_piv_px   = array.new<float>()
 var array<bool>  h_piv_ishi = array.new<bool>()
@@ -408,20 +429,17 @@ create_pivot(price, bar_idx, timestamp, is_high, is_weekly) =>
 
 // Update all pivot visuals
 update_pivot_visuals() =>
-    time_offset = timeframe.in_seconds() * 1000 * 2
-
-    if array.size(pivots) > 0
-        for i = 0 to array.size(pivots) - 1
+    right_x = time + timeframe.in_seconds() * 1000 * 2   // loop-invariant right edge
+    n = array.size(pivots)
+    if n > 0
+        for i = 0 to n - 1
             pivot = array.get(pivots, i)
-            
-            // Update line endpoint
+
             if not na(pivot.pivot_line)
-                line.set_xy2(pivot.pivot_line, time + time_offset, pivot.price)
-            
-            // Update label position and text
+                line.set_xy2(pivot.pivot_line, right_x, pivot.price)
+
             if not na(pivot.pivot_label)
-                // log(str.format("Updating label for pivot.price {0}, is_high {1}, is_target {2}", str.tostring(pivot.price, format.mintick), pivot.is_high, pivot.is_target))
-                label.set_xy(pivot.pivot_label, time + time_offset, pivot.price)
+                label.set_xy(pivot.pivot_label, right_x, pivot.price)
                 label.set_text(pivot.pivot_label, get_label_text(pivot))
 
             if pivot.is_swept
@@ -599,13 +617,14 @@ f_run_side(array<float> runP, array<int> runB, bool latch, bool active, float px
 // f_fire_run's shape: HREV|TVID|TICKER|DIR|LABEL|PRICE|TF[|P1]. Keryx speaks LABEL
 // verbatim (prepending direction). Diagnostic geometry rides the on-chart label
 // tooltip + TV logs, not the payload, so Keryx parsing stays identical to 3HL.
-f_fire_h(bool is_bull, float conf_px, bool possible) =>
+f_fire_h(bool is_bull, float conf_px, int stage, string tf) =>
     tvid = utils.generate_tvid()
     dir = is_bull ? "bullish" : "bearish"
     kind = is_bull ? "H pattern" : "inverted H pattern"
-    lbl = possible ? "possible " + kind + " forming" : kind + " confirmed"
+    side = is_bull ? "above" : "below"
+    lbl = stage == 0 ? "possible " + kind + " forming" : stage == 1 ? kind + " confirmed" : "possible " + kind + " may have confirmed due to a close " + side + " the apex"
     push = h_push ? "|P1" : ""
-    msg = "HREV|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(conf_px) + "|5" + push
+    msg = "HREV|" + tvid + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(conf_px) + "|" + tf + push
     alert(msg, alert.freq_all)
 
 // Recolor a failed candidate's debug labels to inverted (white box, solid direction-color
@@ -620,6 +639,8 @@ f_h_fail_style(HCand c) =>
         if not na(c.anchor_lbl)
             label.set_color(c.anchor_lbl, bg)
             label.set_textcolor(c.anchor_lbl, tc)
+        if not na(c.anchor_conn)
+            line.set_color(c.anchor_conn, bg)
         if not na(c.htop_t)
             label.new(c.htop_t, c.htop, "arch " + str.tostring(c.dbg_id), xloc=xloc.bar_time, style=label.style_label_left, color=bg, textcolor=tc, size=size.small)
 
@@ -646,22 +667,25 @@ f_extreme_htf_piv(bool want_high, int min_t) =>
 // h_undul_max. Reads the dense CHART-TF undulation pivots (h_upiv_*), NOT the sparse 15m markers.
 // Walks pivots in time order, merging consecutive same-side pivots to the extreme. Returns
 // [undul, nspan] — nspan = pivots found inside the span (0 ⇒ nothing to judge; logged for tuning).
-f_pole_undulations(int o_t, int a_t, float o_price, bool is_bull) =>
+f_pole_undulations(int o_t, int a_t, float o_price, bool is_bull, array<int> upiv_t, array<float> upiv_px, array<bool> upiv_ishi) =>
     s = is_bull ? 1.0 : -1.0
+    // Absolute counter-move floor (root × √TF, same scaling as pmin) so a retrace must clear a
+    // real point size, not just a fraction of a tiny leg — keeps "wavy" symmetric across tickers.
+    umin = h_undul_min_mnq * run_ticker_scale * math.sqrt(timeframe.in_seconds() / 3600.0)
     float ref_ext  = o_price   // running trend extreme (origin is the pole start)
     float ref_cnt  = na        // counter extreme since the last trend leg
     float last_leg = na        // size of the last trend-leg the retrace is measured against
     int   undul    = 0
     int   nspan    = 0
     bool  counted  = false
-    n = array.size(h_upiv_t)
+    n = array.size(upiv_t)
     if n > 0
         for i = 0 to n - 1
-            pt = array.get(h_upiv_t, i)
+            pt = array.get(upiv_t, i)
             if pt > o_t and pt < a_t
                 nspan += 1
-                px   = array.get(h_upiv_px, i)
-                ishi = array.get(h_upiv_ishi, i)
+                px   = array.get(upiv_px, i)
+                ishi = array.get(upiv_ishi, i)
                 is_trend = is_bull ? not ishi : ishi
                 if is_trend
                     base = na(ref_cnt) ? o_price : ref_cnt
@@ -673,7 +697,7 @@ f_pole_undulations(int o_t, int a_t, float o_price, bool is_bull) =>
                     ref_cnt := na(ref_cnt) ? px : (s * px > s * ref_cnt ? px : ref_cnt)
                     if not counted and not na(last_leg) and last_leg > 0
                         retr = s * (ref_cnt - ref_ext)
-                        if retr >= h_undul_frac * last_leg
+                        if retr >= h_undul_frac * last_leg and retr >= umin
                             undul   += 1
                             counted := true
     [undul, nspan]
@@ -686,47 +710,71 @@ f_pole_undulations(int o_t, int a_t, float o_price, bool is_bull) =>
 // "possible" and starts a failed-break watch (apex frozen); a close back above the 0.50 midpoint
 // within h_fb_bars CONFIRMS (failed break). No reclaim in time = trend continuing, pole kept, arch
 // resets for another bounce. UDTs are refs.
-process_h(HCand c, bool is_bull, float anchor_piv, int piv_t, float origin_now, float ext_init, int origin_bar, int origin_t) =>
+// PURE detector — no drawing / no alert / no f_h_fail_style (so it is safe to run inside
+// request.security for the higher TFs). Mutates its HCand and returns an event record the
+// caller acts on: [evA, evB, firePx, reason]. evA = active-block event (2 possible, 3 confirm,
+// 5 re-anchor, 6 fail/drop); evB = arm-block event (1 arm, 4 no-arm); firePx = close at
+// possible/confirm; reason = short no-arm code. Both evA and evB can be non-zero on one bar
+// (a drop that same-bar re-arms). Undulation pivots come in as params (chart arrays natively,
+// or the per-TF security arrays).
+process_h(HCand c, bool is_bull, float anchor_piv, int piv_t, float origin_now, float ext_init, int ext_bar, int ext_t, int origin_bar, int origin_t, array<int> upiv_t, array<float> upiv_px, array<bool> upiv_ishi, array<int> seq) =>
     s = is_bull ? 1.0 : -1.0
-    dcol = color.new(is_bull ? color.green : color.red, 20)
-    justFired = false
+    // Min-pole is √TF-scaled off THIS context's timeframe: chart TF for the native call, the
+    // requested HTF inside request.security — so a 15m scan uses the 15m floor, not the chart's.
+    pmin = h_pole_min_mnq * run_ticker_scale * math.sqrt(timeframe.in_seconds() / 3600.0)
+    int    evA    = 0
+    int    evB    = 0
+    float  firePx = na
+    string reason = na
     if c.active
         if not c.fb_watch
             // WATCHING-ARCH: track the apex (running high/low extreme since the anchor).
+            // Snapshot the apex + its age BEFORE the running-extreme update, so a close that breaks
+            // the old (settled) apex can be judged against it — the update below would erase it.
+            prev_apex = c.htop
+            prev_age  = na(c.htop_bar) ? 0 : bar_index - c.htop_bar
             hi = is_bull ? high : low
             if na(c.htop) or s * hi > s * c.htop
                 c.htop := hi
                 c.htop_t := time
+                c.htop_bar := bar_index
             arch = s * (c.htop - c.anchor)
             // Re-anchor on a significant lower low (bull) / higher high (bear): the pole was longer.
             // The gate runs AGAIN here over the GROWN span — a candidate that armed clean on a short
             // pole must not extend straight through chop. Too wavy now → drop, don't re-anchor.
             if not na(anchor_piv) and s * (anchor_piv - c.anchor) < -h_spring_max
-                [reund, reund_n] = f_pole_undulations(c.origin_t, piv_t, c.origin, is_bull)
+                [reund, reund_n] = f_pole_undulations(c.origin_t, piv_t, c.origin, is_bull, upiv_t, upiv_px, upiv_ishi)
                 if reund >= h_undul_max
                     if h_log
                         log.info(">>> HREV re-anchor-reject #" + str.tostring(c.dbg_id) + " " + (is_bull ? "BULL" : "BEAR") + " newanchor=" + str.tostring(anchor_piv, format.mintick) + " origin=" + str.tostring(c.origin, format.mintick) + " pole=" + str.tostring(s * (c.origin - anchor_piv), format.mintick) + " wavy-pole(undul=" + str.tostring(reund) + ">=" + str.tostring(h_undul_max) + ",n=" + str.tostring(reund_n) + ")")
-                    f_h_fail_style(c)
+                    evA := 6
                     c.active := false
                 else
                     c.anchor     := anchor_piv
                     c.anchor_bar := bar_index - lookback
                     c.delta      := s * (c.origin - anchor_piv)
-                    c.htop       := is_bull ? high[lookback] : low[lookback]
-                    c.htop_t     := time[lookback]
-                    if h_debug
-                        label.delete(c.anchor_lbl)
-                        c.anchor_lbl := label.new(piv_t, anchor_piv, "anchor " + str.tostring(c.dbg_id), xloc=xloc.bar_time, style=label.style_label_left, color=dcol, textcolor=color.white, size=size.small)
+                    c.htop       := ext_init
+                    c.htop_t     := ext_t
+                    c.htop_bar   := ext_bar
+                    c.apex_broke := false
+                    evA := 5
                     if h_log
                         log.info(">>> HREV re-anchor #" + str.tostring(c.dbg_id) + " " + (is_bull ? "BULL" : "BEAR") + " newanchor=" + str.tostring(anchor_piv, format.mintick) + " origin(reuse)=" + str.tostring(c.origin, format.mintick) + " pole=" + str.tostring(c.delta, format.mintick) + " poleAge=" + str.tostring(bar_index - c.origin_bar) + " undul=" + str.tostring(reund) + "/" + str.tostring(reund_n) + "piv")
+            // A close beyond a CONFIRMED (settled ≥ Min Arch Age) apex — the arch top gave way in the
+            // trade direction. Not a clean h, but the reversal may be playing out via breakout, so fire
+            // a distinct heads-up once; keep watching (the apex extends, a later pullback can still POSS).
+            else if not c.apex_broke and not na(prev_apex) and prev_age >= h_confirm_bars and s * close > s * prev_apex
+                c.apex_broke := true
+                evA := 8
+                firePx := close
+                if h_log
+                    log.info(">>> HREV apex-break #" + str.tostring(c.dbg_id) + " " + (is_bull ? "BULL" : "BEAR") + " close=" + str.tostring(close, format.mintick) + (is_bull ? " > apex " : " < apex ") + str.tostring(prev_apex, format.mintick) + " apexAge=" + str.tostring(prev_age) + " anchor=" + str.tostring(c.anchor, format.mintick))
             // Deep 0.62 pullback off a valid shallow arch → "possible" heads-up + start failed-break watch.
-            else if arch > 0 and arch <= h_arch_max * c.delta and bar_index - c.anchor_bar >= h_confirm_bars and s * close < s * (c.htop - s * h_poss_frac * arch)
+            else if arch > 0 and arch <= h_arch_max * c.delta and bar_index - c.htop_bar >= h_confirm_bars and s * close < s * (c.htop - s * h_poss_frac * arch)
                 c.fb_watch := true
                 c.fb_bar   := bar_index
-                if h_alert
-                    f_fire_h(is_bull, close, true)
-                if h_debug
-                    label.new(bar_index, na, "h? " + str.tostring(c.dbg_id), yloc=is_bull ? yloc.belowbar : yloc.abovebar, style=is_bull ? label.style_label_up : label.style_label_down, color=color.new(is_bull ? color.green : color.red, 80), textcolor=color.gray, size=size.tiny)
+                evA := 2
+                firePx := close
                 if h_log
                     log.info(">>> HREV possible #" + str.tostring(c.dbg_id) + " " + (is_bull ? "BULL" : "BEAR") + " anchor=" + str.tostring(c.anchor, format.mintick) + " apex=" + str.tostring(c.htop, format.mintick) + " arch=" + str.tostring(arch, format.mintick) + " r62=" + str.tostring(c.htop - s * h_poss_frac * arch, format.mintick) + " close=" + str.tostring(close, format.mintick))
         else
@@ -734,38 +782,35 @@ process_h(HCand c, bool is_bull, float anchor_piv, int piv_t, float origin_now, 
             arch = s * (c.htop - c.anchor)
             r_reclaim = c.htop - s * h_bo_frac * arch
             if s * close > s * r_reclaim
-                sfx = h_debug ? " " + str.tostring(c.dbg_id) : ""
-                if h_alert
-                    f_fire_h(is_bull, close, false)
-                if h_show
-                    label.new(bar_index, na, "H" + sfx, yloc=is_bull ? yloc.belowbar : yloc.abovebar, style=is_bull ? label.style_label_up : label.style_label_down, color=color.new(is_bull ? color.green : color.red, 55), textcolor=color.white, size=size.small, tooltip="H" + sfx + " (failed-break)  anchor " + str.tostring(c.anchor, format.mintick) + " • apex " + str.tostring(c.htop, format.mintick) + " • arch " + str.tostring(arch, format.mintick) + " • pole " + str.tostring(c.delta, format.mintick))
-                if h_debug and not na(c.htop_t)
-                    label.new(c.htop_t, c.htop, "arch" + sfx, xloc=xloc.bar_time, style=label.style_label_left, color=dcol, textcolor=color.white, size=size.small)
+                evA := 3
+                firePx := close
                 if h_log
                     log.info(">>> HREV FIRE #" + str.tostring(c.dbg_id) + " failed-break " + (is_bull ? "BULL" : "BEAR") + " anchor=" + str.tostring(c.anchor, format.mintick) + " apex=" + str.tostring(c.htop, format.mintick) + " arch=" + str.tostring(arch, format.mintick) + " reclaim=" + str.tostring(r_reclaim, format.mintick) + " close=" + str.tostring(close, format.mintick) + " watchBars=" + str.tostring(bar_index - c.fb_bar))
                 c.active := false
-                justFired := true
             else if bar_index - c.fb_bar > h_fb_bars
                 // No reclaim in time → trend continuing. Keep the pole; reset the arch for another bounce.
+                evA := 7
                 if h_log
                     log.info(">>> HREV fb-timeout #" + str.tostring(c.dbg_id) + " " + (is_bull ? "BULL" : "BEAR") + " (trend continues, pole kept) anchor=" + str.tostring(c.anchor, format.mintick) + " watchBars=" + str.tostring(bar_index - c.fb_bar))
                 c.fb_watch := false
                 c.htop     := is_bull ? high : low
                 c.htop_t   := time
+                c.htop_bar := bar_index
+                c.apex_broke := false
         if c.active and bar_index - c.anchor_bar > h_max_bars
             if h_log
                 log.info(">>> HREV drop window #" + str.tostring(c.dbg_id) + " " + (is_bull ? "BULL" : "BEAR") + " anchor=" + str.tostring(c.anchor, format.mintick) + " bars=" + str.tostring(bar_index - c.anchor_bar) + " (max " + str.tostring(h_max_bars) + ") fbWatch=" + str.tostring(c.fb_watch))
-            f_h_fail_style(c)
+            evA := 6
             c.active := false
-    if not c.active and not justFired and not na(anchor_piv) and not na(origin_now)
+    if evA != 3 and not c.active and not na(anchor_piv) and not na(origin_now)
         pole = s * (origin_now - anchor_piv)
         cap = anchor_piv + s * h_arch_max * pole
         beyond_cap = s * ext_init > s * cap
         fresh = bar_index - origin_bar <= h_pole_max_age
-        [undul, undul_n] = f_pole_undulations(origin_t, piv_t, origin_now, is_bull)
-        if pole >= h_pole_min and not beyond_cap and fresh and undul < h_undul_max
-            id = array.get(h_seq, 0) + 1
-            array.set(h_seq, 0, id)
+        [undul, undul_n] = f_pole_undulations(origin_t, piv_t, origin_now, is_bull, upiv_t, upiv_px, upiv_ishi)
+        if pole >= pmin and not beyond_cap and fresh and undul < h_undul_max
+            id = array.get(seq, 0) + 1
+            array.set(seq, 0, id)
             c.active     := true
             c.is_bull    := is_bull
             c.dbg_id     := id
@@ -775,18 +820,235 @@ process_h(HCand c, bool is_bull, float anchor_piv, int piv_t, float origin_now, 
             c.origin_bar := origin_bar
             c.origin_t   := origin_t
             c.delta      := pole
-            c.htop       := is_bull ? high[lookback] : low[lookback]
-            c.htop_t     := time[lookback]
+            c.htop       := ext_init
+            c.htop_t     := ext_t
+            c.htop_bar   := ext_bar
             c.fb_watch   := false
-            if h_debug
-                c.pole_lbl := na(origin_t) ? na : label.new(origin_t, origin_now, "pole " + str.tostring(id), xloc=xloc.bar_time, style=label.style_label_left, color=dcol, textcolor=color.white, size=size.small)
-                c.anchor_lbl := label.new(piv_t, anchor_piv, "anchor " + str.tostring(id), xloc=xloc.bar_time, style=label.style_label_left, color=dcol, textcolor=color.white, size=size.small)
+            c.apex_broke := false
+            evB := 1
             if h_log
                 log.info(">>> HREV ARM #" + str.tostring(id) + " " + (is_bull ? "BULL" : "BEAR") + " anchor=" + str.tostring(anchor_piv, format.mintick) + " anchorBar=" + str.tostring(bar_index - lookback) + " origin=" + str.tostring(origin_now, format.mintick) + " pole=" + str.tostring(pole, format.mintick) + " poleAge=" + str.tostring(bar_index - origin_bar) + " undul=" + str.tostring(undul) + "/" + str.tostring(undul_n) + "piv cap=" + str.tostring(cap, format.mintick))
-        else if h_log and pole >= h_pole_min * 0.5
-            reason = pole < h_pole_min ? "pole<min(" + str.tostring(h_pole_min) + ")" : beyond_cap ? "arch>cap-at-arm" : not fresh ? "stale(age>" + str.tostring(h_pole_max_age) + ")" : "wavy-pole(undul=" + str.tostring(undul) + ">=" + str.tostring(h_undul_max) + ",n=" + str.tostring(undul_n) + ")"
-            log.info(">>> HREV no-arm " + (is_bull ? "BULL" : "BEAR") + " anchor=" + str.tostring(anchor_piv, format.mintick) + " origin=" + str.tostring(origin_now, format.mintick) + " pole=" + str.tostring(pole, format.mintick) + " poleAge=" + str.tostring(bar_index - origin_bar) + " reason=" + reason)
-    justFired
+        else if (h_log or h_debug) and pole >= pmin * 0.5
+            reasonLog = pole < pmin ? "pole<min(" + str.tostring(pmin) + ")" : beyond_cap ? "arch>cap-at-arm" : not fresh ? "stale(age>" + str.tostring(h_pole_max_age) + ")" : "wavy-pole(undul=" + str.tostring(undul) + ">=" + str.tostring(h_undul_max) + ",n=" + str.tostring(undul_n) + ")"
+            reason := pole < pmin ? "pole<min" : beyond_cap ? "cap" : not fresh ? "stale" : "wavy"
+            evB := 4
+            if h_log
+                log.info(">>> HREV no-arm " + (is_bull ? "BULL" : "BEAR") + " anchor=" + str.tostring(anchor_piv, format.mintick) + " origin=" + str.tostring(origin_now, format.mintick) + " pole=" + str.tostring(pole, format.mintick) + " poleAge=" + str.tostring(bar_index - origin_bar) + " reason=" + reasonLog)
+    [evA, evB, firePx, reason]
+
+// Push one detector event onto the h-debug log (newest at front, capped at 30). Chart-scope
+// callers only (never inside request.security), so global-array mutation is reliable.
+f_h_ev(color col, bool is_bull, string tf, string ev, string det) =>
+    if h_debug
+        array.unshift(h_evs, HEv.new(time, col, (is_bull ? "▲" : "▼") + tf, ev, det))
+        if array.size(h_evs) > 30
+            array.pop(h_evs)
+
+// Chart-scope draw + fire for the NATIVE-TF machine, driven by process_h's event record.
+// Higher TFs run process_h drawing-free under request.security and only fire + draw a light
+// H{tf} (see the multi-TF block). evA visuals run before evB so a same-bar drop's fail-style
+// recolors the OLD candidate before a re-arm reassigns its labels; fail-style is skipped when
+// evB re-armed (its labels/dbg_id are already the new candidate's).
+f_h_draw_fire(HCand c, bool is_bull, int evA, int evB, float firePx, string reason, float anchor_piv, int piv_t, float origin_now, int origin_t, string tf, float ext_init, int ext_t) =>
+    dcol = color.new(is_bull ? color.green : color.red, 20)
+    if evA == 2
+        if h_alert
+            f_fire_h(is_bull, firePx, 0, tf)
+        if h_debug
+            label.new(bar_index, na, "h? " + str.tostring(c.dbg_id), yloc=is_bull ? yloc.belowbar : yloc.abovebar, style=is_bull ? label.style_label_up : label.style_label_down, color=color.new(is_bull ? color.green : color.red, 80), textcolor=color.gray, size=size.tiny)
+        f_h_ev(color.orange, is_bull, tf, "POSS " + str.tostring(c.dbg_id), "arch " + str.tostring((is_bull ? 1.0 : -1.0) * (c.htop - c.anchor), "#"))
+    else if evA == 3
+        sfx = h_debug ? " " + str.tostring(c.dbg_id) : ""
+        archv = (is_bull ? 1.0 : -1.0) * (c.htop - c.anchor)
+        if h_alert
+            f_fire_h(is_bull, firePx, 1, tf)
+        if h_show
+            label.new(bar_index, na, "H" + sfx, yloc=is_bull ? yloc.belowbar : yloc.abovebar, style=is_bull ? label.style_label_up : label.style_label_down, color=color.new(is_bull ? color.green : color.red, 55), textcolor=color.white, size=size.small, tooltip="H" + sfx + " (failed-break)  anchor " + str.tostring(c.anchor, format.mintick) + " • apex " + str.tostring(c.htop, format.mintick) + " • arch " + str.tostring(archv, format.mintick) + " • pole " + str.tostring(c.delta, format.mintick))
+        if h_debug and not na(c.htop_t)
+            label.new(c.htop_t, c.htop, "arch" + sfx, xloc=xloc.bar_time, style=label.style_label_left, color=dcol, textcolor=color.white, size=size.small)
+        f_h_ev(color.lime, is_bull, tf, "FIRE " + str.tostring(c.dbg_id), "arch " + str.tostring(archv, "#"))
+    else if evA == 5
+        if h_debug
+            label.delete(c.anchor_lbl)
+            line.delete(c.anchor_conn)
+            anchor_x = piv_t + 12 * timeframe.in_seconds() * 1000   // offset the label right so it doesn't stack on the opp-dir pole at this pivot
+            c.anchor_lbl := label.new(anchor_x, anchor_piv, "anchor " + str.tostring(c.dbg_id), xloc=xloc.bar_time, style=label.style_label_left, color=dcol, textcolor=color.white, size=size.small)
+            c.anchor_conn := line.new(piv_t, anchor_piv, anchor_x, anchor_piv, xloc=xloc.bar_time, color=dcol, style=line.style_dotted, width=1)
+        f_h_ev(color.aqua, is_bull, tf, "RE·A " + str.tostring(c.dbg_id), "pole " + str.tostring(c.delta, "#"))
+    else if evA == 6 and evB != 1
+        f_h_fail_style(c)
+        f_h_ev(color.gray, is_bull, tf, "DROP " + str.tostring(c.dbg_id), str.tostring(bar_index - c.anchor_bar) + "b")
+    else if evA == 7
+        f_h_ev(color.teal, is_bull, tf, "FB-TO " + str.tostring(c.dbg_id), "pole kept")
+    else if evA == 8
+        if h_alert
+            f_fire_h(is_bull, firePx, 2, tf)
+        if h_show
+            label.new(bar_index, na, "h! " + str.tostring(c.dbg_id), yloc=is_bull ? yloc.belowbar : yloc.abovebar, style=is_bull ? label.style_label_up : label.style_label_down, color=color.new(color.teal, 40), textcolor=color.white, size=size.tiny)
+        f_h_ev(color.teal, is_bull, tf, "APXBK " + str.tostring(c.dbg_id), is_bull ? "cls>apex" : "cls<apex")
+    if evB == 1
+        if h_debug
+            c.pole_lbl := na(origin_t) ? na : label.new(origin_t, origin_now, "pole " + str.tostring(c.dbg_id), xloc=xloc.bar_time, style=label.style_label_left, color=dcol, textcolor=color.white, size=size.small)
+            anchor_x = piv_t + 12 * timeframe.in_seconds() * 1000   // offset the label right so it doesn't stack on the opp-dir pole at this pivot
+            c.anchor_conn := line.new(piv_t, anchor_piv, anchor_x, anchor_piv, xloc=xloc.bar_time, color=dcol, style=line.style_dotted, width=1)
+            c.anchor_lbl := label.new(anchor_x, anchor_piv, "anchor " + str.tostring(c.dbg_id), xloc=xloc.bar_time, style=label.style_label_left, color=dcol, textcolor=color.white, size=size.small)
+        f_h_ev(color.silver, is_bull, tf, "ARM " + str.tostring(c.dbg_id), "pole " + str.tostring(c.delta, "#"))
+    else if evB == 4
+        if h_debug and not na(piv_t)
+            s = is_bull ? 1.0 : -1.0
+            pole = s * (origin_now - anchor_piv)
+            arch_pts = s * (ext_init - anchor_piv)
+            frac = pole != 0 ? arch_pts / pole : na
+            cap_price = anchor_piv + s * h_arch_max * pole
+            tcol = color.new(is_bull ? color.red : color.green, 0)
+            bcol = color.new(color.gray, 55)
+            // A "cap" at frac >= 1.0 is a full round-trip (arch back at/through the origin) —
+            // trend continuation, not a near-miss h. Skip it so only genuine partial over-arches draw.
+            if reason == "cap" and not (not na(frac) and frac >= 1.0)
+                // Take the next id in the SAME sequence as armed candidates, and draw a real
+                // "pole {id}" at the origin so the ✕ cap (at the arch) correlates to a chart label.
+                id = array.get(h_seq, 0) + 1
+                array.set(h_seq, 0, id)
+                if not na(origin_t)
+                    label.new(origin_t, origin_now, "pole " + str.tostring(id), xloc=xloc.bar_time, style=label.style_label_left, color=bcol, textcolor=tcol, size=size.tiny)
+                tip = "✕ cap " + str.tostring(id) + " — arch broke the ceiling\npole " + str.tostring(id) + " = " + str.tostring(pole, format.mintick) + "pts: origin " + str.tostring(origin_now, format.mintick) + " → anchor " + str.tostring(anchor_piv, format.mintick) + "\narch " + str.tostring(ext_init, format.mintick) + " vs cap " + str.tostring(cap_price, format.mintick) + " (" + str.tostring(frac, "#.##") + "× > " + str.tostring(h_arch_max, "#.##") + "×)"
+                line.new(piv_t, cap_price, ext_t, cap_price, xloc=xloc.bar_time, color=bcol, style=line.style_dotted, width=1)
+                label.new(ext_t, ext_init, "✕ cap " + str.tostring(id), xloc=xloc.bar_time, style=is_bull ? label.style_label_down : label.style_label_up, color=bcol, textcolor=tcol, size=size.tiny, tooltip=tip)
+                f_h_ev(color.red, is_bull, tf, "✕cap " + str.tostring(id), str.tostring(frac, "#.##") + "×")
+            else if reason != "cap"
+                rtip = reason == "pole<min" ? "✕ pole<min\npole " + str.tostring(pole, format.mintick) + "pts < the min-pole floor\norigin " + str.tostring(origin_now, format.mintick) + " → anchor " + str.tostring(anchor_piv, format.mintick) : reason == "stale" ? "✕ stale — pole origin older than the max age\norigin " + str.tostring(origin_now, format.mintick) + " → anchor " + str.tostring(anchor_piv, format.mintick) : "✕ wavy — too many counter-retraces in the pole\norigin " + str.tostring(origin_now, format.mintick) + " → anchor " + str.tostring(anchor_piv, format.mintick)
+                label.new(piv_t, anchor_piv, "✕ " + reason, xloc=xloc.bar_time, style=is_bull ? label.style_label_up : label.style_label_down, color=bcol, textcolor=tcol, size=size.tiny, tooltip=rtip)
+                if reason != "pole<min"
+                    f_h_ev(color.red, is_bull, tf, "✕" + reason, "pole " + str.tostring(pole, "#"))
+
+// Live overlay for an ACTIVE candidate (native TF, h_debug + h_overlay): a dashed cap-ceiling
+// line, the current trigger line (r62 while watching the arch, r50 once in the failed-break
+// watch), an apex ◆ marker, and a price readout — all redrawn each bar and deleted the moment
+// the candidate fires or drops. Lets "why isn't a possible firing?" be read straight off the
+// chart: apex vs the cap, and price vs the r62 line.
+f_h_overlay(HCand c, bool is_bull) =>
+    live = h_debug and h_overlay and c.active
+    if not live
+        line.delete(c.ov_cap)
+        line.delete(c.ov_trig)
+        label.delete(c.ov_apex)
+        label.delete(c.ov_hud)
+        c.ov_cap  := na
+        c.ov_trig := na
+        c.ov_apex := na
+        c.ov_hud  := na
+    if live
+        s    = is_bull ? 1.0 : -1.0
+        arch = s * (c.htop - c.anchor)
+        cap  = c.anchor + s * h_arch_max * c.delta
+        over = s * c.htop > s * cap
+        trig = c.fb_watch ? c.htop - s * h_bo_frac * arch : c.htop - s * h_poss_frac * arch
+        tcol = c.fb_watch ? color.aqua : color.orange
+        tnm  = c.fb_watch ? "r50 reclaim" : "r62 possible"
+        ccol = over ? color.red : color.new(color.red, 45)
+        c.ov_cap := na(c.ov_cap) ? line.new(c.anchor_bar, cap, bar_index, cap, style=line.style_dashed) : c.ov_cap
+        line.set_xy1(c.ov_cap, c.anchor_bar, cap)
+        line.set_xy2(c.ov_cap, bar_index, cap)
+        line.set_color(c.ov_cap, ccol)
+        c.ov_trig := na(c.ov_trig) ? line.new(c.htop_bar, trig, bar_index, trig, style=line.style_dotted) : c.ov_trig
+        line.set_xy1(c.ov_trig, c.htop_bar, trig)
+        line.set_xy2(c.ov_trig, bar_index, trig)
+        line.set_color(c.ov_trig, tcol)
+        c.ov_apex := na(c.ov_apex) ? label.new(c.htop_bar, c.htop, "◆", style=is_bull ? label.style_label_down : label.style_label_up, color=color.new(is_bull ? color.green : color.red, 25), textcolor=color.white, size=size.tiny) : c.ov_apex
+        label.set_xy(c.ov_apex, c.htop_bar, c.htop)
+        hud = "#" + str.tostring(c.dbg_id) + (is_bull ? " ▲" : " ▼") + (c.fb_watch ? " watch" : "") + "\napex " + str.tostring(c.htop, format.mintick) + (over ? "  OVER CAP" : "") + "\ncap  " + str.tostring(cap, format.mintick) + "\n" + tnm + " " + str.tostring(trig, format.mintick)
+        c.ov_hud := na(c.ov_hud) ? label.new(bar_index, cap, hud, style=label.style_label_left, color=color.new(color.gray, 15), textcolor=color.white, size=size.tiny) : c.ov_hud
+        label.set_xy(c.ov_hud, bar_index, cap)
+        label.set_text(c.ov_hud, hud)
+
+// Drawing-free per-TF scan for the higher timeframes: runs the SAME process_h under
+// request.security, so its bar-count windows (h_max_bars/h_fb_bars/…) are native HTF bars with
+// no conversion. Owns its state (candidates, undulation pivots, id seq) function-local, so each
+// security call-site is an independent machine (one per TF). Advances only on a confirmed HTF
+// bar → no intrabar repaint. Returns the active-block event (2 possible / 3 confirm) + fire
+// price per direction; chart scope fires + draws the light H{tf} label. h_align_htf is native-
+// only; the HTF scan always uses the rolling-extreme origin.
+f_h_scan() =>
+    var HCand cb = HCand.new()
+    var HCand cr = HCand.new()
+    var array<int>   ut = array.new<int>()
+    var array<float> up = array.new<float>()
+    var array<bool>  ui = array.new<bool>()
+    var array<int>   sq = array.new<int>(1, 0)
+    int   evb = 0
+    int   evr = 0
+    float pxb = na
+    float pxr = na
+    // ta.* keep per-bar state, so they MUST run every calculation (CW10003) — call them
+    // unconditionally; only the side effects (array pushes / process_h) are gated on a
+    // confirmed bar below.
+    uph  = ta.pivothigh(high, h_undul_lb, h_undul_lb)
+    upl  = ta.pivotlow(low, h_undul_lb, h_undul_lb)
+    upt  = time[h_undul_lb]
+    hl   = ta.pivotlow(low, lookback, lookahead)
+    hh   = ta.pivothigh(high, lookback, lookahead)
+    exhi = ta.highest(high, lookahead)
+    exlo = ta.lowest(low, lookahead)
+    exhio = ta.highestbars(high, lookahead)
+    exloo = ta.lowestbars(low, lookahead)
+    rhi  = ta.highest(high, h_pole_win)
+    rlo  = ta.lowest(low, h_pole_win)
+    rhio = ta.highestbars(high, h_pole_win)
+    rloo = ta.lowestbars(low, h_pole_win)
+    if barstate.isconfirmed
+        if not na(uph)
+            array.push(ut, upt)
+            array.push(up, uph)
+            array.push(ui, true)
+        if not na(upl)
+            array.push(ut, upt)
+            array.push(up, upl)
+            array.push(ui, false)
+        if array.size(ut) > 300
+            array.shift(ut)
+            array.shift(up)
+            array.shift(ui)
+        plt  = na(hl) ? na : time[lookback]
+        pht  = na(hh) ? na : time[lookback]
+        [ea, eb, pb, rb] = process_h(cb, true,  hl, plt, rhi, exhi, bar_index + exhio, time[-exhio], bar_index + rhio, time[-rhio], ut, up, ui, sq)
+        [ec, ed, pr, rr] = process_h(cr, false, hh, pht, rlo, exlo, bar_index + exloo, time[-exloo], bar_index + rloo, time[-rloo], ut, up, ui, sq)
+        evb := ea
+        pxb := pb
+        evr := ec
+        pxr := pr
+    [evb, pxb, evr, pxr, time]
+
+// Record a confirmed h into the stats-table history (all TFs share this). Array pushes only —
+// safe to call from a function; counts are derived on render.
+f_h_record(bool is_bull, string tf) =>
+    array.push(h_hist_t, time)
+    array.push(h_hist_bull, is_bull)
+    array.push(h_hist_tf, tf)
+    if array.size(h_hist_t) > 30
+        array.shift(h_hist_t)
+        array.shift(h_hist_bull)
+        array.shift(h_hist_tf)
+
+// Chart-scope fire + light H{tf}/h?{tf} label for a higher-TF scan result. `active` carries the
+// TF-above-chart + toggle + confirmed-chart-bar + pulse gate, so a confirm fires + records once.
+f_h_fire_htf(int evb, float pxb, int evr, float pxr, bool active, string tf) =>
+    if active
+        if evb == 2 or evb == 3 or evb == 8
+            if h_alert
+                f_fire_h(true, pxb, evb == 2 ? 0 : evb == 8 ? 2 : 1, tf)
+            if h_show
+                label.new(bar_index, na, (evb == 8 ? "h!" : evb == 2 ? "h?" : "H") + tf, yloc=yloc.belowbar, style=label.style_label_up, color=color.new(evb == 8 ? color.teal : color.green, 55), textcolor=color.white, size=size.small)
+            if evb == 3
+                f_h_record(true, tf)
+            f_h_ev(evb == 3 ? color.lime : evb == 8 ? color.teal : color.orange, true, tf, evb == 3 ? "FIRE" : evb == 8 ? "APXBK" : "POSS", "")
+        if evr == 2 or evr == 3 or evr == 8
+            if h_alert
+                f_fire_h(false, pxr, evr == 2 ? 0 : evr == 8 ? 2 : 1, tf)
+            if h_show
+                label.new(bar_index, na, (evr == 8 ? "h!" : evr == 2 ? "h?" : "H") + tf, yloc=yloc.abovebar, style=label.style_label_down, color=color.new(evr == 8 ? color.teal : color.red, 55), textcolor=color.white, size=size.small)
+            if evr == 3
+                f_h_record(false, tf)
+            f_h_ev(evr == 3 ? color.lime : evr == 8 ? color.teal : color.orange, false, tf, evr == 3 ? "FIRE" : evr == 8 ? "APXBK" : "POSS", "")
 
 // === WEEKLY HIGH/LOW TRACKING ===
 var date_week = 0
@@ -883,7 +1145,8 @@ if barstate.isconfirmed
         pivot_range = math.abs(latest_pivot_high_price - latest_pivot_low_price)
         
         show_fibs = math.abs(close - most_recent_pivot_price) > (pivot_range * 0.15)
-        log(str.format("show_fibs: {0}, most_recent_pivot_price: {1}", show_fibs, str.tostring(most_recent_pivot_price, format.mintick)))
+        if debug
+            log(str.format("show_fibs: {0}, most_recent_pivot_price: {1}", show_fibs, str.tostring(most_recent_pivot_price, format.mintick)))
         
         // If the condition is met, activate the display state
         if show_fib_chart and show_fibs
@@ -1119,6 +1382,12 @@ if barstate.isconfirmed
      gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off)
 h_ext_hi = ta.highest(high, lookahead)
 h_ext_lo = ta.lowest(low, lookahead)
+h_ext_hi_off = ta.highestbars(high, lookahead)
+h_ext_lo_off = ta.lowestbars(low, lookahead)
+h_ext_hi_t = time[-h_ext_hi_off]
+h_ext_lo_t = time[-h_ext_lo_off]
+h_ext_hi_bar = bar_index + h_ext_hi_off
+h_ext_lo_bar = bar_index + h_ext_lo_off
 roll_hi = ta.highest(high, h_pole_win)
 roll_lo = ta.lowest(low, h_pole_win)
 roll_hi_off = ta.highestbars(high, h_pole_win)
@@ -1180,30 +1449,65 @@ if barstate.isconfirmed
         last_origin_low_t := time[-roll_lo_off]
     h_pl_t = na(htf_low) ? na : time[lookback]
     h_ph_t = na(htf_high) ? na : time[lookback]
-    fired_bull = process_h(h_bull, true,  htf_low,  h_pl_t, last_origin_high, h_ext_hi, last_origin_high_bar, last_origin_high_t)
-    fired_bear = process_h(h_bear, false, htf_high, h_ph_t, last_origin_low,  h_ext_lo, last_origin_low_bar, last_origin_low_t)
-    if fired_bull or fired_bear
-        if fired_bull
-            h_bull_count += 1
-        if fired_bear
-            h_bear_count += 1
-        array.push(h_hist_t, time)
-        array.push(h_hist_bull, fired_bull)
-        if array.size(h_hist_t) > 30
-            array.shift(h_hist_t)
-            array.shift(h_hist_bull)
+    chart_tf_tok = timeframe.period
+    [evAb, evBb, pxb, rsnb] = process_h(h_bull, true,  htf_low,  h_pl_t, last_origin_high, h_ext_hi, h_ext_hi_bar, h_ext_hi_t, last_origin_high_bar, last_origin_high_t, h_upiv_t, h_upiv_px, h_upiv_ishi, h_seq)
+    [evAr, evBr, pxr, rsnr] = process_h(h_bear, false, htf_high, h_ph_t, last_origin_low,  h_ext_lo, h_ext_lo_bar, h_ext_lo_t, last_origin_low_bar, last_origin_low_t, h_upiv_t, h_upiv_px, h_upiv_ishi, h_seq)
+    f_h_draw_fire(h_bull, true,  evAb, evBb, pxb, rsnb, htf_low,  h_pl_t, last_origin_high, last_origin_high_t, chart_tf_tok, h_ext_hi, h_ext_hi_t)
+    f_h_draw_fire(h_bear, false, evAr, evBr, pxr, rsnr, htf_high, h_ph_t, last_origin_low,  last_origin_low_t, chart_tf_tok, h_ext_lo, h_ext_lo_t)
+    f_h_overlay(h_bull, true)
+    f_h_overlay(h_bear, false)
+    // Debug candle tint (native TF only): lime = a confirm fired this bar, teal = a "possible"
+    // fired. Confirm wins if both directions fire on the same bar.
+    h_dbg_barcol := h_debug ? ((evAb == 3 or evAr == 3) ? color.lime : (evAb == 2 or evAr == 2 or evAb == 8 or evAr == 8) ? color.teal : na) : na
+    fired_bull = evAb == 3
+    fired_bear = evAr == 3
+    if fired_bull
+        f_h_record(true, chart_tf_tok)
+    if fired_bear
+        f_h_record(false, chart_tf_tok)
 
-if h_table_show and barstate.islast
-    table.cell(h_table, 0, 0, "Bull h: " + str.tostring(h_bull_count), text_color=color.green, bgcolor=color.white, text_size=size.small)
-    table.cell(h_table, 1, 0, "Bear h: " + str.tostring(h_bear_count), text_color=color.red, bgcolor=color.white, text_size=size.small)
-    n = array.size(h_hist_t)
-    for i = 0 to 29
-        idx = n - 1 - i
-        has = idx >= 0
-        b = has ? array.get(h_hist_bull, idx) : true
-        tcol = b ? color.green : color.red
-        table.cell(h_table, 0, i + 1, has ? str.format_time(array.get(h_hist_t, idx), "MM/dd HH:mm", TIMEZONE) : "", text_color=tcol, bgcolor=color.white, text_size=size.small)
-        table.cell(h_table, 1, i + 1, has ? "H" : "", text_color=tcol, bgcolor=color.white, text_size=size.small)
+// Debug candle tint — global scope (barcolor can't sit inside an if). Only the confirmed bar
+// carries the color; the live forming bar is left untinted until it closes.
+barcolor(barstate.isconfirmed ? h_dbg_barcol : na)
+
+// Top-right table. Debug Visuals → the event log (last 30 detector events); else the h Stats
+// Table (confirmed-h counts). Both are cleared first so a toggle-switch leaves no stale cells.
+if barstate.islast and (h_debug or h_table_show)
+    table.clear(h_table, 0, 0, 2, 31)
+    table.clear(h_evtbl, 0, 0, 3, 30)
+    if h_debug
+        table.cell(h_evtbl, 0, 0, "time",   text_color=color.gray, bgcolor=color.white, text_size=size.small)
+        table.cell(h_evtbl, 1, 0, "dir·tf", text_color=color.gray, bgcolor=color.white, text_size=size.small)
+        table.cell(h_evtbl, 2, 0, "event",  text_color=color.gray, bgcolor=color.white, text_size=size.small)
+        table.cell(h_evtbl, 3, 0, "detail", text_color=color.gray, bgcolor=color.white, text_size=size.small)
+        for i = 0 to 29
+            if i < array.size(h_evs)
+                e = array.get(h_evs, i)
+                table.cell(h_evtbl, 0, i + 1, str.format_time(e.t, "HH:mm", TIMEZONE), text_color=e.col, bgcolor=color.white, text_size=size.small)
+                table.cell(h_evtbl, 1, i + 1, e.tag, text_color=e.col, bgcolor=color.white, text_size=size.small)
+                table.cell(h_evtbl, 2, i + 1, e.ev,  text_color=e.col, bgcolor=color.white, text_size=size.small)
+                table.cell(h_evtbl, 3, i + 1, e.det, text_color=e.col, bgcolor=color.white, text_size=size.small)
+    else
+        n = array.size(h_hist_t)
+        bc = 0
+        rc = 0
+        if n > 0
+            for i = 0 to n - 1
+                if array.get(h_hist_bull, i)
+                    bc += 1
+                else
+                    rc += 1
+        table.cell(h_table, 0, 0, "Bull h: " + str.tostring(bc), text_color=color.green, bgcolor=color.white, text_size=size.small)
+        table.cell(h_table, 1, 0, "Bear h: " + str.tostring(rc), text_color=color.red, bgcolor=color.white, text_size=size.small)
+        table.cell(h_table, 2, 0, "TF", text_color=color.gray, bgcolor=color.white, text_size=size.small)
+        for i = 0 to 29
+            idx = n - 1 - i
+            has = idx >= 0
+            b = has ? array.get(h_hist_bull, idx) : true
+            tcol = b ? color.green : color.red
+            table.cell(h_table, 0, i + 1, has ? str.format_time(array.get(h_hist_t, idx), "MM/dd HH:mm", TIMEZONE) : "", text_color=tcol, bgcolor=color.white, text_size=size.small)
+            table.cell(h_table, 1, i + 1, has ? "H" : "", text_color=tcol, bgcolor=color.white, text_size=size.small)
+            table.cell(h_table, 2, i + 1, has ? array.get(h_hist_tf, idx) : "", text_color=tcol, bgcolor=color.white, text_size=size.small)
 
 if debug
     if bar_index % 5 == 0
@@ -1286,37 +1590,55 @@ get_avwap_from_time(int anchor_time) =>
         result := cum_vol > 0 ? cum_pv / cum_vol : na
     result
 
-// Rebuild an HTF AVWAP as a retroactive polyline: recompute the running VWAP from
-// anchor_time forward across stored chart bars and draw one polyline through it, so the
-// line EMANATES from the swing (plot() can only draw forward from the pivot's confirm bar,
-// ~8h late). Deletes the prior polyline and refills the shared points array each call.
-// Returns the new polyline (na if hidden / too few points). anchor_time na ⇒ cleared.
-rebuild_htf_avwap(polyline existing, array<chart.point> pts, int anchor_time, color col) =>
+// Draw an HTF AVWAP as a retroactive polyline: the running VWAP from anchor_time forward, so
+// the line EMANATES from the swing (plot() can only draw forward from the pivot's confirm bar,
+// ~8h late). An AVWAP off a FIXED anchor has stable historical points — only the tip moves —
+// so we rebuild the full point set ONLY when the anchor changes (rare) and otherwise just
+// append the current bar's tip (O(1) Pine-level work vs the old O(k) recompute every bar).
+// `tracked` is the anchor the current pts were built from; returns [polyline, new_tracked].
+// `tip` = the current-bar AVWAP for this anchor, precomputed by the caller (same value the
+// HTF-AVWAP label uses) so the append path doesn't re-walk the buffer a second time.
+// The polyline object itself is still recreated each bar (Pine can't extend one in place).
+// anchor_time na / out of stored window ⇒ cleared.
+rebuild_htf_avwap(polyline existing, array<chart.point> pts, int anchor_time, color col, int tracked, float tip) =>
     polyline res = existing
-    if not na(res)
-        polyline.delete(res)
-        res := na
-    array.clear(pts)
+    int trk = tracked
     n = array.size(t_data)
-    // Only when the anchor sits inside our stored window. t_data is newest-first; count the
-    // newest k entries at/after the anchor (early-exit), then walk them oldest→newest.
-    if not na(anchor_time) and n > 0 and anchor_time >= array.get(t_data, n - 1)
-        k = 0
-        for i = 0 to n - 1
-            if array.get(t_data, i) < anchor_time
-                break
-            k += 1
-        if k > 0
-            cpv = 0.0
-            cvol = 0.0
-            for i = k - 1 to 0
-                cpv += array.get(pv_data, i)
-                cvol += array.get(vol_data, i)
-                if cvol > 0
-                    array.push(pts, chart.point.new(array.get(t_data, i), array.get(idx_data, i), cpv / cvol))
-    if array.size(pts) > 1
-        res := polyline.new(pts, xloc = xloc.bar_time, line_color = col, line_width = 2)
-    res
+    in_window = not na(anchor_time) and n > 0 and anchor_time >= array.get(t_data, n - 1)
+    if not in_window
+        if not na(res)
+            polyline.delete(res)
+            res := na
+        array.clear(pts)
+        trk := na
+    else
+        if anchor_time != trk
+            // New anchor → rebuild the historical points once. t_data is newest-first; count
+            // the newest k entries at/after the anchor (early-exit), then walk them oldest→newest.
+            array.clear(pts)
+            k = 0
+            for i = 0 to n - 1
+                if array.get(t_data, i) < anchor_time
+                    break
+                k += 1
+            if k > 0
+                cpv = 0.0
+                cvol = 0.0
+                for i = k - 1 to 0
+                    cpv += array.get(pv_data, i)
+                    cvol += array.get(vol_data, i)
+                    if cvol > 0
+                        array.push(pts, chart.point.new(array.get(t_data, i), array.get(idx_data, i), cpv / cvol))
+            trk := anchor_time
+        else if not na(tip)
+            // Same anchor → append only the current bar's tip (index 0); history is unchanged.
+            // tip is precomputed by the caller (the label value), so no second buffer walk here.
+            array.push(pts, chart.point.new(array.get(t_data, 0), array.get(idx_data, 0), tip))
+        if not na(res)
+            polyline.delete(res)
+            res := na
+        res := array.size(pts) > 1 ? polyline.new(pts, xloc = xloc.bar_time, line_color = col, line_width = 2) : na
+    [res, trk]
 
 var price_avwap_high_pivot = 0.0
 var price_avwap_low_pivot = 0.0
@@ -1406,21 +1728,10 @@ f_ytd_anchored() =>
 
 [ytd_hi_vwap, ytd_lo_vwap, ytd_hi_anchor, ytd_lo_anchor] = f_ytd_anchored()
 
-var avwap_ytd_high = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color.lime, lines_buffer_size = 5)
-var avwap_ytd_low  = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color.fuchsia, lines_buffer_size = 5)
-
-if not show_avwap_ytd
-    avwap_ytd_high.delete()
-    avwap_ytd_low.delete()
-else
-    if ta.change(ytd_hi_anchor) != 0
-        avwap_ytd_high.delete()
-    if ta.change(ytd_lo_anchor) != 0
-        avwap_ytd_low.delete()
-    if not na(ytd_hi_vwap)
-        avwap_ytd_high.push_point(chart.point.new(time, bar_index, ytd_hi_vwap))
-    if not na(ytd_lo_vwap)
-        avwap_ytd_low.push_point(chart.point.new(time, bar_index, ytd_lo_vwap))
+// YTD AVWAP is drawn by the plot() calls below, not a per-bar polyline push: the YTD anchor
+// spans up to a year (2+ on 4H), so pushing a point per bar made this one of the indicator's
+// costliest lines. ytd_hi/lo_vwap is a per-bar series, so a native plot draws it for free —
+// broken with na on the re-anchor bar (see the plots) so the reset doesn't draw a diagonal.
 
 // Labels styled like rolling-vwap's MTD label (right-edge, dotted leader, price
 // prefix, bold) via the shared utils helpers — green/red instead of MTD purple.
@@ -1440,8 +1751,8 @@ if not na(ytd_lo_vwap)
     else
         utils.update_label(label_ytd_low, 0, "", offset = 23)
 
-plot(ytd_hi_vwap, "YTD High VWAP", color.lime, display = display.data_window)
-plot(ytd_lo_vwap, "YTD Low VWAP", color.fuchsia, display = display.data_window)
+plot(show_avwap_ytd and ta.change(ytd_hi_anchor) == 0 ? ytd_hi_vwap : na, "YTD High VWAP", color.lime, linewidth = 3)
+plot(show_avwap_ytd and ta.change(ytd_lo_anchor) == 0 ? ytd_lo_vwap : na, "YTD Low VWAP", color.fuchsia, linewidth = 3)
 
 
 // ============================================
@@ -1463,9 +1774,15 @@ var array<chart.point> htf_avwap_hi_pts = array.new<chart.point>()
 var array<chart.point> htf_avwap_lo_pts = array.new<chart.point>()
 var polyline htf_avwap_hi_pl = na
 var polyline htf_avwap_lo_pl = na
+var int htf_avwap_hi_trk = na
+var int htf_avwap_lo_trk = na
 if barstate.isconfirmed
-    htf_avwap_hi_pl := rebuild_htf_avwap(htf_avwap_hi_pl, htf_avwap_hi_pts, (show_avwap_htf and not na(htf_hi_pivot)) ? htf_hi_pivot.anchor_time : na, color.lime)
-    htf_avwap_lo_pl := rebuild_htf_avwap(htf_avwap_lo_pl, htf_avwap_lo_pts, (show_avwap_htf and not na(htf_lo_pivot)) ? htf_lo_pivot.anchor_time : na, color.red)
+    [hi_pl, hi_trk] = rebuild_htf_avwap(htf_avwap_hi_pl, htf_avwap_hi_pts, (show_avwap_htf and not na(htf_hi_pivot)) ? htf_hi_pivot.anchor_time : na, color.lime, htf_avwap_hi_trk, htf_avwap_h)
+    htf_avwap_hi_pl := hi_pl
+    htf_avwap_hi_trk := hi_trk
+    [lo_pl, lo_trk] = rebuild_htf_avwap(htf_avwap_lo_pl, htf_avwap_lo_pts, (show_avwap_htf and not na(htf_lo_pivot)) ? htf_lo_pivot.anchor_time : na, color.red, htf_avwap_lo_trk, htf_avwap_l)
+    htf_avwap_lo_pl := lo_pl
+    htf_avwap_lo_trk := lo_trk
 
 var label htf_avwap_high_label = na
 var label htf_avwap_low_label = na
@@ -1571,6 +1888,20 @@ hlQ30 := f_run_side(hlP30, hlB30, hlQ30, run_active30, pl30, ptl30, pbl30, rng30
 lhQ30 := f_run_side(lhP30, lhB30, lhQ30, run_active30, ph30, pth30, pbh30, rng30, false, "30")
 hlQ60 := f_run_side(hlP60, hlB60, hlQ60, run_active60, pl60, ptl60, pbl60, rng60, true,  "60")
 lhQ60 := f_run_side(lhP60, lhB60, lhQ60, run_active60, ph60, pth60, pbh60, rng60, false, "60")
+
+// HREV higher-TF fan-out — its OWN security calls (kept off f_pivots so a still-tuning HREV
+// can't dark-out the shipped 3HL engine). Runs process_h drawing-free under security for each
+// TF ABOVE the chart, firing H15 / H30 / H60; the chart TF itself is the native path above.
+chart_sec_h = timeframe.in_seconds()
+[hb15, hpb15, hr15, hpr15, ht15] = request.security(syminfo.tickerid, "15", f_h_scan())
+[hb30, hpb30, hr30, hpr30, ht30] = request.security(syminfo.tickerid, "30", f_h_scan())
+[hb60, hpb60, hr60, hpr60, ht60] = request.security(syminfo.tickerid, "60", f_h_scan())
+// Pulse gate (ht != ht[1]) — request.security HOLDS the completed HTF value across the chart
+// bars of the next HTF period, so without this the event re-fires once per chart bar. Mirrors
+// 3HL's run_activeN. Fires once, on the first chart bar carrying the new HTF result.
+f_h_fire_htf(hb15, hpb15, hr15, hpr15, h_tf15 and 900  > chart_sec_h and barstate.isconfirmed and not na(ht15) and ht15 != ht15[1], "15")
+f_h_fire_htf(hb30, hpb30, hr30, hpr30, h_tf30 and 1800 > chart_sec_h and barstate.isconfirmed and not na(ht30) and ht30 != ht30[1], "30")
+f_h_fire_htf(hb60, hpb60, hr60, hpr60, h_tf60 and 3600 > chart_sec_h and barstate.isconfirmed and not na(ht60) and ht60 != ht60[1], "60")
 
 // Liveness heartbeat (like noteworthy-candles.pine) — now that this indicator feeds Keryx
 // 3HL / 3LH alerts, it registers with the Alerts Data health indicator as PB_PIVOT_TRACKER.

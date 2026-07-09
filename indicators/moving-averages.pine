@@ -1,6 +1,6 @@
 //@version=6
 indicator("PB Moving Averages", overlay = true, max_labels_count = 500)
-import paddyinpdx/PBUtilsLib/112 as utils
+import paddyinpdx/PBUtilsLib/114 as utils
 
 time_zone = "America/Los_Angeles"
 
@@ -274,7 +274,7 @@ if show_ltf_mas and barstate.isconfirmed
         dirword = is_uptrend ? "Uptrend" : "Downtrend"
         readout = "Strong 5m " + dirword + " — ADX " + str.tostring(adx_val, "#") + ", fan " + str.tostring(math.abs(fan), "#.0") + "×ATR"
         gate_line = in_gate_window ? "\n⚠️ In a time window with low % of continuation." : ""
-        tip = readout + gate_line + "\n\n1. Beware of buying what look like pullbacks for the previous " + prev_trend + ". Price should at least reclaim a flat/" + curve + " 8 ema. Watch for EMA tag rug pulls.\n\n2. Consider taking 8/21 EMA tag trades with the strong trend.\n\n3. Monitor for 21 EMA reclaim failure on the 1m chart.\n\n4. Best to determine a reclaim level that confirms before trades against this trend."
+        tip = readout + gate_line + "\n\n1. Beware of buying what look like pullbacks for the previous " + prev_trend + ". Price should at least reclaim a flat/" + curve + " 8 ema. Watch for EMA tag rug pulls.\n\n2. Consider taking 8/21 EMA tag trades with the strong trend.\n\n3. Monitor for 21 EMA reclaim failure on the 1m chart.\n\n4. Best to determine a reclaim level that confirms before trades against this trend.\n\n5. Anticipate an H pattern. Highly likely if no V-bounce."
         trend_warn_label := label.new(bar_index - 1, close, "🚨 Strong 5m Trend ℹ️", yloc = yloc.price, style = label.style_label_right, color = is_uptrend ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.normal, tooltip = tip)
         trend_warn_shown := true
         trend_confirm_time := time
@@ -286,7 +286,7 @@ if show_ltf_mas and barstate.isconfirmed
         if input_trend_tts
             trend_word = trend_regime == 1 ? "up" : "down"
             gate_note = in_gate_window ? " Currently in a time window with low probability of continuation." : ""
-            alert("Strong " + trend_word + "trend detected." + gate_note + " Check tooltip for ideas.", alert.freq_once_per_bar)
+            alert("Strong " + trend_word + "trend detected." + gate_note + " Look for EMA tag to enter the trend, and anticipate an H pattern for reversal. See tooltip.", alert.freq_once_per_bar)
         trend_alert_fired := true
     // Backtest log — one line per trend (re-arms at the next 8/21 cross), 5m chart only so
     // entries align to clean 5m bars. Kept comprehensive (NOT suppressed by the gate) so

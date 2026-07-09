@@ -250,9 +250,13 @@ var int rth_hi_bar = na
 var float rth_lo = na
 var int rth_lo_bar = na
 var int rth_open_time = na
-// Globex (full-session) developing profile, declared here so the ON-open reset below can see
-// it: accumulates every in_rth OR in_on sub-bar, resets at the ON open. Feeds the Globex composite.
+// Globex (full-session / "day") profile — the ON+RTH composite that feeds hist_day. No longer
+// accumulated per sub-bar (that was ~1/3 of this indicator's runtime, pure redundancy with
+// dev+dev_on): it's rebuilt once at each RTH close from the ON snapshot + the RTH profile
+// (f_merge_into), then analyzed. on_snap holds the most-recent completed ON, cleared at the ON
+// open below and filled at the ON close, so it survives until that day's RTH close.
 var utils.VolProfile dev_day = utils.new_vol_profile()
+var utils.VolProfile on_snap = utils.new_vol_profile()
 var bool was_rth_hl = false
 if is_rth and not was_rth_hl
     rth_hi := high
@@ -281,7 +285,7 @@ if is_on and not was_on_hl
     on_lo := low
     on_lo_bar := bar_index
     on_open_time := time
-    dev_day.reset()
+    on_snap.reset()
 else if is_on
     if na(on_hi) or high > on_hi
         on_hi := high
@@ -356,8 +360,21 @@ var array<int> hist_day_start_times = array.new<int>()
 var utils.ProfileResult last_rth = na
 var utils.ProfileResult last_on = na
 
-// Accumulate both the RTH and ON developing profiles from the finest bars
-// available, routing each sub-bar by its own session window.
+// Fold every price row of src into dst (both up/down sub-maps + total). O(rows), called only at
+// session ends to rebuild the Globex-day profile as {ON snapshot} + {RTH} — replacing the old
+// per-sub-bar dev_day accumulation.
+f_merge_into(utils.VolProfile dst, utils.VolProfile src) =>
+    for [p, vv] in src.tot_map
+        dst.tot_map.put(p, nz(dst.tot_map.get(p), 0.0) + vv)
+    for [p, vv] in src.up_map
+        dst.up_map.put(p, nz(dst.up_map.get(p), 0.0) + vv)
+    for [p, vv] in src.down_map
+        dst.down_map.put(p, nz(dst.down_map.get(p), 0.0) + vv)
+    dst.total_vol += src.total_vol
+
+// Accumulate the RTH and ON developing profiles from the finest bars available, routing each
+// sub-bar by its own session window. The Globex-day profile is NOT accumulated here — it's
+// reconstructed from these two at the RTH close (see is_rth_end below).
 int m = array.size(ltf_vols)
 if m > 0
     for k = 0 to m - 1
@@ -367,30 +384,32 @@ if m > 0
             bool in_rth = mins_pt >= 390 and mins_pt < 780
             bool in_on = mins_pt >= 900 or mins_pt < 390
             if in_rth or in_on
-                float bl = array.get(ltf_lows, k)
-                float bh = array.get(ltf_highs, k)
+                float blf = array.get(ltf_lows, k) + frame_offset
+                float bhf = array.get(ltf_highs, k) + frame_offset
                 float v = array.get(ltf_vols, k)
-                float bo = array.get(ltf_opens, k)
-                float bc = array.get(ltf_closes, k)
-                bool up = nz(bc, bl) >= nz(bo, bl)
-                dev_day.add_bar(bl + frame_offset, bh + frame_offset, v, up, row_size)
+                bool up = nz(array.get(ltf_closes, k), blf) >= nz(array.get(ltf_opens, k), blf)
                 if in_rth
-                    dev.add_bar(bl + frame_offset, bh + frame_offset, v, up, row_size)
-                if in_on
-                    dev_on.add_bar(bl + frame_offset, bh + frame_offset, v, up, row_size)
+                    dev.add_bar(blf, bhf, v, up, row_size)
+                else
+                    dev_on.add_bar(blf, bhf, v, up, row_size)
 else if not na(src_vol) and not na(src_low) and not na(src_high)
-    bool up = nz(src_close, src_low) >= nz(src_open, src_low)
-    if is_rth or is_on
-        dev_day.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, row_size)
+    float blf = src_low + frame_offset
+    float bhf = src_high + frame_offset
+    bool up = nz(src_close, blf) >= nz(src_open, blf)
     if is_rth
-        dev.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, row_size)
-    if is_on
-        dev_on.add_bar(src_low + frame_offset, src_high + frame_offset, src_vol, up, row_size)
+        dev.add_bar(blf, bhf, src_vol, up, row_size)
+    else if is_on
+        dev_on.add_bar(blf, bhf, src_vol, up, row_size)
 
 // Archive completed sessions. RTH also feeds the composite + migration history.
 if is_rth_end and dev.total_vol > 0
     last_rth := dev.analyze(va_pct, hvn_core_pct)
     array.push(hist, last_rth)
+    // Rebuild the Globex-day profile from this day's ON snapshot + RTH (done before dev.reset
+    // below), replacing the retired per-sub-bar dev_day accumulation.
+    dev_day.reset()
+    f_merge_into(dev_day, on_snap)
+    f_merge_into(dev_day, dev)
     array.push(hist_day, dev_day.total_vol > 0 ? dev_day.analyze(va_pct, hvn_core_pct) : last_rth)
     array.push(hist_pocs, last_rth.poc)
     array.push(hist_dates, time)
@@ -407,6 +426,7 @@ if is_rth_end and dev.total_vol > 0
     dev.reset()
 if is_on_end and dev_on.total_vol > 0
     last_on := dev_on.analyze(va_pct, hvn_core_pct)
+    f_merge_into(on_snap, dev_on)
     dev_on.reset()
 
 // ---- Rendering (last-bar snapshot; redrawn live) ----
