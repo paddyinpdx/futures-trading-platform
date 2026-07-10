@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 6odLdmxMKJIwIlY3ebda9flunxO8qgZ4sTSOHwLrP86Hhbl0blqmfp3ZR16wIgS
+\restrict ESTav7zyLTbLO9BbY75bMeadehMPsjrTD4hVlJKL6dsz5GUd6WYu2aJEKF0DnW5
 
 -- Dumped from database version 16.14
 -- Dumped by pg_dump version 16.14
@@ -53,6 +53,21 @@ ALTER FUNCTION public.update_updated_at_column() OWNER TO keryx;
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: alert_observations; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.alert_observations (
+    source text NOT NULL,
+    ticker text NOT NULL,
+    tf text DEFAULT 'unknown'::text NOT NULL,
+    indicator text DEFAULT ''::text NOT NULL,
+    last_seen_at timestamp with time zone NOT NULL
+);
+
+
+ALTER TABLE public.alert_observations OWNER TO keryx;
 
 --
 -- Name: backfill_history; Type: TABLE; Schema: public; Owner: keryx
@@ -1345,6 +1360,14 @@ ALTER TABLE ONLY public.zones ALTER COLUMN id SET DEFAULT nextval('public.zones_
 
 
 --
+-- Name: alert_observations alert_observations_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.alert_observations
+    ADD CONSTRAINT alert_observations_pkey PRIMARY KEY (source, ticker, tf, indicator);
+
+
+--
 -- Name: backfill_history backfill_history_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -2333,5 +2356,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 6odLdmxMKJIwIlY3ebda9flunxO8qgZ4sTSOHwLrP86Hhbl0blqmfp3ZR16wIgS
+\unrestrict ESTav7zyLTbLO9BbY75bMeadehMPsjrTD4hVlJKL6dsz5GUd6WYu2aJEKF0DnW5
 

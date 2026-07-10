@@ -425,6 +425,7 @@ def _parse_level_alert(
     levels: dict[str, LevelPriceEntryDict] = {}
     current_price: Optional[float] = None
     gap_metadata: GapMetadataDict = {}
+    chart_tf: Optional[str] = None
 
     for part in data_parts:
         if ":" not in part:
@@ -434,6 +435,12 @@ def _parse_level_alert(
         key = key.strip().lower()
 
         if key == "source":
+            continue
+
+        # Must precede the float(value) fall-through below, or `tf:5` mints a level named
+        # "tf" at price 5.0. Ship this before rolling-vwap/key-daily-levels emit the field.
+        if key == "tf":
+            chart_tf = value.strip()
             continue
 
         # Handle gap direction (string value, not a price)
@@ -485,6 +492,9 @@ def _parse_level_alert(
     # Add gap metadata if present
     if gap_metadata:
         result["gap"] = gap_metadata
+
+    if chart_tf:
+        result["chart_tf"] = chart_tf
 
     return result
 

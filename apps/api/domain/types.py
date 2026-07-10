@@ -620,6 +620,7 @@ class ParsedLevelsAlertDict(TypedDict, total=False):
     levels: dict[str, LevelPriceEntryDict]
     gap: "GapMetadataDict"  # Optional gap data from KDL alerts
     source: str  # "KDL", "VPL"
+    chart_tf: str  # chart timeframe, self-reported via the `tf:` key. Absent on old payloads.
 
 
 class ParsedZoneAlertDict(TypedDict):
