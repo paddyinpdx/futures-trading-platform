@@ -502,9 +502,11 @@ if is_rth and (timeframe.isseconds or timeframe.isminutes)
                 else if dir == "down" and high >= fill_price
                     filled := true
 
+                // On-chart cleanup only. Keryx's GapFillSubscriber is the sole writer of
+                // gaps.filled_at, off the price stream — the old gap_filled webhook wrote
+                // nothing and is gone.
                 if filled
                     array.set(gapFilled, i, true)
-                    // Delete box and label
                     gap_box = array.get(gapBoxes, i)
                     gap_label = array.get(gapLabels, i)
                     if not na(gap_box)
@@ -513,9 +515,6 @@ if is_rth and (timeframe.isseconds or timeframe.isminutes)
                     if not na(gap_label)
                         label.delete(gap_label)
                         array.set(gapLabels, i, label(na))
-                    // Fire gap_filled alert (realtime only)
-                    if barstate.isrealtime
-                        alert("KDL|" + syminfo.ticker + "|event:gap_filled|gapdir:" + dir + "|gapfill:" + str.tostring(fill_price, "#.##") + "|" + timeframe.period, alert.freq_once_per_bar)
 
     // === GAP LABEL REPOSITIONING ===
     if array.size(gapLabels) > 0
@@ -1211,9 +1210,9 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
     rthMsg += "|prior_rth_high:" + str.tostring(nz(rth.high_final, 0))
     rthMsg += "|prior_rth_low:" + str.tostring(nz(rth.low_final, 0))
     rthMsg += "|prior_halfback:" + str.tostring(nz(rth.hb_final, 0))
-    // Bare trailing chart TF (no "key:" prefix) — _parse_level_alert skips colon-less tokens,
-    // so this is inert to the level parser while giving coverage its (ticker, source, tf) key.
-    rthMsg += "|" + timeframe.period
+    // Chart TF for coverage. _parse_level_alert has an explicit `tf:` branch ahead of its
+    // float(value) fall-through — without it this mints a level named "tf" at price 5.0.
+    rthMsg += "|tf:" + timeframe.period
     alert(rthMsg, alert.freq_once_per_bar)
 
     // The CSV logs the SAME payload the webhook sends, so backfill replays it through
@@ -1232,7 +1231,7 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
         onMsg += "|gap:" + str.tostring(todayGapDistance, "#.##")
         onMsg += "|gapfill:" + str.tostring(todayGapFillPrice, "#.##")
         onMsg += "|gapdir:" + todayGapDirection
-    onMsg += "|" + timeframe.period
+    onMsg += "|tf:" + timeframe.period
     alert(onMsg, alert.freq_once_per_bar)
 
     // Gap fields ride the same line, so backfill now recovers gaps too — the old

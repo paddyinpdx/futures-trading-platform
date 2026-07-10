@@ -414,6 +414,17 @@ def parse_context_alert(
     return result
 
 
+# Every other key:value pair on a KDL/VPL payload IS a price, so a string-valued key that
+# reaches the float() fall-through below either mints a phantom level (`tf:5` → a level
+# named "tf" at 5.0, written to the levels table) or logs a spurious warning. This set is
+# the guard; adding a string key to a payload means adding it here.
+#
+# `event` has no sender today — key-daily-levels.pine's gap_filled webhook was deleted once
+# GapFillSubscriber became the sole writer of gaps.filled_at. It stays listed because the
+# token is cheap and the failure it prevents is silent.
+_STRING_VALUED_KEYS = frozenset({"source", "tf", "gapdir", "event"})
+
+
 def _parse_level_alert(
     alert_type: str,
     ticker: str,
@@ -434,18 +445,15 @@ def _parse_level_alert(
         key, value = part.split(":", 1)
         key = key.strip().lower()
 
-        if key == "source":
-            continue
-
-        # Must precede the float(value) fall-through below, or `tf:5` mints a level named
-        # "tf" at price 5.0. Ship this before rolling-vwap/key-daily-levels emit the field.
-        if key == "tf":
-            chart_tf = value.strip()
-            continue
-
-        # Handle gap direction (string value, not a price)
-        if key == "gapdir":
-            gap_metadata["direction"] = value.strip()
+        # Must precede the float(value) fall-through below. Every other key:value pair IS a
+        # price, so an unguarded string key either mints a phantom level (`tf:5` → a level
+        # named "tf" at 5.0, written to the levels table) or logs a spurious warning
+        # (`event:gap_filled`). `source` is read off the raw parts before this loop.
+        if key in _STRING_VALUED_KEYS:
+            if key == "tf":
+                chart_tf = value.strip()
+            elif key == "gapdir":
+                gap_metadata["direction"] = value.strip()
             continue
 
         try:

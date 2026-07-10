@@ -296,6 +296,42 @@ async def get_indicators_health(
     return {"status": worst, "indicators": indicators}
 
 
+@router.get(
+    "/coverage",
+    summary="TV Alert Coverage (advisory)",
+)
+async def get_alert_coverage(
+    repos: Repositories = Depends(get_repositories),
+) -> dict[str, object]:
+    """Which expected (ticker, source) alert feeds are actually arriving.
+
+    Advisory. **Deliberately has no top-level `status` key** — `apps/health/main.py`
+    keys on `status != "ok"` and escalates to a non-silenceable push, so exposing one
+    here would silently widen what pages you. Read it, don't be woken by it.
+
+    Attested from `alert_observations` (live arrivals only), never from `levels` —
+    a CSV backfill forges freshness in the data tables. See `services/coverage.py`.
+    """
+    from services.coverage import check_coverage
+
+    records = await check_coverage(repos)
+    return {
+        "coverage": [
+            {
+                "ticker": r.ticker,
+                "source": r.source,
+                "tf": r.tf,
+                "last_seen": r.last_seen_at.isoformat() if r.last_seen_at else None,
+                "age_min": r.age_min,
+                "max_age_min": r.max_age_min,
+                "feed_expected": r.feed_expected,
+                "coverage_status": r.status,
+            }
+            for r in records
+        ]
+    }
+
+
 async def _resolve_source_filter(
     repos: Repositories,
     parsed_start: Optional[date],

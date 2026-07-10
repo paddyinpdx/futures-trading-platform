@@ -110,6 +110,48 @@ def _chart_tf_from_meta(trade_meta: object) -> str | None:
     return tf if isinstance(tf, str) else None
 
 
+def _is_heartbeat(source: str | None, trade_meta: object) -> bool:
+    return bool(source) and source.upper() == "HEARTBEAT" and isinstance(trade_meta, dict)  # type: ignore[union-attr]
+
+
+async def _record_alert_observation(
+    db_pool,
+    source: object,
+    ticker: str,
+    chart_tf_raw: str | None,
+    indicator: str | None = None,
+) -> None:
+    """Stamp (source, ticker, tf) as observed. The observed half of TV alert coverage.
+
+    Three properties, each load-bearing:
+
+    **`seen_at` is ARRIVAL time, never the payload's timestamp.** `_alert_seen_at` trusts
+    `parsed["timestamp"]`, and `POST /alerts/send-alert` forwards an operator-supplied
+    `request.timestamp` straight into `handle_trade_alert`. Attesting liveness off that
+    would let a manual or replayed alert stamp any moment it liked. An observation means
+    "Keryx received this now" — nothing else.
+
+    **Record what ARRIVED, never what was expected.** No TF gate, no registry lookup. A
+    wrong-chart-TF alert is the misconfiguration coverage exists to surface; dropping it
+    destroys the only evidence and leaves the endpoint reporting "never seen".
+
+    **Every source, not just registered ones.** Silence from an unregistered source is
+    the failure mode that hid MES FVG for 64 days.
+    """
+    if not db_pool or not source or not ticker:
+        return
+
+    from repositories.alert_observations import AlertObservationsRepository
+
+    await AlertObservationsRepository(db_pool).record(
+        source=str(source),
+        ticker=ticker,
+        seen_at=datetime.now(timezone.utc),
+        tf=normalize_chart_tf(chart_tf_raw),
+        indicator=indicator,
+    )
+
+
 async def _record_indicator_liveness(
     db_pool,
     source: str | None,
@@ -239,6 +281,20 @@ async def handle_context_alert(
         )
     except Exception as e:  # noqa: BLE001 - liveness is best-effort, never block storage
         log_error(f"Liveness record failed for context {parsed.get('source')}: {e}")
+
+    try:
+        # RSIDIR/TRCDIR name their chart TF `timeframe`; the level sources name it
+        # `chart_tf`. MA/2DVW/VPL send it on the wire but their positional parsers drop
+        # it, so they key as tf='unknown' — data, not a legacy code path.
+        chart_tf = parsed.get("chart_tf") or parsed.get("timeframe")
+        await _record_alert_observation(
+            db_pool,
+            parsed.get("source"),
+            ticker,
+            chart_tf if isinstance(chart_tf, str) else None,
+        )
+    except Exception as e:  # noqa: BLE001 - coverage is best-effort, never block storage
+        log_error(f"Observation record failed for context {parsed.get('source')}: {e}")
 
     # Directional overlays (RSIDIR, TRCDIR) → directional_states, not levels.
     if parsed["type"] == "directional":
@@ -730,5 +786,26 @@ async def handle_trade_alert(
         )
     except Exception as e:  # noqa: BLE001 - liveness is best-effort, never block storage
         log_error(f"Liveness record failed for trade {source}: {e}")
+
+    try:
+        # Runs after every branch above, HEARTBEAT included — so one call covers both
+        # the trade sources and the daily pings. `indicator` is the identity of a
+        # heartbeat observation (every one carries source='HEARTBEAT'); it is '' for
+        # everything else.
+        trade_meta = parsed.get("metadata")
+        indicator = (
+            trade_meta.get("indicator_name")  # type: ignore[union-attr]
+            if _is_heartbeat(source, trade_meta)
+            else None
+        )
+        await _record_alert_observation(
+            db_pool,
+            source,
+            ticker,
+            _chart_tf_from_meta(trade_meta),
+            indicator=str(indicator) if indicator else None,
+        )
+    except Exception as e:  # noqa: BLE001 - coverage is best-effort, never block storage
+        log_error(f"Observation record failed for trade {source}: {e}")
 
     return {"status": "ok", "parsed": parsed, "trade": result}
