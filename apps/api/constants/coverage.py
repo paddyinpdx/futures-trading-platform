@@ -50,7 +50,12 @@ class SourceSpec:
     scheduled  -> `max_age_min` set;      `inherits` None.
     inherited  -> `max_age_min` None;     `inherits` = the scheduled sibling's `alert`.
     heartbeat  -> `max_age_min` None;     `inherits` None; liveness = the indicator's
-                  daily ping, matched via `_HEARTBEAT_WIRE_TOKEN[indicator]`.
+                  daily ping OR any event it emits, matched via
+                  `_HEARTBEAT_WIRE_TOKEN[indicator]` / `event_tokens`.
+
+    `event_tokens` overrides the wire source token(s) this alert arrives under, for
+    heartbeat event-pooling — only needed when the display `alert` isn't the literal
+    payload token (3HL/3LH is one row but two tokens). Empty defaults to `(alert,)`.
     """
 
     alert: str
@@ -61,6 +66,7 @@ class SourceSpec:
     attestation: Attestation
     max_age_min: int | None = None
     inherits: str | None = None
+    event_tokens: tuple[str, ...] = ()
 
 
 # Age is wall-clock, not open-market time, so thresholds must clear the slowest real
@@ -107,7 +113,15 @@ REGISTRY: Final[tuple[SourceSpec, ...]] = (
         "heartbeat",
     ),
     SourceSpec("HTFPVTSWP", "HTF pivot sweep", "pivot-reversal", "5", _MNQ_MES, "heartbeat"),
-    SourceSpec("3HL/3LH", "Successive pivots", "pivot-tracker", "5", _MNQ_MES, "heartbeat"),
+    SourceSpec(
+        "3HL/3LH",
+        "Successive pivots",
+        "pivot-tracker",
+        "5",
+        _MNQ_MES,
+        "heartbeat",
+        event_tokens=("3HL", "3LH"),
+    ),
     SourceSpec("HREV", "h-pattern reversal", "pivot-tracker", "5", _MNQ_MES, "heartbeat"),
     SourceSpec("NWC", "Noteworthy candle", "noteworthy-candles", "5", _MNQ_MES, "heartbeat"),
     SourceSpec(
@@ -140,11 +154,33 @@ def heartbeat_wire_token(indicator: str) -> str | None:
     return _HEARTBEAT_WIRE_TOKEN.get(indicator)
 
 
+def heartbeat_event_tokens() -> dict[str, frozenset[str]]:
+    """Wire source tokens each heartbeat indicator emits, pooled per indicator.
+
+    A heartbeat-attested alert is alive if its daily ping OR any of these event tokens
+    arrived: an indicator firing real alerts today is plainly not dead, even when its
+    ping is missing (the 2026-07-10 pivot-tracker/noteworthy/wyckoff case, where the
+    heartbeat alerts stopped but the indicators kept firing HREV/NWC/WYCKSWP). Pooling
+    per indicator, not per alert, so any one alert on the chart attests the whole chart.
+    """
+    pool: dict[str, set[str]] = {}
+    for spec in REGISTRY:
+        if spec.attestation == "heartbeat":
+            pool.setdefault(spec.indicator, set()).update(spec.event_tokens or (spec.alert,))
+    return {indicator: frozenset(tokens) for indicator, tokens in pool.items()}
+
+
 # Staleness is only judged once the feed has been expected this long without a break.
 # Must exceed the slowest per-bar cadence so a healthy feed has emitted at least once
 # since the reopen, and be short enough that a genuinely dead feed is still caught in
 # session. See services/coverage._feed_expected for the reopen-grace rationale.
 REOPEN_GRACE_MIN: Final[int] = 25
+
+# A heartbeat is tied to the 06:30 PT RTH-open bar but its webhook lands a few minutes
+# either side of the chart-TF confirm (PB_FVG arrives ~06:33, before the 5m 06:35). This
+# grace both (a) delays *requiring* today's beat until fire+grace, and (b) counts a beat
+# arriving up to `grace` before the fire time — without it an on-time early beat false-STALEs.
+HEARTBEAT_GRACE_MIN: Final[int] = 20
 
 # A heartbeat fires on the confirmed bar that opens at 06:30 PT; wall-clock arrival is
 # a pure function of chart TF (1m -> 06:31, 5m -> 06:35, 15m -> 06:45, 1H -> 07:00). The

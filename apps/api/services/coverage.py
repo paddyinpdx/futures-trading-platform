@@ -14,8 +14,10 @@ three ways (see `constants/coverage.SourceSpec`):
 
 - **scheduled** — its own arrival age vs `max_age_min`, gated on `_feed_expected`.
 - **inherited** — mirrors its scheduled sibling's status; its own silence is normal.
-- **heartbeat** — the indicator's daily ping, judged against the most recent expected
-  fire (weekend-skipping), gated on `_feed_expected`.
+- **heartbeat** — the indicator's daily ping OR any event it emits (whichever is
+  freshest), judged against the most recent expected fire (weekend-skipping), gated on
+  `_feed_expected`. An indicator firing real alerts today is alive even if its ping
+  went missing (2026-07-10 pivot-tracker/noteworthy).
 
 **Advisory endpoint, but the sidecar pages off `stale`.** `/coverage` itself carries no
 top-level status; `apps/health/main.py` polls it and fires TTS + a P1 push once per
@@ -28,9 +30,11 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Literal
 
 from constants.coverage import (
+    HEARTBEAT_GRACE_MIN,
     REGISTRY,
     REOPEN_GRACE_MIN,
     TICKER_UNIVERSE,
+    heartbeat_event_tokens,
     heartbeat_fire_pt,
     heartbeat_wire_token,
 )
@@ -62,19 +66,23 @@ def _feed_expected(ticker: str, now: datetime) -> bool:
 
 
 def _most_recent_heartbeat_due(now_pt: datetime, fire_pt: str) -> datetime:
-    """The most recent PT weekday at `fire_pt` that has already passed.
+    """The floor a fresh heartbeat must clear: the most recent PT weekday fire, minus grace.
 
-    Skips weekends: at 02:00 PT Monday (Globex open since Sunday) the heartbeat is not
-    due until 06:35, so the anchor must be Friday's fire, not Sunday's non-event.
+    Two roles for `HEARTBEAT_GRACE_MIN`. Today's beat is not *required* until `fire+grace`
+    (before that, yesterday's still counts) — so a chart hasn't false-STALEd during the
+    minutes before its beat lands. And the returned floor is `fire-grace`, so a beat that
+    arrives a little early (PB_FVG at 06:33 vs the 06:35 confirm) still clears it. Skips
+    weekends: at 02:00 PT Monday the beat isn't due till morning, so the floor is Friday's.
     """
+    grace = timedelta(minutes=HEARTBEAT_GRACE_MIN)
     hh, mm = (int(x) for x in fire_pt.split(":"))
     fire_time = time(hh, mm)
     d = now_pt.date()
-    if PT_TZ.localize(datetime.combine(d, fire_time)) > now_pt:
+    if now_pt < PT_TZ.localize(datetime.combine(d, fire_time)) + grace:
         d -= timedelta(days=1)
     while d.weekday() >= 5:  # Sat/Sun never fire
         d -= timedelta(days=1)
-    return PT_TZ.localize(datetime.combine(d, fire_time))
+    return PT_TZ.localize(datetime.combine(d, fire_time)) - grace
 
 
 @dataclass(frozen=True)
@@ -138,9 +146,24 @@ async def check_coverage(repos: Repositories) -> list[CoverageRecord]:
     now_pt = to_pt(now)
     # _feed_expected depends only on ticker (and the fixed `now`); compute once each.
     feed_open = {t: _feed_expected(t, now) for t in TICKER_UNIVERSE}
+    event_tokens = heartbeat_event_tokens()
 
     def _age(seen: datetime | None) -> float | None:
         return (now - seen).total_seconds() / 60 if seen else None
+
+    def _heartbeat_liveness(indicator: str, ticker: str) -> datetime | None:
+        """Freshest proof the indicator is alive: its ping or any event it emits."""
+        wire = heartbeat_wire_token(indicator)
+        ping = freshest_heartbeat.get((ticker, wire)) if wire else None
+        candidates = [
+            *([ping] if ping is not None else []),
+            *(
+                freshest_source[(ticker, tok)]
+                for tok in event_tokens.get(indicator, frozenset())
+                if (ticker, tok) in freshest_source
+            ),
+        ]
+        return max(candidates, default=None)
 
     # Scheduled statuses first — inherited rows mirror them. Keep seen+age so the
     # records loop reads them back instead of re-deriving.
@@ -159,8 +182,7 @@ async def check_coverage(repos: Repositories) -> list[CoverageRecord]:
     for spec in REGISTRY:
         for ticker in sorted(spec.tickers):
             if spec.attestation == "heartbeat":
-                wire = heartbeat_wire_token(spec.indicator)
-                seen = freshest_heartbeat.get((ticker, wire)) if wire else None
+                seen = _heartbeat_liveness(spec.indicator, ticker)
                 age = _age(seen)
                 status = _heartbeat_status(
                     feed_open[ticker], seen, now_pt, heartbeat_fire_pt(spec.chart_tf)

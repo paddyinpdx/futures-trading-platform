@@ -12,7 +12,7 @@ type Status = CoverageRecord['status']
 const DOT: Record<Status, string> = {
   ok: 'bg-success',
   stale: 'bg-destructive',
-  never_seen: 'bg-muted-foreground/40',
+  never_seen: 'bg-warning',
   feed_closed: 'bg-muted-foreground/25',
 }
 
@@ -21,6 +21,30 @@ const STATUS_LABEL: Record<Status, string> = {
   stale: 'STALE',
   never_seen: 'not yet seen',
   feed_closed: 'market closed',
+}
+
+const LEGEND: { status: Status; label: string }[] = [
+  { status: 'ok', label: 'OK' },
+  { status: 'never_seen', label: 'Not yet seen' },
+  { status: 'stale', label: 'Stale' },
+  { status: 'feed_closed', label: 'Market closed' },
+]
+
+function Legend() {
+  return (
+    <div className='flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs'>
+      {LEGEND.map((l) => (
+        <span key={l.status} className='flex items-center gap-1.5'>
+          <span className={cn('inline-block h-2.5 w-2.5 rounded-full', DOT[l.status])} />
+          <span className='text-foreground'>{l.label}</span>
+        </span>
+      ))}
+      <span className='flex items-center gap-1.5'>
+        <span className='inline-block h-2.5 w-2.5' />
+        <span className='text-muted-foreground/60'>blank = N/A</span>
+      </span>
+    </div>
+  )
 }
 
 // The "Health check" column: how each alert's liveness is judged.
@@ -122,6 +146,8 @@ export function TVAlertsHealth() {
           fires a P1 push; nothing else here pages.
         </p>
       </div>
+
+      <Legend />
 
       {error && (
         <Card>

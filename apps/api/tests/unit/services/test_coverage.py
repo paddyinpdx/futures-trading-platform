@@ -77,6 +77,11 @@ class TestHeartbeatStatus:
         seen = self._pt(2026, 7, 8, 6, 35).astimezone(timezone.utc)
         assert _heartbeat_status(True, seen, self._pt(2026, 7, 8, 10, 0), "06:35") == "ok"
 
+    def test_a_beat_arriving_a_few_minutes_early_is_ok(self):
+        """PB_FVG lands ~06:33, before the 5m 06:35 confirm. Zero-tolerance false-STALEd it."""
+        seen = self._pt(2026, 7, 8, 6, 33).astimezone(timezone.utc)
+        assert _heartbeat_status(True, seen, self._pt(2026, 7, 8, 11, 41), "06:35") == "ok"
+
     def test_missing_todays_ping_is_stale(self):
         """10:00 Wed, newest ping is yesterday's — today's 06:35 fire never landed."""
         seen = self._pt(2026, 7, 7, 6, 35).astimezone(timezone.utc)
@@ -146,6 +151,20 @@ class TestCheckCoverage:
             records = await check_coverage(_repos(rows))
 
         assert _rec(records, "FVGREV", "MNQ").status == "ok"
+
+    @pytest.mark.asyncio
+    async def test_a_fresh_event_keeps_a_heartbeat_alert_alive_despite_a_dead_ping(self):
+        """2026-07-10: pivot-tracker's daily ping stopped, but it kept firing HREV. An
+        indicator emitting real alerts today is alive — event arrival pools with the ping."""
+        rows = [
+            {**_obs("MNQ", "HEARTBEAT", 1_800, indicator="PB_PIVOT_TRACKER")},  # yesterday's ping
+            _obs("MNQ", "HREV", 30),  # but it fired an event 30m ago
+        ]
+        with patch("services.coverage.is_market_open", return_value=True):
+            records = await check_coverage(_repos(rows))
+
+        assert _rec(records, "HREV", "MNQ").status == "ok"
+        assert _rec(records, "3HL/3LH", "MNQ").status == "ok"  # same chart, pooled
 
     @pytest.mark.asyncio
     async def test_a_heartbeat_observation_never_satisfies_a_scheduled_source(self):
