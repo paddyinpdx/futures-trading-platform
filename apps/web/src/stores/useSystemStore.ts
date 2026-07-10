@@ -10,6 +10,7 @@ type TabType =
   | 'notifications'
   | 'backtest'
   | 'profiles'
+  | 'tvhealth'
 
 interface Gap {
   ticker: string

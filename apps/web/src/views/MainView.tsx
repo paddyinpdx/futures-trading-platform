@@ -16,6 +16,7 @@ import { Dashboard } from './Dashboard'
 import { NativeAlerts } from './NativeAlerts'
 import { Notifications } from './Notifications'
 import { TradingProfiles } from './TradingProfiles'
+import { TVAlertsHealth } from './TVAlertsHealth'
 
 export function MainView() {
   const {
@@ -143,6 +144,12 @@ export function MainView() {
                   Native Trade Alerts
                 </TabsTrigger>
                 <TabsTrigger
+                  active={activeTab === 'tvhealth'}
+                  onClick={() => setActiveTab('tvhealth')}
+                >
+                  TV Health
+                </TabsTrigger>
+                <TabsTrigger
                   active={activeTab === 'notifications'}
                   onClick={() => setActiveTab('notifications')}
                 >
@@ -195,6 +202,7 @@ export function MainView() {
       {activeTab === 'backtest' && <Backtest />}
       {activeTab === 'notifications' && <Notifications />}
       {activeTab === 'profiles' && <TradingProfiles />}
+      {activeTab === 'tvhealth' && <TVAlertsHealth />}
 
       <ManualTradeDialog
         open={showManualTrade}

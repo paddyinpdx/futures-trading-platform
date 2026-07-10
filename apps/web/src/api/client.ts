@@ -2,6 +2,7 @@ import { getAccessToken } from '@/services/auth'
 import { toast } from 'sonner'
 import type {
   Alert,
+  AlertCoverage,
   AlertsHealth,
   BacktestRequest,
   BacktestRun,
@@ -525,6 +526,10 @@ class KeryxAPI {
 
   async getIndicatorsHealth(silent = false): Promise<IndicatorsHealth> {
     return this.request('/alerts/check-indicators-health', undefined, false, silent)
+  }
+
+  async getAlertCoverage(silent = false): Promise<AlertCoverage> {
+    return this.request('/alerts/coverage', undefined, false, silent)
   }
 
   async getLevels(ticker: string, date?: string): Promise<Level[]> {

@@ -39,8 +39,10 @@ export type {
   TradingProfileUpdate,
 } from '../types/profile'
 export type {
+  AlertCoverage,
   AlertsHealth,
   ConfluenceConfig,
+  CoverageRecord,
   DataHealthCheck,
   IndicatorsHealth,
   IndicatorStatus,

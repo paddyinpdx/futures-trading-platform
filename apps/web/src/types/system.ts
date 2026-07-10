@@ -117,6 +117,29 @@ export interface IndicatorsHealth {
   indicators: IndicatorStatus[]
 }
 
+/** One expected (ticker, source) alert feed and whether it is arriving.
+ *
+ * `never_seen` is the bootstrap state — no observation since the last deploy, not a
+ * failure — and `feed_closed` means the market is shut (weekend / maintenance halt /
+ * holiday), so neither is alarming. Only `stale` is. Advisory: nothing here pages. */
+export interface CoverageRecord {
+  ticker: string
+  source: string
+  /** Chart TF the payload self-reported; null when the source's parser drops it. */
+  tf: string | null
+  last_seen: string | null
+  age_min: number | null
+  max_age_min: number
+  feed_expected: boolean
+  coverage_status: 'ok' | 'stale' | 'never_seen' | 'feed_closed'
+}
+
+/** Response for GET /alerts/coverage — deliberately has no top-level rollup `status`
+ * key, because the health sidecar pages on `status != "ok"`. Display-only. */
+export interface AlertCoverage {
+  coverage: CoverageRecord[]
+}
+
 /** One level-source group: per-level weight overrides only (registry name → weight; absent =
  * the level's registry default). Weight 0 disables the level — there is no enable flag. */
 export interface LevelSourceConfig {
