@@ -26,16 +26,12 @@ from constants.levels import (
     LEVEL_SOURCES,
     OVERNIGHT_LEVELS,
     PRIMARY_SOURCES,
-    PRIOR_DAY_LEVELS,
     SECONDARY_SOURCES,
-    SOURCE_CADENCE,
 )
-from constants.market import PT_TZ
 
 if TYPE_CHECKING:
     import asyncpg
 
-    from schemas.responses import AlertsHealthResponse, DataHealthResponse
 
 from domain.types import JsonValue, LevelLookupDict, TradeAlertForBacktest, ZoneSummaryRow
 from repositories.alerts import AlertRepository
@@ -43,7 +39,7 @@ from repositories.levels import LevelRepository
 from repositories.zones import ZoneRepository
 from schemas.trading_profiles import ExitSettings, ProfileSettings
 from services.historical_prices import get_historical_prices
-from utils.instruments import get_trading_days, is_market_open
+from utils.instruments import get_trading_days
 from utils.logger import log_debug, log_info, log_warning
 
 if TYPE_CHECKING:
@@ -234,130 +230,6 @@ class DayCheckResult:
 # =============================================================================
 
 
-async def check_latest(
-    repos: "Repositories",
-    ticker: str,
-    current_price: float | None = None,
-) -> DayCheckResult:
-    """
-    Check the LATEST/CURRENT data for qualification readiness.
-
-    Gets the most recent data and checks staleness if during market hours.
-    Used by /alerts/check-qual-data for live monitoring.
-
-    Args:
-        repos: Repository collection for database access
-        ticker: Position ticker to check
-        current_price: Current price for zone proximity filtering (optional)
-
-    Returns:
-        DayCheckResult with current data status and staleness info
-    """
-    today = date.today()
-    now = datetime.now(PT_TZ)
-    # Streaming level feeds run the full CME Globex session; gate staleness on it so a
-    # legitimately-closed market (weekend, daily maintenance halt) isn't read as stale.
-    feed_expected = is_market_open(ticker, now, allow_extended_hours=True)
-
-    # Check levels by source - get CURRENT levels
-    levels_results: dict[str, LevelCheckResult] = {}
-    all_levels = await repos.levels.get_levels_as_dict(ticker)
-    is_sunday = today.weekday() == 6
-
-    for source, source_levels in LEVEL_SOURCES.items():
-        # Sunday has no overnight session — don't expect on_high/on_low
-        expected_levels = (
-            [l for l in source_levels if l not in OVERNIGHT_LEVELS] if is_sunday else source_levels
-        )
-        present, missing = _check_levels_presence(all_levels, expected_levels)
-
-        stale: list[str] = []
-        max_stale_minutes: int | None = None
-
-        def _check_staleness(
-            names: list[str], threshold_minutes: float
-        ) -> tuple[list[str], int | None]:
-            found_stale: list[str] = []
-            max_age: int | None = None
-            for n in names:
-                level_data = all_levels[n]
-                created_at = level_data.get("created_at") if isinstance(level_data, dict) else None
-                if not isinstance(created_at, datetime):
-                    continue
-                age_minutes = (now - created_at.astimezone(now.tzinfo)).total_seconds() / 60
-                if age_minutes > threshold_minutes:
-                    found_stale.append(n)
-                    if max_age is None or age_minutes > max_age:
-                        max_age = int(age_minutes)
-            return found_stale, max_age
-
-        # Per-source cadence staleness — flag when the latest level for this source is
-        # older than its expected reporting interval, but only while the feed is expected
-        # to be streaming (weekend / daily-halt gaps are not staleness).
-        cadence = SOURCE_CADENCE.get(source)
-        if cadence and feed_expected:
-            s, m = _check_staleness(present, cadence.stale_after_min)
-            stale.extend(s)
-            if m is not None and (max_stale_minutes is None or m > max_stale_minutes):
-                max_stale_minutes = m
-
-        # For KDL RTH session levels, enforce they were reported after 14:55 PT
-        # (from the 15:00 PT ON-session alert, not stale data from RTH open at 06:35)
-        RTH_LEVEL_MIN_TIME = time(14, 55)
-        if source == "KDL":
-            for name in present:
-                if name in PRIOR_DAY_LEVELS and name not in stale:
-                    level_data = all_levels[name]
-                    created_at = (
-                        level_data.get("created_at") if isinstance(level_data, dict) else None
-                    )
-                    if isinstance(created_at, datetime):
-                        created_at_pt = created_at.astimezone(PT_TZ)
-                        if created_at_pt.time() < RTH_LEVEL_MIN_TIME:
-                            stale.append(name)
-
-        status = _determine_level_status(len(present), len(expected_levels), len(stale))
-
-        levels_results[source] = LevelCheckResult(
-            source=source,
-            status=status,
-            present=present,
-            missing=missing,
-            expected=expected_levels,
-            stale=stale,
-            stale_minutes=max_stale_minutes,
-        )
-
-    # Conviction fading is auto-calculated from price data (no COND indicator dependency)
-    conditions_result = ConditionsCheckResult(
-        status="ok",
-        has_data=True,
-    )
-
-    # Check zones - get CURRENT active zones
-    zones = await repos.zones.get_current_zones(ticker)
-    max_distance = ZONE_PROXIMITY_THRESHOLD
-
-    _, nearby_count, total_count = filter_zones_by_proximity(zones, current_price, max_distance)
-
-    zones_result = ZonesCheckResult(
-        status="ok",  # Zones are optional
-        nearby_count=nearby_count,
-        total_count=total_count,
-        threshold=max_distance,
-        price_available=current_price is not None,
-    )
-
-    return DayCheckResult(
-        date=today,
-        ticker=ticker,
-        levels=levels_results,
-        conditions=conditions_result,
-        zones=zones_result,
-        checked_staleness=feed_expected,
-    )
-
-
 async def check_day(
     repos: "Repositories",
     ticker: str,
@@ -519,192 +391,6 @@ def filter_zones_by_proximity(
             nearby_zones.append(zone)
 
     return nearby_zones, len(nearby_zones), total_count
-
-
-# =============================================================================
-# Live Data Health (API Response Conversion)
-# =============================================================================
-
-
-async def check_live_data_health(
-    repos: "Repositories",
-) -> "AlertsHealthResponse":
-    """
-    Check data availability for live trade alert qualification.
-
-    Calls check_latest() for today. Staleness is automatically checked
-    only during market hours (before 1pm PT).
-
-    Args:
-        repos: Repository collection for database access
-
-    Returns:
-        AlertsHealthResponse with status of each data category
-    """
-    from schemas.responses import AlertsHealthResponse, DataHealthResponse
-    from services.profile_config import get_profile_config_service
-    from utils.instruments import ALLOWED_POSITION_TICKERS
-
-    # Get position ticker and profile name from active profile
-    profile_config = get_profile_config_service()
-    position_ticker = ALLOWED_POSITION_TICKERS[0]  # Default to MES
-    profile_name = "No active profile"
-
-    if profile_config:
-        try:
-            profile = await profile_config.get_active_profile()
-            if profile:
-                profile_name = str(profile["name"])
-                settings = profile.get("settings")
-                if isinstance(settings, dict):
-                    position = settings.get("position")
-                    if isinstance(position, dict) and position.get("ticker"):
-                        position_ticker = str(position["ticker"])
-        except Exception:
-            pass  # Use defaults on error
-
-    # Get current price for zone distance filtering
-    current_price: float | None = None
-    try:
-        current_price = await repos.prices.get_ticker_price(position_ticker)
-    except Exception:
-        pass  # Price unavailable - zones won't be filtered by distance
-
-    # Use check_latest() for live health - checks current data + staleness
-    result = await check_latest(
-        repos=repos,
-        ticker=position_ticker,
-        current_price=current_price,
-    )
-
-    # Convert DayCheckResult to AlertsHealthResponse format
-    levels_health: dict[str, DataHealthResponse] = {}
-    for source, level_result in result.levels.items():
-        reason = None
-        if level_result.stale:
-            reason = f"Stale: {', '.join(level_result.stale)}"
-        elif level_result.missing:
-            if level_result.status == "warning":
-                reason = f"Missing {len(level_result.missing)}: {', '.join(level_result.missing[:3])}{'...' if len(level_result.missing) > 3 else ''}"
-            else:
-                reason = f"Most levels missing ({len(level_result.present)}/{len(level_result.expected)})"
-
-        # Attach auto-calculated levels for mixed sources (e.g., RVW)
-        auto_calculated = COMPUTED_LEVELS_BY_SOURCE.get(source)
-
-        cadence = SOURCE_CADENCE.get(source)
-        levels_health[source] = DataHealthResponse(
-            status=level_result.status,
-            count=len(level_result.present),
-            expected=level_result.expected,
-            missing=level_result.missing if level_result.missing else None,
-            stale=level_result.stale if level_result.stale else None,
-            stale_minutes=level_result.stale_minutes,
-            reason=reason,
-            auto_calculated=auto_calculated,
-            expected_cadence=cadence.label if cadence else None,
-        )
-
-    # Add entries for fully-computed sources (MA, 2DVW) not in LEVEL_SOURCES
-    for source, computed_names in COMPUTED_LEVELS_BY_SOURCE.items():
-        if source not in levels_health:
-            levels_health[source] = DataHealthResponse(
-                status="ok",
-                count=0,
-                expected=[],
-                auto_calculated=computed_names,
-            )
-
-    # Conditions — CF is auto-calculated from price ticks, no COND dependency
-    conditions = DataHealthResponse(
-        status="ok",
-        count=0,
-        auto_calculated=["Bull CF", "Bear CF"],
-    )
-
-    # Zones
-    zones_reason = None
-    if not result.zones.price_available and result.zones.total_count > 0:
-        zones_reason = "Price unavailable for distance filter"
-
-    zones = DataHealthResponse(
-        status=result.zones.status,
-        count=result.zones.nearby_count,
-        total=result.zones.total_count,
-        threshold=result.zones.threshold,
-        reason=zones_reason,
-    )
-
-    overlays, overlay_warnings = await _check_overlay_health(repos)
-
-    # Build warnings list
-    warnings: list[str] = []
-    for source, health in levels_health.items():
-        if health.status != "ok" and health.reason:
-            warnings.append(f"Levels ({source}): {health.reason}")
-    if zones.status != "ok" and zones.reason:
-        warnings.append(f"Zones: {zones.reason}")
-    warnings.extend(overlay_warnings)
-
-    return AlertsHealthResponse(
-        position_ticker=position_ticker,
-        profile=profile_name,
-        overall_status=result.overall_status,
-        levels=levels_health,
-        conditions=conditions,
-        zones=zones,
-        overlays=overlays,
-        warnings=warnings,
-    )
-
-
-# Confluence directional overlays — RSIDIR (Adaptive RSI) and TRCDIR (Trend Regime
-# Change) feed the native confluence engine, not the levels table. Surface their
-# freshness in the Levels-Data panel so the operator can confirm both indicators are
-# wired (added to an "Any alert() function call" alert). Advisory-only: a missing or
-# stale overlay never escalates overall_status — it only warns when the engine is
-# enabled and actually uses that overlay.
-_OVERLAY_FEEDS = [("RSIDIR", "Adaptive RSI"), ("TRCDIR", "Trend Regime")]
-
-
-async def _check_overlay_health(
-    repos: "Repositories",
-) -> "tuple[dict[str, DataHealthResponse], list[str]]":
-    from schemas.responses import DataHealthResponse
-    from services.confluence_settings import load_confluence_config
-    from utils.time import now_pt
-
-    cfg = await load_confluence_config(repos.system_settings)
-    used = {"RSIDIR": cfg.use_rsi_overlay, "TRCDIR": cfg.use_trc_overlay}
-    # The overlay feeds are per-ticker; when the detector runs "both", report MNQ's health.
-    overlay_ticker = "MNQ" if cfg.ticker.lower() == "both" else cfg.ticker
-    now = now_pt()
-
-    overlays: dict[str, DataHealthResponse] = {}
-    warnings: list[str] = []
-    for source, label in _OVERLAY_FEEDS:
-        row = await repos.directional_states.get(overlay_ticker, source)
-        if row is None:
-            overlays[source] = DataHealthResponse(
-                status="error", expected=[label], reason="No feed received"
-            )
-            if used[source]:
-                warnings.append(f"Overlay ({label}): no feed received")
-            continue
-
-        created = row["created_at"]
-        age_min = int((now - created).total_seconds() / 60)
-        direction = str(row["direction"])
-        stale = age_min > cfg.overlay_stale_min
-        overlays[source] = DataHealthResponse(
-            status="warning" if stale else "ok",
-            expected=[label],
-            last_updated=created.isoformat(),
-            stale_minutes=age_min if stale else None,
-            reason=(f"Stale {age_min}m — last {direction}" if stale else f"Live — {direction}"),
-        )
-
-    return overlays, warnings
 
 
 # =============================================================================

@@ -40,7 +40,6 @@ export type {
 } from '../types/profile'
 export type {
   AlertCoverage,
-  AlertsHealth,
   ConfluenceConfig,
   CoverageRecord,
   DataHealthCheck,

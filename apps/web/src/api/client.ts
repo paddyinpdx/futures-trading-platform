@@ -3,7 +3,6 @@ import { toast } from 'sonner'
 import type {
   Alert,
   AlertCoverage,
-  AlertsHealth,
   BacktestRequest,
   BacktestRun,
   BacktestRunListResponse,
@@ -517,10 +516,6 @@ class KeryxAPI {
       source_filter: SourceFilterInfo | null
     }>(path)
     return { items: response.items, source_filter: response.source_filter ?? null }
-  }
-
-  async getAlertsQualDataAvailability(silent = false): Promise<AlertsHealth> {
-    return this.request('/alerts/check-qual-data', undefined, false, silent)
   }
 
   async getAlertCoverage(silent = false): Promise<AlertCoverage> {

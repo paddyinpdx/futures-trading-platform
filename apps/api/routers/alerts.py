@@ -14,7 +14,7 @@ from constants.market import MARKET_CLOSE, MARKET_OPEN, PT_TZ
 from handlers.alerts import handle_trade_alert
 from repositories import Repositories
 from schemas.alerts import ManualAlertRequest
-from schemas.responses import AlertsHealthResponse, AlertsResponse, SourceFilterInfo
+from schemas.responses import AlertsResponse, SourceFilterInfo
 from services.profile_config import get_profile_config_service
 from utils.dependencies import get_db, get_trading_engine_optional, get_repositories
 from utils.validation import parse_date_param
@@ -109,31 +109,6 @@ def _format_level_alert(alert: dict[str, object]) -> dict[str, object]:
     if "tv_alert_message" in alert_dict:
         alert_dict["message"] = alert_dict.pop("tv_alert_message")
     return alert_dict
-
-
-@router.get(
-    "/check-qual-data",
-    response_model=AlertsHealthResponse,
-    summary="Check Trade Alert Qualification Data Availability",
-)
-async def get_alerts_qual_data_availability(
-    repos: Repositories = Depends(get_repositories),
-    trading_engine=Depends(get_trading_engine_optional),
-) -> AlertsHealthResponse:
-    """
-    Check data availability for trade alert qualification.
-
-    Returns status of required data for the active profile's position ticker:
-    - Levels by source (KDL, POC, MA) with expected level names
-    - Market conditions (volatility, momentum, opinion)
-    - FVG zones within proximity threshold (300 pts)
-
-    Use this endpoint to verify that qualification will work correctly.
-    Missing or stale data degrades qualification quality.
-    """
-    from services.data_availability import check_live_data_health
-
-    return await check_live_data_health(repos)
 
 
 @router.get(

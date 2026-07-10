@@ -82,19 +82,6 @@ export interface DataHealthCheck {
   expected_cadence?: string
 }
 
-/** Response for GET /alerts/check-qual-data endpoint */
-export interface AlertsHealth {
-  position_ticker: string
-  profile: string
-  overall_status: 'ok' | 'warning' | 'degraded' | 'error'
-  /** Levels availability by source (KDL, VPL, MA, RVW, 2DVW) */
-  levels: Record<string, DataHealthCheck>
-  zones: DataHealthCheck
-  /** Confluence directional-overlay feeds by source (RSIDIR, TRCDIR) */
-  overlays?: Record<string, DataHealthCheck>
-  warnings: string[]
-}
-
 /** One (alert, ticker) row from the unified coverage registry.
  *
  * `never_seen` is the bootstrap state — no observation since deploy, not a failure — and
