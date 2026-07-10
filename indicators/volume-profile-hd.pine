@@ -1246,6 +1246,10 @@ var int comp_alert_sessions = na
 var float comp_alert_hvn1 = na
 var float comp_alert_lvn1 = na
 
+// Member set the CSV path last built a composite for. See the emit block: rebuilding per
+// logged bar blows TV's execution budget, and the composite only moves when this changes.
+var string csv_comp_sig = ""
+
 if tf_ok and barstate.islast
     for bx in g_boxes
         box.delete(bx)
@@ -1484,6 +1488,47 @@ if tf_ok and barstate.isconfirmed and timeframe.isminutes and timeframe.multipli
     float p_vah = na(last_rth) ? na : last_rth.vah
     float p_val = na(last_rth) ? na : last_rth.val
     string basisStr = session_basis != "RTH only" ? "globex" : "rth"
+
+    // Only these bars reach the CSV, so only these need a composite (see the guards on the
+    // log call below). Hoisted above the JSON so the historical recompute can gate on it.
+    bool ltf_ready = array.size(ltf_vols) > 0
+    bool csv_log_bar = use_csv_logging and ltf_ready and bar_index % 2 == 0
+
+    // comp_alert_* are refreshed inside the `barstate.islast` render block, which a
+    // HISTORICAL bar never enters — so every logged row carried a null composite, and a
+    // backfill from this CSV would have written zero c_poc/c_vah/c_val/c_hvn1/c_lvn1, the
+    // heaviest-weighted confluence levels. Live was fine (alert() only ever fires on the
+    // realtime bar, where islast holds), which is why the defect hid.
+    //
+    // Recomputed against the MEMBER SET, not cached at the RTH close: membership is
+    // current-anchored through cur_va(), so it moves intraday, and a close-only cache is
+    // the staleness this file already fixed once (the level-cross detector fired against
+    // yesterday's bands). But rebuilding on every logged bar is not affordable either —
+    // build_composite merges three maps across up to `composite_count` sessions × every
+    // price row, and ~10k logged bars of that exceeds TV's execution budget, killing the
+    // script before it writes a single log line. So: derive members each logged bar
+    // (a cheap VA comparison over ≤20 sessions) and only rebuild when they change.
+    //
+    // Identify members by SESSION DATE, not index — `hist` and `hist_dates` shift in
+    // lockstep once composite_count is exceeded, so an index silently renames itself.
+    if csv_log_bar and not barstate.islast
+        [csv_lo, csv_hi] = cur_va()
+        bool csv_globex = session_basis != "RTH only"
+        csv_hist = csv_globex ? hist_day : hist
+        [csv_members, csv_oldest, csv_newest, csv_idxs] = composite_members(csv_hist, composite_overlap_ref, session_va_within, csv_lo, csv_hi, comp_range_start, comp_range_end)
+        string csv_sig = ""
+        for csv_ix in csv_idxs
+            csv_sig := csv_sig + str.tostring(hist_dates.get(csv_ix)) + ","
+        if csv_sig != csv_comp_sig
+            csv_comp_sig := csv_sig
+            utils.ProfileResult csv_res = build_composite(csv_members, va_pct, hvn_core_pct)
+            comp_alert_poc := na(csv_res) ? na : csv_res.poc
+            comp_alert_vah := na(csv_res) ? na : csv_res.vah
+            comp_alert_val := na(csv_res) ? na : csv_res.val
+            comp_alert_sessions := csv_members.size()
+            comp_alert_hvn1 := na(csv_res) ? na : top_composite_node(csv_res, comp_band_rows, comp_hvn_pct, true, node_width)
+            comp_alert_lvn1 := na(csv_res) ? na : top_composite_node(csv_res, comp_band_rows, comp_lvn_pct, false, node_width)
+
     string vplJson = '{"composite":{"poc":' + jnum(comp_alert_poc) + ',"vah":' + jnum(comp_alert_vah) + ',"val":' + jnum(comp_alert_val) + ',"sessions":' + (na(comp_alert_sessions) ? "null" : str.tostring(comp_alert_sessions)) + ',"basis":"' + basisStr + '","hvn":' + jarr(comp_alert_hvn1) + ',"lvn":' + jarr(comp_alert_lvn1) + '},"session":{"poc":' + jnum(s_poc) + ',"vah":' + jnum(s_vah) + ',"val":' + jnum(s_val) + ',"hvn":[],"lvn":[]},"prior":{"poc":' + jnum(p_poc) + ',"vah":' + jnum(p_vah) + ',"val":' + jnum(p_val) + '}}'
     // Chart TF goes BEFORE the JSON blob: Keryx's _pop_trailing_json requires the blob to be
     // the final pipe field, so a trailing TF would silently drop VPL to the legacy key:value path.
@@ -1493,7 +1538,7 @@ if tf_ok and barstate.isconfirmed and timeframe.isminutes and timeframe.multipli
         alert(vplMsg, alert.freq_once_per_bar_close)
 
     // The CSV logs the SAME payload the webhook sends, so a backfill replays it through
-    // the live parser. Two guards, both load-bearing:
+    // the live parser. `csv_log_bar` (above) carries two guards, both load-bearing:
     //
     // 1. `ltf_ready` — the profile is built from `request.security_lower_tf(…, "1", …)`.
     //    TradingView serves lower-TF data for only a limited depth of history, and returns
@@ -1501,12 +1546,11 @@ if tf_ok and barstate.isconfirmed and timeframe.isminutes and timeframe.multipli
     //    built from whatever the composite had already accumulated, silently coarser than
     //    the live 5m-sourced value it would sit beside. Never log such a bar.
     // 2. Every 2nd bar (10m). At 288 5m bars/day one line each, TV's 10,000-entry Pine
-    //    Logs cap reaches back only ~34 days — under the 33.9-day MES hole this exists to
-    //    repair. Halving the cadence doubles the reach to ~69 days, and the backfill's
+    //    Logs cap reaches back only ~34 days. Halving the cadence doubles the reach — a
+    //    real MNQ export ran 10,000 rows back to 2026-03-30, ~101 days — and the backfill's
     //    coverage tolerance (half the CSV's own spacing = 5m) still correctly yields to
     //    any live 5m row it would otherwise displace.
-    ltf_ready = array.size(ltf_vols) > 0
-    if ltf_ready and bar_index % 2 == 0
+    if csv_log_bar
         utils.log_trade_alert(use_csv_logging, "All", 0, 0, vplMsg, time_close)
 
 // When the 5m restriction is on and we're above 5m the indicator draws nothing — say so in
