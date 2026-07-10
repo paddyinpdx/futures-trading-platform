@@ -227,6 +227,19 @@ def point_scale(ticker: str) -> float:
     return 1.0 if is_nq_family(ticker) else 0.4
 
 
+GAP_FILL_TOLERANCE_NQ_PTS = 5.0
+
+
+def gap_fill_tolerance(ticker: str) -> float:
+    """How close price must come to `gaps.fill_price` to count the gap as filled.
+
+    An exact touch is the wrong test: a gap that trades to within a tick of its level
+    and turns has filled in every sense that matters to a trader, but would read as
+    open forever. 5 MNQ pts, scaling to 2 on MES.
+    """
+    return GAP_FILL_TOLERANCE_NQ_PTS * point_scale(ticker)
+
+
 def get_futures_multiplier(ticker: str) -> int | None:
     """
     Get contract multiplier for a futures ticker.

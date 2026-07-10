@@ -30,6 +30,7 @@ from domain.types import (
     TradeAlertGroupedRow,
     TradeAlertWithQualification,
 )
+from utils.instruments import gap_fill_tolerance
 from utils.logger import log_debug, log_info
 from utils.time import now_pt, session_range_utc, trading_date_for
 
@@ -1142,7 +1143,7 @@ class AlertRepository(BaseRepository):
         tv_alert_message: Optional[str] = None,
     ) -> bool:
         """
-        Store today's gap, retiring any prior unfilled gap for this ticker.
+        Store today's gap.
 
         Returns True when a row was written, False when this session's gap was already
         stored. Callers gate their broadcast/TTS on that — otherwise a redelivery
@@ -1150,9 +1151,16 @@ class AlertRepository(BaseRepository):
 
         A gap is once-per-session state: key-daily-levels.pine emits it at the first
         confirmed RTH bar and it describes the whole day. TradingView redelivers that
-        same alert — MES received five identical ON payloads on 2026-07-08 — and without
-        a session guard each redelivery inserted a fresh row AND stamped the previous
-        one filled_at=NOW(), fabricating a fill at the moment of the redelivery.
+        same alert — MES received five identical ON payloads on 2026-07-08 — hence the
+        session guard.
+
+        This does NOT retire the previous session's gap. `filled_at` means one thing
+        only: price reached `fill_price`. An unfilled gap stays unfilled — and stays
+        active — until price actually gets there, however many sessions that takes.
+        The UPDATE that used to live here stamped filled_at=NOW() on whatever was still
+        open, which recorded a fill that never happened (2026-07-09 MNQ: session low
+        29615.50 against a 29500 target, stamped filled the moment the next payload
+        arrived).
 
         Args:
             ticker: Ticker symbol
@@ -1177,17 +1185,6 @@ class AlertRepository(BaseRepository):
             log_debug(f"Gap already stored this session for {ticker}; ignoring redelivery")
             return False
 
-        # Mark any existing unfilled gaps as filled (new RTH day started)
-        await self.execute(
-            """
-            UPDATE gaps
-            SET filled_at = NOW()
-            WHERE ticker = $1 AND filled_at IS NULL
-            AND replaced_by_backfill_id IS NULL
-        """,
-            ticker,
-        )
-
         await self.execute(
             """
             INSERT INTO gaps (ticker, distance, direction, fill_price, tv_alert_message)
@@ -1207,7 +1204,14 @@ class AlertRepository(BaseRepository):
 
     async def mark_filled_gaps(self, ticker: str, price: float) -> list[GapRow]:
         """
-        Mark gaps as filled when price reaches fill level.
+        Mark gaps as filled when price comes within `gap_fill_tolerance` of fill level.
+
+        Fills within a band, not on an exact touch — price that trades to within a tick
+        of the level and turns has filled the gap. 5 MNQ pts, 2 on MES.
+
+        Not scoped to the current session: an unfilled gap stays active until price
+        reaches it, so this legitimately fills a gap left open days ago. That is the
+        point, not a leak — nothing else ever closes one.
 
         Args:
             ticker: Ticker symbol
@@ -1224,13 +1228,14 @@ class AlertRepository(BaseRepository):
               AND filled_at IS NULL
               AND replaced_by_backfill_id IS NULL
               AND (
-                (direction = 'up' AND $2 <= fill_price) OR
-                (direction = 'down' AND $2 >= fill_price)
+                (direction = 'up' AND $2 <= fill_price + $3) OR
+                (direction = 'down' AND $2 >= fill_price - $3)
               )
             RETURNING *
         """,
             ticker,
             Decimal(str(price)),
+            Decimal(str(gap_fill_tolerance(ticker))),
         )
 
         for gap in filled_gaps:

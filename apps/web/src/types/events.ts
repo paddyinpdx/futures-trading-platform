@@ -269,6 +269,8 @@ export interface GapFilledEventData {
   distance: number
   direction: GapDirection
   fill_price: number
+  /** Identifies which gap filled — a ticker can hold several open at once. */
+  created_at: string
   filled_at: string
 }
 

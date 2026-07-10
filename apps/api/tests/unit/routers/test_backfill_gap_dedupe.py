@@ -117,25 +117,33 @@ class TestDropGapsAlreadyCovered:
 
 
 class TestBackfillGapFills:
-    """Mirrors the two live mechanisms: mark_filled_gaps, then store_gap's retirement."""
+    """Mirrors the one live mechanism: mark_filled_gaps. Nothing retires an open gap."""
 
     @pytest.mark.asyncio
     async def test_price_crossing_stamps_the_moment_it_filled(self):
         crossed = _at(8, hour=9, minute=12)
         repos = _repos({"MES": [_live_gap(8), _live_gap(9)]}, cross=[crossed, None])
 
-        assert await _replay(repos) == (1, 1)  # gap 8 filled; gap 9 is today's, still open
+        assert await _replay(repos) == (1, 1)  # gap 8 filled; gap 9 never reached
         updates = repos.alerts.mark_gaps_filled.call_args[0][0]
         assert [ts for ts, _ in updates] == [crossed]
 
     @pytest.mark.asyncio
-    async def test_unfilled_gap_retires_at_the_next_sessions_gap(self):
-        """store_gap clears the prior unfilled gap when the new RTH day opens."""
+    async def test_an_unreached_gap_stays_open_rather_than_being_retired(self):
+        """The old code stamped gap 8 with gap 9's created_at — a fill that never was."""
         repos = _repos({"MES": [_live_gap(8), _live_gap(9)]}, cross=[None, None])
 
-        assert await _replay(repos) == (1, 1)
-        updates = repos.alerts.mark_gaps_filled.call_args[0][0]
-        assert [ts for ts, _ in updates] == [_at(9, second=2)]
+        assert await _replay(repos) == (0, 2), "both stay open"
+        assert repos.alerts.mark_gaps_filled.call_args[0][0] == []
+
+    @pytest.mark.asyncio
+    async def test_each_gap_is_searched_forward_without_an_end_bound(self):
+        """An unfilled gap survives its session, so its window is not cut at the next gap."""
+        repos = _repos({"MES": [_live_gap(8), _live_gap(9)]}, cross=[None, None])
+        await _replay(repos)
+
+        ends = [c.args[3] for c in repos.prices.find_first_price_cross.call_args_list]
+        assert ends == [None, None]
 
     @pytest.mark.asyncio
     async def test_newest_uncrossed_gap_stays_open(self):
@@ -154,6 +162,9 @@ class TestBackfillGapFills:
 
         The conversion belongs to PriceFetchService.to_contract_frame — the router must
         not re-derive the offset math, or the two backfill post-steps drift apart.
+
+        The threshold carries MES's 2 pt fill tolerance, applied ABOVE fill_price because
+        an 'up' gap fills on a fall to the level.
         """
         repos = _repos({"MES": [_live_gap(8), _live_gap(9)]}, cross=[None, None])
         await _replay(repos, offset=64.5)
@@ -162,8 +173,16 @@ class TestBackfillGapFills:
             repos.prices.find_first_price_cross.call_args_list[0][0]
         )
         assert (ticker, contract, direction) == ("MES", "MESU6", "up")
-        assert threshold == Decimal("6000") - Decimal("64.5")
-        assert (start, end) == (_at(8, second=2), _at(9, second=2))
+        assert threshold == Decimal("6000") + Decimal("2.0") - Decimal("64.5")
+        assert (start, end) == (_at(8, second=2), None)
+
+    @pytest.mark.asyncio
+    async def test_down_gap_puts_the_tolerance_band_below_the_level(self):
+        repos = _repos({"MES": [_live_gap(8, direction="down")]}, cross=[None])
+        await _replay(repos)
+
+        threshold = repos.prices.find_first_price_cross.call_args_list[0][0][5]
+        assert threshold == Decimal("6000") - Decimal("2.0")
 
     @pytest.mark.asyncio
     async def test_search_window_for_the_newest_gap_is_unbounded(self):

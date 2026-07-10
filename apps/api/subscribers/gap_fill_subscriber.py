@@ -8,6 +8,10 @@ writer was `store_gap`'s retire-the-previous-gap UPDATE, so every value was real
 "a later session started" — a gap that filled at 07:16 and one that never filled at
 all were indistinguishable, and `GET /gaps/active` reported both as open.
 
+A gap is filled within a tolerance band (see `gap_fill_tolerance`), and an unfilled
+gap survives its session, so one pass here may close several gaps at once — including
+ones opened days ago. Each publishes its own GapFilledEvent.
+
 Frame note: PriceUpdatedEvent carries the raw contract price while `fill_price` is
 TV back-adjusted. They compare directly because live always trades the front contract,
 whose rollover offset is 0 — the same reason LevelCrossSubscriber compares raw price
@@ -70,6 +74,7 @@ class GapFillSubscriber:
                         distance=float(gap["distance"]),
                         direction=gap["direction"],
                         fill_price=float(gap["fill_price"]),
+                        created_at=gap["created_at"],
                         # mark_filled_gaps stamps NOW() before RETURNING, so never NULL here
                         filled_at=cast(datetime, gap["filled_at"]),
                     ),

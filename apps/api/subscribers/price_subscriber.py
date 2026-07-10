@@ -1164,6 +1164,7 @@ class GapFilledSubscriber:
                         "distance": event.distance,
                         "direction": event.direction,
                         "fill_price": event.fill_price,
+                        "created_at": event.created_at.isoformat(),
                         "filled_at": event.filled_at.isoformat(),
                     },
                 )

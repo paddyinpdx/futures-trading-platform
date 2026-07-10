@@ -225,15 +225,23 @@ export function useWebSocket() {
         })
       },
 
+      // Gaps are keyed by (ticker, created_at), not ticker alone: an unfilled gap stays
+      // active across sessions, so a ticker can hold several at once.
       GapDetectedEvent: (data) => {
         const store = useSystemStore.getState()
-        const existing = store.gaps.filter(g => g.ticker !== data.ticker)
-        store.setGaps([...existing, data])
+        const others = store.gaps.filter(
+          g => g.ticker !== data.ticker || g.created_at !== data.created_at,
+        )
+        store.setGaps([...others, data])
       },
 
       GapFilledEvent: (data) => {
         const store = useSystemStore.getState()
-        store.setGaps(store.gaps.filter(g => g.ticker !== data.ticker))
+        store.setGaps(
+          store.gaps.filter(
+            g => g.ticker !== data.ticker || g.created_at !== data.created_at,
+          ),
+        )
       },
 
       TradeErrorEvent: (data) => {

@@ -47,6 +47,7 @@ from services.alerts._parser import (
 )
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
+from utils.instruments import gap_fill_tolerance
 from services.trading._level_tiers import distance_multiplier_for_ticker
 from services.trading._zone_health_tracker import (
     _BAR_INTERVAL,
@@ -221,10 +222,15 @@ async def _backfill_gap_fills(
     every backfilled gap reads as open forever — a phantom magnet for the assessment
     skill and for TimeContext-fed backtests.
 
-    Mirrors the two live mechanisms: GapFillSubscriber stamps a gap the moment price
-    reaches fill_price, and store_gap retires whatever is still open when the next
-    session's gap arrives. Only the newest gap has no successor; if price never reached
-    it, that one is genuinely still open.
+    Mirrors the live mechanism: GapFillSubscriber stamps a gap when price comes within
+    `gap_fill_tolerance` of fill_price. Nothing retires an unfilled gap — it stays open
+    until price gets there — so each gap is searched forward without an end bound rather
+    than being cut off at the next session's gap.
+
+    `contract_ticker` pins the frame in SQL, so an unbounded search cannot run past a
+    rollover and test a back-adjusted threshold against the next contract's prices. The
+    flip side: a gap still open when its contract rolls off is never resolved here and
+    stays open. A gap that survives a whole contract is a permanent gap in practice.
 
     Unlike live, this crosses frames: `fill_price` is TV back-adjusted while `prices` is
     raw contract. Live gets away without it because the front contract's offset is 0; a
@@ -244,27 +250,31 @@ async def _backfill_gap_fills(
         gaps = await repos.alerts.get_gaps_from(ticker, start)
         updates: list[tuple[datetime, UUID]] = []
 
-        for i, gap in enumerate(gaps):
+        tolerance = Decimal(str(gap_fill_tolerance(ticker)))
+
+        for gap in gaps:
             if gap["filled_at"] is not None:
                 continue
 
-            window_end = gaps[i + 1]["created_at"] if i + 1 < len(gaps) else None
+            # An 'up' gap fills on a fall TO the level, so the band sits above it.
+            target = gap["fill_price"] + tolerance
+            if gap["direction"] != "up":
+                target = gap["fill_price"] - tolerance
+
             threshold, contract = await pfs.to_contract_frame(
-                ticker, to_pt(gap["created_at"]).date(), gap["fill_price"]
+                ticker, to_pt(gap["created_at"]).date(), target
             )
             crossed = await repos.prices.find_first_price_cross(
                 ticker,
                 contract,
                 gap["created_at"],
-                window_end,
+                None,
                 gap["direction"],
                 threshold,
             )
 
             if crossed is not None:
                 updates.append((crossed, gap["id"]))
-            elif window_end is not None:
-                updates.append((window_end, gap["id"]))
             else:
                 total_open += 1
 

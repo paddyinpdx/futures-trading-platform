@@ -845,8 +845,13 @@ class TestStoreGap:
         assert float(row["distance"]) == 15.0
 
     @pytest.mark.asyncio
-    async def test_closes_previous_gaps(self, db):
-        """A prior SESSION's unfilled gap is retired when today's gap arrives.
+    async def test_prior_unfilled_gap_survives_a_new_session(self, db):
+        """A new session's gap must NOT retire the previous one.
+
+        store_gap used to stamp filled_at=NOW() on whatever was still open, recording a
+        fill that never happened — 2026-07-09 MNQ never traded within 115 pts of its
+        target yet read as filled. filled_at means "price reached fill_price", full stop;
+        an unfilled gap stays unfilled and stays active.
 
         One day back is always a prior session whatever the wall clock says — the
         session boundary is 15:00 PT, so NOW() - 1 hour could fall either side of it.
@@ -862,7 +867,8 @@ class TestStoreGap:
         await repo.store_gap(ticker="SPX", distance=15.0, direction="down", fill_price=6010.00)
 
         rows = await db.fetch("SELECT * FROM gaps WHERE ticker = 'SPX' ORDER BY created_at")
-        assert rows[0]["filled_at"] is not None
+        assert len(rows) == 2
+        assert rows[0]["filled_at"] is None, "yesterday's gap never filled; do not fabricate one"
         assert rows[1]["filled_at"] is None
 
     @pytest.mark.asyncio
@@ -928,3 +934,66 @@ class TestMarkFilledGaps:
         filled = await repo.mark_filled_gaps("SPX", 6000.00)
 
         assert len(filled) == 0
+
+    @pytest.mark.asyncio
+    async def test_up_gap_fills_within_tolerance_band(self, db):
+        """A gap that trades to within a tick of its level has filled.
+
+        An 'up' gap fills on a fall TO the level, so the band sits ABOVE fill_price:
+        29504 has not crossed 29500, but it is within MNQ's 5 pts.
+        """
+        repo = AlertRepository(db)
+        await repo.store_gap(ticker="MNQ", distance=120.0, direction="up", fill_price=29500.00)
+
+        assert len(await repo.mark_filled_gaps("MNQ", 29506.00)) == 0, "6 pts away: still open"
+        assert len(await repo.mark_filled_gaps("MNQ", 29504.00)) == 1, "4 pts away: filled"
+
+    @pytest.mark.asyncio
+    async def test_down_gap_fills_within_tolerance_band(self, db):
+        """A 'down' gap fills on a rise TO the level, so the band sits BELOW fill_price."""
+        repo = AlertRepository(db)
+        await repo.store_gap(ticker="MNQ", distance=120.0, direction="down", fill_price=29500.00)
+
+        assert len(await repo.mark_filled_gaps("MNQ", 29494.00)) == 0
+        assert len(await repo.mark_filled_gaps("MNQ", 29496.00)) == 1
+
+    @pytest.mark.asyncio
+    async def test_tolerance_scales_down_for_mes(self, db):
+        """MES moves ~0.4x MNQ's points, so 5 MNQ pts is 2 on MES."""
+        repo = AlertRepository(db)
+        await repo.store_gap(ticker="MES", distance=30.0, direction="up", fill_price=7536.50)
+
+        assert len(await repo.mark_filled_gaps("MES", 7539.00)) == 0, "2.5 pts: outside MES band"
+        assert len(await repo.mark_filled_gaps("MES", 7538.00)) == 1, "1.5 pts: inside MES band"
+
+    @pytest.mark.asyncio
+    async def test_fills_a_gap_left_open_by_an_earlier_session(self, db):
+        """Nothing else ever closes an old gap — reaching back is the point, not a leak."""
+        repo = AlertRepository(db)
+        await db.execute(
+            """
+            INSERT INTO gaps (ticker, distance, direction, fill_price, created_at)
+            VALUES ('MNQ', 120.0, 'up', 29500.00, NOW() - INTERVAL '3 days')
+            """
+        )
+
+        filled = await repo.mark_filled_gaps("MNQ", 29499.00)
+
+        assert len(filled) == 1
+        assert filled[0]["filled_at"] is not None
+
+    @pytest.mark.asyncio
+    async def test_one_move_can_fill_several_open_gaps(self, db):
+        """Two sessions' gaps at nearby levels both close on the same tick."""
+        repo = AlertRepository(db)
+        await db.execute(
+            """
+            INSERT INTO gaps (ticker, distance, direction, fill_price, created_at)
+            VALUES ('MNQ', 120.0, 'up', 29500.00, NOW() - INTERVAL '2 days'),
+                   ('MNQ', 80.0, 'up', 29510.00, NOW() - INTERVAL '1 day')
+            """
+        )
+
+        filled = await repo.mark_filled_gaps("MNQ", 29498.00)
+
+        assert len(filled) == 2

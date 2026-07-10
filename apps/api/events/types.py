@@ -504,6 +504,9 @@ class GapFilledEvent:
     """
     Session gap filled - emitted when live price reaches the gap's fill level.
 
+    `created_at` identifies WHICH gap filled. A ticker can hold several open gaps at
+    once (an unfilled gap stays active across sessions), so ticker alone is ambiguous.
+
     Publishers:
         - subscribers/gap_fill_subscriber.py (GapFillSubscriber)
 
@@ -515,4 +518,5 @@ class GapFilledEvent:
     distance: float
     direction: str  # "up", "down"
     fill_price: float
+    created_at: datetime
     filled_at: datetime
