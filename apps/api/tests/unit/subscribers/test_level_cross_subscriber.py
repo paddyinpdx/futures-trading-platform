@@ -19,9 +19,9 @@ from subscribers.level_cross_subscriber import LevelCrossSubscriber
 TS = datetime(2026, 6, 30, 18, 0, tzinfo=timezone.utc)
 
 
-def _event(price, *, time_context=None, backtest_run_id=None):
+def _event(price, *, time_context=None, backtest_run_id=None, ticker="MNQ"):
     return PriceUpdatedEvent(
-        ticker="MNQ",
+        ticker=ticker,
         price=price,
         timestamp=TS,
         time_context=time_context,
@@ -53,6 +53,8 @@ def _install(
     include_price=False,
     confluence_pts=15.0,
     min_confluence=1,
+    special_cooldown_min=0.0,
+    now_hhmm=(16, 0),
 ):
     """Wire the module with a fake prefs (given events + proximity band) + fake levels
     repo (returns `rows`). Returns (announce_mock, push_mock). Cooldown + move-bypass
@@ -69,9 +71,13 @@ def _install(
             level_cross_include_price_in_tts=include_price,
             level_cross_confluence_pts=confluence_pts,
             level_cross_min_confluence=min_confluence,
+            level_cross_special_cooldown_min=special_cooldown_min,
         )
     )
     monkeypatch.setattr(mod, "get_notification_preferences", lambda: prefs)
+    # Default 16:00 PT sits inside the 15:00-22:00 special window; tests that probe the
+    # window boundary override it.
+    monkeypatch.setattr(mod, "now_pt", lambda: datetime(2026, 6, 30, *now_hhmm))
 
     repo = MagicMock()
     repo.get_levels_near_price = AsyncMock(return_value=rows)
@@ -343,12 +349,12 @@ async def test_confluence_member_cooldown_is_per_level(monkeypatch):
     assert announce.call_count == 1
 
 
-# poc / vah / settlement are NOT on the always-announce exempt list, so they
+# poc / vah / val are NOT on the always-announce exempt list, so they
 # genuinely exercise the min_confluence threshold.
 _NONEXEMPT_EVENTS = {
     "level_cross.poc": EventNotify(tts=True, push=False),
     "level_cross.vah": EventNotify(tts=True, push=False),
-    "level_cross.settlement": EventNotify(tts=True, push=False),
+    "level_cross.val": EventNotify(tts=True, push=False),
 }
 
 
@@ -393,13 +399,13 @@ async def test_min_confluence_three_suppresses_two_but_fires_three(monkeypatch):
         [
             _row("c_poc", 1000.0, "Composite POC"),
             _row("c_vah", 1008.0, "Composite VAH"),
-            _row("settlement", 1016.0, "Settlement", source="KDL"),
+            _row("c_val", 1016.0, "Composite VAL"),
         ],
         min_confluence=3,
     )
     sub = _subscriber()
     await sub.handle(_event(1100.0))
-    await sub.handle(_event(980.0))  # c_poc(20)+c_vah(28) in band; settlement(36) out → 2-cluster
+    await sub.handle(_event(980.0))  # c_poc(20)+c_vah(28) in band; c_val(36) out → 2-cluster
     announce.assert_not_called()  # below threshold of 3 → suppressed
     await sub.handle(_event(1050.0))  # retreat so c_poc/c_vah re-arm
     await sub.handle(_event(1008.0))  # all 3 within band, within 8 pts → 3-cluster fires
@@ -443,3 +449,107 @@ async def test_min_confluence_lone_level_still_updates_cooldown(monkeypatch):
     await sub.handle(_event(1010.0))  # lone → suppressed, but disarmed
     announce.assert_not_called()
     assert sub._armed[("MNQ", "c_poc")] is False
+
+
+# --- Special-case levels (settlement, prior RTH POC) -------------------------------
+
+
+def _settlement(price=1000.0):
+    return [_row("settlement", price, "Settlement", source="KDL")]
+
+
+_SETTLEMENT_ON = {"level_cross.settlement": EventNotify(tts=True, push=True)}
+
+
+@pytest.mark.asyncio
+async def test_special_level_uses_tight_band_and_fires_alone(monkeypatch):
+    # min_confluence=3 would suppress any ordinary lone level; special levels are exempt.
+    announce, push = _install(monkeypatch, _SETTLEMENT_ON, _settlement(), min_confluence=3)
+    sub = _subscriber()
+    await sub.handle(_event(994.0))  # 6 pts away → outside the 5-pt touch band
+    announce.assert_not_called()
+    await sub.handle(_event(996.0))  # 4 pts away → touch
+    announce.assert_called_once()
+    assert "Settlement" in announce.call_args[0][0]
+    push.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_special_level_silent_outside_window(monkeypatch):
+    announce, push = _install(monkeypatch, _SETTLEMENT_ON, _settlement(), now_hhmm=(14, 59))
+    sub = _subscriber()
+    await sub.handle(_event(1000.0))  # dead on the level, but before 15:00 PT
+    announce.assert_not_called()
+    push.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_special_level_silent_after_window_closes(monkeypatch):
+    announce, _ = _install(monkeypatch, _SETTLEMENT_ON, _settlement(), now_hhmm=(22, 0))
+    sub = _subscriber()
+    await sub.handle(_event(1000.0))
+    announce.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_out_of_window_touch_does_not_disarm(monkeypatch):
+    # Price resting on the level when the window opens must still fire — the out-of-window
+    # skip happens before the arm/disarm check, so the level is never silently consumed.
+    announce, _ = _install(monkeypatch, _SETTLEMENT_ON, _settlement(), now_hhmm=(14, 59))
+    sub = _subscriber()
+    await sub.handle(_event(1000.0))
+    announce.assert_not_called()
+    assert ("MNQ", "settlement") not in sub._armed
+
+    monkeypatch.setattr(mod, "now_pt", lambda: datetime(2026, 6, 30, 15, 0))
+    await sub.handle(_event(1000.0))
+    announce.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_special_band_is_one_point_on_mes(monkeypatch):
+    # 5 NQ pts must NOT be scaled by point_scale (0.4 -> 2.0); MES has its own 1.0 field.
+    announce, _ = _install(monkeypatch, _SETTLEMENT_ON, _settlement())
+    sub = _subscriber()
+    await sub.handle(_event(998.0, ticker="MES"))  # 2 pts → would fire under the 0.4x scale
+    announce.assert_not_called()
+    await sub.handle(_event(999.5, ticker="MES"))  # 0.5 pts → touch
+    announce.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_special_cooldown_ignores_move_bypass(monkeypatch):
+    # cooldown_move_pts would let an ordinary level re-announce after an 8-pt swing.
+    # The special hour is absolute, so the second approach stays silent.
+    announce, _ = _install(
+        monkeypatch,
+        _SETTLEMENT_ON,
+        _settlement(),
+        special_cooldown_min=60.0,
+        cooldown_move_pts=5.0,
+    )
+    sub = _subscriber()
+    await sub.handle(_event(996.0))
+    announce.assert_called_once()
+
+    await sub.handle(_event(1060.0))  # beyond band + re-arm margin → re-armed
+    assert sub._armed[("MNQ", "settlement")] is True
+
+    await sub.handle(_event(1004.0))  # touch again, 8 pts from the last fire price
+    announce.assert_called_once()  # still suppressed: no move bypass for special levels
+
+
+@pytest.mark.asyncio
+async def test_prior_rth_poc_is_special(monkeypatch):
+    announce, _ = _install(
+        monkeypatch,
+        {"level_cross.prior_poc": EventNotify(tts=True, push=False)},
+        [_row("p_poc", 1000.0, "Prior RTH POC")],
+        min_confluence=3,
+    )
+    sub = _subscriber()
+    await sub.handle(_event(990.0))  # 10 pts → outside the 5-pt touch band
+    announce.assert_not_called()
+    await sub.handle(_event(997.0))
+    announce.assert_called_once()
+    assert "Prior RTH POC" in announce.call_args[0][0]

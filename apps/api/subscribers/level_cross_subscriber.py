@@ -19,6 +19,13 @@ price when prices are enabled) instead of one announcement per level. `level_cro
 suppresses clusters smaller than the threshold — except a hardcoded set of always-announce key
 levels (prior RTH high/low and overnight high/low) that fire even alone. Each
 clustered level's arm + cooldown state still updates as if it had fired on its own.
+
+Special-case levels (`SPECIAL_LEVEL_CROSS_NAMES` — settlement, prior RTH POC) are the
+owner's overnight magnets and bypass all four knobs above: they use a tight touch band
+(5 NQ pts / 1 ES pt), announce only inside a PT wall-clock window (default 15:00–22:00,
+abutting the push quiet window so a `waking` P1 is never downgraded), carry a 1-hour
+absolute cooldown with no move-based bypass, and are exempt from min_confluence so a solo
+touch still speaks. Cooldowns are monotonic-clock, so an API restart clears them.
 Design: plans/notifications-ui.md, plans/tf-push-confluence-tts-and-wick-migration.md.
 """
 
@@ -26,18 +33,20 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timezone
+from datetime import time as time_of_day  # `time` is the stdlib module imported above
 from typing import Callable, NamedTuple, Optional
 
 import asyncpg
 
 from events.types import PriceUpdatedEvent
 from repositories.levels import LevelRepository
-from schemas.notifications import LEVEL_CROSS_MAP, EventNotify
+from schemas.notifications import LEVEL_CROSS_MAP, SPECIAL_LEVEL_CROSS_NAMES, EventNotify
 from services.notification_preferences import get_notification_preferences, send_event_push
 from services.tts_service import announce
-from utils.instruments import point_scale
+from utils.instruments import is_nq_family, point_scale
 from utils.logger import log_error
 from utils.ticker import normalize_ticker
+from utils.time import now_pt
 
 _EVAL_INTERVAL_S = 2.0  # throttle: at most one evaluation per ticker per 2s
 # Ignore levels older than ~30h. Prior-day structural levels refresh ~15:05 PT (well
@@ -48,13 +57,30 @@ _REARM_PTS = 10.0  # NQ points beyond the proximity band price must retreat befo
 _ALL_LEVELS_DISTANCE = 1e9  # get_levels_near_price with a huge threshold = all latest levels
 
 # Levels important enough to always announce on a cross, even alone — min_confluence
-# never suppresses these (owner's hardcoded exceptions). levels.name values:
-# prior RTH high/low and overnight high/low only.
-_CONFLUENCE_EXEMPT_NAMES = frozenset({"prior_rth_high", "prior_rth_low", "on_high", "on_low"})
+# never suppresses these (owner's hardcoded exceptions). levels.name values: prior RTH
+# high/low and overnight high/low, plus the special-case levels (whose whole point is a
+# solo touch announcement).
+_CONFLUENCE_EXEMPT_NAMES = (
+    frozenset({"prior_rth_high", "prior_rth_low", "on_high", "on_low"}) | SPECIAL_LEVEL_CROSS_NAMES
+)
 
 
 def _age_minutes(created: datetime, now: datetime) -> float:
     return (now - created.astimezone(timezone.utc)).total_seconds() / 60.0
+
+
+def _parse_hhmm(value: str) -> time_of_day:
+    hour, _, minute = value.partition(":")
+    return time_of_day(int(hour), int(minute))
+
+
+def _in_window(now: time_of_day, start: str, end: str) -> bool:
+    """PT wall-clock membership in [start, end). Handles a window that wraps midnight,
+    since both bounds are operator-editable."""
+    lo, hi = _parse_hhmm(start), _parse_hhmm(end)
+    if lo <= hi:
+        return lo <= now < hi
+    return now >= lo or now < hi
 
 
 class _LevelHit(NamedTuple):
@@ -135,12 +161,27 @@ class LevelCrossSubscriber:
 
             scale = point_scale(ticker)
             within = config.level_cross_within_pts * scale
-            rearm = within + _REARM_PTS * scale
+            rearm_margin = _REARM_PTS * scale
             cooldown_s = config.level_cross_cooldown_min * 60.0
             cooldown_move = config.level_cross_cooldown_move_pts * scale
             confluence = config.level_cross_confluence_pts * scale
             min_confluence = config.level_cross_min_confluence
             include_price = config.level_cross_include_price_in_tts
+
+            # Special-case levels: a tighter touch band (explicit per family — the 0.4x
+            # point scale would turn 5 NQ pts into 2 ES pts, not the 1 the owner wants),
+            # a PT wall-clock window, and a long cooldown with no move-based bypass.
+            special_within = (
+                config.level_cross_special_within_mnq_pts
+                if is_nq_family(ticker)
+                else config.level_cross_special_within_mes_pts
+            )
+            special_cooldown_s = config.level_cross_special_cooldown_min * 60.0
+            special_open = _in_window(
+                now_pt().time(),
+                config.level_cross_special_start,
+                config.level_cross_special_end,
+            )
 
             # First pass: arm/disarm + cooldown gate, identical per-level semantics to before,
             # but instead of announcing inline we collect the levels that WOULD announce this
@@ -149,26 +190,39 @@ class LevelCrossSubscriber:
             hits: list[_LevelHit] = []
             for name, (lvl_price, label) in level_prices.items():
                 event_id, ev = watched[name]
+                special = name in SPECIAL_LEVEL_CROSS_NAMES
+
+                # Outside the window a special level is skipped before the arm/disarm check,
+                # not disarmed — so price already resting on settlement when the window opens
+                # fires on the next tick rather than being swallowed as "already seen".
+                if special and not special_open:
+                    continue
+
                 key = (ticker, name)
                 armed = self._armed.get(key, True)
                 dist = abs(event.price - lvl_price)
+                band = special_within if special else within
 
-                if dist <= within and armed:
+                if dist <= band and armed:
                     self._armed[key] = False
                     # Per-level time cooldown, on top of the proximity re-arm: silently
                     # disarm (still requires a retreat to re-arm) but skip the announcement
                     # if this level fired within the cooldown window — UNLESS price has moved
-                    # cooldown_move pts from the last fire (a genuinely new swing).
+                    # cooldown_move pts from the last fire (a genuinely new swing). Special
+                    # levels get no such bypass: their hour is absolute.
                     prev = self._last_fire.get(key)
-                    if cooldown_s > 0 and prev is not None and (mono - prev[0]) < cooldown_s:
+                    cooldown = special_cooldown_s if special else cooldown_s
+                    if cooldown > 0 and prev is not None and (mono - prev[0]) < cooldown:
                         moved_enough = (
-                            cooldown_move > 0 and abs(event.price - prev[1]) >= cooldown_move
+                            not special
+                            and cooldown_move > 0
+                            and abs(event.price - prev[1]) >= cooldown_move
                         )
                         if not moved_enough:
                             continue
                     self._last_fire[key] = (mono, event.price)
                     hits.append(_LevelHit(name, event_id, lvl_price, label, ev))
-                elif not armed and dist > rearm:
+                elif not armed and dist > band + rearm_margin:
                     self._armed[key] = True
 
             # Second pass: cluster the announcing levels whose prices sit within `confluence`

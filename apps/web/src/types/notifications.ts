@@ -58,6 +58,18 @@ export interface NotificationsConfig {
   level_cross_confluence_pts: number
   /** Min levels within confluence_pts before a cross announces. 3 = confluence only; 1 = all. */
   level_cross_min_confluence: number
+  // Special-case levels (settlement, prior RTH POC) ignore every knob above and use these.
+  // Not UI-editable — server-side constants, listed so the DTO type stays honest.
+  /** Touch band for the special-case levels on NQ-family tickers. Not auto-scaled. */
+  level_cross_special_within_mnq_pts: number
+  /** Touch band for the special-case levels on ES-family tickers. */
+  level_cross_special_within_mes_pts: number
+  /** PT wall-clock time the special-case levels start announcing (HH:MM). */
+  level_cross_special_start: string
+  /** PT wall-clock time the special-case levels stop announcing (HH:MM). */
+  level_cross_special_end: string
+  /** Minutes between announcements for the same special-case level. No move bypass. */
+  level_cross_special_cooldown_min: number
   /** Acronym (UPPER) -> spoken. Merged OVER the server defaults. */
   phonetics: Record<string, string>
   /** Whole word (lower) -> spoken. Merged OVER the server defaults. */

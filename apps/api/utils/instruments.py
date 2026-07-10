@@ -215,11 +215,16 @@ def is_futures_ticker(ticker: str) -> bool:
     return normalize_ticker(ticker) in FUTURES_CONFIG
 
 
+def is_nq_family(ticker: str) -> bool:
+    """NQ/MNQ vs the ES family. Thresholds tuned in NQ points scale down for ES."""
+    return "NQ" in ticker.upper()
+
+
 def point_scale(ticker: str) -> float:
     """Per-instrument point-distance scale relative to NQ. Point-based thresholds
     (proximity, cooldown, cross re-arm) are tuned in NQ points; ES/MES move ~0.4× as
     many points for the same dollar move, so scale them down. NQ-family = 1.0."""
-    return 1.0 if "NQ" in ticker.upper() else 0.4
+    return 1.0 if is_nq_family(ticker) else 0.4
 
 
 def get_futures_multiplier(ticker: str) -> int | None:

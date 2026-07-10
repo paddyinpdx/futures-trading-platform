@@ -27,6 +27,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 #   waking     = P1, downgrades to P0 inside the quiet window (waking hours only)
 #   all_hours  = P1 with bypass_quiet_downgrade (buzzes at any hour)
 #   critical   = P2 emergency (repeats until acked, breaks through DND)
+_HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
+
 PushPriorityT = Literal["waking", "all_hours", "critical"]
 VoiceRole = Literal["scheduled", "bullish", "bearish", "default"]
 ConditionType = Literal["time_of_day"]
@@ -149,6 +151,40 @@ class NotificationsConfig(BaseModel):
         description="Bypass the level-cross cooldown when price has moved at least this many "
         "MNQ points from where the level last fired (auto-scaled for MES) — so a genuinely "
         "new swing still announces. 0 = time cooldown only (no move-based bypass).",
+    )
+    # Special-case levels (SPECIAL_LEVEL_CROSS_NAMES) opt out of the four knobs above
+    # and use these instead: a tighter touch band, a wall-clock window, and a long
+    # cooldown with no move-based bypass.
+    level_cross_special_within_mnq_pts: float = Field(
+        default=5.0,
+        gt=0,
+        description="Touch band for the special-case levels on NQ-family tickers. Not "
+        "auto-scaled — MES has its own field, since the 0.4x point scale would give 2.0.",
+    )
+    level_cross_special_within_mes_pts: float = Field(
+        default=1.0,
+        gt=0,
+        description="Touch band for the special-case levels on ES-family tickers.",
+    )
+    # Validated here, not in the subscriber: a malformed HH:MM would raise inside the
+    # detector's broad except, silently killing every level-cross announcement.
+    level_cross_special_start: str = Field(
+        default="15:00",
+        pattern=_HHMM,
+        description="Special-case levels announce only at or after this PT wall-clock time.",
+    )
+    level_cross_special_end: str = Field(
+        default="22:00",
+        pattern=_HHMM,
+        description="Special-case levels go silent at this PT wall-clock time. Defaults abut "
+        "the quiet-window start, so a 'waking' P1 push is never downgraded inside the window.",
+    )
+    level_cross_special_cooldown_min: float = Field(
+        default=60.0,
+        ge=0,
+        description="Minutes between announcements for the SAME special-case level (per "
+        "ticker). 60 = one hour (12 bars on a 5m chart). The level_cross_cooldown_move_pts "
+        "bypass does NOT apply to these levels.",
     )
     level_cross_include_price_in_tts: bool = Field(
         default=False,
@@ -315,6 +351,13 @@ LEVEL_CROSS_MAP: dict[str, tuple[str, str]] = {
     **_EXTRA_LEVEL_CROSS,
     **_VPL_EXTRA_LEVEL_CROSS,
 }
+
+# levels.name values (the LEVEL_CROSS_MAP value tuple's second element) that the operator
+# treats as overnight magnets rather than ordinary levels. They ignore level_cross_within_pts,
+# _cooldown_min, _cooldown_move_pts and _min_confluence, using the level_cross_special_* knobs
+# instead. Settlement is restamped ~15:05 PT and the prior RTH POC finalizes at the RTH close,
+# which is why the window opens at 15:00.
+SPECIAL_LEVEL_CROSS_NAMES: frozenset[str] = frozenset({"settlement", "p_poc"})
 
 # Events routed to the louder "trades" Pushover app; everything else → "alerts".
 _TRADES_CHANNEL_EVENTS: frozenset[str] = frozenset(

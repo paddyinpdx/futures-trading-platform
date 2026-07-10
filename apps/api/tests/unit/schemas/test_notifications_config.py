@@ -13,6 +13,7 @@ from schemas.confluence import ConfluenceConfig
 from schemas.notifications import (
     EVENT_DEFAULTS,
     LEVEL_CROSS_MAP,
+    SPECIAL_LEVEL_CROSS_NAMES,
     NotificationsConfig,
     channel_for,
     default_notifications_config,
@@ -88,3 +89,37 @@ def test_confluence_config_strips_removed_keys():
     assert not hasattr(cc, "push_mode")
     assert not hasattr(cc, "enabled")
     assert not hasattr(cc, "slope_max_factor")
+
+
+def test_special_level_cross_names_are_real_levels():
+    """Each special name must be the levels.name half of a real LEVEL_CROSS_MAP entry,
+    or the subscriber would gate a level nothing ever emits."""
+    mapped = {name for _source, name in LEVEL_CROSS_MAP.values()}
+    assert SPECIAL_LEVEL_CROSS_NAMES <= mapped
+    assert SPECIAL_LEVEL_CROSS_NAMES == {"settlement", "p_poc"}
+
+
+def test_special_level_cross_defaults():
+    cfg = NotificationsConfig()
+    assert cfg.level_cross_special_within_mnq_pts == 5.0
+    assert cfg.level_cross_special_within_mes_pts == 1.0
+    assert cfg.level_cross_special_start == "15:00"
+    assert cfg.level_cross_special_end == "22:00"
+    assert cfg.level_cross_special_cooldown_min == 60.0
+
+
+def test_old_blob_without_special_keys_still_validates():
+    """Prod's stored notifications_config predates these keys; extra=forbid must not
+    trip and the defaults must fill in."""
+    cfg = NotificationsConfig.model_validate(
+        {"level_cross_within_pts": 20.0, "level_cross_min_confluence": 3}
+    )
+    assert cfg.level_cross_special_cooldown_min == 60.0
+
+
+@pytest.mark.parametrize("bad", ["1500", "25:00", "15:60", "3pm", ""])
+def test_special_window_rejects_malformed_time(bad):
+    """A bad HH:MM must 422 at the schema, not raise inside the detector's broad except
+    (which would silently kill every level-cross announcement)."""
+    with pytest.raises(ValidationError):
+        NotificationsConfig.model_validate({"level_cross_special_start": bad})
