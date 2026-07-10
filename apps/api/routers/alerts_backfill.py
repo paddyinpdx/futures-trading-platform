@@ -18,7 +18,7 @@ import io
 import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Literal, Optional, cast
+from typing import TYPE_CHECKING, Literal, Optional, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, UploadFile
@@ -39,6 +39,7 @@ from domain.types import (
     ParsedSingleLevelAlertDict,
 )
 from repositories import Repositories
+from repositories.levels import CoverageProbe
 from services.alerts._parser import (
     _detect_tvid,
     parse_context_alert,
@@ -56,6 +57,9 @@ from utils.logger import log_info, log_warning
 from utils.ticker import normalize_ticker
 from utils.time import to_pt, trading_date_for
 
+if TYPE_CHECKING:
+    from services.price_fetch_service import PriceFetchService
+
 # Zones before this date are dropped during CSV backfill — no price data exists to compute health
 ZONE_BACKFILL_CUTOFF = datetime(2025, 1, 1, tzinfo=timezone.utc)
 
@@ -69,12 +73,30 @@ _LEVEL_INSERT_CHUNK = 5000
 router = APIRouter(prefix="/alerts/backfill", tags=["Alerts"])
 
 
+def _price_fetch_service_for(post_step: str) -> Optional["PriceFetchService"]:
+    """The post-steps replay history, so every price comparison crosses frames: what they
+    hold is TV back-adjusted, what `prices` stores is raw contract. Without the offset map
+    a replay spanning a rollover invents crossings and kills healthy zones (the June 2026
+    MES roll is 64.5 points). Skipping is recoverable; guessing is not.
+    """
+    from services.price_fetch_service import get_price_fetch_service
+
+    pfs = get_price_fetch_service()
+    if pfs is None:
+        log_warning(f"{post_step} post-step skipped: PriceFetchService not initialized")
+    return pfs
+
+
 async def _backfill_zone_health(repos: Repositories, tickers: set[str]) -> tuple[int, int]:
     """Replay price data against active pristine zones to compute health.
 
-    Post-step after zone CSV ingestion. Mirrors scripts/backfill_zone_health.py logic.
+    Post-step after zone CSV ingestion, the counterpart to _backfill_gap_fills.
     Returns (updated_count, killed_count).
     """
+    pfs = _price_fetch_service_for("Zone health")
+    if pfs is None:
+        return 0, 0
+
     total_updated = 0
     total_killed = 0
 
@@ -86,8 +108,8 @@ async def _backfill_zone_health(repos: Repositories, tickers: set[str]) -> tuple
 
         earliest_created = min(z["created_at"] for z in zones_raw)
 
-        # Fetch price data from zone creation onwards
-        price_tuples = await repos.prices.get_prices_from(ticker, earliest_created)
+        # Continuous frame: zone boundaries came from TV back-adjusted prices.
+        price_tuples = await pfs.get_continuous_prices_from(ticker, earliest_created)
         if not price_tuples:
             log_info(
                 f"Zone health backfill: no prices for {ticker}, skipping {len(zones_raw)} zones"
@@ -199,19 +221,20 @@ async def _backfill_gap_fills(
     every backfilled gap reads as open forever — a phantom magnet for the assessment
     skill and for TimeContext-fed backtests.
 
-    Mirrors the two live mechanisms exactly: mark_filled_gaps stamps a gap the moment
-    price reaches fill_price, and store_gap retires whatever is still open when the next
+    Mirrors the two live mechanisms: GapFillSubscriber stamps a gap the moment price
+    reaches fill_price, and store_gap retires whatever is still open when the next
     session's gap arrives. Only the newest gap has no successor; if price never reached
     it, that one is genuinely still open.
-    """
-    from services.price_fetch_service import get_price_fetch_service
 
-    pfs = get_price_fetch_service()
+    Unlike live, this crosses frames: `fill_price` is TV back-adjusted while `prices` is
+    raw contract. Live gets away without it because the front contract's offset is 0; a
+    replay of past sessions does not. The crossing has to happen in SQL (find the first
+    tick over a window, not pull every tick into Python), so it pushes the target DOWN
+    into the raw frame via `to_contract_frame` rather than lifting ticks UP the way
+    `_backfill_zone_health` does.
+    """
+    pfs = _price_fetch_service_for("Gap fill")
     if pfs is None:
-        # Without the offset map a back-adjusted fill_price would be compared against raw
-        # contract prices — the June 2026 MES roll alone is 64.5 points, enough to invent
-        # a crossing. Leaving filled_at NULL is recoverable; a fabricated fill is not.
-        log_warning("Gap fill post-step skipped: PriceFetchService not initialized")
         return 0, 0
 
     total_filled = 0
@@ -226,18 +249,16 @@ async def _backfill_gap_fills(
                 continue
 
             window_end = gaps[i + 1]["created_at"] if i + 1 < len(gaps) else None
-            gap_date = to_pt(gap["created_at"]).date()
-            contract = await repos.prices.get_contract_ticker_for_date(ticker, gap_date)
-            offset = await pfs.get_price_offset(ticker, gap_date)
-
-            # fill_price is TV back-adjusted; prices are raw contract. Meet in the raw frame.
+            threshold, contract = await pfs.to_contract_frame(
+                ticker, to_pt(gap["created_at"]).date(), gap["fill_price"]
+            )
             crossed = await repos.prices.find_first_price_cross(
                 ticker,
                 contract,
                 gap["created_at"],
                 window_end,
                 gap["direction"],
-                gap["fill_price"] - Decimal(str(offset)),
+                threshold,
             )
 
             if crossed is not None:
@@ -932,6 +953,19 @@ def _group_levels_by_series(
     return series
 
 
+def _build_coverage_probes(
+    series: dict[tuple[str, str, str], list[tuple[int, datetime]]],
+) -> list[CoverageProbe]:
+    """One probe per CSV row, each stamped with its own series' tolerance."""
+    probes: list[CoverageProbe] = []
+    for (ticker, source, name), items in series.items():
+        tolerance_s = _coverage_tolerance([ts for _, ts in items]).total_seconds()
+        probes.extend(
+            CoverageProbe(idx, ticker, source, name, ts, tolerance_s) for idx, ts in items
+        )
+    return probes
+
+
 async def drop_rows_already_covered(
     repos: Repositories,
     rows: list[BackfillLevelRow],
@@ -943,15 +977,8 @@ async def drop_rows_already_covered(
     from the CSV's own cadence, so a thinned export (10m, or once-a-day) correctly
     recognises the denser 5m live rows it would otherwise displace.
     """
-    drop: set[int] = set()
-    for (ticker, source, name), items in _group_levels_by_series(rows).items():
-        timestamps = [ts for _, ts in items]
-        tolerance = _coverage_tolerance(timestamps)
-        covered = await repos.levels.find_rows_covered_by_live_data(
-            ticker, source, name, timestamps, tolerance
-        )
-        drop.update(items[i][0] for i in covered)
-
+    probes = _build_coverage_probes(_group_levels_by_series(rows))
+    drop = await repos.levels.find_rows_covered_by_live_data(probes)
     if not drop:
         return rows, 0
     kept = [row for idx, row in enumerate(rows) if idx not in drop]
@@ -1003,13 +1030,13 @@ async def build_coverage_preview(
             ticker, source, names, min(stamps), max(stamps)
         )
 
+    # One probe query for every series, then bucket the hits back per series.
+    covered_idx = await repos.levels.find_rows_covered_by_live_data(_build_coverage_probes(series))
+
     preview: list[CoveragePreview] = []
     for (ticker, source, name), items in sorted(series.items()):
         timestamps = [ts for _, ts in items]
-        tolerance = _coverage_tolerance(timestamps)
-        covered = await repos.levels.find_rows_covered_by_live_data(
-            ticker, source, name, timestamps, tolerance
-        )
+        covered = sum(1 for idx, _ in items if idx in covered_idx)
         preview.append(
             CoveragePreview(
                 ticker=ticker,
@@ -1018,7 +1045,7 @@ async def build_coverage_preview(
                 csv_rows=len(items),
                 csv_median_spacing_s=int(_median_spacing(timestamps).total_seconds()),
                 live_rows_in_range=counts[(ticker, source)].get(name, 0),
-                rows_that_would_insert=len(items) - len(covered),
+                rows_that_would_insert=len(items) - covered,
             )
         )
     return preview

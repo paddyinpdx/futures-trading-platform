@@ -5,8 +5,6 @@ Tests use a real PostgreSQL database via testcontainers,
 with each test isolated via transaction rollback.
 """
 
-from uuid import uuid4
-
 import pytest
 
 from repositories.gaps import GapRepository
@@ -168,52 +166,3 @@ class TestGetHistory:
         # Newest first
         for i in range(len(gaps) - 1):
             assert gaps[i]["created_at"] >= gaps[i + 1]["created_at"]
-
-
-class TestMarkFilled:
-    """Tests for mark_filled method."""
-
-    @pytest.mark.asyncio
-    async def test_marks_gap_as_filled(self, db_with_gaps):
-        """Should mark an unfilled gap as filled."""
-        repo = GapRepository(db_with_gaps)
-
-        # Get the current unfilled gap
-        gap = await repo.get_current_gap("SPX")
-        assert gap is not None
-
-        result = await repo.mark_filled(gap["id"])
-
-        assert result is True
-
-        # Verify it's filled
-        updated = await db_with_gaps.fetchrow("SELECT filled_at FROM gaps WHERE id = $1", gap["id"])
-        assert updated["filled_at"] is not None
-
-    @pytest.mark.asyncio
-    async def test_returns_false_for_already_filled(self, db):
-        """Should return False for already filled gap."""
-        repo = GapRepository(db)
-
-        # Insert already filled gap
-        gap_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO gaps (id, ticker, distance, direction, fill_price, created_at, filled_at)
-            VALUES ($1, 'SPX', 5.0, 'up', 6000.00, NOW(), NOW())
-        """,
-            gap_id,
-        )
-
-        result = await repo.mark_filled(gap_id)
-
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_returns_false_for_nonexistent(self, db):
-        """Should return False for nonexistent gap."""
-        repo = GapRepository(db)
-
-        result = await repo.mark_filled(uuid4())
-
-        assert result is False

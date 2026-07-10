@@ -15,6 +15,7 @@ Two frames:
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Callable, Optional, cast
 
 from repositories.contract_rollovers import ContractRolloverRepository
@@ -91,6 +92,21 @@ class PriceFetchService:
             current += timedelta(days=1)
 
         return all_prices
+
+    async def get_continuous_prices_from(
+        self, ticker: str, start: "datetime"
+    ) -> list[tuple["datetime", float]]:
+        """Every tick from `start` onwards, in TV continuous (back-adjusted) frame.
+
+        For history replays that span an unknown number of days and must compare against
+        TV-sourced prices (zone boundaries, gap fill levels). The per-tick offset is keyed
+        on each row's own contract, so a window crossing a rollover stays coherent — the
+        June 2026 MES roll alone is 64.5 points.
+        """
+        db_pool = self._get_db_pool()
+        offset_map = await self._load_offset_map(db_pool, ticker)
+        rows = await PriceRepository(db_pool).get_prices_from(ticker, start)
+        return [(ts, price + offset_map.get(ct or "", 0.0)) for ts, price, ct in rows]
 
     async def get_continuous_prices_with_volume(
         self,
@@ -196,6 +212,26 @@ class PriceFetchService:
 
         daily_closes = [(row["trading_date"], float(row["close_price"])) for row in rows]
         return self._apply_offsets_daily(daily_closes, offset_map, roll_schedule)
+
+    async def to_contract_frame(
+        self,
+        ticker: str,
+        target_date: date,
+        tv_price: Decimal,
+    ) -> tuple[Decimal, Optional[str]]:
+        """Push a TV back-adjusted price DOWN into the raw contract frame of `target_date`.
+
+        The mirror of `get_continuous_prices_from`, which lifts raw prices UP into the TV
+        frame. Use this one when the comparison has to happen in SQL against the `prices`
+        table rather than in Python over ticks — it also hands back the contract that was
+        active, so the caller can pin it and not straddle a rollover.
+
+        Returns (raw price, contract_ticker).
+        """
+        db_pool = self._get_db_pool()
+        contract = await PriceRepository(db_pool).get_contract_ticker_for_date(ticker, target_date)
+        offset = await self.get_price_offset(ticker, target_date)
+        return tv_price - Decimal(str(offset)), contract
 
     async def get_price_offset(
         self,

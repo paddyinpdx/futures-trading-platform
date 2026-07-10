@@ -48,7 +48,7 @@ def _live_gap(day: int, ticker: str = "MES", direction: str = "up", filled_at=No
     }
 
 
-def _repos(gaps_by_ticker=None, cross=None, contract="MESU6"):
+def _repos(gaps_by_ticker=None, cross=None):
     """cross is the ordered list of find_first_price_cross results, one per unfilled gap."""
     gaps_by_ticker = gaps_by_ticker or {}
     return SimpleNamespace(
@@ -56,15 +56,19 @@ def _repos(gaps_by_ticker=None, cross=None, contract="MESU6"):
             get_gaps_from=AsyncMock(side_effect=lambda t, _s: gaps_by_ticker.get(t, [])),
             mark_gaps_filled=AsyncMock(side_effect=lambda updates: len(updates)),
         ),
-        prices=SimpleNamespace(
-            get_contract_ticker_for_date=AsyncMock(return_value=contract),
-            find_first_price_cross=AsyncMock(side_effect=cross or []),
-        ),
+        prices=SimpleNamespace(find_first_price_cross=AsyncMock(side_effect=cross or [])),
     )
 
 
-async def _replay(repos, offset: float = 0.0, start: datetime | None = None):
-    pfs = SimpleNamespace(get_price_offset=AsyncMock(return_value=offset))
+async def _replay(
+    repos, offset: float = 0.0, start: datetime | None = None, contract: str = "MESU6"
+):
+    """PriceFetchService owns the frame conversion; here it just subtracts the offset."""
+
+    async def _to_contract_frame(_ticker, _target_date, tv_price):
+        return tv_price - Decimal(str(offset)), contract
+
+    pfs = SimpleNamespace(to_contract_frame=AsyncMock(side_effect=_to_contract_frame))
     with patch("services.price_fetch_service.get_price_fetch_service", return_value=pfs):
         return await _backfill_gap_fills(repos, {"MES"}, start or _at(7))
 
@@ -146,7 +150,11 @@ class TestBackfillGapFills:
 
     @pytest.mark.asyncio
     async def test_threshold_is_converted_into_the_raw_contract_frame(self):
-        """fill_price is TV back-adjusted; the June 2026 MES roll alone is 64.5 points."""
+        """fill_price is TV back-adjusted; the June 2026 MES roll alone is 64.5 points.
+
+        The conversion belongs to PriceFetchService.to_contract_frame — the router must
+        not re-derive the offset math, or the two backfill post-steps drift apart.
+        """
         repos = _repos({"MES": [_live_gap(8), _live_gap(9)]}, cross=[None, None])
         await _replay(repos, offset=64.5)
 

@@ -254,23 +254,22 @@ export interface NativeAlertStoredEventData {
 // Market Events
 // =============================================================================
 
-export type GapType = 'gap_up' | 'gap_down'
+export type GapDirection = 'up' | 'down'
 
 export interface GapDetectedEventData {
   ticker: string
-  gap_type: GapType
-  gap_size: number
-  open_price: number
-  previous_close: number
-  timestamp: string
+  distance: number
+  direction: GapDirection
+  fill_price: number
+  created_at: string
 }
 
 export interface GapFilledEventData {
   ticker: string
-  gap_type: GapType
-  gap_size: number
+  distance: number
+  direction: GapDirection
   fill_price: number
-  timestamp: string
+  filled_at: string
 }
 
 export interface ZoneFilledEventData {

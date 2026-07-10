@@ -505,9 +505,11 @@ class TradeAlertProcessingService:
         direction: str,
         fill_price: float,
         tv_alert_message: Optional[str] = None,
-    ) -> None:
-        """Store a gap."""
-        await self.alert_repo.store_gap(ticker, distance, direction, fill_price, tv_alert_message)
+    ) -> bool:
+        """Store a gap. False when this session's gap was already stored."""
+        return await self.alert_repo.store_gap(
+            ticker, distance, direction, fill_price, tv_alert_message
+        )
 
     async def mark_filled_gaps(self, ticker: str, price: float) -> list[GapRow]:
         """Mark gaps as filled when price reaches fill level."""

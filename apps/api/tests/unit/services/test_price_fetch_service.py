@@ -10,6 +10,7 @@ with a +214.50 offset) must be correctly adjusted to the continuous frame.
 """
 
 from datetime import date, datetime
+from decimal import Decimal
 
 import pytest
 import pytz
@@ -305,6 +306,102 @@ class TestGetContinuousPrices:
 # =============================================================================
 # Contract Prices (raw, no adjustment)
 # =============================================================================
+
+
+class TestGetContinuousPricesFrom:
+    """The open-ended replay used by zone-health and gap-fill backfill post-steps.
+
+    _backfill_zone_health used to read raw contract prices straight from the repo and
+    test them against TV back-adjusted zone boundaries. A replay window spanning the
+    June 2026 roll is off by 301.25 MNQ points — enough to kill every healthy zone.
+    """
+
+    @pytest.mark.asyncio
+    async def test_applies_each_ticks_own_contract_offset(self, db):
+        await _insert_roll(db, ROLL_M6_TO_U6)
+        pre_roll = datetime(2026, 6, 10, 17, 0, tzinfo=UTC)
+        post_roll = datetime(2026, 6, 20, 17, 0, tzinfo=UTC)
+        await _insert_price(db, "MNQ", pre_roll, 20000.0, "MNQM6")
+        await _insert_price(db, "MNQ", post_roll, 20000.0, "MNQU6")
+
+        prices = await _make_service(db).get_continuous_prices_from(
+            "MNQ", datetime(2026, 6, 1, tzinfo=UTC)
+        )
+
+        by_ts = dict(prices)
+        assert by_ts[pre_roll] == 20000.0 + 301.25, "back contract is lifted into the TV frame"
+        assert by_ts[post_roll] == 20000.0, "front contract is already the TV frame"
+
+    @pytest.mark.asyncio
+    async def test_unknown_contract_falls_back_to_zero_offset(self, db):
+        """DATABENTO rows carry no contract_ticker; they must pass through, not vanish."""
+        ts = datetime(2026, 6, 20, 17, 0, tzinfo=UTC)
+        await _insert_price(db, "MNQ", ts, 20000.0, None)
+
+        prices = await _make_service(db).get_continuous_prices_from(
+            "MNQ", datetime(2026, 6, 1, tzinfo=UTC)
+        )
+
+        assert prices == [(ts, 20000.0)]
+
+    @pytest.mark.asyncio
+    async def test_excludes_ticks_before_start(self, db):
+        await _insert_price(db, "MNQ", datetime(2026, 6, 1, tzinfo=UTC), 19000.0, "MNQU6")
+        await _insert_price(db, "MNQ", datetime(2026, 6, 20, tzinfo=UTC), 20000.0, "MNQU6")
+
+        prices = await _make_service(db).get_continuous_prices_from(
+            "MNQ", datetime(2026, 6, 15, tzinfo=UTC)
+        )
+
+        assert [p for _, p in prices] == [20000.0]
+
+    @pytest.mark.asyncio
+    async def test_no_prices_yields_empty(self, db):
+        assert (
+            await _make_service(db).get_continuous_prices_from(
+                "MNQ", datetime(2026, 6, 1, tzinfo=UTC)
+            )
+            == []
+        )
+
+
+class TestToContractFrame:
+    """The mirror of get_continuous_prices_from: push a TV price DOWN into the raw frame.
+
+    Used where the comparison must happen in SQL (gap-fill's first-cross-over-a-window)
+    rather than by pulling every tick into Python.
+    """
+
+    @pytest.mark.asyncio
+    async def test_back_contract_target_is_lowered_by_its_offset(self, db):
+        await _insert_roll(db, ROLL_M6_TO_U6)
+        await _insert_price(db, "MNQ", datetime(2026, 6, 10, 17, 0, tzinfo=UTC), 20000.0, "MNQM6")
+
+        raw, contract = await _make_service(db).to_contract_frame(
+            "MNQ", date(2026, 6, 10), Decimal("20301.25")
+        )
+
+        assert raw == Decimal("20301.25") - Decimal("301.25")
+        assert contract == "MNQM6", "the caller pins this so the window can't straddle a roll"
+
+    @pytest.mark.asyncio
+    async def test_front_contract_target_is_unchanged(self, db):
+        await _insert_roll(db, ROLL_M6_TO_U6)
+        await _insert_price(db, "MNQ", datetime(2026, 6, 20, 17, 0, tzinfo=UTC), 20000.0, "MNQU6")
+
+        raw, contract = await _make_service(db).to_contract_frame(
+            "MNQ", date(2026, 6, 20), Decimal("20000")
+        )
+
+        assert raw == Decimal("20000")
+        assert contract == "MNQU6"
+
+    @pytest.mark.asyncio
+    async def test_no_prices_that_day_yields_no_contract_and_no_shift(self, db):
+        raw, contract = await _make_service(db).to_contract_frame(
+            "MNQ", date(2026, 6, 20), Decimal("20000")
+        )
+        assert (raw, contract) == (Decimal("20000"), None)
 
 
 class TestGetContractPrices:

@@ -573,23 +573,28 @@ class PriceRepository(BaseRepository):
             close_price,
         )
 
-    async def get_prices_from(self, ticker: str, start: datetime) -> list[tuple[datetime, float]]:
-        """Get all prices for a ticker from a start time onwards.
+    async def get_prices_from(
+        self, ticker: str, start: datetime
+    ) -> list[tuple[datetime, float, Optional[str]]]:
+        """Raw contract prices from `start` onwards, with the contract that produced each.
 
-        Used by zone health backfill to replay price data.
-        Returns list of (timestamp, price) tuples ordered by time.
+        Anything replaying history and comparing against TV-sourced prices (levels, zone
+        boundaries, gap fill levels) MUST convert into the continuous frame first — call
+        `PriceFetchService.get_continuous_prices_from` rather than this directly.
+
+        Returns (timestamp, raw price, contract_ticker) ordered by time.
         """
         ticker = self.normalize_ticker(ticker)
         rows = await self.fetch(
             """
-            SELECT created_at, price FROM prices
+            SELECT created_at, price, contract_ticker FROM prices
             WHERE ticker = $1 AND created_at >= $2
             ORDER BY created_at
             """,
             ticker,
             start,
         )
-        return [(r["created_at"], float(r["price"])) for r in rows]
+        return [(r["created_at"], float(r["price"]), r["contract_ticker"]) for r in rows]
 
     async def find_first_price_cross(
         self,

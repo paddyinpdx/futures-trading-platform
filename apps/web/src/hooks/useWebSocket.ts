@@ -226,16 +226,14 @@ export function useWebSocket() {
       },
 
       GapDetectedEvent: (data) => {
-        const newGap = {
-          ticker: data.ticker,
-          distance: data.gap_size,
-          direction: data.gap_type === 'gap_up' ? 'up' as const : 'down' as const,
-          fill_price: data.previous_close,
-          created_at: data.timestamp,
-        }
         const store = useSystemStore.getState()
         const existing = store.gaps.filter(g => g.ticker !== data.ticker)
-        store.setGaps([...existing, newGap])
+        store.setGaps([...existing, data])
+      },
+
+      GapFilledEvent: (data) => {
+        const store = useSystemStore.getState()
+        store.setGaps(store.gaps.filter(g => g.ticker !== data.ticker))
       },
 
       TradeErrorEvent: (data) => {

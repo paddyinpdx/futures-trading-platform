@@ -1140,9 +1140,13 @@ class AlertRepository(BaseRepository):
         direction: str,
         fill_price: float,
         tv_alert_message: Optional[str] = None,
-    ) -> None:
+    ) -> bool:
         """
         Store today's gap, retiring any prior unfilled gap for this ticker.
+
+        Returns True when a row was written, False when this session's gap was already
+        stored. Callers gate their broadcast/TTS on that — otherwise a redelivery
+        announces the same gap again.
 
         A gap is once-per-session state: key-daily-levels.pine emits it at the first
         confirmed RTH bar and it describes the whole day. TradingView redelivers that
@@ -1171,7 +1175,7 @@ class AlertRepository(BaseRepository):
         )
         if already_stored:
             log_debug(f"Gap already stored this session for {ticker}; ignoring redelivery")
-            return
+            return False
 
         # Mark any existing unfilled gaps as filled (new RTH day started)
         await self.execute(
@@ -1199,6 +1203,7 @@ class AlertRepository(BaseRepository):
         log_info(
             f"Gap detected: {ticker} gap {direction} {distance:.2f} pts, fill @ {fill_price:.2f}"
         )
+        return True
 
     async def mark_filled_gaps(self, ticker: str, price: float) -> list[GapRow]:
         """

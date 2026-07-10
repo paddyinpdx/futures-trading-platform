@@ -9,7 +9,10 @@
 //@version=6
 indicator("PB Volume Profile HD", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/113 as utils
+import paddyinpdx/PBUtilsLib/114 as utils
+
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="CSV Logging",
+    tooltip="Enable to generate downloadable CSV from Pine Logs")
 
 var time_zone = "America/Los_Angeles"
 
@@ -1472,7 +1475,7 @@ emit_vpl = input.bool(true, "Emit VPL level feed to Keryx", group=grpA, tooltip=
 jnum(float x) => na(x) ? "null" : str.tostring(x)
 jarr(float x) => na(x) ? "[]" : "[" + str.tostring(x) + "]"
 
-if emit_vpl and tf_ok and barstate.isconfirmed and timeframe.isminutes and timeframe.multiplier == 5
+if tf_ok and barstate.isconfirmed and timeframe.isminutes and timeframe.multiplier == 5
     utils.ProfileResult sres = dev.total_vol > 0 ? dev.analyze(va_pct, hvn_core_pct) : na
     float s_poc = na(sres) ? na : sres.poc
     float s_vah = na(sres) ? na : sres.vah
@@ -1484,7 +1487,27 @@ if emit_vpl and tf_ok and barstate.isconfirmed and timeframe.isminutes and timef
     string vplJson = '{"composite":{"poc":' + jnum(comp_alert_poc) + ',"vah":' + jnum(comp_alert_vah) + ',"val":' + jnum(comp_alert_val) + ',"sessions":' + (na(comp_alert_sessions) ? "null" : str.tostring(comp_alert_sessions)) + ',"basis":"' + basisStr + '","hvn":' + jarr(comp_alert_hvn1) + ',"lvn":' + jarr(comp_alert_lvn1) + '},"session":{"poc":' + jnum(s_poc) + ',"vah":' + jnum(s_vah) + ',"val":' + jnum(s_val) + ',"hvn":[],"lvn":[]},"prior":{"poc":' + jnum(p_poc) + ',"vah":' + jnum(p_vah) + ',"val":' + jnum(p_val) + '}}'
     // Chart TF goes BEFORE the JSON blob: Keryx's _pop_trailing_json requires the blob to be
     // the final pipe field, so a trailing TF would silently drop VPL to the legacy key:value path.
-    alert("VPL|" + syminfo.ticker + "|" + timeframe.period + "|" + vplJson, alert.freq_once_per_bar_close)
+    string vplMsg = "VPL|" + syminfo.ticker + "|" + timeframe.period + "|" + vplJson
+
+    if emit_vpl
+        alert(vplMsg, alert.freq_once_per_bar_close)
+
+    // The CSV logs the SAME payload the webhook sends, so a backfill replays it through
+    // the live parser. Two guards, both load-bearing:
+    //
+    // 1. `ltf_ready` — the profile is built from `request.security_lower_tf(…, "1", …)`.
+    //    TradingView serves lower-TF data for only a limited depth of history, and returns
+    //    an EMPTY array beyond it. A bar logged with no 1-minute sub-bars carries a POC
+    //    built from whatever the composite had already accumulated, silently coarser than
+    //    the live 5m-sourced value it would sit beside. Never log such a bar.
+    // 2. Every 2nd bar (10m). At 288 5m bars/day one line each, TV's 10,000-entry Pine
+    //    Logs cap reaches back only ~34 days — under the 33.9-day MES hole this exists to
+    //    repair. Halving the cadence doubles the reach to ~69 days, and the backfill's
+    //    coverage tolerance (half the CSV's own spacing = 5m) still correctly yields to
+    //    any live 5m row it would otherwise displace.
+    ltf_ready = array.size(ltf_vols) > 0
+    if ltf_ready and bar_index % 2 == 0
+        utils.log_trade_alert(use_csv_logging, "All", 0, 0, vplMsg, time_close)
 
 // When the 5m restriction is on and we're above 5m the indicator draws nothing — say so in
 // place of the profile, pointing to the non-HD PB Volume Profile Levels.

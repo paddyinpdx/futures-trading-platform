@@ -6,7 +6,6 @@ Handles all database operations for gaps (Opening Gap tracking).
 
 from datetime import date, datetime
 from typing import Optional, cast
-from uuid import UUID
 
 from domain.types import GapRow
 from utils.time import session_range_utc, today_pt
@@ -125,21 +124,6 @@ class GapRepository(BaseRepository):
             LIMIT {limit}
         """
         return cast(list[GapRow], await self.fetch(query, *params))
-
-    async def mark_filled(self, gap_id: UUID) -> bool:
-        """
-        Mark a gap as filled.
-
-        Args:
-            gap_id: The gap ID to mark as filled
-
-        Returns:
-            True if gap was found and updated
-        """
-        result = await self.execute(
-            "UPDATE gaps SET filled_at = NOW() WHERE id = $1 AND filled_at IS NULL", gap_id
-        )
-        return result == "UPDATE 1"
 
     async def get_active_gaps(self) -> list[GapRow]:
         """

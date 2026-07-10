@@ -5,7 +5,7 @@ Handles all database operations for levels (static and dynamic price levels).
 """
 
 from datetime import date, datetime, timedelta
-from typing import List, Optional, cast
+from typing import List, NamedTuple, Optional, cast
 
 from constants.levels import PRIOR_DAY_LEVELS
 from domain.types import (
@@ -20,6 +20,21 @@ from utils.instruments import get_most_recent_trading_day
 from utils.time import session_range_utc
 
 from .base import BaseRepository
+
+
+class CoverageProbe(NamedTuple):
+    """One CSV level row asking "does the live feed already cover me?".
+
+    `row_idx` is the row's position in the caller's list, echoed back so the caller
+    can map hits without re-deriving them. `tolerance_s` is per-series, not global.
+    """
+
+    row_idx: int
+    ticker: str
+    source: str
+    name: str
+    created_at: datetime
+    tolerance_s: float
 
 
 class LevelRepository(BaseRepository):
@@ -407,42 +422,44 @@ class LevelRepository(BaseRepository):
         )
         return len(returned)
 
-    async def find_rows_covered_by_live_data(
-        self,
-        ticker: str,
-        source: str,
-        name: str,
-        timestamps: list[datetime],
-        tolerance: timedelta,
-    ) -> set[int]:
-        """Return the 0-based indices of the timestamps the live feed already covers.
+    async def find_rows_covered_by_live_data(self, probes: list[CoverageProbe]) -> set[int]:
+        """Return the `row_idx` of every probe the live feed already covers.
 
         A backfill fills holes; it must not lay a coarse CSV row on top of a denser
-        live one. ``tolerance`` is half the CSV's own row spacing, so a 10-minute CSV
-        row yields to a live 5-minute row while a row in a genuine hole finds nothing.
+        live one. Each probe carries its own tolerance — half its series' row spacing —
+        so a 10-minute CSV row yields to a live 5-minute row while a row in a genuine
+        hole finds nothing.
 
-        Costs one index probe per timestamp, all inside a single statement.
+        Every series goes in ONE statement. Carrying the tolerance as a column rather
+        than a parameter is what lets series of different cadence share it. The caller
+        sits behind an HTTP timeout (a 180,000-row RVW export already tripped the proxy
+        once), and `BaseRepository.db` may be a bare connection, so asyncio.gather over
+        a per-series loop is not an option.
         """
-        if not timestamps:
+        if not probes:
             return set()
         rows = await self.fetch(
             """
-            SELECT c.idx - 1 AS idx
-            FROM unnest($4::timestamptz[]) WITH ORDINALITY AS c(ts, idx)
+            SELECT c.row_idx
+            FROM unnest($1::int[], $2::text[], $3::text[], $4::text[],
+                        $5::timestamptz[], $6::float8[])
+                 AS c(row_idx, ticker, source, name, ts, tol)
             WHERE EXISTS (
                 SELECT 1 FROM levels l
-                WHERE l.ticker = $1 AND l.source = $2 AND l.name = $3
+                WHERE l.ticker = c.ticker AND l.source = c.source AND l.name = c.name
                   AND l.replaced_by_backfill_id IS NULL
-                  AND l.created_at BETWEEN c.ts - $5::interval AND c.ts + $5::interval
+                  AND l.created_at BETWEEN c.ts - make_interval(secs => c.tol)
+                                       AND c.ts + make_interval(secs => c.tol)
             )
             """,
-            ticker,
-            source,
-            name,
-            timestamps,
-            tolerance,
+            [p.row_idx for p in probes],
+            [p.ticker for p in probes],
+            [p.source for p in probes],
+            [p.name for p in probes],
+            [p.created_at for p in probes],
+            [p.tolerance_s for p in probes],
         )
-        return {int(r["idx"]) for r in rows}
+        return {int(r["row_idx"]) for r in rows}
 
     async def count_live_rows_by_name(
         self,

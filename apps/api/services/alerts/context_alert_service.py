@@ -17,7 +17,6 @@ Usage:
     await service.store_levels_batch(ticker, levels, source, message)
 """
 
-import asyncio
 from datetime import datetime
 from typing import Mapping, Optional
 
@@ -28,12 +27,10 @@ from constants.market import TIMEZONE_PT
 from domain.types import (
     ContextAlertResult,
     GapMetadataDict,
-    JsonValue,
 )
-from events import FvgNewEvent, get_event_bus
+from events import FvgNewEvent, GapDetectedEvent, get_event_bus
 from repositories.alerts import AlertRepository
 from repositories.zones import ZoneRepository
-from services.broadcaster import send_to_frontend
 from utils.logger import log_debug, log_info
 
 
@@ -136,16 +133,22 @@ class ContextAlertService:
             direction = gap_metadata.get("direction")
             fill_price = gap_metadata.get("fill_price")
             if distance is not None and direction is not None and fill_price is not None:
-                await self.alert_repo.store_gap(ticker, distance, direction, fill_price, message)
-                # Broadcast gap update to WebSocket clients
-                gap_message: dict[str, JsonValue] = {
-                    "ticker": ticker,
-                    "distance": distance,
-                    "direction": direction,
-                    "fill_price": fill_price,
-                    "created_at": datetime.now(pytz.UTC).isoformat(),
-                }
-                asyncio.create_task(send_to_frontend("GapDetectedEvent", gap_message))
+                stored = await self.alert_repo.store_gap(
+                    ticker, distance, direction, fill_price, message
+                )
+                # Gated on `stored`: TradingView redelivers this payload, and the gap
+                # should be announced once per session, not once per delivery.
+                if stored:
+                    await get_event_bus().publish(
+                        "GapDetectedEvent",
+                        GapDetectedEvent(
+                            ticker=ticker,
+                            distance=distance,
+                            direction=direction,
+                            fill_price=fill_price,
+                            created_at=datetime.now(pytz.UTC),
+                        ),
+                    )
 
         log_debug(f"Stored {len(levels)} levels for {ticker}")
         return {"status": "ok", "type": "levels", "count": len(levels)}

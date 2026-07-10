@@ -463,21 +463,20 @@ class ZoneFilledEvent:
 @dataclass
 class GapDetectedEvent:
     """
-    Session gap detected - emitted at market open when price gaps.
+    Session gap detected - emitted at the first RTH bar when the session gapped.
 
     Publishers:
-        - handlers/alerts.py (gap detection from TradingView)
+        - services/alerts/context_alert_service.py (KDL payload carrying gap fields)
 
     Subscribers:
-        - WebSocket broadcast
+        - subscribers/price_subscriber.py (GapDetectedSubscriber: WebSocket, TTS)
     """
 
     ticker: str
-    gap_type: str  # "gap_up", "gap_down"
-    gap_size: float
-    open_price: float
-    previous_close: float
-    timestamp: datetime
+    distance: float
+    direction: str  # "up", "down"
+    fill_price: float
+    created_at: datetime
 
 
 @dataclass
@@ -503,17 +502,17 @@ class FvgNewEvent:
 @dataclass
 class GapFilledEvent:
     """
-    Session gap filled - emitted when price fills the opening gap.
+    Session gap filled - emitted when live price reaches the gap's fill level.
 
     Publishers:
-        - schedulers/prices.py (gap fill detection)
+        - subscribers/gap_fill_subscriber.py (GapFillSubscriber)
 
     Subscribers:
-        - WebSocket broadcast
+        - subscribers/price_subscriber.py (GapFilledSubscriber: WebSocket)
     """
 
     ticker: str
-    gap_type: str  # "gap_up", "gap_down"
-    gap_size: float
+    distance: float
+    direction: str  # "up", "down"
     fill_price: float
-    timestamp: datetime
+    filled_at: datetime

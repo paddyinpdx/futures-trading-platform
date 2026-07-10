@@ -9,7 +9,7 @@ Subscribers:
 - Trade lifecycle events: WebSocket broadcast, TTS announcements
 - TradeAlertQualifiedEvent/TradeAlertDisqualifiedEvent: Frontend notifications
 - ProfileConfigChangedEvent: Config reload, TTS
-- GapDetectedEvent: Frontend notifications
+- GapDetectedEvent / GapFilledEvent: Frontend notifications
 
 Usage:
     from events import get_event_bus
@@ -39,6 +39,7 @@ from events import (
     EventBus,
     FvgNewEvent,
     GapDetectedEvent,
+    GapFilledEvent,
     PriceUpdatedEvent,
     ProfileConfigChangedEvent,
     TradeAlertDisqualifiedEvent,
@@ -1125,32 +1126,49 @@ class ProfileConfigChangedSubscriber:
 
 
 class GapDetectedSubscriber:
-    """Forwards gap detection events to frontend."""
+    """Forwards gap detection events to frontend + TTS."""
 
     async def handle(self, event: GapDetectedEvent) -> None:
-        """Send gap detection to frontend and TTS."""
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend(
                     "GapDetectedEvent",
                     {
                         "ticker": event.ticker,
-                        "gap_type": event.gap_type,
-                        "gap_size": event.gap_size,
-                        "open_price": event.open_price,
-                        "previous_close": event.previous_close,
-                        "timestamp": event.timestamp.isoformat(),
+                        "distance": event.distance,
+                        "direction": event.direction,
+                        "fill_price": event.fill_price,
+                        "created_at": event.created_at.isoformat(),
                     },
                 )
 
             if await tts_enabled("market.gaps"):
-                direction = "up" if event.gap_type == "gap_up" else "down"
                 announce(
-                    f"{event.ticker} gap {direction}. {abs(event.gap_size):.1f} points.",
+                    f"{event.ticker} gap {event.direction}. {abs(event.distance):.1f} points.",
                     icons="📊",
                 )
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error broadcasting gap detection: {e}")
+
+
+class GapFilledSubscriber:
+    """Forwards gap fills to frontend so the dashboard drops the closed gap."""
+
+    async def handle(self, event: GapFilledEvent) -> None:
+        try:
+            if not should_suppress_broadcast():
+                await send_to_frontend(
+                    "GapFilledEvent",
+                    {
+                        "ticker": event.ticker,
+                        "distance": event.distance,
+                        "direction": event.direction,
+                        "fill_price": event.fill_price,
+                        "filled_at": event.filled_at.isoformat(),
+                    },
+                )
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            log_error(f"Error broadcasting gap fill: {e}")
 
 
 class FvgNewSubscriber:
@@ -1244,6 +1262,13 @@ def register_subscribers(
 
         level_cross = LevelCrossSubscriber(get_db_pool=get_db_pool)
         event_bus.subscribe("PriceUpdatedEvent", level_cross.handle, skip_during_backtest=True)
+
+        # Opening-gap fill detection. LIVE ONLY: backtests read gap state from
+        # TimeContext, and `gaps` has no backtest_run_id to isolate a replay's writes.
+        from subscribers.gap_fill_subscriber import GapFillSubscriber
+
+        gap_fill = GapFillSubscriber(get_db_pool=get_db_pool)
+        event_bus.subscribe("PriceUpdatedEvent", gap_fill.handle, skip_during_backtest=True)
 
         # Native scenario detectors — advisory setup alerts (Prior-RTH Failed Breakout).
         # LIVE ONLY: aggregates the price stream into 5m bars, never opens a trade.
@@ -1366,6 +1391,9 @@ def register_subscribers(
     # Market event subscribers (skip_during_backtest — not fired during backtest)
     gap_detected = GapDetectedSubscriber()
     event_bus.subscribe("GapDetectedEvent", gap_detected.handle, skip_during_backtest=True)
+
+    gap_filled = GapFilledSubscriber()
+    event_bus.subscribe("GapFilledEvent", gap_filled.handle, skip_during_backtest=True)
 
     fvg_new = FvgNewSubscriber()
     event_bus.subscribe("FvgNewEvent", fvg_new.handle, skip_during_backtest=True)
