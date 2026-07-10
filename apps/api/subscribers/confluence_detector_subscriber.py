@@ -161,6 +161,18 @@ _ANCHOR_TO_REGISTRY = {
 }
 
 
+def _rvw_centerline_db_name(name_key: str, in_alt_window: bool) -> Optional[str]:
+    """The `levels`-table name whose history gives this RVW level's centerline slope — σ bands
+    inherit their centerline, and the daily reads the 15:00-anchored alt feed (rvw_dalt) during the
+    swap window, matching what _dedup_rvw_levels chose."""
+    anchor = _rvw_anchor(name_key)
+    if anchor is None:
+        return None
+    if anchor == "daily":
+        return "rvw_dalt" if in_alt_window else "rvw_d"
+    return _ANCHOR_TO_REGISTRY[anchor]
+
+
 def _canonical_level_name(src: str, raw_name: str) -> str:
     """Map a stored level's raw `name` to its LEVEL_SOURCES registry key, so the per-level weight
     is looked up at BAND granularity (centerline + each ±1σ band are distinct votes). Identity for
@@ -232,36 +244,50 @@ def _dedup_rvw_levels(
 @dataclass(frozen=True)
 class ScoredLevel:
     """One near-price level fed to the scorer. `weight` is the operator's per-level importance
-    (default 1.0); `slope` is the level's slope in pts/bar (None for levels that don't carry one —
-    only the natively-computed intraday MAs do today)."""
+    (default 1.0); `slope` is the level's slope (None for levels that don't carry one). The
+    natively-computed intraday MAs carry a pts/bar slope; RVW levels carry a pts-over-lookback
+    slope and their own `slope_deadband`/`slope_scale` (None → the MA-calibrated cfg.slope_*)."""
 
     source: str
     price: float
     weight: float = 1.0
     slope: Optional[float] = None
+    slope_deadband: Optional[float] = None
+    slope_scale: Optional[float] = None
 
 
-def _slope_factor(slope: float, side: int, cfg: ConfluenceConfig) -> float:
+def _slope_factor(slope: float, side: int, deadband: float, scale: float) -> float:
     """Signed directional multiplier on a level's contribution from its slope RELATIVE to the
-    side it votes. aligned = slope × side (pts/bar): >0 the level slopes WITH its vote (rising
-    support / falling resistance) → reinforces; <0 it slopes against → undermines. Returns
-    1 + clamp(aligned / slope_scale_pts, −1, +1) ∈ [0, 2]: a steep opposing slope negates the
-    vote (→0), a steep aligned slope doubles it (→2), flat = 1. slope_deadband_pts guards noise."""
+    side it votes. aligned = slope × side: >0 the level slopes WITH its vote (rising support /
+    falling resistance) → reinforces; <0 it slopes against → undermines. Returns
+    1 + clamp(aligned / scale, −1, +1) ∈ [0, 2]: a steep opposing slope negates the vote (→0), a
+    steep aligned slope doubles it (→2), flat = 1. `deadband` guards noise. `deadband`/`scale` are
+    in the level's own units (MA: pts/bar; RVW: pts over the lookback)."""
     aligned = slope * side
-    if abs(aligned) <= cfg.slope_deadband_pts:
+    if abs(aligned) <= deadband:
         return 1.0
-    excess = aligned - (cfg.slope_deadband_pts if aligned > 0 else -cfg.slope_deadband_pts)
-    return 1.0 + max(-1.0, min(1.0, excess / cfg.slope_scale_pts))
+    excess = aligned - (deadband if aligned > 0 else -deadband)
+    return 1.0 + max(-1.0, min(1.0, excess / scale))
 
 
 def _side_and_factor(
-    price: float, lvl_price: float, slope: Optional[float], cfg: ConfluenceConfig
+    price: float,
+    lvl_price: float,
+    slope: Optional[float],
+    cfg: ConfluenceConfig,
+    slope_deadband: Optional[float] = None,
+    slope_scale: Optional[float] = None,
 ) -> tuple[int, float]:
     """A level's approach side (below price → +1 long, above → −1 short, at → 0) and its slope
-    multiplier — the single rule shared by the scorer and the payload's weight annotation."""
+    multiplier — the single rule shared by the scorer and the payload's weight annotation. A level
+    may override the slope deadband/scale (RVW carries its own, point-scaled); None falls back to
+    the MA-calibrated cfg.slope_* values."""
     side = 1 if lvl_price < price else (-1 if lvl_price > price else 0)
-    factor = _slope_factor(slope, side, cfg) if slope is not None and side != 0 else 1.0
-    return side, factor
+    if slope is None or side == 0:
+        return side, 1.0
+    deadband = cfg.slope_deadband_pts if slope_deadband is None else slope_deadband
+    scale = cfg.slope_scale_pts if slope_scale is None else slope_scale
+    return side, _slope_factor(slope, side, deadband, scale)
 
 
 def _session_key(now: datetime) -> tuple[date, str]:
@@ -336,9 +362,18 @@ class NamedLevel:
     price: float
     weight: float = 1.0
     slope: Optional[float] = None
+    slope_deadband: Optional[float] = None
+    slope_scale: Optional[float] = None
 
     def scored(self) -> "ScoredLevel":
-        return ScoredLevel(self.source, self.price, self.weight, self.slope)
+        return ScoredLevel(
+            self.source,
+            self.price,
+            self.weight,
+            self.slope,
+            self.slope_deadband,
+            self.slope_scale,
+        )
 
 
 def _level_weight(cfg: ConfluenceConfig, source: str, name: str) -> float:
@@ -420,7 +455,9 @@ def score_confluence(
     to the prior integer vote model."""
     per_source: dict[str, float] = {}
     for lvl in levels:
-        side, factor = _side_and_factor(price, lvl.price, lvl.slope, cfg)
+        side, factor = _side_and_factor(
+            price, lvl.price, lvl.slope, cfg, lvl.slope_deadband, lvl.slope_scale
+        )
         if side == 0:
             continue
         per_source[lvl.source] = per_source.get(lvl.source, 0.0) + lvl.weight * side * factor
@@ -611,6 +648,27 @@ class ConfluenceDetectorSubscriber:
             if abs(tr.value - price) <= proximity:
                 named.append(NamedLevel(_IMA_SOURCE, spec.display, tr.value, weight, tr.slope))
 
+    async def _rvw_slope(
+        self,
+        repo: LevelRepository,
+        ticker: str,
+        db_name: str,
+        now: datetime,
+        lookback_min: float,
+    ) -> Optional[float]:
+        """An RVW centerline's slope as its value change over `lookback_min`, read from the
+        append-only level history (the indicator never sends slope). None (→ factor 1.0) when a
+        sample is missing. The daily's 21:00 re-anchor isn't straddled at realistic lookbacks: the
+        daily swap already routes to the mature 15:00-anchored feed during the fresh-anchor window.
+        Weekly+ anchors can straddle their (far rarer) resets — accepted, advisory-only."""
+        v_now = await repo.get_level_price(ticker, db_name, as_of_time=now)
+        v_prev = await repo.get_level_price(
+            ticker, db_name, as_of_time=now - timedelta(minutes=lookback_min)
+        )
+        if v_now is None or v_prev is None:
+            return None
+        return v_now - v_prev
+
     async def _append_fvg_levels(
         self,
         named: list[NamedLevel],
@@ -744,10 +802,28 @@ class ConfluenceDetectorSubscriber:
             # its per-level weight.
             if rvw_rows:
                 in_alt_window = to_pt(now).hour >= _ALT_DAILY_SWAP_HOUR_PT
+                rvw_deadband = cfg.rvw_slope_deadband_pts * scale
+                rvw_scale = cfg.rvw_slope_scale_pts * scale
+                slope_cache: dict[str, Optional[float]] = {}
                 for name_key, lbl, px in _dedup_rvw_levels(
                     rvw_rows, event.price, cfg.vwap_overlap_cluster_pts * scale, in_alt_window
                 ):
-                    named.append(NamedLevel("RVW", lbl, px, _level_weight(cfg, "RVW", name_key)))
+                    cline = _rvw_centerline_db_name(name_key, in_alt_window)
+                    if cline is not None and cline not in slope_cache:
+                        slope_cache[cline] = await self._rvw_slope(
+                            level_repo, ticker, cline, now, cfg.rvw_slope_lookback_min
+                        )
+                    named.append(
+                        NamedLevel(
+                            "RVW",
+                            lbl,
+                            px,
+                            _level_weight(cfg, "RVW", name_key),
+                            slope=slope_cache.get(cline) if cline is not None else None,
+                            slope_deadband=rvw_deadband,
+                            slope_scale=rvw_scale,
+                        )
+                    )
 
             # Natively-computed intraday MAs (IMA) within proximity — skipping any zero-weighted
             # level. Their slope multiplies the vote (signed slope weighting, always on).
@@ -869,6 +945,7 @@ class ConfluenceDetectorSubscriber:
             f"net {score.net:+g} total {score.total:g} {score.grade}{overlays} — "
             f"{self._no_fire_reason(score, cfg, st.armed, moved, approached, deduped)}"
             f"{self._swing_log_segment(st, price)}{self._ima_log_segment(st)}"
+            f"{self._rvw_log_segment(named)}"
         )
 
     @staticmethod
@@ -901,6 +978,17 @@ class ConfluenceDetectorSubscriber:
         return " | IMA " + " ".join(parts) if parts else ""
 
     @staticmethod
+    def _rvw_log_segment(named: list["NamedLevel"]) -> str:
+        """Near-price RVW levels' slopes for the heartbeat — the calibration data for
+        rvw_slope_scale_pts (shown when a slope was resolved)."""
+        parts = [
+            f"{lvl.label}(slope{lvl.slope:+.1f})"
+            for lvl in named
+            if lvl.source == "RVW" and lvl.slope is not None
+        ]
+        return " | RVW " + " ".join(parts) if parts else ""
+
+    @staticmethod
     def _level_points(
         lvl: NamedLevel, price: float, cfg: ConfluenceConfig
     ) -> tuple[int, float, str]:
@@ -908,7 +996,9 @@ class ConfluenceDetectorSubscriber:
         compact slope note (↑/↓ when slope weighting bent the factor) — so the card shows each
         level's actual points and WHY it counted more/less. This is the per-level (uncapped) share;
         the trailing Σ segment carries the per-source capped truth."""
-        side, factor = _side_and_factor(price, lvl.price, lvl.slope, cfg)
+        side, factor = _side_and_factor(
+            price, lvl.price, lvl.slope, cfg, lvl.slope_deadband, lvl.slope_scale
+        )
         pts = lvl.weight * side * factor
         note = ""
         if lvl.slope is not None and abs(factor - 1.0) > 1e-9:

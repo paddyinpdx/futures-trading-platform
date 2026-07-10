@@ -25,7 +25,7 @@ def test_computed_sources_present_by_default():
     cfg = ConfluenceConfig()
     assert "IMA" in cfg.sources
     assert "FVG" in cfg.sources
-    assert all_confluence_sources()["IMA"] == ["1m200SMA", "5m21EMA"]
+    assert all_confluence_sources()["IMA"] == ["1m200SMA", "5m8EMA", "5m21EMA"]
     assert all_confluence_sources()["FVG"] == ["supply", "demand"]
 
 
@@ -76,3 +76,18 @@ def test_new_shape_roundtrips_with_weights():
 def test_unknown_level_source_field_is_rejected():
     with pytest.raises(ValidationError):
         LevelSourceConfig(weights={}, bogus=1)
+
+
+def test_rvw_slope_defaults_pegged_to_chart_dot():
+    cfg = ConfluenceConfig()
+    assert cfg.rvw_slope_lookback_min == 15.0  # ≈ the indicator's 3-bar 5m dot
+    assert cfg.rvw_slope_deadband_pts == 1.0  # ≈ its neutral threshold (MNQ)
+    assert cfg.rvw_slope_scale_pts == 8.0
+
+
+def test_old_blob_without_rvw_slope_fields_loads_with_defaults():
+    # A stored config predating the rvw_slope_* fields must load (missing keys → defaults),
+    # not 422 under extra="forbid".
+    cfg = ConfluenceConfig(sources={"KDL": {"weights": {}}}, slope_scale_pts=2.0)
+    assert cfg.rvw_slope_lookback_min == 15.0
+    assert cfg.rvw_slope_scale_pts == 8.0

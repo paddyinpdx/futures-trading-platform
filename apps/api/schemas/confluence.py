@@ -135,6 +135,32 @@ class ConfluenceConfig(BaseModel):
         "'| IMA …(slope±)' heartbeat.",
     )
 
+    # RVW slope has its own knobs: unlike the per-bar MA slope, it is the VWAP's change over a
+    # minutes-lookback (Keryx computes it from the append-only rvw_* level history — the indicator
+    # never sends it). Defaults are pegged to rolling-vwap.pine's on-chart 🟢/🔴/🟡 dot so the
+    # confluence slope-weight and the dot the operator watches agree: 15 min ≈ its 3-bar 5m lookback,
+    # and the 1.0-pt MNQ deadband ≈ its neutral threshold. deadband/scale are MNQ pts, auto-scaled
+    # ×0.4 on ES/MES in the detector (like approach_pts). σ bands inherit their centerline's slope.
+    rvw_slope_lookback_min: float = Field(
+        15.0,
+        gt=0,
+        description="Window (minutes) over which the RVW centerline's slope is measured "
+        "(value now − value this many minutes ago). ≈ the on-chart VWAP slope dot's 3-bar 5m lookback.",
+    )
+    rvw_slope_deadband_pts: float = Field(
+        1.0,
+        ge=0,
+        description="RVW slope (MNQ pts over the lookback, ×0.4 on ES/MES) below this counts as flat "
+        "→ factor 1.0. ≈ rolling-vwap.pine's neutral dot threshold.",
+    )
+    rvw_slope_scale_pts: float = Field(
+        8.0,
+        gt=0,
+        description="Aligned RVW slope (MNQ pts over the lookback, ×0.4 on ES/MES) beyond the "
+        "deadband that shifts the factor by 1.0 (clamped ±1 → 0…2). Smaller = slope bites harder. "
+        "Calibrate against the '| RVW …(slope±)' heartbeat.",
+    )
+
     @model_validator(mode="before")
     @classmethod
     def _migrate_stored_shape(cls, data: object) -> object:

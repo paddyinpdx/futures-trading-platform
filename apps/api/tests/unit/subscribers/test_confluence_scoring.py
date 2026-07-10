@@ -22,6 +22,7 @@ from subscribers.confluence_detector_subscriber import (
     _dedup_rvw_levels,
     _fvg_edges,
     _MaTracker,
+    _rvw_centerline_db_name,
     _session_key,
     _slope_factor,
     _update_swing,
@@ -352,17 +353,39 @@ def test_slope_aligned_support_amplifies_to_ceiling():
 
 
 def test_slope_factor_flat_and_deadband_are_full():
-    cfg = _cfg(slope_scale_pts=5.0, slope_deadband_pts=1.0)
-    assert _slope_factor(0.0, 1, cfg) == 1.0  # flat
-    assert _slope_factor(0.5, 1, cfg) == 1.0  # within deadband → full
-    assert _slope_factor(0.5, -1, cfg) == 1.0  # resistance, tiny slope → full
+    assert _slope_factor(0.0, 1, 1.0, 5.0) == 1.0  # flat
+    assert _slope_factor(0.5, 1, 1.0, 5.0) == 1.0  # within deadband → full
+    assert _slope_factor(0.5, -1, 1.0, 5.0) == 1.0  # resistance, tiny slope → full
 
 
 def test_slope_factor_resistance_side():
     # Resistance (above price, side −1): a FALLING MA (slope<0) converges into price → amplify.
-    cfg = _cfg(slope_scale_pts=5.0)
-    assert _slope_factor(-5.0, -1, cfg) == 2.0  # falling resistance = aligned (with the short)
-    assert _slope_factor(+5.0, -1, cfg) == 0.0  # rising resistance = against → negated
+    assert _slope_factor(-5.0, -1, 0.0, 5.0) == 2.0  # falling resistance = aligned (with the short)
+    assert _slope_factor(+5.0, -1, 0.0, 5.0) == 0.0  # rising resistance = against → negated
+
+
+def test_per_level_slope_override_uses_its_own_scale():
+    # A level carrying its own slope_scale/deadband (RVW's point-scaled knobs) is weighted by
+    # THOSE, not the MA-calibrated cfg.slope_* values.
+    cfg = _cfg(require_vwap_for_grade=False, slope_scale_pts=5.0, slope_deadband_pts=0.0)
+    lvl = ScoredLevel("RVW", 995.0, weight=1.0, slope=4.0, slope_deadband=0.0, slope_scale=8.0)
+    # rising support (side +1): 4/8 = 0.5 → factor 1.5 (NOT the cfg 4/5 = 0.8 → 1.8).
+    assert score_confluence(PRICE, [lvl], cfg, 0, 0).net == pytest.approx(1.5)
+
+
+def test_slope_override_none_falls_back_to_cfg():
+    cfg = _cfg(require_vwap_for_grade=False, slope_scale_pts=5.0, slope_deadband_pts=0.0)
+    lvl = ScoredLevel("IMA", 995.0, weight=1.0, slope=4.0)  # no override → cfg scale
+    assert score_confluence(PRICE, [lvl], cfg, 0, 0).net == pytest.approx(1.8)
+
+
+def test_rvw_centerline_db_name():
+    assert _rvw_centerline_db_name("rvw_d", False) == "rvw_d"
+    assert _rvw_centerline_db_name("rvw_d_u1", False) == "rvw_d"  # σ band inherits centerline
+    assert _rvw_centerline_db_name("rvw_d", True) == "rvw_dalt"  # 21:00–00:00 swap window
+    assert _rvw_centerline_db_name("rvw_d_l1", True) == "rvw_dalt"
+    assert _rvw_centerline_db_name("rvw_w_u1", False) == "rvw_w"
+    assert _rvw_centerline_db_name("c_poc", False) is None  # non-RVW
 
 
 # --- _fvg_edges (nearest active FVG on the approach side) ------------------------------

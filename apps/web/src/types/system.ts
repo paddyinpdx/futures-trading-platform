@@ -145,6 +145,9 @@ export interface ConfluenceConfig {
   overlay_stale_min: number
   slope_deadband_pts: number
   slope_scale_pts: number
+  rvw_slope_lookback_min: number
+  rvw_slope_deadband_pts: number
+  rvw_slope_scale_pts: number
 }
 
 /** Prior-RTH failed-breakout reversal detector (advisory only). Only enabled/ticker/

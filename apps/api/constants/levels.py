@@ -125,6 +125,7 @@ class ComputedMaSpec:
 # all_confluence_sources(). Slope is computed natively alongside — no Pine emit, no DB column.
 CONFLUENCE_COMPUTED_MAS: tuple[ComputedMaSpec, ...] = (
     ComputedMaSpec("1m200SMA", "IMA", 1, 200, "SMA", "1m 200 SMA"),
+    ComputedMaSpec("5m8EMA", "IMA", 5, 8, "EMA", "5m 8 EMA"),
     ComputedMaSpec("5m21EMA", "IMA", 5, 21, "EMA", "5m 21 EMA"),
 )
 
@@ -171,6 +172,7 @@ LEVEL_DEFAULT_WEIGHTS: dict[str, float] = {
     "D50SMA": 1.0,
     "D200SMA": 1.0,
     "1m200SMA": 1.5,
+    "5m8EMA": 1.0,
     "5m21EMA": 1.25,
     "rvw_d": 1.0,
     "rvw_w": 1.0,
@@ -197,7 +199,8 @@ CONFLUENCE_LEVEL_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("Key Daily Levels", [("KDL", _n) for _n in LEVEL_SOURCES["KDL"]]),
     (
         "Moving Averages",
-        [("IMA", "1m200SMA"), ("IMA", "5m21EMA")] + [("MA", _n) for _n in LEVEL_SOURCES["MA"]],
+        [("IMA", "1m200SMA"), ("IMA", "5m8EMA"), ("IMA", "5m21EMA")]
+        + [("MA", _n) for _n in LEVEL_SOURCES["MA"]],
     ),
     ("Volume Profile", [("VPL", _n) for _n in LEVEL_SOURCES["VPL"]]),
     (

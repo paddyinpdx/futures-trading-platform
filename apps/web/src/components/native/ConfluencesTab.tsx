@@ -290,6 +290,31 @@ export function ConfluencesTab() {
             >
               {num('slope_scale_pts', 0.5)}
             </Field>
+            <div className='text-[11px] uppercase tracking-wide text-muted-foreground pt-3 pb-1'>
+              VWAP slope{' '}
+              <span className='normal-case'>— Keryx-computed from RVW level history</span>
+            </div>
+            <Field
+              label='VWAP lookback (min)'
+              path='confluence.rvw_slope_lookback_min'
+              info="Window (minutes) over which the RVW centerline's slope is measured (value now − value this many minutes ago). 15 ≈ the on-chart VWAP slope dot's 3-bar 5m lookback, so the vote weight agrees with the dot you watch. σ bands inherit their centerline's slope."
+            >
+              {num('rvw_slope_lookback_min', 1)}
+            </Field>
+            <Field
+              label='VWAP deadband (MNQ pts, flat = full)'
+              path='confluence.rvw_slope_deadband_pts'
+              info="RVW slope (MNQ pts over the lookback, auto-scaled ×0.4 on ES/MES) at or below this counts as flat → factor 1.0. 1.0 ≈ rolling-vwap.pine's neutral dot threshold."
+            >
+              {num('rvw_slope_deadband_pts', 0.1)}
+            </Field>
+            <Field
+              label='VWAP scale (MNQ pts for full ±1 factor)'
+              path='confluence.rvw_slope_scale_pts'
+              info="Aligned RVW slope (MNQ pts over the lookback, ×0.4 on ES/MES) beyond the deadband for a full ±1 factor shift. Smaller = slope bites harder. Calibrate against the '| RVW …(slope±)' detector heartbeat."
+            >
+              {num('rvw_slope_scale_pts', 0.5)}
+            </Field>
           </CardContent>
         </Card>
       </div>
