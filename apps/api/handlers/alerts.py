@@ -70,25 +70,7 @@ from utils.tts_formatters import (
     format_wyckswp_for_tts,
     qm_push_priority,
 )
-from constants.indicators import (
-    INDICATOR_REGISTRY,
-    SOURCE_TO_INDICATOR,
-    normalize_chart_tf,
-)
-
-
-def _alert_seen_at(parsed: Mapping[str, object]) -> datetime:
-    """Best timestamp for a liveness ping: the alert's own timestamp if it
-    carries one (trade alerts), else now (context alerts don't)."""
-    ts_raw = parsed.get("timestamp")
-    if isinstance(ts_raw, datetime):
-        return ts_raw
-    if isinstance(ts_raw, str):
-        try:
-            return datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
-        except ValueError:
-            pass
-    return datetime.now(timezone.utc)
+from constants.indicators import normalize_chart_tf
 
 
 def _chart_tf_from_meta(trade_meta: object) -> str | None:
@@ -150,44 +132,6 @@ async def _record_alert_observation(
         tf=normalize_chart_tf(chart_tf_raw),
         indicator=indicator,
     )
-
-
-async def _record_indicator_liveness(
-    db_pool,
-    source: str | None,
-    ticker: str,
-    chart_tf_raw: str | None,
-    seen_at: datetime,
-) -> None:
-    """Count *any* alert as a heartbeat for its indicator on the Alerts Data
-    health widget — not just the dedicated daily HEARTBEAT ping (which remains
-    the quiet-day floor).
-
-    Gated on the registered chart TF: an alert that carries no TF, or fires on
-    a TF/ticker the indicator isn't registered for, does NOT refresh liveness —
-    so a chart accidentally left on the wrong period can't mask a dead
-    indicator. Sources whose payloads don't yet stamp a TF simply fall back to
-    the daily ping until they do. Best-effort; never blocks alert storage.
-    """
-    if not source or not ticker:
-        return
-    indicator = SOURCE_TO_INDICATOR.get(source.upper())
-    if indicator is None:
-        return
-    expected_ticker, expected_tf = INDICATOR_REGISTRY[indicator]
-    chart_tf = normalize_chart_tf(chart_tf_raw)
-    if chart_tf is None or chart_tf != expected_tf or ticker != expected_ticker:
-        return
-
-    from repositories.indicator_heartbeats import IndicatorHeartbeatsRepository
-
-    await IndicatorHeartbeatsRepository(db_pool).record(
-        indicator_name=indicator,
-        ticker=ticker,
-        seen_at=seen_at,
-        timeframe=chart_tf,
-    )
-    log_debug(f"Liveness: {source}→{indicator} on {ticker}/{chart_tf} @ {seen_at.isoformat()}")
 
 
 def _adjust_context_prices(parsed: dict[str, object], ticker: str) -> None:
@@ -270,17 +214,6 @@ async def handle_context_alert(
         return {"status": "ok", "type": "data", "storage": "disabled"}
 
     context_service = ContextAlertService(db_pool)
-
-    try:
-        await _record_indicator_liveness(
-            db_pool,
-            parsed.get("source"),
-            ticker,
-            parsed.get("chart_tf"),  # type: ignore[arg-type]  # NotRequired str on zone dicts
-            _alert_seen_at(parsed),
-        )
-    except Exception as e:  # noqa: BLE001 - liveness is best-effort, never block storage
-        log_error(f"Liveness record failed for context {parsed.get('source')}: {e}")
 
     try:
         # RSIDIR/TRCDIR name their chart TF `timeframe`; the level sources name it
@@ -601,29 +534,13 @@ async def handle_trade_alert(
     try:
         # Route based on alert source
         if source and source.upper() == "HEARTBEAT":
-            # Liveness ping — record last-seen and skip every other branch.
-            # NOT stored in trade_alerts (would pollute the feed); the
-            # /alerts/check-indicators-health endpoint reads the dedicated
-            # indicator_heartbeats table.
-            from repositories.indicator_heartbeats import IndicatorHeartbeatsRepository
-
+            # Liveness ping — NOT stored in trade_alerts (would pollute the feed), and
+            # it short-circuits every other branch. Its coverage observation is written
+            # below by _record_alert_observation (source='HEARTBEAT', indicator=PB_*),
+            # which is what the coverage service reads.
             meta = cast(dict[str, object], parsed.get("metadata") or {})
             indicator_name = meta.get("indicator_name")
-            chart_tf_raw = meta.get("chart_tf")
-            chart_tf = chart_tf_raw if isinstance(chart_tf_raw, str) else None
             if indicator_name and ticker:
-                seen_at = _alert_seen_at(parsed)
-                hb_repo = IndicatorHeartbeatsRepository(db_pool)
-                await hb_repo.record(
-                    indicator_name=str(indicator_name),
-                    ticker=ticker,
-                    seen_at=seen_at,
-                    timeframe=chart_tf,
-                )
-                log_debug(
-                    f"Heartbeat: {indicator_name} on {ticker} "
-                    f"({chart_tf or 'no TF'}) @ {seen_at.isoformat()}"
-                )
                 result = {"action": "heartbeat", "indicator_name": str(indicator_name)}
             else:
                 result = {"action": "skipped", "reason": "heartbeat missing fields"}
@@ -775,17 +692,6 @@ async def handle_trade_alert(
             log_error(f"Alert data: {alert}")
 
         result = {"action": "error", "reason": str(e)}
-
-    try:
-        await _record_indicator_liveness(
-            db_pool,
-            source,
-            ticker,
-            _chart_tf_from_meta(parsed.get("metadata")),
-            _alert_seen_at(parsed),
-        )
-    except Exception as e:  # noqa: BLE001 - liveness is best-effort, never block storage
-        log_error(f"Liveness record failed for trade {source}: {e}")
 
     try:
         # Runs after every branch above, HEARTBEAT included — so one call covers both

@@ -10,7 +10,6 @@ import type {
   Candle,
   ConfluenceConfig,
   DataAvailabilityResponse,
-  IndicatorsHealth,
   Level,
   LevelCatalog,
   MarketStatus,
@@ -522,10 +521,6 @@ class KeryxAPI {
 
   async getAlertsQualDataAvailability(silent = false): Promise<AlertsHealth> {
     return this.request('/alerts/check-qual-data', undefined, false, silent)
-  }
-
-  async getIndicatorsHealth(silent = false): Promise<IndicatorsHealth> {
-    return this.request('/alerts/check-indicators-health', undefined, false, silent)
   }
 
   async getAlertCoverage(silent = false): Promise<AlertCoverage> {

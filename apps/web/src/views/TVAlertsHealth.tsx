@@ -4,73 +4,89 @@ import { Card, CardContent } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 import { useEffect, useState } from 'react'
 
-const SOURCE_LABELS: Record<string, string> = {
-  RVW: 'Rolling VWAP',
-  VPL: 'Volume Profile',
-  '2DVW': '2-Day VWAP',
-  RSIDIR: 'Adaptive RSI (overlay)',
-  TRCDIR: 'Trend Regime (overlay)',
-  MA: 'Moving Averages',
-  KDL: 'Key Daily Levels',
-  FVGNEW: 'FVG Zones',
+const TICKERS = ['MNQ', 'MES', 'SPX'] as const
+type Ticker = (typeof TICKERS)[number]
+
+type Status = CoverageRecord['status']
+
+const DOT: Record<Status, string> = {
+  ok: 'bg-success',
+  stale: 'bg-destructive',
+  never_seen: 'bg-muted-foreground/40',
+  feed_closed: 'bg-muted-foreground/25',
 }
 
-const STATUS_META: Record<
-  CoverageRecord['coverage_status'],
-  { label: string; dot: string; text: string }
-> = {
-  ok: { label: 'OK', dot: 'bg-success', text: 'text-success' },
-  stale: { label: 'STALE', dot: 'bg-destructive', text: 'text-destructive' },
-  never_seen: {
-    label: 'Not yet seen',
-    dot: 'bg-muted-foreground/40',
-    text: 'text-muted-foreground',
-  },
-  feed_closed: {
-    label: 'Market closed',
-    dot: 'bg-muted-foreground/30',
-    text: 'text-muted-foreground/70',
-  },
+const STATUS_LABEL: Record<Status, string> = {
+  ok: 'OK',
+  stale: 'STALE',
+  never_seen: 'not yet seen',
+  feed_closed: 'market closed',
 }
 
-function ageLabel(rec: CoverageRecord): string {
-  if (rec.age_min == null) return '—'
-  const m = rec.age_min
+// The "Health check" column: how each alert's liveness is judged.
+function healthCheck(r: CoverageRecord): string {
+  if (r.attestation === 'scheduled') return `fresh ≤ ${r.max_age_min}m`
+  if (r.attestation === 'inherited') return `via ${r.inherits}`
+  return 'heartbeat'
+}
+
+function formatTf(tf: string): string {
+  if (/^\d+$/.test(tf)) {
+    const n = parseInt(tf, 10)
+    return n < 60 ? `${n}m` : `${n / 60}H`
+  }
+  return tf
+}
+
+function agoFromIso(iso: string | null): string {
+  if (!iso) return '—'
+  const m = (Date.now() - new Date(iso).getTime()) / 60_000
   if (m < 1) return 'just now'
-  if (m < 60) return `${Math.round(m)}m ago`
+  if (m < 60) return `${Math.round(m)}m`
   const h = m / 60
-  if (h < 48) return `${h.toFixed(1)}h ago`
-  return `${Math.floor(h / 24)}d ago`
+  if (h < 48) return `${h.toFixed(1)}h`
+  return `${Math.floor(h / 24)}d`
 }
 
-function thresholdLabel(maxAgeMin: number): string {
-  if (maxAgeMin < 60) return `${maxAgeMin}m`
-  if (maxAgeMin < 1440) return `${Math.round(maxAgeMin / 60)}h`
-  return `${Math.round(maxAgeMin / 1440)}d`
+// One row per alert; the per-ticker records collapse into status dots.
+interface AlertRow {
+  alert: string
+  description: string
+  indicator: string
+  chart_tf: string
+  check: string
+  byTicker: Partial<Record<Ticker, CoverageRecord>>
 }
 
-function CoverageRow({ rec }: { rec: CoverageRecord }) {
-  const meta = STATUS_META[rec.coverage_status]
+function toRows(records: CoverageRecord[]): AlertRow[] {
+  const rows = new Map<string, AlertRow>()
+  for (const r of records) {
+    let row = rows.get(r.alert)
+    if (!row) {
+      row = {
+        alert: r.alert,
+        description: r.description,
+        indicator: r.indicator,
+        chart_tf: r.chart_tf,
+        check: healthCheck(r),
+        byTicker: {},
+      }
+      rows.set(r.alert, row)
+    }
+    row.byTicker[r.ticker as Ticker] = r
+  }
+  return [...rows.values()]
+}
+
+function CoverageDot({ rec }: { rec: CoverageRecord | undefined }) {
+  if (!rec) return <span className='inline-block h-2 w-2' />
   return (
-    <div className='grid grid-cols-[1fr_auto_auto_auto] items-center gap-3 py-1.5 text-sm'>
-      <div className='flex items-center gap-2 min-w-0'>
-        <span className={cn('h-2 w-2 rounded-full shrink-0', meta.dot)} />
-        <span className='truncate'>
-          {SOURCE_LABELS[rec.source] ?? rec.source}
-          <span className='text-muted-foreground/60 ml-1.5 text-xs'>
-            {rec.source}
-            {rec.tf && rec.tf !== 'unknown' ? ` · ${rec.tf}m` : ''}
-          </span>
-        </span>
-      </div>
-      <span className={cn('text-xs font-medium', meta.text)}>{meta.label}</span>
-      <span className='text-muted-foreground text-xs tabular-nums w-20 text-right'>
-        {ageLabel(rec)}
-      </span>
-      <span className='text-muted-foreground/50 text-xs tabular-nums w-16 text-right'>
-        ≤ {thresholdLabel(rec.max_age_min)}
-      </span>
-    </div>
+    <span
+      className={cn('inline-block h-2.5 w-2.5 rounded-full', DOT[rec.status])}
+      title={`${rec.ticker}: ${STATUS_LABEL[rec.status]}${
+        rec.last_seen ? ` · ${agoFromIso(rec.last_seen)} ago` : ''
+      }`}
+    />
   )
 }
 
@@ -81,39 +97,29 @@ export function TVAlertsHealth() {
   useEffect(() => {
     const load = async (silent: boolean) => {
       try {
-        const res = await api.getAlertCoverage(silent)
-        setRecords(res.coverage)
+        const cov = await api.getAlertCoverage(silent)
+        setRecords(cov.coverage)
         setError(false)
       } catch {
         setError(true)
       }
     }
-
     load(false)
     const id = setInterval(() => load(true), 15_000)
     return () => clearInterval(id)
   }, [])
 
-  const tickers = [...new Set((records ?? []).map((r) => r.ticker))].sort()
-  const staleCount = (records ?? []).filter((r) => r.coverage_status === 'stale').length
+  const rows = records ? toRows(records) : []
+  const staleCount = (records ?? []).filter((r) => r.status === 'stale').length
 
   return (
-    <div className='space-y-4 max-w-3xl'>
+    <div className='space-y-4 max-w-4xl'>
       <div className='space-y-1'>
         <h2 className='text-lg font-semibold'>TV Alert Coverage</h2>
         <p className='text-muted-foreground text-sm'>
-          Which TradingView alert feeds are arriving, per ticker. Advisory only — this never pages.
-          Freshness comes from live arrivals, not the levels table, so a backfill can't make a dead
-          feed look alive.{' '}
-          <span className='text-muted-foreground/70'>
-            <span className='text-destructive'>STALE</span> is the only status worth acting on;{' '}
-            <span className='text-muted-foreground'>Not yet seen</span>{' '}
-            means a slow feed hasn't fired since the last deploy, and{' '}
-            <span className='text-muted-foreground'>
-              Market closed
-            </span>{' '}
-            means the session is shut.
-          </span>
+          Every TradingView alert Keryx expects, per ticker. Freshness comes from live arrivals, not
+          the data tables, so a backfill can't make a dead alert look alive. Any alert going stale
+          fires a P1 push; nothing else here pages.
         </p>
       </div>
 
@@ -124,26 +130,51 @@ export function TVAlertsHealth() {
           </CardContent>
         </Card>
       )}
-
+      {records == null && !error && <p className='text-muted-foreground text-sm'>Loading…</p>}
       {records && staleCount === 0 && !error && (
-        <p className='text-success text-sm'>All expected feeds are arriving.</p>
+        <p className='text-success text-sm'>All expected alerts are arriving.</p>
       )}
 
-      {records == null && !error && <p className='text-muted-foreground text-sm'>Loading…</p>}
-
-      {tickers.map((ticker) => (
-        <Card key={ticker}>
-          <CardContent className='py-3'>
-            <div className='text-muted-foreground text-xs font-medium uppercase tracking-wider mb-1'>
-              {ticker}
-            </div>
-            {(records ?? [])
-              .filter((r) => r.ticker === ticker)
-              .sort((a, b) => a.source.localeCompare(b.source))
-              .map((r) => <CoverageRow key={`${r.ticker}-${r.source}`} rec={r} />)}
+      {records && (
+        <Card>
+          <CardContent className='py-3 overflow-x-auto'>
+            <table className='w-full text-sm'>
+              <thead>
+                <tr className='text-muted-foreground text-xs uppercase tracking-wider'>
+                  <th className='text-left font-medium py-1 pr-3'>Alert</th>
+                  <th className='text-left font-medium py-1 pr-3'>Description</th>
+                  <th className='text-left font-medium py-1 pr-3'>Indicator Filename</th>
+                  <th className='text-left font-medium py-1 pr-3'>Chart TF</th>
+                  <th className='text-left font-medium py-1 pr-4'>Health Check</th>
+                  {TICKERS.map((t) => (
+                    <th key={t} className='font-medium py-1 px-2 text-center'>{t}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.alert} className='border-t border-border/40'>
+                    <td className='py-1.5 pr-3 font-medium whitespace-nowrap'>{row.alert}</td>
+                    <td className='py-1.5 pr-3 text-muted-foreground'>{row.description}</td>
+                    <td className='py-1.5 pr-3 text-muted-foreground/70 font-mono text-xs'>
+                      {row.indicator}
+                    </td>
+                    <td className='py-1.5 pr-3 tabular-nums'>{formatTf(row.chart_tf)}</td>
+                    <td className='py-1.5 pr-4 text-muted-foreground text-xs whitespace-nowrap'>
+                      {row.check}
+                    </td>
+                    {TICKERS.map((t) => (
+                      <td key={t} className='py-1.5 px-2 text-center'>
+                        <CoverageDot rec={row.byTicker[t]} />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </CardContent>
         </Card>
-      ))}
+      )}
     </div>
   )
 }

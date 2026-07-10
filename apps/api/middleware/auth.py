@@ -90,7 +90,7 @@ _PUBLIC_PATHS = frozenset(
         "/openapi.json",
         "/redoc",
         "/alerts/check-qual-data",
-        "/alerts/check-indicators-health",
+        "/alerts/coverage",
         "/backtest/hls-backfill",
     }
 )

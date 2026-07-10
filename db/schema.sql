@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict ESTav7zyLTbLO9BbY75bMeadehMPsjrTD4hVlJKL6dsz5GUd6WYu2aJEKF0DnW5
+\restrict jFvqXsU3TD3ULkC2WGOcYPrPF3oy4z1dlva2So93RTexwokaqoKPb2RU7EaxZnd
 
 -- Dumped from database version 16.14
 -- Dumped by pg_dump version 16.14
@@ -555,20 +555,6 @@ CREATE TABLE public.ibkr_orders (
 
 
 ALTER TABLE public.ibkr_orders OWNER TO keryx;
-
---
--- Name: indicator_heartbeats; Type: TABLE; Schema: public; Owner: keryx
---
-
-CREATE TABLE public.indicator_heartbeats (
-    indicator_name text NOT NULL,
-    ticker text NOT NULL,
-    last_seen_at timestamp with time zone NOT NULL,
-    timeframe text
-);
-
-
-ALTER TABLE public.indicator_heartbeats OWNER TO keryx;
 
 --
 -- Name: indicator_values; Type: TABLE; Schema: public; Owner: keryx
@@ -1464,14 +1450,6 @@ ALTER TABLE ONLY public.ibkr_errors
 
 
 --
--- Name: indicator_heartbeats indicator_heartbeats_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.indicator_heartbeats
-    ADD CONSTRAINT indicator_heartbeats_pkey PRIMARY KEY (indicator_name, ticker);
-
-
---
 -- Name: indicator_values indicator_values_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1786,13 +1764,6 @@ CREATE INDEX idx_ibkr_errors_keryx_orders_id ON public.ibkr_errors USING btree (
 --
 
 CREATE INDEX idx_ibkr_errors_occurred_at ON public.ibkr_errors USING btree (occurred_at DESC);
-
-
---
--- Name: idx_indicator_heartbeats_last_seen; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_indicator_heartbeats_last_seen ON public.indicator_heartbeats USING btree (last_seen_at DESC);
 
 
 --
@@ -2356,5 +2327,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict ESTav7zyLTbLO9BbY75bMeadehMPsjrTD4hVlJKL6dsz5GUd6WYu2aJEKF0DnW5
+\unrestrict jFvqXsU3TD3ULkC2WGOcYPrPF3oy4z1dlva2So93RTexwokaqoKPb2RU7EaxZnd
 

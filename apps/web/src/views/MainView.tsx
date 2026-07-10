@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button'
 import { GlobalDatePicker } from '@/components/ui/GlobalDatePicker'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatDateForTitle } from '@/lib/utils'
-import { useAlertsStore } from '@/stores/useAlertsStore'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { useEffect, useState } from 'react'
@@ -29,7 +28,6 @@ export function MainView() {
     fetchMarketStatus,
   } = useSystemStore()
   const { summary } = usePositionsStore()
-  const { getTodayAlertsCount } = useAlertsStore()
   const [showManualTrade, setShowManualTrade] = useState(false)
   const [editingOrder, setEditingOrder] = useState<
     {
@@ -45,7 +43,6 @@ export function MainView() {
     } | null
   >(null)
 
-  const todayAlertsCount = getTodayAlertsCount()
   const dateTitle = formatDateForTitle(globalDate)
   const isHistorical = isHistoricalMode()
   // Can only open positions when market is open AND viewing live (today)
@@ -130,24 +127,19 @@ export function MainView() {
                   active={activeTab === 'alerts'}
                   onClick={() => setActiveTab('alerts')}
                 >
-                  TradingView Alerts
-                  {todayAlertsCount > 0 && dateTitle === 'Today' && activeTab !== 'alerts' && (
-                    <Badge className='ml-2 bg-red-600 text-white hover:bg-red-700'>
-                      {todayAlertsCount}
-                    </Badge>
-                  )}
+                  TV Alerts
+                </TabsTrigger>
+                <TabsTrigger
+                  active={activeTab === 'tvhealth'}
+                  onClick={() => setActiveTab('tvhealth')}
+                >
+                  TV Alerts Health
                 </TabsTrigger>
                 <TabsTrigger
                   active={activeTab === 'native'}
                   onClick={() => setActiveTab('native')}
                 >
                   Native Trade Alerts
-                </TabsTrigger>
-                <TabsTrigger
-                  active={activeTab === 'tvhealth'}
-                  onClick={() => setActiveTab('tvhealth')}
-                >
-                  TV Health
                 </TabsTrigger>
                 <TabsTrigger
                   active={activeTab === 'notifications'}

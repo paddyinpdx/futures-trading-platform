@@ -2,13 +2,7 @@ import { api } from '@/api/client'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type {
-  AlertsHealth,
-  DataHealthCheck,
-  IBKRHealth,
-  IndicatorsHealth,
-  WebhookHealth,
-} from '@/types/system'
+import type { CoverageRecord, IBKRHealth, WebhookHealth } from '@/types/system'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -24,6 +18,15 @@ export function StatusDot({ status }: { status: string }) {
       )}
     />
   )
+}
+
+// One dot for the whole unified coverage registry. The TV Alerts Health tab holds the
+// per-alert detail; this only answers "is anything stale." null (not yet loaded) reads
+// as muted, not alarming.
+function coverageDot(coverage: CoverageRecord[] | null): string {
+  if (!coverage) return 'bg-muted'
+  if (coverage.some((r) => r.status === 'stale')) return 'bg-destructive'
+  return 'bg-success animate-pulse'
 }
 
 function IBKRHealthTooltip({ health }: { health: IBKRHealth | null }) {
@@ -191,217 +194,13 @@ function WebhookHealthTooltip({ health }: { health: WebhookHealth | null }) {
   )
 }
 
-// Maps the stable indicator id emitted by emit_heartbeat() (e.g. PB_FVG)
-// to the .pine filename so the operator can find the source script at a
-// glance. Keep in sync with EXPECTED_INDICATORS in constants/indicators.py.
-const INDICATOR_FILENAMES: Record<string, string> = {
-  PB_NOTEWORTHY_CANDLES: 'noteworthy-candles',
-  PB_FVG: 'fvg',
-  PB_VMVT: 'volatility-momentum-volume-trend',
-  PB_LRC: 'linear-regression-channel',
-  PB_PIVOT_REVERSAL: 'pivot-reversal',
-  PB_SPX_0DTE_REV: 'spx-0dte',
-  PB_WEIGHTED_AD: 'weighted-ad',
-  PB_TREND_REGIME_CHANGE: 'trend-regime-change',
-  PB_WYCKOFF_SPRING_UPTHRUST: 'wyckoff-spring-upthrust',
-  PB_QUASIMODO: 'quasimodo',
-  PB_PIVOT_TRACKER: 'pivot-tracker',
-}
-
-// Pine reports timeframe.period as a raw resolution string ("1", "5",
-// "60", "D"). Format it the way the operator reads it on their charts.
-function formatTimeframe(tf: string | null): string {
-  if (!tf) return '— TF'
-  if (/^\d+$/.test(tf)) {
-    const n = parseInt(tf, 10)
-    if (n < 60) return `${n}m TF`
-    if (n % 60 === 0) return `${n / 60}H TF`
-    return `${tf}m TF`
-  }
-  return `${tf} TF`
-}
-
-/** Resolve the timeframe to display for an indicator row. Prefer the
- * heartbeat-reported timeframe; fall back to the operator-registered
- * expected TF so never-seen rows still show what *should* be running. */
-function resolveDisplayTimeframe(
-  tf: string | null,
-  expectedTf: string | null,
-): string {
-  return formatTimeframe(tf ?? expectedTf)
-}
-
-function IndicatorsHealthTooltip(
-  { health }: { health: IndicatorsHealth | null },
-) {
-  if (!health) {
-    return <p className='text-xs text-blue-200'>No heartbeat data yet</p>
-  }
-  return (
-    <div className='space-y-2.5'>
-      <div className='space-y-1'>
-        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
-          Indicator Heartbeats
-        </div>
-        {health.indicators.map((ind) => (
-          <div
-            key={`${ind.name}-${ind.ticker}`}
-            className='flex items-center justify-between gap-3 text-xs'
-          >
-            <div className='flex items-center gap-1.5 min-w-0'>
-              <StatusDot status={ind.status} />
-              <span
-                className={ind.status === 'ok'
-                  ? 'text-blue-200'
-                  : ind.status === 'warning'
-                  ? 'text-warning'
-                  : 'text-destructive'}
-              >
-                {INDICATOR_FILENAMES[ind.name] ?? ind.name}
-              </span>
-              {ind.detail && (
-                <span
-                  className={ind.status === 'error'
-                    ? 'text-[10px] text-destructive/80'
-                    : 'text-[10px] text-warning/70'}
-                >
-                  ({ind.detail})
-                </span>
-              )}
-            </div>
-            <span className='text-blue-300/50 text-[10px] shrink-0'>
-              {ind.ticker !== ind.expected_ticker
-                ? (
-                  <span className='text-warning'>
-                    {ind.ticker}, expected {ind.expected_ticker}
-                  </span>
-                )
-                : ind.ticker} (
-              {ind.expected_timeframe && ind.timeframe
-                  && ind.timeframe !== ind.expected_timeframe
-                ? (
-                  <span className='text-warning'>
-                    {formatTimeframe(ind.timeframe)}, expected{' '}
-                    {formatTimeframe(ind.expected_timeframe)}
-                  </span>
-                )
-                : resolveDisplayTimeframe(ind.timeframe, ind.expected_timeframe)}
-              )
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-const LEVEL_SOURCE_LABELS: Record<string, string> = {
-  KDL: 'Key Daily Levels',
-  VPL: 'Volume Profile',
-  MA: 'Moving Averages',
-  RVW: 'Rolling VWAP',
-  '2DVW': '2-Day VWAP',
-}
-
-function LevelsHealthTooltip({ health }: { health: AlertsHealth | null }) {
-  if (!health) {
-    return <p className='text-xs text-blue-200'>No level data yet</p>
-  }
-  const sources = Object.entries(health.levels ?? {}) as [string, DataHealthCheck][]
-  const overlays = Object.entries(health.overlays ?? {}) as [string, DataHealthCheck][]
-  return (
-    <div className='space-y-2.5'>
-      <div className='space-y-1'>
-        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
-          Levels Data
-        </div>
-        {sources.length === 0
-          ? <div className='text-xs text-blue-200'>No level sources</div>
-          : sources.map(([source, check]) => {
-            const missing = check.missing ?? []
-            const stale = check.stale ?? []
-            const detail = missing.length > 0
-              ? `missing ${missing.length}`
-              : stale.length > 0
-              ? `stale ${stale.length}${check.stale_minutes ? ` · ${check.stale_minutes}m` : ''}`
-              : null
-            return (
-              <div
-                key={source}
-                className='flex items-center justify-between gap-3 text-xs'
-              >
-                <div className='flex items-center gap-1.5 min-w-0'>
-                  <StatusDot status={check.status} />
-                  <span
-                    className={check.status === 'ok'
-                      ? 'text-blue-200'
-                      : check.status === 'warning'
-                      ? 'text-warning'
-                      : 'text-destructive'}
-                  >
-                    {LEVEL_SOURCE_LABELS[source] ?? source}
-                  </span>
-                  {detail && (
-                    <span
-                      className={check.status === 'error'
-                        ? 'text-[10px] text-destructive/80'
-                        : 'text-[10px] text-warning/70'}
-                    >
-                      ({detail})
-                    </span>
-                  )}
-                </div>
-                <span className='text-blue-300/50 text-[10px] shrink-0'>
-                  {health.position_ticker}
-                  {check.expected_cadence ? ` (${check.expected_cadence} TF)` : ''}
-                </span>
-              </div>
-            )
-          })}
-      </div>
-      {overlays.length > 0 && (
-        <div className='border-t border-blue-500 pt-2 space-y-1'>
-          <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
-            Confluence Overlays
-          </div>
-          {overlays.map(([source, check]) => (
-            <div key={source} className='flex items-center justify-between gap-3 text-xs'>
-              <div className='flex items-center gap-1.5'>
-                <StatusDot status={check.status} />
-                <span
-                  className={check.status === 'ok'
-                    ? 'text-blue-200'
-                    : check.status === 'warning'
-                    ? 'text-warning'
-                    : 'text-destructive'}
-                >
-                  {check.expected?.[0] ?? source}
-                </span>
-              </div>
-              <span className='text-blue-300/60 text-[10px] shrink-0'>{check.reason ?? '—'}</span>
-            </div>
-          ))}
-        </div>
-      )}
-      {health.warnings.length > 0 && (
-        <div className='border-t border-blue-500 pt-2 space-y-0.5'>
-          {health.warnings.map((w, i) => (
-            <div key={i} className='text-[10px] text-warning'>{w}</div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 export function ConnectionStatus() {
-  const { connected } = useSystemStore()
+  const { connected, setActiveTab } = useSystemStore()
   const [apiHealthy, setApiHealthy] = useState(true)
   const [ibkrConnected, setIbkrConnected] = useState(false)
   const [ibkrHealth, setIbkrHealth] = useState<IBKRHealth | null>(null)
   const [webhookHealth, setWebhookHealth] = useState<WebhookHealth | null>(null)
-  const [indicatorsHealth, setIndicatorsHealth] = useState<IndicatorsHealth | null>(null)
-  const [levelsHealth, setLevelsHealth] = useState<AlertsHealth | null>(null)
+  const [coverage, setCoverage] = useState<CoverageRecord[] | null>(null)
   const prevConnected = useRef(connected)
 
   // Dismiss all error toasts when API reconnects
@@ -413,12 +212,7 @@ export function ConnectionStatus() {
   }, [connected])
 
   useEffect(() => {
-    let tick = 0
     const checkHealth = async () => {
-      // Levels health (3 DB queries) changes at session/minute cadence — fetch it
-      // only every 4th tick (~60s) while IBKR/indicator health stays at 15s.
-      const refreshLevels = tick % 4 === 0
-      tick++
       // Check IBKR health + market status (from /health endpoint)
       try {
         const status = await api.getStatus(true)
@@ -433,23 +227,13 @@ export function ConnectionStatus() {
         setWebhookHealth(null)
       }
 
-      // Alerts Data — indicator heartbeats (not gated on market hours; heartbeats
-      // run twice daily including off-hours so we want continuous monitoring).
+      // TV alert coverage — the unified registry (level feeds, overlays, and trade-alert
+      // indicator heartbeats). One dot; the TV Alerts Health tab holds the detail.
       try {
-        const ih = await api.getIndicatorsHealth(true)
-        setIndicatorsHealth(ih)
+        const cov = await api.getAlertCoverage(true)
+        setCoverage(cov.coverage)
       } catch {
-        setIndicatorsHealth(null)
-      }
-
-      // Levels Data — per-source level availability/freshness for the active ticker.
-      if (refreshLevels) {
-        try {
-          const lh = await api.getAlertsQualDataAvailability(true)
-          setLevelsHealth(lh)
-        } catch {
-          setLevelsHealth(null)
-        }
+        setCoverage(null)
       }
     }
 
@@ -460,6 +244,8 @@ export function ConnectionStatus() {
 
     return () => clearInterval(interval)
   }, [])
+
+  const tvAlertsDot = coverageDot(coverage)
 
   return (
     <div className='flex items-center gap-4'>
@@ -549,60 +335,19 @@ export function ConnectionStatus() {
         </Tooltip>
       </TooltipProvider>
 
-      {/* Alerts Data — indicator heartbeat health */}
-      <TooltipProvider delayDuration={200}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div className='flex items-center gap-2 cursor-default'>
-              <div
-                className={cn(
-                  'h-2 w-2 rounded-full',
-                  !indicatorsHealth && 'bg-muted',
-                  indicatorsHealth?.status === 'ok' && 'bg-success animate-pulse',
-                  indicatorsHealth?.status === 'warning' && 'bg-warning',
-                  indicatorsHealth?.status === 'error' && 'bg-destructive',
-                )}
-              />
-              <span className='text-xs text-muted-foreground'>Alerts Data</span>
-            </div>
-          </TooltipTrigger>
-          <TooltipContent
-            side='bottom'
-            align='end'
-            className='w-80 p-3 bg-blue-600 text-white border-blue-700'
-          >
-            <IndicatorsHealthTooltip health={indicatorsHealth} />
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-
-      {/* Levels Data — per-source level availability/freshness */}
-      <TooltipProvider delayDuration={200}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div className='flex items-center gap-2 cursor-default'>
-              <div
-                className={cn(
-                  'h-2 w-2 rounded-full',
-                  !levelsHealth && 'bg-muted',
-                  levelsHealth?.overall_status === 'ok' && 'bg-success animate-pulse',
-                  levelsHealth?.overall_status === 'warning' && 'bg-warning',
-                  levelsHealth?.overall_status === 'degraded' && 'bg-degraded',
-                  levelsHealth?.overall_status === 'error' && 'bg-destructive',
-                )}
-              />
-              <span className='text-xs text-muted-foreground'>Levels Data</span>
-            </div>
-          </TooltipTrigger>
-          <TooltipContent
-            side='bottom'
-            align='end'
-            className='w-80 p-3 bg-blue-600 text-white border-blue-700'
-          >
-            <LevelsHealthTooltip health={levelsHealth} />
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+      {
+        /* TV Alerts — indicator heartbeats + level/overlay feed freshness, merged.
+          Click to open the TV Alerts Health tab; green means don't think about it. */
+      }
+      <button
+        type='button'
+        onClick={() => setActiveTab('tvhealth')}
+        className='flex items-center gap-2 cursor-pointer'
+        title='TV alert coverage — click for detail'
+      >
+        <div className={cn('h-2 w-2 rounded-full', tvAlertsDot)} />
+        <span className='text-xs text-muted-foreground hover:text-foreground'>TV Alerts</span>
+      </button>
     </div>
   )
 }

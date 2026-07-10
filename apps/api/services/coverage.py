@@ -1,35 +1,43 @@
-"""Derive TV alert coverage: EXPECTED vs observed.
+"""Derive TV alert coverage: the unified registry (EXPECTED) vs `alert_observations`.
 
-Reads `alert_observations` — never `levels`/`zones`/`directional_states`.
-
-That distinction is the whole point. **A backfill is indistinguishable from live
-traffic in the data tables.** There is no provenance column; `replaced_by_backfill_id`
-marks rows a backfill *replaced*, not rows it *inserted*. MES `2DVW` is the proof: its
-last live row is 2026-05-29, but a CSV backfill on 2026-07-09 (`backfill_history` id 91)
-laid down a contiguous block of rows dated through 07-09. `MAX(created_at) FROM levels`
-would have read that source as fresh while it had been silent for 41 days — and
-backfilling a dead source is the natural first thing an operator does after noticing it,
-so the spoof fires exactly when the check matters most.
-
-`alert_observations` is written only from the alert hot path, at *arrival* time. It
+Reads `alert_observations` — never `levels`/`zones`/`directional_states`. That
+distinction is the whole point: **a backfill is indistinguishable from live traffic in
+the data tables.** There is no provenance column; `replaced_by_backfill_id` marks rows a
+backfill *replaced*, not rows it *inserted*. MES `2DVW` is the proof — its last live row
+is 2026-05-29, but a CSV backfill on 2026-07-09 laid down rows dated through 07-09, so
+`MAX(created_at) FROM levels` would read it fresh after 41 days of silence.
+`alert_observations` is written only from the alert hot path, at *arrival* time; it
 cannot be backfilled.
 
-**Advisory only.** Nothing here pages. `apps/health/main.py` keys on the top-level
-`status` of `/check-indicators-health`, which this module does not touch. A newly-wired
-chart and a .pine typo look identical to a checker; neither should wake anyone.
+One record per (alert, ticker) across the whole registry. Each alert is attested one of
+three ways (see `constants/coverage.SourceSpec`):
+
+- **scheduled** — its own arrival age vs `max_age_min`, gated on `_feed_expected`.
+- **inherited** — mirrors its scheduled sibling's status; its own silence is normal.
+- **heartbeat** — the indicator's daily ping, judged against the most recent expected
+  fire (weekend-skipping), gated on `_feed_expected`.
+
+**Advisory endpoint, but the sidecar pages off `stale`.** `/coverage` itself carries no
+top-level status; `apps/health/main.py` polls it and fires TTS + a P1 push once per
+stale (alert, ticker). Inherited rows never page — they only ever mirror their sibling,
+so paging them would double every real failure.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Literal
 
 from constants.coverage import (
-    COVERAGE_TICKERS,
-    EXPECTED_SOURCE_MAX_AGE_MIN,
+    REGISTRY,
     REOPEN_GRACE_MIN,
+    TICKER_UNIVERSE,
+    heartbeat_fire_pt,
+    heartbeat_wire_token,
 )
+from constants.market import PT_TZ
 from repositories import Repositories
 from utils.instruments import is_market_open
+from utils.time import to_pt
 
 CoverageStatus = Literal["ok", "stale", "never_seen", "feed_closed"]
 
@@ -37,43 +45,56 @@ CoverageStatus = Literal["ok", "stale", "never_seen", "feed_closed"]
 def _feed_expected(ticker: str, now: datetime) -> bool:
     """True only when the feed has been expected continuously for the grace window.
 
-    Checking `is_market_open(now)` alone is not enough. Age is wall-clock, so at 15:02 PT —
-    two minutes after the CME maintenance halt lifts — the newest observation is 61 minutes
-    old and the market reads OPEN. Every per-bar source would report STALE for the five
-    minutes until the first post-reopen bar lands. Same at the Sunday 15:00 PT reopen.
-
-    Requiring the market to have been open `REOPEN_GRACE_MIN` ago suppresses exactly that
-    window and nothing else.
+    `is_market_open(now)` alone is not enough: age is wall-clock, so at 15:02 PT — two
+    minutes after the CME maintenance halt lifts — the newest observation is 61 minutes
+    old while the market reads OPEN, and every per-bar source would flash STALE until the
+    first post-reopen bar. Requiring the market to have been open `REOPEN_GRACE_MIN` ago
+    suppresses exactly that window. Same shape at the Sunday 15:00 PT reopen.
 
     **Known limitation:** `is_market_open(..., allow_extended_hours=True)` does no holiday
-    gating (`utils/instruments.py`), so on a full-closure day — Christmas, New Year's, Good
-    Friday — every source reads STALE all day. Advisory-only, ~4-6 days a year, and loud in
-    the right direction. It does not page.
+    gating, so on a full-closure day every source reads STALE. The health sidecar wraps
+    the notify path in its own `is_market_open` gate, so this does not page on holidays;
+    the UI just shows red.
     """
     return is_market_open(ticker, now, allow_extended_hours=True) and is_market_open(
         ticker, now - timedelta(minutes=REOPEN_GRACE_MIN), allow_extended_hours=True
     )
 
 
+def _most_recent_heartbeat_due(now_pt: datetime, fire_pt: str) -> datetime:
+    """The most recent PT weekday at `fire_pt` that has already passed.
+
+    Skips weekends: at 02:00 PT Monday (Globex open since Sunday) the heartbeat is not
+    due until 06:35, so the anchor must be Friday's fire, not Sunday's non-event.
+    """
+    hh, mm = (int(x) for x in fire_pt.split(":"))
+    fire_time = time(hh, mm)
+    d = now_pt.date()
+    if PT_TZ.localize(datetime.combine(d, fire_time)) > now_pt:
+        d -= timedelta(days=1)
+    while d.weekday() >= 5:  # Sat/Sun never fire
+        d -= timedelta(days=1)
+    return PT_TZ.localize(datetime.combine(d, fire_time))
+
+
 @dataclass(frozen=True)
 class CoverageRecord:
+    alert: str
+    description: str
+    indicator: str
+    chart_tf: str
     ticker: str
-    source: str
-    tf: str | None
+    attestation: str
     last_seen_at: datetime | None
     age_min: float | None
-    max_age_min: int
-    feed_expected: bool
+    max_age_min: int | None
+    inherits: str | None
     status: CoverageStatus
 
 
-def _derive_status(feed_expected: bool, age_min: float | None, max_age_min: int) -> CoverageStatus:
-    """Silence only means something while the feed is expected to be running.
-
-    Without the market gate (see `_feed_expected`) this reports every source dead each
-    weekend and through every CME maintenance halt — which is how monitoring gets
-    ignored, and then turned off.
-    """
+def _scheduled_status(
+    feed_expected: bool, age_min: float | None, max_age_min: int
+) -> CoverageStatus:
     if not feed_expected:
         return "feed_closed"
     if age_min is None:
@@ -81,41 +102,90 @@ def _derive_status(feed_expected: bool, age_min: float | None, max_age_min: int)
     return "stale" if age_min > max_age_min else "ok"
 
 
-async def check_coverage(repos: Repositories) -> list[CoverageRecord]:
-    """One record per (ticker, source) in the expected cross-product. Nothing subsets it.
+def _heartbeat_status(
+    feed_expected: bool, last_seen: datetime | None, now_pt: datetime, fire_pt: str
+) -> CoverageStatus:
+    if not feed_expected:
+        return "feed_closed"
+    if last_seen is None:
+        return "never_seen"
+    return "ok" if to_pt(last_seen) >= _most_recent_heartbeat_due(now_pt, fire_pt) else "stale"
 
-    Returning the full cross-product is deliberate: a consumer that hand-declares which
-    sources it needs will forget one, and a dead source will be silently omitted again —
-    the exact bug this exists to prevent, now wearing a dataclass.
+
+async def check_coverage(repos: Repositories) -> list[CoverageRecord]:
+    """One record per (alert, ticker) in the registry. Nothing subsets it.
+
+    Returning the full set is deliberate: a consumer that hand-declares the alerts it
+    cares about will forget one, and the dead alert is silently omitted again — the exact
+    bug this exists to prevent.
     """
     observed = await repos.alert_observations.all_observed()
 
-    # all_observed() is ordered freshest-first, so the first hit per key wins. A source
-    # observed on two chart TFs keeps the fresher; TF is reported, never keyed on.
-    freshest: dict[tuple[str, str], tuple[str, datetime]] = {}
+    # all_observed() is freshest-first, so the first hit per key wins. A source observed
+    # on two chart TFs keeps the fresher; TF is never keyed on. Heartbeats key on the
+    # wire token in `indicator` (source is the literal "HEARTBEAT" for every indicator).
+    freshest_source: dict[tuple[str, str], datetime] = {}
+    freshest_heartbeat: dict[tuple[str, str], datetime] = {}
     for row in observed:
-        key = (row["ticker"], row["source"])
-        if key not in freshest:
-            freshest[key] = (row["tf"], row["last_seen_at"])
+        if row["source"] == "HEARTBEAT":
+            token = row["indicator"]
+            if token:
+                freshest_heartbeat.setdefault((row["ticker"], token), row["last_seen_at"])
+        else:
+            freshest_source.setdefault((row["ticker"], row["source"]), row["last_seen_at"])
 
     now = datetime.now(timezone.utc)
+    now_pt = to_pt(now)
+    # _feed_expected depends only on ticker (and the fixed `now`); compute once each.
+    feed_open = {t: _feed_expected(t, now) for t in TICKER_UNIVERSE}
+
+    def _age(seen: datetime | None) -> float | None:
+        return (now - seen).total_seconds() / 60 if seen else None
+
+    # Scheduled statuses first — inherited rows mirror them. Keep seen+age so the
+    # records loop reads them back instead of re-deriving.
+    scheduled: dict[tuple[str, str], tuple[CoverageStatus, datetime | None, float | None]] = {}
+    for spec in REGISTRY:
+        if spec.attestation != "scheduled":
+            continue
+        for ticker in spec.tickers:
+            seen = freshest_source.get((ticker, spec.alert))
+            age = _age(seen)
+            assert spec.max_age_min is not None
+            status = _scheduled_status(feed_open[ticker], age, spec.max_age_min)
+            scheduled[(ticker, spec.alert)] = (status, seen, age)
+
     records: list[CoverageRecord] = []
-    for ticker in sorted(COVERAGE_TICKERS):
-        feed_expected = _feed_expected(ticker, now)
-        for source, max_age_min in sorted(EXPECTED_SOURCE_MAX_AGE_MIN.items()):
-            hit = freshest.get((ticker, source))
-            tf, last_seen = hit if hit else (None, None)
-            age_min = (now - last_seen).total_seconds() / 60 if last_seen else None
+    for spec in REGISTRY:
+        for ticker in sorted(spec.tickers):
+            if spec.attestation == "heartbeat":
+                wire = heartbeat_wire_token(spec.indicator)
+                seen = freshest_heartbeat.get((ticker, wire)) if wire else None
+                age = _age(seen)
+                status = _heartbeat_status(
+                    feed_open[ticker], seen, now_pt, heartbeat_fire_pt(spec.chart_tf)
+                )
+            elif spec.attestation == "inherited":
+                seen = freshest_source.get((ticker, spec.alert))
+                age = _age(seen)
+                sibling = scheduled.get((ticker, spec.inherits))  # type: ignore[arg-type]
+                status = sibling[0] if sibling else "never_seen"
+            else:
+                status, seen, age = scheduled[(ticker, spec.alert)]
+
             records.append(
                 CoverageRecord(
+                    alert=spec.alert,
+                    description=spec.description,
+                    indicator=spec.indicator,
+                    chart_tf=spec.chart_tf,
                     ticker=ticker,
-                    source=source,
-                    tf=tf,
-                    last_seen_at=last_seen,
-                    age_min=round(age_min, 1) if age_min is not None else None,
-                    max_age_min=max_age_min,
-                    feed_expected=feed_expected,
-                    status=_derive_status(feed_expected, age_min, max_age_min),
+                    attestation=spec.attestation,
+                    last_seen_at=seen,
+                    age_min=round(age, 1) if age is not None else None,
+                    max_age_min=spec.max_age_min,
+                    inherits=spec.inherits,
+                    status=status,
                 )
             )
     return records

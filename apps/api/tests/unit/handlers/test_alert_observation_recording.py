@@ -3,12 +3,12 @@
 The two properties that are silent when broken:
 
 **Arrival time, not payload time.** `POST /alerts/send-alert` forwards an
-operator-supplied `request.timestamp` into `handle_trade_alert`, and `_alert_seen_at`
-trusts it. Attesting liveness off that lets a manual or replayed alert stamp any moment.
+operator-supplied `request.timestamp` into `handle_trade_alert`. Attesting liveness off
+that lets a manual or replayed alert stamp any moment, so the observation must use NOW.
 
-**No TF gate.** `_record_indicator_liveness` drops an alert on an unregistered chart TF.
-Coverage must not: a wrong-TF alert is the misconfiguration it exists to surface, and
-dropping the row leaves the endpoint reporting "never seen".
+**No TF gate.** Coverage records the alert's ACTUAL chart TF, never dropping a wrong-TF
+alert — that mismatch is the misconfiguration coverage exists to surface, and dropping
+the row would leave the source reading "never seen".
 """
 
 from datetime import datetime, timedelta, timezone
@@ -41,7 +41,7 @@ class TestRecordAlertObservation:
     @pytest.mark.asyncio
     async def test_does_not_read_a_timestamp_from_anywhere(self, recorder):
         """Regression: the helper takes no `parsed` dict, so it cannot be tempted to
-        call _alert_seen_at(). If this signature grows a timestamp param, stop."""
+        read a payload timestamp. If this signature grows a timestamp param, stop."""
         import inspect
 
         params = inspect.signature(_record_alert_observation).parameters

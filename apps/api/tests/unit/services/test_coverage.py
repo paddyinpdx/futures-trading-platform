@@ -1,11 +1,13 @@
-"""TV alert coverage — EXPECTED vs observed.
+"""Unified TV alert coverage — the registry (EXPECTED) vs `alert_observations`.
 
-Two things are pinned hard here, because both are silent when broken:
+Pinned hard, because each is silent when broken:
 
-1. Staleness is gated on `is_market_open`. Without it this reports every source dead
-   each weekend and through every CME maintenance halt.
-2. Coverage reads `alert_observations`, never `levels`. A CSV backfill forges freshness
+1. Coverage reads `alert_observations`, never `levels` — a CSV backfill forges freshness
    in the data tables (MES 2DVW, 2026-07-09).
+2. Staleness is gated on `is_market_open`; without it every source reads dead each
+   weekend and through every CME maintenance halt.
+3. The three attestation modes resolve differently: scheduled on its own age, inherited
+   off its sibling, heartbeat off the daily ping.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -13,9 +15,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from constants.coverage import COVERAGE_TICKERS, EXPECTED_SOURCE_MAX_AGE_MIN
+from constants.coverage import REGISTRY, heartbeat_wire_token
 from constants.market import PT_TZ
-from services.coverage import _derive_status, _feed_expected, check_coverage
+from services.coverage import (
+    _heartbeat_status,
+    _most_recent_heartbeat_due,
+    _scheduled_status,
+    check_coverage,
+)
 
 
 def _repos(rows):
@@ -24,155 +31,183 @@ def _repos(rows):
     return repos
 
 
-def _obs(ticker, source, minutes_ago, tf="5"):
+def _obs(ticker, source, minutes_ago, indicator="", tf="5"):
     return {
         "ticker": ticker,
         "source": source,
         "tf": tf,
-        "indicator": "",
+        "indicator": indicator,
         "last_seen_at": datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
     }
 
 
-class TestDeriveStatus:
+def _rec(records, alert, ticker):
+    return next(r for r in records if r.alert == alert and r.ticker == ticker)
+
+
+class TestScheduledStatus:
     def test_a_closed_feed_is_never_stale(self):
-        """The weekend/holiday/maintenance-halt guard. Age is irrelevant when shut."""
-        assert _derive_status(feed_expected=False, age_min=99_999, max_age_min=20) == "feed_closed"
+        assert _scheduled_status(False, 99_999, 20) == "feed_closed"
 
     def test_never_observed_is_not_stale(self):
-        """Bootstrap: alert_observations is empty until this ships and a session runs.
-        A source with no row must not read as dead on the first deploy."""
-        assert _derive_status(feed_expected=True, age_min=None, max_age_min=20) == "never_seen"
+        assert _scheduled_status(True, None, 20) == "never_seen"
 
     def test_fresh_is_ok(self):
-        assert _derive_status(feed_expected=True, age_min=4.9, max_age_min=20) == "ok"
+        assert _scheduled_status(True, 4.9, 20) == "ok"
 
     def test_past_the_threshold_is_stale(self):
-        assert _derive_status(feed_expected=True, age_min=20.1, max_age_min=20) == "stale"
+        assert _scheduled_status(True, 20.1, 20) == "stale"
 
     def test_exactly_at_the_threshold_is_still_ok(self):
-        assert _derive_status(feed_expected=True, age_min=20.0, max_age_min=20) == "ok"
+        assert _scheduled_status(True, 20.0, 20) == "ok"
+
+
+class TestHeartbeatStatus:
+    @staticmethod
+    def _pt(y, m, d, hh, mm):
+        return PT_TZ.localize(datetime(y, m, d, hh, mm))
+
+    def test_closed_market_short_circuits(self):
+        assert _heartbeat_status(False, None, self._pt(2026, 7, 8, 3, 0), "06:35") == "feed_closed"
+
+    def test_never_seen_when_no_ping(self):
+        assert _heartbeat_status(True, None, self._pt(2026, 7, 8, 10, 0), "06:35") == "never_seen"
+
+    def test_todays_ping_is_ok(self):
+        seen = self._pt(2026, 7, 8, 6, 35).astimezone(timezone.utc)
+        assert _heartbeat_status(True, seen, self._pt(2026, 7, 8, 10, 0), "06:35") == "ok"
+
+    def test_missing_todays_ping_is_stale(self):
+        """10:00 Wed, newest ping is yesterday's — today's 06:35 fire never landed."""
+        seen = self._pt(2026, 7, 7, 6, 35).astimezone(timezone.utc)
+        assert _heartbeat_status(True, seen, self._pt(2026, 7, 8, 10, 0), "06:35") == "stale"
+
+    def test_before_todays_fire_yesterdays_ping_is_ok(self):
+        """03:00 Wed (ON session): today's 06:35 isn't due yet, so yesterday's ping holds."""
+        seen = self._pt(2026, 7, 7, 6, 35).astimezone(timezone.utc)
+        assert _heartbeat_status(True, seen, self._pt(2026, 7, 8, 3, 0), "06:35") == "ok"
+
+    def test_monday_predawn_anchors_to_friday_not_the_weekend(self):
+        """02:00 Mon: heartbeat not due till 06:35; the anchor must skip back to Friday."""
+        due = _most_recent_heartbeat_due(self._pt(2026, 7, 13, 2, 0), "06:35")
+        assert due.date() == datetime(2026, 7, 10).date()  # Friday
 
 
 class TestCheckCoverage:
     @pytest.mark.asyncio
-    async def test_returns_the_full_cross_product(self):
-        """Nothing subsets it. A consumer that hand-picks its sources forgets one, and
-        the dead source is silently omitted again — the bug this exists to prevent."""
+    async def test_one_record_per_alert_ticker_across_the_registry(self):
         with patch("services.coverage.is_market_open", return_value=True):
             records = await check_coverage(_repos([]))
 
-        assert len(records) == len(COVERAGE_TICKERS) * len(EXPECTED_SOURCE_MAX_AGE_MIN)
-        assert {r.ticker for r in records} == set(COVERAGE_TICKERS)
+        expected = sum(len(spec.tickers) for spec in REGISTRY)
+        assert len(records) == expected
 
     @pytest.mark.asyncio
-    async def test_an_unobserved_expected_source_surfaces(self):
-        """MES FVGNEW went dark for 64 days and nothing was watching that pair."""
+    async def test_both_futures_tickers_carry_the_same_registry(self):
         with patch("services.coverage.is_market_open", return_value=True):
-            records = await check_coverage(_repos([_obs("MNQ", "FVGNEW", 5)]))
+            records = await check_coverage(_repos([]))
 
-        mes_fvg = next(r for r in records if r.ticker == "MES" and r.source == "FVGNEW")
-        assert mes_fvg.status == "never_seen"
-        assert mes_fvg.last_seen_at is None
+        mnq = {r.alert for r in records if r.ticker == "MNQ"}
+        mes = {r.alert for r in records if r.ticker == "MES"}
+        assert mnq == mes
 
     @pytest.mark.asyncio
-    async def test_a_stalled_per_bar_feed_goes_stale(self):
-        """MES 2DVW, the 41-day blackout, caught at 35 minutes."""
+    async def test_a_scheduled_feed_goes_stale_on_its_own_age(self):
         with patch("services.coverage.is_market_open", return_value=True):
             records = await check_coverage(_repos([_obs("MES", "2DVW", 40)]))
 
-        rec = next(r for r in records if r.ticker == "MES" and r.source == "2DVW")
-        assert rec.status == "stale"
-        assert rec.max_age_min == 35
+        assert _rec(records, "2DVW", "MES").status == "stale"
+        assert _rec(records, "2DVW", "MNQ").status == "never_seen"
+
+    @pytest.mark.asyncio
+    async def test_the_freshest_tf_wins_when_a_source_runs_on_two_charts(self):
+        rows = [_obs("MNQ", "RVW", 2, tf="15"), _obs("MNQ", "RVW", 90, tf="5")]
+        with patch("services.coverage.is_market_open", return_value=True):
+            records = await check_coverage(_repos(rows))
+
+        assert _rec(records, "RVW", "MNQ").status == "ok"
+
+    @pytest.mark.asyncio
+    async def test_an_inherited_alert_mirrors_its_scheduled_sibling(self):
+        """VWBR rides RVW: RVW stale -> VWBR stale, though VWBR itself never fired."""
+        with patch("services.coverage.is_market_open", return_value=True):
+            records = await check_coverage(_repos([_obs("MNQ", "RVW", 40)]))
+
+        assert _rec(records, "RVW", "MNQ").status == "stale"
+        vwbr = _rec(records, "VWBR", "MNQ")
+        assert vwbr.status == "stale"
+        assert vwbr.last_seen_at is None  # its own silence is normal
+
+    @pytest.mark.asyncio
+    async def test_a_heartbeat_alert_rides_its_indicators_ping_not_its_own_arrival(self):
+        """FVGREV never fired, but fvg's heartbeat is fresh -> ok, not never_seen."""
+        rows = [{**_obs("MNQ", "HEARTBEAT", 1, indicator="PB_FVG")}]
+        with patch("services.coverage.is_market_open", return_value=True):
+            records = await check_coverage(_repos(rows))
+
+        assert _rec(records, "FVGREV", "MNQ").status == "ok"
+
+    @pytest.mark.asyncio
+    async def test_a_heartbeat_observation_never_satisfies_a_scheduled_source(self):
+        """source='HEARTBEAT' rows key on the wire token; they are not RVW arrivals."""
+        rows = [{**_obs("MNQ", "HEARTBEAT", 1, indicator="PB_RVW")}]
+        with patch("services.coverage.is_market_open", return_value=True):
+            records = await check_coverage(_repos(rows))
+
+        assert _rec(records, "RVW", "MNQ").status == "never_seen"
 
     @pytest.mark.asyncio
     async def test_the_market_gate_suppresses_everything_when_shut(self):
         with patch("services.coverage.is_market_open", return_value=False):
             records = await check_coverage(_repos([_obs("MES", "RVW", 10_000)]))
 
-        assert {r.status for r in records} == {"feed_closed"}
+        assert {r.status for r in records if r.attestation != "heartbeat"} == {"feed_closed"}
 
     @pytest.mark.asyncio
     async def test_extended_hours_are_requested(self):
-        """RTH-only would mark every overnight feed dead from 13:00 PT."""
         with patch("services.coverage.is_market_open", return_value=True) as gate:
             await check_coverage(_repos([]))
 
         assert gate.call_args.kwargs["allow_extended_hours"] is True
 
-    @pytest.mark.asyncio
-    async def test_heartbeat_observations_never_satisfy_an_expected_source(self):
-        """alert_observations holds HEARTBEAT rows (source='HEARTBEAT', indicator='PB_RVW').
-        Those must not be mistaken for an RVW observation — the indicator is not the source."""
-        rows = [{**_obs("MNQ", "HEARTBEAT", 1), "indicator": "PB_RVW"}]
-        with patch("services.coverage.is_market_open", return_value=True):
-            records = await check_coverage(_repos(rows))
-
-        assert "HEARTBEAT" not in {r.source for r in records}
-        mnq_rvw = next(r for r in records if r.ticker == "MNQ" and r.source == "RVW")
-        assert mnq_rvw.status == "never_seen"
-
-    @pytest.mark.asyncio
-    async def test_the_freshest_tf_wins_when_a_source_runs_on_two_charts(self):
-        """TF is reported, never keyed on — a chart moved 5m->15m must not read as dead."""
-        rows = [_obs("MNQ", "RVW", 2, tf="15"), _obs("MNQ", "RVW", 90, tf="5")]
-        with patch("services.coverage.is_market_open", return_value=True):
-            records = await check_coverage(_repos(rows))
-
-        rec = next(r for r in records if r.ticker == "MNQ" and r.source == "RVW")
-        assert (rec.tf, rec.status) == ("15", "ok")
-
-
-class TestReopenGrace:
-    """The real `is_market_open` at real PT wall-clock times — no mock.
-
-    Prod: per-bar feeds fall silent at ~14:01 PT and resume ~15:05 (the 14:15-15:00 CME
-    maintenance halt). Excluding the halt window is not enough, because age is wall-clock
-    and does not reset at reopen. Without the grace, every per-bar source reads STALE for
-    the five minutes after 15:00, every weekday, and again at the Sunday 15:00 reopen.
-    """
-
-    @staticmethod
-    def _pt(y, m, d, hh, mm):
-        return PT_TZ.localize(datetime(y, m, d, hh, mm))
-
-    def test_open_mid_session(self):
-        assert _feed_expected("MNQ", self._pt(2026, 7, 8, 10, 0)) is True
-
-    def test_closed_during_the_maintenance_halt(self):
-        assert _feed_expected("MNQ", self._pt(2026, 7, 8, 14, 30)) is False
-
-    def test_still_suppressed_just_after_the_halt_lifts(self):
-        """15:02 — market OPEN, newest observation 61 min old. Must not read stale."""
-        assert _feed_expected("MNQ", self._pt(2026, 7, 8, 15, 2)) is False
-
-    def test_evaluated_again_once_the_grace_has_elapsed(self):
-        """15:30 — the feed has had ~25 min to emit a 5-minute bar."""
-        assert _feed_expected("MNQ", self._pt(2026, 7, 8, 15, 30)) is True
-
-    def test_suppressed_at_the_sunday_reopen(self):
-        """Globex reopens Sun 15:00 PT; last observation is Friday's."""
-        assert _feed_expected("MNQ", self._pt(2026, 7, 12, 15, 5)) is False
-
-    def test_open_sunday_evening_once_settled(self):
-        assert _feed_expected("MNQ", self._pt(2026, 7, 12, 16, 0)) is True
-
-    def test_closed_all_saturday(self):
-        assert _feed_expected("MNQ", self._pt(2026, 7, 11, 10, 0)) is False
-
-    def test_closed_after_the_friday_close(self):
-        assert _feed_expected("MNQ", self._pt(2026, 7, 10, 17, 30)) is False
-
 
 class TestThresholds:
-    def test_session_and_event_sources_survive_a_holiday_weekend(self):
-        """Age is wall-clock, not open-market time. Friday 15:00 PT to a holiday
-        Tuesday 06:35 PT is 87.6h; a threshold under that pages on Tuesday morning."""
-        holiday_weekend_min = 87.6 * 60
-        for source in ("KDL", "FVGNEW"):
-            assert EXPECTED_SOURCE_MAX_AGE_MIN[source] > holiday_weekend_min, source
+    def test_the_session_source_survives_a_holiday_weekend(self):
+        """KDL is per-session. Friday 15:00 PT to a holiday Tuesday 06:35 PT is 87.6h;
+        a threshold under that pages Tuesday morning."""
+        kdl = next(s for s in REGISTRY if s.alert == "KDL")
+        assert kdl.max_age_min is not None and kdl.max_age_min > 87.6 * 60
 
     def test_per_bar_sources_trip_well_inside_a_session(self):
-        """The fast tripwire. Anything over an hour would miss a chart pulled mid-session."""
-        for source in ("RVW", "VPL", "2DVW", "RSIDIR", "TRCDIR"):
-            assert EXPECTED_SOURCE_MAX_AGE_MIN[source] <= 35, source
+        fast = {"RVW", "VPL", "2DVW", "RSIDIR", "TRCDIR"}
+        for spec in REGISTRY:
+            if spec.alert in fast:
+                assert spec.max_age_min is not None and spec.max_age_min <= 35, spec.alert
+
+    def test_no_event_driven_alert_carries_a_freshness_threshold(self):
+        """Event-driven alerts (heartbeat/inherited) must have no max_age — their silence
+        is normal, so a freshness threshold would false-alarm every quiet regime."""
+        for spec in REGISTRY:
+            if spec.attestation != "scheduled":
+                assert spec.max_age_min is None, spec.alert
+
+
+class TestRegistryReferentialIntegrity:
+    """Both cross-references resolve, or the alert silently reads never_seen forever
+    (un-paged) — the exact dead-alert failure the whole subsystem exists to prevent,
+    relocated to the registry-config path. This is what E21TAG-inherits-MA-on-SPX hit."""
+
+    def test_every_inherited_alert_has_a_scheduled_sibling_covering_its_tickers(self):
+        by_alert = {s.alert: s for s in REGISTRY if s.attestation == "scheduled"}
+        for spec in REGISTRY:
+            if spec.attestation != "inherited":
+                continue
+            sibling = by_alert.get(spec.inherits or "")
+            assert sibling is not None, f"{spec.alert} inherits missing scheduled {spec.inherits}"
+            missing = spec.tickers - sibling.tickers
+            assert not missing, f"{spec.alert} inherits {spec.inherits}, unregistered on {missing}"
+
+    def test_every_heartbeat_indicator_has_a_wire_token(self):
+        for spec in REGISTRY:
+            if spec.attestation == "heartbeat":
+                assert heartbeat_wire_token(spec.indicator) is not None, spec.indicator

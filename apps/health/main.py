@@ -97,32 +97,51 @@ async def check_ibkr(client: httpx.AsyncClient) -> tuple[bool, str]:
         return False, str(e)
 
 
-async def check_alerts_data(client: httpx.AsyncClient) -> tuple[bool, str]:
-    """Check indicator heartbeat freshness."""
+async def notify_tv_alert_staleness(client: httpx.AsyncClient, fired: set[tuple[str, str]]) -> None:
+    """Fire TTS + a P1 push once per (alert, ticker) that goes STALE in the unified
+    coverage registry, and re-arm when it recovers.
+
+    Per-(alert, ticker) dedup — not a coarse any-bad latch — so a second alert failing
+    while the first is still down still notifies. State is in-memory (`fired`): a restart
+    re-sends, which is fine (staleness is rare and self-clearing). Inherited alerts are
+    skipped — they only ever mirror their scheduled sibling, so paging them would double
+    every real failure. Called only while the market is open (holiday-safe).
+    """
     try:
-        resp = await client.get(f"{API_INTERNAL_URL}/alerts/check-indicators-health")
+        resp = await client.get(f"{API_INTERNAL_URL}/alerts/coverage")
         if resp.status_code != 200:
-            return False, f"HTTP {resp.status_code}"
-
-        data = resp.json()
-        status = data.get("status", "unknown")
-        if status == "ok":
-            return True, ""
-
-        indicators = data.get("indicators", [])
-        problems = [
-            i.get("name", "?")
-            for i in indicators
-            if isinstance(i, dict) and i.get("status") != "ok"
-        ]
-        reason = f"{status}: {', '.join(problems)}" if problems else f"status={status}"
-        return False, reason
-    except httpx.TimeoutException:
-        return False, "request timed out"
-    except httpx.ConnectError:
-        return False, "API connection refused"
+            log_warning(f"coverage check: HTTP {resp.status_code}")
+            return
+        records = resp.json().get("coverage", [])
     except Exception as e:
-        return False, str(e)
+        log_warning(f"coverage check failed: {e}")
+        return
+
+    stale: dict[tuple[str, str], str] = {}
+    for r in records:
+        if r.get("status") != "stale" or r.get("attestation") == "inherited":
+            continue
+        key = (str(r.get("alert", "?")), str(r.get("ticker", "?")))
+        max_age = r.get("max_age_min")
+        stale[key] = f"{r.get('age_min')}m old" + (f" (max {max_age}m)" if max_age else "")
+
+    for key, reason in stale.items():
+        if key not in fired:
+            alert, ticker = key
+            await send_push(
+                client, f"[Keryx] TV alert {alert} on {ticker} is stale: {reason}", priority=1
+            )
+            await send_tts(client, f"{alert} on {ticker} is stale")
+            log_warning(f"TV alert stale: {alert} on {ticker} — {reason}")
+            fired.add(key)
+
+    for key in list(fired):
+        if key not in stale:
+            alert, ticker = key
+            await send_push(client, f"[Keryx] TV alert {alert} on {ticker} recovered")
+            await send_tts(client, f"{alert} on {ticker} recovered")
+            log_info(f"TV alert recovered: {alert} on {ticker}", "✅")
+            fired.discard(key)
 
 
 async def check_webhook(client: httpx.AsyncClient) -> tuple[bool, str]:
@@ -163,8 +182,8 @@ async def send_tts(client: httpx.AsyncClient, message: str) -> None:
         pass  # API may be down — push notification is the fallback
 
 
-async def send_push(client: httpx.AsyncClient, message: str) -> None:
-    """Send push notification via Pushover."""
+async def send_push(client: httpx.AsyncClient, message: str, priority: int = 0) -> None:
+    """Send push notification via Pushover. `priority=1` is a high-priority (P1) push."""
     if not PUSHOVER_APP_TOKEN or not PUSHOVER_USER_KEY:
         log_warning(f"Pushover not configured, would send: {message}")
         return
@@ -177,6 +196,7 @@ async def send_push(client: httpx.AsyncClient, message: str) -> None:
                 "user": PUSHOVER_USER_KEY,
                 "title": "Keryx Health",
                 "message": message,
+                "priority": priority,
             },
             timeout=10.0,
         )
@@ -198,10 +218,11 @@ ALWAYS_ON_MONITORS = {
     "Alerts Webhook": check_webhook,
 }
 
-# Market-hours monitors: only checked when is_market_open is true
+# Market-hours monitors: only checked when is_market_open is true. TV-alert coverage is
+# NOT here — it uses per-(alert, ticker) dedup, not the binary per-monitor model, so it
+# runs as a dedicated notifier in the main loop.
 MARKET_HOURS_MONITORS = {
     "IBKR": check_ibkr,
-    "Alerts Data": check_alerts_data,
 }
 
 ALL_MONITORS = {**ALWAYS_ON_MONITORS, **MARKET_HOURS_MONITORS}
@@ -297,6 +318,7 @@ async def main() -> None:
         log_warning("Pushover not configured (push notifications disabled)")
 
     was_market_closed = False
+    tv_alert_fired: set[tuple[str, str]] = set()
 
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
         while True:
@@ -321,6 +343,7 @@ async def main() -> None:
                     for state in states.values():
                         state.consecutive_failures = 0
                 await run_checks(states, client, is_market_open=True)
+                await notify_tv_alert_staleness(client, tv_alert_fired)
 
             await asyncio.sleep(CHECK_INTERVAL)
 

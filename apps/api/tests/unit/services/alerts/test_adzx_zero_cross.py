@@ -6,7 +6,7 @@ weighted-only, unweighted-only, composite-agree, composite-divergent.
 
 from datetime import datetime, timezone
 
-from constants.indicators import INDICATOR_REGISTRY, SOURCE_TO_INDICATOR
+from constants.coverage import REGISTRY, heartbeat_wire_token
 from domain.types import TradeAlertMetadataDict
 from events.types import TradeAlertStoredEvent
 from services.alerts._parser import parse_trade_alert
@@ -129,9 +129,13 @@ def test_push_divergent_names_each_direction():
 def test_adzx_is_registered_informational_only():
     # Informational TTS-only path — never a trade-opening source.
     assert "ADZX" in TTS_ONLY_SOURCES
-    # Attributed to the PB_WEIGHTED_AD heartbeat, registered on SPX 5m.
-    assert SOURCE_TO_INDICATOR["ADZX"] == "PB_WEIGHTED_AD"
-    assert INDICATOR_REGISTRY["PB_WEIGHTED_AD"] == ("SPX", "5")
+    # Attested by the weighted-ad heartbeat (wire token PB_WEIGHTED_AD), SPX 5m.
+    adzx = next(s for s in REGISTRY if s.alert == "ADZX")
+    assert adzx.indicator == "weighted-ad"
+    assert adzx.attestation == "heartbeat"
+    assert adzx.tickers == frozenset({"SPX"})
+    assert adzx.chart_tf == "5"
+    assert heartbeat_wire_token("weighted-ad") == "PB_WEIGHTED_AD"
 
 
 def test_adzx_routes_to_trade_stream():

@@ -95,47 +95,31 @@ export interface AlertsHealth {
   warnings: string[]
 }
 
-/** One indicator's heartbeat liveness status. */
-export interface IndicatorStatus {
-  name: string
-  /** Ticker reported by the most recent heartbeat (or expected ticker if never seen). */
-  ticker: string
-  /** Operator-registered ticker the indicator should be running on. */
-  expected_ticker: string
-  last_seen: string | null
-  /** TF reported by the heartbeat payload (TV raw resolution: "1", "5", "60", "D"). */
-  timeframe: string | null
-  /** Operator-registered TF the indicator should be running on; null = no enforcement. */
-  expected_timeframe: string | null
-  status: 'ok' | 'warning' | 'error'
-  detail: string | null
-}
-
-/** Response for GET /alerts/check-indicators-health endpoint */
-export interface IndicatorsHealth {
-  status: 'ok' | 'warning' | 'error'
-  indicators: IndicatorStatus[]
-}
-
-/** One expected (ticker, source) alert feed and whether it is arriving.
+/** One (alert, ticker) row from the unified coverage registry.
  *
- * `never_seen` is the bootstrap state — no observation since the last deploy, not a
- * failure — and `feed_closed` means the market is shut (weekend / maintenance halt /
- * holiday), so neither is alarming. Only `stale` is. Advisory: nothing here pages. */
+ * `never_seen` is the bootstrap state — no observation since deploy, not a failure — and
+ * `feed_closed` means the market is shut (weekend / maintenance halt / holiday), so
+ * neither is alarming. Only `stale` is; the health sidecar pages on it. */
 export interface CoverageRecord {
+  alert: string
+  description: string
+  /** The .pine filename that emits this alert. */
+  indicator: string
+  /** Chart TF the indicator runs on (TV raw resolution: "5", "15"). */
+  chart_tf: string
   ticker: string
-  source: string
-  /** Chart TF the payload self-reported; null when the source's parser drops it. */
-  tf: string | null
+  attestation: 'scheduled' | 'inherited' | 'heartbeat'
+  /** For inherited rows: the scheduled sibling alert whose freshness attests this one. */
+  inherits: string | null
   last_seen: string | null
   age_min: number | null
-  max_age_min: number
-  feed_expected: boolean
-  coverage_status: 'ok' | 'stale' | 'never_seen' | 'feed_closed'
+  /** Scheduled rows only; null for inherited/heartbeat (event-driven, no threshold). */
+  max_age_min: number | null
+  status: 'ok' | 'stale' | 'never_seen' | 'feed_closed'
 }
 
 /** Response for GET /alerts/coverage — deliberately has no top-level rollup `status`
- * key, because the health sidecar pages on `status != "ok"`. Display-only. */
+ * key; the health sidecar computes the page condition itself. Display-only. */
 export interface AlertCoverage {
   coverage: CoverageRecord[]
 }

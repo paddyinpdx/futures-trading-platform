@@ -11,7 +11,6 @@ import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from constants.market import MARKET_CLOSE, MARKET_OPEN, PT_TZ
-from constants.indicators import EXPECTED_INDICATORS
 from handlers.alerts import handle_trade_alert
 from repositories import Repositories
 from schemas.alerts import ManualAlertRequest
@@ -137,165 +136,6 @@ async def get_alerts_qual_data_availability(
     return await check_live_data_health(repos)
 
 
-# Staleness is computed relative to the most-recent expected fire time (plus
-# this grace window) — so between yesterday's beat and today's expected fire
-# time, the indicator is NOT considered stale. The registry (which indicators,
-# their ticker/TF/fire-time) lives in constants/indicators.py, shared with the
-# alert handlers' any-alert liveness path.
-_HEARTBEAT_GRACE_MINUTES = 10
-
-
-def _most_recent_expected_fire_pt(
-    now_pt: "datetime", fire_time_str: str, grace_minutes: int = _HEARTBEAT_GRACE_MINUTES
-) -> "datetime":
-    """Return the most-recent expected heartbeat fire time in PT, accounting for
-    weekends. The grace window means "after today's expected fire time + grace,
-    today's heartbeat is overdue." Before that, yesterday's fire time is the
-    bar.
-
-    Works correctly across DST transitions: walks back naive calendar days
-    and re-localizes at the end, so the returned datetime has the correct
-    PST/PDT offset for its calendar date.
-
-    Pure function; no DB access.
-    """
-    from datetime import time as _time
-    from datetime import timedelta
-
-    from constants.market import PT_TZ
-
-    hh, mm = fire_time_str.split(":")
-    fire_t = _time(int(hh), int(mm))
-
-    today_fire = now_pt.replace(hour=fire_t.hour, minute=fire_t.minute, second=0, microsecond=0)
-    if now_pt >= today_fire + timedelta(minutes=grace_minutes):
-        most_recent_date = now_pt.date()
-    else:
-        most_recent_date = now_pt.date() - timedelta(days=1)
-
-    # Skip weekends — TradingView doesn't fire indicator alerts when CME is
-    # closed (Sat any time, Sun before 15:00 PT futures reopen). Walk naive
-    # calendar dates so DST transitions don't muddle the tzinfo.
-    while most_recent_date.weekday() in (5, 6):  # Saturday=5, Sunday=6
-        most_recent_date -= timedelta(days=1)
-
-    return PT_TZ.localize(datetime.combine(most_recent_date, fire_t))
-
-
-@router.get(
-    "/check-indicators-health",
-    summary="Check Indicator Heartbeat Health",
-)
-async def get_indicators_health(
-    repos: Repositories = Depends(get_repositories),
-) -> dict[str, object]:
-    """Per-indicator liveness status based on HEARTBEAT webhooks.
-
-    Each indicator fires a HEARTBEAT alert daily, Mon-Fri, on the 06:30 PT
-    RTH-open bar. Wall-clock arrival depends only on the chart timeframe:
-    1m chart ~06:31 PT, 5m chart ~06:35 PT, 1H chart ~07:00 PT.
-    See `EXPECTED_INDICATORS` in constants/indicators.py for the schedule.
-
-    Status:
-    - "ok" if last_seen >= most-recent expected fire time (-grace)
-    - "error" if last_seen < most-recent expected fire time (stale)
-    - "error" if never seen
-    - "warning" only for ticker / timeframe mismatch (chart misconfigured)
-    """
-    from datetime import datetime
-
-    from utils.time import now_pt
-
-    rows = await repos.indicator_heartbeats.all_recent()
-    # Two indexes:
-    #   - seen_by_key: exact (name, ticker) match — happy path
-    #   - seen_by_name: most-recent heartbeat per name regardless of ticker —
-    #     lets us distinguish "indicator never ran" from "indicator ran on
-    #     the wrong ticker" (operator chart misconfig).
-    seen_by_key: dict[tuple[str, str], tuple[datetime, str | None]] = {}
-    seen_by_name: dict[str, tuple[str, datetime, str | None]] = {}
-    for r in rows:
-        name_val = r.get("indicator_name")
-        ticker_val = r.get("ticker")
-        last_val = r.get("last_seen_at")
-        tf_val = r.get("timeframe")
-        if not (
-            isinstance(name_val, str)
-            and isinstance(ticker_val, str)
-            and isinstance(last_val, datetime)
-        ):
-            continue
-        tf = tf_val if isinstance(tf_val, str) else None
-        seen_by_key[(name_val, ticker_val)] = (last_val, tf)
-        prev = seen_by_name.get(name_val)
-        if prev is None or last_val > prev[1]:
-            seen_by_name[name_val] = (ticker_val, last_val, tf)
-
-    now = now_pt()
-    indicators: list[dict[str, object]] = []
-    worst = "ok"
-    for name, ticker, expected_tf, fire_time_pt in EXPECTED_INDICATORS:
-        entry = seen_by_key.get((name, ticker))
-        actual_ticker: str = ticker
-        timeframe: str | None = None
-        last_seen: datetime | None = None
-        details: list[str] = []
-        status = "ok"
-
-        if entry is None:
-            # No heartbeat at (name, expected_ticker). Check if the indicator
-            # is heartbeating somewhere else — that's a misconfigured chart,
-            # not a missing indicator.
-            elsewhere = seen_by_name.get(name)
-            if elsewhere is not None:
-                actual_ticker, last_seen, timeframe = elsewhere
-                status = "warning"
-                details.append(f"running on {actual_ticker}, expected {ticker}")
-            else:
-                status = "error"
-                details.append("never seen")
-        else:
-            last_seen, timeframe = entry
-
-        # Staleness anchored to the indicator's expected fire schedule, not
-        # a raw hours-ago threshold. This eliminates the daily flicker where
-        # an indicator that hasn't beat yet *today* but had its last fire
-        # exactly ~24h ago would otherwise hover near the threshold.
-        if last_seen is not None:
-            most_recent_expected = _most_recent_expected_fire_pt(now, fire_time_pt)
-            if last_seen < most_recent_expected:
-                age_hours = int((now - last_seen).total_seconds() // 3600)
-                details.append(f"{age_hours}h stale")
-                status = "error"
-
-        # TF mismatch — operator changed the chart period. Only enforced when
-        # the registry pins an expected TF.
-        if expected_tf is not None and timeframe is not None and timeframe != expected_tf:
-            details.append(f"chart TF {timeframe}, expected {expected_tf}")
-            if status == "ok":
-                status = "warning"
-
-        if status == "error":
-            worst = "error"
-        elif status == "warning" and worst != "error":
-            worst = "warning"
-
-        indicators.append(
-            {
-                "name": name,
-                "ticker": actual_ticker,
-                "expected_ticker": ticker,
-                "last_seen": last_seen.isoformat() if last_seen else None,
-                "timeframe": timeframe,
-                "expected_timeframe": expected_tf,
-                "status": status,
-                "detail": "; ".join(details) if details else None,
-            }
-        )
-
-    return {"status": worst, "indicators": indicators}
-
-
 @router.get(
     "/coverage",
     summary="TV Alert Coverage (advisory)",
@@ -303,14 +143,15 @@ async def get_indicators_health(
 async def get_alert_coverage(
     repos: Repositories = Depends(get_repositories),
 ) -> dict[str, object]:
-    """Which expected (ticker, source) alert feeds are actually arriving.
+    """Every alert Keryx expects, per ticker, and whether it is arriving.
 
-    Advisory. **Deliberately has no top-level `status` key** — `apps/health/main.py`
-    keys on `status != "ok"` and escalates to a non-silenceable push, so exposing one
-    here would silently widen what pages you. Read it, don't be woken by it.
+    **Deliberately has no top-level `status` key.** The health sidecar polls this and
+    fires TTS + a P1 push per stale (alert, ticker) itself; a top-level status would let
+    a generic `status != "ok"` reader widen what pages you. Read it, don't be woken by
+    the envelope.
 
-    Attested from `alert_observations` (live arrivals only), never from `levels` —
-    a CSV backfill forges freshness in the data tables. See `services/coverage.py`.
+    Attested from `alert_observations` (live arrivals only), never from `levels` — a CSV
+    backfill forges freshness in the data tables. See `services/coverage.py`.
     """
     from services.coverage import check_coverage
 
@@ -318,14 +159,17 @@ async def get_alert_coverage(
     return {
         "coverage": [
             {
+                "alert": r.alert,
+                "description": r.description,
+                "indicator": r.indicator,
+                "chart_tf": r.chart_tf,
                 "ticker": r.ticker,
-                "source": r.source,
-                "tf": r.tf,
+                "attestation": r.attestation,
+                "inherits": r.inherits,
                 "last_seen": r.last_seen_at.isoformat() if r.last_seen_at else None,
                 "age_min": r.age_min,
                 "max_age_min": r.max_age_min,
-                "feed_expected": r.feed_expected,
-                "coverage_status": r.status,
+                "status": r.status,
             }
             for r in records
         ]

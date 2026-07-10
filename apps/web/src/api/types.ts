@@ -44,8 +44,6 @@ export type {
   ConfluenceConfig,
   CoverageRecord,
   DataHealthCheck,
-  IndicatorsHealth,
-  IndicatorStatus,
   LevelCatalog,
   LevelSourceConfig,
   MarketStatus,
