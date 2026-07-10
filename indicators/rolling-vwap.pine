@@ -633,9 +633,9 @@ rvw_payload() =>
     m += rvw_seg("rvw_m", price_monthly_vwap, monthly_vwap_upper1_sec, band_mult_safe)
     m += rvw_seg("rvw_q", price_quarterly_vwap, quarterly_vwap_upper1_sec, band_mult_safe)
     m += rvw_seg("rvw_y", price_yearly_vwap, yearly_vwap_upper1_sec, band_mult_safe)
-    // Bare trailing chart TF (no "key:" prefix) — _parse_level_alert skips colon-less
-    // tokens, so this is inert to the level parser while giving coverage its TF.
-    m += "|" + timeframe.period
+    // Chart TF for coverage. _parse_level_alert has an explicit `tf:` branch ahead of its
+    // float(value) fall-through — without it this mints a level named "tf" at price 5.0.
+    m += "|tf:" + timeframe.period
     m
 
 // Log every other bar on a 5m chart (~10m), every bar on other TFs — on higher TFs
@@ -762,13 +762,24 @@ f_fade_grade(bool isLong, float atPx) =>
     string irdot = na(fade_ir) ? "⚪" : (fade_ir >= fade_ir_wide ? "🟢" : (fade_ir >= fade_ir_thin ? "🟡" : "🔴"))
     string ondot = na(onLvl) ? "⚪" : (broke ? "🔴" : "🟢")
     int score = (na(fade_ir) ? 0 : (fade_ir >= fade_ir_wide ? 2 : (fade_ir >= fade_ir_thin ? 1 : 0))) + (broke ? 0 : 1)
-    string lean = score >= 3 ? "FAVORABLE" : (score >= 2 ? "Mixed" : "CAUTION")
+    // Lowercase: this word is spoken, never drawn. Keryx's normalize_for_speech spells any
+    // unknown ALL-CAPS word out letter-by-letter ("C A U T I O N").
+    string lean = score >= 3 ? "favorable" : (score >= 2 ? "mixed" : "caution")
     string dirw = isLong ? "LONG −2σ" : "SHORT +2σ"
     string roomTxt = na(room) ? "none this side — open air" : str.tostring(room, "#") + " pts away"
     string onTxt = na(onLvl) ? "n/a" : (broke ? "BROKEN (" + str.tostring(onDist, "#") + " beyond) — less likely to fully revert" : "held (" + str.tostring(onDist, "#") + " away) — cleaner reversion odds")
     string stopTxt = na(fade_ir) ? "n/a" : "~" + str.tostring(1.5 * fade_ir, "#") + "–" + str.tostring(2.0 * fade_ir, "#") + " pts (1.5–2×IR), wide not tight"
     string body = "• Initial 30m Range (IR) " + irdot + ": " + (na(fade_ir) ? "n/a" : str.tostring(fade_ir, "#") + " pts") + " — " + irWord + "\n" + "• Overnight " + (isLong ? "Low" : "High") + " " + ondot + ": " + onTxt + "\n" + "• Nearest " + (isLong ? "support below" : "resistance above") + ": " + roomTxt + " (secondary — unstable read)\n" + "• Suggested stop: " + stopTxt + "\n\n" + "What matters (held in BOTH study halves): WIDE Initial Range + overnight extreme HELD. Room-to-level and slope did NOT survive out-of-sample — context only. Don't pass a violent snap-back on steepness alone."
     [irdot, ondot, lean, dirw, body]
+
+// Spoken counterpart to f_fade_grade's `dirw`: the chart wants the compact "SHORT +2σ", but the
+// TTS alert needs words — Keryx speaks the sigma/plus-minus glyphs raw and spells caps out.
+f_fade_dir_spoken(bool isLong) =>
+    isLong ? "long at the minus 2 sigma band" : "short at the plus 2 sigma band"
+
+// These fire as sourceless plain text down Keryx's manual-alert TTS path, so — unlike a
+// SRC|-prefixed payload — nothing downstream names the originator. Say it in the sentence.
+fade_origin = "rolling VWAP fade"
 
 // Two-stage fade flow at fixed wall-clock marks (TF-agnostic): a translucent PENDING label +
 // TTS at the 07:15 close (the bar closing then — 0710 on 5m, 0714 on 1m) once a ±1.5σ stretch
@@ -833,7 +844,7 @@ if fade_pending_eval
         string ptip = "⏳ PENDING " + pdirw + " — confirms at the 07:30 close if price reaches ±2σ.\n\n" + pbody
         fade_pending_lbl := label.new(fade_anchor_bar, fade_anchor_px, "⏳ PENDING " + pdirw + "  IR" + pir + " ON" + pon, yloc = yloc.price, style = label.style_label_right, color = color.new(pcol, 55), textcolor = color.new(color.white, 25), size = size.normal, tooltip = ptip)
         if input_fade_tts
-            alert(syminfo.root + " PENDING " + pdirw + " fade forming — " + plean + ". Confirms at 07:30 if it reaches ±2σ.", alert.freq_once_per_bar)
+            alert(syminfo.root + " " + fade_origin + " detecting a pending " + f_fade_dir_spoken(isLongP) + " with a grade of " + plean + ". Confirms at 07:30 if price reaches the 2 sigma band.", alert.freq_once_per_bar)
 
 // COMMIT at the 07:30 close — drop PENDING; if ±2σ was reached, draw the graded setup.
 if fade_commit_eval
@@ -862,7 +873,7 @@ if fade_commit_eval
             box bx = box.new(lft, zTop, bar_index, zBot, border_color = color.new(zcol, 55), border_width = 1, bgcolor = color.new(zcol, 80))
             array.push(fade_boxes, bx)
         if input_fade_tts
-            alert(syminfo.root + " " + dirw + " fade CONFIRMED — " + lean + ". Read IR + overnight on the label; stop ~1.5–2×IR.", alert.freq_once_per_bar)
+            alert(syminfo.root + " " + fade_origin + " detecting a confirmed " + f_fade_dir_spoken(isLong) + " with a grade of " + lean + ". Read the 30 minute initial range and overnight extreme on the label. Suggested stop 1.5 to 2 times the 30 minute initial range.", alert.freq_once_per_bar)
         fade_committed := true
 
 // Grow each active reversal-zone box to the live edge while the window is open.
