@@ -108,6 +108,18 @@ class PriceFetchService:
         rows = await PriceRepository(db_pool).get_prices_from(ticker, start)
         return [(ts, price + offset_map.get(ct or "", 0.0)) for ts, price, ct in rows]
 
+    async def get_continuous_prices_between(
+        self, ticker: str, start: "datetime", end: "datetime"
+    ) -> list[tuple["datetime", float]]:
+        """Every tick in [start, end], in TV continuous (back-adjusted) frame. Bounded BOTH ends
+        for a historical assessment window ending at a chosen moment — no look-ahead past `end`.
+        Per-tick offset keyed on each row's own contract, so a window crossing a rollover stays
+        coherent."""
+        db_pool = self._get_db_pool()
+        offset_map = await self._load_offset_map(db_pool, ticker)
+        rows = await PriceRepository(db_pool).get_prices_between(ticker, start, end)
+        return [(ts, price + offset_map.get(ct or "", 0.0)) for ts, price, ct in rows]
+
     async def get_continuous_prices_with_volume(
         self,
         ticker: str,

@@ -596,6 +596,28 @@ class PriceRepository(BaseRepository):
         )
         return [(r["created_at"], float(r["price"]), r["contract_ticker"]) for r in rows]
 
+    async def get_prices_between(
+        self, ticker: str, start: datetime, end: datetime
+    ) -> list[tuple[datetime, float, Optional[str]]]:
+        """Raw contract prices in [start, end], with the contract that produced each. Bounded
+        BOTH ends — for a historical window ending at a chosen moment with no look-ahead past
+        `end`. Convert to the continuous frame via PriceFetchService.get_continuous_prices_between.
+
+        Returns (timestamp, raw price, contract_ticker) ordered by time.
+        """
+        ticker = self.normalize_ticker(ticker)
+        rows = await self.fetch(
+            """
+            SELECT created_at, price, contract_ticker FROM prices
+            WHERE ticker = $1 AND created_at >= $2 AND created_at <= $3
+            ORDER BY created_at
+            """,
+            ticker,
+            start,
+            end,
+        )
+        return [(r["created_at"], float(r["price"]), r["contract_ticker"]) for r in rows]
+
     async def find_first_price_cross(
         self,
         ticker: str,

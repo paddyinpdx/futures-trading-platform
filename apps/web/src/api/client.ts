@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import type {
   Alert,
   AlertCoverage,
+  AssessmentReport,
   BacktestRequest,
   BacktestRun,
   BacktestRunListResponse,
@@ -541,6 +542,26 @@ class KeryxAPI {
 
   async getConfluenceLevelCatalog(): Promise<LevelCatalog> {
     return this.request('/settings/confluence/levels-catalog')
+  }
+
+  async getAssessment(
+    mnqDirection: 'long' | 'short',
+    mesDirection: 'long' | 'short',
+    at?: string,
+    exclude?: string[],
+    require?: string[],
+  ): Promise<AssessmentReport> {
+    let path = `/assess?mnq_direction=${mnqDirection}&mes_direction=${mesDirection}`
+    if (at) {
+      path += `&at=${encodeURIComponent(at)}`
+    }
+    for (const key of exclude ?? []) {
+      path += `&exclude=${encodeURIComponent(key)}`
+    }
+    for (const key of require ?? []) {
+      path += `&require=${encodeURIComponent(key)}`
+    }
+    return this.request<AssessmentReport>(path)
   }
 
   async getScenariosConfig(): Promise<ScenariosConfig> {

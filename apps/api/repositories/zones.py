@@ -156,7 +156,7 @@ class ZoneRepository(BaseRepository):
 
         rows = await self.fetch(
             """
-            SELECT name, top_price as top, bottom_price as bottom, created_at
+            SELECT name, top_price as top, bottom_price as bottom, health, created_at
             FROM zones
             WHERE ticker = $1
               AND created_at <= $2

@@ -324,7 +324,7 @@ class LevelRepository(BaseRepository):
 
         rows = await self.fetch(
             """
-            SELECT DISTINCT ON (name) name, price, display_name
+            SELECT DISTINCT ON (name) name, price, display_name, source, created_at
             FROM levels
             WHERE ticker = $1 AND created_at <= $2
               AND replaced_by_backfill_id IS NULL

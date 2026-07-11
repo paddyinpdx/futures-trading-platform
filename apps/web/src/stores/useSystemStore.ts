@@ -7,6 +7,7 @@ type TabType =
   | 'dashboard'
   | 'alerts'
   | 'native'
+  | 'assessment'
   | 'notifications'
   | 'backtest'
   | 'profiles'

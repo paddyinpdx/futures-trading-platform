@@ -385,6 +385,28 @@ def _level_weight(cfg: ConfluenceConfig, source: str, name: str) -> float:
     return LEVEL_DEFAULT_WEIGHTS.get(name, 1.0)
 
 
+async def rvw_slope(
+    repo: LevelRepository,
+    ticker: str,
+    db_name: str,
+    now: datetime,
+    lookback_min: float,
+) -> Optional[float]:
+    """An RVW centerline's slope as its value change over `lookback_min`, read from the
+    append-only level history (the indicator never sends slope). None (→ factor 1.0) when a
+    sample is missing. The daily's 21:00 re-anchor isn't straddled at realistic lookbacks: the
+    daily swap already routes to the mature 15:00-anchored feed during the fresh-anchor window.
+    Weekly+ anchors can straddle their (far rarer) resets — accepted, advisory-only. Shared with
+    the assessment gather so the slope is single-sourced market math."""
+    v_now = await repo.get_level_price(ticker, db_name, as_of_time=now)
+    v_prev = await repo.get_level_price(
+        ticker, db_name, as_of_time=now - timedelta(minutes=lookback_min)
+    )
+    if v_now is None or v_prev is None:
+        return None
+    return v_now - v_prev
+
+
 def _fvg_edges(
     zones: list[tuple[str, float, float, float]],
     price: float,
@@ -648,27 +670,6 @@ class ConfluenceDetectorSubscriber:
             if abs(tr.value - price) <= proximity:
                 named.append(NamedLevel(_IMA_SOURCE, spec.display, tr.value, weight, tr.slope))
 
-    async def _rvw_slope(
-        self,
-        repo: LevelRepository,
-        ticker: str,
-        db_name: str,
-        now: datetime,
-        lookback_min: float,
-    ) -> Optional[float]:
-        """An RVW centerline's slope as its value change over `lookback_min`, read from the
-        append-only level history (the indicator never sends slope). None (→ factor 1.0) when a
-        sample is missing. The daily's 21:00 re-anchor isn't straddled at realistic lookbacks: the
-        daily swap already routes to the mature 15:00-anchored feed during the fresh-anchor window.
-        Weekly+ anchors can straddle their (far rarer) resets — accepted, advisory-only."""
-        v_now = await repo.get_level_price(ticker, db_name, as_of_time=now)
-        v_prev = await repo.get_level_price(
-            ticker, db_name, as_of_time=now - timedelta(minutes=lookback_min)
-        )
-        if v_now is None or v_prev is None:
-            return None
-        return v_now - v_prev
-
     async def _append_fvg_levels(
         self,
         named: list[NamedLevel],
@@ -810,7 +811,7 @@ class ConfluenceDetectorSubscriber:
                 ):
                     cline = _rvw_centerline_db_name(name_key, in_alt_window)
                     if cline is not None and cline not in slope_cache:
-                        slope_cache[cline] = await self._rvw_slope(
+                        slope_cache[cline] = await rvw_slope(
                             level_repo, ticker, cline, now, cfg.rvw_slope_lookback_min
                         )
                     named.append(

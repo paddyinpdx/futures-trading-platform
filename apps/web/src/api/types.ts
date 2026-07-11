@@ -1,5 +1,18 @@
 export type { Alert, SourceFilterInfo } from '../types/alert'
 export type {
+  AssessmentFactor,
+  AssessmentReport,
+  Confidence,
+  Direction,
+  FactorGroup,
+  FactorState,
+  HistoricalCaveats,
+  InstrumentAssessment,
+  Lean,
+  LeanVerdict,
+  OverlayProvenance,
+} from '../types/assessment'
+export type {
   BacktestRequest,
   BacktestResults,
   BacktestRun,

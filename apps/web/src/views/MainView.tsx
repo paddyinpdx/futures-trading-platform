@@ -14,6 +14,7 @@ import { Backtest } from './Backtest'
 import { Dashboard } from './Dashboard'
 import { NativeAlerts } from './NativeAlerts'
 import { Notifications } from './Notifications'
+import { TradeAssessment } from './TradeAssessment'
 import { TradingProfiles } from './TradingProfiles'
 import { TVAlertsHealth } from './TVAlertsHealth'
 
@@ -142,6 +143,12 @@ export function MainView() {
                   Native Trade Alerts
                 </TabsTrigger>
                 <TabsTrigger
+                  active={activeTab === 'assessment'}
+                  onClick={() => setActiveTab('assessment')}
+                >
+                  Trade Assessment
+                </TabsTrigger>
+                <TabsTrigger
                   active={activeTab === 'notifications'}
                   onClick={() => setActiveTab('notifications')}
                 >
@@ -191,6 +198,7 @@ export function MainView() {
       {activeTab === 'dashboard' && <Dashboard onEditPendingOrder={handleEditPendingOrder} />}
       {activeTab === 'alerts' && <Alerts />}
       {activeTab === 'native' && <NativeAlerts />}
+      {activeTab === 'assessment' && <TradeAssessment />}
       {activeTab === 'backtest' && <Backtest />}
       {activeTab === 'notifications' && <Notifications />}
       {activeTab === 'profiles' && <TradingProfiles />}

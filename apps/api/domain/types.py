@@ -902,6 +902,7 @@ class LevelAtTimeRow(TypedDict, total=False):
     name: str
     price: Decimal
     display_name: Optional[str]
+    source: str
     created_at: datetime
 
 
@@ -961,6 +962,7 @@ class ZoneAtTimeRow(TypedDict):
     name: str
     top: Decimal
     bottom: Decimal
+    health: float
     created_at: datetime
 
 
