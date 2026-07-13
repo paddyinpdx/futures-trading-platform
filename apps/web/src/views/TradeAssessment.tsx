@@ -281,6 +281,11 @@ export function TradeAssessment() {
                   (the validated 02:30 / 10:00 / 11:00 PT losers) → capped at{' '}
                   <b className='text-foreground'>WAIT-FOR</b>, never TAKE.
                 </li>
+                <li>
+                  Into the RTH close: <b>12:30–12:45 PT</b>{' '}
+                  trims confidence one notch (still tradable); <b>12:45 → close</b>{' '}
+                  offers no new setups → <b className='text-red-500'>PASS</b>.
+                </li>
               </ul>
             </div>
 

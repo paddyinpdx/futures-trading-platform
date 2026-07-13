@@ -13,8 +13,10 @@ from schemas.assessment import AssessmentFactor
 from services.assessment._lean import _confidence, compute_lean
 
 
-def _f(key: str, state: str, group: str = "setup") -> AssessmentFactor:
-    return AssessmentFactor(group=group, key=key, label=key, state=state, verdict="", detail="")
+def _f(key: str, state: str, group: str = "setup", verdict: str = "") -> AssessmentFactor:
+    return AssessmentFactor(
+        group=group, key=key, label=key, state=state, verdict=verdict, detail=""
+    )
 
 
 # --- _confidence -----------------------------------------------------------
@@ -125,3 +127,34 @@ def test_required_gate_does_not_upgrade_a_pass():
     factors = [_f("confluence", "neg"), _f("dynamic_mean", "warn")]
     lean = compute_lean("long", factors, required=frozenset({"confluence"}))
     assert lean.verdict == "PASS"
+
+
+# --- late-session policy ---------------------------------------------------
+
+
+def test_near_close_forces_pass_over_a_clean_setup():
+    # A would-be TAKE is vetoed entirely once inside the no-setups closing stretch.
+    factors = [
+        _f("confluence", "pos"),
+        _f("dynamic_mean", "pos"),
+        _f("session", "neg", group="timing", verdict="near close"),
+    ]
+    lean = compute_lean("long", factors)
+    assert lean.verdict == "PASS"
+    assert "close" in lean.rationale.lower()
+
+
+def test_late_session_trims_confidence_one_notch():
+    # TAKE·high without the late window; the late-session verdict trims it to medium.
+    base = [
+        _f("confluence", "pos"),
+        _f("dynamic_mean", "pos"),
+        _f("overlays", "pos", group="agreement"),
+    ]
+    normal = compute_lean("long", [*base, _f("session", "pos", group="timing")])
+    assert (normal.verdict, normal.confidence) == ("TAKE", "high")
+    late = compute_lean(
+        "long", [*base, _f("session", "warn", group="timing", verdict="late session")]
+    )
+    assert late.verdict == "TAKE"
+    assert late.confidence == "medium"

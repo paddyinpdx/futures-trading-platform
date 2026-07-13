@@ -23,6 +23,10 @@ def _confidence(n_pos: int, n_neg: int) -> str:
     return "medium"
 
 
+def _downgrade(conf: str) -> str:
+    return {"high": "medium", "medium": "low"}.get(conf, "low")
+
+
 def compute_lean(
     direction: Direction,
     factors: list[AssessmentFactor],
@@ -51,9 +55,23 @@ def _base_lean(direction: Direction, factors: list[AssessmentFactor]) -> Lean:
         f = by.get(key)
         return f.state if f else None
 
+    sess = by.get("session")
+    sess_verdict = sess.verdict if sess else None
+
+    # Late-session policy. 12:45→RTH-close: offer no new setups (hard PASS). 12:30–12:45:
+    # still tradable, but confidence is trimmed one notch below.
+    if sess_verdict == "near close":
+        return Lean(
+            verdict="PASS",
+            confidence="high",
+            rationale="Into the RTH close (after 12:45 PT) — no new setups offered this late.",
+        )
+
     n_pos = sum(1 for f in factors if f.state == "pos")
     n_neg = sum(1 for f in factors if f.state == "neg")
     conf = _confidence(n_pos, n_neg)
+    if sess_verdict == "late session":
+        conf = _downgrade(conf)
 
     setup_supports = state("confluence") == "pos" or state("dynamic_mean") == "pos"
     setup_against = state("confluence") == "neg"

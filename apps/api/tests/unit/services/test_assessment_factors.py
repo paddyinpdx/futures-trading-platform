@@ -314,6 +314,36 @@ def test_session_rth_midday_is_warn():
     assert f.verdict == "RTH"
 
 
+def test_session_good_vol_window_before_1230_is_rth():
+    # 12:00–12:30 is a normal (offered) window, not late/near-close.
+    f = factor_session(_hhmm("12:25"), rth_open=_hhmm("06:30"), rth_close=_hhmm("13:00"))
+    assert f.verdict == "RTH"
+
+
+def test_session_late_window_is_warn_trimmed():
+    f = factor_session(_hhmm("12:35"), rth_open=_hhmm("06:30"), rth_close=_hhmm("13:00"))
+    assert f.state == "warn"
+    assert f.verdict == "late session"
+
+
+def test_session_near_close_is_neg():
+    f = factor_session(_hhmm("12:50"), rth_open=_hhmm("06:30"), rth_close=_hhmm("13:00"))
+    assert f.state == "neg"
+    assert f.verdict == "near close"
+
+
+def test_session_close_bar_is_near_close():
+    # The 13:00 bar itself (== rth_close) is inside the no-setups stretch.
+    f = factor_session(_hhmm("13:00"), rth_open=_hhmm("06:30"), rth_close=_hhmm("13:00"))
+    assert f.verdict == "near close"
+
+
+def test_session_early_close_day_no_false_late_window():
+    # On a 10:00-close day, 12:35 is well past the close → overnight, not "late session".
+    f = factor_session(_hhmm("12:35"), rth_open=_hhmm("06:30"), rth_close=_hhmm("10:00"))
+    assert f.verdict == "overnight"
+
+
 def test_session_holiday():
     f = factor_session(_hhmm("08:30"), rth_open=None, rth_close=None)
     assert f.verdict == "holiday"

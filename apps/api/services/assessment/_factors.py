@@ -281,6 +281,10 @@ def factor_approach(
 # [[project_strong_trend_gauge_regime]] / moving-averages.pine entry gate.
 _DEAD_WINDOWS_PT = (("02:30", "03:30"), ("10:00", "10:30"), ("11:00", "11:30"))
 _FIRST_HOUR_PT = ("06:30", "07:30")
+# Late-session policy toward the RTH close (verdicts the lean keys on): 12:30–12:45 trims
+# confidence one notch (into-the-close, still tradable), 12:45→close offers no new setups.
+_LATE_SESSION_PT = "12:30"
+_NEAR_CLOSE_PT = "12:45"
 
 
 def _hhmm(t: str) -> int:
@@ -291,7 +295,8 @@ def _hhmm(t: str) -> int:
 def factor_session(
     minute_of_day_pt: int, rth_open: Optional[int], rth_close: Optional[int]
 ) -> AssessmentFactor:
-    """Session phase / known-dead-window read from the moment's PT time-of-day."""
+    """Session phase / known-dead-window read from the moment's PT time-of-day. The 'near close'
+    and 'late session' verdicts drive the lean's late-session policy (see compute_lean)."""
     if rth_open is None or rth_close is None:
         return AssessmentFactor(
             group="timing",
@@ -301,6 +306,8 @@ def factor_session(
             verdict="holiday",
             detail="market closed (holiday/weekend)",
         )
+    hh, mm = divmod(minute_of_day_pt, 60)
+    clock = f"{hh:02d}:{mm:02d}"
     for lo, hi in _DEAD_WINDOWS_PT:
         if _hhmm(lo) <= minute_of_day_pt < _hhmm(hi):
             return AssessmentFactor(
@@ -311,8 +318,26 @@ def factor_session(
                 verdict="dead window",
                 detail=f"{lo}–{hi} PT · low continuation in both BT halves",
             )
-    hh, mm = divmod(minute_of_day_pt, 60)
-    clock = f"{hh:02d}:{mm:02d}"
+    # Closing stretch (normal 13:00-close days; inert on early-close days where 12:30+ is
+    # already past the close). 12:45→close: no new setups. 12:30–12:45: confidence trimmed.
+    if _hhmm(_NEAR_CLOSE_PT) <= minute_of_day_pt <= rth_close:
+        return AssessmentFactor(
+            group="timing",
+            key="session",
+            label="Session time",
+            state="neg",
+            verdict="near close",
+            detail=f"{clock} PT · into the RTH close — no new setups",
+        )
+    if _hhmm(_LATE_SESSION_PT) <= minute_of_day_pt < min(_hhmm(_NEAR_CLOSE_PT), rth_close):
+        return AssessmentFactor(
+            group="timing",
+            key="session",
+            label="Session time",
+            state="warn",
+            verdict="late session",
+            detail=f"{clock} PT · into the close — confidence trimmed",
+        )
     if _hhmm(_FIRST_HOUR_PT[0]) <= minute_of_day_pt < _hhmm(_FIRST_HOUR_PT[1]):
         return AssessmentFactor(
             group="timing",
