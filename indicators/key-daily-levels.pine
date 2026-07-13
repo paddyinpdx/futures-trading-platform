@@ -1353,9 +1353,14 @@ if barstate.islast and input_show_cluster_zones and is_cluster_tf
     // Early closes are excluded from the median: their compressed half-day range would drag it
     // down and silently tighten every cluster on the chart.
     ranges = array.new<float>()
-    for d = 0 to array.size(cluster_high) - 1
-        if array.get(cluster_full, d)
-            array.push(ranges, array.get(cluster_high, d) - array.get(cluster_low, d))
+    // Pine's `for` DECREMENTS when the end value is below the start, so `0 to size-1` on an empty
+    // pool does not skip — it runs the body with d = 0 and the first array.get throws. An empty
+    // pool is reachable whenever no RTH session was ever seen end to end (TradingView served too
+    // little sub-bar history at this timeframe), so the guard is load-bearing, not defensive.
+    if n_sessions > 0
+        for d = 0 to n_sessions - 1
+            if array.get(cluster_full, d)
+                array.push(ranges, array.get(cluster_high, d) - array.get(cluster_low, d))
     float med_range = na
     if array.size(ranges) > 0
         med_range := array.median(ranges)
@@ -1444,7 +1449,7 @@ if barstate.islast and input_show_cluster_zones and is_cluster_tf
             _top = array.get(cand_top, best_i)
             _left = array.get(cluster_start_time, array.get(cand_oldest, best_i))
             array.push(cluster_boxes, box.new(_left, _top, time, _bot, xloc=xloc.bar_time,
-                 border_color=color.new(CLUSTER_COL, 60), bgcolor=color.new(CLUSTER_COL, 85), border_width=1))
+                 border_color=na, bgcolor=color.new(CLUSTER_COL, 85), border_width=0))
 
             // The reaction roll, oldest → newest, on the ℹ️ tooltip — same shape as the volume
             // profile's composite label (a terse count on-chart, the membership on hover). A box
