@@ -92,8 +92,13 @@ sweep_right_len      = input.int(8,        title="HTF Lookahead Period",        
 
 // Display — every on-chart visual. Brooms are deliberately distinct from
 // pivot-reversal.pine's triangle markers.
-show_chart_pivots     = input.bool(false,  title="Show Chart TF Pivots",                     group="Display",
-     tooltip="Show the chart-timeframe pivots — their green/red lines + labels (and the 🎯 fib-boundary + (1H) HTF tags that ride on those labels). Off hides the whole chart-TF pivot layer; coincident HTF levels then draw their own labels instead of tagging.")
+// Tri-state rather than a bool: an input's default is a compile-time constant in Pine, so it
+// cannot itself vary with the chart timeframe. Auto resolves it instead — on at 1H and above,
+// where chart-TF pivots ARE the swing structure, off below, where they're intrabar noise on
+// top of the HTF layer. On/Off still force it either way.
+show_chart_pivots_mode = input.string("Auto (1H+)", title="Show Chart TF Pivots", options=["Auto (1H+)", "On", "Off"], group="Display",
+     tooltip="Show the chart-timeframe pivots — their green/red lines + labels (and the 🎯 fib-boundary + (1H) HTF tags that ride on those labels). Auto turns them on at 1H and higher, where the chart TF is itself a swing timeframe, and off below it, where they clutter the HTF layer. Off hides the whole chart-TF pivot layer; coincident HTF levels then draw their own labels instead of tagging.")
+show_chart_pivots = show_chart_pivots_mode == "On" or (show_chart_pivots_mode == "Auto (1H+)" and timeframe.in_seconds() >= 3600)
 show_htf_pivots       = input.bool(true,   title="Show HTF Pivots",                          group="Display",
      tooltip="Show the HTF (Source Timeframe) pivots — line + label together. A level coinciding with a chart-TF pivot tags THAT pivot's label, e.g. '30150.25 06/11 (1H)' (no duplicate); an HTF-only level draws its own line + label in the chart-TF style. On sweep a 🧹 is appended.")
 show_sweep_markers    = input.bool(true,   title="Show Sweep Markers",                       group="Display",
@@ -113,7 +118,7 @@ only_last_swept_htf = show_only_last_swept and show_swept_levels
 draw_all_swept_inline = show_swept_levels and not show_only_last_swept
 show_avwap_chart      = input.bool(false,  title="Show AVWAP from Chart TF Pivots",          group="Display",
      tooltip="Anchored VWAP from the latest chart-TF pivot high and low. Off by default — the HTF-anchored AVWAP below is usually the more significant reference.")
-show_avwap_htf        = input.bool(true,   title="Show AVWAP from HTF Pivots",               group="Display",
+show_avwap_htf        = input.bool(false,  title="Show AVWAP from HTF Pivots",               group="Display",
      tooltip="Anchored VWAP from the latest HTF (Source Timeframe) pivot high and low — a higher-significance VWAP than the chart-TF version. Anchored at each pivot's formation bar.")
 show_avwap_ytd        = input.bool(true,   title="Show AVWAP from YTD High/Low",             group="Display",
      tooltip="Anchored VWAP from the year-to-date highest high (green) and lowest low (red), re-anchoring when a new YTD extreme prints. Computed on the daily timeframe so the anchor holds even months back on an intraday chart.")

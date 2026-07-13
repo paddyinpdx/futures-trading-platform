@@ -1,5 +1,5 @@
 //@version=6
-indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500)
+indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500, max_lines_count=500)
 
 import paddyinpdx/PBUtilsLib/114 as utils
 
@@ -14,6 +14,7 @@ var input_show_halfback = input.bool(true, "Show Session Halfback", group="Sessi
 var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group="Session Analysis", tooltip ="The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
 var input_show_avoid_trading_period = input.bool(true, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
+var input_show_asleep = input.bool(false, "Show 'Asleep Hours' Zone (2200–0600 PT)", group="Session Analysis", tooltip="Shade the 2200–0600 PT dead-of-night window in purple. Off by default: it's the thinnest, least informative stretch of the tape, and its purple collides with the RTH Cluster Zones — leave it off unless you're specifically studying overnight behavior.")
 var input_show_bar_index_for_rth = input(false, "Show Bar Index for RTH")
 var input_show_fibs = input(false, title = "Show Fibs")
 var input_show_rth_opens = input(false, title = "Show RTH Opens")
@@ -25,6 +26,15 @@ var input_show_gap_box = input.bool(true, "Show Gap Fill Boxes", group=grp_gaps)
 var input_show_gap_label = input.bool(false, "Show Gap Direction Labels", group=grp_gaps, tooltip="Show the 'GAP UP'/'GAP DOWN' label (date + points) on each gap box. Independent of the gap box itself and of the gap fib retrace label.")
 var input_show_gap_fib = input.bool(true, "Show Most Recent Gap Fib Label", group=grp_gaps, tooltip="Show the 50% retrace fib label and line for the most recent unfilled gap until it fills or you toggle this off. Renders on all timeframes (including 1H+) and across sessions.")
 var input_historical_gap_days = input.int(20, "Max Unfilled Gaps to Track", minval=1, maxval=50, group=grp_gaps)
+
+grp_clusters = "RTH Cluster Zones"
+var input_show_cluster_zones = input.bool(true, "Show RTH Cluster Zones", group=grp_clusters, tooltip="Shade the price bands where RTH session highs/lows cluster together. A band that several sessions' highs/lows keep landing on is a level price has repeatedly reacted at — the zone is that reaction shelf, drawn back to the session that first reacted there. Shown on every timeframe through 4H.")
+var input_cluster_lookback = input.int(30, "Lookback (RTH sessions)", minval=5, maxval=250, group=grp_clusters, tooltip="How many finished RTH sessions to pool highs/lows from. Only sessions present in the chart's loaded history count — on a 5m chart TradingView may not load a full 60 sessions.")
+var input_cluster_band_pct = input.float(17, "Max cluster width (% of median RTH range)", minval=1, maxval=100, step=0.5, group=grp_clusters, tooltip="The widest a cluster may grow — no two levels in a zone sit further apart than this. Expressed as a share of this instrument's OWN median RTH session range (computed live over the lookback), so one setting works on MES, MNQ and SPX alike. Width only ever CAPS a cluster — it can never create one. If a zone you expect isn't drawing, it's the gap below, not this.")
+var input_cluster_link_pct = input.float(7.5, "Max gap within cluster (% of median RTH range)", minval=0.25, maxval=50, step=0.25, group=grp_clusters, tooltip="How far apart two ADJACENT levels may sit and still belong to the same cluster. This is the dial that BUILDS a zone: raise it to merge nearby shelves into one, lower it to split them apart. Also a share of the median RTH range — MES and MNQ both tune to roughly 7-8% despite their point values differing ~7x, which is exactly why a fixed points value (or a fixed multiplier between instruments) can't work.")
+var input_cluster_min_touches = input.int(3, "Min sessions touching", minval=2, maxval=50, group=grp_clusters, tooltip="How many separate RTH sessions must have put a high or low into the cluster before it's drawn. The touches don't have to be consecutive or recent — three reactions spread across two months is still a shelf. This is the only strength gate, so it's the dial that decides how busy the chart gets.")
+var input_cluster_max_zones = input.int(10, "Max zones to show", minval=1, maxval=30, group=grp_clusters, tooltip="Cap on how many clusters are drawn, strongest (most touching sessions) first. A cluster zone never 'fills' or expires the way a gap does — it stays as long as the lookback window still supports it — so this cap is what keeps the chart readable. Kept zones never overlap, so one shelf yields one box rather than a smear from adjacent starting points.")
+var input_cluster_debug = input.bool(false, "Show cluster member levels", group=grp_clusters, tooltip="Draw a dotted line at every RTH high/low that anchors a zone. The zone's top and bottom borders ARE member levels, so each border should sit exactly on one of these lines — if a border floats free of them, the levels feeding the cluster are wrong. The anchoring session is often far to the left and has no Prev RTH line of its own, which is why a border can look unanchored on screen.")
 
 grp_cockpit = "IB Trend Cockpit"
 var input_show_cockpit = input.bool(true, "Show IB Trend-Day Cockpit", group=grp_cockpit, tooltip="Project data-derived profit targets from the IB edges, color the IB lines by commit state, and fire trend-day heads-up alerts. From the IB-excursion study: trend days (~20% of sessions) break the IB and COMMIT early (~08:00 PT), then run ~1× the IB range; non-trend days commit late (~09:30) and run ~0.5×. Pure IB structure — works on MES, MNQ, SPX. Use a 5m chart.")
@@ -111,9 +121,10 @@ is_futures = utils.is_futures()
 // high/low lines + labels (but NOT the overnight-session labels — cash has no ON).
 is_spx = syminfo.ticker == "SPX"
 is_settlement_time = utils.is_settlement_time()
-// HTF chart guard — on 1H+ timeframes, hide all horizontal lines and most labels for
-// a clean swing-trading view. Session-boundary backgrounds, a small set of Prev RTH
-// labels (High/Low/HB), and gap boxes + the most-recent-gap fib are kept.
+// HTF chart guard — on 1H+ timeframes, hide most horizontal lines and labels for
+// a clean swing-trading view. Session-boundary backgrounds, the Prev RTH High/Low
+// lines + their labels (plus the HB label), and gap boxes + the most-recent-gap fib
+// are kept.
 is_htf_chart = timeframe.in_seconds() >= 3600
 // The "Avoid Trading" label is intraday-tactical noise on swing TFs — hide it above 15m.
 is_above_15m = timeframe.in_seconds() > 900
@@ -232,6 +243,7 @@ type Session
     float   close_final = na
 
     float   settlement = na
+    bool    full_final = true
 
     box     high_low_box
 
@@ -246,8 +258,29 @@ type SessionHighLow
     line    line_low
     label   label_low
 
+    // An early close's high/low are real prices but a half-day's worth of auction — drawn at
+    // half opacity so they read as weaker evidence than a full session's.
+    bool    full = true
+
 var rth = Session.new()
 var array<SessionHighLow> rth_history = array.new<SessionHighLow>()
+
+// Cluster-zone history — a separate, longer record than rth_history (which is capped at
+// the handful of sessions whose lines/labels get drawn). Index 0 = most recent session.
+var array<float> cluster_high = array.new<float>()
+var array<float> cluster_low = array.new<float>()
+// Session start TIMES, not bar indices — a bar-index anchor 30-60 sessions back blows past
+// Pine's historical buffer ("historical offset beyond buffer's limit"); time coords don't.
+var array<int> cluster_start_time = array.new<int>()
+// Whether the session ran end to end. An early close still CONTRIBUTES its high/low to the
+// level pool — those are real prices where the market turned — but it does not COUNT toward a
+// cluster's touch threshold. Only its compressed range was ever the problem: a half-session's
+// high and low sit close together, so counting them conjures shelves out of nothing. Splitting
+// contribute-from-count keeps the level and drops the artifact.
+var array<bool> cluster_full = array.new<bool>()
+var array<box> cluster_boxes = array.new<box>()
+var array<line> cluster_lines = array.new<line>()
+var array<label> cluster_labels = array.new<label>()
 
 var on = Session.new()
 var asleep = Session.new()
@@ -257,6 +290,131 @@ var at = Session.new()
 var ext = Session.new()
 
 var label at_zone_label = na
+
+// ============================================================================
+// SUB-BAR SESSION TRACKING
+// ============================================================================
+// RTH and IB extremes are accumulated PER SUB-BAR, never from chart bars. is_rth_session()
+// tests the chart bar's OPEN time, so on a 1H chart the 06:00 bar fails the 06:30 test and is
+// discarded whole — the first half hour of RTH, where the day's high or low often prints, is
+// invisible to the tracker. On 4H it's worse: RTH collapses to the single 10:00-14:00 bar,
+// losing three and a half hours of the session and gaining an hour past the close. Walking 5m
+// sub-bars resolves the 06:30 open and 13:00 close exactly on every chart timeframe.
+//
+// 5m rather than 1m: both boundaries land on a 5m edge, so 5m is exact, and it costs 12
+// intrabars per 1H chart bar instead of 60. That ratio is what decides how much history
+// TradingView will actually serve before the request runs dry.
+RTH_OPEN_MIN = 390 // 06:30 PT
+RTH_CLOSE_MIN = 780 // 13:00 PT
+IB_CLOSE_MIN = 450 // 07:30 PT
+// A full session's last 5m RTH sub-bar opens at 12:55. Anything short of that closed early.
+RTH_LAST_BAR_MIN = 775
+
+[sb_times, sb_opens, sb_highs, sb_lows, sb_closes] = request.security_lower_tf(syminfo.tickerid, "5", [time, open, high, low, close], ignore_invalid_timeframe=true)
+
+// At 5m and below the chart's own bars already land on the session boundaries, and the
+// sub-bar request is invalid (not a LOWER timeframe) and returns empty — read the chart there.
+sb_use_chart = timeframe.in_seconds() <= 300
+sb_n = sb_use_chart ? 1 : array.size(sb_times)
+
+var float sbr_hi = na
+var float sbr_lo = na
+var float sbr_open = na
+var float sbr_close = na
+var int sbr_hi_bar = 0
+var int sbr_lo_bar = 0
+var int sbr_open_t = na
+var int sbr_open_min = na
+var int sbr_last_min = na
+var float sbi_hi = na
+var float sbi_lo = na
+var bool sb_in_rth = false
+var int sb_missing = 0
+var int sb_early = 0
+
+bool sb_new_rth = false
+bool sb_end_rth = false
+bool sb_full_session = false
+bool sb_partial = false
+
+// No sub-bars on a >5m chart means TradingView stopped serving them, NOT that the session
+// ended. Falling back to the chart bar here is what fabricates levels — a 1H bar opens at
+// 06:00, fails the session test, and the real extremes are never seen. Skip instead: a
+// missing level is honest, a wrong one silently poisons every consumer downstream.
+if sb_n == 0
+    sb_missing += 1
+
+if sb_n > 0
+    for i_sb = 0 to sb_n - 1
+        _t = sb_use_chart ? time : array.get(sb_times, i_sb)
+        if not na(_t)
+            _m = hour(_t, time_zone) * 60 + minute(_t, time_zone)
+            _o = sb_use_chart ? open : array.get(sb_opens, i_sb)
+            _h = sb_use_chart ? high : array.get(sb_highs, i_sb)
+            _l = sb_use_chart ? low : array.get(sb_lows, i_sb)
+            _c = sb_use_chart ? close : array.get(sb_closes, i_sb)
+            _in_rth = _m >= RTH_OPEN_MIN and _m < RTH_CLOSE_MIN
+
+            if _in_rth and not sb_in_rth
+                sb_new_rth := true
+                sbr_hi := _h
+                sbr_lo := _l
+                sbr_open := _o
+                sbr_open_t := _t
+                sbr_open_min := _m
+                sbr_hi_bar := bar_index
+                sbr_lo_bar := bar_index
+                sbi_hi := na
+                sbi_lo := na
+            else if _in_rth
+                if _h > sbr_hi
+                    sbr_hi := _h
+                    sbr_hi_bar := bar_index
+                if _l < sbr_lo
+                    sbr_lo := _l
+                    sbr_lo_bar := bar_index
+
+            if _in_rth
+                sbr_close := _c
+                sbr_last_min := _m
+                if _m < IB_CLOSE_MIN
+                    sbi_hi := math.max(nz(sbi_hi, _h), _h)
+                    sbi_lo := math.min(nz(sbi_lo, _l), _l)
+
+            // The session is over the moment a sub-bar lands outside it — on 4H that happens
+            // mid-chart-bar, an entire bar before the chart-level new_ext would notice.
+            //
+            // A session counts only if it was seen END TO END: opened at 06:30 AND traded into
+            // the 12:55 bar. Both halves matter, and for different reasons. A late open means
+            // TradingView's sub-bar coverage ran out mid-session and we only saw part of it —
+            // its "high" is whatever the visible fragment happened to reach. An early last bar
+            // means a genuine holiday close. Either way the extremes are not the session's, and
+            // a half-session's tight range is exactly the shape the clusterer mistakes for a
+            // shelf, so both are rejected.
+            if sb_in_rth and not _in_rth and not na(sbr_hi)
+                sb_end_rth := true
+                sb_partial := sbr_open_min > RTH_OPEN_MIN
+                sb_full_session := not sb_partial and sbr_last_min >= RTH_LAST_BAR_MIN
+
+            sb_in_rth := _in_rth
+
+// A partially-served session is dropped outright — unlike an early close, its extremes aren't
+// the session's at all, just whatever the visible fragment happened to reach.
+if sb_end_rth and not sb_partial
+    array.unshift(cluster_high, sbr_hi)
+    array.unshift(cluster_low, sbr_lo)
+    array.unshift(cluster_start_time, sbr_open_t)
+    array.unshift(cluster_full, sb_full_session)
+    while array.size(cluster_high) > input_cluster_lookback
+        array.pop(cluster_high)
+        array.pop(cluster_low)
+        array.pop(cluster_start_time)
+        array.pop(cluster_full)
+    if not sb_full_session
+        sb_early += 1
+
+if sb_end_rth and input_cluster_debug
+    log.info("KDL cluster | RTH {0} | high {1} | low {2} | {3}", str.format_time(sbr_open_t, "yyyy-MM-dd", time_zone), str.tostring(sbr_hi), str.tostring(sbr_lo), sb_partial ? "DROPPED partial sub-bar coverage" : sb_full_session ? "counted" : "early close - levels only, not counted")
 
 // IB Trend Cockpit — commit state machine + drawing objects
 var int cockpit_committed = 0 // 0 inside · 1 up · -1 down
@@ -302,19 +460,22 @@ if new_asleep
     asleep.low_curr := low
     asleep.high_low_box := create_session_box(bar_index, high, bar_index, low, na, na)
 
-if new_rth
+// Driven by the SUB-BAR open, not the chart bar: on 1H the chart-level new_rth doesn't fire
+// until 07:00, half an hour into the session, and `open` there is the 07:00 print — which
+// would measure the overnight gap from the wrong price.
+if sb_new_rth
     rth.bar_index_start := bar_index
     rth.bar_index_curr := bar_index
     rth.bar_index_high := bar_index
     rth.bar_index_low := bar_index
-    rth.open := open
-    rth.high_curr := high
-    rth.low_curr := low
-    rth.hb_curr := calculate_halfback(high, low)
+    rth.open := sbr_open
+    rth.high_curr := sbr_hi
+    rth.low_curr := sbr_lo
+    rth.hb_curr := calculate_halfback(sbr_hi, sbr_lo)
     // Note: can't initialize rth.close here b/c it will record the close of the previous bar, which is from the ON session.
 
     if input_show_background
-        rth.high_low_box := create_session_box(bar_index, high, bar_index, low, na, na)
+        rth.high_low_box := create_session_box(bar_index, sbr_hi, bar_index, sbr_lo, na, na)
 
     rthLevelsSent := false
     onLevelsSent := false
@@ -339,16 +500,16 @@ if new_rth
     todayGapFillPrice := na
 
     if not na(rth[1]) and not na((rth[1]).high_final) and not na((rth[1]).low_final)
-        if open > (rth[1]).high_final
+        if sbr_open > (rth[1]).high_final
             // Gap up: today opened above previous RTH high
             todayGapDirection := "up"
             todayGapFillPrice := (rth[1]).high_final
-            todayGapDistance := open - (rth[1]).high_final
-        else if open < (rth[1]).low_final
+            todayGapDistance := sbr_open - (rth[1]).high_final
+        else if sbr_open < (rth[1]).low_final
             // Gap down: today opened below previous RTH low
             todayGapDirection := "down"
             todayGapFillPrice := (rth[1]).low_final
-            todayGapDistance := (rth[1]).low_final - open
+            todayGapDistance := (rth[1]).low_final - sbr_open
 
         if todayGapDirection != "none" and not na(todayGapDistance)
             // Push to parallel arrays
@@ -396,9 +557,9 @@ if new_rth
                     label.delete(old_label)
 
 if new_initial_balance
-    ib.high_curr := high
-    ib.low_curr := low
-    ib.hb_curr := calculate_halfback(high, low)
+    ib.high_curr := nz(sbi_hi, high)
+    ib.low_curr := nz(sbi_lo, low)
+    ib.hb_curr := calculate_halfback(ib.high_curr, ib.low_curr)
     ib.high_low_box := create_session_box(bar_index, ib.high_curr, bar_index, ib.low_curr, na, (input_show_ib_ranges and not is_htf_chart) ? ib_box_color : na)
 
 if new_london_close
@@ -413,12 +574,16 @@ if new_avoid_trading_period
     if input_show_avoid_trading_period and not is_above_15m
         at_zone_label := label.new(bar_index, at.high_curr, "Avoid Trading", style = label.style_label_down, color = color.new(color.red, 70), textcolor = color.black, size = size.small)
 
-if new_ext
-    rth.open_final := nz(rth.open, open)
-    rth.high_final := nz(rth.high_curr, high)
-    rth.low_final := nz(rth.low_curr, low)
-    rth.hb_final := nz(rth.hb_curr, calculate_halfback(rth.high_final, rth.low_final))
-    rth.close_final := close[1]
+// Frozen at the SUB-BAR session end, not at the chart-level new_ext. On 4H new_ext doesn't
+// fire until the 14:00 bar, an hour past the close, and `close[1]` there is the 14:00 print
+// rather than the 13:00 settle. The sub-bar end fires the moment 13:00 passes, on any TF.
+if sb_end_rth
+    rth.open_final := sbr_open
+    rth.high_final := sbr_hi
+    rth.low_final := sbr_lo
+    rth.hb_final := calculate_halfback(sbr_hi, sbr_lo)
+    rth.close_final := sbr_close
+    rth.full_final := sb_full_session
 
     ib.high_final := ib.high_curr
     ib.low_final := ib.low_curr
@@ -430,6 +595,7 @@ if new_ext
 
     rth_high_low.low_final := rth.low_final
     rth_high_low.bar_index_low := rth.bar_index_low
+    rth_high_low.full := sb_full_session
 
     array.unshift(rth_history, rth_high_low)
 
@@ -441,6 +607,9 @@ if new_ext
         label.delete(oldest_high_low.label_high)
         label.delete(oldest_high_low.label_low)
 
+// The ext session is a chart-bar concern (its box and background follow chart bars), so it
+// still opens on new_ext — only the RTH/IB freeze above moved to the sub-bar boundary.
+if new_ext
     ext.open := open
     ext.high_curr := high
     ext.low_curr := low
@@ -468,27 +637,24 @@ if is_asleep
     asleep.high_low_box.set_bottom(asleep.low_curr)
     asleep.high_low_box.set_right(bar_index)
 
-if is_rth and (timeframe.isseconds or timeframe.isminutes)
-    rth.open := nz(rth.open, open)
+// The extremes are ASSIGNED from the sub-bar tracker, not accumulated from chart bars — the
+// sub-bar walk above has already folded in every 5m bar of this chart bar, including any that
+// fall outside the chart bar's own session classification.
+if sb_in_rth
+    rth.open := sbr_open
+    rth.high_curr := sbr_hi
+    rth.low_curr := sbr_lo
+    rth.bar_index_high := sbr_hi_bar
+    rth.bar_index_low := sbr_lo_bar
+    rth.close := sbr_close
+    rth.hb_curr := calculate_halfback(sbr_hi, sbr_lo)
 
-    high_potential_new = math.max(high, nz(rth.high_curr, high))
-    if high_potential_new > rth.high_curr
-        // Set a new RTH session high
-        rth.high_curr := high_potential_new
-        rth.bar_index_high := rth.bar_index_curr
+    if not na(rth.high_low_box)
+        rth.high_low_box.set_top(sbr_hi)
+        rth.high_low_box.set_bottom(sbr_lo)
+        rth.high_low_box.set_right(bar_index)
 
-    low_potential_new = math.min(low, nz(rth.low_curr, low))
-    if low_potential_new < rth.low_curr
-        // Set a new RTH session low
-        rth.low_curr := low_potential_new
-        rth.bar_index_low := rth.bar_index_curr
-
-    rth.close := nz(rth.close, close)
-    rth.hb_curr := calculate_halfback(rth.high_curr, rth.low_curr)
-
-    rth.high_low_box.set_top(rth.high_curr)
-    rth.high_low_box.set_bottom(rth.low_curr)
-    rth.high_low_box.set_right(bar_index)
+if sb_in_rth and (timeframe.isseconds or timeframe.isminutes)
 
     // === GAP FILL CHECKING ===
     if array.size(gapDirections) > 0
@@ -523,14 +689,16 @@ if is_rth and (timeframe.isseconds or timeframe.isminutes)
             if not na(gap_lbl) and not array.get(gapFilled, i)
                 label.set_x(gap_lbl, bar_index + 23)
 
-if is_initial_balance_period and (timeframe.isseconds or timeframe.isminutes)
-    ib.high_curr := math.max(high, nz(ib.high_curr, high))
-    ib.low_curr := math.min(low, nz(ib.low_curr, low))
-    ib.hb_curr := calculate_halfback(ib.high_curr, ib.low_curr)
+// Same story as RTH: on 1H the 06:00 bar is dropped and the IB loses its first half hour —
+// the half that defines it. sbi_* is accumulated per sub-bar over 06:30-07:30 exactly.
+if not na(sbi_hi)
+    ib.high_curr := sbi_hi
+    ib.low_curr := sbi_lo
+    ib.hb_curr := calculate_halfback(sbi_hi, sbi_lo)
 
-    if input_show_ib_ranges
-        ib.high_low_box.set_top(ib.high_curr)
-        ib.high_low_box.set_bottom(ib.low_curr)
+    if input_show_ib_ranges and not na(ib.high_low_box)
+        ib.high_low_box.set_top(sbi_hi)
+        ib.high_low_box.set_bottom(sbi_lo)
         ib.high_low_box.set_right(bar_index)
 
 // IB-size lean: the instant the IB finalizes, bucket its range against the trailing window
@@ -589,7 +757,7 @@ if is_ext
 // in-progress session is left transparent.
 if end_on and not na(on.high_low_box)
     on.high_low_box.set_bgcolor(on_color)
-if end_asleep and not na(asleep.high_low_box)
+if end_asleep and not na(asleep.high_low_box) and input_show_asleep
     asleep.high_low_box.set_bgcolor(asleep_color)
 if end_rth and input_show_background and not na(rth.high_low_box)
     rth.high_low_box.set_bgcolor(rth_color)
@@ -716,8 +884,11 @@ plot(not na(rth[1]) ? (rth[1]).bar_index_high : na, "Prev RTH High Bar Index", d
 plot(not na(rth[1]) ? (rth[1]).bar_index_low : na, "Prev RTH Low Bar Index", display = display.data_window, precision = 0, color = low_color)
 
 plot(not na(rth[1]) and input_show_rth_opens and not is_htf_chart ? (rth[1]).open_final : na, "Prev RTH Open", color=open_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).high_final : na, "Prev RTH High", color=high_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
-plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).low_final : na, "Prev RTH Low", color=low_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
+// Faded when the prior session closed early — a half-day's auction is weaker evidence than a
+// full one, and the line should say so without disappearing.
+prev_rth_full = na(rth[1]) or (rth[1]).full_final
+plot(not na(rth[1]) ? (rth[1]).high_final : na, "Prev RTH High", color=prev_rth_full ? high_color : color.new(high_color, 60), style=market_style, linewidth=2, display = display.all - display.price_scale)
+plot(not na(rth[1]) ? (rth[1]).low_final : na, "Prev RTH Low", color=prev_rth_full ? low_color : color.new(low_color, 60), style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and input_show_rth_closes and not is_htf_chart ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2, display = display.all - display.price_scale)
 plot(not na(rth[1]) and not is_htf_chart ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2, display = display.all - display.price_scale)
@@ -1112,11 +1283,11 @@ if barstate.islast
 
             if not na(historical_rth.high_final) and na(historical_rth.label_high) and i > 0  // Skip historical_rth[1] as it already has a line and label
                 historical_rth.label_high := create_historical_high_low_label(historical_rth.high_final, str.format("{0} RTH High {1}d ago", str.tostring(historical_rth.high_final, format.mintick), str.tostring(i + 1)), color.new(high_color, 70))
-                historical_rth.line_high := create_historical_high_low_line(historical_rth.high_final, historical_rth.bar_index_high, high_color, 2)
+                historical_rth.line_high := create_historical_high_low_line(historical_rth.high_final, historical_rth.bar_index_high, historical_rth.full ? high_color : color.new(high_color, 60), 2)
 
             if not na(historical_rth.low_final) and na(historical_rth.label_low) and i > 0  // Skip historical_rth[1] as it already has a line and label
                 historical_rth.label_low := create_historical_high_low_label(historical_rth.low_final, str.format("{0} RTH Low {1}d ago", str.tostring(historical_rth.low_final, format.mintick), str.tostring(i + 1)), color.new(low_color, 70))
-                historical_rth.line_low := create_historical_high_low_line(historical_rth.low_final, historical_rth.bar_index_low, low_color, 2)
+                historical_rth.line_low := create_historical_high_low_line(historical_rth.low_final, historical_rth.bar_index_low, historical_rth.full ? low_color : color.new(low_color, 60), 2)
 
             // Track the right edge at +23 each bar (matching VPL's Prev RTH VAL),
             // moving the level line's right end with the label so they stay attached.
@@ -1128,6 +1299,193 @@ if barstate.islast
                 label.set_x(historical_rth.label_low, bar_index + 23)
                 if not na(historical_rth.line_low)
                     line.set_x2(historical_rth.line_low, bar_index + 23)
+
+// ============================================================================
+// RTH CLUSTER ZONES
+// ============================================================================
+// Contiguous clusters of RTH session highs/lows mark the levels price keeps reacting at.
+// The pooled highs/lows are chained into contiguous price runs, each run is a candidate
+// cluster, and a run draws once enough separate sessions have reacted inside it. The zone
+// reaches back to the oldest of those sessions — so a shelf built months ago stays on the
+// chart for as long as it keeps earning its touches.
+CLUSTER_COL = color.purple
+// Zones render up to 4H; above that the RTH session isn't a meaningful bar boundary.
+is_cluster_tf = timeframe.in_seconds() <= 14400
+
+// How many sessions reacted at this cluster, and how far back the oldest one sits. A
+// shelf is a shelf whether its touches are consecutive or spread across two months, so
+// this is a raw count over the whole lookback — not a rate against sessions walked, which
+// would only ever admit clusters whose touches happened to bunch up in TIME (three touches
+// spread over 60 sessions score ~10%, and every real shelf would vanish).
+// Only FULL sessions are counted, and only a full session can anchor the zone's reach back
+// through time — a half-session lends its price to the borders, not its authority.
+f_cluster_touches(float band_lo, float band_hi) =>
+    int touches = 0
+    int oldest = -1
+    for d = 0 to array.size(cluster_high) - 1
+        if array.get(cluster_full, d)
+            _h = array.get(cluster_high, d)
+            _l = array.get(cluster_low, d)
+            if (_h >= band_lo and _h <= band_hi) or (_l >= band_lo and _l <= band_hi)
+                touches += 1
+                oldest := d
+    [touches, oldest]
+
+if barstate.islast and input_show_cluster_zones and is_cluster_tf
+    for _bx in cluster_boxes
+        box.delete(_bx)
+    array.clear(cluster_boxes)
+    for _ln in cluster_lines
+        line.delete(_ln)
+    array.clear(cluster_lines)
+    for _lb in cluster_labels
+        label.delete(_lb)
+    array.clear(cluster_labels)
+
+    n_sessions = array.size(cluster_high)
+
+    // The tolerance that matters is not a number of points, it's a fraction of how far this
+    // instrument travels in a session. MES and MNQ both tune to ~7-8% of median RTH range for
+    // the gap, while their point values differ by ~7x — no fixed points value, and no fixed
+    // multiplier between instruments, can express that. Deriving it live also means the zones
+    // re-tune themselves when a volatility regime shifts instead of quietly going stale.
+    //
+    // Early closes are excluded from the median: their compressed half-day range would drag it
+    // down and silently tighten every cluster on the chart.
+    ranges = array.new<float>()
+    for d = 0 to array.size(cluster_high) - 1
+        if array.get(cluster_full, d)
+            array.push(ranges, array.get(cluster_high, d) - array.get(cluster_low, d))
+    float med_range = na
+    if array.size(ranges) > 0
+        med_range := array.median(ranges)
+    float cluster_band_pts = med_range * input_cluster_band_pct / 100.0
+    float cluster_link_pts = med_range * input_cluster_link_pct / 100.0
+
+    if input_cluster_debug
+        log.info("KDL cluster | chart {0} | sessions in pool {1} (of which {2} early closes: levels only, not counted) | median RTH range {3} -> width {4} pts, gap {5} pts | chart-bar sourced {6} | chart bars with NO sub-bars {7} (history TradingView refused to serve — levels there would be fabricated, so those sessions are dropped)", timeframe.period, str.tostring(n_sessions), str.tostring(sb_early), str.tostring(med_range, "#.##"), str.tostring(cluster_band_pts, "#.##"), str.tostring(cluster_link_pts, "#.##"), str.tostring(sb_use_chart), str.tostring(sb_missing))
+
+    if n_sessions >= input_cluster_min_touches and not na(med_range) and med_range > 0
+        levels = array.new<float>()
+        for d = 0 to n_sessions - 1
+            array.push(levels, array.get(cluster_high, d))
+            array.push(levels, array.get(cluster_low, d))
+        array.sort(levels, order.ascending)
+
+        // Contiguity decides the shelves: a gap wider than cluster_link_pts is a real
+        // separation, and everything between two such gaps is one cluster. Groups are disjoint
+        // by construction, so no two zones can overlap.
+        grp_s = array.new<int>()
+        grp_e = array.new<int>()
+        _run_start = 0
+        for i = 1 to array.size(levels) - 1
+            if array.get(levels, i) - array.get(levels, i - 1) > cluster_link_pts
+                array.push(grp_s, _run_start)
+                array.push(grp_e, i - 1)
+                _run_start := i
+        array.push(grp_s, _run_start)
+        array.push(grp_e, array.size(levels) - 1)
+
+        // Width is enforced second, and a group that busts it is broken at its LARGEST internal
+        // gap — its weakest link — with each half re-checked until everything fits. Walking the
+        // levels and cutting wherever the width budget ran out (the obvious way) puts the split
+        // where the CHAIN happened to start rather than where the levels actually separate: a
+        // run that has already spent 9 of its 10 points will sever the next level even if it
+        // sits 1.5 pts away, while a looser pair upstream survives intact.
+        _gi = 0
+        while _gi < array.size(grp_s)
+            _a = array.get(grp_s, _gi)
+            _b = array.get(grp_e, _gi)
+            if array.get(levels, _b) - array.get(levels, _a) > cluster_band_pts
+                int _cut = _a + 1
+                float _widest = -1.0
+                for i = _a + 1 to _b
+                    _g = array.get(levels, i) - array.get(levels, i - 1)
+                    if _g > _widest
+                        _widest := _g
+                        _cut := i
+                array.set(grp_e, _gi, _cut - 1)
+                array.push(grp_s, _cut)
+                array.push(grp_e, _b)
+            else
+                _gi += 1
+
+        cand_bot = array.new<float>()
+        cand_top = array.new<float>()
+        for gi = 0 to array.size(grp_s) - 1
+            array.push(cand_bot, array.get(levels, array.get(grp_s, gi)))
+            array.push(cand_top, array.get(levels, array.get(grp_e, gi)))
+
+        // A run's borders are already the extremes of its own member levels, and its oldest
+        // touching session is by definition the oldest of those members — so no trimming pass
+        // is needed. Both borders sit on a real RTH high or low, always.
+        cand_touches = array.new<int>()
+        cand_oldest = array.new<int>()
+        for i = 0 to array.size(cand_bot) - 1
+            [_touches, _oldest] = f_cluster_touches(array.get(cand_bot, i), array.get(cand_top, i))
+            array.push(cand_touches, _touches < input_cluster_min_touches ? -1 : _touches)
+            array.push(cand_oldest, _oldest)
+
+        // Most-reacted-at first, up to the zone cap. The zone reaches back to the session
+        // that first reacted there.
+        while array.size(cluster_boxes) < input_cluster_max_zones
+            int best_i = -1
+            int best_touches = 0
+            for i = 0 to array.size(cand_bot) - 1
+                _t = array.get(cand_touches, i)
+                if _t > best_touches
+                    best_i := i
+                    best_touches := _t
+            if best_i < 0
+                break
+            array.set(cand_touches, best_i, -1)
+
+            _bot = array.get(cand_bot, best_i)
+            _top = array.get(cand_top, best_i)
+            _left = array.get(cluster_start_time, array.get(cand_oldest, best_i))
+            array.push(cluster_boxes, box.new(_left, _top, time, _bot, xloc=xloc.bar_time,
+                 border_color=color.new(CLUSTER_COL, 60), bgcolor=color.new(CLUSTER_COL, 85), border_width=1))
+
+            // The reaction roll, oldest → newest, on the ℹ️ tooltip — same shape as the volume
+            // profile's composite label (a terse count on-chart, the membership on hover). A box
+            // can't carry a tooltip in Pine, only a label can, so the count moves onto a label at
+            // the box's right edge rather than riding as inline box text. Early closes are listed
+            // too (they set borders now) but marked, otherwise the dates wouldn't reconcile with
+            // the count on the label.
+            _tip = str.tostring(best_touches) + " sessions reacted here\n"
+            for d = array.size(cluster_high) - 1 to 0
+                _mh = array.get(cluster_high, d)
+                _ml = array.get(cluster_low, d)
+                _hit_h = _mh >= _bot and _mh <= _top
+                _hit_l = _ml >= _bot and _ml <= _top
+                if _hit_h or _hit_l
+                    _date = str.format_time(array.get(cluster_start_time, d), "MM/dd", time_zone)
+                    _note = array.get(cluster_full, d) ? "" : "  (early close — not counted)"
+                    if _hit_h
+                        _tip := _tip + _date + " · high " + str.tostring(_mh) + _note + "\n"
+                    if _hit_l
+                        _tip := _tip + _date + " · low  " + str.tostring(_ml) + _note + "\n"
+
+            // Overlaid INSIDE the zone at its vertical centre, right-justified against the zone's
+            // right edge (style_label_right extends the body leftward from the anchor). Plain
+            // text, no chip — a fully transparent background, as the volume profile does for its
+            // node tags. The zone's own fill is the emphasis; the label just names it.
+            array.push(cluster_labels, label.new(time, math.avg(_top, _bot), str.tostring(best_touches) + " ℹ️",
+                 xloc=xloc.bar_time, style=label.style_label_right, color=color.new(color.white, 100),
+                 textcolor=CLUSTER_COL, size=size.small, tooltip=_tip))
+
+            if input_cluster_debug
+                log.info("KDL cluster | ZONE {0}x RTH | {1} - {2} ({3} pts) | back to {4}", str.tostring(best_touches), str.tostring(_bot), str.tostring(_top), str.tostring(_top - _bot), str.format_time(_left, "yyyy-MM-dd", time_zone))
+                for d = 0 to array.get(cand_oldest, best_i)
+                    _mh = array.get(cluster_high, d)
+                    _ml = array.get(cluster_low, d)
+                    // Faded for an early close — it sets borders but casts no vote, and the
+                    // line should show which of the two it is at a glance.
+                    _mcol = array.get(cluster_full, d) ? color.new(CLUSTER_COL, 25) : color.new(CLUSTER_COL, 60)
+                    if _mh >= _bot and _mh <= _top
+                        array.push(cluster_lines, line.new(_left, _mh, time, _mh, xloc=xloc.bar_time, color=_mcol, style=line.style_dotted))
+                    if _ml >= _bot and _ml <= _top
+                        array.push(cluster_lines, line.new(_left, _ml, time, _ml, xloc=xloc.bar_time, color=_mcol, style=line.style_dotted))
 
 rth.bar_index_curr += 1
 

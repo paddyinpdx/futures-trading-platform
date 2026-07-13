@@ -42,7 +42,7 @@ row_size_pts = input.float(0.25, "Volume row size (pts)", minval=0.25, step=0.25
 row_size = math.max(syminfo.mintick, math.round(row_size_pts / syminfo.mintick) * syminfo.mintick)
 
 grpPSL = "Per-Session Levels (follows Composite Session Basis)"
-psl_show   = input.bool(true, "Show per-session POC / VAH / VAL lines", group=grpPSL, tooltip="Draw each of the last N completed RTH sessions' POC, VAH and VAL as solid horizontal lines spanning that session's own bars — per-session reference levels in place, NOT the merged composite. Lower the session count if it gets too busy.")
+psl_show   = input.bool(false, "Show per-session POC / VAH / VAL lines", group=grpPSL, tooltip="Draw each of the last N completed RTH sessions' POC, VAH and VAL as solid horizontal lines spanning that session's own bars — per-session reference levels in place, NOT the merged composite. Lower the session count if it gets too busy.")
 psl_count  = input.int(20, "Sessions", minval=1, maxval=20, group=grpPSL, tooltip="How many of the most-recent completed sessions (RTH or Globex, per Composite Session Basis) to draw POC/VAH/VAL lines for (1–20). Bounded by how many sessions have actually accumulated.")
 psl_labels = input.bool(true, "Label each POC line (date + prev-VA overlap %)", group=grpPSL, tooltip="Tag each session's POC line at the right edge with its date (MM/dd) and that session's value-area overlap % with the previous (next-older) session — a low % flags a regime break. Off = unlabelled lines.")
 
@@ -125,9 +125,9 @@ comp_va_show = input.bool(true, "VAH/VAL bands", group=grpCB)
 comp_band_rows = input.int(120, "Band resolution (rows)", minval=20, maxval=200, group=grpCB)
 comp_hvn_pct = input.float(70, "HVN band % of POC", minval=10, maxval=100, step=5, group=grpCB) / 100
 comp_lvn_pct = input.float(35, "LVN band % of POC", minval=1, maxval=90, step=5, group=grpCB) / 100
-comp_max_bands = input.int(6, "Max bands each", minval=1, maxval=20, group=grpCB)
+comp_max_bands = input.int(3, "Max bands each", minval=1, maxval=20, group=grpCB)
 comp_band_spacing = input.float(2.0, "Min band spacing (× height)", minval=1.0, step=0.5, group=grpCB, tooltip="Minimum gap between two same-type composite bands (HVN or LVN), as a multiple of band height. Stops a flat shelf / wide void from stacking near-duplicate bands and monopolising the cap — spreads them out so distant valid nodes get drawn. 1 = just non-overlapping; higher = more spread.")
-comp_band_height = input.float(0.0, "Band height (pts, 0 = auto)", minval=0, group=grpCB, tooltip="The solid center bar height for each composite band, drawn at the zone center. If the actual shelf/gap is wider than this, dotted boundary lines + price labels mark its edges. 0 = auto: 13 for NQ/MNQ, 2.6 for ES/MES.")
+comp_band_height = input.float(0.0, "Band height (pts, 0 = auto)", minval=0, group=grpCB, tooltip="The solid center bar height for each composite band, drawn at the zone center. If the actual shelf/gap is wider than this, dotted boundary lines + price labels mark its edges. 0 = auto: 35 for NQ/MNQ, 5 for ES/MES.")
 col_comp_hvn = input.color(color.new(color.aqua, 50), "HVN band color", group=grpCB)
 col_comp_lvn = input.color(color.new(color.gray, 50), "LVN band color", group=grpCB)
 
@@ -145,8 +145,8 @@ profile_symbol = use_fullsize_vol and is_micro ? syminfo.prefix + ":" + str.subs
 node_min_pts = node_min_range > 0 ? node_min_range : (str.contains(syminfo.root, "NQ") ? 125.0 : 50.0)
 // Node min-gap is entered in MNQ points; ES/MES ranges run ~0.4× the NQ range, so scale to match.
 node_gap_pts = str.contains(syminfo.root, "NQ") ? node_min_gap : node_min_gap * 0.4
-// Composite band height (pts). Auto: 13 NQ/MNQ, 2.6 ES/MES.
-comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (str.contains(syminfo.root, "NQ") ? 13.0 : 2.6)
+// Composite band height (pts). Auto: 35 NQ/MNQ, 5 ES/MES.
+comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (str.contains(syminfo.root, "NQ") ? 35.0 : 5.0)
 // TPO box size (pts/row) for the poor-high/low 'same level' test. Auto: 5 NQ/MNQ, 1 ES/MES.
 tpo_box = tpo_box_input > 0 ? tpo_box_input : (str.contains(syminfo.root, "NQ") ? 5.0 : 1.0)
 // Min single-print section range (pts) to show. Auto: 10 NQ/MNQ, 3 ES/MES.
@@ -757,7 +757,10 @@ LVN_TIP = "LVN — low-volume node (\"thin\")\n• Rejection edge / poke-and-sna
 // fixed-height solid bars anchored at the pivot price — 1:1 with the displayed
 // profile's HVN/LVN nodes. Each carries a black sessions/rank tag at the bar's right
 // edge, pointing right so the text sits inside the left-extending bar.
-draw_top_bands(array<float> prices, array<float> mags, bool strongest_high, int maxn, color col, float height, float minGap, bool dbg, string tag, int members, float maxvol, array<box> boxes, array<label> labels) =>
+// left_ms = the open of the OLDEST session in the composite. The bands span only the history
+// they were actually built from — extending them left across the whole chart implies the shelf
+// was measured over bars that never fed the profile.
+draw_top_bands(array<float> prices, array<float> mags, bool strongest_high, int maxn, color col, float height, float minGap, bool dbg, string tag, int members, float maxvol, int left_ms, array<box> boxes, array<label> labels) =>
     int total = prices.size()
     array<bool> used = array.new<bool>(total, false)
     array<float> placed = array.new<float>()
@@ -789,20 +792,23 @@ draw_top_bands(array<float> prices, array<float> mags, bool strongest_high, int 
             // (peak vs the composite's max bucket), LVN by emptiness (1 - trough).
             float score = maxvol > 0 ? (strongest_high ? mags.get(best) / maxvol : 1 - mags.get(best) / maxvol) * 100 : 0.0
             color bd = (not strongest_high and rank == 1) ? color.black : na
-            boxes.push(box.new(bar_index, anch + height / 2, bar_index + 1, anch - height / 2, border_color=bd, border_width=1, bgcolor=color.new(col, 60), extend=extend.left))
-            labels.push(label.new(bar_index + 2, anch, "ℹ️ " + str.tostring(members) + "/" + str.tostring(rank), style=label.style_label_right, color=color.new(color.white, 100), textcolor=color.black, size=size.small, tooltip=tag == "HVN" ? HVN_TIP : LVN_TIP))
+            boxes.push(box.new(left_ms, anch + height / 2, time, anch - height / 2, xloc=xloc.bar_time, border_color=bd, border_width=1, bgcolor=color.new(col, 60)))
+            labels.push(label.new(bar_index + 2, anch, str.tostring(rank) + "/" + str.tostring(members) + " ℹ️", style=label.style_label_right, color=color.new(color.white, 100), textcolor=color.black, size=size.small, tooltip=tag == "HVN" ? HVN_TIP : LVN_TIP))
             if dbg
                 log.info("[COMPBANDS]   " + tag + " " + str.tostring(rank) + ": anchor=" + str.tostring(anch, format.mintick) + " mag=" + str.tostring(mags.get(best), "#") + " score=" + str.tostring(math.round(score)) + " rank=" + str.tostring(rank))
     if dbg
         log.info("[COMPBANDS] " + tag + " nodes=" + str.tostring(total) + " drawn=" + str.tostring(placed.size()))
     placed.size()
 
-// Draw a composite level (POC/VAH/VAL) as the same left-extending fixed-height bar
-// as the HVN/LVN bands, with a matching name tag at bar_index + 2 (CPOC/CVAH/CVAL).
-draw_comp_level(float price, color col, string name, float height, array<box> boxes, array<label> labels) =>
+// Draw a composite level (POC/VAH/VAL) as the same fixed-height bar as the HVN/LVN bands —
+// spanning the composite's own history (oldest member's open → last bar), with a matching name
+// tag riding inside its right edge (CPOC/CVAH/CVAL).
+draw_comp_level(float price, color col, string name, float height, int left_ms, int members, array<box> boxes, array<label> labels) =>
     if not na(price)
-        boxes.push(box.new(bar_index, price + height / 2, bar_index + 1, price - height / 2, border_color=na, bgcolor=color.new(col, 60), extend=extend.left))
-        labels.push(label.new(bar_index + 2, price, name, style=label.style_label_right, color=color.new(color.white, 100), textcolor=color.black, size=size.small))
+        boxes.push(box.new(left_ms, price + height / 2, time, price - height / 2, xloc=xloc.bar_time, border_color=na, bgcolor=color.new(col, 60)))
+        // Session count in parens, as on the composite name tag ("RTH Composite (12) ℹ️") — a
+        // CPOC drawn from 3 sessions and one drawn from 25 are not the same claim.
+        labels.push(label.new(bar_index + 2, price, name + " (" + str.tostring(members) + ")", style=label.style_label_right, color=color.new(color.white, 100), textcolor=color.black, size=size.small))
 
 // Current value-area reference for the "Most recent session" composite mode: the developing
 // session's VA once it has filled past a volume floor (else the last completed session, to
@@ -1276,6 +1282,12 @@ if tf_ok and barstate.islast
     color comp_name_col = comp_starved ? color.red : color.white
     string comp_tooltip = comp_tip(comp_members.size(), comp_oldest, comp_newest, comp_idxs)
 
+    // Left edge of every composite-derived zone: the OPEN of the oldest session that fed it.
+    // Bounding them here (rather than extending left forever) makes the zone state its own
+    // evidence — the span you see IS the history the shelf was measured over. Falls back to the
+    // first session on hand if the oldest index is somehow out of range.
+    int comp_left_ms = (comp_oldest >= 0 and comp_oldest < hist_start_times.size()) ? hist_start_times.get(comp_oldest) : (hist_start_times.size() > 0 ? hist_start_times.first() : time)
+
     // Box-budget guard. The profile draws up to `eff_rows` boxes — ×2 in Up/Down (buyer+seller),
     // ×N when a second profile shows — all sharing Pine's 500-box limit with the background,
     // composite bands, single prints, and HVN/LVN nodes. If the total exceeds 500 the script
@@ -1335,11 +1347,11 @@ if tf_ok and barstate.islast
                 if comp_hvn_show
                     [hpr, hmg] = find_nodes(cb_tot, crc, cpmin, cbh, cmaxb * band_hvn_pct, true, node_width)
                     prune_near_levels(hpr, hmg, lvl_px, comp_band_height_pts)
-                    draw_top_bands(hpr, hmg, true, comp_max_bands, col_comp_hvn, comp_band_height_pts, comp_band_height_pts * comp_band_spacing, dbg, "HVN", comp_members.size(), cmaxb, g_boxes, g_labels)
+                    draw_top_bands(hpr, hmg, true, comp_max_bands, col_comp_hvn, comp_band_height_pts, comp_band_height_pts * comp_band_spacing, dbg, "HVN", comp_members.size(), cmaxb, comp_left_ms, g_boxes, g_labels)
                 if comp_lvn_show
                     [lpr, lmg] = find_nodes(cb_tot, crc, cpmin, cbh, cmaxb * band_lvn_pct, false, node_width)
                     prune_near_levels(lpr, lmg, lvl_px, comp_band_height_pts)
-                    draw_top_bands(lpr, lmg, false, comp_max_bands, col_comp_lvn, comp_band_height_pts, comp_band_height_pts * comp_band_spacing, dbg, "LVN", comp_members.size(), cmaxb, g_boxes, g_labels)
+                    draw_top_bands(lpr, lmg, false, comp_max_bands, col_comp_lvn, comp_band_height_pts, comp_band_height_pts * comp_band_spacing, dbg, "LVN", comp_members.size(), cmaxb, comp_left_ms, g_boxes, g_labels)
 
     // Composite (last N RTH) — built once, used by Composite primary mode and/or the
     // 'Composite' secondary profile.
@@ -1347,10 +1359,10 @@ if tf_ok and barstate.islast
 
     if not na(comp_res)
         if comp_poc_show
-            draw_comp_level(comp_res.poc, col_poc, "CPOC", comp_band_height_pts, g_boxes, g_labels)
+            draw_comp_level(comp_res.poc, col_poc, "CPOC", comp_band_height_pts, comp_left_ms, comp_members.size(), g_boxes, g_labels)
         if comp_va_show
-            draw_comp_level(comp_res.vah, col_vah, "CVAH", comp_band_height_pts, g_boxes, g_labels)
-            draw_comp_level(comp_res.val, col_val, "CVAL", comp_band_height_pts, g_boxes, g_labels)
+            draw_comp_level(comp_res.vah, col_vah, "CVAH", comp_band_height_pts, comp_left_ms, comp_members.size(), g_boxes, g_labels)
+            draw_comp_level(comp_res.val, col_val, "CVAL", comp_band_height_pts, comp_left_ms, comp_members.size(), g_boxes, g_labels)
 
     // Refresh the Keryx VPL composite feed from this same live composite (declared just
     // above the islast guard) so the 5m emit sends exactly what the chart draws — not a
