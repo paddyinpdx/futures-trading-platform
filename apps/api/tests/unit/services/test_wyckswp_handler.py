@@ -29,7 +29,8 @@ _TERMINAL_UPTHRUST_1H = (
 
 @pytest.fixture
 def harness():
-    """Patch the store + notification sinks; default = outside the quiet window."""
+    """Patch the store + notification sinks; default = outside the quiet window,
+    push on at the default ``waking`` priority (P1, no quiet-window bypass)."""
     captured: dict = {}
 
     async def fake_store(alert, **kwargs):
@@ -41,12 +42,14 @@ def harness():
         patch("handlers.alerts.TradeAlertService") as MockService,
         patch("handlers.alerts.announce", new=MagicMock()) as announce,
         patch("handlers.alerts.tts_enabled", new=AsyncMock(return_value=True)) as tts_enabled,
-        patch("handlers.alerts.push_enabled", new=AsyncMock(return_value=True)),
+        patch(
+            "handlers.alerts.push_target", new=AsyncMock(return_value=("alerts", 1, False))
+        ) as push_target,
         patch("services.pushover_service.send_push", new=AsyncMock()) as send_push,
         patch("services.pushover_service.in_quiet_window", new=MagicMock(return_value=False)) as qw,
     ):
         MockService.return_value.store_trade_alert = AsyncMock(side_effect=fake_store)
-        yield captured, announce, tts_enabled, send_push, qw
+        yield captured, announce, tts_enabled, send_push, qw, push_target
 
 
 class TestWyckswpNeverEntersTradePath:
@@ -69,7 +72,7 @@ class TestWyckswpNeverEntersTradePath:
 class TestWyckswpTtsGating:
     @pytest.mark.asyncio
     async def test_speaks_outside_quiet_window(self, harness):
-        _, announce, _, _, _ = harness
+        _, announce, *_ = harness
         await handle_trade_alert(_SPRING_5M, None, "fake_pool", None)
         # Price is back-adjusted from a DB rollover offset (env-dependent), so assert the
         # stable shape — the exact spoken string is covered by the notify unit tests.
@@ -80,7 +83,7 @@ class TestWyckswpTtsGating:
 
     @pytest.mark.asyncio
     async def test_silent_inside_quiet_window(self, harness):
-        _, announce, _, send_push, qw = harness
+        _, announce, _, send_push, qw, _ = harness
         qw.return_value = True
         await handle_trade_alert(_SPRING_5M, None, "fake_pool", None)
         announce.assert_not_called()
@@ -89,7 +92,7 @@ class TestWyckswpTtsGating:
 
     @pytest.mark.asyncio
     async def test_disabled_toggle_suppresses_tts(self, harness):
-        _, announce, tts_enabled, send_push, _ = harness
+        _, announce, tts_enabled, send_push, *_ = harness
         tts_enabled.return_value = False
         await handle_trade_alert(_SPRING_5M, None, "fake_pool", None)
         announce.assert_not_called()
@@ -102,27 +105,35 @@ class TestWyckswpTfGatedPush:
     @pytest.mark.asyncio
     async def test_5m_does_not_push(self, harness):
         # 5m alert carries no push flag → TTS only.
-        _, _, _, send_push, _ = harness
+        _, _, _, send_push, *_ = harness
         await handle_trade_alert(_SPRING_5M, None, "fake_pool", None)
         send_push.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_1h_pushes_p1(self, harness):
-        _, _, _, send_push, _ = harness
+        _, _, _, send_push, *_ = harness
         await handle_trade_alert(_TERMINAL_UPTHRUST_1H, None, "fake_pool", None)
         send_push.assert_awaited_once()
-        # P1 with the quiet-downgrade bypass so a 1H reversal still buzzes overnight.
+        # The default (waking) priority: P1 while awake, downgraded to a silent P0
+        # inside the quiet window. Only an all_hours setting bypasses.
         assert send_push.call_args.kwargs["priority"] == 1
-        assert send_push.call_args.kwargs["bypass_quiet_downgrade"] is True
+        assert send_push.call_args.kwargs["bypass_quiet_downgrade"] is False
         title = send_push.call_args.args[0]
         assert "Terminal Upthrust" in title and "1H" in title
 
     @pytest.mark.asyncio
+    async def test_1h_bypasses_quiet_window_when_configured_all_hours(self, harness):
+        _, _, _, send_push, _, push_target = harness
+        push_target.return_value = ("alerts", 1, True)
+        await handle_trade_alert(_TERMINAL_UPTHRUST_1H, None, "fake_pool", None)
+        assert send_push.call_args.kwargs["bypass_quiet_downgrade"] is True
+
+    @pytest.mark.asyncio
     async def test_1h_no_push_when_toggle_off(self, harness):
         # Master kill-switch: push toggle off → no push even with the token.
-        _, _, _, send_push, _ = harness
-        with patch("handlers.alerts.push_enabled", new=AsyncMock(return_value=False)):
-            await handle_trade_alert(_TERMINAL_UPTHRUST_1H, None, "fake_pool", None)
+        _, _, _, send_push, _, push_target = harness
+        push_target.return_value = None
+        await handle_trade_alert(_TERMINAL_UPTHRUST_1H, None, "fake_pool", None)
         send_push.assert_not_called()
 
 

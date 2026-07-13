@@ -55,7 +55,6 @@ from services.rollover_service import adjust_alert_price, get_active_adjustment
 from utils.ticker import normalize_ticker
 from schemas.notifications import INDICATOR_LEVEL_CROSS_EVENTS, event_for_source
 from services.notification_preferences import (
-    push_enabled,
     push_target,
     send_event_push,
     tts_enabled,
@@ -355,14 +354,14 @@ async def _handle_tts_only_display_alert(
     fired directly here instead of via TradeAlertTTSSubscriber.
 
     TTS speaks (gated by the source's TTS pref + the night-time quiet window).
-    Push is source-specific: QM fires a Pushover notification at a per-TF priority
-    (5m/15m = P0, 30m/1H/4H = P1; the P1 highs bypass the quiet downgrade so a
-    high-timeframe reversal still buzzes the phone overnight). WYCKSWP and 3HL/3LH
-    push only when the indicator flagged the alert for push (metadata.push, stamped
-    for WYCKSWP ≥1H / 3HL/3LH ≥15m) — a P1 buzz that bypasses the quiet downgrade.
+    Push is a two-part decision. The INDICATOR decides whether a fire is buzz-worthy:
+    QM by TF (5m/15m no, 30m/1H/4H yes), WYCKSWP and 3HL/3LH via metadata.push (stamped
+    for WYCKSWP ≥1H / 3HL/3LH ≥15m), and HREV on every fire (top-tier setup — both the
+    "possible" heads-up and the confirm). The OPERATOR's Notifications priority for the
+    event decides how loud: waking (P1, downgraded to a silent P0 inside the quiet
+    window), all_hours (P1!, buzzes at any hour) or critical (P2). QM always pushes —
+    a non-buzz TF lands silently at P0 — while the others only push when flagged.
     3HL and 3LH are distinct sources but share one operator toggle (event_for_source).
-    HREV (the "h"-pattern reversal) is a top-tier setup: the indicator stamps P1 on
-    every fire — both the "possible" heads-up and the confirm — so both buzz.
     """
     from services.pushover_service import in_quiet_window, send_push
 
@@ -398,17 +397,16 @@ async def _handle_tts_only_display_alert(
     tf = cast(str | None, metadata.get("tf"))
     level = cast("float | None", metadata.get("level"))
 
-    # Per-source handling for the companion reversals on this path. All speak via
-    # TTS; each can push — QM at a per-TF priority, WYCKSWP/3HL/3LH only when the
-    # indicator flagged the alert for push (metadata.push, stamped for the higher TFs:
-    # WYCKSWP ≥1H, 3HL/3LH ≥15m). push_title stays None otherwise.
+    # `buzz` = the INDICATOR's verdict that this fire is worth a phone buzz. How loud
+    # that buzz actually is (and whether it survives the quiet window) is the operator's
+    # call, resolved below. push_title stays None when the source doesn't push at all.
     push_title: str | None = None
     push_body = ""
-    priority = 0
+    buzz = False
     if source.upper() == "QM":
         tts_text = format_qm_for_tts(ticker, direction, tf, adjusted_price)
         tts_icon = "🔄"
-        priority = qm_push_priority(tf)
+        buzz = qm_push_priority(tf) > 0
         push_title, push_body = format_qm_for_push(ticker, direction, tf, adjusted_price, level)
     elif source.upper() in ("3HL", "3LH", "HREV"):
         # 3HL/3LH stamp |P1 only at the TFs the indicator flags (≥15m); HREV stamps it on
@@ -418,7 +416,7 @@ async def _handle_tts_only_display_alert(
         tts_text = format_successive_pivots_for_tts(ticker, direction, label, adjusted_price)
         tts_icon = "🪝" if source.upper() == "HREV" else "🪜"
         if metadata.get("push"):
-            priority = 1  # P1 buzz, bypasses the quiet downgrade
+            buzz = True
             push_title, push_body = format_successive_pivots_for_push(
                 ticker, label, direction, tf, adjusted_price
             )
@@ -427,7 +425,7 @@ async def _handle_tts_only_display_alert(
         tts_text = format_wyckswp_for_tts(ticker, direction, subtype, tf, adjusted_price)
         tts_icon = "💥"
         if metadata.get("push"):
-            priority = 1  # HTF (≥1H) heads-up — P1 buzz, bypasses the quiet downgrade
+            buzz = True
             push_title, push_body = format_wyckswp_for_push(
                 ticker, direction, subtype, tf, adjusted_price
             )
@@ -435,16 +433,20 @@ async def _handle_tts_only_display_alert(
     if await tts_enabled(event_for_source(source)) and not in_quiet_window():
         announce(tts_text, icons=tts_icon)
 
-    if push_title is not None and await push_enabled(event_for_source(source)):
+    # Only the operator's configured priority may bypass the night-time quiet downgrade.
+    # Hardcoding that bypass for every P1 here is what buzzed an h-pattern at 3am.
+    pushed = "none"
+    if push_title is not None and (target := await push_target(event_for_source(source))):
+        channel, cfg_priority, bypass = target
+        priority = cfg_priority if buzz else 0
         await send_push(
             push_title,
             push_body,
-            channel="alerts",
+            channel=channel,
             priority=priority,
-            bypass_quiet_downgrade=priority == 1,
+            bypass_quiet_downgrade=bypass,
         )
-
-    pushed = "P" + str(priority) if push_title is not None else "none"
+        pushed = f"P{priority}"
     log_debug(f"Stored + announced {source} alert: {alert_id} (tf={tf}, push {pushed})")
     return {"action": "stored", "alert_id": str(alert_id)}
 

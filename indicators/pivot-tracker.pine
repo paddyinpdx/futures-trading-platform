@@ -179,6 +179,7 @@ h_undul_frac = input.float(0.62, "Undulation Retrace (frac of leg)", group=h_grp
 h_undul_min_mnq = input.float(0.0, "Min Undulation Move (MNQ @1H, pts)", group=h_grp, minval=0.0, tooltip="A counter-retrace must ALSO give back at least this many points (in addition to the fraction above) to count as an undulation — an absolute floor that filters sub-threshold noise. Expressed as an MNQ @1H reference: auto-scaled ~0.3x for MES AND by √(chart TF / 1H), exactly like Min Pole. Without it the 2-bar undulation pivots are pure noise with no magnitude gate, so 'wavy' rejected differently on MES vs MNQ even when the pole looked equally straight. 0 (default) = fraction-only (original behavior); raise it to make one undulation mean the same dollar wiggle on both tickers. Tune from the undul=/n= values in the h logs.")
 h_undul_lb = input.int(2, "Undulation Pivot Lookback", group=h_grp, minval=1, tooltip="Left/right strength for the CHART-TF (5m) pivots the undulation check reads. The 15m Pivot-Marker pivots (lookback 4) are far too sparse — a pole holds 0-1 of them, so nothing to count. These finer 5m pivots capture the intra-pole wiggles you see. Lower = more sensitive (catches smaller swings); raise to only count larger undulations.")
 h_arch_max = input.float(0.5, "Max Arch (frac of pole)", group=h_grp, minval=0.1, maxval=0.95, step=0.05, tooltip="The ARCH (the h's hump / right leg) may rise at most this fraction of the pole, measured at ANY point up to confirmation. Higher = the move recovered too far = not an h → drop.")
+h_arch_min = input.float(0.2, "Min Arch (frac of pole)", group=h_grp, minval=0.0, maxval=0.9, step=0.05, tooltip="The ARCH must rise at least this fraction of the pole before a 'possible' (or an apex-break) can fire. Without a floor, a 3pt hump on a 60pt pole is a valid h: the 0.62/0.50 triggers collapse to within ticks of each other and both fire on noise. Keep below Max Arch — a floor at or above the ceiling can never fire. 0 = no floor (the old behavior).")
 h_confirm_bars = input.int(5, "Min Arch Age (bars)", group=h_grp, minval=1, tooltip="The arch APEX (top of the hump) must be at least this many bars old before a 'possible' can fire — measured from the apex, not the anchor. Because the apex is a running extreme, each new high/low resets the age to 0, so the bounce must peak and hold this many bars before a 0.62 pullback counts. Prevents 'possible' firing on a same-bar spike-and-reject or a fresh apex right after arm (the arch hasn't formed yet).")
 h_poss_frac = input.float(0.62, "Possible-h Retrace (frac of arch)", group=h_grp, minval=0.1, maxval=1.0, step=0.02, tooltip="A 5m close past this retracement of the ARCH (from the apex toward the anchor) fires the 'possible h' heads-up AND starts the failed-break watch. Deep pullback, default 0.62 (a fib level). Sensitive by design.")
 h_bo_frac = input.float(0.5, "Failed-Break Reclaim (frac of arch)", group=h_grp, minval=0.1, maxval=1.0, step=0.02, tooltip="After the 0.62 pullback, a 5m close back ABOVE this retracement level (0.50 = the apex→anchor midpoint) within the Failed-Break Window CONFIRMS the h (the pullback failed / price reclaimed). No reclaim in time = trend continuing, pole kept for another arch.")
@@ -771,20 +772,20 @@ process_h(HCand c, bool is_bull, float anchor_piv, int piv_t, float origin_now, 
             // A close beyond a CONFIRMED (settled ≥ Min Arch Age) apex — the arch top gave way in the
             // trade direction. Not a clean h, but the reversal may be playing out via breakout, so fire
             // a distinct heads-up once; keep watching (the apex extends, a later pullback can still POSS).
-            else if not c.apex_broke and not na(prev_apex) and prev_age >= h_confirm_bars and s * close > s * prev_apex
+            else if not c.apex_broke and not na(prev_apex) and prev_age >= h_confirm_bars and s * (prev_apex - c.anchor) >= h_arch_min * c.delta and s * close > s * prev_apex
                 c.apex_broke := true
                 evA := 8
                 firePx := close
                 if h_log
                     log.info(">>> HREV apex-break #" + str.tostring(c.dbg_id) + " " + (is_bull ? "BULL" : "BEAR") + " close=" + str.tostring(close, format.mintick) + (is_bull ? " > apex " : " < apex ") + str.tostring(prev_apex, format.mintick) + " apexAge=" + str.tostring(prev_age) + " anchor=" + str.tostring(c.anchor, format.mintick))
             // Deep 0.62 pullback off a valid shallow arch → "possible" heads-up + start failed-break watch.
-            else if arch > 0 and arch <= h_arch_max * c.delta and bar_index - c.htop_bar >= h_confirm_bars and s * close < s * (c.htop - s * h_poss_frac * arch)
+            else if arch > 0 and arch >= h_arch_min * c.delta and arch <= h_arch_max * c.delta and bar_index - c.htop_bar >= h_confirm_bars and s * close < s * (c.htop - s * h_poss_frac * arch)
                 c.fb_watch := true
                 c.fb_bar   := bar_index
                 evA := 2
                 firePx := close
                 if h_log
-                    log.info(">>> HREV possible #" + str.tostring(c.dbg_id) + " " + (is_bull ? "BULL" : "BEAR") + " anchor=" + str.tostring(c.anchor, format.mintick) + " apex=" + str.tostring(c.htop, format.mintick) + " arch=" + str.tostring(arch, format.mintick) + " r62=" + str.tostring(c.htop - s * h_poss_frac * arch, format.mintick) + " close=" + str.tostring(close, format.mintick))
+                    log.info(">>> HREV possible #" + str.tostring(c.dbg_id) + " " + (is_bull ? "BULL" : "BEAR") + " anchor=" + str.tostring(c.anchor, format.mintick) + " apex=" + str.tostring(c.htop, format.mintick) + " arch=" + str.tostring(arch, format.mintick) + "(" + str.tostring(arch / c.delta, "#.##") + "x pole) r62=" + str.tostring(c.htop - s * h_poss_frac * arch, format.mintick) + " close=" + str.tostring(close, format.mintick))
         else
             // FAILED-BREAK WATCH: apex frozen. A close back above the 0.50 midpoint = confirm.
             arch = s * (c.htop - c.anchor)
@@ -949,7 +950,9 @@ f_h_overlay(HCand c, bool is_bull) =>
         s    = is_bull ? 1.0 : -1.0
         arch = s * (c.htop - c.anchor)
         cap  = c.anchor + s * h_arch_max * c.delta
+        flr  = c.anchor + s * h_arch_min * c.delta
         over = s * c.htop > s * cap
+        under = s * c.htop < s * flr
         trig = c.fb_watch ? c.htop - s * h_bo_frac * arch : c.htop - s * h_poss_frac * arch
         tcol = c.fb_watch ? color.aqua : color.orange
         tnm  = c.fb_watch ? "r50 reclaim" : "r62 possible"
@@ -964,7 +967,7 @@ f_h_overlay(HCand c, bool is_bull) =>
         line.set_color(c.ov_trig, tcol)
         c.ov_apex := na(c.ov_apex) ? label.new(c.htop_bar, c.htop, "◆", style=is_bull ? label.style_label_down : label.style_label_up, color=color.new(is_bull ? color.green : color.red, 25), textcolor=color.white, size=size.tiny) : c.ov_apex
         label.set_xy(c.ov_apex, c.htop_bar, c.htop)
-        hud = "#" + str.tostring(c.dbg_id) + (is_bull ? " ▲" : " ▼") + (c.fb_watch ? " watch" : "") + "\napex " + str.tostring(c.htop, format.mintick) + (over ? "  OVER CAP" : "") + "\ncap  " + str.tostring(cap, format.mintick) + "\n" + tnm + " " + str.tostring(trig, format.mintick)
+        hud = "#" + str.tostring(c.dbg_id) + (is_bull ? " ▲" : " ▼") + (c.fb_watch ? " watch" : "") + "\napex " + str.tostring(c.htop, format.mintick) + (over ? "  OVER CAP" : under ? "  UNDER FLOOR" : "") + "\ncap  " + str.tostring(cap, format.mintick) + "\nflr  " + str.tostring(flr, format.mintick) + "\n" + tnm + " " + str.tostring(trig, format.mintick)
         c.ov_hud := na(c.ov_hud) ? label.new(bar_index, cap, hud, style=label.style_label_left, color=color.new(color.gray, 15), textcolor=color.white, size=size.tiny) : c.ov_hud
         label.set_xy(c.ov_hud, bar_index, cap)
         label.set_text(c.ov_hud, hud)
