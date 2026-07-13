@@ -16,6 +16,21 @@
 // SA: Adaptations must be shared under the same terms.
 //
 // © AdaptiveRSI
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// PB Adaptive RSI — third-party adaptive RSI (logit-smoothed, volatility-
+// normalized) plus a Keryx layer: heads-up alerts, a divergence detector, the
+// RSIDIR confluence feed, and a daily-VWAP ±1σ/±2σ REGIME MACHINE that decides
+// which RSI extreme is tradeable and which way.
+//
+// >>> READ FIRST: indicators/adaptive-rsi-README.md <<<
+// The VWAP layer is not self-evident from the code. The README carries the
+// regime table (five states; the trade DIRECTION FLIPS between ±1σ and ±2σ),
+// the proof that RSI 50 *is* the 14-bar RMA (which is why discovery triggers
+// measure against 50 and not the OB/OS bands), the three ways the RSI-space
+// VWAP lines will mislead you, the debug-log field reference, and the tuning
+// worked-examples behind every default. Read it before changing a threshold.
+// ─────────────────────────────────────────────────────────────────────────────
 
 //@version=6
 indicator(title = 'PB Adaptive RSI',
@@ -24,6 +39,8 @@ indicator(title = 'PB Adaptive RSI',
           precision = 2,
           max_lines_count = 500,
           max_labels_count = 500)
+
+import paddyinpdx/PBUtilsLib/114 as utils
 
 // ─── RSI Settings ─────────────────────────────────────────────
 Length          = input.int(14, minval = 2, title = 'Length', group = 'RSI Settings')
@@ -438,14 +455,402 @@ if fireBearDiv
     lastBearDivBar := bar_index
     alert(tk + ' Adaptive RSI: bearish divergence (price higher high, RSI lower high)' + p1tag(dsy1 >= 90), alert.freq_once_per_bar)
 
-// ─── Avoid-Trading Zone (0930–1130 PT) ───────────────────────
-// Red full-height background band over the recommended "don't trade now" window
-// — the RSI-pane companion to the same zone on PB Key Daily Levels (which carries
-// the "Avoid Trading" label on the price chart just above).
-avoid_tz        = 'America/Los_Angeles'
-is_avoid_period = not na(time_close(timeframe.period, '0930-1130', avoid_tz))
-showAvoid       = input.bool(true, "Show 'Avoid Trading' Zone (0930–1130 PT)", group = 'Avoid Trading', tooltip = "Shade the 0930–1130 PT 'recommended don't trade now' window with a red background band.")
-bgcolor(showAvoid and is_avoid_period ? color.new(color.red, 90) : na, title = 'Avoid Trading Zone')
+// ─── Daily VWAP ±1σ/±2σ: Regime + Setups ─────────────────────
+// A five-state regime machine over the daily VWAP's σ bands, deciding WHICH RSI extreme is
+// tradeable and WHICH WAY. Design, rationale and the tuning worked-examples are in
+// indicators/adaptive-rsi-README.md — read that before changing any threshold here.
+//
+// Bands come from the shared lib accumulator, so they are the SAME anchor and vol-weighted σ
+// that PB Rolling VWAP draws on the price chart and the two cannot disagree.
+vwapGroup    = 'VWAP σ-Band Mode'
+vwapProxySym = input.symbol('CME_MINI:MES1!', 'Index proxy symbol', group = vwapGroup, tooltip = 'An index (SPX) has no volume, so no VWAP can be computed on it. On an index chart the ±1σ regime is read from this futures analog instead, entirely in the analog\'s own price frame — the futures basis never enters the comparison. Ignored on any chart that has volume (MES, MNQ, …), which uses its own VWAP.')
+vwapAnchorHr = input.int(21, 'Daily VWAP Anchor Hour (PT)', minval = 0, maxval = 23, group = vwapGroup, tooltip = 'Must match the Main Daily VWAP Anchor Hour on PB Rolling VWAP (21:00 PT) or the two will show different bands.')
+vwapSigma    = input.float(1.0, 'σ Multiplier', minval = 0.1, step = 0.1, group = vwapGroup)
+vwapExhaustSigma = input.float(2.0, 'Exhaustion σ Multiplier', minval = 0.5, step = 0.1, group = vwapGroup, tooltip = 'The band past which a price-discovery move is treated as OVEREXTENDED and the play inverts — from joining the move on its ±1σ retest to fading it back toward that band. Must be wider than the σ Multiplier above.')
+vwapHyst     = input.float(0.1, 'Mode-change hysteresis (σ)', minval = 0, step = 0.05, group = vwapGroup, tooltip = 'Re-entry buffer for leaving a price-discovery state. Price closing beyond the band enters discovery immediately, but returning to "inside" takes a close back in by this much σ. 0 = no buffer, which lets price hugging the band edge chop the mode (and its alert) bar after bar.')
+vwapTagTol   = input.float(0.25, 'Band-tag tolerance (σ)', minval = 0, step = 0.05, group = vwapGroup, tooltip = 'A price-discovery setup only fires once price has reached BACK to the band it is failing against — its wick within this much σ of the band. Measured on the high/low, never the close: the rejection itself pulls the close away from the band, so a close-based test would fight the signal. 0 = do not require the tag.')
+vwapTagLookback = input.int(3, 'Band-tag lookback (bars)', minval = 1, group = vwapGroup, tooltip = 'How many bars back to look for the band tag. The poke and the rejection candle need not be the same bar — price can wick the band, stall, and print the rejection after. 1 = the tag must be on the rejection bar itself.')
+colSetupLong  = input.color(color.green, 'Long setup ▲',  inline = 'SU', group = vwapGroup)
+colSetupShort = input.color(color.red,   'Short setup ▼', inline = 'SU', group = vwapGroup)
+setupOffset   = input.float(7, 'Setup marker offset (RSI pts)', minval = 0, step = 0.5, group = vwapGroup, tooltip = 'How far the ▲/▼ sits off the RSI candle wick it belongs to. In RSI points, so it holds its visual gap as the pane rescales.')
+alertVwapMode  = input.bool(true, 'Alert: VWAP ±1σ Mode Change', group = 'Alerts', tooltip = 'The REGIME flipped: price crossed into or out of a VWAP ±1σ price-discovery state, changing how the next RSI extreme should be traded. Fires with no extreme necessarily in play. Debounced by the hysteresis above and held 21:00–05:00 PT.')
+alertVwapSetup = input.bool(true, 'Alert: VWAP ±1σ Setup', group = 'Alerts', tooltip = 'The SETUP printed: an RSI extreme AND a rejection off it, in the direction the VWAP mode says to trade. Pushes at P1 when the bar scores 2 (see the ▲/▼ markers — a large marker is a P1). Rate-limited by the Alert Cooldown, held 21:00–05:00 PT.')
+
+// The proxy's OHLC MUST ride back on the same request.security call as its bands, so every
+// comparison happens in the proxy's own price frame: MES trades at a drifting basis to cash SPX,
+// and comparing SPX's price to MES's bands would be offset by it. High/low as well as close —
+// the band tag is a wick event.
+vwap_band_pack(simple int anchor_hour) =>
+    [v, sd, _rst] = utils.anchored_daily_vwap(anchor_hour)
+    [v, sd, close, high, low]
+
+useProxy = syminfo.type == 'index'
+[chartVwap, chartVwapSd, _chartReset] = utils.anchored_daily_vwap(vwapAnchorHr)
+[proxyVwap, proxyVwapSd, proxyClose, proxyHigh, proxyLow] = request.security(vwapProxySym, timeframe.period, vwap_band_pack(vwapAnchorHr))
+
+float vwapSrcPrice = useProxy ? proxyClose  : close
+float vwapSrcHigh  = useProxy ? proxyHigh   : high
+float vwapSrcLow   = useProxy ? proxyLow    : low
+float dailyVwap    = useProxy ? proxyVwap   : chartVwap
+float dailyVwapSd  = useProxy ? proxyVwapSd : chartVwapSd
+vwapUpper1 = dailyVwap + vwapSigma * dailyVwapSd
+vwapLower1 = dailyVwap - vwapSigma * dailyVwapSd
+vwapUpper2 = dailyVwap + vwapExhaustSigma * dailyVwapSd
+vwapLower2 = dailyVwap - vwapExhaustSigma * dailyVwapSd
+
+vwapTfOk = timeframe.isseconds or (timeframe.isintraday and timeframe.in_seconds() <= 3600)
+
+// σ is 0 on the anchor bar itself (one sample), which would collapse the band into a line and
+// read as a spurious "inside" — hold the mode until the band has width. This also covers a
+// volumeless chart with no proxy resolved: σ stays 0, so nothing shades rather than lying.
+vwapBandsOk = vwapTfOk and not na(vwapSrcPrice) and not na(dailyVwap) and dailyVwapSd > 0
+
+// FIVE states (0 = inside, ±1 = discovery past ±1σ, ±2 = exhaustion past ±2σ). The trade
+// direction FLIPS between the two outer pairs — +1σ→+2σ is the trend zone (JOIN the move on its
+// retest) and beyond +2σ is the exhaustion zone (FADE it). See the README's regime table.
+//
+// Advances ONLY on a confirmed close, so it never repaints and a wick through a band can't flip
+// it. Escalating OUTWARD takes any close beyond the band; retreating INWARD takes a close back in
+// by vwapHyst σ — without that buffer, price hugging a band edge chops the state (and the alert)
+// for as long as it sits there.
+var int vwapMode = 0
+if vwapBandsOk and barstate.isconfirmed
+    float hystPts = vwapHyst * dailyVwapSd
+    if vwapMode == 2
+        vwapMode := vwapSrcPrice >= vwapUpper2 - hystPts ? 2 : (vwapSrcPrice > vwapUpper1 ? 1 : (vwapSrcPrice < vwapLower1 ? -1 : 0))
+    else if vwapMode == -2
+        vwapMode := vwapSrcPrice <= vwapLower2 + hystPts ? -2 : (vwapSrcPrice < vwapLower1 ? -1 : (vwapSrcPrice > vwapUpper1 ? 1 : 0))
+    else if vwapMode == 1
+        vwapMode := vwapSrcPrice > vwapUpper2 ? 2 : (vwapSrcPrice >= vwapUpper1 - hystPts ? 1 : (vwapSrcPrice < vwapLower2 ? -2 : (vwapSrcPrice < vwapLower1 ? -1 : 0)))
+    else if vwapMode == -1
+        vwapMode := vwapSrcPrice < vwapLower2 ? -2 : (vwapSrcPrice <= vwapLower1 + hystPts ? -1 : (vwapSrcPrice > vwapUpper2 ? 2 : (vwapSrcPrice > vwapUpper1 ? 1 : 0)))
+    else
+        vwapMode := vwapSrcPrice > vwapUpper2 ? 2 : (vwapSrcPrice > vwapUpper1 ? 1 : (vwapSrcPrice < vwapLower2 ? -2 : (vwapSrcPrice < vwapLower1 ? -1 : 0)))
+
+isDiscovery = math.abs(vwapMode) == 1
+
+// A setup = LOCATION (an extreme, measured against a threshold THIS REGIME CAN ACTUALLY REACH)
+// + REJECTION (the bar turning off it). An extreme with no rejection is just extension.
+openOB = RSI_O >= 50 + Z_ins
+openOS = RSI_O <= 50 - Z_ins
+
+// The tag is measured on the WICK, never the close: the tag is price stretching UP to the −1σ
+// band while the rejection is what drags the close back DOWN, away from it. Test the close and
+// the gate fights the signal — the cleaner the rejection, the further the close ends up from the
+// band. The lookback exists because the poke and the rejection candle need not be the same bar.
+tagPts     = vwapTagTol * dailyVwapSd
+tagHigh    = ta.highest(vwapSrcHigh, vwapTagLookback)
+tagLow     = ta.lowest(vwapSrcLow, vwapTagLookback)
+atUpperTag = vwapTagTol == 0 or tagLow  <= vwapUpper1 + tagPts
+atLowerTag = vwapTagTol == 0 or tagHigh >= vwapLower1 - tagPts
+
+// outBy — how far the CLOSE sits past the band defining the mode, in σ (context, NOT what the tag
+//         tests). tagBy — how far the best WICK fell SHORT of the band, in σ; this is what the
+// tolerance is compared against, and ≤ 0 means the wick actually REACHED the band (the discovery
+// depth point). tagBy is DISCOVERY-ONLY: exhaustion needs no tag (price is already past the band
+// it is fading from) and balance has no band to tag.
+float outRaw = na
+if vwapMode == 1
+    outRaw := vwapSrcPrice - vwapUpper1
+else if vwapMode == 2
+    outRaw := vwapSrcPrice - vwapUpper2
+else if vwapMode == -1
+    outRaw := vwapLower1 - vwapSrcPrice
+else if vwapMode == -2
+    outRaw := vwapLower2 - vwapSrcPrice
+float outBySig = not vwapBandsOk ? na : outRaw / dailyVwapSd
+float tagBySig = not vwapBandsOk or not isDiscovery ? na :
+     (vwapMode == 1 ? (tagLow - vwapUpper1) : (vwapLower1 - tagHigh)) / dailyVwapSd
+
+// Both σ readouts (the setup tooltips, the status label, the debug log) render through this, so
+// a mode with no band to measure against prints '–' rather than 'NaN'.
+sig_txt(float v) => na(v) ? '–' : str.tostring(v, '#.##')
+
+// outBy goes NEGATIVE when price has closed back inside the band but hysteresis is still holding
+// the mode (2026-07-13 12:30: −0.04σ, mode still −2). "−0.04σ past the band" reads as nonsense, so
+// name what actually happened.
+out_txt() =>
+    na(outBySig) ? '' : outBySig >= 0 ? 'out ' + sig_txt(outBySig) + 'σ' : 'back in ' + sig_txt(-outBySig) + 'σ'
+
+// Each outer state has exactly ONE direction, and the two outer pairs are opposites: +1σ longs
+// the retest, +2σ shorts the exhaustion. Balance fires both ways, since either tail is a fade.
+//
+// Exhaustion reuses BALANCE's trigger shape, not discovery's, because a capitulation does not
+// bounce to its own mean before it turns: on 2026-07-13 the RSI bottomed at 30.7 on the −2σ
+// pierce and reversed from there — never near 50 (discovery's rule would have missed it), never
+// into the oversold band at 27.7 (an OB/OS rule would have missed it too).
+setupLong  = vwapBandsOk and ((vwapMode == 0 and openOS and isCandleUp) or
+                              (vwapMode == 1 and atUpperTag and RSI_L <= 50 and myRSI > 50) or
+                              (vwapMode == -2 and openOS and isCandleUp))
+setupShort = vwapBandsOk and ((vwapMode == 0 and openOB and not isCandleUp) or
+                              (vwapMode == -1 and atLowerTag and RSI_H >= 50 and myRSI < 50) or
+                              (vwapMode == 2 and openOB and not isCandleUp))
+
+// Quality, two independent points — they set PRIORITY and never suppress, so a marginal setup
+// still speaks, just quietly. The human is the filter.
+//   +1 DEPTH  — discovery: the wick actually REACHED the band (tagBy ≤ 0). Balance/exhaustion:
+//               the open reached the red/green OB/OS band.
+//   +1 CANDLE — the body sides with the trade AND is engulfing or unusually strong. Same engulf/
+//               strong definitions the candle alert uses, so there is one place to tune them.
+//
+// Depth is the TAG in discovery, not an RSI band, because the RSI bands are unreachable in that
+// regime — the premise the whole branch rests on. 2026-07-13's best bounce under −1σ was RSI_H
+// 52.3 against a gray edge at 59.1, so an RSI-band depth test scores 0 forever and no discovery
+// setup could ever reach P1.
+depthLong  = isDiscovery ? tagBySig <= 0 : RSI_O <= 50 - OO_ins
+depthShort = isDiscovery ? tagBySig <= 0 : RSI_O >= 50 + OO_ins
+candleOk   = engulf or strong
+scoreLong  = (depthLong  and setupLong  ? 1 : 0) + (setupLong  and isCandleUp     and candleOk ? 1 : 0)
+scoreShort = (depthShort and setupShort ? 1 : 0) + (setupShort and not isCandleUp and candleOk ? 1 : 0)
+
+// The cooldown gates the MARKER as well as the alert, so the chart and the alert stream agree.
+// Consumed on confirmed bars only, so an intrabar flicker can't eat it. In the quiet window the
+// marker still draws while the alert is withheld — the chart may show what it saw overnight; the
+// phone may not.
+//
+// ESCALATION OVERRIDE: a strictly BETTER setup breaks through an unexpired cooldown. Plain
+// first-come-first-served is worse than no cooldown at the moment it matters — 2026-07-13 fired a
+// score-0 short at 11:40 and then swallowed the engulfing score-1 rejection at 12:05, five bars
+// later. Suppress repetition, never escalation.
+var int lastLongBar    = na
+var int lastShortBar   = na
+var int lastLongScore  = na
+var int lastShortScore = na
+showLong  = setupLong  and ((na(lastLongBar)  or bar_index - lastLongBar  >= cooldownBars) or scoreLong  > nz(lastLongScore, -1))
+showShort = setupShort and ((na(lastShortBar) or bar_index - lastShortBar >= cooldownBars) or scoreShort > nz(lastShortScore, -1))
+if barstate.isconfirmed
+    if showLong
+        lastLongBar   := bar_index
+        lastLongScore := scoreLong
+    if showShort
+        lastShortBar   := bar_index
+        lastShortScore := scoreShort
+
+// Markers, not a background: the σ lines already show the regime, so shading it re-encoded what
+// the pane draws directly. What the lines CAN'T show is the trigger bar. Solid marker = scored 2
+// = pushed at P1; faded = below that.
+//
+// LABELS, not plotshapes: a label carries a tooltip and, unlike a plot, costs nothing against
+// Pine's hard 64-plot ceiling — which is what buys the ±2σ lines below.
+setup_tip(bool isLong, int score) =>
+    string regime = switch vwapMode
+        2  => 'EXHAUSTION above +2σ — the up-move is overextended.'
+        1  => 'DISCOVERY above +1σ — the band is support under price.'
+        -1 => 'DISCOVERY below −1σ — the band is resistance over price.'
+        -2 => 'EXHAUSTION below −2σ — the down-move is overextended.'
+        => 'BALANCE — price is inside the ±1σ band.'
+    string play = switch vwapMode
+        2  => 'Short the exhaustion, back toward the +1σ band.'
+        1  => 'Long the retest: price tagged +1σ and reclaimed 50.'
+        -1 => 'Short the rejection: price tagged −1σ and failed 50.'
+        -2 => 'Long the exhaustion, back toward the −1σ band.'
+        => isLong ? 'Oversold and turning up — fade long across to the +1σ band.'
+                  : 'Overbought and turning down — fade short across to the −1σ band.'
+    string tgt = switch vwapMode
+        2  => 'Target ' + str.tostring(vwapUpper1, format.mintick)
+        1  => 'Riding the +1σ band at ' + str.tostring(vwapUpper1, format.mintick)
+        -1 => 'Riding the −1σ band at ' + str.tostring(vwapLower1, format.mintick)
+        -2 => 'Target ' + str.tostring(vwapLower1, format.mintick)
+        => 'Target ' + str.tostring(isLong ? vwapUpper1 : vwapLower1, format.mintick)
+    string qual = score >= 2 ? 'Score 2/2 — P1 push (deep + a strong/engulfing candle with the trade).' :
+         score == 1 ? 'Score 1/2 — one quality point. TTS only.' : 'Score 0/2 — marginal. TTS only.'
+    // The σ distances belong here as well as on the live status label: reviewing a past triangle,
+    // the question is whether its tag was solid or marginal, and the pane's own vertical gaps
+    // can't answer that (they are scaled by bar volatility, not by σ).
+    string dist = vwapMode == 0 ? '' : '\nPrice ' + out_txt() + ' vs the band.' +
+         (isDiscovery ? ' Wick fell ' + sig_txt(tagBySig) + 'σ short of it (tolerance ' + str.tostring(vwapTagTol, '#.##') + ').' : '')
+    (isLong ? '▲ LONG\n' : '▼ SHORT\n') + regime + '\n' + play + '\n' + tgt + dist + '\n\n' + qual
+
+// style_none draws the glyph with no label bubble — label.style_triangleup renders chunky even at
+// size.tiny (Pine's floor), so the marker IS the text.
+if showLong and barstate.isconfirmed
+    label.new(bar_index, RSI_L - setupOffset, '▲', style = label.style_none, size = size.small,
+         textcolor = color.new(colSetupLong, scoreLong >= 2 ? 0 : 55), tooltip = setup_tip(true, scoreLong))
+if showShort and barstate.isconfirmed
+    label.new(bar_index, RSI_H + setupOffset, '▼', style = label.style_none, size = size.small,
+         textcolor = color.new(colSetupShort, scoreShort >= 2 ? 0 : 55), tooltip = setup_tip(false, scoreShort))
+
+// ─── σ Status Label ──────────────────────────────────────────
+// The pane's vertical distances are in BAR-VOLATILITY units (CC_vol), not σ — on a quiet grind
+// CC_vol runs ~1 pt against a ~13 pt σ, so a candle sitting 20+ RSI points under the −1σ line is
+// often barely half a σ from it in price. The gap LOOKS enormous and is not. So the two numbers
+// the trigger actually uses (outBy / tagBy, computed above) are printed rather than left to be
+// eyeballed off a scale that means something else.
+showVwapStatus = input.bool(true, 'Show σ status label', group = vwapGroup, tooltip ='A label on the last bar with the current mode and the two σ distances the trigger uses. Worth keeping on: the pane\'s vertical gaps are scaled by recent bar volatility, NOT by σ, so a candle that looks miles from the ±1σ line may be a fraction of a σ from it.')
+var label vwapStatusLbl = na
+if barstate.islast and showVwapStatus
+    string modeTxt = switch
+        not vwapBandsOk => 'no band'
+        vwapMode == 2   => 'PAST +2σ — exhaustion, fade SHORT'
+        vwapMode == 1   => 'ABOVE +1σ — tag & LONG'
+        vwapMode == -1  => 'BELOW −1σ — tag & SHORT'
+        vwapMode == -2  => 'PAST −2σ — exhaustion, fade LONG'
+        => 'IN BAND — fade across'
+    string distTxt = vwapMode == 0 or not vwapBandsOk ? '' : '\n' + out_txt() + (isDiscovery ? '   tag ' + sig_txt(tagBySig) + 'σ (need ≤ ' + str.tostring(vwapTagTol, '#.##') + ')' : '')
+    // Exhaustion is coloured by the trade it implies, not by the side price is on — past +2σ the
+    // play is a SHORT, so the label goes red even though price is at the top of the range.
+    color modeCol = switch
+        not vwapBandsOk => color.gray
+        vwapMode == 1   => colSetupLong
+        vwapMode == -2  => colSetupLong
+        vwapMode == -1  => colSetupShort
+        vwapMode == 2   => colSetupShort
+        => color.blue
+    if na(vwapStatusLbl)
+        vwapStatusLbl := label.new(bar_index, 50, '', style = label.style_label_left, textcolor = color.white, size = size.tiny)
+    // Parked on the midline, in the empty space right of the last bar — 50 is the RSI's centre of
+    // gravity, so the label sits level with the candles rather than floating above them.
+    label.set_xy(vwapStatusLbl, bar_index + 2, 50)
+    label.set_text(vwapStatusLbl, modeTxt + distTxt)
+    label.set_color(vwapStatusLbl, color.new(modeCol, 20))
+
+// ─── VWAP + σ Bands, Drawn IN RSI Space ──────────────────────
+// The RSI is a monotone map from price to 0-100, so any PRICE can be re-expressed as the RSI value
+// it would produce on this bar — including the VWAP and its σ bands:
+//
+//   RSI(P) = 50 + 50·(P − middle_P) / (CC_vol_P · (Length−1))
+//
+// READ THEIR POSITION AGAINST THE CANDLE. Never their slope (it routinely INVERTS — the origin of
+// RSI space is the moving RMA, so in a downtrend the line rises while the price-chart VWAP falls)
+// and never the gap as a distance (it is scaled by bar volatility, not σ — hence the status label
+// printing the real σ numbers). Both traps, and the saturation toward 0/100, are worked through in
+// indicators/adaptive-rsi-README.md § "The pane: what to read, and what will lie to you".
+//
+// Only drawn when the VWAP is the CHART's own (not the index proxy): a proxy VWAP is an MES price
+// and middle/CC_vol here are the chart symbol's, so the map would be comparing two price frames.
+showVwapLines = input.bool(true, 'Plot VWAP + ±1σ in the RSI pane', group = vwapGroup, tooltip = 'Re-express the daily VWAP and its ±1σ bands as RSI values and draw them in this pane, so the RSI candle can be read against them directly. Lines saturate toward 0/100 for a far-away VWAP, and wobble as the RSI\'s volatility scale re-computes each bar — read their position against the candle, not their slope. Unavailable on an index chart using the futures proxy (the two price frames are not comparable).')
+colVwapLine   = input.color(color.black, 'VWAP',  inline = 'VWL', group = vwapGroup)
+colVwapUpper  = input.color(color.green, '+1σ',   inline = 'VWL', group = vwapGroup)
+colVwapLower  = input.color(color.red,   '−1σ',   inline = 'VWL', group = vwapGroup)
+colVwapBand   = input.color(color.blue,  'band',  inline = 'VWL', group = vwapGroup)
+
+rsi_of_price(float p) =>
+    float mid_p = (1.0 - SF) * middle[1] + SF * p
+    float vol_p = (1.0 - SF) * CC_vol[1] + SF * math.abs(p - close[1])
+    float den_p = math.max(vol_p, eps) * (Length - 1.0)
+    half_range + half_range * ((p - mid_p) / den_p)
+
+// Called on EVERY bar, then gated — never inside the ternary. rsi_of_price reaches back through
+// middle[1] / CC_vol[1] / close[1], and a function with history references that is skipped on
+// some bars builds a desynced internal series (Pine CW10004).
+float mapVwapMid    = rsi_of_price(dailyVwap)
+float mapVwapUpper  = rsi_of_price(vwapUpper1)
+float mapVwapLower  = rsi_of_price(vwapLower1)
+float mapVwapUpper2 = rsi_of_price(vwapUpper2)
+float mapVwapLower2 = rsi_of_price(vwapLower2)
+
+vwapLinesOk   = showVwapLines and vwapBandsOk and not useProxy and bar_index >= Length
+rsiVwapMid    = vwapLinesOk ? mapVwapMid    : na
+rsiVwapUpper  = vwapLinesOk ? mapVwapUpper  : na
+rsiVwapLower  = vwapLinesOk ? mapVwapLower  : na
+// The ±2σ lines are the EXHAUSTION boundary — the candle crossing one is the play inverting from
+// join-the-move to fade-it. Saturation bites hardest here (they are the furthest prices mapped),
+// so expect them to flatten toward 0/100 and read them as a boundary, never as a distance.
+rsiVwapUpper2 = vwapLinesOk ? mapVwapUpper2 : na
+rsiVwapLower2 = vwapLinesOk ? mapVwapLower2 : na
+
+plot(rsiVwapMid, 'VWAP (RSI space)', colVwapLine, linewidth = 2, display = display.all - display.price_scale)
+pVwapUpper = plot(rsiVwapUpper, 'VWAP +1σ (RSI space)', colVwapUpper, linewidth = 1, style = plot.style_circles, display = display.all - display.price_scale)
+pVwapLower = plot(rsiVwapLower, 'VWAP −1σ (RSI space)', colVwapLower, linewidth = 1, style = plot.style_circles, display = display.all - display.price_scale)
+fill(pVwapUpper, pVwapLower, color = color.new(colVwapBand, 92), title = 'VWAP ±1σ Band (RSI space)')
+plot(rsiVwapUpper2, 'VWAP +2σ (RSI space)', color.new(colVwapUpper, 40), linewidth = 1, style = plot.style_cross, display = display.all - display.price_scale)
+plot(rsiVwapLower2, 'VWAP −2σ (RSI space)', color.new(colVwapLower, 40), linewidth = 1, style = plot.style_cross, display = display.all - display.price_scale)
+
+// Mode-transition alert — the regime flipped, which changes how the NEXT RSI extreme should be
+// traded (fade across the band vs fade to it for a tag-and-reverse). Fires off the debounced
+// state above, so it's confirmed-close only and immune to the per-bar open-gate flicker.
+//
+// Held 21:00–05:00 PT, the same σ quiet window PB Rolling VWAP uses for its σ labels and
+// σ-transition alerts: right after the 21:00 re-anchor the band is hair-thin, so price sits
+// "outside" it trivially and every night would open with junk discovery alerts.
+[vwapHr, _vwapMin] = utils.current_hour_and_minute()
+vwapQuiet = vwapHr >= 21 or vwapHr < 5
+
+vwapModeChanged = vwapBandsOk and vwapMode != vwapMode[1]
+fireVwapMode = alertsReady and alertVwapMode and vwapModeChanged and not vwapQuiet
+if fireVwapMode
+    string modeMsg = switch vwapMode
+        2  => 'stretched past plus 2 sigma — exhaustion, the play flips to fading back toward the plus 1 sigma band'
+        1  => 'price discovery above the VWAP band — band is support, watch a tag and long'
+        -1 => 'price discovery below the VWAP band — band is resistance, watch a tag and short'
+        -2 => 'stretched past minus 2 sigma — exhaustion, the play flips to fading back toward the minus 1 sigma band'
+        => (vwapMode[1] > 0 ? 'back inside the VWAP band from above' : 'back inside the VWAP band from below') + ' — balance, fade extremes across to the far band'
+    alert(tk + ' Adaptive RSI: ' + modeMsg, alert.freq_once_per_bar_close)
+
+// Setup alert — one stream, per-direction cooldowns so a run of longs can't mute the short that
+// follows. The quality score decides the priority: 2 points pushes at P1, below that it's TTS
+// only. Nothing is suppressed for being low quality — it just speaks more quietly.
+vwap_setup_msg(bool isLong) =>
+    switch vwapMode
+        2  => 'exhaustion above plus 2 sigma, turning down — fade short back toward the plus 1 sigma band'
+        1  => 'tagging the plus 1 sigma band from above and reclaiming 50 — long the hold'
+        -1 => 'tagging the minus 1 sigma band from below and failing 50 — short the rejection'
+        -2 => 'exhaustion below minus 2 sigma, turning up — fade long back toward the minus 1 sigma band'
+        => isLong ? 'oversold inside the VWAP band and turning up — fade long toward the plus 1 sigma band'
+                  : 'overbought inside the VWAP band and turning down — fade short toward the minus 1 sigma band'
+
+// showLong / showShort already carry the cooldown (they gate the markers too), so the alert only
+// adds its own toggle and the quiet window.
+fireSetupLong  = alertsReady and alertVwapSetup and showLong  and not vwapQuiet
+fireSetupShort = alertsReady and alertVwapSetup and showShort and not vwapQuiet
+
+if fireSetupLong
+    lastLongBar := bar_index
+    alert(tk + ' Adaptive RSI: ' + vwap_setup_msg(true) + p1tag(scoreLong >= 2), alert.freq_once_per_bar_close)
+if fireSetupShort
+    lastShortBar := bar_index
+    alert(tk + ' Adaptive RSI: ' + vwap_setup_msg(false) + p1tag(scoreShort >= 2), alert.freq_once_per_bar_close)
+
+// ─── Setup Debug Log ─────────────────────────────────────────
+// One line per confirmed bar with the full state and, per side, every condition that blocked it.
+// The question this feature raises is always "that bar looked like a setup, why no triangle" —
+// and the gates that swallow it are all invisible on the chart. Field reference + a calibration
+// worked-example: indicators/adaptive-rsi-README.md § "Debugging".
+// Reports EVERY failing condition, not just the first. A first-failure-wins version misattributes
+// in exactly the situation you use it for — see the README's calibration worked-example, where
+// six bars blamed the tag tolerance for a signal the 50-test had already killed.
+vwap_block(bool isLong) =>
+    string r = ''
+    if not vwapBandsOk
+        r := not vwapTfOk ? 'tf>1h' : (na(dailyVwap) ? 'no-vwap' : 'sigma=0')
+    else if (isLong and (vwapMode == -1 or vwapMode == 2)) or (not isLong and (vwapMode == 1 or vwapMode == -2))
+        // Each outer state has one direction, and the ±1σ / ±2σ pairs point opposite ways.
+        r := 'wrong-mode'
+    else if isDiscovery
+        // Discovery: price back at the band + the 50-line rejection.
+        if isLong
+            r := (atUpperTag ? '' : 'not-at-+1σ-tag,') + (RSI_L <= 50 ? '' : 'no-50-dip,') + (myRSI > 50 ? '' : 'no-50-reclaim,')
+        else
+            r := (atLowerTag ? '' : 'not-at--1σ-tag,') + (RSI_H >= 50 ? '' : 'no-50-tag,') + (myRSI < 50 ? '' : 'no-50-fail,')
+    else
+        // Balance AND exhaustion: absolute extreme + the candle siding with the fade.
+        if isLong
+            r := (openOS ? '' : 'open-not-oversold,') + (isCandleUp ? '' : 'candle-not-up,')
+        else
+            r := (openOB ? '' : 'open-not-overbought,') + (isCandleUp ? 'candle-not-down,' : '')
+    if str.endswith(r, ',')
+        r := str.substring(r, 0, str.length(r) - 1)
+    // Nothing blocked the trigger, so only the cooldown (which gates the marker as well) and the
+    // quiet window (which gates only the alert) remain.
+    if r == ''
+        if (isLong and not showLong) or (not isLong and not showShort)
+            r := 'cooldown'
+        else if vwapQuiet
+            r := 'FIRED(quiet-no-alert)'
+        else
+            r := 'FIRED'
+    r
+
+debugVwap = input.bool(false, 'Debug logging (VWAP setups)', group = vwapGroup, tooltip = 'Emit one Pine Log line per confirmed bar with the full VWAP-setup state and, per side, the first condition that blocked a trigger. Open the chart toolbar → "Pine Logs" to view/download. Use this when a bar looks like a setup but draws no triangle — the band-tag tolerance is usually the answer.')
+if debugVwap and barstate.isconfirmed
+    log.info('VWAPSETUP {0} | mode={1} src={2} vwap={3} +1σ={4} −1σ={5} σ={6} | outBy={7}σ (neg = back inside, mode held by hysteresis) tagBy={8}σ tagTol={9}σ | RSI o={10} h={11} l={12} c={13} up={14} engulf={15} strong={16} | LONG {17} score={18} | SHORT {19} score={20} | quiet={21}',
+         str.format_time(time_close, "yyyy-MM-dd HH:mm", 'America/Los_Angeles'),
+         vwapMode, str.tostring(vwapSrcPrice, '#.##'), str.tostring(dailyVwap, '#.##'),
+         str.tostring(vwapUpper1, '#.##'), str.tostring(vwapLower1, '#.##'), str.tostring(dailyVwapSd, '#.##'),
+         sig_txt(outBySig), sig_txt(tagBySig), str.tostring(vwapTagTol, '#.##'),
+         str.tostring(RSI_O, '#.#'), str.tostring(RSI_H, '#.#'), str.tostring(RSI_L, '#.#'), str.tostring(myRSI, '#.#'),
+         isCandleUp, engulf, strong,
+         vwap_block(true), scoreLong, vwap_block(false), scoreShort, vwapQuiet)
 
 // ============================================================================
 // KERYX CONFLUENCE DIRECTIONAL FEED (RSIDIR) — emits this indicator's current RSI
