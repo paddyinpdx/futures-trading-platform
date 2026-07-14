@@ -18,11 +18,18 @@ import pytest
 from constants.coverage import REGISTRY, heartbeat_wire_token
 from constants.market import PT_TZ
 from services.coverage import (
+    _feed_state,
     _heartbeat_status,
     _most_recent_heartbeat_due,
     _scheduled_status,
+    _verdict,
     check_coverage,
 )
+
+
+def _pt(hh, mm, *, y=2026, m=7, d=14):
+    """Default date is 2026-07-14, a plain Tuesday (no holiday, no half-day)."""
+    return PT_TZ.localize(datetime(y, m, d, hh, mm))
 
 
 def _repos(rows):
@@ -45,56 +52,90 @@ def _rec(records, alert, ticker):
     return next(r for r in records if r.alert == alert and r.ticker == ticker)
 
 
+@pytest.mark.parametrize(
+    ("ticker", "at", "expected"),
+    [
+        ("SPX", _pt(10, 0), "open"),
+        ("SPX", _pt(3, 0), "closed"),
+        # The bug: SPX is a stock, so its only session IS RTH and every 06:30 open is a
+        # reopen. Folding the grace into `closed` said "market closed" with the market open.
+        ("SPX", _pt(6, 46), "warming"),
+        ("SPX", _pt(6, 56), "open"),  # past REOPEN_GRACE_MIN
+        # MNQ takes the Globex branch, so the RTH open is not a reopen for it at all.
+        ("MNQ", _pt(6, 46), "open"),
+        # 15:02 PT, two minutes after the CME halt lifts — the case the grace was written for.
+        ("MNQ", _pt(15, 2), "warming"),
+    ],
+)
+def test_feed_state(ticker, at, expected):
+    """Real `is_market_open` — no patching."""
+    assert _feed_state(ticker, at) == expected
+
+
+@pytest.mark.parametrize(
+    ("feed", "observed", "fresh", "expected"),
+    [
+        ("closed", True, False, "feed_closed"),
+        ("closed", True, True, "feed_closed"),
+        ("open", False, False, "never_seen"),
+        ("open", True, True, "ok"),
+        ("open", True, False, "stale"),
+        # The grace forbids the stale call — the sidecar pages on stale, and after a reopen
+        # the source has not had a chance to emit yet.
+        ("warming", True, False, "warming_up"),
+        ("warming", False, False, "warming_up"),
+        # ...but it suppresses only the bad verdict: an emitting source is plainly alive.
+        ("warming", True, True, "ok"),
+    ],
+)
+def test_verdict(feed, observed, fresh, expected):
+    assert _verdict(feed, observed=observed, fresh=fresh) == expected
+
+
 class TestScheduledStatus:
-    def test_a_closed_feed_is_never_stale(self):
-        assert _scheduled_status(False, 99_999, 20) == "feed_closed"
+    """Only the freshness rule — the verdict machine is covered by `test_verdict`."""
 
     def test_never_observed_is_not_stale(self):
-        assert _scheduled_status(True, None, 20) == "never_seen"
+        assert _scheduled_status("open", None, 20) == "never_seen"
 
     def test_fresh_is_ok(self):
-        assert _scheduled_status(True, 4.9, 20) == "ok"
+        assert _scheduled_status("open", 4.9, 20) == "ok"
 
     def test_past_the_threshold_is_stale(self):
-        assert _scheduled_status(True, 20.1, 20) == "stale"
+        assert _scheduled_status("open", 20.1, 20) == "stale"
 
     def test_exactly_at_the_threshold_is_still_ok(self):
-        assert _scheduled_status(True, 20.0, 20) == "ok"
+        assert _scheduled_status("open", 20.0, 20) == "ok"
 
 
 class TestHeartbeatStatus:
-    @staticmethod
-    def _pt(y, m, d, hh, mm):
-        return PT_TZ.localize(datetime(y, m, d, hh, mm))
-
-    def test_closed_market_short_circuits(self):
-        assert _heartbeat_status(False, None, self._pt(2026, 7, 8, 3, 0), "06:35") == "feed_closed"
+    """Only the heartbeat-due rule — the verdict machine is covered by `test_verdict`."""
 
     def test_never_seen_when_no_ping(self):
-        assert _heartbeat_status(True, None, self._pt(2026, 7, 8, 10, 0), "06:35") == "never_seen"
+        assert _heartbeat_status("open", None, _pt(10, 0, d=8), "06:35") == "never_seen"
 
     def test_todays_ping_is_ok(self):
-        seen = self._pt(2026, 7, 8, 6, 35).astimezone(timezone.utc)
-        assert _heartbeat_status(True, seen, self._pt(2026, 7, 8, 10, 0), "06:35") == "ok"
+        seen = _pt(6, 35, d=8).astimezone(timezone.utc)
+        assert _heartbeat_status("open", seen, _pt(10, 0, d=8), "06:35") == "ok"
 
     def test_a_beat_arriving_a_few_minutes_early_is_ok(self):
         """PB_FVG lands ~06:33, before the 5m 06:35 confirm. Zero-tolerance false-STALEd it."""
-        seen = self._pt(2026, 7, 8, 6, 33).astimezone(timezone.utc)
-        assert _heartbeat_status(True, seen, self._pt(2026, 7, 8, 11, 41), "06:35") == "ok"
+        seen = _pt(6, 33, d=8).astimezone(timezone.utc)
+        assert _heartbeat_status("open", seen, _pt(11, 41, d=8), "06:35") == "ok"
 
     def test_missing_todays_ping_is_stale(self):
         """10:00 Wed, newest ping is yesterday's — today's 06:35 fire never landed."""
-        seen = self._pt(2026, 7, 7, 6, 35).astimezone(timezone.utc)
-        assert _heartbeat_status(True, seen, self._pt(2026, 7, 8, 10, 0), "06:35") == "stale"
+        seen = _pt(6, 35, d=7).astimezone(timezone.utc)
+        assert _heartbeat_status("open", seen, _pt(10, 0, d=8), "06:35") == "stale"
 
     def test_before_todays_fire_yesterdays_ping_is_ok(self):
         """03:00 Wed (ON session): today's 06:35 isn't due yet, so yesterday's ping holds."""
-        seen = self._pt(2026, 7, 7, 6, 35).astimezone(timezone.utc)
-        assert _heartbeat_status(True, seen, self._pt(2026, 7, 8, 3, 0), "06:35") == "ok"
+        seen = _pt(6, 35, d=7).astimezone(timezone.utc)
+        assert _heartbeat_status("open", seen, _pt(3, 0, d=8), "06:35") == "ok"
 
     def test_monday_predawn_anchors_to_friday_not_the_weekend(self):
         """02:00 Mon: heartbeat not due till 06:35; the anchor must skip back to Friday."""
-        due = _most_recent_heartbeat_due(self._pt(2026, 7, 13, 2, 0), "06:35")
+        due = _most_recent_heartbeat_due(_pt(2, 0, d=13), "06:35")
         assert due.date() == datetime(2026, 7, 10).date()  # Friday
 
 

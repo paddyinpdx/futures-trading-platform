@@ -173,7 +173,7 @@ def heartbeat_event_tokens() -> dict[str, frozenset[str]]:
 # Staleness is only judged once the feed has been expected this long without a break.
 # Must exceed the slowest per-bar cadence so a healthy feed has emitted at least once
 # since the reopen, and be short enough that a genuinely dead feed is still caught in
-# session. See services/coverage._feed_expected for the reopen-grace rationale.
+# session. See services/coverage._feed_state for the reopen-grace rationale.
 REOPEN_GRACE_MIN: Final[int] = 25
 
 # A heartbeat is tied to the 06:30 PT RTH-open bar but its webhook lands a few minutes

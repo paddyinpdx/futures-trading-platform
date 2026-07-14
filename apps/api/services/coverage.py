@@ -12,11 +12,11 @@ cannot be backfilled.
 One record per (alert, ticker) across the whole registry. Each alert is attested one of
 three ways (see `constants/coverage.SourceSpec`):
 
-- **scheduled** — its own arrival age vs `max_age_min`, gated on `_feed_expected`.
+- **scheduled** — its own arrival age vs `max_age_min`, gated on `_feed_state`.
 - **inherited** — mirrors its scheduled sibling's status; its own silence is normal.
 - **heartbeat** — the indicator's daily ping OR any event it emits (whichever is
   freshest), judged against the most recent expected fire (weekend-skipping), gated on
-  `_feed_expected`. An indicator firing real alerts today is alive even if its ping
+  `_feed_state`. An indicator firing real alerts today is alive even if its ping
   went missing (2026-07-10 pivot-tracker/noteworthy).
 
 **Advisory endpoint, but the sidecar pages off `stale`.** `/coverage` itself carries no
@@ -43,26 +43,35 @@ from repositories import Repositories
 from utils.instruments import is_market_open
 from utils.time import to_pt
 
-CoverageStatus = Literal["ok", "stale", "never_seen", "feed_closed"]
+CoverageStatus = Literal["ok", "stale", "never_seen", "feed_closed", "warming_up"]
+
+FeedState = Literal["closed", "warming", "open"]
 
 
-def _feed_expected(ticker: str, now: datetime) -> bool:
-    """True only when the feed has been expected continuously for the grace window.
+def _feed_state(ticker: str, now: datetime) -> FeedState:
+    """Is the feed expected — and has it been expected long enough to judge staleness?
 
-    `is_market_open(now)` alone is not enough: age is wall-clock, so at 15:02 PT — two
-    minutes after the CME maintenance halt lifts — the newest observation is 61 minutes
-    old while the market reads OPEN, and every per-bar source would flash STALE until the
-    first post-reopen bar. Requiring the market to have been open `REOPEN_GRACE_MIN` ago
-    suppresses exactly that window. Same shape at the Sunday 15:00 PT reopen.
+    `is_market_open(now)` alone is not enough to call a source STALE: age is wall-clock, so
+    at 15:02 PT — two minutes after the CME maintenance halt lifts — the newest observation
+    is 61 minutes old while the market reads OPEN, and every per-bar source would flash
+    STALE until the first post-reopen bar. `warming` is that window: open, but nothing has
+    had a chance to arrive yet. Same shape at the Sunday 15:00 PT reopen.
+
+    `warming` is not folded into `closed` because SPX's only session IS RTH (it is a stock,
+    so `allow_extended_hours` does not apply) — every 06:30 PT open is a reopen for it, so
+    the grace window read "market closed" for the first 25 min of every SPX session.
 
     **Known limitation:** `is_market_open(..., allow_extended_hours=True)` does no holiday
-    gating, so on a full-closure day every source reads STALE. The health sidecar wraps
-    the notify path in its own `is_market_open` gate, so this does not page on holidays;
-    the UI just shows red.
+    gating, so on a full-closure day every futures source reads STALE. The health sidecar
+    wraps the notify path in its own `is_market_open` gate, so this does not page on
+    holidays; the UI just shows red.
     """
-    return is_market_open(ticker, now, allow_extended_hours=True) and is_market_open(
+    if not is_market_open(ticker, now, allow_extended_hours=True):
+        return "closed"
+    reopened = is_market_open(
         ticker, now - timedelta(minutes=REOPEN_GRACE_MIN), allow_extended_hours=True
     )
+    return "open" if reopened else "warming"
 
 
 def _most_recent_heartbeat_due(now_pt: datetime, fire_pt: str) -> datetime:
@@ -100,24 +109,35 @@ class CoverageRecord:
     status: CoverageStatus
 
 
-def _scheduled_status(
-    feed_expected: bool, age_min: float | None, max_age_min: int
-) -> CoverageStatus:
-    if not feed_expected:
+def _verdict(feed: FeedState, *, observed: bool, fresh: bool) -> CoverageStatus:
+    """The whole status machine. Both attestation modes differ only in their freshness rule.
+
+    `warming` outranks stale/never_seen: inside the reopen grace the source has not had a
+    chance to emit, and the sidecar pages on `stale`. Freshness still outranks `warming` —
+    a source that HAS emitted is plainly alive, so the grace suppresses only the bad verdict.
+    """
+    if feed == "closed":
         return "feed_closed"
-    if age_min is None:
-        return "never_seen"
-    return "stale" if age_min > max_age_min else "ok"
+    if fresh:
+        return "ok"
+    if feed == "warming":
+        return "warming_up"
+    return "stale" if observed else "never_seen"
+
+
+def _scheduled_status(feed: FeedState, age_min: float | None, max_age_min: int) -> CoverageStatus:
+    return _verdict(
+        feed, observed=age_min is not None, fresh=age_min is not None and age_min <= max_age_min
+    )
 
 
 def _heartbeat_status(
-    feed_expected: bool, last_seen: datetime | None, now_pt: datetime, fire_pt: str
+    feed: FeedState, last_seen: datetime | None, now_pt: datetime, fire_pt: str
 ) -> CoverageStatus:
-    if not feed_expected:
-        return "feed_closed"
-    if last_seen is None:
-        return "never_seen"
-    return "ok" if to_pt(last_seen) >= _most_recent_heartbeat_due(now_pt, fire_pt) else "stale"
+    fresh = last_seen is not None and to_pt(last_seen) >= _most_recent_heartbeat_due(
+        now_pt, fire_pt
+    )
+    return _verdict(feed, observed=last_seen is not None, fresh=fresh)
 
 
 async def check_coverage(repos: Repositories) -> list[CoverageRecord]:
@@ -144,8 +164,8 @@ async def check_coverage(repos: Repositories) -> list[CoverageRecord]:
 
     now = datetime.now(timezone.utc)
     now_pt = to_pt(now)
-    # _feed_expected depends only on ticker (and the fixed `now`); compute once each.
-    feed_open = {t: _feed_expected(t, now) for t in TICKER_UNIVERSE}
+    # _feed_state depends only on ticker (and the fixed `now`); compute once each.
+    feed = {t: _feed_state(t, now) for t in TICKER_UNIVERSE}
     event_tokens = heartbeat_event_tokens()
 
     def _age(seen: datetime | None) -> float | None:
@@ -175,7 +195,7 @@ async def check_coverage(repos: Repositories) -> list[CoverageRecord]:
             seen = freshest_source.get((ticker, spec.alert))
             age = _age(seen)
             assert spec.max_age_min is not None
-            status = _scheduled_status(feed_open[ticker], age, spec.max_age_min)
+            status = _scheduled_status(feed[ticker], age, spec.max_age_min)
             scheduled[(ticker, spec.alert)] = (status, seen, age)
 
     records: list[CoverageRecord] = []
@@ -185,7 +205,7 @@ async def check_coverage(repos: Repositories) -> list[CoverageRecord]:
                 seen = _heartbeat_liveness(spec.indicator, ticker)
                 age = _age(seen)
                 status = _heartbeat_status(
-                    feed_open[ticker], seen, now_pt, heartbeat_fire_pt(spec.chart_tf)
+                    feed[ticker], seen, now_pt, heartbeat_fire_pt(spec.chart_tf)
                 )
             elif spec.attestation == "inherited":
                 seen = freshest_source.get((ticker, spec.alert))

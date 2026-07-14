@@ -84,9 +84,11 @@ export interface DataHealthCheck {
 
 /** One (alert, ticker) row from the unified coverage registry.
  *
- * `never_seen` is the bootstrap state — no observation since deploy, not a failure — and
- * `feed_closed` means the market is shut (weekend / maintenance halt / holiday), so
- * neither is alarming. Only `stale` is; the health sidecar pages on it. */
+ * `never_seen` is the bootstrap state — no observation since deploy, not a failure;
+ * `feed_closed` means the market is shut (weekend / maintenance halt / holiday); and
+ * `warming_up` means it is open but has just reopened, so nothing has had a chance to
+ * arrive yet (every 06:30 PT open is a reopen for SPX). None of the three is alarming.
+ * Only `stale` is; the health sidecar pages on it. */
 export interface CoverageRecord {
   alert: string
   description: string
@@ -102,7 +104,7 @@ export interface CoverageRecord {
   age_min: number | null
   /** Scheduled rows only; null for inherited/heartbeat (event-driven, no threshold). */
   max_age_min: number | null
-  status: 'ok' | 'stale' | 'never_seen' | 'feed_closed'
+  status: 'ok' | 'stale' | 'never_seen' | 'feed_closed' | 'warming_up'
 }
 
 /** Response for GET /alerts/coverage — deliberately has no top-level rollup `status`

@@ -13,6 +13,7 @@ const DOT: Record<Status, string> = {
   ok: 'bg-success',
   stale: 'bg-destructive',
   never_seen: 'bg-warning',
+  warming_up: 'bg-muted-foreground/70',
   feed_closed: 'bg-muted-foreground/25',
 }
 
@@ -20,6 +21,7 @@ const STATUS_LABEL: Record<Status, string> = {
   ok: 'OK',
   stale: 'STALE',
   never_seen: 'not yet seen',
+  warming_up: 'warming up',
   feed_closed: 'market closed',
 }
 
@@ -27,6 +29,7 @@ const LEGEND: { status: Status; label: string }[] = [
   { status: 'ok', label: 'OK' },
   { status: 'never_seen', label: 'Not yet seen' },
   { status: 'stale', label: 'Stale' },
+  { status: 'warming_up', label: 'Warming up' },
   { status: 'feed_closed', label: 'Market closed' },
 ]
 
