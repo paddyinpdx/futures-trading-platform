@@ -38,19 +38,6 @@ group_5dma = "5 DMA"
 sma_5d_basis_in = input.string("RTH", "5 DMA Basis", options=["RTH", "ETH"], group=group_5dma,
      tooltip="RTH (default): 5 × 390 min, RTH bars only — matches Brian Shannon's book methodology. ETH: 5 × 1380 min, includes overnight bars (only meaningful for futures, where ETH bars exist).")
 
-// Weighted AD — sustainability gauge for the broad market via SP500 sector ETFs.
-group_ad = "Weighted AD"
-ad_source_tf = input.timeframe("5", "Source Timeframe", group=group_ad, options=["1", "5", "15"],
-     tooltip="Timeframe used to compute the AD line. Independent of chart TF.")
-ad_div_threshold = input.float(5.0, "Divergence Threshold (%)", group=group_ad, minval=0.0, step=0.5,
-     tooltip="Min |weighted - non_weighted| as a % of |weighted| before AD Div lights up. 5% = moderate sensitivity.")
-ad_cross_lookback = input.int(6, "Zero-Cross Lookback (bars)", group=group_ad, minval=1, maxval=50,
-     tooltip="How many bars after a zero-line cross the AD 0-X cell stays lit. 6 = 30 min on 5m.")
-ad_near_zero_band = input.float(50.0, "Band Floor", group=group_ad, minval=0.0, step=1.0,
-     tooltip="Static minimum for the LEAN/COMMITTED band. The actual band auto-scales above this with today's session activity (see Relative Band %). Acts as the early-session floor before there's enough data to scale. Tuned for MES 5m (default 50).")
-ad_relative_band_pct = input.float(30.0, "Relative Band (% of session max gap)", group=group_ad, minval=0.0, maxval=100.0, step=5.0,
-     tooltip="Per ShadowTrader's 'no absolutes' rule: the band scales with today's running max |W - NW|. dynamic_band = max(floor, this% × session max). 30% means the gap has to be at least 30% of today's biggest divergence to count as COMMITTED — naturally calmer at session open and stricter as the day develops.")
-
 // CSV Logging
 group_csv = "CSV Logging"
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv)
@@ -65,8 +52,8 @@ log_ctx = input.bool(false, "Generate CSV: SPX context study", group=group_csv,
 group_star = "Context Star (agreement filter)"
 star_on = input.bool(true, "⭐ signals not strongly opposed by context", group=group_star,
      tooltip="Add a ⭐ to a cross signal when the agreement score (below) clears the threshold. Study (Apr–Jul 2026, SPX 5m): reversals with score ≤ −3 (strong multi-indicator opposition) were a ~49% coin flip; ≥ −2 won ~62%. ANNOTATE-ONLY — never suppresses a signal. In-sample; needs out-of-sample confirmation before it drives anything.")
-star_min = input.int(-2, "Min context score for ⭐ (−4..+4)", minval=-4, maxval=4, group=group_star,
-     tooltip="The ⭐ appears when the agreement score is ≥ this. Score = 4 votes (AD state + MES-vs-VWAP + MES 8/21 spread + SPX 8/21 regime), each −1 (opposes the trade) / 0 (neutral) / +1 (agrees). Default −2 = 'not strongly opposed', the validated cliff (≤ −3 is the coin-flip bucket).")
+star_min = input.int(-2, "Min context score for ⭐ (−3..+3)", minval=-3, maxval=3, group=group_star,
+     tooltip="The ⭐ appears when the agreement score is ≥ this. Score = 3 votes (MES-vs-VWAP + MES 8/21 spread + SPX 8/21 regime), each −1 (opposes the trade) / 0 (neutral) / +1 (agrees). Default −2 = 'not strongly opposed'. NOTE: the ≤ −3 vs ≥ −2 cliff cited above was measured on a 4-vote score that also included Weighted AD (now removed) — recalibrate as n grows.")
 
 // Compute BB %B entirely in MES's context (all sessions) and return the result.
 // This ensures overnight bars feed into the BB calculation.
@@ -96,28 +83,23 @@ f_trend_data() =>
 bbr_spx = f_bbr()
 
 // ── Context agreement (drives the ⭐ on the signals below) ────────────────────
-// Computed HERE, above the signal labels, so a fired signal can be starred. Four
+// Computed HERE, above the signal labels, so a fired signal can be starred. Three
 // directional reads in ABSOLUTE market terms (+1 bullish / −1 bearish / 0 neutral):
-// AD state, MES vs its 1d VWAP, MES 5m 8/21 spread, SPX 5m 8/21 regime. f_ctx_score()
-// tallies them vs the trade direction (agree +1 / oppose −1). Self-contained in this
-// indicator — mirrors scripts/analysis/spx_0dte_context_edge.py::_agreement_core, the
-// validated set. Weights source of truth = sector-boxes.pine; keep in sync.
-[weighted_ad, non_weighted_ad] = request.security(syminfo.tickerid, ad_source_tf, utils.weighted_ad_data(5.5, 2.2, 10.5, 11.9, 1.9, 8.4, 3.2, 1.8, 8.1, 34.8, 11.9))
-[ad_base, weighted_uncommitted, ad_near_zero, ad_detail, ad_cross_note, _ad_up_x, _ad_dn_x, ad_persistent, ad_dynamic_band, ad_flip_state, ad_flip_bars] = utils.ad_state(weighted_ad, non_weighted_ad, ad_near_zero_band, ad_relative_band_pct, ad_div_threshold, ad_cross_lookback)
+// MES vs its 1d VWAP, MES 5m 8/21 spread, SPX 5m 8/21 regime. f_ctx_score() tallies
+// them vs the trade direction (agree +1 / oppose −1). Self-contained in this indicator.
 mes_5m_spread = request.security("MES1!", "5", ta.ema(close, 8) - ta.ema(close, 21))
 spx_e8  = ta.ema(close, 8)
 spx_e21 = ta.ema(close, 21)
 
-ctxAdR   = ad_base == "long" or ad_base == "bear_failing" ? 1 : (ad_base == "short" or ad_base == "bull_failing" ? -1 : 0)
 ctxVwapR = na(mes_vwap_t) or na(mes_close_t) or math.abs(mes_close_t - mes_vwap_t) <= 1 ? 0 : (mes_close_t > mes_vwap_t ? 1 : -1)
 ctxSprR  = na(mes_5m_spread) or math.abs(mes_5m_spread) <= 0.5 ? 0 : (mes_5m_spread > 0 ? 1 : -1)
 ctxE821R = spx_e8 > spx_e21 ? 1 : (spx_e8 < spx_e21 ? -1 : 0)
 
-// Sum of the four reads' agreement (+1) / opposition (−1) with the trade direction.
+// Sum of the three reads' agreement (+1) / opposition (−1) with the trade direction.
 // Each read is already +1/−1/0 in absolute terms, so agreement = read for a call and
 // −read for a put — i.e. the signed sum flipped by direction.
 f_ctx_score(bool isCall) =>
-    (isCall ? 1 : -1) * (ctxAdR + ctxVwapR + ctxSprR + ctxE821R)
+    (isCall ? 1 : -1) * (ctxVwapR + ctxSprR + ctxE821R)
 
 // Crossover detection (on MES — the backtested signal source)
 // Tracks overextension peaks/troughs independently from divergence detector.
@@ -496,15 +478,6 @@ c_green  = color.new(color.green,  30)
 c_red    = color.new(color.red,    30)
 c_yellow = color.new(color.yellow, 30)
 c_gray   = color.new(color.gray,   60)
-// "Lean" tints for AD cells when divergence is small (|W - NW| < band):
-// directional read stands but the gap between the lines is too small to commit.
-//   green + yellow = lime (LEAN LONG)
-//   red   + yellow = orange (LEAN SHORT)
-c_lime   = color.new(color.lime,   30)
-c_orange = color.new(color.orange, 30)
-// Amber for AD warning states (bull_failing / bear_failing) — distinct from
-// red/green so a "rally is failing" read doesn't look like a "go short" trigger.
-c_amber  = color.new(#FFA500, 20)
 
 // MA status cell color combining price-vs-MA position with MA slope direction.
 // Both bullish (price above MA AND slope rising) → green. Both bearish → red.
@@ -548,46 +521,8 @@ mnq_gap_color    = mnq_gap_dir == "none" or mnq_gap_filled ? c_gray : mnq_gap_di
 mnq_on_color     = na(mnq_on_h) or na(mnq_close_t) ? c_gray : mnq_close_t > mnq_on_h + mnq_thresh ? c_green : mnq_close_t < mnq_on_l - mnq_thresh ? c_red : math.abs(mnq_close_t - mnq_on_h) <= mnq_thresh or math.abs(mnq_close_t - mnq_on_l) <= mnq_thresh ? c_yellow : c_gray
 mnq_vwap_color   = na(mnq_close_t) or na(mnq_vwap_t) ? c_gray : mnq_close_t > mnq_vwap_t + mnq_thresh ? c_green : mnq_close_t < mnq_vwap_t - mnq_thresh ? c_red : c_yellow
 
-// Weighted AD state (weighted_ad / non_weighted_ad / ad_base / …) is computed EARLY —
-// just after the %B lines — so the signal ⭐ can use it; see there.
-
-// Color: solid green/red for clean directional reads, lime/orange for LEAN tint
-// (gap < dynamic_band), amber for warning states (bull_failing / bear_failing),
-// gray for neutral / no data.
-color ad_color = ad_base == "long"          ? (weighted_uncommitted ? c_lime   : c_green) :
-     ad_base == "short"                     ? (weighted_uncommitted ? c_orange : c_red)   :
-     ad_base == "bull_failing"              ? c_amber :
-     ad_base == "bear_failing"              ? c_amber :
-     c_gray
-
-// Cell text: "AD CUM" by default; switches to "⚠" for warning states so the
-// status table immediately shows when the divergence read is a warning vs a
-// clean directional signal.
-string ad_cell_text = ad_base == "bull_failing" or ad_base == "bear_failing" ? "AD ⚠" : "AD CUM"
-
-string ad_lean_note = weighted_uncommitted ? "\n• LEAN tint: |W-NW| (" + str.tostring(math.abs(weighted_ad - non_weighted_ad), "#") + ") is below dynamic band (" + str.tostring(ad_dynamic_band, "#") + "); low conviction." : ""
-string ad_persist_note = ad_persistent > 1 ? " (held " + str.tostring(ad_persistent) + " bars)" : ""
-string ad_flip_note = ad_flip_state == "flip_down_div" ? "\n• Flip: weighted slope inflected DOWN " + str.tostring(ad_flip_bars) + "b ago while broad market didn't follow. Early warning of leadership inversion." :
-     ad_flip_state == "flip_up_div" ? "\n• Flip: weighted slope inflected UP " + str.tostring(ad_flip_bars) + "b ago while broad market didn't follow. Early warning of leadership inversion." : ""
-
-string ad_bias_upper = ad_base == "long"     ? (weighted_uncommitted ? "LEAN LONG" : "LONG") :
-     ad_base == "short"                      ? (weighted_uncommitted ? "LEAN SHORT" : "SHORT") :
-     ad_base == "bull_failing"               ? "⚠ BULL FAILING" :
-     ad_base == "bear_failing"               ? "⚠ BEAR FAILING" : "NEUTRAL"
-
-// Tooltip: state explainer + supporting context. The state-specific framing
-// tells the user what the indicator is "thinking" — warning vs trigger,
-// sustainable vs failing, fresh vs persistent.
-string ad_state_explain = ad_base == "long" ? "Clean bullish divergence read. Mega-caps are participating in the up move. Sustainable." :
-     ad_base == "short" ? "Clean bearish divergence read. Mega-caps are participating in the down move. Sustainable." :
-     ad_base == "bull_failing" ? "Rally has poor mega-cap confirmation (lines lagging OR slope just inflected down). WARNING to existing longs: tighten stops, take profits sooner, don't add. NOT a short trigger." :
-     ad_base == "bear_failing" ? "Selloff has poor mega-cap confirmation (lines lagging OR slope just inflected up). WARNING to existing shorts: tighten stops, take profits sooner, don't add. NOT a long trigger." :
-     "Both lines stalling near zero. No directional read."
-
-string ad_tooltip = "AD — " + ad_bias_upper + ad_persist_note + "\n• " + ad_state_explain + "\n• " + ad_detail + ad_cross_note + ad_lean_note + ad_flip_note
-
 c_ticker = color.black
-var table status_table = table.new(position.top_center, columns=12, rows=2, border_width=1)
+var table status_table = table.new(position.top_center, columns=11, rows=2, border_width=1)
 if show_status_table and barstate.islast
     // Row 0: MES-based — per-instrument cells
     table.cell(status_table, 0, 0, "MES",         bgcolor=c_ticker,    text_color=color.white, text_size=size.small)
@@ -613,36 +548,28 @@ if show_status_table and barstate.islast
     table.cell(status_table, 9,  0, " ",       bgcolor=color.black, text_color=color.black, text_size=size.tiny)
     table.cell(status_table, 9,  1, " ",       bgcolor=color.black, text_color=color.black, text_size=size.tiny)
     table.merge_cells(status_table, 9, 0, 9, 1)
-    // Col 10: Cumulative AD bias — market-wide, merged across both rows.
-    // Tooltip set on top cell; merged cells inherit from the top-left.
-    table.cell(status_table, 10, 0, ad_cell_text,  bgcolor=ad_color, text_color=color.white, text_size=size.small, tooltip=ad_tooltip)
-    table.cell(status_table, 10, 1, "",            bgcolor=ad_color)
+    // Col 10: BBREV Alert — SPX-specific, merged across both rows.
+    table.cell(status_table, 10, 0, "BBREV Alert", bgcolor=bb_color, text_color=color.white, text_size=size.small)
+    table.cell(status_table, 10, 1, "",            bgcolor=bb_color)
     table.merge_cells(status_table, 10, 0, 10, 1)
-    // Col 11: BBREV Alert — SPX-specific, merged across both rows.
-    table.cell(status_table, 11, 0, "BBREV Alert", bgcolor=bb_color, text_color=color.white, text_size=size.small)
-    table.cell(status_table, 11, 1, "",            bgcolor=bb_color)
-    table.merge_cells(status_table, 11, 0, 11, 1)
 
 // Bottom-center reminder: BBREV is a mean-reversion play; on trend days it fights the move.
 var table bbrev_warning_table = table.new(position.bottom_center, columns=1, rows=1, border_width=1)
 if barstate.islast
-    table.cell(bbrev_warning_table, 0, 0, "BBREV alerts are best on RANGE days. Avoid SPX options contrary to Weighted AD or quiet market.", bgcolor=color.new(color.orange, 50), text_color=color.red, text_size=size.small)
+    table.cell(bbrev_warning_table, 0, 0, "BBREV alerts are best on RANGE days. Avoid SPX options against a strong trend or in a quiet market.", bgcolor=color.new(color.orange, 50), text_color=color.red, text_size=size.small)
 
 // ─── SPX Context-Study CSV (per-bar features) ────────────────────────────────
 // Both %B lines, MES trend/level context (vs 1d VWAP, ON range, 5m 8/21 spread,
-// settlement), the strong-trend flags, and the full Weighted-AD state — one row per
-// confirmed 5m bar, joined to the SPXSIG signals above by the prepended PT bar-close
-// timestamp. na fields render "NaN" (e.g. ON range before it reveals) → treated as
-// missing by the analyzer. Feeds scripts/analysis/spx_0dte_context_edge.py.
+// settlement) and the strong-trend flags — one row per confirmed 5m bar, joined to
+// the SPXSIG signals above by the prepended PT bar-close timestamp. na fields render
+// "NaN" (e.g. ON range before it reveals) → treated as missing by the analyzer.
+// Feeds scripts/analysis/spx_0dte_context_edge.py.
 if log_ctx and barstate.isconfirmed
     ctxMsg = "SPXCTX|" + str.tostring(bbr_spx, "#.####") + "|" + str.tostring(bbr_mes, "#.####") + "|" +
          str.tostring(mes_close_t - mes_vwap_t, "#.##") + "|" + str.tostring(mes_close_t - on_high_locked, "#.##") + "|" +
          str.tostring(mes_close_t - on_low_locked, "#.##") + "|" + str.tostring(mes_5m_spread, "#.##") + "|" +
          str.tostring(mes_close_t - mes_prev_settle, "#.##") + "|" + mes_gap_dir + "|" + str.tostring(mes_gap_filled) + "|" +
-         str.tostring(is_strong_up) + "|" + str.tostring(is_strong_down) + "|" + ad_base + "|" +
-         str.tostring(weighted_ad, "#.##") + "|" + str.tostring(non_weighted_ad, "#.##") + "|" +
-         str.tostring(weighted_uncommitted) + "|" + str.tostring(ad_near_zero) + "|" +
-         str.tostring(_ad_up_x) + "|" + str.tostring(_ad_dn_x) + "|" + ad_flip_state
+         str.tostring(is_strong_up) + "|" + str.tostring(is_strong_down)
     utils.log_trade_alert(log_ctx, "All", 0, 0, ctxMsg)
 
 utils.emit_heartbeat("PB_SPX_0DTE_REV")
