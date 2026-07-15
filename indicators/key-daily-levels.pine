@@ -526,9 +526,12 @@ if sb_new_rth
 
             if input_show_gap_box
                 gap_color = color.new(color.gray, 85)
-                // border_width = 0: the box is zero-width (x1 == x2), so any border
-                // renders its left edge as a stray vertical line down to box_bottom.
-                array.unshift(gapBoxes, box.new(bar_index, box_top, bar_index, box_bottom, bgcolor = gap_color, border_color = na, border_width = 0, extend = extend.right))
+                // x2 = bar_index + 1 (not bar_index): a zero-width box relies entirely on
+                // extend.right for horizontal extent, and at the live edge on HTF (30m/1H)
+                // — where the anchor is the still-forming session bar with no bars to its
+                // right — TV renders that degenerate fill as a stray vertical gray sliver.
+                // A ≥1-bar width guarantees the fill draws horizontally; extend still runs it right.
+                array.unshift(gapBoxes, box.new(bar_index, box_top, bar_index + 1, box_bottom, bgcolor = gap_color, border_color = na, border_width = 0, extend = extend.right))
             else
                 array.unshift(gapBoxes, box(na))
 
