@@ -286,7 +286,7 @@ if show_ltf_mas and barstate.isconfirmed
         if input_trend_tts
             trend_word = trend_regime == 1 ? "up" : "down"
             gate_note = in_gate_window ? " Currently in a time window with low probability of continuation." : ""
-            alert("Strong " + trend_word + "trend detected." + gate_note + " Look for EMA tag to enter the trend, and anticipate an H pattern for reversal. See tooltip.", alert.freq_once_per_bar)
+            alert(syminfo.ticker + " strong " + trend_word + "trend detected." + gate_note + " Look for EMA tag to enter the trend, and anticipate an H pattern for reversal. See tooltip.", alert.freq_once_per_bar)
         trend_alert_fired := true
     // Backtest log — one line per trend (re-arms at the next 8/21 cross), 5m chart only so
     // entries align to clean 5m bars. Kept comprehensive (NOT suppressed by the gate) so

@@ -13,7 +13,7 @@ var input_show_background = input.bool(true, "Show Session Background", group="D
 var input_show_halfback = input.bool(true, "Show Session Halfback", group="Session Analysis")
 var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group="Session Analysis", tooltip ="The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
-var input_show_avoid_trading_period = input.bool(true, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
+var input_show_avoid_trading_period = input.bool(false, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
 var input_show_asleep = input.bool(false, "Show 'Asleep Hours' Zone (2200–0600 PT)", group="Session Analysis", tooltip="Shade the 2200–0600 PT dead-of-night window in purple. Off by default: it's the thinnest, least informative stretch of the tape, and its purple collides with the RTH Cluster Zones — leave it off unless you're specifically studying overnight behavior.")
 var input_show_bar_index_for_rth = input(false, "Show Bar Index for RTH")
 var input_show_fibs = input(false, title = "Show Fibs")
@@ -223,7 +223,7 @@ end_asleep = is_asleep[1] and not is_asleep
 // Session color based on current time
 session_color = is_on ? on_color : is_rth ? rth_color : is_ext ? ext_color : na
 
-type Session
+type SessionBox
     int     bar_index_start = 0
     int     bar_index_curr = 0
     float   open = na
@@ -262,7 +262,7 @@ type SessionHighLow
     // half opacity so they read as weaker evidence than a full session's.
     bool    full = true
 
-var rth = Session.new()
+var rth = SessionBox.new()
 var array<SessionHighLow> rth_history = array.new<SessionHighLow>()
 
 // Cluster-zone history — a separate, longer record than rth_history (which is capped at
@@ -282,12 +282,12 @@ var array<box> cluster_boxes = array.new<box>()
 var array<line> cluster_lines = array.new<line>()
 var array<label> cluster_labels = array.new<label>()
 
-var on = Session.new()
-var asleep = Session.new()
-var ib = Session.new()
-var lc = Session.new()
-var at = Session.new()
-var ext = Session.new()
+var on = SessionBox.new()
+var asleep = SessionBox.new()
+var ib = SessionBox.new()
+var lc = SessionBox.new()
+var at = SessionBox.new()
+var ext = SessionBox.new()
 
 var label at_zone_label = na
 

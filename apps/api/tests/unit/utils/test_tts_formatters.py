@@ -62,7 +62,7 @@ class TestFormatTradeAlertForTts:
         assert msg == "SPX bearish SPX options signal at 6480"
 
     def test_nwc_speaks_payload_label_with_direction(self):
-        """NWC reads the LABEL field (index 5) and prepends the direction."""
+        """NWC reads the LABEL field (index 5): {ticker} {Direction phrase} at {price}."""
         msg = format_trade_alert_for_tts(
             "NWC",
             "MNQ",
@@ -70,7 +70,7 @@ class TestFormatTradeAlertForTts:
             25200.5,
             "NWC|444|MNQ1!|engulf|bullish|engulfing|25190|25210|25180|25200.5",
         )
-        assert msg == "Bullish engulfing at MNQ 25200."
+        assert msg == "MNQ Bullish engulfing at 25200."
 
     def test_nwc_multiword_label(self):
         """A multi-word LABEL (power move) is spoken verbatim."""
@@ -81,20 +81,20 @@ class TestFormatTradeAlertForTts:
             25405.0,
             "NWC|234|MNQ1!|pwr|bearish|power move|25450|25452|25400|25405",
         )
-        assert msg == "Bearish power move at MNQ 25405."
+        assert msg == "MNQ Bearish power move at 25405."
 
     def test_nwc_no_direction(self):
         """An empty DIR token → no direction prefix; label still capitalized."""
         msg = format_trade_alert_for_tts(
             "NWC", "MNQ", None, 25200.5, "NWC|444|MNQ1!|engulf||engulfing|25190|25210|25180|25200.5"
         )
-        assert msg == "Engulfing at MNQ 25200."
+        assert msg == "MNQ Engulfing at 25200."
 
     def test_nwc_no_price_omits_price(self):
         msg = format_trade_alert_for_tts(
             "NWC", "MNQ", "bullish", None, "NWC|444|MNQ1!|pin|bullish|large wick|x|x|x|x"
         )
-        assert msg == "Bullish large wick at MNQ."
+        assert msg == "MNQ Bullish large wick."
 
 
 class TestFormatQualificationResultForTts:

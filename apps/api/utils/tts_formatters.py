@@ -252,10 +252,11 @@ def format_trade_alert_for_tts(
         price: Alert price or None
         message: Raw pipe-delimited message
     """
-    # NWC ("noteworthy candle") speaks a short phrase with the direction
-    # prepended and ticker + price appended. The phrase comes from the payload
-    # LABEL field (field 5 of NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C), so a
-    # new formation needs no code change here.
+    # NWC ("noteworthy candle") speaks "{ticker} {Direction} {phrase} at {price}"
+    # — ticker first, then the direction-prefixed phrase, then price (the standard
+    # {ticker} {message} at {price} shape). The phrase comes from the payload LABEL
+    # field (field 5 of NWC|TVID|TICKER|SUBTYPE|DIR|LABEL|O|H|L|C), so a new
+    # formation needs no code change here.
     direction_token = f"{direction} " if direction else ""
     spoken: str | None = None
     if source == "NWC":
@@ -264,8 +265,8 @@ def format_trade_alert_for_tts(
         spoken = f"{direction_token}{label}".strip()
     if spoken is not None:
         spoken = spoken[:1].upper() + spoken[1:]
-        price_str = f" {int(price)}" if price is not None else ""
-        return f"{spoken} at {ticker}{price_str}."
+        price_str = f" at {int(price)}" if price is not None else ""
+        return f"{ticker} {spoken}{price_str}."
 
     name = _SOURCE_NAMES.get(source) or source
 

@@ -778,8 +778,9 @@ if fireVwapMode
     alert(tk + ' Adaptive RSI: ' + modeMsg, alert.freq_once_per_bar_close)
 
 // Setup alert — one stream, per-direction cooldowns so a run of longs can't mute the short that
-// follows. The quality score decides the priority: 2 points pushes at P1, below that it's TTS
-// only. Nothing is suppressed for being low quality — it just speaks more quietly.
+// follows. Only the SOLID triangle speaks: a setup scoring 2/2 (deep tag + a strong/engulfing
+// candle with the trade) fires TTS at P1. The faded 0/2 and 1/2 markers still draw on the chart
+// as a heads-up but never announce — the eye catches them, the ear is reserved for the best.
 vwap_setup_msg(bool isLong) =>
     switch vwapMode
         2  => 'exhaustion above plus 2 sigma, turning down — fade short back toward the plus 1 sigma band'
@@ -791,15 +792,15 @@ vwap_setup_msg(bool isLong) =>
 
 // showLong / showShort already carry the cooldown (they gate the markers too), so the alert only
 // adds its own toggle and the quiet window.
-fireSetupLong  = alertsReady and alertVwapSetup and showLong  and not vwapQuiet
-fireSetupShort = alertsReady and alertVwapSetup and showShort and not vwapQuiet
+fireSetupLong  = alertsReady and alertVwapSetup and showLong  and scoreLong  >= 2 and not vwapQuiet
+fireSetupShort = alertsReady and alertVwapSetup and showShort and scoreShort >= 2 and not vwapQuiet
 
 if fireSetupLong
     lastLongBar := bar_index
-    alert(tk + ' Adaptive RSI: ' + vwap_setup_msg(true) + p1tag(scoreLong >= 2), alert.freq_once_per_bar_close)
+    alert(tk + ' Adaptive RSI: ' + vwap_setup_msg(true) + p1tag(true), alert.freq_once_per_bar_close)
 if fireSetupShort
     lastShortBar := bar_index
-    alert(tk + ' Adaptive RSI: ' + vwap_setup_msg(false) + p1tag(scoreShort >= 2), alert.freq_once_per_bar_close)
+    alert(tk + ' Adaptive RSI: ' + vwap_setup_msg(false) + p1tag(true), alert.freq_once_per_bar_close)
 
 // ─── Setup Debug Log ─────────────────────────────────────────
 // One line per confirmed bar with the full state and, per side, every condition that blocked it.
