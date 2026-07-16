@@ -160,7 +160,7 @@ class TestWordBoundary:
     """Tokens match on word boundaries only. Toggle OFF isolates the non-match
     (so a false-positive would show up as an unexpected token push)."""
 
-    @pytest.mark.parametrize("msg", ["Target P10 hit", "TIP1 noise", "Target P20 hit"])
+    @pytest.mark.parametrize("msg", ["Target P10 hit", "Target TIP1 hit", "Target P20 hit"])
     @pytest.mark.asyncio
     async def test_non_token_substrings_do_not_push_when_off(self, harness, msg):
         send_push, announce, _, push_target = harness
@@ -228,6 +228,52 @@ class TestNoTokenUsesUISettings:
         await handle_trade_alert("Pending FVGREV reversal at 6050 P2", None, "fake_pool", None)
         send_push.assert_called_once()
         assert send_push.call_args.kwargs["title"] == "P2 TV Alert"
+
+
+class TestOffInstrumentAutoP1:
+    """A manual alert on any symbol Keryx doesn't trade (not MES/MNQ/SPX) auto-
+    escalates to a P1 push, so off-instrument alerts need no hand-typed 'P1' tag.
+    The sender is read from the leading ticker token TradingView prepends."""
+
+    @pytest.mark.asyncio
+    async def test_off_instrument_pushes_p1_when_toggle_off(self, harness):
+        send_push, announce, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
+        await handle_trade_alert("NVDA broke 500", None, "fake_pool", None)
+        announce.assert_called_once_with("NVDA broke 500", icons="📌")
+        send_push.assert_called_once_with(
+            title="P1 TV Alert", message="NVDA broke 500", channel="alerts", priority=1
+        )
+
+    @pytest.mark.parametrize("ticker", ["MES1!", "MNQ1!", "SPX"])
+    @pytest.mark.asyncio
+    async def test_primary_ticker_not_auto_escalated(self, harness, ticker):
+        send_push, _, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
+        await handle_trade_alert(f"{ticker} tagged VWAP", None, "fake_pool", None)
+        send_push.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_explicit_p2_outranks_off_instrument_default(self, harness):
+        send_push, _, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
+        await handle_trade_alert("NVDA broke 500 P2", None, "fake_pool", None)
+        assert send_push.call_args.kwargs["title"] == "P2 TV Alert"
+        assert send_push.call_args.kwargs["priority"] == 2
+
+    @pytest.mark.asyncio
+    async def test_off_instrument_p1_does_not_bypass_quiet(self, harness):
+        send_push, _, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
+        await handle_trade_alert("NVDA broke 500", None, "fake_pool", None)
+        assert "bypass_quiet_downgrade" not in send_push.call_args.kwargs
+
+    @pytest.mark.asyncio
+    async def test_no_leading_ticker_not_escalated(self, harness):
+        send_push, _, _, push_target = harness
+        push_target.return_value = _TOGGLE_OFF
+        await handle_trade_alert("broke above the level", None, "fake_pool", None)
+        send_push.assert_not_called()
 
 
 class TestPlainTextLevelKeywordRegression:

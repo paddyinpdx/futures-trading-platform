@@ -10,6 +10,16 @@ import re
 _FUTURES_ALIASES = {"MES1": "MES", "MNQ1": "MNQ"}
 _FUTURES_BASES = {"MES", "MNQ"}
 
+# The instruments Keryx actively trades. A manual (sourceless) TV alert on any
+# OTHER symbol auto-escalates to a P1 push (handlers/alerts.py) so off-instrument
+# alerts don't need a hand-typed "P1" tag.
+PRIMARY_TICKERS: frozenset[str] = frozenset({"MES", "MNQ", "SPX"})
+
+# Leading symbol token TradingView prepends to a natural-language alert (e.g.
+# "MNQ1! …", "NVDA …"). Anchored to the START so a mid-message uppercase word
+# ("Pending FVGREV …", "VAL", "POC") is never mistaken for the sending symbol.
+_MSG_TICKER_RE = re.compile(r"^\s*([A-Z]{2,4}\d?!?)(?=\s|$|[^0-9A-Za-z])")
+
 # Specific contract months: MNQM2026, MESH26, MESU6, etc.
 _SPECIFIC_CONTRACT_RE = re.compile(r"^(MES|MNQ)([HMUZ])(\d{1,4})$")
 
@@ -38,6 +48,20 @@ def normalize_ticker(ticker: str) -> str:
         )
 
     return stripped
+
+
+def extract_message_ticker(message: str) -> str:
+    """Best-effort base ticker from a plain-text (sourceless) alert — the leading
+    symbol token TradingView prepends (e.g. "MNQ1! …" → "MNQ", "NVDA …" → "NVDA").
+    Returns "" when no symbol-like token is present or it isn't a valid ticker.
+    Mirrors the webhook's routing-time extraction so both agree on the sender."""
+    match = _MSG_TICKER_RE.search(message)
+    if not match:
+        return ""
+    try:
+        return normalize_ticker(match.group(1))
+    except ValueError:
+        return ""
 
 
 def native_ticker_allowed(cfg_ticker: str, ticker: str) -> bool:

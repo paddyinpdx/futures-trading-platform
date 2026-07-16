@@ -475,6 +475,7 @@ colSetupShort = input.color(color.red,   'Short setup ▼', inline = 'SU', group
 setupOffset   = input.float(7, 'Setup marker offset (RSI pts)', minval = 0, step = 0.5, group = vwapGroup, tooltip = 'How far the ▲/▼ sits off the RSI candle wick it belongs to. In RSI points, so it holds its visual gap as the pane rescales.')
 alertVwapMode  = input.bool(true, 'Alert: VWAP ±1σ Mode Change', group = 'Alerts', tooltip = 'The REGIME flipped: price crossed into or out of a VWAP ±1σ price-discovery state, changing how the next RSI extreme should be traded. Fires with no extreme necessarily in play. Debounced by the hysteresis above and held 21:00–05:00 PT.')
 alertVwapSetup = input.bool(true, 'Alert: VWAP ±1σ Setup', group = 'Alerts', tooltip = 'The SETUP printed: an RSI extreme AND a rejection off it, in the direction the VWAP mode says to trade. Pushes at P1 when the bar scores 2 (see the ▲/▼ markers — a large marker is a P1). Rate-limited by the Alert Cooldown, held 21:00–05:00 PT.')
+suppressProxyVwapTts = input.bool(true, 'Mute VWAP TTS on index (proxy) charts', group = 'Alerts', tooltip = 'On an index chart (e.g. SPX) the ±1σ regime is read from the MES proxy, so the VWAP Mode-Change and Setup announcements share the MES regime the same indicator already speaks on the MES chart. On by default: mutes both VWAP TTS on the index chart while leaving its RSI-native alerts (band tag, strong/engulfing candle, divergence — computed from the index\'s own price) firing. Note the setup uses the INDEX\'s RSI, so it is not a byte-for-byte duplicate of the MES setup; off = announce both on the index chart too.')
 
 // The proxy's OHLC MUST ride back on the same request.security call as its bands, so every
 // comparison happens in the proxy's own price frame: MES trades at a drifting basis to cash SPX,
@@ -679,22 +680,35 @@ if showShort and barstate.isconfirmed
 showVwapStatus = input.bool(true, 'Show σ status label', group = vwapGroup, tooltip ='A label on the last bar with the current mode and the two σ distances the trigger uses. Worth keeping on: the pane\'s vertical gaps are scaled by recent bar volatility, NOT by σ, so a candle that looks miles from the ±1σ line may be a fraction of a σ from it.')
 var label vwapStatusLbl = na
 if barstate.islast and showVwapStatus
+    // This label is a LIVE readout on the developing bar, so it reads the mode off where
+    // price sits RIGHT NOW (hard band test, no hysteresis) rather than the last-confirmed
+    // vwapMode. Otherwise the headline lags: a bar that closed above +1σ latches vwapMode=1,
+    // and as the next bar retraces back inside the band the label still says "ABOVE +1σ"
+    // while its own σ line reads "back in 0.4σ". Alerts/markers stay on the confirmed
+    // vwapMode (no repaint) — only this display tracks live, and the distances below are
+    // recomputed off liveMode so the headline and the σ readout can never disagree again.
+    int liveMode = not vwapBandsOk ? 0 : vwapSrcPrice > vwapUpper2 ? 2 : vwapSrcPrice > vwapUpper1 ? 1 : vwapSrcPrice < vwapLower2 ? -2 : vwapSrcPrice < vwapLower1 ? -1 : 0
+    bool liveDiscovery = math.abs(liveMode) == 1
+    float liveOutRaw = liveMode == 1 ? vwapSrcPrice - vwapUpper1 : liveMode == 2 ? vwapSrcPrice - vwapUpper2 : liveMode == -1 ? vwapLower1 - vwapSrcPrice : liveMode == -2 ? vwapLower2 - vwapSrcPrice : na
+    float liveOutBy = na(liveOutRaw) or not vwapBandsOk ? na : liveOutRaw / dailyVwapSd
+    float liveTagBy = not vwapBandsOk or not liveDiscovery ? na : (liveMode == 1 ? (tagLow - vwapUpper1) : (vwapLower1 - tagHigh)) / dailyVwapSd
+    string liveOutTxt = na(liveOutBy) ? '' : liveOutBy >= 0 ? 'out ' + sig_txt(liveOutBy) + 'σ' : 'back in ' + sig_txt(-liveOutBy) + 'σ'
     string modeTxt = switch
         not vwapBandsOk => 'no band'
-        vwapMode == 2   => 'PAST +2σ — exhaustion, fade SHORT'
-        vwapMode == 1   => 'ABOVE +1σ — tag & LONG'
-        vwapMode == -1  => 'BELOW −1σ — tag & SHORT'
-        vwapMode == -2  => 'PAST −2σ — exhaustion, fade LONG'
+        liveMode == 2   => 'PAST +2σ — exhaustion, fade SHORT'
+        liveMode == 1   => 'ABOVE +1σ — tag & LONG'
+        liveMode == -1  => 'BELOW −1σ — tag & SHORT'
+        liveMode == -2  => 'PAST −2σ — exhaustion, fade LONG'
         => 'IN BAND — fade across'
-    string distTxt = vwapMode == 0 or not vwapBandsOk ? '' : '\n' + out_txt() + (isDiscovery ? '   tag ' + sig_txt(tagBySig) + 'σ (need ≤ ' + str.tostring(vwapTagTol, '#.##') + ')' : '')
+    string distTxt = liveMode == 0 or not vwapBandsOk ? '' : '\n' + liveOutTxt + (liveDiscovery ? '   tag ' + sig_txt(liveTagBy) + 'σ (need ≤ ' + str.tostring(vwapTagTol, '#.##') + ')' : '')
     // Exhaustion is coloured by the trade it implies, not by the side price is on — past +2σ the
     // play is a SHORT, so the label goes red even though price is at the top of the range.
     color modeCol = switch
         not vwapBandsOk => color.gray
-        vwapMode == 1   => colSetupLong
-        vwapMode == -2  => colSetupLong
-        vwapMode == -1  => colSetupShort
-        vwapMode == 2   => colSetupShort
+        liveMode == 1   => colSetupLong
+        liveMode == -2  => colSetupLong
+        liveMode == -1  => colSetupShort
+        liveMode == 2   => colSetupShort
         => color.blue
     if na(vwapStatusLbl)
         vwapStatusLbl := label.new(bar_index, 50, '', style = label.style_label_left, textcolor = color.white, size = size.tiny)
@@ -766,8 +780,12 @@ plot(rsiVwapLower2, 'VWAP −2σ (RSI space)', color.new(colVwapLower, 40), line
 [vwapHr, _vwapMin] = utils.current_hour_and_minute()
 vwapQuiet = vwapHr >= 21 or vwapHr < 5
 
+// On an index chart the VWAP regime is the MES proxy's, so its mode/setup TTS
+// duplicate the MES chart's. Mute both there (the RSI-native alerts still fire).
+proxyVwapTtsMuted = suppressProxyVwapTts and useProxy
+
 vwapModeChanged = vwapBandsOk and vwapMode != vwapMode[1]
-fireVwapMode = alertsReady and alertVwapMode and vwapModeChanged and not vwapQuiet
+fireVwapMode = alertsReady and alertVwapMode and vwapModeChanged and not vwapQuiet and not proxyVwapTtsMuted
 if fireVwapMode
     string modeMsg = switch vwapMode
         2  => 'stretched past plus 2 sigma — exhaustion, the play flips to fading back toward the plus 1 sigma band'
@@ -792,8 +810,8 @@ vwap_setup_msg(bool isLong) =>
 
 // showLong / showShort already carry the cooldown (they gate the markers too), so the alert only
 // adds its own toggle and the quiet window.
-fireSetupLong  = alertsReady and alertVwapSetup and showLong  and scoreLong  >= 2 and not vwapQuiet
-fireSetupShort = alertsReady and alertVwapSetup and showShort and scoreShort >= 2 and not vwapQuiet
+fireSetupLong  = alertsReady and alertVwapSetup and showLong  and scoreLong  >= 2 and not vwapQuiet and not proxyVwapTtsMuted
+fireSetupShort = alertsReady and alertVwapSetup and showShort and scoreShort >= 2 and not vwapQuiet and not proxyVwapTtsMuted
 
 if fireSetupLong
     lastLongBar := bar_index

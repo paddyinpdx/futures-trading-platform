@@ -48,29 +48,44 @@ async def _min_tf_rank() -> int:
     return _TF_RANK[cfg.candle_narrative_min_tf]
 
 
-def _seconds_to_next_5m_boundary(now: datetime) -> float:
-    """Seconds from `now` to the next wall-clock 5m boundary (UTC)."""
+def _next_5m_boundary(now: datetime) -> datetime:
+    """The next strictly-future wall-clock 5m boundary at or after `now` (UTC)."""
     next_minute = (now.minute // 5 + 1) * 5
     if next_minute >= 60:
-        next_boundary = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-    else:
-        next_boundary = now.replace(minute=next_minute, second=0, microsecond=0)
-    return max(1.0, (next_boundary - now).total_seconds())
+        return now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    return now.replace(minute=next_minute, second=0, microsecond=0)
+
+
+def _seconds_to_next_5m_boundary(now: datetime) -> float:
+    """Seconds from `now` to the next wall-clock 5m boundary (UTC)."""
+    return max(1.0, (_next_5m_boundary(now) - now).total_seconds())
 
 
 async def candle_close_scheduler() -> None:
-    """Fire candle-close TTS on every 5m wall-clock boundary.
+    """Fire candle-close TTS once per 5m wall-clock boundary.
 
     Sleeps directly to the next boundary instead of polling — at most
     one wake-up per 5 minutes when the toggle is off, one wake-up + one
     announce when on.
+
+    Everything (window check, alignment, message) is derived from the
+    INTENDED boundary timestamp, never the post-wake clock. asyncio.sleep
+    can return a hair early, and a raw `now` reading of 07:29:59 would both
+    mis-align (minute 29 → bare "5m" instead of "5m + 15m") and let the
+    floored 1s re-sleep fire the boundary a second time. Keying off the
+    boundary + a last-fired guard makes each boundary announce exactly once.
     """
+    last_boundary: datetime | None = None
     while True:
         try:
-            await asyncio.sleep(_seconds_to_next_5m_boundary(datetime.now(timezone.utc)))
             now = datetime.now(timezone.utc)
+            boundary = _next_5m_boundary(now)
+            await asyncio.sleep(max(1.0, (boundary - now).total_seconds()))
+            if boundary == last_boundary:
+                continue
+            last_boundary = boundary
 
-            now_pt = to_pt(now)
+            now_pt = to_pt(boundary)
             hh_mm_pt = now_pt.strftime("%H:%M")
             in_window = _ACTIVE_START <= hh_mm_pt <= _ACTIVE_END
             is_tday, _ = is_trading_day(now_pt.date(), "SPX")
@@ -79,14 +94,14 @@ async def candle_close_scheduler() -> None:
                 min_rank = await _min_tf_rank()
                 timeframes = [
                     tf
-                    for tf in aligned_candle_close_timeframes(now)
+                    for tf in aligned_candle_close_timeframes(boundary)
                     if _TF_RANK[tf.lower()] >= min_rank
                 ]
                 if timeframes:
                     message = format_candle_close_narrative_for_tts(timeframes)
                     log_debug(
                         f"Candle-close TTS: tfs={timeframes} at "
-                        f"{now.strftime('%Y-%m-%d %H:%M:%S UTC')}"
+                        f"{boundary.strftime('%Y-%m-%d %H:%M:%S UTC')}"
                     )
                     announce(message, icons="🕒")
 

@@ -52,7 +52,7 @@ from services.alerts import (
 )
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.rollover_service import adjust_alert_price, get_active_adjustment
-from utils.ticker import normalize_ticker
+from utils.ticker import PRIMARY_TICKERS, extract_message_ticker, normalize_ticker
 from schemas.notifications import INDICATOR_LEVEL_CROSS_EVENTS, event_for_source
 from services.notification_preferences import (
     push_target,
@@ -564,6 +564,14 @@ async def handle_trade_alert(
             is_p2 = bool(re.search(r"\bP2\b", message, re.IGNORECASE))
             is_p1_bypass = bool(re.search(r"\bP1!", message, re.IGNORECASE))
             is_p1 = bool(re.search(r"\bP1\b", message, re.IGNORECASE))
+
+            # Off-instrument default: a manual alert on any symbol Keryx doesn't
+            # trade (not MES/MNQ/SPX) auto-escalates to P1 so the operator never
+            # has to hand-tag off-instrument alerts. An explicit P2/P1! in the
+            # message still wins (higher priority); a bare P1 is redundant with it.
+            alert_ticker = extract_message_ticker(message)
+            if alert_ticker and alert_ticker not in PRIMARY_TICKERS and not (is_p2 or is_p1_bypass):
+                is_p1 = True
             clean_message = re.sub(r"\s*\bP1!\s*", " ", message, flags=re.IGNORECASE)
             clean_message = re.sub(
                 r"\s*\bP[12]\b\s*", " ", clean_message, flags=re.IGNORECASE
