@@ -11,6 +11,17 @@ use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="CSV Logg
 // Display options
 var input_show_background = input.bool(true, "Show Session Background", group="Display Options")
 var input_show_halfback = input.bool(true, "Show Session Halfback", group="Session Analysis")
+var input_show_weekly_levels = input.bool(true, "Show Weekly High/Low/Halfback", group="Session Analysis", tooltip="Dashed lines + labels for the current developing week's high, low, and halfback (midpoint of the two). Same thickness as the daily levels — the dashed style is what distinguishes them. Green = high, red = low, blue = halfback. Renders on all timeframes.")
+
+grp_adr = "ADR Expected Range"
+var input_show_adr_range = input.bool(true, "Show ADR Expected Range Bands", group=grp_adr, tooltip="Dashed magenta 'expected high/low' for today's session, each projected a full ADR from the developing session extreme: Exp High = today's RTH low + ADR, Exp Low = today's RTH high − ADR. Reaching a band means a full typical day's range has been travelled — an exhaustion / reversal-hunting zone, NOT a hard wall (~62% of days stay within it). ADR is the average RTH high−low, GAP-EXCLUDED, so it models the intraday range you actually trade rather than ATR (which inflates it with the overnight gap). RTH only.")
+var input_adr_length = input.int(14, "ADR Length (sessions)", minval=1, maxval=60, group=grp_adr, tooltip="Completed RTH sessions in the ADR window. 14 ≈ three trading weeks. Half-day (early-close) sessions are excluded so the average reflects full trading days. Applies to both averaging modes below.")
+var input_adr_recency_weighted = input.bool(true, "Recency-weight the ADR (EMA)", group=grp_adr, tooltip="OFF = simple average of the last N session ranges (every session counts equally). ON = EMA-shaped weighting over the same N-session window, so the most recent sessions dominate and the bands track the current volatility regime instead of lagging a fixed 14-day mean. Flip live to A/B the two — both read the same window.")
+var input_show_adr_readout = input.bool(false, "Show ADR % Consumed Readout", group=grp_adr, tooltip="Floating label with the share of the ADR already travelled today (session range ÷ ADR) and the points to each expected band. Reading it by the clock: a full band reached EARLY warns of a trend/expansion day (don't fade); ~80%+ consumed or a band reached LATE favours fades / profit-taking. The 80% and clock cues are heuristics, not hard lines.")
+var input_adr_tip_building_pct = input.float(60, "Tip state: 'building' below (% ADR)", minval=0, maxval=100, step=5, group=grp_adr, tooltip="Below this % of the ADR consumed, the ℹ️ tooltip on the Exp High/Low labels reads 'building — room left, edges not in play'.")
+var input_adr_tip_expansion_pct = input.float(130, "Tip state: 'expansion' above (% ADR)", minval=100, maxval=300, step=5, group=grp_adr, tooltip="Above this % of the ADR consumed, the ℹ️ tooltip flips to 'expansion / trend day — do not fade', at any time of day.")
+var input_adr_tip_spent_pct = input.float(90, "Tip state: 'late & spent' at/above (% ADR)", minval=0, maxval=200, step=5, group=grp_adr, tooltip="At/after the 'late begins' hour below, once this % of the ADR is consumed the tooltip reads 'late & spent — fades higher quality, take profits'.")
+var input_adr_tip_late_hour = input.int(12, "Tip state: 'late' begins (PT hour)", minval=6, maxval=13, group=grp_adr, tooltip="PT hour at/after which the session counts as 'late' for the tooltip state (RTH closes 13:00 PT).")
 var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group="Session Analysis", tooltip ="The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
 var input_show_avoid_trading_period = input.bool(false, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
@@ -62,7 +73,7 @@ _is_nasdaq = syminfo.root == "MNQ" or syminfo.root == "NQ"
 FADE_TGT_SHORT = _is_nasdaq ? 0.5 : 0.6 // ×IB, fade a failed IB high (short)
 FADE_TGT_LONG = _is_nasdaq ? 0.55 : 0.7 // ×IB, fade a failed IB low (long)
 HOLD_BASE_PCT = _is_nasdaq ? 18 : 21 // % of IB-edge commits that HOLD (trend) rather than fail
-FADE_LINE_COL = #e040fb // fade target line — bright magenta, a distinct hue from the green/red trend targets
+FADE_LINE_COL = color.orange // fade target line — IB-orange (matches the IB high/low lines + the "IB Fade" label prefix) so it reads as an IB-cockpit element; was magenta, which clashed with the fuchsia ADR bands
 // Both-edges-swept ("double-sided") study, scripts/analysis/ib_double_sided_failed_breakout.py:
 // after a first-leg false breakout, the OPPOSITE edge commits only ~26% MES / 18% MNQ; of
 // those it HOLDS (range→trend flip) only ~1/3, else FAILS again (full rotation ~70%). When it
@@ -156,6 +167,48 @@ create_session_box(int _left_bar_index, float _top_price, int _right_bar_index, 
 create_historical_high_low_line(float price, int _bar_index, color _color, int line_width) => line.new(x1 = _bar_index, y1 = price, x2 = bar_index + 23, y2 = price, color = _color, width = line_width, style = line.style_dotted)
 create_historical_high_low_label(float price, string _text, color _color) => label.new(bar_index + 23, price, _text, style=label.style_label_left, color=color.new(_color, 70), textcolor=color.black, size=size.small, text_formatting = text.format_bold)
 calculate_halfback(float _high, float _low) => _high - ((_high - _low) / 2)
+
+// ADR from the stored session ranges (index 0 = newest). Simple = flat mean; recency-
+// weighted = EMA-shaped weights (1-alpha)^i, alpha=2/(len+1), so the newest sessions
+// dominate and the value tracks the current volatility regime instead of lagging it.
+// Both read the SAME windowed array, so flipping the mode re-computes live.
+f_adr_value(array<float> _ranges, bool _weighted, int _len) =>
+    n = array.size(_ranges)
+    float result = na
+    if n > 0
+        if not _weighted
+            result := array.avg(_ranges)
+        else
+            alpha = 2.0 / (_len + 1)
+            float vsum = 0.0
+            float wsum = 0.0
+            for i = 0 to n - 1
+                w = math.pow(1 - alpha, i)
+                vsum += array.get(_ranges, i) * w
+                wsum += w
+            result := wsum > 0 ? vsum / wsum : na
+    result
+
+// ℹ️ tooltip for an ADR band, keyed to the live day-state (1 building / 2 typical /
+// 3 broken-decision / 4 expansion / 5 late-&-spent). _is_high picks the side wording;
+// _broke_this = price is beyond THIS edge in the move's direction (drives the state-3
+// fade-vs-accept copy vs the opposite edge's reversion-target copy).
+f_adr_tip(bool _is_high, int _state, float _pct, string _tstr, bool _broke_this) =>
+    edge = _is_high ? "Expected HIGH — one ADR above today's session low." : "Expected LOW — one ADR below today's session high."
+    head = edge + "\nADR used: " + str.tostring(_pct, "#") + "% · " + _tstr + "\n\n"
+    edge_word = _is_high ? "high" : "low"
+    entry_word = _is_high ? "short" : "long"
+    target_word = _is_high ? "the pulled-up Exp Low" : "the pulled-down Exp High"
+    accept_word = _is_high ? "above" : "below"
+    stop_word = _is_high ? "a reclaim back over the session high" : "a reclaim back under the session low"
+    body = switch _state
+        1 => "🟢 Building — only a fraction of a typical range used. Plenty of room; this edge isn't in play yet. Trade your key levels normally — ADR gives no exhaustion edge here."
+        2 => "🟡 At typical range — the day has travelled about a normal range and this edge is the exhaustion watch. Fade it ONLY if it lands on a real level (prior RTH H/L, VWAP σ, prior-day) AND your reversal trigger fires. Still midday, so expansion is possible — weight the clock."
+        3 => _broke_this ? "🟠 Price has EXCEEDED the expected " + edge_word + " — decision point. A fail back + your reversal structure = " + entry_word + " toward VWAP / " + target_word + " / the session midpoint. If price ACCEPTS " + accept_word + " and holds, it's an expansion day — don't fade; stop is " + stop_word + "." : "🟠 Range broke on the other side — this edge is now your reversion target if the move fails and mean-reverts a full ADR. Pair it with VWAP and the session midpoint as fade targets."
+        4 => "🔴 Expansion / trend day — range well beyond typical and the bands have inverted. A break here is continuation, not exhaustion. Do NOT fade; stand aside or trade with the trend."
+        5 => "🔵 Late session, range mostly spent — the day's high/low are probably set. Fades at this edge are higher-quality now; favour mean-reversion / take profits, don't chase continuation."
+        => ""
+    head + body
 // IB-Related Forecast alert payload — wire-ready for Keryx (source token IBFX; LABEL spoken
 // verbatim). tvid built inline (yyMMddHHmm of the confirm bar's close) to avoid a util bump.
 cockpit_payload(string dir, string lbl, float price) => "IBFX|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(math.round_to_mintick(price))
@@ -264,6 +317,16 @@ type SessionHighLow
 
 var rth = SessionBox.new()
 var array<SessionHighLow> rth_history = array.new<SessionHighLow>()
+
+// Completed full-session RTH ranges (high−low, gap-excluded), most-recent first, capped
+// at input_adr_length — the ADR source. Kept separate from rth_history, which is capped
+// at the handful of sessions whose lines/labels are drawn (too few for a 14-day ADR).
+var array<float> adr_ranges = array.new<float>()
+
+// RTH sessions completed since this week's open — gates the weekly high/low/HB lines until
+// 2 sessions of range have formed (Tuesday's RTH close on a normal week; later if Monday is
+// a holiday, since it counts real sessions, not the calendar day). Reset at the weekly bar.
+var int rth_sessions_this_week = 0
 
 // Cluster-zone history — a separate, longer record than rth_history (which is capped at
 // the handful of sessions whose lines/labels get drawn). Index 0 = most recent session.
@@ -588,6 +651,10 @@ if sb_end_rth
     rth.close_final := sbr_close
     rth.full_final := sb_full_session
 
+    // Count every completed RTH session (incl. half-days — the weekly gate wants 2 sessions
+    // of range, not 2 full ones). Reset happens at the weekly-bar change below.
+    rth_sessions_this_week += 1
+
     ib.high_final := ib.high_curr
     ib.low_final := ib.low_curr
     ib.hb_final := ib.hb_curr
@@ -609,6 +676,13 @@ if sb_end_rth
         line.delete(oldest_high_low.line_low)
         label.delete(oldest_high_low.label_high)
         label.delete(oldest_high_low.label_low)
+
+    // ADR source: record this session's gap-excluded range. Full sessions only — a
+    // half-day's ~half range would drag the average below a typical trading day.
+    if sb_full_session and not na(rth.high_final) and not na(rth.low_final)
+        array.unshift(adr_ranges, rth.high_final - rth.low_final)
+        while array.size(adr_ranges) > input_adr_length
+            array.pop(adr_ranges)
 
 // The ext session is a chart-bar concern (its box and background follow chart bars), so it
 // still opens on new_ext — only the RTH/IB freeze above moved to the sub-bar boundary.
@@ -903,6 +977,162 @@ plot(ib.high_final, "Prev IB High", color = color.orange, display = display.data
 plot(ib.low_final, "Prev IB Low", color = color.orange, display = display.data_window)
 plot(ib.hb_final, "Prev IB HB", color = color.orange, display = display.data_window)
 
+// ============================================================================
+// WEEKLY HIGH / LOW / HALFBACK — dashed reference lines for the current developing
+// week. lookahead_on gives the live weekly extremes on any intraday/daily chart
+// (high/low are cumulative, so no future leak). Same width as the daily levels
+// (2); the dashed style is what tells them apart. For the PRIOR completed week
+// instead, take the [1] of these securities.
+// ============================================================================
+[week_high, week_low] = request.security(syminfo.tickerid, "W", [high, low], lookahead = barmerge.lookahead_on)
+week_hb = calculate_halfback(week_high, week_low)
+
+// Anchor the dashed lines at the week's open bar so they span the developing week (then
+// extend right), and reset the weekly session counter — both here, ABOVE the coincidence
+// flags and draw gate, so they read the post-reset counter on the week-open bar. Anchored
+// by TIMESTAMP (xloc.bar_time), not bar_index: by late in the week the week-open bar is
+// ~1300+ 5m bars back, past the drawing historical-buffer limit (small in replay), and a
+// bar_index-anchored line throws "historical offset beyond buffer limit". bar_time has no
+// such cap — same idiom the cluster zones use.
+var int week_anchor_time = time
+if timeframe.change("W")
+    week_anchor_time := time
+    rth_sessions_this_week := 0
+// Weekly levels stay hidden until 2 RTH sessions of range have formed this week (Tuesday's
+// close on a normal week). Gates both the standalone lines and the "& Weekly …" label merge.
+week_ready = input_show_weekly_levels and rth_sessions_this_week >= 2
+
+// A weekly level that sits exactly on a daily level (prev RTH or prev IB high/low/
+// halfback) is collapsed onto that level's label ("… & Weekly High") rather than drawn
+// as its own overlapping dashed line + stacked label — the same treatment the IB levels
+// already get when they share a price with prev RTH. RTH wins over IB when a weekly
+// level lands on both. Same exact-match test the IB↔RTH collapse uses.
+week_high_on_rth = week_ready and not na(week_high) and not na(rth[1]) and not na((rth[1]).high_final) and week_high == (rth[1]).high_final
+week_low_on_rth  = week_ready and not na(week_low)  and not na(rth[1]) and not na((rth[1]).low_final)  and week_low  == (rth[1]).low_final
+week_hb_on_rth   = week_ready and not na(week_hb)   and not na(rth[1]) and not na((rth[1]).hb_final)   and week_hb   == (rth[1]).hb_final
+week_high_on_ib  = week_ready and input_show_ib_ranges and not na(week_high) and not na(ib.high_final) and week_high == ib.high_final
+week_low_on_ib   = week_ready and input_show_ib_ranges and not na(week_low)  and not na(ib.low_final)  and week_low  == ib.low_final
+week_hb_on_ib    = week_ready and input_show_ib_ranges and not na(week_hb)   and not na(ib.hb_final)   and week_hb   == ib.hb_final
+week_high_coincides = week_high_on_rth or week_high_on_ib
+week_low_coincides  = week_low_on_rth or week_low_on_ib
+week_hb_coincides   = week_hb_on_rth or week_hb_on_ib
+
+var line week_high_line = na
+var line week_low_line = na
+var line week_hb_line = na
+var label week_high_label = na
+var label week_low_label = na
+var label week_hb_label = na
+if barstate.islast
+    if week_ready and not na(week_high) and not week_high_coincides
+        if na(week_high_line)
+            week_high_line := line.new(week_anchor_time, week_high, time, week_high, xloc = xloc.bar_time, extend = extend.right, color = high_color, width = 2, style = line.style_dashed)
+            week_high_label := utils.create_label(week_high, high_color)
+        line.set_xy1(week_high_line, week_anchor_time, week_high)
+        line.set_xy2(week_high_line, time, week_high)
+        utils.update_label(week_high_label, week_high, "Weekly High", offset = 23)
+        utils.emphasize_label(week_high_label, high_color, color.white)
+    else if not na(week_high_line)
+        line.delete(week_high_line)
+        label.delete(week_high_label)
+        week_high_line := na
+        week_high_label := na
+
+    if week_ready and not na(week_low) and not week_low_coincides
+        if na(week_low_line)
+            week_low_line := line.new(week_anchor_time, week_low, time, week_low, xloc = xloc.bar_time, extend = extend.right, color = low_color, width = 2, style = line.style_dashed)
+            week_low_label := utils.create_label(week_low, low_color)
+        line.set_xy1(week_low_line, week_anchor_time, week_low)
+        line.set_xy2(week_low_line, time, week_low)
+        utils.update_label(week_low_label, week_low, "Weekly Low", offset = 23)
+        utils.emphasize_label(week_low_label, low_color, color.white)
+    else if not na(week_low_line)
+        line.delete(week_low_line)
+        label.delete(week_low_label)
+        week_low_line := na
+        week_low_label := na
+
+    if week_ready and not na(week_hb) and not week_hb_coincides
+        if na(week_hb_line)
+            week_hb_line := line.new(week_anchor_time, week_hb, time, week_hb, xloc = xloc.bar_time, extend = extend.right, color = hb_color, width = 2, style = line.style_dashed)
+            week_hb_label := utils.create_label(week_hb, hb_color)
+        line.set_xy1(week_hb_line, week_anchor_time, week_hb)
+        line.set_xy2(week_hb_line, time, week_hb)
+        utils.update_label(week_hb_label, week_hb, "Weekly HB", offset = 23)
+        utils.emphasize_label(week_hb_label, hb_color)
+    else if not na(week_hb_line)
+        line.delete(week_hb_line)
+        label.delete(week_hb_label)
+        week_hb_line := na
+        week_hb_label := na
+
+// ============================================================================
+// ADR EXPECTED RANGE — dashed magenta "expected high/low" projected a full ADR from
+// today's developing session extreme (Exp High = RTH low + ADR, Exp Low = RTH high −
+// ADR). Reaching a band = a full typical day's range travelled → exhaustion/reversal
+// zone (a probability, ~62% of days stay within it, not a wall). ADR = gap-excluded
+// average RTH range. Magenta so it stays clear of daily green/red/blue, weekly (dashed
+// same colors), IB (orange), and the gap fib (gray). RTH only.
+// ============================================================================
+var color adr_color = color.new(color.fuchsia, 0)
+adr_val = f_adr_value(adr_ranges, input_adr_recency_weighted, input_adr_length)
+adr_exp_high = not na(adr_val) and not na(rth.low_curr)  ? rth.low_curr  + adr_val : na
+adr_exp_low  = not na(adr_val) and not na(rth.high_curr) ? rth.high_curr - adr_val : na
+
+// Live day-state for the ℹ️ tooltips: % of a typical range spent + time of day. Priority
+// expansion > late&spent > broken > typical > building (so a late, past-typical day reads
+// as "spent", and an early break of the band reads as the fade-vs-accept decision).
+adr_pct_used = not na(adr_val) and adr_val > 0 and not na(rth.high_curr) and not na(rth.low_curr) ? (rth.high_curr - rth.low_curr) / adr_val * 100 : na
+adr_up_break = not na(adr_exp_high) and close > adr_exp_high
+adr_down_break = not na(adr_exp_low) and close < adr_exp_low
+adr_state = na(adr_pct_used) ? 0 : adr_pct_used > input_adr_tip_expansion_pct ? 4 : (_hour_tz >= input_adr_tip_late_hour and adr_pct_used >= input_adr_tip_spent_pct) ? 5 : adr_pct_used >= 100 ? 3 : adr_pct_used >= input_adr_tip_building_pct ? 2 : 1
+
+var line  adr_high_line = na
+var line  adr_low_line = na
+var label adr_high_label = na
+var label adr_low_label = na
+var label adr_readout_label = na
+if barstate.islast
+    if input_show_adr_range and is_rth and not na(adr_exp_high) and not na(adr_exp_low)
+        if na(adr_high_line)
+            adr_high_line := line.new(rth.bar_index_start, adr_exp_high, bar_index, adr_exp_high, xloc = xloc.bar_index, extend = extend.right, color = adr_color, width = 2, style = line.style_dashed)
+            adr_low_line := line.new(rth.bar_index_start, adr_exp_low, bar_index, adr_exp_low, xloc = xloc.bar_index, extend = extend.right, color = adr_color, width = 2, style = line.style_dashed)
+            adr_high_label := utils.create_label(adr_exp_high, adr_color)
+            adr_low_label := utils.create_label(adr_exp_low, adr_color)
+        line.set_xy1(adr_high_line, rth.bar_index_start, adr_exp_high)
+        line.set_xy2(adr_high_line, bar_index, adr_exp_high)
+        line.set_xy1(adr_low_line, rth.bar_index_start, adr_exp_low)
+        line.set_xy2(adr_low_line, bar_index, adr_exp_low)
+        adr_tstr = str.format("{0,number,00}:{1,number,00} PT", _hour_tz, _minute_tz)
+        utils.update_label(adr_high_label, adr_exp_high, "Exp High (ADR) ℹ️", offset = 23)
+        utils.emphasize_label(adr_high_label, adr_color, color.white)
+        adr_high_label.set_tooltip(f_adr_tip(true, adr_state, adr_pct_used, adr_tstr, adr_up_break))
+        utils.update_label(adr_low_label, adr_exp_low, "Exp Low (ADR) ℹ️", offset = 23)
+        utils.emphasize_label(adr_low_label, adr_color, color.white)
+        adr_low_label.set_tooltip(f_adr_tip(false, adr_state, adr_pct_used, adr_tstr, adr_down_break))
+    else if not na(adr_high_line)
+        line.delete(adr_high_line)
+        line.delete(adr_low_line)
+        label.delete(adr_high_label)
+        label.delete(adr_low_label)
+        adr_high_line := na
+        adr_low_line := na
+        adr_high_label := na
+        adr_low_label := na
+
+    if input_show_adr_readout and is_rth and not na(adr_pct_used)
+        dist_high = adr_exp_high - close
+        dist_low = close - adr_exp_low
+        readout_txt = str.format("ADR used: {0,number,#}%\n↑ Exp High {1,number,#} pts\n↓ Exp Low {2,number,#} pts", adr_pct_used, dist_high, dist_low)
+        readout_y = (adr_exp_high + adr_exp_low) / 2
+        if na(adr_readout_label)
+            adr_readout_label := label.new(bar_index, readout_y, readout_txt, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(adr_color, 15), textcolor = color.white, size = size.small)
+        label.set_xy(adr_readout_label, bar_index + 3, readout_y)
+        label.set_text(adr_readout_label, readout_txt)
+    else if not na(adr_readout_label)
+        label.delete(adr_readout_label)
+        adr_readout_label := na
+
 if barstate.islast
     // Use var here instead of a property of a UDT to ensure the labels only get created once and then updated from then on.
     var rth_prev_open_label = utils.create_label((rth[1]).open, open_color)
@@ -935,14 +1165,14 @@ if barstate.islast
         if prev_ib_high_on_rth
             ib_prev_high_label.delete()
         else
-            utils.update_label(ib_prev_high_label, ib.high_final, "Prev IB High", offset = 23)
+            utils.update_label(ib_prev_high_label, ib.high_final, "Prev IB High" + (week_high_on_ib and not week_high_on_rth ? " & Weekly High" : ""), offset = 23)
             utils.emphasize_label(ib_prev_high_label, initial_balance_color, color.orange)
         if prev_ib_low_on_rth
             ib_prev_low_label.delete()
         else
-            utils.update_label(ib_prev_low_label, ib.low_final, "Prev IB Low", offset = 23)
+            utils.update_label(ib_prev_low_label, ib.low_final, "Prev IB Low" + (week_low_on_ib and not week_low_on_rth ? " & Weekly Low" : ""), offset = 23)
             utils.emphasize_label(ib_prev_low_label, initial_balance_color, color.orange)
-        utils.update_label(ib_prev_hb_label, ib.hb_final, "Prev IB HB", offset = 23)
+        utils.update_label(ib_prev_hb_label, ib.hb_final, "Prev IB HB" + (week_hb_on_ib and not week_hb_on_rth ? " & Weekly HB" : ""), offset = 23)
         utils.emphasize_label(ib_prev_hb_label, initial_balance_color, color.orange)
     else
         ib_prev_high_label.delete()
@@ -1150,7 +1380,7 @@ if barstate.islast
             line.set_xy2(cockpit_fade_line, bar_index, cockpit_fade_tgt)
             line.set_color(cockpit_fade_line, FADE_LINE_COL)
             label.set_xy(cockpit_fade_lbl, bar_index + 1, cockpit_fade_tgt)
-            label.set_text(cockpit_fade_lbl, (cockpit_fade_latch == -1 ? "Fade ↓ " : "Fade ↑ ") + str.tostring(math.round_to_mintick(cockpit_fade_tgt)) + " ℹ️")
+            label.set_text(cockpit_fade_lbl, (cockpit_fade_latch == -1 ? "IB Fade ↓ " : "IB Fade ↑ ") + str.tostring(math.round_to_mintick(cockpit_fade_tgt)) + " ℹ️")
             utils.emphasize_label(cockpit_fade_lbl, FADE_LINE_COL)
             label.set_tooltip(cockpit_fade_lbl, "Book the fade AT this target — it's a peak, not support/resistance (rarely holds).\nFade-of-the-fade: look for consolidation ~0930–1130, then a breakdown. Don't short the target blind — the overshoot ≈ the reversal (~coin flip). Wait for the heat to stall + a key 1m wedge break, THEN enter.\nReversal ≈ 0.5×IB → target the IB edge (~40% round-trip); typically peaks ~11:45. MNQ has friendlier heat than MES; best leg = long after a failed IB-high fade.")
         else
@@ -1201,11 +1431,11 @@ if barstate.islast
         utils.update_label(rth_prev_close_label, (rth[1]).close_final, "Prev RTH Close", offset = 23)
     else
         rth_prev_close_label.delete()
-    utils.update_label(rth_prev_high_label, (rth[1]).high_final, prev_ib_high_on_rth ? "Prev RTH High & IB High" : "Prev RTH High", offset = 23)
+    utils.update_label(rth_prev_high_label, (rth[1]).high_final, "Prev RTH High" + (prev_ib_high_on_rth ? " & IB High" : "") + (week_high_on_rth ? " & Weekly High" : ""), offset = 23)
     utils.emphasize_label(rth_prev_high_label, high_color, prev_ib_high_on_rth ? color.orange : color.white)
-    utils.update_label(rth_prev_low_label, (rth[1]).low_final, prev_ib_low_on_rth ? "Prev RTH Low & IB Low" : "Prev RTH Low", offset = 23)
+    utils.update_label(rth_prev_low_label, (rth[1]).low_final, "Prev RTH Low" + (prev_ib_low_on_rth ? " & IB Low" : "") + (week_low_on_rth ? " & Weekly Low" : ""), offset = 23)
     utils.emphasize_label(rth_prev_low_label, low_color, prev_ib_low_on_rth ? color.orange : color.white)
-    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB", offset = 23)
+    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB" + (week_hb_on_rth ? " & Weekly HB" : ""), offset = 23)
     utils.emphasize_label(rth_prev_hb_label, hb_color)
     if not is_htf_chart
         utils.update_label(rth_prev_settlement_label, (rth[1]).settlement, "Prev Settlement", offset = 23)
@@ -1249,11 +1479,14 @@ if barstate.islast
 
     // Gap 50% midline for the most recent unfilled gap — the price halfway between the
     // gap's open and its fill target. Anchored at the gap's origin bar, extending right
-    // at width 2, with a gray/black label offset to the right, one size larger. Driven by
+    // at width 2, with a gray/black label offset to the right. Driven by
     // the "Show Most Recent Gap Fib Label" toggle; rendered on all timeframes (including
     // 1H+) and across sessions until the gap fills or the toggle is turned off.
-    var gap_fib_50_label = utils.create_label(na, color.gray)
-    var gap_fib_50_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, extend = extend.right, color = color.gray, width = 2)
+    // Created on demand and deleted when idle, so the next gap redraws from scratch —
+    // the previous shape parked the label with .delete() but the line with na coords,
+    // and a .delete()d label ID is inert, so the fib label never returned after a fill.
+    var label gap_fib_50_label = na
+    var line gap_fib_50_line = na
 
     most_recent_gap_unfilled = array.size(gapFilled) > 0 and not array.get(gapFilled, 0)
     if input_show_gap_fib and most_recent_gap_unfilled
@@ -1268,17 +1501,40 @@ if barstate.islast
 
         gap_fib_tooltip = "Gap Rules:\n1. No early correction = go with the gap (continuation likely).\n2. Big gaps often don't fill day 1, or fill only partially.\n3. After a fill, if value can't at least overlap prior range, odds rise for a late-day move in the gap direction.\n4. Monitor mid-morning gap acceptance, POC location, etc.; expect continuation if acceptance is evident."
 
+        // sb_new_rth fires off the SUB-BAR open (see the gap-detection block), so on the
+        // bar that records the gap, gap_origin_bar == bar_index. Anchoring x2 at a raw
+        // bar_index would then collapse the line to a single point, and an extend.right
+        // point has no slope to extend along — TV resolves that as a vertical line. The
+        // +1 floor keeps x1 != x2, so the line can only ever extend horizontally. On 1H
+        // that collapse lasts the full hour the origin bar takes to close, which is why
+        // this reads as a permanent line rather than a flicker.
+        gap_fib_right = math.max(bar_index, gap_origin_bar + 1)
+        // Clamp the LEFT anchor into the drawing historical-buffer window: an unfilled gap
+        // never expires, so its origin bar can sit past the buffer limit (small in replay)
+        // and a bar_index-anchored line throws "historical offset beyond buffer limit". The
+        // line is a horizontal level extending right, so the leftward span is cosmetic — 480
+        // bars back is well inside any buffer and still >= gap_origin_bar on the origin bar.
+        gap_fib_left = math.max(gap_origin_bar, bar_index - 480)
+
+        if na(gap_fib_50_label)
+            gap_fib_50_label := utils.create_label(fib_gap_50, color.gray)
+        if na(gap_fib_50_line)
+            gap_fib_50_line := line.new(gap_fib_left, fib_gap_50, gap_fib_right, fib_gap_50, xloc = xloc.bar_index, extend = extend.right, color = color.gray, width = 2)
+
         utils.update_label(gap_fib_50_label, fib_gap_50, gap_pct_str + "% Gap - Retrace 50%", offset = 23)
         utils.emphasize_label(gap_fib_50_label, color.new(color.gray, 30), color.black)
-        gap_fib_50_label.set_size(size.normal)
+        gap_fib_50_label.set_size(size.small)
         gap_fib_50_label.set_tooltip(gap_fib_tooltip)
 
-        line.set_xy1(gap_fib_50_line, gap_origin_bar, fib_gap_50)
-        line.set_xy2(gap_fib_50_line, bar_index, fib_gap_50)
+        line.set_xy1(gap_fib_50_line, gap_fib_left, fib_gap_50)
+        line.set_xy2(gap_fib_50_line, gap_fib_right, fib_gap_50)
     else
-        gap_fib_50_label.delete()
-        line.set_y1(gap_fib_50_line, na)
-        line.set_y2(gap_fib_50_line, na)
+        // delete(), not na coords: the label/line are recreated on demand above, so the
+        // next gap still draws — and nothing is left parked on the chart in between.
+        label.delete(gap_fib_50_label)
+        line.delete(gap_fib_50_line)
+        gap_fib_50_label := na
+        gap_fib_50_line := na
 
     if array.size(rth_history) > 0 and not is_htf_chart
         for i = 0 to math.min(array.size(rth_history) - 1, input_rth_high_lows_to_show - 1)

@@ -25,6 +25,7 @@ var color_poly_1d_vwap_lower3 = color.new(color_poly_1d_vwap_lower, 60)
 // ±1σ lines render as blue dots (own color so the green/red ±1σ labels are unaffected).
 var color_poly_1d_vwap_dev1 = color.new(color.blue, 0)
 var color_poly_1d_alternate_vwap = color.new(color.black, 50)
+var color_poly_1d_alternate_vwap_dev = color.new(color.gray, 20)
 var color_poly_weekly_vwap = color.teal
 var color_poly_weekly_vwap_dev = color.new(color.teal, 40)
 var color_poly_monthly_vwap = color.purple
@@ -44,6 +45,8 @@ var poly_1d_vwap_stdev_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_w
 var poly_1d_vwap_stdev_lower2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_lower2, lines_buffer_size = poly_buffer_size)
 var poly_1d_vwap_stdev_lower3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap_lower3, lines_buffer_size = poly_buffer_size)
 var poly_1d_alternate_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_alternate_vwap, lines_buffer_size = poly_buffer_size)
+var poly_1d_alternate_vwap_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_alternate_vwap_dev, line_style = line.style_dotted, lines_buffer_size = poly_buffer_size)
+var poly_1d_alternate_vwap_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_alternate_vwap_dev, line_style = line.style_dotted, lines_buffer_size = poly_buffer_size)
 var poly_weekly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
 var poly_weekly_vwap_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
 var poly_weekly_vwap_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
@@ -51,6 +54,7 @@ var poly_weekly_vwap_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_wid
 var input_1d_vwap_anchor_hour = input.int(21, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
 var input_1d_alternate_vwap_anchor_hour = input.int(15, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
 var input_show_1d_alternate_vwap = input.bool(true, title = "Show 1D Alternate VWAP")
+var input_show_1d_alternate_vwap_deviation_lines = input.bool(true, title = "Show Alt 1D VWAP Standard Deviation Lines", tooltip = "Gray dotted ±1σ lines around the alternate daily VWAP, using the same Std Dev Mult #1 as the main daily VWAP. No band fill, no labels. Requires the alternate VWAP itself to be shown.")
 var input_show_1d_vwap_deviation_lines = input.bool(true, title = "Show Main 1D VWAP Standard Deviation Lines")
 var input_shade_1sd_band = input.bool(true, title = "Shade ±1σ Band (blue)", tooltip = "Fill an 80% transparent blue background between the +1 and -1 standard deviation bands of the main daily VWAP.")
 var input_stdev_multiplier1 = input.float(1.0, "Daily VWAP Std Dev Mult #1")
@@ -191,6 +195,8 @@ if is_1d_vwap_reset
 
 if is_1d_alternate_vwap_reset and input_show_1d_alternate_vwap
     poly_1d_alternate_vwap.delete()
+    poly_1d_alternate_vwap_upper1.delete()
+    poly_1d_alternate_vwap_lower1.delete()
 
 if is_weekly_vwap_reset
     date_weekly_vwap := time
@@ -217,6 +223,13 @@ show_dev_labels_now = show_dev_now and not stdev_quiet_alert
 // during 21:00–00:00 PT, when the freshly-reset 21:00 daily's σ bands are too tight.
 [alt_vwap_feed, alt_upper1_feed, _alt_lower1_feed] = ta.vwap(hlc3, is_1d_alternate_vwap_reset, 1.0)
 price_1d_alternate_vwap = input_show_1d_alternate_vwap ? alt_vwap_feed : na
+
+// Alt daily VWAP σ bands (gray dotted display lines only) — same Std Dev Mults as the
+// main daily VWAP. alt_upper1_feed is the raw +1σ, so its distance to the center is 1σ.
+alt_dev_sd_1d = alt_upper1_feed - alt_vwap_feed
+price_1d_alternate_vwap_upper_dev1 = alt_vwap_feed + input_stdev_multiplier1 * alt_dev_sd_1d
+price_1d_alternate_vwap_lower_dev1 = alt_vwap_feed - input_stdev_multiplier1 * alt_dev_sd_1d
+show_alt_dev_now = input_show_1d_alternate_vwap and input_show_1d_alternate_vwap_deviation_lines
 
 [price_weekly_vwap, weekly_vwap_upper1, weekly_vwap_lower1] = ta.vwap(hlc3, is_weekly_vwap_reset, input_vwap_band_mult)
 
@@ -305,6 +318,10 @@ if not na(price_1d_vwap)
 
     if input_show_1d_alternate_vwap and show_vwap_daily
         poly_1d_alternate_vwap.push_point(chart.point.new(time, bar_index, price_1d_alternate_vwap))
+
+        if show_alt_dev_now
+            poly_1d_alternate_vwap_upper1.push_point(chart.point.new(time, bar_index, price_1d_alternate_vwap_upper_dev1))
+            poly_1d_alternate_vwap_lower1.push_point(chart.point.new(time, bar_index, price_1d_alternate_vwap_lower_dev1))
 
 // Only show weekly VWAP after day 3 of the week b/c it will often overlap with 2d VWAP (from "PB 1-3 Daily VWAP" indicator) prior to that.
 if not na(price_weekly_vwap)
@@ -415,6 +432,10 @@ if show_1d_vwap
     else
         poly_1d_alternate_vwap.delete()
         label_1d_alternate_vwap.delete()
+
+    if not show_alt_dev_now
+        poly_1d_alternate_vwap_upper1.delete()
+        poly_1d_alternate_vwap_lower1.delete()
 
     if input_show_1d_vwap_deviation_lines and d_ok
         // σ labels: styled like the main VWAP label (emphasize_label → filled bg,
