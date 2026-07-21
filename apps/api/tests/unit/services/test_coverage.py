@@ -160,29 +160,29 @@ class TestCheckCoverage:
     @pytest.mark.asyncio
     async def test_a_scheduled_feed_goes_stale_on_its_own_age(self):
         with patch("services.coverage.is_market_open", return_value=True):
-            records = await check_coverage(_repos([_obs("MES", "2DVW", 40)]))
+            records = await check_coverage(_repos([_obs("MES", "MA", 400)]))
 
-        assert _rec(records, "2DVW", "MES").status == "stale"
-        assert _rec(records, "2DVW", "MNQ").status == "never_seen"
+        assert _rec(records, "MA", "MES").status == "stale"
+        assert _rec(records, "MA", "MNQ").status == "never_seen"
 
     @pytest.mark.asyncio
     async def test_the_freshest_tf_wins_when_a_source_runs_on_two_charts(self):
-        rows = [_obs("MNQ", "RVW", 2, tf="15"), _obs("MNQ", "RVW", 90, tf="5")]
+        rows = [_obs("MNQ", "MA", 100, tf="15"), _obs("MNQ", "MA", 400, tf="5")]
         with patch("services.coverage.is_market_open", return_value=True):
             records = await check_coverage(_repos(rows))
 
-        assert _rec(records, "RVW", "MNQ").status == "ok"
+        assert _rec(records, "MA", "MNQ").status == "ok"
 
     @pytest.mark.asyncio
     async def test_an_inherited_alert_mirrors_its_scheduled_sibling(self):
-        """VWBR rides RVW: RVW stale -> VWBR stale, though VWBR itself never fired."""
+        """EMAX5 rides MA: MA stale -> EMAX5 stale, though EMAX5 itself never fired."""
         with patch("services.coverage.is_market_open", return_value=True):
-            records = await check_coverage(_repos([_obs("MNQ", "RVW", 40)]))
+            records = await check_coverage(_repos([_obs("MNQ", "MA", 400)]))
 
-        assert _rec(records, "RVW", "MNQ").status == "stale"
-        vwbr = _rec(records, "VWBR", "MNQ")
-        assert vwbr.status == "stale"
-        assert vwbr.last_seen_at is None  # its own silence is normal
+        assert _rec(records, "MA", "MNQ").status == "stale"
+        emax5 = _rec(records, "EMAX5", "MNQ")
+        assert emax5.status == "stale"
+        assert emax5.last_seen_at is None  # its own silence is normal
 
     @pytest.mark.asyncio
     async def test_a_heartbeat_alert_rides_its_indicators_ping_not_its_own_arrival(self):
@@ -209,17 +209,17 @@ class TestCheckCoverage:
 
     @pytest.mark.asyncio
     async def test_a_heartbeat_observation_never_satisfies_a_scheduled_source(self):
-        """source='HEARTBEAT' rows key on the wire token; they are not RVW arrivals."""
-        rows = [{**_obs("MNQ", "HEARTBEAT", 1, indicator="PB_RVW")}]
+        """source='HEARTBEAT' rows key on the wire token; they are not MA arrivals."""
+        rows = [{**_obs("MNQ", "HEARTBEAT", 1, indicator="PB_MA")}]
         with patch("services.coverage.is_market_open", return_value=True):
             records = await check_coverage(_repos(rows))
 
-        assert _rec(records, "RVW", "MNQ").status == "never_seen"
+        assert _rec(records, "MA", "MNQ").status == "never_seen"
 
     @pytest.mark.asyncio
     async def test_the_market_gate_suppresses_everything_when_shut(self):
         with patch("services.coverage.is_market_open", return_value=False):
-            records = await check_coverage(_repos([_obs("MES", "RVW", 10_000)]))
+            records = await check_coverage(_repos([_obs("MES", "MA", 10_000)]))
 
         assert {r.status for r in records if r.attestation != "heartbeat"} == {"feed_closed"}
 
@@ -238,11 +238,13 @@ class TestThresholds:
         kdl = next(s for s in REGISTRY if s.alert == "KDL")
         assert kdl.max_age_min is not None and kdl.max_age_min > 87.6 * 60
 
-    def test_per_bar_sources_trip_well_inside_a_session(self):
-        fast = {"RVW", "VPL", "2DVW", "RSIDIR", "TRCDIR"}
-        for spec in REGISTRY:
-            if spec.alert in fast:
-                assert spec.max_age_min is not None and spec.max_age_min <= 35, spec.alert
+    def test_the_4h_source_clears_its_own_cadence(self):
+        """moving-averages re-emits on timeframe.change('240'), so MA arrives every 4h.
+        A threshold at or under 240m would flag a perfectly healthy feed between emissions.
+        (The per-bar sources this used to cover — RVW/VPL/2DVW/RSIDIR/TRCDIR — were retired
+        2026-07-21 with the price feed.)"""
+        ma = next(s for s in REGISTRY if s.alert == "MA")
+        assert ma.max_age_min is not None and ma.max_age_min > 240
 
     def test_no_event_driven_alert_carries_a_freshness_threshold(self):
         """Event-driven alerts (heartbeat/inherited) must have no max_age — their silence

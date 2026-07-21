@@ -16,6 +16,14 @@ tts_models/  # Stored models will be ignored
 .envrc
 docker-compose.local.yml
 
+# Linode decommission artifacts (2026-07-21) — prod logs + IB Gateway config bundle
+api_prod.log.gz
+ibgw_config.tgz
+
+# Rescued prod secrets — NEVER commit
+keryx-prod-env.backup
+*.env.backup
+
 # Terraform secrets and state
 infrastructure/terraform/terraform.tfvars
 infrastructure/terraform/terraform.tfstate*

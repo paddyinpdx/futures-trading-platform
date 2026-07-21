@@ -21,17 +21,54 @@ services:
       POSTGRES_DB: keryx
     logging: *default-logging
 
+  redis:
+    image: redis:7-alpine
+    container_name: keryx-redis
+    command: redis-server --appendonly yes
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+  # Dockerfile COPYs both webhook/ and shared/, so the build context is ./apps.
+  webhook:
+    build:
+      context: ./apps
+      dockerfile: webhook/Dockerfile
+    container_name: keryx-webhook
+    ports:
+      - "127.0.0.1:8002:8001"
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - TZ=America/Los_Angeles
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
   api:
     build:
       context: ./apps/api
       dockerfile: Dockerfile
     container_name: keryx-api
     ports:
-      - "127.0.0.1:8000:8000" # Webhook (TradingView) and Internal API
+      - "127.0.0.1:8000:8000" # Internal API
       - "127.0.0.1:8001:8001" # WebSocket for audio streaming
     environment:
       - TAKER_SERVICE_PORT=8001
       - DATABASE_URL=postgresql://keryx:keryx_dev@postgres:5432/keryx
+      # Without this the alert consumer self-disables (consumers/alert_consumer.py:218)
+      # and nothing the webhook publishes ever reaches the trade engine.
+      - REDIS_URL=redis://redis:6379
       - TZ=America/Los_Angeles
       - DEBUG=false
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
@@ -60,10 +97,52 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     # --reload is safe here: local dev runs the FakeIB sim (above), so there's no
     # live trade monitoring / price polling to interrupt on code-change restarts.
     # Prod (docker-compose.prod.yml) deliberately runs without it.
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    logging: *default-logging
+
+  # Probes the webhook through its PUBLIC url, so it catches tunnel and DNS
+  # failures the containers can't see themselves — the gap that silently ate
+  # alerts after the Linode shutdown. IBKR is disabled because the FakeIB sim
+  # reports no ticker prices, so check_ibkr could never pass.
+  health:
+    build:
+      context: ./apps
+      dockerfile: health/Dockerfile
+    container_name: keryx-health
+    environment:
+      - PUSHOVER_APP_TOKEN_HEALTH=${PUSHOVER_APP_TOKEN_HEALTH}
+      - PUSHOVER_USER_KEY=${PUSHOVER_USER_KEY}
+      - WEBHOOK_PUBLIC_URL=${TUNNEL_PUBLIC_URL:-https://alerts.keryx.io}
+      - API_INTERNAL_URL=http://api:8000
+      - CHECK_INTERVAL=15
+      - FAILURE_THRESHOLD=2
+      - DISABLED_MONITORS=IBKR
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - TZ=America/Los_Angeles
+    depends_on:
+      - api
+    restart: unless-stopped
+    logging: *default-logging
+
+  # Ingress is dashboard-managed (Zero Trust → Networks → Tunnels → Public Hostnames).
+  # Only alerts.keryx.io/webhook → http://webhook:8001 should be listed; an unlisted
+  # hostname does not route at all, which is what keeps the API off the internet.
+  # Never add a hostname pointing at api:8000 — middleware/auth.py skips Cognito
+  # entirely outside KERYX_ENVIRONMENT=production, so it would be unauthenticated.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: keryx-cloudflared
+    command: tunnel --no-autoupdate --protocol http2 run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - webhook
+    restart: unless-stopped
     logging: *default-logging
 
 
@@ -73,3 +152,4 @@ networks:
 
 volumes:
   postgres_data:
+  redis_data:

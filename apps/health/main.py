@@ -29,6 +29,12 @@ CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "15"))
 FAILURE_THRESHOLD = int(os.environ.get("FAILURE_THRESHOLD", "2"))
 HTTP_TIMEOUT = 10.0
 
+# Comma-separated monitor names to skip. Local dev sets "IBKR": the FakeIB sim
+# reports no ticker prices, so check_ibkr can never pass and would alert forever.
+DISABLED_MONITORS = {
+    name.strip() for name in os.environ.get("DISABLED_MONITORS", "").split(",") if name.strip()
+}
+
 # ---------------------------------------------------------------------------
 # Types
 # ---------------------------------------------------------------------------
@@ -213,7 +219,7 @@ async def send_push(client: httpx.AsyncClient, message: str, priority: int = 0) 
 # ---------------------------------------------------------------------------
 
 # Always-on monitors: checked regardless of market status
-ALWAYS_ON_MONITORS = {
+_ALWAYS_ON = {
     "Keryx API": check_api,
     "Alerts Webhook": check_webhook,
 }
@@ -221,9 +227,12 @@ ALWAYS_ON_MONITORS = {
 # Market-hours monitors: only checked when is_market_open is true. TV-alert coverage is
 # NOT here — it uses per-(alert, ticker) dedup, not the binary per-monitor model, so it
 # runs as a dedicated notifier in the main loop.
-MARKET_HOURS_MONITORS = {
+_MARKET_HOURS = {
     "IBKR": check_ibkr,
 }
+
+ALWAYS_ON_MONITORS = {k: v for k, v in _ALWAYS_ON.items() if k not in DISABLED_MONITORS}
+MARKET_HOURS_MONITORS = {k: v for k, v in _MARKET_HOURS.items() if k not in DISABLED_MONITORS}
 
 ALL_MONITORS = {**ALWAYS_ON_MONITORS, **MARKET_HOURS_MONITORS}
 
@@ -241,7 +250,7 @@ async def get_market_open_status(client: httpx.AsyncClient) -> bool | None:
     try:
         resp = await client.get(f"{API_INTERNAL_URL}/health")
         if resp.status_code == 200:
-            return resp.json().get("is_market_open", False)
+            return bool(resp.json().get("is_market_open", False))
     except Exception:
         pass
     return None

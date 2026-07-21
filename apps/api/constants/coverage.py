@@ -76,13 +76,13 @@ class SourceSpec:
 # construction — they catch a dead feed in hours-to-days, not minutes.
 REGISTRY: Final[tuple[SourceSpec, ...]] = (
     # --- scheduled level & overlay feeds -----------------------------------------
-    SourceSpec("RVW", "Rolling VWAP", "rolling-vwap", "5", _MNQ_MES, "scheduled", 20),
-    SourceSpec("VPL", "Volume Profile", "volume-profile-hd", "5", _MNQ_MES, "scheduled", 20),
-    SourceSpec("2DVW", "2-Day VWAP", "2d-vwap", "5", _MNQ_MES, "scheduled", 20),
-    SourceSpec("RSIDIR", "Adaptive-RSI direction", "adaptive-rsi", "5", _MNQ_MES, "scheduled", 20),
-    SourceSpec(
-        "TRCDIR", "Trend-Regime direction", "trend-regime-change", "5", _MNQ_MES, "scheduled", 20
-    ),
+    # Retired 2026-07-21 with the price feed: RVW, VPL, 2DVW, RSIDIR and TRCDIR fed
+    # only price-dependent consumers (CONF, level crosses, KL-TP, qualification), so
+    # their emissions were gated off. Their specs are removed rather than left in
+    # place because a registered-but-never-arriving source is reported STALE forever
+    # and the health sidecar pushes about it on every restart. Nothing inherited from
+    # them (TRC is heartbeat-attested, not anchored to TRCDIR) EXCEPT VWBR, which
+    # rode RVW's 5m cadence and is now attested by the new PB_ROLLING_VWAP heartbeat.
     # moving-averages runs on an SPX chart too (for E21TAG), and ma_emit is not
     # futures-gated — so MA|SPX arrives every 4h and anchors E21TAG's inheritance.
     SourceSpec(
@@ -91,9 +91,6 @@ REGISTRY: Final[tuple[SourceSpec, ...]] = (
     SourceSpec("KDL", "Key Daily Levels", "key-daily-levels", "5", _MNQ_MES, "scheduled", 5760),
     # --- event-driven, riding a scheduled sibling on the same chart --------------
     SourceSpec(
-        "VWBR", "VWAP band reversal", "rolling-vwap", "5", _MNQ_MES, "inherited", inherits="RVW"
-    ),
-    SourceSpec(
         "IBFX", "IB forecast", "key-daily-levels", "5", _MNQ_MES, "inherited", inherits="KDL"
     ),
     SourceSpec(
@@ -101,6 +98,7 @@ REGISTRY: Final[tuple[SourceSpec, ...]] = (
     ),
     SourceSpec("E21TAG", "5m 21-EMA tag", "moving-averages", "5", _SPX, "inherited", inherits="MA"),
     # --- event-driven, attested by the indicator's daily heartbeat ---------------
+    SourceSpec("VWBR", "VWAP band reversal", "rolling-vwap", "5", _MNQ_MES, "heartbeat"),
     SourceSpec("FVGNEW", "New FVG zone", "fvg", "5", _MNQ_MES, "heartbeat"),
     SourceSpec("FVGREV", "FVG reversal", "fvg", "5", _MNQ_MES, "heartbeat"),
     SourceSpec("FVGCBO", "FVG compression breakout", "fvg", "5", _MNQ_MES, "heartbeat"),
@@ -144,6 +142,7 @@ _HEARTBEAT_WIRE_TOKEN: Final[dict[str, str]] = {
     "noteworthy-candles": "PB_NOTEWORTHY_CANDLES",
     "wyckoff-spring-upthrust": "PB_WYCKOFF_SPRING_UPTHRUST",
     "quasimodo": "PB_QUASIMODO",
+    "rolling-vwap": "PB_ROLLING_VWAP",
     "trend-regime-change": "PB_TREND_REGIME_CHANGE",
     "spx-0dte-reversals": "PB_SPX_0DTE_REV",
     "weighted-ad": "PB_WEIGHTED_AD",

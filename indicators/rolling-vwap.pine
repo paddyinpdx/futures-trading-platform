@@ -705,15 +705,32 @@ rvw_payload() =>
     m += "|tf:" + timeframe.period
     m
 
+// Retired 2026-07-21 with the price feed — every RVW consumer (native confluence,
+// level-cross notifications, KL-TP resolution) needs a live price stream. Default OFF.
+// The alert() below cannot simply be deleted from the chart's alert: this indicator
+// also carries VWBR and the liveness heartbeat on the same "Any alert() function call"
+// alert, so the level feed has to be gated here instead. CSV logging is deliberately
+// NOT gated — turn on "Generate CSV for Backfill" and export Pine logs to recover
+// levels for a backtest window without resuming the live feed.
+grp_keryx = "Keryx"
+emit_rvw = input.bool(false, "Emit RVW level feed to Keryx", group = grp_keryx,
+     tooltip = "Publish the 18 VWAP centerline/±1σ level names to Keryx every 5m bar close. Off since the price feed was retired — nothing consumes these live. Independent of CSV logging, which still works for backfills.")
+
 // Log every other bar on a 5m chart (~10m), every bar on other TFs — on higher TFs
 // the natural cadence already meets or exceeds 10m, so bar_index % 2 would over-thin.
 log_this_bar = is_5m_timeframe ? (bar_index % 2 == 0) : true
 if barstate.isconfirmed and not na(price_1d_vwap)
     rvwMsg = rvw_payload()
-    if is_5m_timeframe
+    if emit_rvw and is_5m_timeframe
         alert(rvwMsg, alert.freq_once_per_bar)
     if log_this_bar
         utils.log_trade_alert(use_csv_logging, "All", 0, 0, rvwMsg, time_close)
+
+// Liveness ping for the Alerts-data health indicator (PB_ROLLING_VWAP). VWBR fires
+// too rarely to attest its own liveness; it used to inherit RVW's 5m cadence, so
+// gating RVW off above left it with no signal. This restores one.
+if is_5m_timeframe
+    utils.emit_heartbeat("PB_ROLLING_VWAP")
 
 // (VWAP/σ proximity "approaching" alerts moved to Keryx's native level-cross
 // notifications — this indicator now only emits the RVW level feed above.)
