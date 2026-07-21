@@ -108,6 +108,15 @@ VWAP_REVERSAL_SOURCES = {
     "VWBR",
 }
 
+# Prior-RTH failed breakout (key-daily-levels.pine PRTHFB). Same ephemeral-advisory
+# contract as IBFX/VWBR. Was a Keryx-native PriceUpdatedEvent detector until the price
+# feed was retired 2026-07-21; ported to Pine, where the 5m bars and the prior-RTH
+# extremes are both chart-native. Mirror in apps/api/constants.
+#   PRTHFB — prior RTH high/low take-out → hold → reclaim (MES/MNQ; 5m chart)
+PRIOR_RTH_FB_SOURCES = {
+    "PRTHFB",
+}
+
 # Directional-overlay sources for the native confluence engine. NOT trade alerts
 # and NOT levels — each carries a current bull/bear/none read the engine folds into
 # a confluence grade. They carry a pipe source, so get_alert_type routes them to the
@@ -159,6 +168,7 @@ def get_alert_type(message: str) -> str:
         or source in INDICATOR_LEVEL_CROSS_SOURCES
         or source in IB_FORECAST_SOURCES
         or source in VWAP_REVERSAL_SOURCES
+        or source in PRIOR_RTH_FB_SOURCES
     ):
         return "trade"
     else:

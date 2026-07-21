@@ -107,16 +107,34 @@ VWAP_REVERSAL_SOURCES: frozenset[str] = frozenset(
     }
 )
 
+# Prior-RTH failed breakout (key-daily-levels.pine PRTHFB) — same ephemeral-advisory
+# contract as IBFX/VWBR. Was `ScenarioDetectorSubscriber`, a native PriceUpdatedEvent
+# detector, until the price feed was retired 2026-07-21; the Pine port keys off the same
+# prior-RTH extremes KDL already emits, so the level can't diverge. Unlike its siblings it
+# defaults to PUSH — it fires on a reclaim, an actionable reversal moment, not on running
+# commentary. Price often pokes out and reclaims the same level several times in a morning
+# and each is a fresh chance to take the setup, so repeats are expected (the indicator
+# rate-limits them with its own cooldown, default 30m, shared across both sides).
+# Design: plans/prthfb-pine-port.md. Mirror in apps/shared/alert_constants.py.
+PRIOR_RTH_FB_SOURCES: frozenset[str] = frozenset(
+    {
+        "PRTHFB",
+    }
+)
+
 # Ephemeral advisory forecast sources — identical wire shape (SRC|tvid|TICKER|DIR|LABEL|
 # PRICE) and identical ephemeral handling (trade-stream routed, never stored, TTS/push
 # spoken from LABEL). The parser treats the whole set the same way.
-FORECAST_ADVISORY_SOURCES: frozenset[str] = IB_FORECAST_SOURCES | VWAP_REVERSAL_SOURCES
+FORECAST_ADVISORY_SOURCES: frozenset[str] = (
+    IB_FORECAST_SOURCES | VWAP_REVERSAL_SOURCES | PRIOR_RTH_FB_SOURCES
+)
 
 # Per-source presentation for the shared forecast-advisory handler: (icon, push label).
 # A new advisory source is a one-line entry here — no new dispatch branch in handlers/alerts.py.
 FORECAST_ADVISORY_META: dict[str, tuple[str, str]] = {
     "IBFX": ("🧭", "IB forecast"),
     "VWBR": ("〰️", "VWAP reversal"),
+    "PRTHFB": ("📉", "prior-RTH failed breakout"),
 }
 
 # Directional-overlay sources for the native confluence engine. NOT trade alerts

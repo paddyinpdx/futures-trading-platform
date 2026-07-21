@@ -1804,6 +1804,153 @@ if show_table and barstate.islast
 // DATA ALERTS (silent, webhook only)
 // ============================================================================
 
+// ============================================================================
+// PRIOR-RTH FAILED BREAKOUT (PRTHFB) — bull/bear trap reversal off the prior
+// RTH high/low. Ported from Keryx's ScenarioDetectorSubscriber (deleted with the
+// price feed, 2026-07-21); the reference spec is
+// scripts/analysis/prev_rth_high_low_reclaim_failure.py. Design:
+// plans/prthfb-pine-port.md.
+//
+//   take-out (a 5m bar pokes beyond the level, with a run-in ≥ min-move from the
+//   run-start extreme) → held ≥ min-hold bars → RECLAIM (the first bar back
+//   inside, before the deadline). Fires at the reclaim — the actionable moment.
+//
+// Keys off `rth.high_final` / `rth.low_final`, which are written only at
+// `sb_end_rth` (13:00 PT), so through the morning they still hold YESTERDAY's
+// finalized extremes — the identical values the KDL webhook emits as
+// prior_rth_high / prior_rth_low. Same level, same detector, no divergence.
+//
+// Session-cumulative, not per-run: the Keryx original re-scanned every bar and
+// took first/last beyond across the WHOLE session, so two separate pokes are one
+// formation whose poke-extreme spans both. The state below reproduces that rather
+// than resetting on each return inside. One fire per side per session.
+//
+// Self-contained by design — the detector advances its own state and returns an
+// event record; drawing and alerting stay in chart scope. If this ever needs to
+// move to a standalone indicator, it lifts out whole.
+// ============================================================================
+grp_prthfb = "Prior-RTH Failed Breakout"
+input_prthfb_on = input.bool(true, "Show Prior-RTH Failed Breakout", group=grp_prthfb, tooltip="Detect a failed breakout of the PRIOR RTH high/low: price runs into the level, pokes beyond, holds, then reclaims back inside before the deadline. A bull trap at the prior high reads short; a bear trap at the prior low reads long. 5m chart only.")
+input_prthfb_tts = input.bool(true, "Send PRTHFB TTS", group=grp_prthfb, tooltip="Speak the reversal at the reclaim bar and route it to Keryx as the advisory source PRTHFB. Advisory only — never opens a trade.")
+input_prthfb_mnq_move = input.float(100.0, "Min run-in — MNQ (pts)", minval=0, step=5, group=grp_prthfb, tooltip="How far price must have travelled INTO the take-out, measured from the lowest low (or highest high) since the run-in start. Filters a level that price was already sitting on. Backtest-decided: 100 MNQ.")
+input_prthfb_mes_move = input.float(25.0, "Min run-in — MES/other (pts)", minval=0, step=1, group=grp_prthfb, tooltip="Same gate for MES and any non-MNQ symbol. Backtest-decided: 25 MES.")
+input_prthfb_run_start = input.int(330, "Run-in start (PT min)", minval=0, maxval=780, step=5, group=grp_prthfb, tooltip="Minute-of-day the run-in is measured from. 330 = 05:30 PT, which counts a pre-market leg into the level.")
+input_prthfb_hold = input.int(1, "Min hold bars", minval=1, group=grp_prthfb, tooltip="How many 5m bars must print beyond the level before a reclaim counts as a failed breakout. 1 = a single sweep qualifies.")
+input_prthfb_split = input.int(540, "Reclaim deadline (PT min)", minval=390, maxval=780, step=5, group=grp_prthfb, tooltip="The take-out and the reclaim must both complete before this minute. 540 = 09:00 PT — widened from 08:00 to catch late-forming morning traps.")
+input_prthfb_buffer = input.float(0.0, "Break buffer (pts)", minval=0, step=0.25, group=grp_prthfb, tooltip="Hysteresis a bar must clear to count as beyond the level. 0 = any poke past it counts.")
+input_prthfb_wick = input.bool(true, "Take-out on wick", group=grp_prthfb, tooltip="On = a wick beyond the level counts as the take-out (the permissive superset — catches both a pure sweep and a close-beyond-then-reclaim). Off = only a CLOSE beyond counts.")
+input_prthfb_cooldown = input.int(30, "Re-fire cooldown (min)", minval=0, step=5, group=grp_prthfb, tooltip="Price often pokes out and reclaims the same level several times in a morning; each reclaim is a fresh chance to take the setup, so each one alerts. This is the minimum gap between fires. Shared across BOTH sides — a high-side fire also holds off the low side, matching the detector this was ported from. 0 = alert on every reclaim.")
+
+type PrthfbSide
+    bool  seen      = false  // first beyond bar of the session has printed
+    int   count     = 0      // cumulative beyond bars this session
+    float pokeExt   = na     // extreme reached from the first beyond bar onward
+    float runExt    = na     // run-in extreme, frozen at the first beyond bar
+    int   takeOut   = 0      // minute-of-day of the first beyond bar
+    int   takeOutBar = 0     // bar_index of it, so the drawn line spans the real span
+    bool  wasBeyond = false  // previous bar's beyond state, for the reclaim edge
+
+type PrthfbEvent
+    bool  fired   = false
+    bool  isHigh  = false
+    float level   = na
+    float runPts  = na
+    int   held    = 0
+
+// Same wire shape as the IB cockpit's IBFX advisory, different source token — the
+// Keryx forecast-advisory handler parses both identically.
+prthfb_payload(string dir, string lbl, float price) => "PRTHFB|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(math.round_to_mintick(price))
+
+// Pure-ish detector: advances `s` and returns what happened on this bar. No drawing,
+// no alert() — those belong to the caller so this stays liftable.
+prthfb_step(s, lvl, isHigh, runExtNow, minMove, mins) =>
+    ev = PrthfbEvent.new()
+    if not na(lvl)
+        buf = input_prthfb_buffer
+        beyond = input_prthfb_wick ? (isHigh ? high > lvl + buf : low < lvl - buf) : (isHigh ? close > lvl + buf : close < lvl - buf)
+        if beyond and not s.seen
+            s.seen := true
+            s.runExt := runExtNow  // freeze the run-in extreme at the take-out
+            s.takeOut := mins
+            s.takeOutBar := bar_index
+            s.pokeExt := isHigh ? high : low
+        // Poke extreme spans EVERY bar from the take-out through the reclaim, beyond
+        // or not — the original took max(b.h)/min(b.l) over rth[first : loss+1]. In
+        // wick mode an inside bar can't move it (its high is under the level by
+        // definition), but in CLOSE mode a bar can spike past the level and close
+        // back inside, and that spike is part of the run. Updating only on beyond
+        // bars silently under-measured the run and suppressed valid fires.
+        if s.seen
+            s.pokeExt := isHigh ? math.max(s.pokeExt, high) : math.min(s.pokeExt, low)
+        if beyond
+            s.count += 1
+        // Fire on the beyond→inside EDGE only. Price commonly pokes out and reclaims
+        // the same level several times in a morning and the original treated each
+        // reclaim as its own formation (distinct signature, gated by the cooldown) —
+        // so each is a fresh chance to take the setup. Firing on every inside bar
+        // instead would alert continuously while price sat quietly below the level.
+        else if s.seen and s.wasBeyond and s.count >= input_prthfb_hold
+            run = isHigh ? s.pokeExt - s.runExt : s.runExt - s.pokeExt
+            if run >= minMove
+                ev.fired := true
+                ev.isHigh := isHigh
+                ev.level := lvl
+                ev.runPts := run
+                ev.held := s.count
+        s.wasBeyond := beyond
+    ev
+
+var PrthfbSide prthfbHi = PrthfbSide.new()
+var PrthfbSide prthfbLo = PrthfbSide.new()
+var float prthfbRunLow = na   // running min low since the run-in start
+var float prthfbRunHigh = na  // running max high since the run-in start
+var int prthfbDay = na
+var int prthfbLastFire = na   // minute-of-day of the last fire, EITHER side (the
+                              // original's cooldown was per-ticker, not per-side)
+
+prthfb_live = input_prthfb_on and timeframe.in_seconds() == 300
+if prthfb_live and barstate.isconfirmed
+    _pm = hour(time, time_zone) * 60 + minute(time, time_zone)
+    _d = dayofmonth(time, time_zone)
+    if _d != nz(prthfbDay, -1)
+        prthfbDay := _d
+        prthfbHi := PrthfbSide.new()
+        prthfbLo := PrthfbSide.new()
+        prthfbRunLow := na
+        prthfbRunHigh := na
+        prthfbLastFire := na
+
+    // Run-in extremes span the pre-market leg AND the RTH bars before the take-out,
+    // which is what min(base, pre_ext) collapsed to in the original.
+    if _pm >= input_prthfb_run_start and _pm < input_prthfb_split
+        prthfbRunLow := na(prthfbRunLow) ? low : math.min(prthfbRunLow, low)
+        prthfbRunHigh := na(prthfbRunHigh) ? high : math.max(prthfbRunHigh, high)
+
+    if _pm >= RTH_OPEN_MIN and _pm < input_prthfb_split
+        _mv = str.contains(syminfo.ticker, "MNQ") ? input_prthfb_mnq_move : input_prthfb_mes_move
+        evHi = prthfb_step(prthfbHi, rth.high_final, true, prthfbRunLow, _mv, _pm)
+        evLo = prthfb_step(prthfbLo, rth.low_final, false, prthfbRunHigh, _mv, _pm)
+
+        for ev in array.from(evHi, evLo)
+            // Cooldown lives here, not in the detector: the detector reports every
+            // qualifying reclaim, the caller decides which are worth announcing.
+            if ev.fired and (na(prthfbLastFire) or _pm - prthfbLastFire >= input_prthfb_cooldown)
+                prthfbLastFire := _pm
+                _tko = ev.isHigh ? prthfbHi.takeOut : prthfbLo.takeOut
+                _tkoBar = ev.isHigh ? prthfbHi.takeOutBar : prthfbLo.takeOutBar
+                _side = ev.isHigh ? "high" : "low"
+                _dir = ev.isHigh ? "bearish" : "bullish"
+                _word = ev.isHigh ? "short" : "long"
+                _run = str.tostring(math.round(ev.runPts))
+                _lbl = "failed " + _side + " breakout, " + _word + " reversal at " + str.tostring(math.round_to_mintick(ev.level)) + ", run " + _run + " points"
+                label.new(bar_index, ev.isHigh ? high : low, "PRTHFB " + str.upper(_word) + "\n" + _run + "p run · " + str.tostring(ev.held) + " bar" + (ev.held == 1 ? "" : "s"),
+                     style = ev.isHigh ? label.style_label_down : label.style_label_up,
+                     color = color.new(ev.isHigh ? color.red : color.green, 25), textcolor = color.white, size = size.small,
+                     tooltip = "Prior RTH " + _side + " " + str.tostring(math.round_to_mintick(ev.level)) + " taken out at " + str.format("{0,number,00}:{1,number,00}", math.floor(_tko / 60), _tko % 60) + ", held " + str.tostring(ev.held) + " bar(s), reclaimed here. Run-in " + _run + " pts (min " + str.tostring(_mv) + ").")
+                line.new(_tkoBar, ev.level, bar_index, ev.level, color = ev.isHigh ? color.red : color.green, width = 2, style = line.style_dotted)
+                if input_prthfb_tts
+                    alert(prthfb_payload(_dir, _lbl, ev.level), alert.freq_once_per_bar)
+
 // Historical replay sets rthLevelsSent/onLevelsSent on the last qualifying
 // historical bar, blocking the first live alert until tomorrow's new_rth reset.
 // Clear them once on the historical→realtime transition so live bars get a

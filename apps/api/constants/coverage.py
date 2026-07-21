@@ -94,6 +94,15 @@ REGISTRY: Final[tuple[SourceSpec, ...]] = (
         "IBFX", "IB forecast", "key-daily-levels", "5", _MNQ_MES, "inherited", inherits="KDL"
     ),
     SourceSpec(
+        "PRTHFB",
+        "Prior-RTH failed breakout",
+        "key-daily-levels",
+        "5",
+        _MNQ_MES,
+        "inherited",
+        inherits="KDL",
+    ),
+    SourceSpec(
         "EMAX5", "5m 8/21 EMA cross", "moving-averages", "5", _MNQ_MES, "inherited", inherits="MA"
     ),
     SourceSpec("E21TAG", "5m 21-EMA tag", "moving-averages", "5", _SPX, "inherited", inherits="MA"),

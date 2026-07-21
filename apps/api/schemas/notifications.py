@@ -292,6 +292,11 @@ EVENT_DEFAULTS: dict[str, EventNotify] = {
     "trade_alerts.conf": _TTS_ONLY,  # confluence advisory (push_mode was Off)
     "trade_alerts.ibfx": _TTS_ONLY,  # IB-Related Forecast (ephemeral, never stored)
     "trade_alerts.vwbr": _TTS_ONLY,  # VWAP band reversal (ephemeral, never stored)
+    # Prior-RTH failed breakout, ported to key-daily-levels.pine 2026-07-21. Pushes
+    # (unlike its TTS-only IBFX/VWBR siblings) because the native detector it replaced
+    # did, and it fires only on a reclaim — an actionable moment, not commentary. The
+    # indicator's own cooldown rate-limits repeats on the same level.
+    "trade_alerts.prthfb": _ON,
     "trade_alerts.manual": _ON,  # P1/P1!/P2 payload tokens override this toggle + priority
     # Native scenario detectors (advisory only, fire at the setup's actionable moment).
     # Same default as the Confluence advisory (TTS-only) — surfaced as "Native Alerts".
