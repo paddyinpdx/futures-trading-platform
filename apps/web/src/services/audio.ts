@@ -20,21 +20,41 @@ export class AudioService {
   private dedupeWindow = 5000 // 5 seconds
   private currentSource: AudioBufferSourceNode | null = null
 
+  /**
+   * Safe to call repeatedly. The mount-time call cannot start a context —
+   * autoplay policy gives it state 'suspended', and only a resume() running
+   * inside a real user gesture flips it to 'running'. A suspended context
+   * accepts decodeAudioData and start() and plays nothing, so `enabled` alone
+   * never means audible; isRunning() is what the UI must trust.
+   */
   async enable() {
-    if (this.enabled) return
-
     try {
-      this.context = new AudioContext()
+      if (!this.context) {
+        this.context = new AudioContext()
+      }
+      if (this.context.state === 'suspended') {
+        await this.context.resume()
+      }
       this.enabled = true
-      log('Audio enabled')
+      log(`Audio enabled (context: ${this.context.state})`)
     } catch (error) {
       console.error('[Audio] Failed to enable:', error)
     }
   }
 
+  /** Enabled AND actually able to make sound — see enable(). */
+  isRunning(): boolean {
+    return this.enabled && this.context?.state === 'running'
+  }
+
   disable() {
     if (this.context) {
-      this.context.close()
+      // close() on an already-closed context throws InvalidStateError, which would
+      // escape handleDisable and abort the rest of the tear-down — leaving `enabled`
+      // true and audio still playing.
+      if (this.context.state !== 'closed') {
+        this.context.close().catch(() => {/* already closing */})
+      }
       this.context = null
     }
     this.enabled = false

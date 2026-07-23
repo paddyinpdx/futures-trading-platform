@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500, max_lines_count=500)
 
-import paddyinpdx/PBUtilsLib/114 as utils
+import paddyinpdx/PBUtilsLib/115 as utils
 
 
 // CSV Logging
@@ -43,7 +43,7 @@ var input_show_cluster_zones = input.bool(true, "Show RTH Cluster Zones", group=
 var input_cluster_lookback = input.int(30, "Lookback (RTH sessions)", minval=5, maxval=250, group=grp_clusters, tooltip="How many finished RTH sessions to pool highs/lows from. Only sessions present in the chart's loaded history count — on a 5m chart TradingView may not load a full 60 sessions.")
 var input_cluster_band_pct = input.float(17, "Max cluster width (% of median RTH range)", minval=1, maxval=100, step=0.5, group=grp_clusters, tooltip="The widest a cluster may grow — no two levels in a zone sit further apart than this. Expressed as a share of this instrument's OWN median RTH session range (computed live over the lookback), so one setting works on MES, MNQ and SPX alike. Width only ever CAPS a cluster — it can never create one. If a zone you expect isn't drawing, it's the gap below, not this.")
 var input_cluster_link_pct = input.float(7.5, "Max gap within cluster (% of median RTH range)", minval=0.25, maxval=50, step=0.25, group=grp_clusters, tooltip="How far apart two ADJACENT levels may sit and still belong to the same cluster. This is the dial that BUILDS a zone: raise it to merge nearby shelves into one, lower it to split them apart. Also a share of the median RTH range — MES and MNQ both tune to roughly 7-8% despite their point values differing ~7x, which is exactly why a fixed points value (or a fixed multiplier between instruments) can't work.")
-var input_cluster_min_touches = input.int(3, "Min sessions touching", minval=2, maxval=50, group=grp_clusters, tooltip="How many separate RTH sessions must have put a high or low into the cluster before it's drawn. The touches don't have to be consecutive or recent — three reactions spread across two months is still a shelf. This is the only strength gate, so it's the dial that decides how busy the chart gets.")
+var input_cluster_min_touches = input.int(4, "Min sessions touching", minval=2, maxval=50, group=grp_clusters, tooltip="How many separate RTH sessions must have put a high or low into the cluster before it's drawn. The touches don't have to be consecutive or recent — three reactions spread across two months is still a shelf. This is the only strength gate, so it's the dial that decides how busy the chart gets.")
 var input_cluster_max_zones = input.int(10, "Max zones to show", minval=1, maxval=30, group=grp_clusters, tooltip="Cap on how many clusters are drawn, strongest (most touching sessions) first. A cluster zone never 'fills' or expires the way a gap does — it stays as long as the lookback window still supports it — so this cap is what keeps the chart readable. Kept zones never overlap, so one shelf yields one box rather than a smear from adjacent starting points.")
 var input_cluster_debug = input.bool(false, "Show cluster member levels", group=grp_clusters, tooltip="Draw a dotted line at every RTH high/low that anchors a zone. The zone's top and bottom borders ARE member levels, so each border should sit exactly on one of these lines — if a border floats free of them, the levels feeding the cluster are wrong. The anchoring session is often far to the left and has no Prev RTH line of its own, which is why a border can look unanchored on screen.")
 
@@ -1470,11 +1470,11 @@ if barstate.islast
         var on_high_curr_label = utils.create_label(on.high_curr, high_color)
         var on_low_curr_label = utils.create_label(on.low_curr, low_color)
         var on_hb_label = utils.create_label(on.hb_curr, hb_color)
-        utils.update_label(on_high_curr_label, on.high_curr, "ON High", offset = 23)
+        utils.update_label(on_high_curr_label, on.high_curr, "ON High", offset = 1)
         utils.emphasize_label(on_high_curr_label, color.new(high_color, 30), color.blue)
-        utils.update_label(on_low_curr_label, on.low_curr, "ON Low", offset = 23)
+        utils.update_label(on_low_curr_label, on.low_curr, "ON Low", offset = 1)
         utils.emphasize_label(on_low_curr_label, color.new(low_color, 30), color.blue)
-        utils.update_label(on_hb_label, on.hb_curr, "ON HB", offset = 23)
+        utils.update_label(on_hb_label, on.hb_curr, "ON HB", offset = 1)
         utils.emphasize_label(on_hb_label, color.new(hb_color, 30), color.black)
 
     // Gap 50% midline for the most recent unfilled gap — the price halfway between the
@@ -2012,3 +2012,33 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
 
 // Confluence is now computed natively in Keryx from the KDL level webhooks — the
 // old input.source "Confluence Vote" plot (for confluence-detector.pine) was removed.
+
+// ============================================================================
+// IB GATE READOUT (debug) — every condition the IB box, its orange high/low lines
+// and its labels hang off, dumped on the last bar. The IB has three independent
+// render paths with different conditions, so "the IB is missing" is ambiguous until
+// you can see which term is false. Mirrors the strong-trend debug in
+// moving-averages.pine. Off by default; costs nothing when off.
+// ============================================================================
+input_ib_debug = input.bool(false, "Debug: IB gate readout", group="Session Analysis",
+     tooltip="Last-bar label listing every condition the Initial Balance drawings depend on, in evaluation order. Turn it on when the IB isn't drawing and read down to the first false / na — that's the cause, not a guess.")
+var label ib_dbg_label = na
+if input_ib_debug and barstate.islast
+    dbg_show_ib = input_show_ib_ranges and (is_futures or is_spx) and not is_htf_chart
+    dbg_txt = "IB debug\n" +
+         "tf=" + timeframe.period + " (" + str.tostring(timeframe.in_seconds()) + "s)  sb_use_chart=" + str.tostring(sb_use_chart) + "\n" +
+         "sb_n=" + str.tostring(sb_n) + "  sb_missing=" + str.tostring(sb_missing) + "\n" +
+         "is_rth=" + str.tostring(is_rth) + "  in_IB_window=" + str.tostring(is_initial_balance_period) + "\n" +
+         "is_futures=" + str.tostring(is_futures) + "  is_spx=" + str.tostring(is_spx) + "  is_htf=" + str.tostring(is_htf_chart) + "\n" +
+         "show_ib_ranges=" + str.tostring(dbg_show_ib) + "  (input=" + str.tostring(input_show_ib_ranges) + ")\n" +
+         "sbi_hi=" + str.tostring(sbi_hi, format.mintick) + "  sbi_lo=" + str.tostring(sbi_lo, format.mintick) + "\n" +
+         "ib.high_curr=" + str.tostring(ib.high_curr, format.mintick) + "  ib.low_curr=" + str.tostring(ib.low_curr, format.mintick) + "\n" +
+         "ib.high_final=" + str.tostring(ib.high_final, format.mintick) + "\n" +
+         "box=" + (na(ib.high_low_box) ? "na — never created, so lines+labels are skipped" : "left=" + str.tostring(box.get_left(ib.high_low_box)) + " cur=" + str.tostring(bar_index))
+    if na(ib_dbg_label)
+        ib_dbg_label := label.new(bar_index, close, dbg_txt, style = label.style_label_left, color = color.new(color.black, 15), textcolor = color.white, size = size.small)
+    label.set_xy(ib_dbg_label, bar_index, close)
+    label.set_text(ib_dbg_label, dbg_txt)
+if not input_ib_debug and not na(ib_dbg_label)
+    label.delete(ib_dbg_label)
+    ib_dbg_label := na

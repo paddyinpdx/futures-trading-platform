@@ -145,7 +145,7 @@ show15mMode = input.string("Auto", "Show 15m Zones Overlay", options=["Auto", "O
     tooltip="Detect and render 15m FVG zones for additional context. Visual only — not used for trade detection. Auto = on automatically when the chart is on the 15m timeframe, off otherwise.")
 show5mZones = show5mMode == "On" or (show5mMode == "Auto" and timeframe.period == "5")
 show15mZones = show15mMode == "On" or (show15mMode == "Auto" and timeframe.period == "15")
-showFilledZones = input.bool(true, "Show Filled Zones", group="Display",
+showFilledZones = input.bool(false, "Show Filled Zones", group="Display",
     tooltip="When on, a zone that fills isn't deleted — its box is restyled (dotted border, extra-faded fill) and frozen at the fill bar so you can see where prior FVGs were consumed. Trade logic is unaffected (the zone is still excluded from tracking). Visual only.")
 showZoneLabels = input.bool(false, "Show Zone Labels", group="Display",
     tooltip="Master switch for the per-zone identifying labels (TVID + boundary + size on each zone's top/bottom edge). Off hides all of them for a cleaner chart — the zone boxes still render. No effect at 1H+ chart TFs, where these labels are always suppressed (visual-only mode).")
@@ -153,6 +153,8 @@ showFilledLabels = input.bool(false, "Label Filled Zones", group="Display",
     tooltip="When Show Filled Zones is on, keep each spent zone's identifying label (TVID + boundary + size) so filled zones stay readable. Off by default to reduce clutter.")
 filledZoneDays = input.int(5, "Filled Zone History (trading days)", group="Display", minval=1,
     tooltip="How many trading days a filled zone box is retained before being pruned. Bounds the box count so retained fills don't accumulate indefinitely.")
+showMonitorTable = input.bool(false, "Show Monitor Table", group="Display",
+    tooltip="Master switch for the corner status table — the <1H live tracking table (zone/alert/trade rows) AND the 1H+ zone list. Off removes it entirely; detection, alerts and zone boxes are unaffected. The Show Zone Details / Show Zone List switches below only shape what the table contains, so they do nothing while this is off.")
 showZoneDetails = input.bool(true, "Show Zone Details (<1H chart)", group="Display",
     tooltip="On sub-1H chart TFs (live tracking mode), show the full zone-identity rows (Started/Formed/age/Upper/Lower/Height) for each zone. When off, those rows collapse to a single TVID (for 1m cross-reference) — but the alert rows (status, entry, extreme, risk) still render in full, and forming zones still show full detail. No effect at 1H+ (use Show Zone List there).")
 showZoneList = input.bool(true, "Show Zone List (1H+ chart)", group="Display",
@@ -233,6 +235,10 @@ bullColor = color.new(color.green, 85)
 bullBorder = color.new(color.green, 60)
 bearColor = color.new(color.red, 85)
 bearBorder = color.new(color.red, 60)
+// A zone that hasn't committed yet is orange everywhere it appears — the box border on the
+// chart and the FORMING chip in the table read as the same state. Single source of truth so
+// the two can't drift; the box keeps its directional green/red fill, only the border differs.
+formingBorder = color.new(color.orange, 60)
 // 5m/15m context overlays use a neutral gray border (and a tiny always-on TF tag)
 // so they read as low-key context, distinct from the directional main-TF zones.
 overlayBorder = color.new(color.gray, 40)
@@ -1312,7 +1318,7 @@ if barstate.isconfirmed or barstate.islast
                 pendingHtfBullDetectTime := time
             if na(pendingHtfBullBx)
                 pendingHtfBullBx := box.new(pendingHtfBullDetectTime, _curLo, time, htfHigh1,
-                     border_color=bullBorder, bgcolor=color.new(color.green, 92),
+                     border_color=formingBorder, bgcolor=color.new(color.green, 92),
                      border_width=1, border_style=line.style_dashed,
                      extend=extend.right, xloc=xloc.bar_time)
             else
@@ -1333,7 +1339,7 @@ if barstate.isconfirmed or barstate.islast
                 pendingHtfBearDetectTime := time
             if na(pendingHtfBearBx)
                 pendingHtfBearBx := box.new(pendingHtfBearDetectTime, htfLow1, time, _curHi,
-                     border_color=bearBorder, bgcolor=color.new(color.red, 92),
+                     border_color=formingBorder, bgcolor=color.new(color.red, 92),
                      border_width=1, border_style=line.style_dashed,
                      extend=extend.right, xloc=xloc.bar_time)
             else
@@ -2344,7 +2350,7 @@ if barstate.islast
 
 // STATUS TABLE
 var table monitorTable = na
-if barstate.isfirst
+if barstate.isfirst and showMonitorTable
     monitorTable := table.new(position.top_right, 4, 90, bgcolor=color.white,
          border_width=1, border_color=color.new(color.gray, 60),
          frame_width=1, frame_color=color.new(color.gray, 60))
@@ -2512,7 +2518,7 @@ f_render_forming(table t, int r) =>
     barsToGo  = math.ceil((devCloseTime - time) / chartMs)
     dirBg     = isBullForming ? color.new(color.green, 60) : color.new(color.red, 60)
     table.cell(t, 0, r,     "Zone Status", text_size=size.small)
-    table.cell(t, 1, r,     "FORMING (" + str.tostring(barsToGo) + "b to go)", text_color=color.black, bgcolor=color.new(color.orange, 60), text_size=size.small)
+    table.cell(t, 1, r,     "FORMING (" + str.tostring(barsToGo) + "b to go)", text_color=color.black, bgcolor=formingBorder, text_size=size.small)
     table.cell(t, 0, r + 1, htfLabel + " Zone TVID", text_size=size.small)
     table.cell(t, 1, r + 1, zoneTvid, bgcolor=dirBg, text_size=size.small)
     table.cell(t, 0, r + 2, "Forming since", text_size=size.small)
@@ -2695,14 +2701,14 @@ if barstate.islast and not na(monitorTable) and visualOnly and showZoneList
         table.cell(monitorTable, 2, zoneListRow, "forming", text_color=color.orange, text_size=size.small)
         table.cell(monitorTable, 3, zoneListRow, "0%", text_size=size.small)
         zoneListRow := zoneListRow + 1
-        formingBullBx := box.new(htfTime0 + htfSeconds * 1000, htfLow0, time, htfHigh2, border_color=bullBorder, bgcolor=color.new(color.green, 92), border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
+        formingBullBx := box.new(htfTime0 + htfSeconds * 1000, htfLow0, time, htfHigh2, border_color=formingBorder, bgcolor=color.new(color.green, 92), border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
     if bearFormingNow
         table.cell(monitorTable, 0, zoneListRow, formingTvid, bgcolor=color.new(color.red, 60), text_size=size.small)
         table.cell(monitorTable, 1, zoneListRow, str.tostring(htfHigh0, "#.##") + " – " + str.tostring(htfLow2, "#.##"), text_size=size.small)
         table.cell(monitorTable, 2, zoneListRow, "forming", text_color=color.orange, text_size=size.small)
         table.cell(monitorTable, 3, zoneListRow, "0%", text_size=size.small)
         zoneListRow := zoneListRow + 1
-        formingBearBx := box.new(htfTime0 + htfSeconds * 1000, htfLow2, time, htfHigh0, border_color=bearBorder, bgcolor=color.new(color.red, 92), border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
+        formingBearBx := box.new(htfTime0 + htfSeconds * 1000, htfLow2, time, htfHigh0, border_color=formingBorder, bgcolor=color.new(color.red, 92), border_width=1, border_style=line.style_dashed, extend=extend.right, xloc=xloc.bar_time)
     allZones = array.new<utils.FvgZone>()
     if array.size(bullishZones) > 0
         for zi = 0 to array.size(bullishZones) - 1

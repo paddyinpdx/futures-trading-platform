@@ -74,7 +74,7 @@ show_va = input.bool(true, "Show POC / VAH / VAL", group=grpN)
 col_poc = input.color(color.orange, "POC", group=grpN)
 col_vah = input.color(color.lime, "VAH", group=grpN)
 col_val = input.color(color.purple, "VAL", group=grpN)
-show_hvn = input.bool(true, "Show HVN nodes", group=grpN)
+show_hvn = input.bool(false, "Show HVN nodes", group=grpN)
 show_lvn = input.bool(true, "Show LVN nodes", group=grpN)
 node_width = input.int(3, "Node pivot width (rows)", minval=1, maxval=10, group=grpN, tooltip="A row is an HVN/LVN if it is the local max/min across this many display rows on each side.")
 hvn_min_pct = input.float(60, "HVN min % of POC", minval=10, maxval=100, step=5, group=grpN) / 100
@@ -124,16 +124,16 @@ show_migration = input.bool(true, "Show POC migration read", group=grpM, tooltip
 // ---- Composite Bands ----
 grpCB = "Composite Bands (follows Composite Session Basis)"
 show_comp_bands = input.bool(true, "Show composite HVN/LVN bands", group=grpCB, tooltip="Merge the last N RTH sessions (uses the 'Composite RTH sessions' count) into one profile and shade its high-volume shelves (HVN) and low-volume gaps (LVN) as multi-day context zones, extended left across the chart.")
-comp_hvn_show = input.bool(true, "HVN bands", group=grpCB)
+comp_hvn_show = input.bool(false, "HVN bands", group=grpCB)
 comp_lvn_show = input.bool(true, "LVN bands", group=grpCB)
 comp_poc_show = input.bool(true, "POC band", group=grpCB)
 comp_va_show = input.bool(true, "VAH/VAL bands", group=grpCB)
 comp_band_rows = input.int(120, "Band resolution (rows)", minval=20, maxval=200, group=grpCB)
 comp_hvn_pct = input.float(70, "HVN band % of POC", minval=10, maxval=100, step=5, group=grpCB) / 100
 comp_lvn_pct = input.float(35, "LVN band % of POC", minval=1, maxval=90, step=5, group=grpCB) / 100
-comp_max_bands = input.int(3, "Max bands each", minval=1, maxval=20, group=grpCB)
-comp_band_spacing = input.float(2.0, "Min band spacing (× height)", minval=1.0, step=0.5, group=grpCB, tooltip="Minimum gap between two same-type composite bands (HVN or LVN), as a multiple of band height. Stops a flat shelf / wide void from stacking near-duplicate bands and monopolising the cap — spreads them out so distant valid nodes get drawn. 1 = just non-overlapping; higher = more spread.")
-comp_band_height = input.float(0.0, "Band height (pts, 0 = auto)", minval=0, group=grpCB, tooltip="The solid center bar height for each composite band, drawn at the zone center. If the actual shelf/gap is wider than this, dotted boundary lines + price labels mark its edges. 0 = auto: 35 for NQ/MNQ, 5 for ES/MES.")
+comp_max_bands = input.int(2, "Max bands each", minval=1, maxval=20, group=grpCB)
+comp_band_spacing = input.float(4.5, "Min band spacing (× height)", minval=1.0, step=0.5, group=grpCB, tooltip="Minimum gap between two same-type composite bands (HVN or LVN), as a multiple of band height. Stops a flat shelf / wide void from stacking near-duplicate bands and monopolising the cap — spreads them out so distant valid nodes get drawn. 1 = just non-overlapping; higher = more spread. Because it multiplies the band height, thinning the band also thins the gap — the 4.5 default holds the absolute spread near 65-70 NQ pts at the 15pt auto height.")
+comp_band_height = input.float(0.0, "Band height (pts, 0 = auto)", minval=0, group=grpCB, tooltip="The solid center bar height for each composite band, drawn at the zone center. If the actual shelf/gap is wider than this, dotted boundary lines + price labels mark its edges. 0 = auto: 15 for NQ/MNQ, 2 for ES/MES.")
 col_comp_hvn = input.color(color.new(color.aqua, 50), "HVN band color", group=grpCB)
 col_comp_lvn = input.color(color.new(color.gray, 50), "LVN band color", group=grpCB)
 
@@ -151,8 +151,8 @@ profile_symbol = use_fullsize_vol and is_micro ? syminfo.prefix + ":" + str.subs
 node_min_pts = node_min_range > 0 ? node_min_range : (str.contains(syminfo.root, "NQ") ? 125.0 : 50.0)
 // Node min-gap is entered in MNQ points; ES/MES ranges run ~0.4× the NQ range, so scale to match.
 node_gap_pts = str.contains(syminfo.root, "NQ") ? node_min_gap : node_min_gap * 0.4
-// Composite band height (pts). Auto: 35 NQ/MNQ, 5 ES/MES.
-comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (str.contains(syminfo.root, "NQ") ? 35.0 : 5.0)
+// Composite band height (pts). Auto: 15 NQ/MNQ, 2 ES/MES.
+comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (str.contains(syminfo.root, "NQ") ? 15.0 : 2.0)
 // TPO box size (pts/row) for the poor-high/low 'same level' test. Auto: 5 NQ/MNQ, 1 ES/MES.
 tpo_box = tpo_box_input > 0 ? tpo_box_input : (str.contains(syminfo.root, "NQ") ? 5.0 : 1.0)
 // Min single-print section range (pts) to show. Auto: 10 NQ/MNQ, 3 ES/MES.
@@ -1124,10 +1124,12 @@ sp_sections(array<float> phi, array<float> plo, float box) =>
 sp_label(string tag, bool isBot, bool isRange, string dstr) =>
     tag + (isBot ? " Bot of SP" : (isRange ? " Top of SP" : " SP")) + dstr
 
-// Draw single-print sections for the live session's profile: thin purple lines emanating
-// from the profile base to near the latest bar, at each section's top + bottom (its S/R
-// endpoints), labelled near the latest bar. Capped to avoid clutter on a choppy session.
-draw_single_prints(array<float> phi, array<float> plo, string tag, int dms, int baseX, array<line> lines, array<label> labels) =>
+// Draw single-print sections for the live session's profile: thin purple lines just right of
+// the latest bar at each section's top + bottom (its S/R endpoints), each ending at its own
+// endpoint label. Capped to avoid clutter on a choppy session. The lines stop at the label
+// rather than running back to the profile base — at the default 180-bar base offset that
+// trailed ~157 bars of line past the label. Same line-ends-at-its-label shape as poor_chips.
+draw_single_prints(array<float> phi, array<float> plo, string tag, int dms, array<line> lines, array<label> labels) =>
     [tops, bots] = sp_sections(phi, plo, tpo_box)
     if tops.size() > 0
         string dstr = " " + str.format_time(dms, "MM/dd", time_zone)
@@ -1136,12 +1138,12 @@ draw_single_prints(array<float> phi, array<float> plo, string tag, int dms, int 
             float top = tops.get(s)
             float bot = bots.get(s)
             bool isRange = top > bot + tpo_box / 2
-            lines.push(line.new(baseX, top, bar_index + 1, top, color=scol, width=2))
+            lines.push(line.new(bar_index + 1, top, bar_index + 23, top, color=scol, width=2))
             label ltop = label.new(bar_index + 23, top, sp_label(tag, false, isRange, dstr), style=label.style_label_left, size=size.small)
             utils.emphasize_label(ltop, color.new(color.white, 30), scol)
             labels.push(ltop)
             if isRange
-                lines.push(line.new(baseX, bot, bar_index + 1, bot, color=scol, width=2))
+                lines.push(line.new(bar_index + 1, bot, bar_index + 23, bot, color=scol, width=2))
                 label lbot = label.new(bar_index + 23, bot, sp_label(tag, true, isRange, dstr), style=label.style_label_left, size=size.small)
                 utils.emphasize_label(lbot, color.new(color.white, 30), scol)
                 labels.push(lbot)
@@ -1443,14 +1445,14 @@ if tf_ok and barstate.islast
         if is_on
             poor_level(period_hi_on, period_lo_on, "ON", true, g_lines, g_labels)
 
-    // Live (developing) session's single prints, emanating from the profile at base_rth — a
-    // preview that graduates to a standing level when the session closes. Completed sessions
-    // are handled by the carried-forward sp_levels, so no prior-session fallback here.
+    // Live (developing) session's single prints — a preview that graduates to a standing level
+    // when the session closes. Completed sessions are handled by the carried-forward sp_levels,
+    // so no prior-session fallback here.
     if show_sp and not is_htf_chart and not main_is_comp
         if is_rth
-            draw_single_prints(period_hi, period_lo, "RTH", rth_open_time, base_rth, g_lines, g_labels)
+            draw_single_prints(period_hi, period_lo, "RTH", rth_open_time, g_lines, g_labels)
         else if is_on and show_sp_on
-            draw_single_prints(period_hi_on, period_lo_on, "ON", on_open_time, base_rth, g_lines, g_labels)
+            draw_single_prints(period_hi_on, period_lo_on, "ON", on_open_time, g_lines, g_labels)
 
 // --- Prior RTH POC / VAH / VAL (absorbed from PB Volume Profile Levels) ---------
 // The last completed RTH's levels as horizontal cross-lines + offset-23 labels —

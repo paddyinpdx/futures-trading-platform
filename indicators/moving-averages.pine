@@ -1,6 +1,6 @@
 //@version=6
 indicator("PB Moving Averages", overlay = true, max_labels_count = 500)
-import paddyinpdx/PBUtilsLib/114 as utils
+import paddyinpdx/PBUtilsLib/115 as utils
 
 time_zone = "America/Los_Angeles"
 
@@ -39,15 +39,14 @@ var ema_hourly_8_color = color.new(#b39ddb, 0)
 
 // Chart minutes via in_seconds() (NOT timeframe.multiplier, which reports 1 for a 1H chart
 // — same as 1m — and would leak the 5m EMAs onto 1H). Matches the hourly/5DMA gates below.
-// Visible on sub-hourly intraday charts (1/5/15/30m) — matches the 15m-MA window below;
-// 1H+ still excluded so the LTF MAs never leak onto an hourly+ chart.
-chart_min_5m = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
-show_5m_mas = timeframe.isseconds or chart_min_5m == 1 or chart_min_5m == 5 or chart_min_5m == 15 or chart_min_5m == 30
+// ANY sub-hourly intraday chart qualifies; 1H+ stays excluded so the LTF/15m MAs never leak
+// onto an hourly+ chart. This was an explicit 1/5/15/30 whitelist, which silently blanked
+// every one of these MAs on a 2m/3m chart — a range test can't develop that kind of hole.
+// One gate for both the 5m and 15m MAs: their windows were already identical.
+chart_min_ltf = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
+show_intraday_mas = timeframe.isseconds or (chart_min_ltf >= 1 and chart_min_ltf < 60)
 // LTF MA master toggle gates the 5m 8/21 EMA + 1m 200 SMA (the 1m 50 SMA keeps its own).
-show_ltf_mas = show_5m_mas and input_show_ltf_mas
-
-timeframes_for_15m_emas = array.from(1,5,15,30)
-show_15m_mas = timeframe.isseconds or (timeframe.isminutes and array.includes(timeframes_for_15m_emas, timeframe.multiplier))
+show_ltf_mas = show_intraday_mas and input_show_ltf_mas
 
 // Check if we're on 5m timeframe (for daily MA level alerts)
 is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
@@ -70,9 +69,9 @@ if barstate.isfirst
 // These are 1m and 5m moving averages, but to make the lines smooth, I use 1 minute in the request.security call.
 sma_1m_50_title = "1m 50 SMA"
 sma_1m_50 = request.security(syminfo.tickerid, '1', ta.sma(close, 50), barmerge.gaps_off, barmerge.lookahead_on)
-plot(input_show_1m_50sma and show_5m_mas ? sma_1m_50 : na, title=sma_1m_50_title, color=sma_1m_50_color, linewidth=3, display = display.all - display.price_scale)
+plot(input_show_1m_50sma and show_intraday_mas ? sma_1m_50 : na, title=sma_1m_50_title, color=sma_1m_50_color, linewidth=3, display = display.all - display.price_scale)
 
-if input_show_labels and input_show_1m_50sma and show_5m_mas
+if input_show_labels and input_show_1m_50sma and show_intraday_mas
     var sma_1m_50_label = utils.create_label(sma_1m_50, color = sma_1m_50_color)
     utils.update_label(sma_1m_50_label, sma_1m_50, sma_1m_50_title, offset = 23)
 
@@ -309,8 +308,8 @@ if not input_show_trend_warn and not na(trend_warn_label)
     trend_warn_label := na
 
 // Debug readout — last-bar dump of every strong-trend gate, rendered regardless of
-// show_ltf_mas so it reveals WHICH gate is blocking (e.g. a chart TF that isn't
-// 1/5/15/30m, LTF MAs off, regime, or slope below threshold). Toggle off for normal use.
+// show_ltf_mas so it reveals WHICH gate is blocking (e.g. an hourly+ chart TF, LTF
+// MAs off, regime, or slope below threshold). Toggle off for normal use.
 var label trend_dbg_label = na
 if input_trend_debug and barstate.islast
     confirm_str = na(trend_confirm_time) ? "not yet" : str.format_time(trend_confirm_time, "HHmm", time_zone) + " candle"
@@ -415,15 +414,15 @@ ema_15m_800 = request.security(syminfo.tickerid, '15', ta.ema(close, 800), barme
 sma_15m_150 = request.security(syminfo.tickerid, '15', ta.sma(close, 150), barmerge.gaps_off, barmerge.lookahead_on)
 
 ema_15m_800_title = "15m 800 EMA"
-plot(input_show_15m_800ema and show_15m_mas ? ema_15m_800 : na, title=ema_15m_800_title, color=ema_15m_800_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
+plot(input_show_15m_800ema and show_intraday_mas ? ema_15m_800 : na, title=ema_15m_800_title, color=ema_15m_800_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
 sma_15m_150_title = "15m 150 SMA"
-plot(input_show_15m_150sma and show_15m_mas ? sma_15m_150 : na, title=sma_15m_150_title, color=sma_15m_150_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
+plot(input_show_15m_150sma and show_intraday_mas ? sma_15m_150 : na, title=sma_15m_150_title, color=sma_15m_150_color, linewidth=2, style = plot.style_circles, display = display.all - display.price_scale)
 
-if input_show_labels and input_show_15m_800ema and show_15m_mas
+if input_show_labels and input_show_15m_800ema and show_intraday_mas
     var ema_15m_800_label = utils.create_label(ema_15m_800, color = ema_15m_800_color)
     utils.update_label(ema_15m_800_label, ema_15m_800, ema_15m_800_title, offset = 23)
 
-if input_show_labels and input_show_15m_150sma and show_15m_mas
+if input_show_labels and input_show_15m_150sma and show_intraday_mas
     var sma_15m_150_label = utils.create_label(sma_15m_150, color = sma_15m_150_color)
     utils.update_label(sma_15m_150_label, sma_15m_150, sma_15m_150_title, offset = 23)
 

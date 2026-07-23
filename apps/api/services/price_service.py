@@ -9,6 +9,7 @@ For reading prices (historical, continuous-frame, etc.), use PriceFetchService.
 """
 
 import asyncio
+import os
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -289,6 +290,13 @@ class IBKRPriceIngestPubService:
 
     async def _check_resubscribe(self, ticker: str) -> None:
         """Resubscribe to market data if prices have been missing too long."""
+        # Under the fake broker there is no market-data feed to recover, so the
+        # recovery loop only produces a permanent warning + resubscribe log every
+        # 30s per ticker. Prices in fake mode arrive via admin_fake push_price,
+        # which resubscribing cannot influence.
+        if os.environ.get("KERYX_FAKE_BROKER") == "1":
+            return
+
         count = self._consecutive_missing.get(ticker, 0) + 1
         self._consecutive_missing[ticker] = count
 

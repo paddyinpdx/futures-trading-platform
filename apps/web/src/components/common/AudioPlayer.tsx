@@ -7,11 +7,16 @@ export function AudioPlayer() {
   const { audioEnabled, setAudioEnabled } = useSystemStore()
   const [enabling, setEnabling] = useState(false)
   const [queueLength, setQueueLength] = useState(0)
+  const [running, setRunning] = useState(false)
 
-  // Poll queue length
+  // The store flag is intent; audioService.isRunning() is reality. They diverge on
+  // every page load — mount auto-enables, but autoplay policy leaves the context
+  // suspended, so trusting the flag alone rendered "Audio On" over a context that
+  // silently swallowed every alert, with no button left to fix it.
   useEffect(() => {
     const interval = setInterval(() => {
       setQueueLength(audioService.getQueueLength())
+      setRunning(audioService.isRunning())
     }, 200)
     return () => clearInterval(interval)
   }, [])
@@ -38,7 +43,7 @@ export function AudioPlayer() {
     setQueueLength(0)
   }
 
-  if (audioEnabled) {
+  if (audioEnabled && running) {
     return (
       <div className='flex items-center gap-2'>
         <button

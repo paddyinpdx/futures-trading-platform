@@ -14,9 +14,14 @@ import { toast } from 'sonner'
 
 export function useWebSocket() {
   useEffect(() => {
-    audioService.enable().catch((error) => {
-      console.error('Failed to enable audio:', error)
-    })
+    // Only pre-arm the context when audio isn't switched off. This effect re-runs on
+    // any remount (StrictMode's double-invoke, HMR), and enable() re-arms for real —
+    // so without this check a remount silently overrode an explicit toggle-off.
+    if (useSystemStore.getState().audioEnabled) {
+      audioService.enable().catch((error) => {
+        console.error('Failed to enable audio:', error)
+      })
+    }
 
     api.getActiveGaps()
       .then((gaps) => {
@@ -65,6 +70,13 @@ export function useWebSocket() {
 
       onAudio: async (message) => {
         log(`--- Alert Received: ${message.text} ---`)
+        // The toggle is authoritative. audioService.enabled is internal state that
+        // any enable() caller can flip, so gating playback on it alone let audio
+        // resume behind the user's back; this is the one switch they control.
+        if (!useSystemStore.getState().audioEnabled) {
+          log(`🔇 Suppressed (audio off): ${message.text}`)
+          return
+        }
         await audioService.play(message.audio, message.text, message.sentAt)
       },
 

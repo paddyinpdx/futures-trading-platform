@@ -29,7 +29,7 @@
 //@version=6
 indicator(title='PB Market Context', shorttitle='PB MktCtx', overlay=true)
 
-import paddyinpdx/PBUtilsLib/114 as utils
+import paddyinpdx/PBUtilsLib/115 as utils
 
 PT = 'America/Los_Angeles'
 
@@ -117,6 +117,8 @@ wOpen   = input.float(0.05, 'Open Lean', minval=0.0, step=0.05, group=grpWeights
 // =================================================================
 grpDisplay = 'Display'
 showTable = input.bool(true, 'Show Table', group=grpDisplay)
+showContext = input.bool(false, 'Show Context Details (Vol / Character)', group=grpDisplay,
+     tooltip='Everything in the table below the countdown — the Session-Character-Change banner, the Volatility / Character headlines, and the Baseline / ATR / Ratio / SL-hint / Prev-VA / Trend-bias / VA-Acceptance / Structure rows. Off leaves just the timeframe + countdown. This is a compute switch, not a display switch: off skips the ATR request.security calls, the volume-profile / value-area accumulation and the market-structure engine entirely, so the Vol Background Tint, Stop Hint Bands and verdict-flip alert have nothing to run on and stay dark too.')
 positionStr = input.string('Bottom Right', 'Table Position', options=['Top Right','Top Left','Middle Right','Bottom Right','Bottom Left'], group=grpDisplay)
 showBgTint = input.bool(false, 'Vol Background Tint when ≥ ELEVATED', group=grpDisplay)
 showSlBands = input.bool(false, 'Show Stop Hint Bands on Chart', group=grpDisplay,
@@ -169,20 +171,36 @@ f_atr_reset(simple int period) =>
         prev_close := close
     [out_val, array.size(tr_buf)]
 
-atrContinuous = request.security(syminfo.tickerid, atrTimeframe, ta.atr(atrPeriod), barmerge.gaps_off, barmerge.lookahead_on)
-[atrResetVal, warmupBars] = request.security(syminfo.tickerid, atrTimeframe, f_atr_reset(atrPeriod), barmerge.gaps_off, barmerge.lookahead_on)
+// Everything here is gated on showContext so turning the context rows off skips
+// the work, not just the render. v6 dynamic requests (on by default) allow the
+// request.security calls inside the conditional.
+float atrContinuous = na
+float atrResetVal   = na
+int   warmupBars    = 0
+if showContext
+    atrContinuous := request.security(syminfo.tickerid, atrTimeframe, ta.atr(atrPeriod), barmerge.gaps_off, barmerge.lookahead_on)
+    [resetVal, wBars] = request.security(syminfo.tickerid, atrTimeframe, f_atr_reset(atrPeriod), barmerge.gaps_off, barmerge.lookahead_on)
+    atrResetVal := resetVal
+    warmupBars  := wBars
 
-atr5m = resetAtRthOpen ? atrResetVal : atrContinuous
+float atr5m = resetAtRthOpen ? atrResetVal : atrContinuous
 bool isWarmingUp = resetAtRthOpen and warmupBars < atrPeriod
 
+// Ungated — the First-15m wait banner reads these even with context off.
 bool inRthNow = isFuturesChart ? utils.is_rth_session() : f_clock_in_rth()
 bool inOnNow  = isFuturesChart and utils.is_on_session()
-[atrR, baseR, ratioR, regR, filledR] = utils.vol_regime_data(atr5m, baselineSessions, absElevatedPts, absExtremePts, ratioElevated, ratioExtreme, 'RTH')
-[atrO, baseO, ratioO, regO, filledO] = utils.vol_regime_data(atr5m, baselineSessions, absElevatedPtsOn, absExtremePtsOn, ratioElevated, ratioExtreme, 'ON')
-float atrVal      = inRthNow ? atrR : inOnNow ? atrO : na
-float baselineVal = inRthNow ? baseR : inOnNow ? baseO : na
-float ratio       = inRthNow ? ratioR : inOnNow ? ratioO : na
-string regime     = inRthNow ? regR : inOnNow ? regO : 'NONE'
+
+float atrVal      = na
+float baselineVal = na
+float ratio       = na
+string regime     = 'NONE'
+if showContext
+    [atrR, baseR, ratioR, regR, filledR] = utils.vol_regime_data(atr5m, baselineSessions, absElevatedPts, absExtremePts, ratioElevated, ratioExtreme, 'RTH')
+    [atrO, baseO, ratioO, regO, filledO] = utils.vol_regime_data(atr5m, baselineSessions, absElevatedPtsOn, absExtremePtsOn, ratioElevated, ratioExtreme, 'ON')
+    atrVal      := inRthNow ? atrR : inOnNow ? atrO : na
+    baselineVal := inRthNow ? baseR : inOnNow ? baseO : na
+    ratio       := inRthNow ? ratioR : inOnNow ? ratioO : na
+    regime      := inRthNow ? regR : inOnNow ? regO : 'NONE'
 
 // =================================================================
 // Compute — Countdown
@@ -529,7 +547,44 @@ f_session_char() =>
 
     [phaseCode, segIdx, amCode, pmCode, vCode, trendiness, biasInsideVa, acceptance, structDir, changeMs, er, pocDriftAtr, vwapSlopeAtr, sidePersistence, structVote, breakF, barCount]
 
-[sPhase, sSeg, sAm, sPm, sVerdict, sTrend, sBias, sAccept, sDir, sChangeMs, sEr, sPocDrift, sVwapSlope, sSide, sStructVote, sBreakF, sBarCount] = request.security(syminfo.tickerid, anchorTF, f_session_char(), barmerge.gaps_off, barmerge.lookahead_off)
+// Skipping this request also skips f_session_char() wholesale — the per-bar
+// volume-profile maps, the value-area solve and the market_structure() engine.
+int   sPhase      = 0
+int   sSeg        = 0
+int   sAm         = -1
+int   sPm         = -1
+int   sVerdict    = 0
+float sTrend      = na
+float sBias       = na
+float sAccept     = na
+int   sDir        = 0
+float sChangeMs   = na
+float sEr         = na
+float sPocDrift   = na
+float sVwapSlope  = na
+float sSide       = na
+float sStructVote = na
+int   sBreakF     = 0
+int   sBarCount   = 0
+if showContext
+    [cPhase, cSeg, cAm, cPm, cVerdict, cTrend, cBias, cAccept, cDir, cChangeMs, cEr, cPocDrift, cVwapSlope, cSide, cStructVote, cBreakF, cBarCount] = request.security(syminfo.tickerid, anchorTF, f_session_char(), barmerge.gaps_off, barmerge.lookahead_off)
+    sPhase      := cPhase
+    sSeg        := cSeg
+    sAm         := cAm
+    sPm         := cPm
+    sVerdict    := cVerdict
+    sTrend      := cTrend
+    sBias       := cBias
+    sAccept     := cAccept
+    sDir        := cDir
+    sChangeMs   := cChangeMs
+    sEr         := cEr
+    sPocDrift   := cPocDrift
+    sVwapSlope  := cVwapSlope
+    sSide       := cSide
+    sStructVote := cStructVote
+    sBreakF     := cBreakF
+    sBarCount   := cBarCount
 
 // =================================================================
 // Render — combined table
@@ -622,9 +677,9 @@ prevVaCellBg(float in_value) =>
 // countdown header + countdown row render — matching what HTF futures (e.g.
 // 4H) naturally produces. The bg tint and SL hint bands follow
 // volRegimeApplicable so they auto-disable too.
-bool volRegimeApplicable = isFuturesChart and timeframe.isintraday and (timeframe.in_seconds() / 60) <= 15
+bool volRegimeApplicable = showContext and isFuturesChart and timeframe.isintraday and (timeframe.in_seconds() / 60) <= 15
 bool inSession = inRthNow or inOnNow
-bool inScWin = isFuturesChart and inRthNow and not na(time(timeframe.period, changeWinSess, PT))
+bool inScWin = showContext and isFuturesChart and inRthNow and not na(time(timeframe.period, changeWinSess, PT))
 
 f_new_table() => table.new(getTablePos(positionStr), 4, 10, border_width=1, border_color=color.new(color.gray, 60))
 
