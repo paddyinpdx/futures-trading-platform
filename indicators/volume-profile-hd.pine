@@ -78,8 +78,10 @@ show_hvn = input.bool(false, "Show HVN nodes", group=grpN)
 show_lvn = input.bool(true, "Show LVN nodes", group=grpN)
 node_width = input.int(3, "Node pivot width (rows)", minval=1, maxval=10, group=grpN, tooltip="A row is an HVN/LVN if it is the local max/min across this many display rows on each side.")
 hvn_min_pct = input.float(60, "HVN min % of POC", minval=10, maxval=100, step=5, group=grpN) / 100
-lvn_prom_pct = input.float(15, "LVN min prominence %", minval=1, maxval=90, step=5, group=grpN, tooltip="How deep a local volume trough must sit below its nearest flanking shelves (peaks) to mark as an LVN on the profile — measured as a % of the lower flanking shelf. This is a RELATIVE (prominence) test, so it catches thin notches in the profile BODY (between clusters), not just the absolute-thinnest tail rows. The deepest such notches across the whole profile are labelled, capped. Lower = more LVNs.") / 100
-lvn_max_pct = input.float(35, "LVN max % of POC (composite bands)", minval=1, maxval=90, step=5, group=grpN, tooltip="Absolute LVN cutoff (row volume ≤ this % of POC) used only for the COMPOSITE LVN bands' nesting when the composite is the displayed profile. The on-profile LVN nodes use 'LVN min prominence %' above instead.") / 100
+lvn_prom_pct = input.float(15, "LVN min prominence %", minval=1, maxval=90, step=5, group=grpN, tooltip="How deep a local volume trough must sit below the flanking shelves (peaks) that bound it to mark as an LVN on the profile — measured as a % of the lower shelf, where each shelf is the tallest row within 'LVN shelf lookback' rows. This is a RELATIVE (prominence) test, so it catches thin notches in the profile BODY (between clusters), not just the absolute-thinnest tail rows. The deepest such notches across the whole profile are labelled, capped. Lower = more LVNs.") / 100
+lvn_shelf_rows = input.int(12, "LVN shelf lookback (rows)", minval=2, maxval=60, group=grpN, tooltip="How far out, in display rows, to look for the flanking shelves that bound a trough when scoring LVN prominence. Was previously 'walk outward while rows keep getting taller', which stopped at the first row that ticked down — so row-to-row noise capped the shelf at a nearby bump and genuine body notches scored a few percent and were rejected. A fixed window reaches past the noise to the real clusters either side. Size it against the profile's bucket height (see the [NODES] debug log): 12 rows at 3 pts/row ≈ 36 pts of reach. Larger = deeper prominence scores and more body LVNs.")
+lvn_abs_max_pct = input.float(0, "LVN max % of POC (on-profile, 0 = off)", minval=0, maxval=90, step=5, group=grpN, tooltip="Optional absolute ceiling layered on top of the prominence test: a row marks as an LVN only if its volume is ALSO ≤ this % of the POC row. Prominence is scale-free, so a near-empty tail row flanked by thin shelves can outscore a real notch between two dense clusters and eat the node cap. Raise this off 0 if thin tail nodes start crowding out body LVNs. 0 = off (prominence alone decides).") / 100
+lvn_max_pct = input.float(35, "LVN max % of POC (composite bands)", minval=1, maxval=90, step=5, group=grpN, tooltip="Absolute LVN cutoff (row volume ≤ this % of POC) used only for the COMPOSITE LVN bands' nesting when the composite is the displayed profile. The on-profile LVN nodes are scored by 'LVN min prominence %' above, with their own optional ceiling in 'LVN max % of POC (on-profile)'.") / 100
 node_min_range = input.float(0.0, "Node min range (pts, 0 = auto)", minval=0, group=grpN, tooltip="Hide HVN/LVN nodes until the profile's high–low range reaches this many points. 0 = auto: 80 for NQ/MNQ, 30 for ES/MES.")
 node_min_gap = input.float(10.0, "Node min gap (MNQ pts, 0 = off)", minval=0, group=grpN, tooltip="Minimum vertical spacing between drawn nodes of the SAME type, in MNQ points (auto-scaled ~0.4× on ES/MES). When two HVNs (or two LVNs) fall within this gap, only the stronger is kept — declutters a dense high-volume shelf where many near-equal peaks would otherwise stack around the POC. Applies independently to HVN and LVN. 0 = off (draw the top nodes regardless of spacing).")
 col_hvn = input.color(color.aqua, "HVN", group=grpN)
@@ -552,35 +554,34 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
                     nd_is_hvn.push(true)
                     nd_strength.push(v)
                 if isValley and show_lvn
-                    // LVN by PROMINENCE: scan out to the nearest flanking peak each side, then
-                    // measure how far this trough sits below the lower shelf. A notch between two
-                    // clusters (deep) ranks high; a shallow tail wiggle (its outer shelf is thin)
-                    // ranks low — so body LVNs surface ahead of the absolute-thinnest tail rows.
+                    // LVN by PROMINENCE: take the tallest row within lvn_shelf_rows each side as
+                    // that side's shelf, then measure how far this trough sits below the lower of
+                    // the two. A fixed window rather than "walk while rows keep rising" — the
+                    // latter broke at the first down-tick, so profile noise pinned the shelf to a
+                    // neighbouring bump and real body notches scored a few percent (2026-07-24:
+                    // a 126-row MNQ RTH profile yielded 4 candidates for the whole session).
                     float lpk = v
-                    for k = b - 1 to 0
-                        if b_tot.get(k) >= lpk
-                            lpk := b_tot.get(k)
-                        else
-                            break
+                    for k = math.max(0, b - lvn_shelf_rows) to b - 1
+                        lpk := math.max(lpk, b_tot.get(k))
                     float rpk = v
-                    for k = b + 1 to rc - 1
-                        if b_tot.get(k) >= rpk
-                            rpk := b_tot.get(k)
-                        else
-                            break
+                    for k = b + 1 to math.min(rc - 1, b + lvn_shelf_rows)
+                        rpk := math.max(rpk, b_tot.get(k))
                     float shelf = math.min(lpk, rpk)
                     float prom = shelf > 0 ? (shelf - v) / shelf : 0.0
-                    if prom >= lvn_prom_pct
+                    if prom >= lvn_prom_pct and (lvn_abs_max_pct <= 0 or v <= maxb * lvn_abs_max_pct)
                         nd_price.push(pmin + (b + 0.5) * bh)
                         nd_is_hvn.push(false)
                         nd_strength.push(prom)
         array<bool> nd_used = array.new<bool>(nd_price.size(), false)
 
-        if debug_logging and barstate.isconfirmed and nd_price.size() > 0
+        // No isconfirmed gate: this runs only under barstate.islast, and on a live chart that
+        // bar is the realtime (unconfirmed) one — the two never coincide, so the log was dead.
+        // Cost is one line per tick while debugging; read the LAST [NODES] entry.
+        if debug_logging and nd_price.size() > 0
             string nstr = ""
             for j = 0 to nd_price.size() - 1
                 nstr := nstr + (nd_is_hvn.get(j) ? "H" : "L") + str.tostring(nd_price.get(j), format.mintick) + " "
-            log.info("[NODES] " + pname + " rows=" + str.tostring(rc) + " bucket_h=" + str.tostring(bh, "#.##") + "pt maxb=" + str.tostring(maxb, "#") + " hvn_th=" + str.tostring(maxb * hvn_min_pct, "#") + " lvn_prom>=" + str.tostring(lvn_prom_pct * 100, "#") + "% nodes: " + nstr)
+            log.info("[NODES] " + pname + " rows=" + str.tostring(rc) + " bucket_h=" + str.tostring(bh, "#.##") + "pt maxb=" + str.tostring(maxb, "#") + " hvn_th=" + str.tostring(maxb * hvn_min_pct, "#") + " lvn_prom>=" + str.tostring(lvn_prom_pct * 100, "#") + "% shelf=" + str.tostring(lvn_shelf_rows) + "r nodes: " + nstr)
 
         if show_va
             // Consume a node coincident with the POC so it doesn't stack a duplicate,
@@ -1338,7 +1339,7 @@ if tf_ok and barstate.islast
             float cmaxb = 0.0
             for b = 0 to crc - 1
                 cmaxb := math.max(cmaxb, cb_tot.get(b))
-            bool dbg = debug_logging and barstate.isconfirmed
+            bool dbg = debug_logging
             if dbg
                 log.info("[COMPBANDS] sessions=" + str.tostring(comp_members.size()) + "/" + str.tostring(hist.size()) + " comp_vol=" + str.tostring(cb.total_vol, "#") + " poc=" + str.tostring(cbr.poc, format.mintick) + " range=" + str.tostring(cpmin, format.mintick) + ".." + str.tostring(cpmax, format.mintick) + " rows=" + str.tostring(crc) + " bucket_h=" + str.tostring(cbh, "#.##") + "pt maxbucket=" + str.tostring(cmaxb, "#") + " hvn_th=" + str.tostring(cmaxb * band_hvn_pct, "#") + " lvn_th=" + str.tostring(cmaxb * band_lvn_pct, "#") + " vah=" + str.tostring(cbr.vah, format.mintick) + " val=" + str.tostring(cbr.val, format.mintick) + " va_target=" + str.tostring(cbr.total_vol * va_pct, "#"))
             if cmaxb > 0

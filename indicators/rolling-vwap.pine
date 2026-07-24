@@ -26,6 +26,8 @@ var color_poly_1d_vwap_lower3 = color.new(color_poly_1d_vwap_lower, 60)
 var color_poly_1d_vwap_dev1 = color.new(color.blue, 0)
 var color_poly_1d_alternate_vwap = color.new(color.black, 50)
 var color_poly_1d_alternate_vwap_dev = color.new(color.gray, 20)
+var color_poly_rth_vwap = color.new(color.lime, 35)
+var color_poly_rth_vwap_dev = color.new(color.lime, 50)
 var color_poly_weekly_vwap = color.teal
 var color_poly_weekly_vwap_dev = color.new(color.teal, 40)
 var color_poly_monthly_vwap = color.purple
@@ -47,6 +49,9 @@ var poly_1d_vwap_stdev_lower3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_w
 var poly_1d_alternate_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_alternate_vwap, lines_buffer_size = poly_buffer_size)
 var poly_1d_alternate_vwap_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_alternate_vwap_dev, line_style = line.style_dotted, lines_buffer_size = poly_buffer_size)
 var poly_1d_alternate_vwap_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_alternate_vwap_dev, line_style = line.style_dotted, lines_buffer_size = poly_buffer_size)
+var poly_rth_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_rth_vwap, lines_buffer_size = poly_buffer_size)
+var poly_rth_vwap_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_rth_vwap_dev, line_style = line.style_dotted, lines_buffer_size = poly_buffer_size)
+var poly_rth_vwap_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_rth_vwap_dev, line_style = line.style_dotted, lines_buffer_size = poly_buffer_size)
 var poly_weekly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
 var poly_weekly_vwap_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
 var poly_weekly_vwap_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
@@ -55,6 +60,8 @@ var input_1d_vwap_anchor_hour = input.int(21, title = "Main Daily VWAP Anchor Ho
 var input_1d_alternate_vwap_anchor_hour = input.int(15, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
 var input_show_1d_alternate_vwap = input.bool(true, title = "Show 1D Alternate VWAP")
 var input_show_1d_alternate_vwap_deviation_lines = input.bool(true, title = "Show Alt 1D VWAP Standard Deviation Lines", tooltip = "Gray dotted ±1σ lines around the alternate daily VWAP, using the same Std Dev Mult #1 as the main daily VWAP. No band fill, no labels. Requires the alternate VWAP itself to be shown.")
+var input_show_rth_vwap = input.bool(true, title = "Show RTH VWAP (06:30 anchor)", tooltip = "Lime VWAP anchored to the 06:30 PT cash open and drawn only through the RTH session (06:30–13:00 PT). Disappears overnight rather than running on. Needs a chart timeframe that divides 30m (≤30m) so the anchor lands on the bar grid.")
+var input_show_rth_vwap_deviation_lines = input.bool(true, title = "Show RTH VWAP Standard Deviation Lines", tooltip = "Lime dotted ±1σ lines around the RTH VWAP, using the same Std Dev Mult #1 as the main daily VWAP. No band fill, no labels. Requires the RTH VWAP itself to be shown.")
 var input_show_1d_vwap_deviation_lines = input.bool(true, title = "Show Main 1D VWAP Standard Deviation Lines")
 var input_shade_1sd_band = input.bool(true, title = "Shade ±1σ Band (blue)", tooltip = "Fill an 80% transparent blue background between the +1 and -1 standard deviation bands of the main daily VWAP.")
 var input_stdev_multiplier1 = input.float(1.0, "Daily VWAP Std Dev Mult #1")
@@ -99,6 +106,7 @@ if barstate.isfirst
     settings_str := "anchor_hour=" + str.tostring(input_1d_vwap_anchor_hour)
     settings_str := settings_str + ",alt_anchor_hour=" + str.tostring(input_1d_alternate_vwap_anchor_hour)
     settings_str := settings_str + ",show_alt_vwap=" + str.tostring(input_show_1d_alternate_vwap)
+    settings_str := settings_str + ",show_rth_vwap=" + str.tostring(input_show_rth_vwap)
     settings_str := settings_str + ",show_dev_lines=" + str.tostring(input_show_1d_vwap_deviation_lines)
     settings_str := settings_str + ",stdev_mult1=" + str.tostring(input_stdev_multiplier1, "#.#")
     settings_str := settings_str + ",stdev_mult2=" + str.tostring(input_stdev_multiplier2, "#.#")
@@ -126,6 +134,12 @@ var show_1d_vwap = timeframe.isseconds or timeframe.isminutes //array.includes(a
 dw_chart_min = (timeframe.isintraday and not timeframe.isseconds) ? int(timeframe.in_seconds() / 60) : 0
 dw_tf_ok = timeframe.isseconds or (dw_chart_min > 0 and dw_chart_min <= 60)
 
+// The RTH VWAP anchors at 06:30 PT, which only falls on a bar open where the chart TF divides
+// 30m. On 1H the session flag first reads true on the 06:00 bar, so the VWAP would silently
+// anchor 30 minutes of pre-market early; above that it drifts further. Hide it there rather
+// than draw a subtly wrong line.
+rth_tf_ok = timeframe.isseconds or (dw_chart_min > 0 and dw_chart_min <= 30 and 30 % dw_chart_min == 0)
+
 // One dial instead of a dozen checkboxes: every VWAP tier BELOW the one chosen is hidden —
 // line, σ bands, shade and labels — whatever its own toggle says. Auto drops the daily at 1H+,
 // where the intraday VWAP plus its six σ lines are the bulk of the clutter on a swing chart.
@@ -145,6 +159,7 @@ show_vwap_yearly = vwap_floor_rank <= 4
 // The daily/weekly render gate, tier floor folded in — use these in place of bare dw_tf_ok.
 d_ok = dw_tf_ok and show_vwap_daily
 w_ok = dw_tf_ok and show_vwap_weekly
+rth_ok = rth_tf_ok and show_vwap_daily
 
 var start_time = time
 var date_1d_vwap = 0
@@ -178,6 +193,13 @@ bars_since_1d_reset := is_1d_vwap_reset ? 0 : bars_since_1d_reset + 1
 is_1d_alternate_vwap_reset() => hour_tz == input_1d_alternate_vwap_anchor_hour and minute_tz == 0
 is_1d_alternate_vwap_reset = is_1d_alternate_vwap_reset()
 
+// RTH VWAP anchor. Derived from the session window's rising edge rather than a wall-clock
+// hour_tz/minute_tz test: the latter only fires when 06:30 is itself a bar open, so on a TF
+// where it isn't the reset never fires and the VWAP runs cumulative — the same trap the D/W
+// anchors hit above 1H. The session flag also gates drawing, so the line lives only 06:30–13:00.
+in_rth_vwap = not na(time(timeframe.period, "0630-1300", time_zone))
+is_rth_vwap_reset = in_rth_vwap and not in_rth_vwap[1]
+
 // Reset weekly VWAP on the 1st or 2nd day (if holiday).
 is_weekly_vwap_reset() => is_futures ? (is_midnight_reset and time - date_weekly_vwap > DAY_IN_MILLISECONDS * 3 and array.includes(array.from(1,2), current_day_of_week)) : timeframe.change('W')
 is_weekly_vwap_reset = is_weekly_vwap_reset()
@@ -197,6 +219,13 @@ if is_1d_alternate_vwap_reset and input_show_1d_alternate_vwap
     poly_1d_alternate_vwap.delete()
     poly_1d_alternate_vwap_upper1.delete()
     poly_1d_alternate_vwap_lower1.delete()
+
+// Cleared at BOTH session edges: at 06:30 so sessions don't smear across the anchor jump, and
+// at 13:00 so the finished line doesn't hang on the chart through the overnight.
+if (is_rth_vwap_reset or (not in_rth_vwap and in_rth_vwap[1])) and input_show_rth_vwap
+    poly_rth_vwap.delete()
+    poly_rth_vwap_upper1.delete()
+    poly_rth_vwap_lower1.delete()
 
 if is_weekly_vwap_reset
     date_weekly_vwap := time
@@ -230,6 +259,16 @@ alt_dev_sd_1d = alt_upper1_feed - alt_vwap_feed
 price_1d_alternate_vwap_upper_dev1 = alt_vwap_feed + input_stdev_multiplier1 * alt_dev_sd_1d
 price_1d_alternate_vwap_lower_dev1 = alt_vwap_feed - input_stdev_multiplier1 * alt_dev_sd_1d
 show_alt_dev_now = input_show_1d_alternate_vwap and input_show_1d_alternate_vwap_deviation_lines
+
+// The 06:30-PT-anchored RTH VWAP + a true-1σ band, same shape as the alt daily above. ta.vwap
+// keeps accumulating overnight off the last reset, so the value is only meaningful — and only
+// drawn — inside the session; in_rth_vwap parks it at na the rest of the time.
+[rth_vwap_feed, rth_upper1_feed, _rth_lower1_feed] = ta.vwap(hlc3, is_rth_vwap_reset, 1.0)
+price_rth_vwap = input_show_rth_vwap and in_rth_vwap ? rth_vwap_feed : na
+rth_dev_sd = rth_upper1_feed - rth_vwap_feed
+price_rth_vwap_upper_dev1 = rth_vwap_feed + input_stdev_multiplier1 * rth_dev_sd
+price_rth_vwap_lower_dev1 = rth_vwap_feed - input_stdev_multiplier1 * rth_dev_sd
+show_rth_dev_now = input_show_rth_vwap and input_show_rth_vwap_deviation_lines
 
 [price_weekly_vwap, weekly_vwap_upper1, weekly_vwap_lower1] = ta.vwap(hlc3, is_weekly_vwap_reset, input_vwap_band_mult)
 
@@ -322,6 +361,13 @@ if not na(price_1d_vwap)
         if show_alt_dev_now
             poly_1d_alternate_vwap_upper1.push_point(chart.point.new(time, bar_index, price_1d_alternate_vwap_upper_dev1))
             poly_1d_alternate_vwap_lower1.push_point(chart.point.new(time, bar_index, price_1d_alternate_vwap_lower_dev1))
+
+if in_rth_vwap and rth_ok and not na(price_rth_vwap)
+    poly_rth_vwap.push_point(chart.point.new(time, bar_index, price_rth_vwap))
+
+    if show_rth_dev_now
+        poly_rth_vwap_upper1.push_point(chart.point.new(time, bar_index, price_rth_vwap_upper_dev1))
+        poly_rth_vwap_lower1.push_point(chart.point.new(time, bar_index, price_rth_vwap_lower_dev1))
 
 // Only show weekly VWAP after day 3 of the week b/c it will often overlap with 2d VWAP (from "PB 1-3 Daily VWAP" indicator) prior to that.
 if not na(price_weekly_vwap)
@@ -436,6 +482,22 @@ if show_1d_vwap
     if not show_alt_dev_now
         poly_1d_alternate_vwap_upper1.delete()
         poly_1d_alternate_vwap_lower1.delete()
+
+    // Parked at na out of session rather than deleted — the label has to come back at the next
+    // 06:30 open and a deleted label can't be restored (see the σ-label note below).
+    var label_rth_vwap = utils.create_label(price_rth_vwap, color_poly_rth_vwap)
+    if input_show_rth_vwap
+        if in_rth_vwap and rth_ok
+            utils.update_label(label_rth_vwap, price_rth_vwap, "RTH VWAP (0630)", offset = 1)
+        else
+            utils.update_label(label_rth_vwap, na, "", false)
+    else
+        poly_rth_vwap.delete()
+        label_rth_vwap.delete()
+
+    if not show_rth_dev_now
+        poly_rth_vwap_upper1.delete()
+        poly_rth_vwap_lower1.delete()
 
     if input_show_1d_vwap_deviation_lines and d_ok
         // σ labels: styled like the main VWAP label (emphasize_label → filled bg,
@@ -552,6 +614,7 @@ else
 // Add plots so that data shows up in the Data Window (only) and can be used as outputs to other indicators
 plot(price_1d_vwap, "1d VWAP", color.white, display = display.data_window)
 plot(price_1d_alternate_vwap, "1d Alt VWAP", color.white, display = display.data_window)
+plot(price_rth_vwap, "RTH VWAP", color_poly_rth_vwap, display = display.data_window)
 plot(price_weekly_vwap, "Weekly VWAP", color_poly_weekly_vwap, display = display.data_window)
 plot(price_monthly_vwap, "Monthly VWAP", color_poly_monthly_vwap, display = display.data_window)
 plot(price_quarterly_vwap, "Quarterly VWAP", color_poly_quarterly_vwap, display = display.data_window)
