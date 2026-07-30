@@ -520,7 +520,7 @@ if show_1d_vwap
 
 var label_monthly_vwap = utils.create_label(price_monthly_vwap, color_poly_monthly_vwap)
 if draw_monthly
-    utils.update_label(label_monthly_vwap, month_disp, str.format("MTD VWAP ({0})", str.format_time(month_anchor_time, 'MM/dd')), offset = utils.price_too_close(month_disp, price_weekly_vwap) ? 49: 23)
+    utils.update_label(label_monthly_vwap, month_disp, str.format("MTD VWAP ({0})", str.format_time(month_anchor_time, 'MM/dd')), offset = utils.price_too_close(month_disp, price_weekly_vwap) ? 46: 23)
     utils.emphasize_label(label_monthly_vwap, color.new(color_poly_monthly_vwap, 70), color_poly_monthly_vwap)
 else
     utils.update_label(label_monthly_vwap, na, "", false)
@@ -538,7 +538,7 @@ else
 
 var label_quarterly_vwap = utils.create_label(price_quarterly_vwap, color_poly_quarterly_vwap)
 if draw_quarterly
-    utils.update_label(label_quarterly_vwap, quarter_disp, str.format("Qtly VWAP ({0}){1}", str.format_time(quarter_anchor_time, 'MM/dd'), qtd_merge_txt), offset = utils.price_too_close(month_disp, quarter_disp) ? 49: 23)
+    utils.update_label(label_quarterly_vwap, quarter_disp, str.format("Qtly VWAP ({0}){1}", str.format_time(quarter_anchor_time, 'MM/dd'), qtd_merge_txt), offset = utils.price_too_close(month_disp, quarter_disp) ? 46: 23)
     utils.emphasize_label(label_quarterly_vwap, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
 else
     utils.update_label(label_quarterly_vwap, na, "", false)

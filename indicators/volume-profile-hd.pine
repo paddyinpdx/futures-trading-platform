@@ -9,7 +9,7 @@
 //@version=6
 indicator("PB Volume Profile HD", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/114 as utils
+import paddyinpdx/PBUtilsLib/116 as utils
 
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="CSV Logging",
     tooltip="Enable to generate downloadable CSV from Pine Logs")
@@ -19,7 +19,7 @@ var time_zone = "America/Los_Angeles"
 // ---- Composite Profile ---- (defines what "composite" MEANS — the Profiles slots below display it)
 grpCP = "Composite Profile"
 session_basis = input.string("Globex (overnight + RTH)", "Composite Session Basis", options=["RTH only", "Globex (overnight + RTH)"], group=grpCP, tooltip="The day-aggregation basis for everything COMPOSITE / multi-day — the composite profile, its HVN/LVN bands, the composite level feed, and the per-session level lines. RTH only = each session is the cash session (06:30–13:00 PT). Globex (overnight + RTH) = each session is the full electronic day — the overnight that leads into the cash open PLUS that RTH (≈15:00 PT prior day → 13:00 PT). Does NOT change the Current/Previous session display profiles (always RTH-by-day / ON-overnight) or the inherently-RTH reads (poor high/low, VA migration, prior-RTH levels).")
-composite_count = input.int(20, "Max composite sessions", minval=1, maxval=30, group=grpCP, tooltip="Upper bound on completed sessions considered (RTH or Globex, per 'Composite Session Basis'). The 'Session VA Within %' filter auto-trims within this; this only binds when that filter is very loose or the regime has stayed coherent for more than this many sessions. (Actual reach is also bounded by how many days of 1-min history TradingView provides.)")
+composite_count = input.int(20, "Max composite sessions", minval=1, maxval=50, group=grpCP, tooltip="Upper bound on completed sessions considered (RTH or Globex, per 'Composite Session Basis'). The 'Session VA Within %' filter auto-trims within this; this only binds when that filter is very loose or the regime has stayed coherent for more than this many sessions. (Actual reach is also bounded by how many days of 1-min history TradingView provides.)")
 composite_overlap_ref = input.string("Most recent session", "Composite overlap reference", options=["Most recent session", "Previous included session", "Running composite", "Date range"], group=grpCP, tooltip="What each older session's value area is tested against when building the composite. Most recent session = matched against WHERE PRICE IS NOW (the developing session's value area, falling back to the last completed session until today's has filled in), gathered NON-CONTIGUOUSLY — every past session within range of current value (per 'Session VA Within %') is included even across a gap, so a return to an older range re-collects that older cluster (e.g. balance → selloff → lower balance → back up = the original balance days regroup). Previous included session = compare to the next-newer kept session, walking back contiguously and stopping at the first sharp gap (a coherent recent regime that self-shortens). Running composite = compare to the value area of the composite built so far (also contiguous). Date range = ignore the 'Session VA Within %' filter entirely and merge every completed session whose date falls in the explicit [start, end] window below (still bounded by 'Max composite sessions' and TradingView's 1-min history) — eyeball the HTF chart, pick the days you want.")
 session_va_within = input.float(20, "Session VA Within %", minval=0, maxval=100, step=5, group=grpCP, tooltip="Include a session while its value area sits WITHIN this % of the reference value area's height — overlap always qualifies (gap 0), and a session separated by a gap of up to this % of the reference VA height still counts; beyond that it's excluded (so the composite self-shortens after a regime break, e.g. a selloff opens a gap wider than this). The reference is set by 'Composite overlap reference' above — in Most-recent-session mode it's literally the most recent session's value. Higher % = looser (more sessions); 0 = require actual overlap. Inert when the reference is Date range (use the [start, end] window instead).") / 100
 comp_range_start = input.time(timestamp("01 Jan 2024 00:00 -0800"), "Composite range start", group=grpCP, tooltip="Only used when 'Composite overlap reference' is Date range. Sessions whose date is on/after this are eligible. Pair with the end below to bracket exactly the days you want merged.")
@@ -38,25 +38,24 @@ grpPS = "Profile Settings (all profiles)"
 va_pct = input.float(70, "Value Area Volume %", minval=50, maxval=90, step=5, group=grpPS) / 100
 hvn_core_pct = input.float(80, "HVN core % of POC", minval=10, maxval=100, step=5, group=grpPS, tooltip="A price row joins the POC's HVN core while its volume stays at or above this % of POC volume.") / 100
 use_fullsize_vol = input.bool(true, "Use full-size (NQ/ES) volume on micro charts", group=grpPS, tooltip="On an MNQ/MES chart, build the profile from the full-size sibling (NQ/ES) — institutional, higher-notional, most-watched volume. The micros actually carry more contract count, but that's largely retail; the full-size profile is the one institutions defend and other traders/tools reference (so its levels are more self-fulfilling). Same price/tick, so all levels still apply to the micro.")
-// Row size and histogram rows are split per instrument family — MNQ/NQ and MES/ES trade on
-// very different point ranges, so one setting can't keep the drawn rows visible on both.
-row_size_pts_nq = input.float(1.5, "Volume row size — MNQ/NQ (pts)", minval=0.25, step=0.25, group=grpPS, tooltip="Bin size for volume-at-price on NQ-family charts, in points per row. 0.25 = full mintick resolution (most precise, heaviest); higher = coarser rows that shrink the profile ~linearly (N× faster/lighter) at the cost of POC/VAH/VAL snapping to the coarser grid (±½ row). Default 1.5 keeps drawn rows tall enough to stay visible at a normal 5m zoom — at 0.25 the rows render sub-pixel over MNQ's wide price range and vanish until you stretch the Y-axis. MES/ES has its own row size below (it scales differently).")
-row_size_pts_es = input.float(0.5, "Volume row size — MES/ES (pts)", minval=0.25, step=0.25, group=grpPS, tooltip="Same dial as the MNQ/NQ row size above, for ES-family charts. Default 0.5 — ES trades on a much narrower point range than NQ, so a finer row stays visible where MNQ's 1.5 would be needlessly coarse.")
-row_size_pts = str.contains(syminfo.root, "NQ") ? row_size_pts_nq : row_size_pts_es
-row_size = math.max(syminfo.mintick, math.round(row_size_pts / syminfo.mintick) * syminfo.mintick)
-
 grpPSL = "Per-Session Levels (follows Composite Session Basis)"
 psl_show   = input.bool(false, "Show per-session POC / VAH / VAL lines", group=grpPSL, tooltip="Draw each of the last N completed RTH sessions' POC, VAH and VAL as solid horizontal lines spanning that session's own bars — per-session reference levels in place, NOT the merged composite. Lower the session count if it gets too busy.")
-psl_count  = input.int(20, "Sessions", minval=1, maxval=20, group=grpPSL, tooltip="How many of the most-recent completed sessions (RTH or Globex, per Composite Session Basis) to draw POC/VAH/VAL lines for (1–20). Bounded by how many sessions have actually accumulated.")
+psl_count  = input.int(20, "Sessions", minval=1, maxval=50, group=grpPSL, tooltip="How many of the most-recent completed sessions (RTH or Globex, per Composite Session Basis) to draw POC/VAH/VAL lines for (1–50). Bounded by how many sessions have actually accumulated.")
 psl_labels = input.bool(true, "Label each POC line (date + prev-VA overlap %)", group=grpPSL, tooltip="Tag each session's POC line at the right edge with its date (MM/dd) and that session's value-area overlap % with the previous (next-older) session — a low % flags a regime break. Off = unlabelled lines.")
 
 // ---- Histogram ----
 grpH = "Histogram"
 show_hist = input.bool(true, "Show histogram", group=grpH)
-vol_mode = input.string("Total", "Volume mode", options=["Total", "Up/Down", "Delta"], group=grpH, tooltip="Total = one bar per row. Up/Down = green buyer + red seller split. Delta = bar colored by the dominant side (buyers vs sellers).")
-row_count_nq = input.int(200, "Histogram rows — MNQ/NQ", minval=20, maxval=500, group=grpH, tooltip="Number of display rows the mintick bins aggregate into on NQ-family charts (vertical detail; each row = range/rows tall). Shares Pine's 500-box budget with the HVN/LVN nodes, single-print boxes, and the background panel; the ~200 default leaves ample headroom. If profile bars vanish, the box budget overflowed — lower this. (Up/Down mode draws up to 2 boxes/row, so halve it; dual RTH+ON view clamps each profile to 90.) MES/ES has its own row count below.")
+vol_mode = input.string("Total", "Volume mode", options=["Total", "Up/Down", "Delta"], group=grpH, tooltip="Total = one bar per row (row's total volume). Up/Down = green buyer + red seller split, each row's bar = total volume. Delta = a faint gray TOTAL-volume profile with the net delta (buy − sell volume, the ask−bid proxy from up/down volume) filled darker on top on the SAME scale (green buyers / red sellers). The colored fill never exceeds its gray bar and shows the share of each row's volume that was net directional — comparable across rows and against the gray. Balanced markets make the fills a small fraction of total, so they read as short.")
+// Row size and histogram rows are split per instrument family — MNQ/NQ and MES/ES trade on
+// very different point ranges, so one setting can't keep the drawn rows visible on both.
+row_count_nq = input.int(200, "Histogram rows — MNQ/NQ", minval=20, maxval=500, group=grpH, tooltip="Number of display rows the mintick bins aggregate into on NQ-family charts (vertical detail; each row = range/rows tall). Shares Pine's 500-box budget with the HVN/LVN nodes, single-print boxes, and the background panel; the ~200 default leaves ample headroom. If profile bars vanish, the box budget overflowed — lower this. (Up/Down and Delta modes draw up to 2 boxes/row, so the effective cap is halved; dual RTH+ON view halves it again.) MES/ES has its own row count below.")
+row_size_pts_nq = input.float(1.5, "Volume row size — MNQ/NQ (pts)", minval=0.05, step=0.05, group=grpH, tooltip="Bin size for volume-at-price on NQ-family charts, in points per row. 0.25 = full mintick resolution (most precise, heaviest); higher = coarser rows that shrink the profile ~linearly (N× faster/lighter) at the cost of POC/VAH/VAL snapping to the coarser grid (±½ row). Default 1.5 keeps drawn rows tall enough to stay visible at a normal 5m zoom — at 0.25 the rows render sub-pixel over MNQ's wide price range and vanish until you stretch the Y-axis. MES/ES has its own row size below (it scales differently).")
 row_count_es = input.int(300, "Histogram rows — MES/ES", minval=20, maxval=500, group=grpH, tooltip="Same as the MNQ/NQ histogram rows above, for ES-family charts. Default 300 — paired with the finer MES row size, ES resolves well with more rows.")
+row_size_pts_es = input.float(0.5, "Volume row size — MES/ES (pts)", minval=0.05, step=0.05, group=grpH, tooltip="Same dial as the MNQ/NQ row size above, for ES-family charts. Default 0.5 — ES trades on a much narrower point range than NQ, so a finer row stays visible where MNQ's 1.5 would be needlessly coarse.")
 row_count = str.contains(syminfo.root, "NQ") ? row_count_nq : row_count_es
+row_size_pts = str.contains(syminfo.root, "NQ") ? row_size_pts_nq : row_size_pts_es
+row_size = math.max(syminfo.mintick, math.round(row_size_pts / syminfo.mintick) * syminfo.mintick)
 hist_width = input.int(60, "Max width (bars)", minval=10, maxval=200, group=grpH)
 on_gap = input.int(5, "Dual-view gap (bars)", minval=0, maxval=200, group=grpH, tooltip="Horizontal gap between the RTH and ON profiles when 'Show ON session alongside' is on.")
 show_bg = input.bool(false, "Solid background panel", group=grpH, tooltip="Draw an opaque panel behind the profile so it covers (rather than blends with) other indicators' lines/labels in that area. Bring this indicator to the front (right-click → Visual order) to keep it on top.")
@@ -105,8 +104,8 @@ col_poor = input.color(color.fuchsia, "Poor high/low", group=grpPHL)
 // "emotional", no-value levels left by a fast move. They form contiguous SECTIONS; the
 // section endpoints are the support/resistance points. Same TPO engine as poor high/low.
 grpSP = "Single Prints"
-show_sp = input.bool(true, "Show single prints", group=grpSP, tooltip="Mark single-print sections (price ranges the session touched in only one 30-min period — one TPO wide) on the live session's profile. Thin lines at each section's top and bottom (its endpoints are the support/resistance points), labelled 'Top of SP' / 'Bot of SP' (with the formation date) near the latest bar. Single prints lack value and tend to act as S/R until 'filled'. RTH = purple, ON = teal. Uses the same TPO box as poor high/low.")
-show_sp_on = input.bool(true, "Include ON single prints", group=grpSP, tooltip="Also detect single prints on the overnight (ON) session. Off = RTH single prints only. RTH single prints are always shown when the feature is on.")
+show_sp = input.bool(false, "Show single prints", group=grpSP, tooltip="Mark single-print sections (price ranges the session touched in only one 30-min period — one TPO wide) on the live session's profile. Thin lines at each section's top and bottom (its endpoints are the support/resistance points), labelled 'Top of SP' / 'Bot of SP' (with the formation date) near the latest bar. Single prints lack value and tend to act as S/R until 'filled'. RTH = purple, ON = teal. Uses the same TPO box as poor high/low.")
+show_sp_on = input.bool(false, "Include ON single prints", group=grpSP, tooltip="Also detect single prints on the overnight (ON) session. Off = RTH single prints only. RTH single prints are always shown when the feature is on.")
 sp_min_range_input = input.float(0.0, "Min single-print range (pts, 0 = auto)", minval=0, group=grpSP, tooltip="Hide single-print sections thinner than this (top − bottom). Filters out tiny one- or two-row pockets, keeping only meaningful voids. 0 = auto: 10 for NQ/MNQ, 3 for ES/MES.")
 col_sp = input.color(color.purple, "Single print (RTH)", group=grpSP)
 col_sp_on = input.color(color.teal, "Single print (ON)", group=grpSP)
@@ -118,6 +117,36 @@ col_prth_vah = input.color(color.lime, "Prior RTH VAH", group=grpPR)
 col_prth_poc = input.color(color.gray, "Prior RTH POC", group=grpPR)
 col_prth_val = input.color(color.purple, "Prior RTH VAL", group=grpPR)
 prth_width = input.int(2, "Prior RTH line width", minval=1, group=grpPR)
+
+// ---- Prior Week Levels ----
+grpPW = "Prior Week Levels"
+show_pw = input.bool(true, "Show prior-week POC / VAH / VAL", group=grpPW, tooltip="Plot the previous completed week's merged POC / VAH / VAL as horizontal DOTTED lines + labels — set apart from the solid prior-RTH plots. The week is merged from its completed daily sessions, RTH-only or full Globex per 'Composite Session Basis'. Rolls forward automatically each new week; hidden on 1H+ charts.")
+col_pw_vah = input.color(color.lime, "Prior Week VAH", group=grpPW)
+col_pw_poc = input.color(color.orange, "Prior Week POC", group=grpPW)
+col_pw_val = input.color(color.purple, "Prior Week VAL", group=grpPW)
+pw_width = input.int(2, "Prior Week line width", minval=1, group=grpPW)
+
+// ---- Current Week Levels ----
+grpCW = "Current Week Levels"
+show_cw = input.bool(true, "Show current-week POC / VAH / VAL", group=grpCW, tooltip="Plot the DEVELOPING current week's merged POC / VAH / VAL as horizontal DASHED lines + labels — this week's completed daily sessions merged with today's developing session, so the weekly value area builds live through the week (present from Monday's open). Merged RTH-only or full Globex per 'Composite Session Basis'. Distinct from the dotted prior-week plots; POC is orange (active) vs the prior week's gray. Hidden on 1H+ charts.")
+col_cw_vah = input.color(color.lime, "Current Week VAH", group=grpCW)
+col_cw_poc = input.color(color.orange, "Current Week POC", group=grpCW)
+col_cw_val = input.color(color.purple, "Current Week VAL", group=grpCW)
+cw_width = input.int(2, "Current Week line width", minval=1, group=grpCW)
+
+// ---- Prior ON Levels ----
+grpPON = "Prior ON Levels"
+show_pon = input.bool(true, "Show prior-ON POC / VAH / VAL", group=grpPON, tooltip="Plot the last completed overnight (ON) session's POC / VAH / VAL — the overnight that just closed at the 06:30 PT cash open. Shown ONLY during RTH (06:30–13:00 PT), the window where that just-closed overnight is the actionable reference. Hidden on 1H+ charts.")
+col_pon_vah = input.color(color.new(color.lime, 50), "Prior ON VAH", group=grpPON)
+col_pon_poc = input.color(color.new(color.gray, 50), "Prior ON POC", group=grpPON)
+col_pon_val = input.color(color.new(color.purple, 50), "Prior ON VAL", group=grpPON)
+pon_width = input.int(2, "Prior ON line width", minval=1, group=grpPON)
+
+// ---- Prior VA Zones ----
+grpVAZ = "Prior VA Zones"
+show_va_zones = input.bool(true, "Show prior RTH/ON VA zones", group=grpVAZ, tooltip="Narrow vertical shaded boxes spanning the last two completed sessions' value areas (VAL→VAH) — the prior RTH and prior ON — drawn just right of the last bar. Ordered historically (older left, most-recent right): in RTH that's prior RTH then prior ON; in ON it's prior ON then prior RTH. Shaded the same color as the HD profile's value-area volume bars. Hidden on 1H+ charts.")
+va_zone_width = input.int(5, "VA zone width (bars)", minval=1, maxval=50, group=grpVAZ)
+va_zone_gap = input.int(2, "VA zone gap (bars)", minval=0, maxval=50, group=grpVAZ, tooltip="Bars between the last candle and the first zone, and between the two zones — keeps them from overlapping horizontally.")
 
 // ---- VA Migration ----
 grpM = "VA Migration (RTH)"
@@ -518,12 +547,23 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
                             boxes.push(box.new(math.min(base_x, xu), ylo, math.max(base_x, xu), yhi, border_color=bar_border, border_width=1, bgcolor=col_up))
                         if (len - len_up) > 0
                             boxes.push(box.new(math.min(xu, xe), ylo, math.max(xu, xe), yhi, border_color=bar_border, border_width=1, bgcolor=col_dn))
+                    else if vol_mode == "Delta"
+                        // Faint gray TOTAL-volume bar, then the net delta (buy − sell, the ask−bid
+                        // proxy) filled darker ON TOP on the SAME ruler (delta/maxb). |delta| ≤ total,
+                        // so the colored fill never exceeds its gray bar and reads as the share of
+                        // this row's volume that was net directional — equal deltas draw equal fills,
+                        // comparable both across rows and against the gray. Green buyers / red sellers.
+                        int xt = base_x + dir * len
+                        boxes.push(box.new(math.min(base_x, xt), ylo, math.max(base_x, xt), yhi, border_color=bar_border, border_width=1, bgcolor=color.new(color.gray, 70)))
+                        float d = b_up.get(b) - b_dn.get(b)
+                        int len_d = d != 0 ? math.max(1, math.round(math.abs(d) / maxb * hist_width)) : 0
+                        if len_d > 0
+                            int xd = base_x + dir * len_d
+                            boxes.push(box.new(math.min(base_x, xd), ylo, math.max(base_x, xd), yhi, border_color=na, bgcolor=(d >= 0 ? col_up : col_dn)))
                     else
                         float rmid = (ylo + yhi) / 2
                         color bc = col_total
-                        if vol_mode == "Delta"
-                            bc := b_up.get(b) >= b_dn.get(b) ? col_up : col_dn
-                        else if not na(res.val) and rmid < res.val
+                        if not na(res.val) and rmid < res.val
                             bc := col_below_va
                         else if not na(res.vah) and rmid > res.vah
                             bc := col_above_va
@@ -1068,11 +1108,11 @@ poor_level(array<float> phi, array<float> plo, string tag, bool dev, array<line>
     q = dev ? "?" : ""
     sfx = dev ? " (dev)" : ""
     if ph and close < hx
-        lines.push(line.new(bar_index - 80, hx, bar_index + 23, hx, color=lcol, width=lwid, style=lsty))
-        labels.push(label.new(bar_index + 23, hx, tag + " Poor High" + q + " · " + str.tostring(hs) + " TPO" + sfx, style=label.style_label_left, color=color.new(col_poor, ltr), textcolor=col_poor, size=size.small, tooltip=POOR_TIP))
+        lines.push(line.new(bar_index - 80, hx, bar_index + 46, hx, color=lcol, width=lwid, style=lsty))
+        labels.push(label.new(bar_index + 46, hx, tag + " Poor High" + q + " · " + str.tostring(hs) + " TPO" + sfx, style=label.style_label_left, color=color.new(col_poor, ltr), textcolor=col_poor, size=size.small, tooltip=POOR_TIP))
     if pl and close > lx
-        lines.push(line.new(bar_index - 80, lx, bar_index + 23, lx, color=lcol, width=lwid, style=lsty))
-        labels.push(label.new(bar_index + 23, lx, tag + " Poor Low" + q + " · " + str.tostring(ls) + " TPO" + sfx, style=label.style_label_left, color=color.new(col_poor, ltr), textcolor=col_poor, size=size.small, tooltip=POOR_TIP))
+        lines.push(line.new(bar_index - 80, lx, bar_index + 46, lx, color=lcol, width=lwid, style=lsty))
+        labels.push(label.new(bar_index + 46, lx, tag + " Poor Low" + q + " · " + str.tostring(ls) + " TPO" + sfx, style=label.style_label_left, color=color.new(col_poor, ltr), textcolor=col_poor, size=size.small, tooltip=POOR_TIP))
 
 // [POORHL] history log for one completed session, only when it ends poor at the current
 // settings (so the count responds to the box / excess / flat knobs).
@@ -1139,13 +1179,13 @@ draw_single_prints(array<float> phi, array<float> plo, string tag, int dms, arra
             float top = tops.get(s)
             float bot = bots.get(s)
             bool isRange = top > bot + tpo_box / 2
-            lines.push(line.new(bar_index + 1, top, bar_index + 23, top, color=scol, width=2))
-            label ltop = label.new(bar_index + 23, top, sp_label(tag, false, isRange, dstr), style=label.style_label_left, size=size.small)
+            lines.push(line.new(bar_index + 1, top, bar_index + 46, top, color=scol, width=2))
+            label ltop = label.new(bar_index + 46, top, sp_label(tag, false, isRange, dstr), style=label.style_label_left, size=size.small)
             utils.emphasize_label(ltop, color.new(color.white, 30), scol)
             labels.push(ltop)
             if isRange
-                lines.push(line.new(bar_index + 1, bot, bar_index + 23, bot, color=scol, width=2))
-                label lbot = label.new(bar_index + 23, bot, sp_label(tag, true, isRange, dstr), style=label.style_label_left, size=size.small)
+                lines.push(line.new(bar_index + 1, bot, bar_index + 46, bot, color=scol, width=2))
+                label lbot = label.new(bar_index + 46, bot, sp_label(tag, true, isRange, dstr), style=label.style_label_left, size=size.small)
                 utils.emphasize_label(lbot, color.new(color.white, 30), scol)
                 labels.push(lbot)
 
@@ -1183,10 +1223,10 @@ graduate_sp(array<float> phi, array<float> plo, string tag, int dms) =>
             float bot = bots.get(s)
             bool isRange = top > bot + tpo_box / 2
             line lnT = line.new(bar_index, top, bar_index + 1, top, color=scol, width=2)
-            label lbT = label.new(bar_index + 23, top, sp_label(tag, false, isRange, dstr), style=label.style_label_left, size=size.small)
+            label lbT = label.new(bar_index + 46, top, sp_label(tag, false, isRange, dstr), style=label.style_label_left, size=size.small)
             utils.emphasize_label(lbT, color.new(color.white, 30), scol)
             line lnB = isRange ? line.new(bar_index, bot, bar_index + 1, bot, color=scol, width=2) : na
-            label lbB = isRange ? label.new(bar_index + 23, bot, sp_label(tag, true, isRange, dstr), style=label.style_label_left, size=size.small) : na
+            label lbB = isRange ? label.new(bar_index + 46, bot, sp_label(tag, true, isRange, dstr), style=label.style_label_left, size=size.small) : na
             if isRange
                 utils.emphasize_label(lbB, color.new(color.white, 30), scol)
             sp_levels.push(SPLevel.new(top, bot, false, false, lnT, lnB, lbT, lbB))
@@ -1241,11 +1281,11 @@ if tf_ok and not is_htf_chart and sp_levels.size() > 0
             sp_levels.remove(i)
         else
             line.set_x2(sp.lnTop, bar_index + 1)
-            label.set_x(sp.lbTop, bar_index + 23)
+            label.set_x(sp.lbTop, bar_index + 46)
             if not na(sp.lnBot)
                 line.set_x2(sp.lnBot, bar_index + 1)
             if not na(sp.lbBot)
-                label.set_x(sp.lbBot, bar_index + 23)
+                label.set_x(sp.lbBot, bar_index + 46)
         i -= 1
 
 
@@ -1297,18 +1337,24 @@ if tf_ok and barstate.islast
     // first session on hand if the oldest index is somehow out of range.
     int comp_left_ms = (comp_oldest >= 0 and comp_oldest < hist_start_times.size()) ? hist_start_times.get(comp_oldest) : (hist_start_times.size() > 0 ? hist_start_times.first() : time)
 
-    // Box-budget guard. The profile draws up to `eff_rows` boxes — ×2 in Up/Down (buyer+seller),
-    // ×N when a second profile shows — all sharing Pine's 500-box limit with the background,
-    // composite bands, single prints, and HVN/LVN nodes. If the total exceeds 500 the script
-    // throws a runtime error ("Calculation failed"). Cap rows so the profile layer can never
-    // exceed its share, reserving ~140 boxes for the rest.
-    int per_row  = vol_mode == "Up/Down" ? 2 : 1
+    // Box-budget guard. The profile draws up to `eff_rows` boxes — ×2 in Up/Down (buyer+seller)
+    // and Delta (gray total + colored fill), ×N when a second profile shows — all sharing Pine's
+    // hard 500-box limit. Every OTHER box consumer is counted exactly below and reserved, so the
+    // profile layer claims the whole remainder (was a flat 140, which throttled rows needlessly
+    // when bands / per-session levels were sparse or off). If the running total ever exceeds 500
+    // Pine silently evicts the oldest boxes (the profile bars vanish), so this count must stay
+    // honest — under-reserving reintroduces that bug.
+    int per_row  = vol_mode == "Total" ? 1 : 2
     int n_prof   = math.max(1, (profile_mode != "Off" ? 1 : 0) + (dual_mode != "Off" ? 1 : 0))
-    int eff_rows = math.min(row_count, int((500 - 140) / (n_prof * per_row)))
-    // When the composite is the profile actually drawn (primary mode, or the
-    // 'Composite' secondary), bind the bands to that profile's grid +
-    // node thresholds so the displayed HVN/LVN nodes nest inside the bands.
     bool comp_shown = profile_mode == "Composite" or dual_mode == "Composite"
+    // Non-profile box consumers: background panel (1 per profile), composite HVN+LVN bands
+    // (comp_max_bands boxes each) + the 3 CPOC/CVAH/CVAL level bands, and per-session VA boxes
+    // (one per drawn session). +15 slack.
+    int box_reserve = (show_bg ? n_prof : 0) + ((comp_shown or show_comp_bands) ? 2 * comp_max_bands + 3 : 0) + (psl_show ? psl_count : 0) + 15
+    int eff_rows = math.min(row_count, int((500 - box_reserve) / (n_prof * per_row)))
+    // When the composite is the profile actually drawn (primary mode, or the 'Composite'
+    // secondary), bind the bands to that profile's grid + node thresholds so the displayed
+    // HVN/LVN nodes nest inside the bands.
     int band_rows = comp_shown ? eff_rows : comp_band_rows
     float band_hvn_pct = comp_shown ? hvn_min_pct : comp_hvn_pct
     float band_lvn_pct = comp_shown ? lvn_max_pct : comp_lvn_pct
@@ -1480,6 +1526,246 @@ if tf_ok and show_prth and not na(prth_poc)
 if tf_ok and show_prth and not na(prth_val)
     utils.update_label(lbl_prth_val, prth_val, "Prev RTH VAL", offset=23, line_color=col_prth_val, bold=true)
     utils.emphasize_label(lbl_prth_val, col_prth_val, color.white)
+
+// ---- Prior-week POC / VAH / VAL — the previous completed week's daily sessions merged (RTH-only
+// or Globex per Composite Session Basis) into one profile via build_composite. Dotted plots +
+// labels, mirroring the prior-RTH block but with a wider label offset so the two don't collide.
+// Weeks are bucketed Mon–Sun off the session's date; rebuilt once when the week rolls, then cached.
+f_weekkey(int t) => int(math.floor((t / 86400000.0 + 3) / 7))
+var utils.ProfileResult pw_res = na
+var int pw_wk = na
+int _cur_wk = f_weekkey(time)
+if na(pw_wk) or _cur_wk != pw_wk
+    pw_wk := _cur_wk
+    array<utils.ProfileResult> _pw_src = session_basis != "RTH only" ? hist_day : hist
+    int _prev_wk = na
+    if hist_dates.size() > 0
+        for i = hist_dates.size() - 1 to 0
+            int _wk = f_weekkey(hist_dates.get(i))
+            if _wk < _cur_wk
+                _prev_wk := _wk
+                break
+    array<utils.ProfileResult> _members = array.new<utils.ProfileResult>()
+    if not na(_prev_wk)
+        for i = 0 to hist_dates.size() - 1
+            if f_weekkey(hist_dates.get(i)) == _prev_wk
+                _members.push(_pw_src.get(i))
+    pw_res := _members.size() > 0 ? build_composite(_members, va_pct, hvn_core_pct) : na
+
+float pw_vah = na(pw_res) ? na : pw_res.vah
+float pw_poc = na(pw_res) ? na : pw_res.poc
+float pw_val = na(pw_res) ? na : pw_res.val
+
+plot(tf_ok and show_pw and not is_htf_chart ? pw_vah : na, "Prev Week VAH", col_pw_vah, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
+plot(tf_ok and show_pw and not is_htf_chart ? pw_poc : na, "Prev Week POC", col_pw_poc, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
+plot(tf_ok and show_pw and not is_htf_chart ? pw_val : na, "Prev Week VAL", col_pw_val, pw_width, style=plot.style_circles, show_last=100, display=display.all - display.price_scale)
+
+var label lbl_pw_vah = utils.create_label(0.0, color.new(col_pw_vah, 20))
+var label lbl_pw_poc = utils.create_label(0.0, color.new(col_pw_poc, 20))
+var label lbl_pw_val = utils.create_label(0.0, color.new(col_pw_val, 20))
+
+if tf_ok and show_pw and not na(pw_vah)
+    utils.update_label(lbl_pw_vah, pw_vah, "Prev Week VAH", offset=46, line_color=col_pw_vah, bold=true)
+    utils.emphasize_label(lbl_pw_vah, color.new(col_pw_vah, 50), color.black)
+if tf_ok and show_pw and not na(pw_poc)
+    utils.update_label(lbl_pw_poc, pw_poc, "Prev Week POC", offset=46, line_color=col_pw_poc, bold=true)
+    utils.emphasize_label(lbl_pw_poc, color.new(col_pw_poc, 50), color.black)
+if tf_ok and show_pw and not na(pw_val)
+    utils.update_label(lbl_pw_val, pw_val, "Prev Week VAL", offset=46, line_color=col_pw_val, bold=true)
+    utils.emphasize_label(lbl_pw_val, color.new(col_pw_val, 50), color.black)
+
+// ---- Current-week POC / VAH / VAL — this week's completed daily sessions (same _cur_wk bucket)
+// merged with today's developing session, so the weekly value area builds live from Monday's open
+// and updates through the day. Same build_composite / Composite-Session-Basis path as the prior-week
+// block; rebuilt each realtime bar (today keeps developing, unlike the cached prior week). Drawn as
+// time-anchored DASHED lines spanning the week's first session → current bar, with labels in their
+// own column (offset 69) so they clear the prior-week/prior-ON columns.
+var utils.ProfileResult cw_res = na
+var int cw_start = na
+if barstate.islast
+    array<utils.ProfileResult> _cw_src = session_basis != "RTH only" ? hist_day : hist
+    array<int> _cw_starts = session_basis != "RTH only" ? hist_day_start_times : hist_start_times
+    array<utils.ProfileResult> _cw_members = array.new<utils.ProfileResult>()
+    int _cw_first = na
+    if hist_dates.size() > 0
+        for i = 0 to hist_dates.size() - 1
+            if f_weekkey(hist_dates.get(i)) == _cur_wk
+                _cw_members.push(_cw_src.get(i))
+                if na(_cw_first)
+                    _cw_first := _cw_starts.get(i)
+    // Today's developing session (RTH), so the weekly VA is present intra-week. For Globex basis the
+    // developing "day" is today's completed ON (on_snap, frozen at the 06:30 open) + the RTH so far.
+    utils.ProfileResult _cw_dev = na
+    if is_rth and dev.total_vol > 0
+        if session_basis != "RTH only"
+            utils.VolProfile _cw_dd = utils.new_vol_profile()
+            f_merge_into(_cw_dd, on_snap)
+            f_merge_into(_cw_dd, dev)
+            _cw_dev := _cw_dd.total_vol > 0 ? _cw_dd.analyze(va_pct, hvn_core_pct) : na
+        else
+            _cw_dev := dev.analyze(va_pct, hvn_core_pct)
+    if not na(_cw_dev)
+        _cw_members.push(_cw_dev)
+        if na(_cw_first)
+            _cw_first := session_basis != "RTH only" ? on_open_time : rth_open_time
+    cw_res := _cw_members.size() > 0 ? build_composite(_cw_members, va_pct, hvn_core_pct) : na
+    cw_start := _cw_first
+
+float cw_vah = na(cw_res) ? na : cw_res.vah
+float cw_poc = na(cw_res) ? na : cw_res.poc
+float cw_val = na(cw_res) ? na : cw_res.val
+
+var line ln_cw_vah = na
+var line ln_cw_poc = na
+var line ln_cw_val = na
+bool cw_show = tf_ok and show_cw and not is_htf_chart and not na(cw_res) and not na(cw_start)
+if cw_show
+    if na(ln_cw_vah)
+        ln_cw_vah := line.new(cw_start, cw_vah, time, cw_vah, xloc=xloc.bar_time, color=col_cw_vah, width=cw_width, style=line.style_dashed)
+        ln_cw_poc := line.new(cw_start, cw_poc, time, cw_poc, xloc=xloc.bar_time, color=col_cw_poc, width=cw_width, style=line.style_dashed)
+        ln_cw_val := line.new(cw_start, cw_val, time, cw_val, xloc=xloc.bar_time, color=col_cw_val, width=cw_width, style=line.style_dashed)
+    else
+        line.set_xy1(ln_cw_vah, cw_start, cw_vah)
+        line.set_xy2(ln_cw_vah, time, cw_vah)
+        line.set_color(ln_cw_vah, col_cw_vah)
+        line.set_width(ln_cw_vah, cw_width)
+        line.set_xy1(ln_cw_poc, cw_start, cw_poc)
+        line.set_xy2(ln_cw_poc, time, cw_poc)
+        line.set_color(ln_cw_poc, col_cw_poc)
+        line.set_width(ln_cw_poc, cw_width)
+        line.set_xy1(ln_cw_val, cw_start, cw_val)
+        line.set_xy2(ln_cw_val, time, cw_val)
+        line.set_color(ln_cw_val, col_cw_val)
+        line.set_width(ln_cw_val, cw_width)
+else if not na(ln_cw_vah)
+    line.set_xy1(ln_cw_vah, na, na)
+    line.set_xy2(ln_cw_vah, na, na)
+    line.set_xy1(ln_cw_poc, na, na)
+    line.set_xy2(ln_cw_poc, na, na)
+    line.set_xy1(ln_cw_val, na, na)
+    line.set_xy2(ln_cw_val, na, na)
+
+var label lbl_cw_vah = utils.create_label(0.0, color.new(col_cw_vah, 20))
+var label lbl_cw_poc = utils.create_label(0.0, color.new(col_cw_poc, 20))
+var label lbl_cw_val = utils.create_label(0.0, color.new(col_cw_val, 20))
+
+if cw_show and not na(cw_vah)
+    utils.update_label(lbl_cw_vah, cw_vah, "Week VAH", offset=46, line_color=col_cw_vah, bold=true)
+    utils.emphasize_label(lbl_cw_vah, col_cw_vah, color.white)
+else
+    label.set_xy(lbl_cw_vah, bar_index, na)
+if cw_show and not na(cw_poc)
+    utils.update_label(lbl_cw_poc, cw_poc, "Week POC", offset=46, line_color=col_cw_poc, bold=true)
+    utils.emphasize_label(lbl_cw_poc, col_cw_poc, color.gray)
+else
+    label.set_xy(lbl_cw_poc, bar_index, na)
+if cw_show and not na(cw_val)
+    utils.update_label(lbl_cw_val, cw_val, "Week VAL", offset=46, line_color=col_cw_val, bold=true)
+    utils.emphasize_label(lbl_cw_val, col_cw_val, color.white)
+else
+    label.set_xy(lbl_cw_val, bar_index, na)
+
+// ---- Prior-ON POC / VAH / VAL — the last completed overnight session (last_on, frozen at
+// is_on_end ≈ the 06:30 PT cash open). Shown ONLY during RTH, but each level is drawn as a
+// time-anchored line spanning the ON's own window: from last_on_open_time (≈15:00 PT prior) up to
+// the current bar — so it extends back through 15:00 PT rather than only across the RTH bars. One
+// reused set of 3 lines (parked at na outside RTH); labels sit in their own column (offset 46).
+bool pon_in_rth = utils.is_rth_session()
+float pon_vah = na(last_on) ? na : last_on.vah
+float pon_poc = na(last_on) ? na : last_on.poc
+float pon_val = na(last_on) ? na : last_on.val
+
+var line ln_pon_vah = na
+var line ln_pon_poc = na
+var line ln_pon_val = na
+bool pon_show = tf_ok and show_pon and pon_in_rth and not is_htf_chart and not na(last_on) and not na(last_on_open_time)
+if pon_show
+    if na(ln_pon_vah)
+        ln_pon_vah := line.new(last_on_open_time, pon_vah, time, pon_vah, xloc=xloc.bar_time, color=col_pon_vah, width=pon_width)
+        ln_pon_poc := line.new(last_on_open_time, pon_poc, time, pon_poc, xloc=xloc.bar_time, color=col_pon_poc, width=pon_width)
+        ln_pon_val := line.new(last_on_open_time, pon_val, time, pon_val, xloc=xloc.bar_time, color=col_pon_val, width=pon_width)
+    else
+        line.set_xy1(ln_pon_vah, last_on_open_time, pon_vah)
+        line.set_xy2(ln_pon_vah, time, pon_vah)
+        line.set_color(ln_pon_vah, col_pon_vah)
+        line.set_width(ln_pon_vah, pon_width)
+        line.set_xy1(ln_pon_poc, last_on_open_time, pon_poc)
+        line.set_xy2(ln_pon_poc, time, pon_poc)
+        line.set_color(ln_pon_poc, col_pon_poc)
+        line.set_width(ln_pon_poc, pon_width)
+        line.set_xy1(ln_pon_val, last_on_open_time, pon_val)
+        line.set_xy2(ln_pon_val, time, pon_val)
+        line.set_color(ln_pon_val, col_pon_val)
+        line.set_width(ln_pon_val, pon_width)
+else if not na(ln_pon_vah)
+    line.set_xy1(ln_pon_vah, na, na)
+    line.set_xy2(ln_pon_vah, na, na)
+    line.set_xy1(ln_pon_poc, na, na)
+    line.set_xy2(ln_pon_poc, na, na)
+    line.set_xy1(ln_pon_val, na, na)
+    line.set_xy2(ln_pon_val, na, na)
+
+var label lbl_pon_vah = utils.create_label(0.0, color.new(col_pon_vah, 20))
+var label lbl_pon_poc = utils.create_label(0.0, color.new(col_pon_poc, 20))
+var label lbl_pon_val = utils.create_label(0.0, color.new(col_pon_val, 20))
+
+if tf_ok and show_pon and pon_in_rth and not is_htf_chart and not na(pon_vah)
+    utils.update_label(lbl_pon_vah, pon_vah, "ON VAH", offset=23, line_color=col_pon_vah, bold=true)
+    utils.emphasize_label(lbl_pon_vah, col_pon_vah, color.white)
+else
+    label.set_xy(lbl_pon_vah, bar_index, na)
+if tf_ok and show_pon and pon_in_rth and not is_htf_chart and not na(pon_poc)
+    utils.update_label(lbl_pon_poc, pon_poc, "ON POC", offset=23, line_color=col_pon_poc, bold=true)
+    utils.emphasize_label(lbl_pon_poc, col_pon_poc, color.yellow)
+else
+    label.set_xy(lbl_pon_poc, bar_index, na)
+if tf_ok and show_pon and pon_in_rth and not is_htf_chart and not na(pon_val)
+    utils.update_label(lbl_pon_val, pon_val, "ON VAL", offset=23, line_color=col_pon_val, bold=true)
+    utils.emphasize_label(lbl_pon_val, col_pon_val, color.white)
+else
+    label.set_xy(lbl_pon_val, bar_index, na)
+
+// ---- Prior-session VA zones — narrow vertical shaded boxes spanning the last two completed
+// sessions' value areas (VAL→VAH): the prior RTH and prior ON. Since sessions strictly alternate
+// (ON→RTH→ON…), those two ARE the last two sessions. Drawn just right of the last bar, ordered
+// historically — older on the left slot, most-recent on the right: in RTH the ON just closed
+// (RTH left, ON right); in ON/ext the RTH just closed (ON left, RTH right). Shaded col_total (the
+// HD profile's value-area volume-bar color). Reused boxes, parked at na when hidden.
+var box va_zone_rth = na
+var box va_zone_on = na
+bool vaz_rth_show = tf_ok and show_va_zones and not is_htf_chart and not na(prth_vah) and not na(prth_val)
+bool vaz_on_show = tf_ok and show_va_zones and not is_htf_chart and not na(pon_vah) and not na(pon_val)
+// Zone shade = the value-area volume-bar color (col_total's hue) fixed at 85% transparency,
+// so the zones read fainter than the bars while tracking the col_total color.
+color va_zone_col = color.new(col_total, 85)
+if barstate.islast
+    int _sl_l = bar_index + va_zone_gap
+    int _sl_r = _sl_l + va_zone_width
+    int _sr_l = _sl_r + va_zone_gap
+    int _sr_r = _sr_l + va_zone_width
+    bool _rth_left = is_rth
+    int _rt_l = _rth_left ? _sl_l : _sr_l
+    int _rt_r = _rth_left ? _sl_r : _sr_r
+    int _on_l = _rth_left ? _sr_l : _sl_l
+    int _on_r = _rth_left ? _sr_r : _sl_r
+    if vaz_rth_show
+        if na(va_zone_rth)
+            va_zone_rth := box.new(_rt_l, prth_vah, _rt_r, prth_val, xloc=xloc.bar_index, border_color=na, bgcolor=va_zone_col)
+        box.set_lefttop(va_zone_rth, _rt_l, prth_vah)
+        box.set_rightbottom(va_zone_rth, _rt_r, prth_val)
+        box.set_bgcolor(va_zone_rth, va_zone_col)
+    else if not na(va_zone_rth)
+        box.set_top(va_zone_rth, na)
+        box.set_bottom(va_zone_rth, na)
+    if vaz_on_show
+        if na(va_zone_on)
+            va_zone_on := box.new(_on_l, pon_vah, _on_r, pon_val, xloc=xloc.bar_index, border_color=na, bgcolor=va_zone_col)
+        box.set_lefttop(va_zone_on, _on_l, pon_vah)
+        box.set_rightbottom(va_zone_on, _on_r, pon_val)
+        box.set_bgcolor(va_zone_on, va_zone_col)
+    else if not na(va_zone_on)
+        box.set_top(va_zone_on, na)
+        box.set_bottom(va_zone_on, na)
 
 // (The Keryx VPL composite feed values — comp_alert_* — are refreshed live from comp_res
 // inside the barstate.islast block above, so they track the chart intraday instead of
