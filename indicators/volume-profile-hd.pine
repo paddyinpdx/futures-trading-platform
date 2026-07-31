@@ -28,8 +28,8 @@ comp_show_lines = input.bool(false, "Show composite profile lines", group=grpCP,
 
 // ---- Profiles ---- (each display slot picks which profile to show; "Left"/"Right" are just positions)
 grp = "Profiles"
-dual_mode = input.string("Current Session", "Left Profile", options=["Off", "Current Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The left display slot, drawn just left of the Right slot. Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous RTH / Previous ON = the last completed RTH / ON session. Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
-profile_mode = input.string("Off", "Right Profile", options=["Off", "Current Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The right display slot, drawn nearest the right edge (the primary, nearest price). Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous RTH / Previous ON = the last completed RTH / ON session. Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
+dual_mode = input.string("Current Session", "Left Profile", options=["Off", "Current Session", "Previous Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The left display slot, drawn just left of the Right slot. Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous Session = the OTHER auction's last completed profile — the last RTH while the overnight is live, the last ON while RTH is live (the just-closed session that's the actionable prior context). Previous RTH / Previous ON = the last completed RTH / ON session (pinned regardless of what's live now). Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
+profile_mode = input.string("Previous Session", "Right Profile", options=["Off", "Current Session", "Previous Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The right display slot, drawn nearest the right edge (the primary, nearest price). Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous Session (default) = the OTHER auction's last completed profile — the last RTH while the overnight is live, the last ON while RTH is live (the just-closed session that's the actionable prior context). Previous RTH / Previous ON = the last completed RTH / ON session (pinned regardless of what's live now). Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
 hist_offset = input.int(180, "Base offset (bars)", minval=-500, maxval=500, group=grp, tooltip="Bars from the last candle to the profile's base. Positive = right margin; negative = left, into history.")
 restrict_5m = input.bool(false, "Restrict to 5m and below (use non-HD above)", group=grp, tooltip="Off (default): HD draws on every timeframe — it re-derives from 1-min sub-bars, so the profile keeps full resolution at any chart TF (it already trims poor-H/L, single prints, and prior-RTH lines on 1H+). On: above 5m the indicator draws nothing and shows a notice pointing to PB Volume Profile Levels (the non-HD version), e.g. to avoid duplicate levels when you run both, or to keep swing charts clean.")
 
@@ -188,6 +188,12 @@ comp_band_height_pts = comp_band_height > 0 ? comp_band_height : (str.contains(s
 tpo_box = tpo_box_input > 0 ? tpo_box_input : (str.contains(syminfo.root, "NQ") ? 5.0 : 1.0)
 // Min single-print section range (pts) to show. Auto: 10 NQ/MNQ, 3 ES/MES.
 sp_min_range = sp_min_range_input > 0 ? sp_min_range_input : (str.contains(syminfo.root, "NQ") ? 10.0 : 3.0)
+// Target minimum histogram bar thickness (pts per display row). Narrow-range profiles (e.g. a young
+// ON session) otherwise sit at the row_size floor and render as a thin comb, while a wide completed
+// session groups rows and looks solid. This floors the per-row height so every profile reads the same
+// thickness regardless of range; POC/VAH/VAL are unaffected (computed on the fine profile pre-display),
+// only HVN/LVN node granularity coarsens slightly on short-range profiles. 0 = off. TWEAK to taste.
+min_bar_pts = str.contains(syminfo.root, "NQ") ? 3.0 : 0.75
 
 // On 1H+ charts, hide the prior-RTH horizontal lines for a clean swing view (labels stay).
 is_htf_chart = timeframe.in_seconds() >= 3600
@@ -504,7 +510,11 @@ draw_profile(utils.ProfileResult res, int base_x, int dir, int max_rows, color l
         // bins and alias into a spikey comb (worst on wide-range MNQ, where the grid
         // count far exceeds the box budget). Grouping whole grid rows keeps bars even.
         int grid_levels = span > 0 ? int(math.round(span / row_size)) + 1 : 1
-        int group = math.max(1, int(math.ceil(grid_levels / float(max_rows))))
+        // Two floors on the grouping: group_budget keeps total boxes under Pine's budget; group_look
+        // holds a target per-row thickness so a narrow-range profile doesn't collapse to thin rows.
+        int group_budget = math.max(1, int(math.ceil(grid_levels / float(max_rows))))
+        int group_look = min_bar_pts > 0 ? math.max(1, int(math.round(min_bar_pts / row_size))) : 1
+        int group = math.max(group_budget, group_look)
         int rc = int(math.ceil(grid_levels / float(group)))
         float bh = span > 0 ? group * row_size : syminfo.mintick
 
@@ -998,6 +1008,9 @@ resolve_slot(string mode, utils.ProfileResult comp, string comp_nm) =>
         r := comp
         nm := comp_nm
         isComp := true
+    else if mode == "Previous Session"
+        r := is_rth ? last_on : last_rth
+        nm := is_rth ? "Previous ON" : "Previous RTH"
     else if mode == "Previous RTH Session"
         r := last_rth
         nm := "Previous RTH"
