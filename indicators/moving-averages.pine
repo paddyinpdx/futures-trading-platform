@@ -18,7 +18,7 @@ var input_show_ltf_mas = input.bool(true, "Show LTF MAs", group=group_display,
     tooltip="Master toggle for the lower-timeframe MAs — the 5m 8 & 21 EMA and the 1m 200 SMA. Off hides all three at once. (The 1m 50 SMA has its own toggle above.)")
 var input_show_15m_150sma = input.bool(false, "Show 15m 150 SMA", group=group_display)
 var input_show_15m_800ema = input.bool(false, "Show 15m 800 EMA", group=group_display)
-var input_show_hourly_8ema = input.bool(true, "Show Hourly 8 EMA", group=group_display,
+var input_show_hourly_8ema = input.bool(false, "Show Hourly 8 EMA", group=group_display,
     tooltip="'Hourly' source TF follows the 60 vs 65m distinction: 60m on futures (clean for ETH session), 65m on stocks (clean for RTH session). Shown only on chart TFs below 1H.")
 var slope_sensitivity = input.float(defval=0.05, title="1m 200 SMA Slope Color Threshold", minval=0.0, group=group_display,
     tooltip="Controls 200 SMA dot color: green (rising), red (falling), yellow (flat). Higher = more bars classified as flat. Visual only — no effect on alerts.")

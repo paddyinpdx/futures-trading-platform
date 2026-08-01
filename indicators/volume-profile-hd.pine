@@ -28,8 +28,8 @@ comp_show_lines = input.bool(false, "Show composite profile lines", group=grpCP,
 
 // ---- Profiles ---- (each display slot picks which profile to show; "Left"/"Right" are just positions)
 grp = "Profiles"
-dual_mode = input.string("Current Session", "Left Profile", options=["Off", "Current Session", "Previous Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The left display slot, drawn just left of the Right slot. Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous Session = the OTHER auction's last completed profile — the last RTH while the overnight is live, the last ON while RTH is live (the just-closed session that's the actionable prior context). Previous RTH / Previous ON = the last completed RTH / ON session (pinned regardless of what's live now). Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
-profile_mode = input.string("Previous Session", "Right Profile", options=["Off", "Current Session", "Previous Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The right display slot, drawn nearest the right edge (the primary, nearest price). Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous Session (default) = the OTHER auction's last completed profile — the last RTH while the overnight is live, the last ON while RTH is live (the just-closed session that's the actionable prior context). Previous RTH / Previous ON = the last completed RTH / ON session (pinned regardless of what's live now). Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
+dual_mode = input.string("Current Session", "Left Profile", options=["Off", "Current Session", "Previous Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The left display slot, drawn just left of the Right slot. Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous Session = the OTHER auction's last completed profile — the last completed RTH during the overnight session, otherwise the last completed ON (so it shows Previous ON through RTH and the post-close gap, flipping to Previous RTH only when the overnight opens at 15:00 PT). Previous RTH / Previous ON = the last completed RTH / ON session (pinned regardless of what's live now). Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
+profile_mode = input.string("Previous Session", "Right Profile", options=["Off", "Current Session", "Previous Session", "Previous RTH Session", "Previous ON Session", "Composite"], group=grp, tooltip="The right display slot, drawn nearest the right edge (the primary, nearest price). Off = hide it. Current Session = the live developing session (RTH by day, ON overnight; falls back to the last completed RTH in the post-close gap). Previous Session (default) = the OTHER auction's last completed profile — the last completed RTH during the overnight session, otherwise the last completed ON (so it shows Previous ON through RTH and the post-close gap, flipping to Previous RTH only when the overnight opens at 15:00 PT). Previous RTH / Previous ON = the last completed RTH / ON session (pinned regardless of what's live now). Composite = the merged composite (defined by the Composite Profile group above). The POC-migration arrow rides whichever slot shows Current Session. Rows are capped when both slots show — widen 'Base offset' so both clear price.")
 hist_offset = input.int(180, "Base offset (bars)", minval=-500, maxval=500, group=grp, tooltip="Bars from the last candle to the profile's base. Positive = right margin; negative = left, into history.")
 restrict_5m = input.bool(false, "Restrict to 5m and below (use non-HD above)", group=grp, tooltip="Off (default): HD draws on every timeframe — it re-derives from 1-min sub-bars, so the profile keeps full resolution at any chart TF (it already trims poor-H/L, single prints, and prior-RTH lines on 1H+). On: above 5m the indicator draws nothing and shows a notice pointing to PB Volume Profile Levels (the non-HD version), e.g. to avoid duplicate levels when you run both, or to keep swing charts clean.")
 
@@ -860,12 +860,13 @@ draw_top_bands(array<float> prices, array<float> mags, bool strongest_high, int 
 // Draw a composite level (POC/VAH/VAL) as the same fixed-height bar as the HVN/LVN bands —
 // spanning the composite's own history (oldest member's open → last bar), with a matching name
 // tag riding inside its right edge (CPOC/CVAH/CVAL).
-draw_comp_level(float price, color col, string name, float height, int left_ms, int members, array<box> boxes, array<label> labels) =>
+draw_comp_level(float price, color col, string name, float height, int left_ms, int members, string tip, array<box> boxes, array<label> labels) =>
     if not na(price)
         boxes.push(box.new(left_ms, price + height / 2, time, price - height / 2, xloc=xloc.bar_time, border_color=na, bgcolor=color.new(col, 60)))
         // Session count in parens, as on the composite name tag ("RTH Composite (12) ℹ️") — a
-        // CPOC drawn from 3 sessions and one drawn from 25 are not the same claim.
-        labels.push(label.new(bar_index + 2, price, name + " (" + str.tostring(members) + ")", style=label.style_label_right, color=color.new(color.white, 100), textcolor=color.black, size=size.small))
+        // CPOC drawn from 3 sessions and one drawn from 25 are not the same claim. A non-empty
+        // tip carries the same composite member-span tooltip as the profile name tag, marked ℹ️.
+        labels.push(label.new(bar_index + 2, price, name + " (" + str.tostring(members) + ")" + (tip != "" ? " ℹ️" : ""), style=label.style_label_right, color=color.new(color.white, 100), textcolor=color.black, size=size.small, tooltip=tip))
 
 // Current value-area reference for the "Most recent session" composite mode: the developing
 // session's VA once it has filled past a volume floor (else the last completed session, to
@@ -1009,8 +1010,8 @@ resolve_slot(string mode, utils.ProfileResult comp, string comp_nm) =>
         nm := comp_nm
         isComp := true
     else if mode == "Previous Session"
-        r := is_rth ? last_on : last_rth
-        nm := is_rth ? "Previous ON" : "Previous RTH"
+        r := is_on ? last_rth : last_on
+        nm := is_on ? "Previous RTH" : "Previous ON"
     else if mode == "Previous RTH Session"
         r := last_rth
         nm := "Previous RTH"
@@ -1427,10 +1428,10 @@ if tf_ok and barstate.islast
 
     if not na(comp_res)
         if comp_poc_show
-            draw_comp_level(comp_res.poc, col_poc, "CPOC", comp_band_height_pts, comp_left_ms, comp_members.size(), g_boxes, g_labels)
+            draw_comp_level(comp_res.poc, col_poc, "CPOC", comp_band_height_pts, comp_left_ms, comp_members.size(), comp_tooltip, g_boxes, g_labels)
         if comp_va_show
-            draw_comp_level(comp_res.vah, col_vah, "CVAH", comp_band_height_pts, comp_left_ms, comp_members.size(), g_boxes, g_labels)
-            draw_comp_level(comp_res.val, col_val, "CVAL", comp_band_height_pts, comp_left_ms, comp_members.size(), g_boxes, g_labels)
+            draw_comp_level(comp_res.vah, col_vah, "CVAH", comp_band_height_pts, comp_left_ms, comp_members.size(), "", g_boxes, g_labels)
+            draw_comp_level(comp_res.val, col_val, "CVAL", comp_band_height_pts, comp_left_ms, comp_members.size(), "", g_boxes, g_labels)
 
     // Refresh the Keryx VPL composite feed from this same live composite (declared just
     // above the islast guard) so the 5m emit sends exactly what the chart draws — not a
@@ -1663,17 +1664,17 @@ var label lbl_cw_poc = utils.create_label(0.0, color.new(col_cw_poc, 20))
 var label lbl_cw_val = utils.create_label(0.0, color.new(col_cw_val, 20))
 
 if cw_show and not na(cw_vah)
-    utils.update_label(lbl_cw_vah, cw_vah, "Week VAH", offset=46, line_color=col_cw_vah, bold=true)
+    utils.update_label(lbl_cw_vah, cw_vah, "Week VAH", offset=1, line_color=col_cw_vah, bold=true)
     utils.emphasize_label(lbl_cw_vah, col_cw_vah, color.white)
 else
     label.set_xy(lbl_cw_vah, bar_index, na)
 if cw_show and not na(cw_poc)
-    utils.update_label(lbl_cw_poc, cw_poc, "Week POC", offset=46, line_color=col_cw_poc, bold=true)
+    utils.update_label(lbl_cw_poc, cw_poc, "Week POC", offset=1, line_color=col_cw_poc, bold=true)
     utils.emphasize_label(lbl_cw_poc, col_cw_poc, color.gray)
 else
     label.set_xy(lbl_cw_poc, bar_index, na)
 if cw_show and not na(cw_val)
-    utils.update_label(lbl_cw_val, cw_val, "Week VAL", offset=46, line_color=col_cw_val, bold=true)
+    utils.update_label(lbl_cw_val, cw_val, "Week VAL", offset=1, line_color=col_cw_val, bold=true)
     utils.emphasize_label(lbl_cw_val, col_cw_val, color.white)
 else
     label.set_xy(lbl_cw_val, bar_index, na)

@@ -10,6 +10,7 @@ use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="CSV Logg
 
 // Display options
 var input_show_background = input.bool(true, "Show Session Background", group="Display Options")
+var input_show_week_divider = input.bool(true, "Show Weekly Divider (30m+)", group="Display Options", tooltip="On a 30m-or-higher chart, draw a 2pt black dotted vertical line at each futures-week open (Sunday 15:00 PT) to mark the start of a new week.")
 var input_show_halfback = input.bool(true, "Show Session Halfback", group="Session Analysis")
 var input_show_weekly_levels = input.bool(true, "Show Weekly High/Low/Halfback", group="Session Analysis", tooltip="Dashed lines + labels for the current developing week's high, low, and halfback (midpoint of the two). Same thickness as the daily levels — the dashed style is what distinguishes them. Green = high, red = low, blue = halfback. Renders on all timeframes.")
 var input_show_prev_weekly_levels = input.bool(true, "Show Prev Week High/Low", group="Session Analysis", tooltip="Dotted lines + labels for the previous completed week's high and low — static reference levels carried into the current week. Green = high, red = low. The dotted style sets them apart from the dashed current-week lines. Renders on all timeframes.")
@@ -149,6 +150,17 @@ is_htf_chart = timeframe.in_seconds() >= 3600
 // The "Avoid Trading" label is intraday-tactical noise on swing TFs — hide it above 15m.
 is_above_15m = timeframe.in_seconds() > 900
 
+// Weekly divider (30m+): a vertical line at each futures-week open — Sunday 15:00 PT.
+// Same week-start detection as weekly-structure.pine (computed every bar so the [1] compare
+// is valid); drawn only at 30m and above, dotted. bar_index + extend.both is the working vertical.
+is_week_div_tf = timeframe.in_seconds() >= 1800
+wd_dow = dayofweek(time, time_zone)
+wd_sun15 = timestamp(time_zone, year(time, time_zone), month(time, time_zone), dayofmonth(time, time_zone) - (wd_dow - 1), 15, 0)
+wd_week_start = (wd_dow == dayofweek.sunday and hour(time, time_zone) < 15) ? wd_sun15 - 7 * 86400000 : wd_sun15
+wd_new_week = barstate.isconfirmed and not na(wd_week_start[1]) and wd_week_start != wd_week_start[1]
+if input_show_week_divider and is_week_div_tf and wd_new_week
+    line.new(bar_index, 0.0, bar_index, 1.0, color = color.black, width = 2, extend = extend.both, xloc = xloc.bar_index, style = line.style_dotted)
+
 // Background default colors
 var BG_TRANSPARENCY = 90
 var color on_color = color.new(#2962FF, BG_TRANSPARENCY)
@@ -173,8 +185,8 @@ var on_style = plot.style_circles
 var market_style = plot.style_circles
 
 create_session_box(int _left_bar_index, float _top_price, int _right_bar_index, float _bottom_price, color _border_color, color _bgcolor) => box.new(_left_bar_index, _top_price, _right_bar_index, _bottom_price, bgcolor = _bgcolor, border_color = _border_color, border_width = 0)
-create_historical_high_low_line(float price, int _bar_index, color _color, int line_width) => line.new(x1 = _bar_index, y1 = price, x2 = bar_index + 23, y2 = price, color = _color, width = line_width, style = line.style_dotted)
-create_historical_high_low_label(float price, string _text, color _color) => label.new(bar_index + 23, price, _text, style=label.style_label_left, color=color.new(_color, 70), textcolor=color.black, size=size.small, text_formatting = text.format_bold)
+create_historical_high_low_line(float price, int _bar_index, color _color, int line_width) => line.new(x1 = _bar_index, y1 = price, x2 = bar_index + 46, y2 = price, color = _color, width = line_width, style = line.style_dotted)
+create_historical_high_low_label(float price, string _text, color _color) => label.new(bar_index + 46, price, _text, style=label.style_label_left, color=color.new(_color, 70), textcolor=color.black, size=size.small, text_formatting = text.format_bold)
 calculate_halfback(float _high, float _low) => _high - ((_high - _low) / 2)
 
 // Span a persistent horizontal line from x1 to x2 at price y, or hide it (both ends na).
@@ -1124,7 +1136,7 @@ if barstate.islast
         line.set_xy1(pweek_high_line, pw_anchor, pweek_high)
         line.set_xy2(pweek_high_line, time, pweek_high)
         utils.update_label(pweek_high_label, pweek_high, "Prev Week High", offset = 23)
-        utils.emphasize_label(pweek_high_label, high_color, color.white)
+        utils.emphasize_label(pweek_high_label, color.new(high_color, 50), color.new(color.black, 50))
     else if not na(pweek_high_line)
         line.delete(pweek_high_line)
         label.delete(pweek_high_label)
@@ -1138,7 +1150,7 @@ if barstate.islast
         line.set_xy1(pweek_low_line, pw_anchor, pweek_low)
         line.set_xy2(pweek_low_line, time, pweek_low)
         utils.update_label(pweek_low_label, pweek_low, "Prev Week Low", offset = 23)
-        utils.emphasize_label(pweek_low_label, low_color, color.white)
+        utils.emphasize_label(pweek_low_label, color.new(low_color, 50), color.new(color.black, 50))
     else if not na(pweek_low_line)
         line.delete(pweek_low_line)
         label.delete(pweek_low_label)
