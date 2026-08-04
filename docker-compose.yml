@@ -118,9 +118,10 @@ services:
       - PUSHOVER_APP_TOKEN_HEALTH=${PUSHOVER_APP_TOKEN_HEALTH}
       - PUSHOVER_USER_KEY=${PUSHOVER_USER_KEY}
       - WEBHOOK_PUBLIC_URL=${TUNNEL_PUBLIC_URL:-https://alerts.keryx.io}
+      - WEBHOOK_INTERNAL_URL=http://webhook:8001
       - API_INTERNAL_URL=http://api:8000
       - CHECK_INTERVAL=15
-      - FAILURE_THRESHOLD=2
+      - FAILURE_THRESHOLD=4
       - DISABLED_MONITORS=IBKR
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - TZ=America/Los_Angeles

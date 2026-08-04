@@ -23,6 +23,9 @@ from shared import log_error, log_info, log_warning
 
 API_INTERNAL_URL = os.environ.get("API_INTERNAL_URL", "http://api:8000")
 WEBHOOK_PUBLIC_URL = os.environ.get("WEBHOOK_PUBLIC_URL", "https://alerts.keryx.io")
+# The webhook origin inside the compose network — the cross-check that tells a Cloudflare
+# tunnel blip (public URL 530/502 but origin up) apart from an actually-dead webhook app.
+WEBHOOK_INTERNAL_URL = os.environ.get("WEBHOOK_INTERNAL_URL", "http://webhook:8001")
 PUSHOVER_APP_TOKEN = os.environ.get("PUSHOVER_APP_TOKEN_HEALTH", "")
 PUSHOVER_USER_KEY = os.environ.get("PUSHOVER_USER_KEY", "")
 CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "15"))
@@ -61,17 +64,7 @@ class MonitorState:
 
 async def check_api(client: httpx.AsyncClient) -> tuple[bool, str]:
     """Check Keryx API health."""
-    try:
-        resp = await client.get(f"{API_INTERNAL_URL}/health")
-        if resp.status_code != 200:
-            return False, f"HTTP {resp.status_code}"
-        return True, ""
-    except httpx.TimeoutException:
-        return False, "request timed out"
-    except httpx.ConnectError:
-        return False, "connection refused"
-    except Exception as e:
-        return False, str(e)
+    return await _probe(client, f"{API_INTERNAL_URL}/health")
 
 
 async def check_ibkr(client: httpx.AsyncClient) -> tuple[bool, str]:
@@ -111,7 +104,9 @@ async def notify_tv_alert_staleness(client: httpx.AsyncClient, fired: set[tuple[
     while the first is still down still notifies. State is in-memory (`fired`): a restart
     re-sends, which is fine (staleness is rare and self-clearing). Inherited alerts are
     skipped — they only ever mirror their scheduled sibling, so paging them would double
-    every real failure. Called only while the market is open (holiday-safe).
+    every real failure. (alert, ticker) pairs the operator muted on the coverage tab
+    (`notify=False`) are skipped too — a deliberately-disabled indicator isn't a failure to
+    page. Called only while the market is open (holiday-safe).
     """
     try:
         resp = await client.get(f"{API_INTERNAL_URL}/alerts/coverage")
@@ -123,13 +118,30 @@ async def notify_tv_alert_staleness(client: httpx.AsyncClient, fired: set[tuple[
         log_warning(f"coverage check failed: {e}")
         return
 
+    # (alert, ticker) pairs the operator muted on the coverage tab (notify=False) never page
+    # — they may be temporarily disabled indicators the operator doesn't care are yellow/red.
+    # Collect them so an already-fired mute is dropped from `fired` silently, no recovery push.
+    muted = {
+        (str(r.get("alert", "?")), str(r.get("ticker", "?")))
+        for r in records
+        if r.get("notify") is False
+    }
+
     stale: dict[tuple[str, str], str] = {}
     for r in records:
         if r.get("status") != "stale" or r.get("attestation") == "inherited":
             continue
         key = (str(r.get("alert", "?")), str(r.get("ticker", "?")))
+        if key in muted:
+            continue
         max_age = r.get("max_age_min")
         stale[key] = f"{r.get('age_min')}m old" + (f" (max {max_age}m)" if max_age else "")
+
+    # Drop muted pairs that were already firing without a recovery push — muting is not a
+    # recovery. (A key not in `stale` that IS still stale-but-muted must not read as fixed.)
+    for key in list(fired):
+        if key in muted:
+            fired.discard(key)
 
     for key, reason in stale.items():
         if key not in fired:
@@ -150,10 +162,10 @@ async def notify_tv_alert_staleness(client: httpx.AsyncClient, fired: set[tuple[
             fired.discard(key)
 
 
-async def check_webhook(client: httpx.AsyncClient) -> tuple[bool, str]:
-    """Check webhook service via public URL."""
+async def _probe(client: httpx.AsyncClient, url: str) -> tuple[bool, str]:
+    """GET `url/health`-style endpoint; (True, "") on 200, else (False, reason)."""
     try:
-        resp = await client.get(f"{WEBHOOK_PUBLIC_URL}/health")
+        resp = await client.get(url)
         if resp.status_code != 200:
             return False, f"HTTP {resp.status_code}"
         return True, ""
@@ -163,6 +175,25 @@ async def check_webhook(client: httpx.AsyncClient) -> tuple[bool, str]:
         return False, "connection refused"
     except Exception as e:
         return False, str(e)
+
+
+async def check_webhook(client: httpx.AsyncClient) -> tuple[bool, str]:
+    """Check the alerts webhook through its **public** Cloudflare URL — the same path
+    TradingView delivers on — so a tunnel/DNS outage surfaces, not just an app crash.
+
+    On a public-probe failure, cross-check the internal origin. If the origin answers but
+    the public URL doesn't, the webhook app is up and the Cloudflare tunnel is the fault
+    (the 530/1033 and 502 flap) — the reason says so, so the page tells you which half
+    broke. Both down = the webhook itself. Either way TradingView can't reach us, so both
+    still page; the label just localizes the fault.
+    """
+    public_ok, public_reason = await _probe(client, f"{WEBHOOK_PUBLIC_URL}/health")
+    if public_ok:
+        return True, ""
+    origin_ok, _ = await _probe(client, f"{WEBHOOK_INTERNAL_URL}/health")
+    if origin_ok:
+        return False, f"tunnel down (webhook up internally): {public_reason}"
+    return False, f"webhook down: {public_reason}"
 
 
 # ---------------------------------------------------------------------------
