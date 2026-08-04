@@ -11,6 +11,7 @@ use_csv_logging = input.bool(false, "Generate CSV for Backfill", group="CSV Logg
 // Display options
 var input_show_background = input.bool(true, "Show Session Background", group="Display Options")
 var input_show_week_divider = input.bool(true, "Show Weekly Divider (30m+)", group="Display Options", tooltip="On a 30m-or-higher chart, draw a 2pt black dotted vertical line at each futures-week open (Sunday 15:00 PT) to mark the start of a new week.")
+var input_show_day_divider = input.bool(true, "Show Daily Divider (non-futures, intraday)", group="Display Options", tooltip="On a non-futures intraday chart, draw a 2pt black dotted vertical line at each new trading day's open — the cash analogue of the futures weekly divider.")
 var input_show_halfback = input.bool(true, "Show Session Halfback", group="Session Analysis")
 var input_show_weekly_levels = input.bool(true, "Show Weekly High/Low/Halfback", group="Session Analysis", tooltip="Dashed lines + labels for the current developing week's high, low, and halfback (midpoint of the two). Same thickness as the daily levels — the dashed style is what distinguishes them. Green = high, red = low, blue = halfback. Renders on all timeframes.")
 var input_show_prev_weekly_levels = input.bool(true, "Show Prev Week High/Low", group="Session Analysis", tooltip="Dotted lines + labels for the previous completed week's high and low — static reference levels carried into the current week. Green = high, red = low. The dotted style sets them apart from the dashed current-week lines. Renders on all timeframes.")
@@ -105,6 +106,7 @@ var array<bool> gapFilled = array.new<bool>()
 var array<box> gapBoxes = array.new<box>()
 var array<label> gapLabels = array.new<label>()
 var array<int> gapBars = array.new<int>()
+var array<int> gapTimes = array.new<int>()
 
 // Today's gap for the static alert
 var float todayGapDistance = na
@@ -159,6 +161,13 @@ wd_sun15 = timestamp(time_zone, year(time, time_zone), month(time, time_zone), d
 wd_week_start = (wd_dow == dayofweek.sunday and hour(time, time_zone) < 15) ? wd_sun15 - 7 * 86400000 : wd_sun15
 wd_new_week = barstate.isconfirmed and not na(wd_week_start[1]) and wd_week_start != wd_week_start[1]
 if input_show_week_divider and is_week_div_tf and wd_new_week
+    line.new(bar_index, 0.0, bar_index, 1.0, color = color.black, width = 2, extend = extend.both, xloc = xloc.bar_index, style = line.style_dotted)
+
+// Daily divider (non-futures, intraday): the cash analogue of the weekly divider. A cash
+// instrument trades RTH-only, so the first bar whose date differs from the prior bar's IS
+// the session open. isconfirmed dedups the realtime first bar (the date compare stays true
+// every tick until it closes). Skipped at 1D+ where every bar is already a day.
+if input_show_day_divider and not is_futures and timeframe.in_seconds() < 86400 and barstate.isconfirmed and dayofmonth(time, time_zone) != dayofmonth(time[1], time_zone)
     line.new(bar_index, 0.0, bar_index, 1.0, color = color.black, width = 2, extend = extend.both, xloc = xloc.bar_index, style = line.style_dotted)
 
 // Background default colors
@@ -591,7 +600,7 @@ if sb_new_rth
     todayGapDirection := "none"
     todayGapFillPrice := na
 
-    if not na(rth[1]) and not na((rth[1]).high_final) and not na((rth[1]).low_final)
+    if is_futures and not na(rth[1]) and not na((rth[1]).high_final) and not na((rth[1]).low_final)
         if sbr_open > (rth[1]).high_final
             // Gap up: today opened above previous RTH high
             todayGapDirection := "up"
@@ -610,6 +619,7 @@ if sb_new_rth
             array.unshift(gapDistances, todayGapDistance)
             array.unshift(gapFilled, false)
             array.unshift(gapBars, bar_index)
+            array.unshift(gapTimes, time)
 
             // Gap box and direction label are independently toggled; box_top/
             // box_bottom are shared (the label sits at their midpoint).
@@ -644,6 +654,7 @@ if sb_new_rth
                 array.pop(gapDistances)
                 array.pop(gapFilled)
                 array.pop(gapBars)
+                array.pop(gapTimes)
                 old_box = array.pop(gapBoxes)
                 old_label = array.pop(gapLabels)
                 if not na(old_box)
@@ -651,16 +662,66 @@ if sb_new_rth
                 if not na(old_label)
                     label.delete(old_label)
 
+// Non-futures gap detection. Cash/equity instruments trade RTH-only, so the sub-bar
+// session edges above never fire (nothing non-RTH separates consecutive sessions) and the
+// futures extreme->open gap never registers. They also gap by the conventional measure —
+// prior CLOSE to today's OPEN, filling back to the prior close — not prior-extreme to open.
+// For an RTH-only symbol the daily bar spans exactly the regular session, so its open is the
+// session open and close[1] the prior settle; request them directly and sidestep the session
+// machinery. Pushed into the same gap arrays as the futures path, so fill-checking, boxes and
+// the fib label all work unchanged. No threshold — every non-zero close->open gap registers.
+[cash_day_open, cash_prev_close, cash_day_time] = request.security(syminfo.tickerid, "D", [open, close[1], time], lookahead = barmerge.lookahead_on)
+if not is_futures and not na(cash_day_time) and cash_day_time != cash_day_time[1] and not na(cash_prev_close) and cash_day_open != cash_prev_close
+    cash_gap_dir = cash_day_open > cash_prev_close ? "up" : "down"
+    cash_gap_dist = math.abs(cash_day_open - cash_prev_close)
+    array.unshift(gapDirections, cash_gap_dir)
+    array.unshift(gapFillPrices, cash_prev_close)
+    array.unshift(gapDistances, cash_gap_dist)
+    array.unshift(gapFilled, false)
+    array.unshift(gapBars, bar_index)
+    array.unshift(gapTimes, time)
+
+    cash_box_top = cash_gap_dir == "up" ? cash_day_open : cash_prev_close
+    cash_box_bottom = cash_gap_dir == "up" ? cash_prev_close : cash_day_open
+
+    if input_show_gap_box
+        array.unshift(gapBoxes, box.new(bar_index, cash_box_top, bar_index + 1, cash_box_bottom, bgcolor = color.new(color.gray, 85), border_color = na, border_width = 0, extend = extend.right))
+    else
+        array.unshift(gapBoxes, box(na))
+
+    if input_show_gap_label
+        cash_gap_date = str.format("{0}-{1}-{2}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00"), str.tostring(year(time, time_zone)))
+        cash_gap_text = str.format("{0} GAP {1} ({2} pts)", cash_gap_date, str.upper(cash_gap_dir), str.tostring(cash_gap_dist, "#.##"))
+        cash_gap_label_y = (cash_box_top + cash_box_bottom) / 2
+        cash_gap_label_color = cash_gap_dir == "up" ? color.green : color.red
+        array.unshift(gapLabels, label.new(bar_index + 23, cash_gap_label_y, text = cash_gap_text, style = label.style_label_left, color = color.new(cash_gap_label_color, 70), textcolor = color.white, size = size.small))
+    else
+        array.unshift(gapLabels, label(na))
+
+    while array.size(gapDirections) > input_historical_gap_days
+        array.pop(gapDirections)
+        array.pop(gapFillPrices)
+        array.pop(gapDistances)
+        array.pop(gapFilled)
+        array.pop(gapBars)
+        array.pop(gapTimes)
+        cash_old_box = array.pop(gapBoxes)
+        cash_old_label = array.pop(gapLabels)
+        if not na(cash_old_box)
+            box.delete(cash_old_box)
+        if not na(cash_old_label)
+            label.delete(cash_old_label)
+
 if new_initial_balance
     ib.high_curr := nz(sbi_hi, high)
     ib.low_curr := nz(sbi_lo, low)
     ib.hb_curr := calculate_halfback(ib.high_curr, ib.low_curr)
-    ib.high_low_box := create_session_box(bar_index, ib.high_curr, bar_index, ib.low_curr, na, (input_show_ib_ranges and not is_htf_chart) ? ib_box_color : na)
+    ib.high_low_box := create_session_box(bar_index, ib.high_curr, bar_index, ib.low_curr, na, (input_show_ib_ranges and is_futures and not is_htf_chart) ? ib_box_color : na)
 
 if new_london_close
     lc.high_curr := high
     lc.low_curr := low
-    lc.high_low_box := create_session_box(bar_index, lc.high_curr, bar_index, lc.low_curr, not is_htf_chart ? london_close_color : na, na)
+    lc.high_low_box := create_session_box(bar_index, lc.high_curr, bar_index, lc.low_curr, (is_futures and not is_htf_chart) ? london_close_color : na, na)
 
 if new_avoid_trading_period
     at.high_curr := high
@@ -877,13 +938,13 @@ if is_ext
 
 // Reveal each background only on the bar past its session's end — the live,
 // in-progress session is left transparent.
-if end_on and not na(on.high_low_box)
+if is_futures and end_on and not na(on.high_low_box)
     on.high_low_box.set_bgcolor(on_color)
-if end_asleep and not na(asleep.high_low_box) and input_show_asleep
+if is_futures and end_asleep and not na(asleep.high_low_box) and input_show_asleep
     asleep.high_low_box.set_bgcolor(asleep_color)
-if end_rth and input_show_background and not na(rth.high_low_box)
+if is_futures and end_rth and input_show_background and not na(rth.high_low_box)
     rth.high_low_box.set_bgcolor(rth_color)
-if end_ext and not na(ext.high_low_box)
+if is_futures and end_ext and not na(ext.high_low_box)
     ext.high_low_box.set_bgcolor(ext_color)
 
 // ============================================================================
@@ -1981,6 +2042,29 @@ if show_table and barstate.islast
         create_threshhold_table_cell(t_rth, 2, 7, "H", close, not na(rth.high_curr) ? rth.high_curr : na)
         create_threshhold_table_cell(t_rth, 2, 8, "HB", close, not na(rth.hb_curr) ? rth.hb_curr : na, _neutral_threshold_percentage = 0.2)
         create_threshhold_table_cell(t_rth, 2, 9, "L", close, not na(rth.low_curr) ? rth.low_curr : na)
+
+// Unfilled-gap captions (non-futures only) — a small green (up) / red (down) label just past
+// the live edge at each still-open close->open gap box's top: "{n}% gap {up|down} on mm/dd/yyyy".
+// Rebuilt each render (delete-all, then redraw) so filled/trimmed gaps lose their caption.
+// Futures gaps keep their own on-chart box/fib.
+var array<label> gapTopLabels = array.new<label>()
+if not is_futures and barstate.islast
+    if array.size(gapTopLabels) > 0
+        for j = 0 to array.size(gapTopLabels) - 1
+            label.delete(array.get(gapTopLabels, j))
+        array.clear(gapTopLabels)
+    if array.size(gapDirections) > 0
+        for i = 0 to array.size(gapDirections) - 1
+            if not array.get(gapFilled, i)
+                g_dir = array.get(gapDirections, i)
+                g_fill = array.get(gapFillPrices, i)
+                g_dist = array.get(gapDistances, i)
+                g_time = array.get(gapTimes, i)
+                g_box_top = g_dir == "up" ? g_fill + g_dist : g_fill
+                g_pct = g_dist / g_fill * 100
+                g_date = str.format("{0}/{1}/{2}", str.tostring(month(g_time, time_zone), "00"), str.tostring(dayofmonth(g_time, time_zone), "00"), str.tostring(year(g_time, time_zone)))
+                g_text = str.format("{0}% gap {1} on {2}", str.tostring(g_pct, "#.##"), g_dir, g_date)
+                array.push(gapTopLabels, label.new(bar_index + 46, g_box_top, g_text, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(color.white, 100), textcolor = g_dir == "up" ? color.green : color.red, size = size.small))
 
 // ============================================================================
 // DATA ALERTS (silent, webhook only)
