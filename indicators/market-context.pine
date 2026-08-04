@@ -599,26 +599,40 @@ if showContext
 // =================================================================
 // Compute — VIX + market divergence (for the VIX table row)
 // =================================================================
-// vixClose requested every bar (showVix is a const input) so the RTH-open anchor stays
-// consistent. "Market" = the CHART symbol (put this on your NQ chart for a VIX-vs-NQ read;
-// set VIX Symbol = CBOE:VXN for the Nasdaq-native gauge). Both VIX and the market are
-// measured from the SAME RTH open so their % moves are comparable for divergence.
+// "Market" = the CHART symbol (put this on your NQ chart for a VIX-vs-NQ read). Both VIX and
+// the market are measured as % change from the SAME 06:30 PT RTH open so they're comparable.
 // Auto-pick the gauge from the chart: VXN on Nasdaq (NQ/MNQ/NDX/QQQ), VIX elsewhere.
 string vixTkU = str.upper(syminfo.ticker)
 bool vixIsNasdaq = str.contains(vixTkU, 'NQ') or str.contains(vixTkU, 'NDX') or str.contains(vixTkU, 'QQQ')
 string vixSymbol = vixMode == 'CBOE:VIX (S&P)' ? 'CBOE:VIX' : vixMode == 'CBOE:VXN (Nasdaq)' ? 'CBOE:VXN' : (vixIsNasdaq ? 'CBOE:VXN' : 'CBOE:VIX')
 string vixLabel = vixSymbol == 'CBOE:VXN' ? 'VXN' : 'VIX'
 
-float vixClose = na
-if showVix
-    vixClose := request.security(vixSymbol, timeframe.period, close, barmerge.gaps_off, barmerge.lookahead_off)
+// VIX pulled at a FIXED 5m TF (not the chart TF) so the reading is identical on every chart TF.
+// A raw chart-TF request anchors the % to each TF's first-RTH-bar CLOSE — 06:35 on a 5m chart,
+// 07:00 on a 30m chart — giving different numbers, and staggers the live value by up to one
+// chart bar. f_gauge_at_open returns [live value, 06:30 RTH-open value] inside the fixed 5m
+// context (RTH = 09:30–16:00 ET on the gauge); the open of the first RTH 5m bar IS 06:30.
+f_gauge_at_open() =>
+    bool inR = not na(time(timeframe.period, '0930-1600', 'America/New_York'))
+    var float anch = na
+    if inR and not inR[1]
+        anch := open
+    [close, anch]
 
+float vixClose = na
+float vixAnchor = na
+if showVix
+    [vNow, vAnc] = request.security(vixSymbol, '5', f_gauge_at_open(), barmerge.gaps_off, barmerge.lookahead_off)
+    vixClose := vNow
+    vixAnchor := vAnc
+
+// The market (chart symbol) is already TF-independent: the live price is the same on every TF,
+// and the 06:30 open = the chart's first-RTH-bar OPEN (identical on 5m/15m/30m/60m, which all
+// start their RTH bar at 06:30). Anchor to that open, not the first-bar close.
 bool rthOpenBar = inRthNow and not inRthNow[1]
-var float vixAnchor = na
 var float mktAnchor = na
 if rthOpenBar
-    vixAnchor := vixClose
-    mktAnchor := close
+    mktAnchor := open
 float vixPct = (not na(vixAnchor) and vixAnchor != 0 and not na(vixClose)) ? (vixClose - vixAnchor) / vixAnchor * 100.0 : na
 float mktPct = (not na(mktAnchor) and mktAnchor != 0) ? (close - mktAnchor) / mktAnchor * 100.0 : na
 
