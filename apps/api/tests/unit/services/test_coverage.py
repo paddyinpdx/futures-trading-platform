@@ -32,9 +32,10 @@ def _pt(hh, mm, *, y=2026, m=7, d=14):
     return PT_TZ.localize(datetime(y, m, d, hh, mm))
 
 
-def _repos(rows):
+def _repos(rows, notify_overrides=None):
     repos = MagicMock()
     repos.alert_observations.all_observed = AsyncMock(return_value=rows)
+    repos.system_settings.get = AsyncMock(return_value=notify_overrides or {})
     return repos
 
 
@@ -229,6 +230,26 @@ class TestCheckCoverage:
             await check_coverage(_repos([]))
 
         assert gate.call_args.kwargs["allow_extended_hours"] is True
+
+
+class TestNotifyOverrides:
+    @pytest.mark.asyncio
+    async def test_notify_defaults_true_when_no_override(self):
+        with patch("services.coverage.is_market_open", return_value=True):
+            records = await check_coverage(_repos([]))
+
+        assert all(r.notify for r in records)
+
+    @pytest.mark.asyncio
+    async def test_a_mute_is_scoped_to_one_alert_ticker_pair(self):
+        """The override is keyed by notify_key(alert, ticker), so muting KDL|MNQ leaves
+        KDL|MES — and every other pair — still paging."""
+        with patch("services.coverage.is_market_open", return_value=True):
+            records = await check_coverage(_repos([], notify_overrides={"KDL|MNQ": False}))
+
+        assert not _rec(records, "KDL", "MNQ").notify
+        assert _rec(records, "KDL", "MES").notify
+        assert all(r.notify for r in records if (r.alert, r.ticker) != ("KDL", "MNQ"))
 
 
 class TestThresholds:

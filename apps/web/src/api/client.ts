@@ -523,6 +523,17 @@ class KeryxAPI {
     return this.request('/alerts/coverage', undefined, false, silent)
   }
 
+  async setAlertNotify(
+    alert: string,
+    ticker: string,
+    notify: boolean,
+  ): Promise<{ alert: string; ticker: string; notify: boolean }> {
+    return this.request('/alerts/coverage/notify', {
+      method: 'PUT',
+      body: JSON.stringify({ alert, ticker, notify }),
+    })
+  }
+
   async getLevels(ticker: string, date?: string): Promise<Level[]> {
     const q = date ? `?ticker=${ticker}&date=${date}` : `?ticker=${ticker}`
     const res = await this.request<{ items: Level[]; count: number }>(`/levels/current${q}`)

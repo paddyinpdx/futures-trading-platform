@@ -31,12 +31,14 @@ from typing import Literal
 
 from constants.coverage import (
     HEARTBEAT_GRACE_MIN,
+    NOTIFY_SETTINGS_KEY,
     REGISTRY,
     REOPEN_GRACE_MIN,
     TICKER_UNIVERSE,
     heartbeat_event_tokens,
     heartbeat_fire_pt,
     heartbeat_wire_token,
+    notify_key,
 )
 from constants.market import PT_TZ
 from repositories import Repositories
@@ -107,6 +109,10 @@ class CoverageRecord:
     max_age_min: int | None
     inherits: str | None
     status: CoverageStatus
+    # Per-(alert, ticker) operator switch: False = "don't page me about this alert on this
+    # ticker" (see NOTIFY_SETTINGS_KEY). The record carries it so the sidecar and UI both
+    # read it from one fetch.
+    notify: bool
 
 
 def _verdict(feed: FeedState, *, observed: bool, fresh: bool) -> CoverageStatus:
@@ -148,6 +154,8 @@ async def check_coverage(repos: Repositories) -> list[CoverageRecord]:
     bug this exists to prevent.
     """
     observed = await repos.alert_observations.all_observed()
+    # {notify_key(alert, ticker): bool}; absent pair defaults to notify ON. Only mutes stored.
+    notify_overrides: dict[str, bool] = await repos.system_settings.get(NOTIFY_SETTINGS_KEY, {})
 
     # all_observed() is freshest-first, so the first hit per key wins. A source observed
     # on two chart TFs keeps the fresher; TF is never keyed on. Heartbeats key on the
@@ -228,6 +236,7 @@ async def check_coverage(repos: Repositories) -> list[CoverageRecord]:
                     max_age_min=spec.max_age_min,
                     inherits=spec.inherits,
                     status=status,
+                    notify=bool(notify_overrides.get(notify_key(spec.alert, ticker), True)),
                 )
             )
     return records

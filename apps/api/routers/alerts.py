@@ -10,10 +10,11 @@ from typing import Literal, Optional
 import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from constants.coverage import NOTIFY_SETTINGS_KEY, REGISTRY_ALERT_TICKERS, notify_key
 from constants.market import MARKET_CLOSE, MARKET_OPEN, PT_TZ
 from handlers.alerts import handle_trade_alert
 from repositories import Repositories
-from schemas.alerts import ManualAlertRequest
+from schemas.alerts import AlertNotifyRequest, ManualAlertRequest
 from schemas.responses import AlertsResponse, SourceFilterInfo
 from services.profile_config import get_profile_config_service
 from utils.dependencies import get_db, get_trading_engine_optional, get_repositories
@@ -145,10 +146,40 @@ async def get_alert_coverage(
                 "age_min": r.age_min,
                 "max_age_min": r.max_age_min,
                 "status": r.status,
+                "notify": r.notify,
             }
             for r in records
         ]
     }
+
+
+@router.put(
+    "/coverage/notify",
+    summary="Set an (alert, ticker) coverage-notify flag",
+)
+async def set_alert_notify(
+    request: AlertNotifyRequest,
+    repos: Repositories = Depends(get_repositories),
+) -> dict[str, object]:
+    """Mute or unmute staleness paging for one alert on one ticker. `notify=False` stops the
+    health sidecar pushing/announcing when that (alert, ticker) goes stale (a temporarily-
+    disabled indicator, say); the coverage tab greys the dot to neutral, its real status
+    surviving only in the hover tooltip. Only explicit mutes are persisted — a pair absent
+    from the stored map pages.
+    """
+    if (request.alert, request.ticker) not in REGISTRY_ALERT_TICKERS:
+        raise HTTPException(
+            status_code=404, detail=f"Unknown alert/ticker: {request.alert}/{request.ticker}"
+        )
+
+    key = notify_key(request.alert, request.ticker)
+    overrides: dict[str, bool] = await repos.system_settings.get(NOTIFY_SETTINGS_KEY, {})
+    if request.notify:
+        overrides.pop(key, None)  # default is ON — store only the mutes
+    else:
+        overrides[key] = False
+    await repos.system_settings.set(NOTIFY_SETTINGS_KEY, overrides)
+    return {"alert": request.alert, "ticker": request.ticker, "notify": request.notify}
 
 
 async def _resolve_source_filter(

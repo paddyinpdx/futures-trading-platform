@@ -162,6 +162,28 @@ def heartbeat_wire_token(indicator: str) -> str | None:
     return _HEARTBEAT_WIRE_TOKEN.get(indicator)
 
 
+# The system_settings key holding the per-(alert, ticker) notify overrides, stored as a flat
+# map keyed by `notify_key(alert, ticker)` -> bool. Absent key = notify ON (the default) —
+# only explicit mutes are stored. Consumed by the coverage service (stamps each record's
+# `notify`) and the health sidecar (skips muted (alert, ticker) pairs when deciding what to
+# page). Per (alert, ticker): the sidecar's `fired` set is keyed the same way, so muting one
+# ticker of an alert leaves the others still paging.
+NOTIFY_SETTINGS_KEY: Final[str] = "alert_coverage_notify"
+
+
+def notify_key(alert: str, ticker: str) -> str:
+    """The composite key one (alert, ticker) mute is stored under. One spelling, shared by
+    the writer (router PUT) and the reader (coverage service) so they can't drift."""
+    return f"{alert}|{ticker}"
+
+
+# Every (alert, ticker) the registry actually covers — the whitelist a notify-override PUT is
+# validated against, so a typo or an off-instrument pair (KDL|SPX) can't persist a dead key.
+REGISTRY_ALERT_TICKERS: Final[frozenset[tuple[str, str]]] = frozenset(
+    (spec.alert, ticker) for spec in REGISTRY for ticker in spec.tickers
+)
+
+
 def heartbeat_event_tokens() -> dict[str, frozenset[str]]:
     """Wire source tokens each heartbeat indicator emits, pooled per indicator.
 

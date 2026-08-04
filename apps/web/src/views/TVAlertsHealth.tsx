@@ -29,7 +29,7 @@ const LEGEND: { status: Status; label: string }[] = [
   { status: 'ok', label: 'OK' },
   { status: 'never_seen', label: 'Not yet seen' },
   { status: 'stale', label: 'Stale' },
-  { status: 'warming_up', label: 'Warming up' },
+  { status: 'warming_up', label: 'Warming Up or Disabled' },
   { status: 'feed_closed', label: 'Market closed' },
 ]
 
@@ -105,15 +105,59 @@ function toRows(records: CoverageRecord[]): AlertRow[] {
   return [...rows.values()]
 }
 
-function CoverageDot({ rec }: { rec: CoverageRecord | undefined }) {
-  if (!rec) return <span className='inline-block h-2 w-2' />
+function NotifyToggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <span
-      className={cn('inline-block h-2.5 w-2.5 rounded-full', DOT[rec.status])}
-      title={`${rec.ticker}: ${STATUS_LABEL[rec.status]}${
-        rec.last_seen ? ` · ${agoFromIso(rec.last_seen)} ago` : ''
-      }`}
-    />
+    <button
+      type='button'
+      onClick={() => onChange(!checked)}
+      title={checked
+        ? 'Paging on — click to mute staleness alerts for this ticker'
+        : 'Muted — click to page on staleness for this ticker'}
+      className={cn(
+        'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors cursor-pointer',
+        checked ? 'bg-success' : 'bg-muted-foreground/40',
+      )}
+    >
+      <span
+        className={cn(
+          'inline-block h-3 w-3 rounded-full bg-white transition-transform',
+          checked ? 'translate-x-[14px]' : 'translate-x-[2px]',
+        )}
+      />
+    </button>
+  )
+}
+
+// One ticker cell: the status dot with a notify toggle to its right. Blank when the alert
+// doesn't cover this ticker. Inherited rows get a toggle too — muting them can't change
+// paging (they never page on their own), but it still greys the dot so the operator can
+// silence a detector they've disabled.
+function TickerCell(
+  { rec, onNotify }: {
+    rec: CoverageRecord | undefined
+    onNotify: (alert: string, ticker: string, notify: boolean) => void
+  },
+) {
+  if (!rec) return <span className='inline-block h-2 w-2' />
+  // Muted = "I don't care if this is yellow or red" — so a muted dot drops to the neutral
+  // "Warming Up or Disabled" gray regardless of real status. The tooltip keeps the truth.
+  const muted = !rec.notify
+  return (
+    <div className='flex items-center justify-center gap-1.5'>
+      <span
+        className={cn(
+          'inline-block h-2.5 w-2.5 rounded-full',
+          muted ? DOT.warming_up : DOT[rec.status],
+        )}
+        title={`${rec.ticker}: ${STATUS_LABEL[rec.status]}${
+          rec.last_seen ? ` · ${agoFromIso(rec.last_seen)} ago` : ''
+        }${muted ? ' · muted' : ''}`}
+      />
+      <NotifyToggle
+        checked={rec.notify}
+        onChange={(v) => onNotify(rec.alert, rec.ticker, v)}
+      />
+    </div>
   )
 }
 
@@ -136,8 +180,21 @@ export function TVAlertsHealth() {
     return () => clearInterval(id)
   }, [])
 
+  // notify is per (alert, ticker) — flip just the one record. Optimistic; the 15s poll
+  // reconciles if the PUT fails.
+  const setNotify = async (alert: string, ticker: string, notify: boolean) => {
+    const match = (r: CoverageRecord) => r.alert === alert && r.ticker === ticker
+    setRecords((prev) => prev?.map((r) => (match(r) ? { ...r, notify } : r)) ?? prev)
+    try {
+      await api.setAlertNotify(alert, ticker, notify)
+    } catch {
+      setRecords((prev) => prev?.map((r) => (match(r) ? { ...r, notify: !notify } : r)) ?? prev)
+    }
+  }
+
   const rows = records ? toRows(records) : []
-  const staleCount = (records ?? []).filter((r) => r.status === 'stale').length
+  // Muted alerts don't count as a problem — the operator said they don't care.
+  const staleCount = (records ?? []).filter((r) => r.status === 'stale' && r.notify).length
 
   return (
     <div className='space-y-4 max-w-4xl'>
@@ -145,8 +202,9 @@ export function TVAlertsHealth() {
         <h2 className='text-lg font-semibold'>TV Alert Coverage</h2>
         <p className='text-muted-foreground text-sm'>
           Every TradingView alert Keryx expects, per ticker. Freshness comes from live arrivals, not
-          the data tables, so a backfill can't make a dead alert look alive. Any alert going stale
-          fires a P1 push; nothing else here pages.
+          the data tables, so a backfill can't make a dead alert look alive. A stale alert fires a
+          P1 push while its ticker toggle is on; mute a ticker for one you've intentionally disabled
+          and its dot greys out — no page, no alarm colour (hover still shows the truth).
         </p>
       </div>
 
@@ -194,7 +252,7 @@ export function TVAlertsHealth() {
                     </td>
                     {TICKERS.map((t) => (
                       <td key={t} className='py-1.5 px-2 text-center'>
-                        <CoverageDot rec={row.byTicker[t]} />
+                        <TickerCell rec={row.byTicker[t]} onNotify={setNotify} />
                       </td>
                     ))}
                   </tr>

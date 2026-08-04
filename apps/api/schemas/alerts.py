@@ -17,6 +17,18 @@ class ManualAlertRequest(BaseModel):
     )
 
 
+class AlertNotifyRequest(BaseModel):
+    """Set one (alert, ticker) coverage-notify flag. `notify=False` mutes staleness paging
+    for that alert on that ticker; the coverage tab greys its dot to neutral, the real status
+    surviving only in the hover tooltip."""
+
+    alert: str = Field(..., description="Registry alert name (e.g. 'FVGREV', 'KDL')")
+    ticker: str = Field(..., description="Ticker the alert covers (e.g. 'MNQ', 'MES', 'SPX')")
+    notify: bool = Field(
+        ..., description="False = don't page when this alert is stale on this ticker"
+    )
+
+
 class TradeAlertRequest(BaseModel):
     """
     Input model for storing a trade alert.

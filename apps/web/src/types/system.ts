@@ -105,6 +105,10 @@ export interface CoverageRecord {
   /** Scheduled rows only; null for inherited/heartbeat (event-driven, no threshold). */
   max_age_min: number | null
   status: 'ok' | 'stale' | 'never_seen' | 'feed_closed' | 'warming_up'
+  /** Per-(alert, ticker) operator switch. False = staleness paging muted for this alert on
+   * this ticker (the dot greys to neutral, its real status kept in the hover tooltip).
+   * Inherited rows never page, so the flag is inert for them. */
+  notify: boolean
 }
 
 /** Response for GET /alerts/coverage — deliberately has no top-level rollup `status`
