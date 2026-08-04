@@ -1,5 +1,5 @@
 //@version=6
-indicator("PB Moving Averages", overlay = true, max_labels_count = 500)
+indicator("PB Moving Averages", overlay = true, max_labels_count = 500, max_lines_count = 100, max_boxes_count = 50)
 import paddyinpdx/PBUtilsLib/115 as utils
 
 time_zone = "America/Los_Angeles"
@@ -418,6 +418,125 @@ if input_gauge_on and is_5m_timeframe and barstate.islast and array.size(gauge.c
     gs = utils.gauge_stats(gauge.closed, input_gauge_manageable)
     gr := utils.render_summary(gaugeTable, gr, gs, gauge.firstTradeTime, gaugeSlEff, gaugeTpEff, false)
     gr := utils.render_list(gaugeTable, gr, gauge.closed, 20, false, input_gauge_list == "Recent winners", input_gauge_manageable)
+
+// ============================================================================
+// MOMO OPEN SETUP (5m futures) — RTH-open trend-continuation entry aid (manual).
+// On a qualified strong-trend day, at the open, draw the retrace "box" (where to
+// rest a limit) + the jump-in break levels (opening-range and overnight hi/lo),
+// with a playbook tooltip on the label. Setup (long; mirror for short): the 5m 21
+// EMA above BOTH the 5m 200 EMA and the 21:00-PT-anchored VWAP at the open, AND the
+// open in the top --frac of the overnight (15:00–06:30 PT) range. From a directional
+// Jan–Jul 2026 MNQ 5m sniff (scripts/analysis/rth_open_entry_zones.py) — a heads-up,
+// NOT a validated backtest; the operator manages the exit.
+// ============================================================================
+grp_momo = "Momo Open Setup (5m futures)"
+input_momo_on = input.bool(true, "Show Momo Open Setup", group=grp_momo,
+     tooltip="On the 5m futures chart, flag the qualified RTH-open trend-continuation setup at the open: the retrace limit-zone box + the opening-range / overnight break levels, with a playbook tooltip on the label. Off hides it all. 5m FUTURES only (the VWAP needs volume).")
+input_momo_frac = input.float(0.5, "Open in top/bottom X of ON range", minval=0.1, maxval=1.0, step=0.05, group=grp_momo,
+     tooltip="Where the RTH open must sit in the overnight (15:00–06:30 PT) range to qualify: 0.5 = above/below the ON halfback (top/bottom half), 0.25 = upper/lower quartile. Tighter = fewer, cleaner setups.")
+input_momo_near = input.float(28, "Box near offset (MNQ pts)", minval=0, step=1, group=grp_momo,
+     tooltip="Near edge of the retrace box — pts below the open (long) / above (short). 28 = the study's p25 retrace on MNQ. Auto-scaled ÷3.6 on MES/ES.")
+input_momo_far = input.float(113, "Box far offset (MNQ pts)", minval=0, step=1, group=grp_momo,
+     tooltip="Far edge of the retrace box — pts below the open (long) / above (short). 113 = the study's p75 retrace on MNQ. Auto-scaled ÷3.6 on MES/ES.")
+input_momo_alert = input.bool(true, "Send Momo Setup TTS alert", group=grp_momo,
+     tooltip="At the open on a qualified day, fire a once-per-day plain-text manual alert Keryx speaks via TTS ('MNQ momo long setup — rest a limit …'). Requires 'tts_manual_alerts' on in Keryx and an 'Any alert() function call' alert on this chart. TTS only, not stored.")
+input_momo_levels = input.bool(true, "Draw jump-in break levels", group=grp_momo,
+     tooltip="Dotted lines at the opening-range (first 15m) high/low (gray) and the overnight high/low (blue) — the break-entry triggers for days that won't retrace into the box.")
+input_momo_vwap = input.bool(false, "Show 21:00-PT VWAP line", group=grp_momo,
+     tooltip="Plot the 21:00-PT-anchored session VWAP used in the setup's stack test (orange). Off = used internally only.")
+
+momo_active = input_momo_on and is_5m_timeframe and utils.is_futures()
+momo_is_nq = str.contains(syminfo.root, "NQ")
+momo_scale = momo_is_nq ? 1.0 : 1.0 / 3.6
+momo_near_eff = input_momo_near * momo_scale
+momo_far_eff = input_momo_far * momo_scale
+
+// 21:00-PT-anchored session VWAP (same anchor as rolling-vwap.pine's daily). Called
+// every bar to keep state; only read on the 5m futures chart.
+momo_anchor = hour(time, time_zone) == 21 and minute(time, time_zone) == 0
+momo_vwap = ta.vwap(hlc3, momo_anchor)
+plot(input_momo_vwap and momo_active ? momo_vwap : na, "21:00 VWAP", color = color.new(color.orange, 0), linewidth = 1, display = display.all - display.price_scale)
+
+momo_is_on  = not na(time(timeframe.period, "1500-0630", time_zone))
+momo_is_rth = not na(time(timeframe.period, "0630-1300", time_zone))
+
+var float momo_on_hi_run = na
+var float momo_on_lo_run = na
+var float momo_on_hi = na
+var float momo_on_lo = na
+var float momo_open = na
+var float momo_or_hi = na
+var float momo_or_lo = na
+var int   momo_open_bar = na
+var bool  momo_qual = false
+var int   momo_dir = 0
+var box   momo_box = na
+var label momo_lbl = na
+var line  momo_on_line = na
+var line  momo_or_line = na
+
+if momo_active and barstate.isconfirmed
+    // Accumulate the overnight (15:00–06:30 PT) range.
+    if momo_is_on and not momo_is_on[1]
+        momo_on_hi_run := high
+        momo_on_lo_run := low
+    else if momo_is_on
+        momo_on_hi_run := math.max(nz(momo_on_hi_run, high), high)
+        momo_on_lo_run := math.min(nz(momo_on_lo_run, low), low)
+
+    new_rth = momo_is_rth and not momo_is_rth[1]
+    if new_rth
+        // Freeze the ON range, capture the RTH open, seed the opening range.
+        momo_on_hi := momo_on_hi_run
+        momo_on_lo := momo_on_lo_run
+        momo_open := open
+        momo_or_hi := high
+        momo_or_lo := low
+        momo_open_bar := bar_index
+        // Qualify: stack (on the last ON bar, [1]) + open location in the ON range.
+        rng = momo_on_hi - momo_on_lo
+        stackUp = ema_5m_21[1] > ema_5m_200[1] and ema_5m_21[1] > momo_vwap[1]
+        stackDn = ema_5m_21[1] < ema_5m_200[1] and ema_5m_21[1] < momo_vwap[1]
+        locUp = not na(rng) and rng > 0 and momo_open >= momo_on_lo + (1.0 - input_momo_frac) * rng
+        locDn = not na(rng) and rng > 0 and momo_open <= momo_on_lo + input_momo_frac * rng
+        momo_dir := (stackUp and locUp) ? 1 : (stackDn and locDn) ? -1 : 0
+        momo_qual := momo_dir != 0
+        // Clear yesterday's drawings (current-day only).
+        if not na(momo_box)
+            box.delete(momo_box)
+            momo_box := na
+        if not na(momo_lbl)
+            label.delete(momo_lbl)
+            momo_lbl := na
+        if not na(momo_on_line)
+            line.delete(momo_on_line)
+            momo_on_line := na
+        if not na(momo_or_line)
+            line.delete(momo_or_line)
+            momo_or_line := na
+        if momo_qual
+            isUp = momo_dir == 1
+            momoCol = isUp ? color.green : color.red
+            boxTop = isUp ? momo_open - momo_near_eff : momo_open + momo_far_eff
+            boxBot = isUp ? momo_open - momo_far_eff : momo_open + momo_near_eff
+            momo_box := box.new(bar_index, boxTop, bar_index + 12, boxBot, border_color = color.new(momoCol, 40), bgcolor = color.new(momoCol, 85))
+            tip = "Momo Open Setup (5m " + syminfo.ticker + ") — RTH-open trend-continuation. Directional Jan–Jul 2026 MNQ 5m sniff, a manual HEADS-UP not a validated backtest. Manage your own exit (BE/trail).\n\nSETUP: 5m 21 EMA " + (isUp ? "above" : "below") + " BOTH the 5m 200 EMA and the 21:00-PT VWAP, and the open in the " + (isUp ? "top " : "bottom ") + str.tostring(input_momo_frac) + " of the overnight (15:00–06:30 PT) range.\n\n1. RETRACE (common): rest a limit in the box — ~" + str.tostring(momo_near_eff, "#") + "–" + str.tostring(momo_far_eff, "#") + " pts " + (isUp ? "below" : "above") + " the open (study p25–p75). A ~50-off limit filled ~58% of days, ~30-off ~72%. Stop ~50, then manage.\n\n2. JUMP-IN (won't come back): ~28% of days never dip 30 into the box and run big (~245 pt median). If price won't retrace and breaks the opening-range " + (isUp ? "high" : "low") + " (gray) or the overnight " + (isUp ? "high" : "low") + " (blue), enter the break — median heat ~40 pts (stop ~60). The overnight break tends to be the strongest trend day (~258 pt median run).\n\n3. From a ~50-off limit at 1:1, longs won ~79% over the sample — but a limit fills only ~half the qualified days; the rest run away, which is what the jump-in is for."
+            momo_lbl := label.new(bar_index, momo_open, "Momo " + (isUp ? "Long" : "Short") + " Setup ℹ️", yloc = yloc.price, style = label.style_label_left, color = color.new(momoCol, 0), textcolor = color.white, size = size.normal, tooltip = tip)
+            if input_momo_levels
+                onLvl = isUp ? momo_on_hi : momo_on_lo
+                momo_on_line := line.new(bar_index, onLvl, bar_index + 12, onLvl, color = color.new(color.blue, 0), style = line.style_dotted, width = 1)
+            if input_momo_alert
+                dirw = isUp ? "long" : "short"
+                sidew = isUp ? "below" : "above"
+                brkw = isUp ? "high" : "low"
+                alert(syminfo.ticker + " momo " + dirw + " setup — rest a limit ~" + str.tostring(momo_near_eff, "#") + "-" + str.tostring(momo_far_eff, "#") + " pts " + sidew + " the open, or jump in on the opening-range / overnight " + brkw + " break. See tooltip.", alert.freq_once_per_bar)
+    else if momo_is_rth and not na(momo_open_bar) and bar_index - momo_open_bar <= 2
+        // Extend the opening range through the first 15m (3 bars); draw its break level at completion.
+        momo_or_hi := math.max(momo_or_hi, high)
+        momo_or_lo := math.min(momo_or_lo, low)
+        if bar_index - momo_open_bar == 2 and momo_qual and input_momo_levels
+            orLvl = momo_dir == 1 ? momo_or_hi : momo_or_lo
+            momo_or_line := line.new(bar_index, orLvl, bar_index + 10, orLvl, color = color.new(color.gray, 0), style = line.style_dotted, width = 1)
 
 // Calculate the 800 EMA on the 15-minute timeframe
 // This doesn't work:
