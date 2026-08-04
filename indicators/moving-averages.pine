@@ -15,7 +15,9 @@ var input_show_labels = input.bool(false, "Show All MA Labels (master)", group=g
     tooltip="Master switch for the floating MA name/value labels at the right edge. Off hides every MA label at once; the MA lines/plots and the daily MA alerts are unaffected. (The strong-trend warning and debug labels keep their own toggles below.)")
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA", group=group_display)
 var input_show_ltf_mas = input.bool(true, "Show LTF MAs", group=group_display,
-    tooltip="Master toggle for the lower-timeframe MAs — the 5m 8 & 21 EMA and the 1m 200 SMA. Off hides all three at once. (The 1m 50 SMA has its own toggle above.)")
+    tooltip="Master toggle for the lower-timeframe MAs — the 5m 8 & 21 EMA, the 5m 200 EMA (own sub-toggle below), and the 1m 200 SMA. Off hides them all at once. (The 1m 50 SMA has its own toggle above.)")
+var input_show_5m_200ema = input.bool(true, "Show 5m 200 EMA + 21/200 Zone", group=group_display,
+    tooltip="Plot the 5m 200 EMA and fill the zone between it and the 5m 21 EMA — green when the 21 is above the 200 (bullish MA stack), red when below, 80% transparent. Under the LTF MA master toggle above.")
 var input_show_15m_150sma = input.bool(false, "Show 15m 150 SMA", group=group_display)
 var input_show_15m_800ema = input.bool(false, "Show 15m 800 EMA", group=group_display)
 var input_show_hourly_8ema = input.bool(false, "Show Hourly 8 EMA", group=group_display,
@@ -28,6 +30,7 @@ input_show_5dma = input.bool(true, "Show 5 DMA", group=group_display,
 var sma_1m_50_color = color.new(color.aqua, 0)
 var ema_5m_8_color = color.new(color.green, 0)
 var ema_5m_21_color = color.new(color.blue, 0)
+var ema_5m_200_color = color.new(color.maroon, 0)
 var ema_15m_800_color = color.new(color.green, 50)
 var sma_15m_150_color = color.new(color.blue, 40)
 var ema_daily_8_color = color.new(color.green, 0)
@@ -63,6 +66,7 @@ if barstate.isfirst
     settings_str := settings_str + ",slope_sensitivity=" + str.tostring(slope_sensitivity, "#.##")
     settings_str := settings_str + ",show_5dma=" + str.tostring(input_show_5dma)
     settings_str := settings_str + ",show_ltf_mas=" + str.tostring(input_show_ltf_mas)
+    settings_str := settings_str + ",show_5m_200ema=" + str.tostring(input_show_5m_200ema)
     settings_str := settings_str + ",show_labels=" + str.tostring(input_show_labels)
     utils.log_settings("", settings_str)
 
@@ -120,11 +124,29 @@ ema_5m_21_title = "5m 21 EMA"
 ema_5m_21_true  = ta.ema(close, 21)
 ema_5m_21_proxy = request.security(syminfo.tickerid, '1', ta.ema(close, 105), barmerge.gaps_off, barmerge.lookahead_on)
 ema_5m_21 = is_5m_timeframe ? ema_5m_21_true : ema_5m_21_proxy
-plot(show_ltf_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color, linewidth=3, display = display.all - display.price_scale)
+plot_ema_5m_21 = plot(show_ltf_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color, linewidth=3, display = display.all - display.price_scale)
 
 if input_show_labels and show_ltf_mas
     var ema_5m_21_label = utils.create_label(ema_5m_21, color = ema_5m_21_color)
     utils.update_label(ema_5m_21_label, ema_5m_21, ema_5m_21_title, offset = 23)
+
+// 5m 200 EMA — same true-on-5m / 1m-smoothed-proxy-off-5m pattern as the 8/21 EMAs
+// (proxy period ×5: a 1m 1000-EMA reads as the 5m 200 EMA on sub-5m charts).
+ema_5m_200_title = "5m 200 EMA"
+ema_5m_200_true  = ta.ema(close, 200)
+ema_5m_200_proxy = request.security(syminfo.tickerid, '1', ta.ema(close, 1000), barmerge.gaps_off, barmerge.lookahead_on)
+ema_5m_200 = is_5m_timeframe ? ema_5m_200_true : ema_5m_200_proxy
+show_5m_200 = show_ltf_mas and input_show_5m_200ema
+plot_ema_5m_200 = plot(show_5m_200 ? ema_5m_200 : na, title=ema_5m_200_title, color=ema_5m_200_color, linewidth=3, display = display.all - display.price_scale)
+
+// Zone between the 5m 21 EMA and 200 EMA: green when the 21 is above the 200 (bullish
+// stack), red when below. 80% transparent so candles read through it.
+zone_col = ema_5m_21 >= ema_5m_200 ? color.new(color.green, 80) : color.new(color.red, 80)
+fill(plot_ema_5m_21, plot_ema_5m_200, color = show_5m_200 ? zone_col : na, title = "5m 21/200 Zone")
+
+if input_show_labels and show_5m_200
+    var ema_5m_200_label = utils.create_label(ema_5m_200, color = ema_5m_200_color)
+    utils.update_label(ema_5m_200_label, ema_5m_200, ema_5m_200_title, offset = 23)
 
 // ============================================================================
 // 5m 8/21 EMA CROSS — chart markers, TTS alert, and strong-trend warning.
