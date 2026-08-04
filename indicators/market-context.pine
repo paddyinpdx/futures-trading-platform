@@ -136,6 +136,16 @@ enableCloseAlert = input.bool(true, 'Alert on Candle Close', group=grpCountdown,
 showHollowCountdown = input.bool(false, 'Hollow Live Candle Until Close', group=grpCountdown,
      tooltip='The forming candle body stays hollow until the final stretch of the bar (last 20% of its duration; 30s on a 1m), then ramps to solid (70% → 0% transp) by the close — a wait-for-the-close cue.')
 
+grpVix = 'VIX Trend'
+showVix = input.bool(true, 'Show VIX Trend Row', group=grpVix,
+     tooltip='Add a bottom table row: current VIX + its % change since the RTH open, with a background that flags VIX/market DIVERGENCE. VIX normally moves INVERSE to the market (~75% of the time); a same-direction move is the divergence.')
+vixMode = input.string('Auto (by chart symbol)', 'Vol Gauge', options=['Auto (by chart symbol)', 'CBOE:VIX (S&P)', 'CBOE:VXN (Nasdaq)'], group=grpVix,
+     tooltip='Which volatility index to compare against. Auto uses CBOE:VXN on Nasdaq charts (NQ/MNQ/NDX/QQQ) and CBOE:VIX everywhere else (ES/MES/SPX/SPY). VIX is S&P-based; VXN is the Nasdaq-100 native gauge.')
+divMktMinPct = input.float(0.10, 'Divergence: min market move % (from RTH open)', minval=0.0, step=0.05, group=grpVix,
+     tooltip='Below this the market (chart symbol) is treated as flat and no divergence is flagged — filters open-print noise.')
+divVixMinPct = input.float(0.50, 'Divergence: min VIX move %', minval=0.0, step=0.1, group=grpVix,
+     tooltip='Below this VIX is treated as flat. VIX swings several× the index in percentage terms, so its flat-band is wider.')
+
 // =================================================================
 // Compute — Vol Regime
 // =================================================================
@@ -587,6 +597,37 @@ if showContext
     sBarCount   := cBarCount
 
 // =================================================================
+// Compute — VIX + market divergence (for the VIX table row)
+// =================================================================
+// vixClose requested every bar (showVix is a const input) so the RTH-open anchor stays
+// consistent. "Market" = the CHART symbol (put this on your NQ chart for a VIX-vs-NQ read;
+// set VIX Symbol = CBOE:VXN for the Nasdaq-native gauge). Both VIX and the market are
+// measured from the SAME RTH open so their % moves are comparable for divergence.
+// Auto-pick the gauge from the chart: VXN on Nasdaq (NQ/MNQ/NDX/QQQ), VIX elsewhere.
+string vixTkU = str.upper(syminfo.ticker)
+bool vixIsNasdaq = str.contains(vixTkU, 'NQ') or str.contains(vixTkU, 'NDX') or str.contains(vixTkU, 'QQQ')
+string vixSymbol = vixMode == 'CBOE:VIX (S&P)' ? 'CBOE:VIX' : vixMode == 'CBOE:VXN (Nasdaq)' ? 'CBOE:VXN' : (vixIsNasdaq ? 'CBOE:VXN' : 'CBOE:VIX')
+string vixLabel = vixSymbol == 'CBOE:VXN' ? 'VXN' : 'VIX'
+
+float vixClose = na
+if showVix
+    vixClose := request.security(vixSymbol, timeframe.period, close, barmerge.gaps_off, barmerge.lookahead_off)
+
+bool rthOpenBar = inRthNow and not inRthNow[1]
+var float vixAnchor = na
+var float mktAnchor = na
+if rthOpenBar
+    vixAnchor := vixClose
+    mktAnchor := close
+float vixPct = (not na(vixAnchor) and vixAnchor != 0 and not na(vixClose)) ? (vixClose - vixAnchor) / vixAnchor * 100.0 : na
+float mktPct = (not na(mktAnchor) and mktAnchor != 0) ? (close - mktAnchor) / mktAnchor * 100.0 : na
+
+int mktDir = na(mktPct) ? 0 : mktPct > divMktMinPct ? 1 : mktPct < -divMktMinPct ? -1 : 0
+int vixDir = na(vixPct) ? 0 : vixPct > divVixMinPct ? 1 : vixPct < -divVixMinPct ? -1 : 0
+// 0 neutral · 1 bearish divergence (both up) · 2 bullish divergence (both down) · 3 normal inverse
+int divState = (mktDir != 0 and vixDir != 0) ? (mktDir == vixDir ? (mktDir == 1 ? 1 : 2) : 3) : 0
+
+// =================================================================
 // Render — combined table
 // =================================================================
 getTablePos(string s) =>
@@ -681,7 +722,7 @@ bool volRegimeApplicable = showContext and isFuturesChart and timeframe.isintrad
 bool inSession = inRthNow or inOnNow
 bool inScWin = showContext and isFuturesChart and inRthNow and not na(time(timeframe.period, changeWinSess, PT))
 
-f_new_table() => table.new(getTablePos(positionStr), 4, 10, border_width=1, border_color=color.new(color.gray, 60))
+f_new_table() => table.new(getTablePos(positionStr), 4, 11, border_width=1, border_color=color.new(color.gray, 60))
 
 var table tbl = f_new_table()
 var bool tblMerged = false
@@ -696,6 +737,7 @@ if barstate.islast and showTable
     int cdRowIdx = -1
     int hdrLabelRowIdx = -1
     int hdrValueRowIdx = -1
+    int vixRowIdx = -1
 
     // The banner is a mid-table conditional row: when it appears/disappears the
     // rows below it shift, which would corrupt the once-latched cell merges.
@@ -807,6 +849,24 @@ if barstate.islast and showTable
         table.cell(tbl, 3, curRow, dirTxt, text_color=color.black, text_size=size.small, bgcolor=dirBg)
         curRow += 1
 
+    // VIX + market divergence — full-width row. VIX normally moves INVERSE to the market
+    // (~75% of the time); a same-direction move is a divergence. bg: red = both UP (bearish —
+    // a rally with rising hedging demand, fragile), amber = both DOWN (fear easing into
+    // weakness), green = normal inverse, gray = too flat to read. Black centered text per spec.
+    // Outside volRegimeApplicable so it shows with the context rows off / on higher TFs.
+    if showVix
+        color divBg = divState == 1 ? color.new(#e53935, 45) : divState == 2 ? color.new(#ffb300, 45) : divState == 3 ? color.new(#43a047, 55) : color.new(color.gray, 75)
+        string vixPctTxt = na(vixPct) ? '' : '  ' + (vixPct >= 0 ? '+' : '') + str.tostring(vixPct, '0.0') + '%'
+        string vixText = na(vixClose) ? vixLabel + ' —' : vixLabel + ' ' + str.tostring(vixClose, '#.##') + vixPctTxt
+        string divWord = divState == 1 ? '⚠ BEARISH divergence — market & ' + vixLabel + ' both UP' : divState == 2 ? 'Bullish divergence — market & ' + vixLabel + ' both DOWN' : divState == 3 ? 'Normal — inverse (' + vixLabel + ' opposite the market)' : 'Neutral — market and/or ' + vixLabel + ' too flat to read'
+        string vixTip = na(vixClose) ? vixLabel + ' unavailable for ' + vixSymbol : divWord + '\n\nFrom RTH open:  market ' + (na(mktPct) ? '—' : (mktPct >= 0 ? '+' : '') + str.tostring(mktPct, '0.00') + '%') + '  ·  ' + vixLabel + ' ' + (na(vixPct) ? '—' : (vixPct >= 0 ? '+' : '') + str.tostring(vixPct, '0.00') + '%') + '\n\n' + vixLabel + ' normally falls as the market rises (~75% of the time); both moving the same way is the divergence. Market up + ' + vixLabel + ' up = rising protection demand under a rally → the advance may be fragile. Warning, not a trigger. Gauge = ' + vixSymbol + ' (auto: VXN on Nasdaq charts, VIX elsewhere).'
+        table.cell(tbl, 0, curRow, vixText, text_color=color.black, text_size=size.small, bgcolor=divBg, text_halign=text.align_center, tooltip=vixTip)
+        table.cell(tbl, 1, curRow, '', bgcolor=divBg)
+        table.cell(tbl, 2, curRow, '', bgcolor=divBg)
+        table.cell(tbl, 3, curRow, '', bgcolor=divBg)
+        vixRowIdx := curRow
+        curRow += 1
+
     if not tblMerged
         if tfRowIdx >= 0
             table.merge_cells(tbl, 0, tfRowIdx, 3, tfRowIdx)
@@ -820,6 +880,8 @@ if barstate.islast and showTable
         if hdrValueRowIdx >= 0
             table.merge_cells(tbl, 0, hdrValueRowIdx, 1, hdrValueRowIdx)
             table.merge_cells(tbl, 2, hdrValueRowIdx, 3, hdrValueRowIdx)
+        if vixRowIdx >= 0
+            table.merge_cells(tbl, 0, vixRowIdx, 3, vixRowIdx)
         tblMerged := true
 
 // =================================================================
@@ -941,8 +1003,11 @@ showWait15 = input.bool(true, 'Show First-15m Wait Warning', group='First 15m Wa
 WAIT15_MS = 15 * 60 * 1000
 
 int waitSessCode = inRthNow ? 1 : inOnNow ? 2 : 0
+// Evaluate ta.change every bar (not behind the `and` short-circuit) so its history stays
+// consistent — clears CW10002.
+int waitSessChanged = ta.change(waitSessCode)
 var int waitSessStart = na
-if timeframe.isintraday and ta.change(waitSessCode) != 0 and waitSessCode != 0
+if timeframe.isintraday and waitSessChanged != 0 and waitSessCode != 0
     waitSessStart := time
 
 // Banner is only useful on the trading TFs (1m + 5m) and clutters higher TFs, so

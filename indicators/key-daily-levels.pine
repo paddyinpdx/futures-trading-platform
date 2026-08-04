@@ -1185,15 +1185,20 @@ var label adr_low_label = na
 var label adr_readout_label = na
 if barstate.islast
     if input_show_adr_range and is_rth and not na(adr_exp_high) and not na(adr_exp_low)
+        // On the first RTH bar rth.bar_index_start == bar_index, so a bare bar_index x2 makes a
+        // ZERO-LENGTH line; with extend.right TradingView can't resolve a horizontal direction and
+        // renders it VERTICALLY at the open bar (both bands collapse to one fuchsia dashed vertical)
+        // until the next bar gives it length. Clamp x2 a bar ahead so it always has a direction.
+        adr_x2 = math.max(bar_index, rth.bar_index_start + 1)
         if na(adr_high_line)
-            adr_high_line := line.new(rth.bar_index_start, adr_exp_high, bar_index, adr_exp_high, xloc = xloc.bar_index, extend = extend.right, color = adr_color, width = 2, style = line.style_dashed)
-            adr_low_line := line.new(rth.bar_index_start, adr_exp_low, bar_index, adr_exp_low, xloc = xloc.bar_index, extend = extend.right, color = adr_color, width = 2, style = line.style_dashed)
+            adr_high_line := line.new(rth.bar_index_start, adr_exp_high, adr_x2, adr_exp_high, xloc = xloc.bar_index, extend = extend.right, color = adr_color, width = 2, style = line.style_dashed)
+            adr_low_line := line.new(rth.bar_index_start, adr_exp_low, adr_x2, adr_exp_low, xloc = xloc.bar_index, extend = extend.right, color = adr_color, width = 2, style = line.style_dashed)
             adr_high_label := utils.create_label(adr_exp_high, adr_color)
             adr_low_label := utils.create_label(adr_exp_low, adr_color)
         line.set_xy1(adr_high_line, rth.bar_index_start, adr_exp_high)
-        line.set_xy2(adr_high_line, bar_index, adr_exp_high)
+        line.set_xy2(adr_high_line, adr_x2, adr_exp_high)
         line.set_xy1(adr_low_line, rth.bar_index_start, adr_exp_low)
-        line.set_xy2(adr_low_line, bar_index, adr_exp_low)
+        line.set_xy2(adr_low_line, adr_x2, adr_exp_low)
         adr_tstr = str.format("{0,number,00}:{1,number,00} PT", _hour_tz, _minute_tz)
         utils.update_label(adr_high_label, adr_exp_high, "Exp High (ADR) ℹ️", offset = 23)
         utils.emphasize_label(adr_high_label, adr_color, color.white)
