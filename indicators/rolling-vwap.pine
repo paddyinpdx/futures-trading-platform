@@ -412,6 +412,18 @@ q_band_upper_p = plot(q_band_u, "Quarterly ±1σ fill upper", display = display.
 q_band_lower_p = plot(q_band_l, "Quarterly ±1σ fill lower", display = display.none)
 fill(q_band_upper_p, q_band_lower_p, color = color.new(color_poly_quarterly_vwap, 90), title = "Quarterly ±1σ Band")
 
+// The 1d VWAP labels are pinned to the SAME anchor as the 2-Day VWAP label so both
+// indicators' labels line up exactly — 2d-vwap.pine uses xloc.bar_time @ time+20, a
+// different axis than update_label's xloc.bar_index, so no integer offset can match it.
+// update_label repositions in bar_index, so restore that xloc before it runs, then
+// re-pin to bar_time after. offset_r (the "offset right" declutter) keeps bar_index+23.
+render_1d_lbl(label lbl, float price, string txt, color bg, color fg = color.white, bool offset_r = false) =>
+    label.set_xloc(lbl, bar_index, xloc.bar_index)
+    utils.update_label(lbl, price, txt, offset = offset_r ? 23 : 0)
+    utils.emphasize_label(lbl, bg, fg)
+    if not offset_r
+        label.set_xloc(lbl, time + 20, xloc.bar_time)
+
 if show_1d_vwap
     var label_1d_vwap = utils.create_label(price_1d_vwap, color_poly_1d_vwap)
     // Slope dot: 🟢 VWAP rising / 🔴 falling / 🟡 flat (or too soon after the daily reset).
@@ -428,8 +440,7 @@ if show_1d_vwap
     // In-band mean-reversion arrow: ⬆️ when below VWAP (revert up), ⬇️ when above (revert down).
     string vwap_revert_arrow = vwap_in_band ? (vwap_below ? " ⬆️" : (vwap_above ? " ⬇️" : "")) : ""
     if d_ok
-        utils.update_label(label_1d_vwap, price_1d_vwap, vwap_slope_dot + vwap_revert_arrow + " " + vwap_label_txt, offset = 1)
-        utils.emphasize_label(label_1d_vwap, color_poly_1d_vwap, vwap_txt_col)
+        render_1d_lbl(label_1d_vwap, price_1d_vwap, vwap_slope_dot + vwap_revert_arrow + " " + vwap_label_txt, color_poly_1d_vwap, vwap_txt_col)
     else
         utils.update_label(label_1d_vwap, na, "", false)
 
@@ -442,8 +453,7 @@ if show_1d_vwap
 
     var label_1d_alternate_vwap = utils.create_label(price_1d_alternate_vwap, color_poly_1d_alternate_vwap)
     if input_show_1d_alternate_vwap
-        utils.update_label(label_1d_alternate_vwap, price_1d_alternate_vwap, str.format("1d VWAP ({0})", input_1d_alternate_vwap_anchor_label), offset = 1)
-        utils.emphasize_label(label_1d_alternate_vwap, color_poly_1d_alternate_vwap, color.black)
+        render_1d_lbl(label_1d_alternate_vwap, price_1d_alternate_vwap, str.format("1d VWAP ({0})", input_1d_alternate_vwap_anchor_label), color_poly_1d_alternate_vwap, color.black)
     else
         poly_1d_alternate_vwap.delete()
         label_1d_alternate_vwap.delete()
@@ -470,10 +480,8 @@ if show_1d_vwap
         string sd3_txt = str.tostring(input_stdev_multiplier3, "#.##")
         if input_show_stdev_label1
             if show_dev_labels_now
-                utils.update_label(label_1d_vwap_upper1, price_1d_vwap_upper_dev1, vwap_slope_dot + " 1d VWAP +" + sd1_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
-                utils.emphasize_label(label_1d_vwap_upper1, color.new(color_poly_1d_vwap_upper, 30), vwap_in_band ? color.blue : color.white)
-                utils.update_label(label_1d_vwap_lower1, price_1d_vwap_lower_dev1, vwap_slope_dot + " 1d VWAP -" + sd1_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
-                utils.emphasize_label(label_1d_vwap_lower1, color.new(color_poly_1d_vwap_lower, 30), vwap_in_band ? color.blue : color.white)
+                render_1d_lbl(label_1d_vwap_upper1, price_1d_vwap_upper_dev1, vwap_slope_dot + " 1d VWAP +" + sd1_txt + "σ", color.new(color_poly_1d_vwap_upper, 30), vwap_in_band ? color.blue : color.white, input_offset_vwap_labels)
+                render_1d_lbl(label_1d_vwap_lower1, price_1d_vwap_lower_dev1, vwap_slope_dot + " 1d VWAP -" + sd1_txt + "σ", color.new(color_poly_1d_vwap_lower, 30), vwap_in_band ? color.blue : color.white, input_offset_vwap_labels)
             else
                 utils.update_label(label_1d_vwap_upper1, na, "", false)
                 utils.update_label(label_1d_vwap_lower1, na, "", false)
@@ -482,10 +490,8 @@ if show_1d_vwap
             label_1d_vwap_lower1.delete()
         if input_show_stdev_label2
             if show_dev_labels_now
-                utils.update_label(label_1d_vwap_upper2, price_1d_vwap_upper_dev2, "1d VWAP +" + sd2_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
-                utils.emphasize_label(label_1d_vwap_upper2, color.new(color_poly_1d_vwap_upper, 45))
-                utils.update_label(label_1d_vwap_lower2, price_1d_vwap_lower_dev2, "1d VWAP -" + sd2_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
-                utils.emphasize_label(label_1d_vwap_lower2, color.new(color_poly_1d_vwap_lower, 45))
+                render_1d_lbl(label_1d_vwap_upper2, price_1d_vwap_upper_dev2, "1d VWAP +" + sd2_txt + "σ", color.new(color_poly_1d_vwap_upper, 45), color.white, input_offset_vwap_labels)
+                render_1d_lbl(label_1d_vwap_lower2, price_1d_vwap_lower_dev2, "1d VWAP -" + sd2_txt + "σ", color.new(color_poly_1d_vwap_lower, 45), color.white, input_offset_vwap_labels)
             else
                 utils.update_label(label_1d_vwap_upper2, na, "", false)
                 utils.update_label(label_1d_vwap_lower2, na, "", false)
@@ -494,10 +500,8 @@ if show_1d_vwap
             label_1d_vwap_lower2.delete()
         if input_show_stdev_label3
             if show_dev_labels_now
-                utils.update_label(label_1d_vwap_upper3, price_1d_vwap_upper_dev3, "1d VWAP +" + sd3_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
-                utils.emphasize_label(label_1d_vwap_upper3, color.new(color_poly_1d_vwap_upper, 60))
-                utils.update_label(label_1d_vwap_lower3, price_1d_vwap_lower_dev3, "1d VWAP -" + sd3_txt + "σ", offset = input_offset_vwap_labels ? 23 : 1)
-                utils.emphasize_label(label_1d_vwap_lower3, color.new(color_poly_1d_vwap_lower, 60))
+                render_1d_lbl(label_1d_vwap_upper3, price_1d_vwap_upper_dev3, "1d VWAP +" + sd3_txt + "σ", color.new(color_poly_1d_vwap_upper, 60), color.white, input_offset_vwap_labels)
+                render_1d_lbl(label_1d_vwap_lower3, price_1d_vwap_lower_dev3, "1d VWAP -" + sd3_txt + "σ", color.new(color_poly_1d_vwap_lower, 60), color.white, input_offset_vwap_labels)
             else
                 utils.update_label(label_1d_vwap_upper3, na, "", false)
                 utils.update_label(label_1d_vwap_lower3, na, "", false)

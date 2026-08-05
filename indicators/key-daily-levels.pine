@@ -31,7 +31,7 @@ var input_show_avoid_trading_period = input.bool(false, "Show 'Avoid Trading' Zo
 var input_show_asleep = input.bool(false, "Show 'Asleep Hours' Zone (2200–0600 PT)", group="Session Analysis", tooltip="Shade the 2200–0600 PT dead-of-night window in purple. Off by default: it's the thinnest, least informative stretch of the tape, and its purple collides with the RTH Cluster Zones — leave it off unless you're specifically studying overnight behavior.")
 var input_show_bar_index_for_rth = input(false, "Show Bar Index for RTH")
 var input_show_fibs = input(false, title = "Show Fibs")
-var input_show_rth_opens = input(false, title = "Show RTH Opens")
+var input_show_rth_opens = input(true, title = "Show RTH Opens")
 var input_show_rth_closes = input(false, title = "Show RTH Closes")
 var input_rth_high_lows_to_show = input.int(3, "Number of RTH Highs/Lows to Show", minval=1, maxval=20)
 
@@ -430,6 +430,7 @@ var int sbr_last_min = na
 var float sbi_hi = na
 var float sbi_lo = na
 var bool sb_in_rth = false
+var int sb_rth_day = na
 var int sb_missing = 0
 var int sb_early = 0
 
@@ -455,8 +456,15 @@ if sb_n > 0
             _l = sb_use_chart ? low : array.get(sb_lows, i_sb)
             _c = sb_use_chart ? close : array.get(sb_closes, i_sb)
             _in_rth = _m >= RTH_OPEN_MIN and _m < RTH_CLOSE_MIN
+            // Regular-hours symbols (stocks/ETFs) have NO bar between yesterday's 12:55 close
+            // and today's 06:30 open, so sb_in_rth never flips false and the transition-based
+            // reset below never fires — the IB/RTH range then accumulates the all-time extreme
+            // (a 671 IB high on a 579 stock). Reset on a new trading day too; futures already
+            // reset via the transition, where the day check is redundant but harmless.
+            _day = year(_t, time_zone) * 10000 + month(_t, time_zone) * 100 + dayofmonth(_t, time_zone)
+            _new_day = _in_rth and not na(sb_rth_day) and _day != sb_rth_day
 
-            if _in_rth and not sb_in_rth
+            if _in_rth and (not sb_in_rth or _new_day)
                 sb_new_rth := true
                 sbr_hi := _h
                 sbr_lo := _l
@@ -498,6 +506,8 @@ if sb_n > 0
                 sb_full_session := not sb_partial and sbr_last_min >= RTH_LAST_BAR_MIN
 
             sb_in_rth := _in_rth
+            if _in_rth
+                sb_rth_day := _day
 
 // A partially-served session is dropped outright — unlike an early close, its extremes aren't
 // the session's at all, just whatever the visible fragment happened to reach.
@@ -716,7 +726,7 @@ if new_initial_balance
     ib.high_curr := nz(sbi_hi, high)
     ib.low_curr := nz(sbi_lo, low)
     ib.hb_curr := calculate_halfback(ib.high_curr, ib.low_curr)
-    ib.high_low_box := create_session_box(bar_index, ib.high_curr, bar_index, ib.low_curr, na, (input_show_ib_ranges and is_futures and not is_htf_chart) ? ib_box_color : na)
+    ib.high_low_box := create_session_box(bar_index, ib.high_curr, bar_index, ib.low_curr, na, (input_show_ib_ranges and not is_htf_chart) ? ib_box_color : na)
 
 if new_london_close
     lc.high_curr := high
@@ -1313,7 +1323,7 @@ if barstate.islast
     var rth_curr_fib_618_label = utils.create_label(fib_618, color = color.new(color.purple, 50))
     var rth_curr_fib_786_label = utils.create_label(fib_786, color = color.new(color.maroon, 50))
 
-    show_ib_ranges = input_show_ib_ranges and (is_futures or is_spx) and not is_htf_chart
+    show_ib_ranges = input_show_ib_ranges and not is_htf_chart
 
     // IB interior quartiles (25% / 75% of the first-hour range) — references between the HB
     // (50%) and the edges. na until the IB has a range.
@@ -2123,6 +2133,11 @@ type PrthfbEvent
     float runPts  = na
     int   held    = 0
 
+type FboLbl
+    label lbl    = na
+    bool  isHigh = false
+    float level  = na
+
 // Same wire shape as the IB cockpit's IBFX advisory, different source token — the
 // Keryx forecast-advisory handler parses both identically.
 prthfb_payload(string dir, string lbl, float price) => "PRTHFB|" + str.format_time(time_close, "yyMMddHHmm", time_zone) + "|" + syminfo.ticker + "|" + dir + "|" + lbl + "|" + str.tostring(math.round_to_mintick(price))
@@ -2173,6 +2188,7 @@ var float prthfbRunHigh = na  // running max high since the run-in start
 var int prthfbDay = na
 var int prthfbLastFire = na   // minute-of-day of the last fire, EITHER side (the
                               // original's cooldown was per-ticker, not per-side)
+var array<FboLbl> prthfbLbls = array.new<FboLbl>()  // fired FBO labels, tracked to fade on negation
 
 prthfb_live = input_prthfb_on and timeframe.in_seconds() == 300
 if prthfb_live and barstate.isconfirmed
@@ -2218,13 +2234,31 @@ if prthfb_live and barstate.isconfirmed
                 _bias = ev.isHigh ? "SHORT" : "LONG"
                 _tkoStr = str.format("{0,number,00}:{1,number,00}", math.floor(_tko / 60), _tko % 60)
                 _tip = "Failed " + _fbterm + " of the prior RTH " + _side + " (" + str.tostring(math.round_to_mintick(ev.level)) + "). Price swept " + _sweepdir + " it at " + _tkoStr + " PT — run-in " + _run + " pts (min " + str.tostring(math.round(_mv)) + ") — held " + str.tostring(ev.held) + " bar" + (ev.held == 1 ? "" : "s") + ", then reclaimed back " + _reclaimdir + " here.\n\nA " + _trap + ": " + _trapped + " are trapped and their stops fuel the reversal, so the read is " + _bias + " the failure. Invalidation: a decisive move back " + _sweepdir + " the " + _side + " that holds."
-                label.new(bar_index, ev.isHigh ? high : low, _head + " ℹ️",
-                     style = ev.isHigh ? label.style_label_down : label.style_label_up,
-                     color = color.new(ev.isHigh ? color.red : color.green, 25), textcolor = color.white, size = size.small,
+                _fboLbl = label.new(bar_index, ev.isHigh ? high : low, _head + " ℹ️",
+                     style = label.style_label_right,
+                     color = color.new(ev.isHigh ? color.red : color.green, 25), textcolor = color.white, size = size.normal,
                      tooltip = _tip)
+                array.push(prthfbLbls, FboLbl.new(_fboLbl, ev.isHigh, ev.level))
                 line.new(_tkoBar, ev.level, bar_index, ev.level, color = ev.isHigh ? color.red : color.green, width = 2, style = line.style_dotted)
                 if input_prthfb_tts
                     alert(prthfb_payload(_dir, _lbl, ev.level), alert.freq_once_per_bar)
+
+    // Fade a fired FBO label to 50% once a 5m close NEGATES it — closing back beyond the
+    // swept level (above the prior RTH high / below the prior RTH low) means the "failed"
+    // breakout actually held, so the reversal read is dead. Faded labels drop out of
+    // tracking; the tracked set is capped so the array stays bounded.
+    if array.size(prthfbLbls) > 0
+        _fi = array.size(prthfbLbls) - 1
+        while _fi >= 0
+            _fe = array.get(prthfbLbls, _fi)
+            if _fe.isHigh ? close > _fe.level : close < _fe.level
+                _fc = _fe.isHigh ? color.red : color.green
+                label.set_color(_fe.lbl, color.new(_fc, 50))
+                label.set_textcolor(_fe.lbl, color.new(color.white, 50))
+                array.remove(prthfbLbls, _fi)
+            _fi -= 1
+        while array.size(prthfbLbls) > 40
+            array.shift(prthfbLbls)
 
 // Historical replay sets rthLevelsSent/onLevelsSent on the last qualifying
 // historical bar, blocking the first live alert until tomorrow's new_rth reset.
@@ -2299,7 +2333,7 @@ input_ib_debug = input.bool(false, "Debug: IB gate readout", group="Session Anal
      tooltip="Last-bar label listing every condition the Initial Balance drawings depend on, in evaluation order. Turn it on when the IB isn't drawing and read down to the first false / na — that's the cause, not a guess.")
 var label ib_dbg_label = na
 if input_ib_debug and barstate.islast
-    dbg_show_ib = input_show_ib_ranges and (is_futures or is_spx) and not is_htf_chart
+    dbg_show_ib = input_show_ib_ranges and not is_htf_chart
     dbg_txt = "IB debug\n" +
          "tf=" + timeframe.period + " (" + str.tostring(timeframe.in_seconds()) + "s)  sb_use_chart=" + str.tostring(sb_use_chart) + "\n" +
          "sb_n=" + str.tostring(sb_n) + "  sb_missing=" + str.tostring(sb_missing) + "\n" +
@@ -2317,3 +2351,112 @@ if input_ib_debug and barstate.islast
 if not input_ib_debug and not na(ib_dbg_label)
     label.delete(ib_dbg_label)
     ib_dbg_label := na
+
+
+// ============================================================================
+// RANGE BREAK SETUPS (5m futures) — single-sided breakout of the overnight range
+// (ON, 15:00–06:30 PT) or the initial balance (IB, 06:30–07:30 PT) → shallow-pullback
+// CONTINUATION entry aids (manual). From the Jan 2025–Jul 2026 MNQ/MES 5m sniffs
+// (scripts/analysis/on_range_single_sided_pullback.py + ib_single_sided_pullback.py):
+// ~84% (ON) / ~86% (IB) of days that break the range break only ONE side, and of those
+// ~88% (ON) / ~87% (IB) hold a ≤50% retracement back inside before running to the
+// session extreme. Each label marks the live pullback-entry window: it shows while the
+// latest 5m close is back inside the broken edge, hides when a close pushes back out
+// past it (momentum resuming), reappears if price dips back inside, and dies for the
+// session once a close retraces past the kill fraction of the range. Distinct from the
+// "Momo Open Setup" in moving-averages.pine (that's an RTH-open trend-continuation).
+// ============================================================================
+grp_break = "Range Break Setups (5m futures)"
+input_onbreak_on = input.bool(true, "Show ON Break Setup", group=grp_break,
+     tooltip="On the 5m futures chart, flag the overnight (15:00–06:30 PT) range single-sided breakout → shallow-pullback continuation: a green 'ON Break Long'/red 'ON Break Short' label that appears while price has retraced back inside the ON edge it broke (your pullback entry zone) and tracks the latest bar. 5m FUTURES only (cash has no overnight session).")
+input_ibbreak_on = input.bool(true, "Show IB Break Setup", group=grp_break,
+     tooltip="Same setup as ON Break but keyed on the INITIAL BALANCE (first RTH hour, 06:30–07:30 PT) range, with the breakout measured after 07:30. Green 'IB Break Long'/red 'IB Break Short'. 5m FUTURES only.")
+input_break_kill = input.float(0.5, "Kill setup past X retrace of range", minval=0.1, maxval=1.0, step=0.05, group=grp_break,
+     tooltip="A 5m close that retraces more than this fraction of the range back inside kills the setup for the rest of the session (applies to both ON and IB). 0.5 = the range midpoint (the studies' reliable-hold band — ~88% of single-sided breakouts stayed within it; deeper pullbacks usually fail).")
+
+break_active = timeframe.isminutes and timeframe.multiplier == 5 and utils.is_futures()
+break_off = 1
+
+// State machine (per call site, one setup each): build the range over its window, commit
+// on the first 5m close beyond an edge in the breakout window, then track whether the
+// latest close has retraced back INSIDE the broken edge (want=show) — killed for the
+// session past kill_frac. want/up are var so they persist across the live bar's ticks.
+f_break_state(bool active, bool build_start, bool building, bool is_break, bool reset, float kill_frac) =>
+    var float hi_run = na
+    var float lo_run = na
+    var float hi = na
+    var float lo = na
+    var int   dir = 0
+    var bool  committed = false
+    var bool  killed = false
+    var bool  want = false
+    var bool  up = false
+    if active and barstate.isconfirmed
+        if build_start
+            hi_run := high
+            lo_run := low
+        else if building
+            hi_run := math.max(nz(hi_run, high), high)
+            lo_run := math.min(nz(lo_run, low), low)
+        if reset
+            hi := hi_run
+            lo := lo_run
+            dir := 0
+            committed := false
+            killed := false
+        want := false
+        if is_break and not killed and not na(hi) and hi > lo
+            if not committed
+                if close >= hi
+                    dir := 1
+                    committed := true
+                else if close <= lo
+                    dir := -1
+                    committed := true
+            if committed
+                rng = hi - lo
+                kill_up = hi - kill_frac * rng
+                kill_dn = lo + kill_frac * rng
+                if (dir == 1 and close < kill_up) or (dir == -1 and close > kill_dn)
+                    killed := true
+                else
+                    want := dir == 1 ? close < hi : close > lo
+                    up := dir == 1
+    [want, up]
+
+// One floating label per setup, repositioned bar_index+break_off ahead of the last bar.
+f_break_label(bool active, bool want, bool up, string name, string tip, label lbl) =>
+    label out = lbl
+    if active and want
+        col = up ? color.green : color.red
+        txt = name + (up ? " Long" : " Short") + " Setup ℹ️"
+        if na(out)
+            out := label.new(bar_index + break_off, close, txt, yloc = yloc.price, style = label.style_label_left, color = color.new(col, 0), textcolor = color.white, size = size.normal, tooltip = tip)
+        else
+            label.set_xy(out, bar_index + break_off, close)
+            label.set_text(out, txt)
+            label.set_color(out, color.new(col, 0))
+            label.set_tooltip(out, tip)
+    else if not na(out)
+        label.delete(out)
+        out := na
+    out
+
+onb_is_on  = not na(time(timeframe.period, "1500-0630", time_zone))
+onb_is_rth = not na(time(timeframe.period, "0630-1300", time_zone))
+ibb_is_ib   = not na(time(timeframe.period, "0630-0730", time_zone))
+ibb_is_post = not na(time(timeframe.period, "0730-1300", time_zone))
+
+onb_tip = "ON Break Setup (5m " + syminfo.ticker + ") — overnight-range breakout + shallow-pullback CONTINUATION. Directional Jan 2025–Jul 2026 MNQ 5m sniff, a manual HEADS-UP not a validated backtest. Manage your own exit (BE/trail).\n\nSETUP: during RTH, price closed beyond ONE side of the overnight (15:00–06:30 PT) range and hasn't committed the other side, then RETRACED back inside the broken edge. Enter WITH the break — long above the ON high, short below the ON low — on that pullback.\n\nLABEL: shows while the latest 5m close sits back INSIDE the broken edge (the pullback entry zone) and tracks the current bar; HIDES when a 5m close pushes back out past the edge (momentum resuming — you're in or you missed it) and REAPPEARS if price dips back inside. A 5m close past " + str.tostring(input_break_kill * 100, "#") + "% retrace into the ON range KILLS it for the session.\n\nMNQ base rates (single-sided ON breakouts, n=299): held ≤50% retrace 88% · ≤25% 67% · ≤10% 29%. The ≤50% band is the reliable one; deeper pullbacks usually fail."
+
+ibb_tip = "IB Break Setup (5m " + syminfo.ticker + ") — initial-balance (first RTH hour) breakout + shallow-pullback CONTINUATION. Directional Jan 2025–Jul 2026 MNQ/MES 5m sniff, a manual HEADS-UP not a validated backtest. Manage your own exit (BE/trail).\n\nSETUP: after 07:30, price closed beyond ONE side of the initial-balance (06:30–07:30 PT) range and hasn't committed the other side, then RETRACED back inside the broken edge. Enter WITH the break — long above the IB high, short below the IB low — on that pullback.\n\nLABEL: shows while the latest 5m close sits back INSIDE the broken edge (the pullback entry zone) and tracks the current bar; HIDES when a 5m close pushes back out past the edge (momentum resuming) and REAPPEARS if price dips back inside. A 5m close past " + str.tostring(input_break_kill * 100, "#") + "% retrace into the IB KILLS it for the session.\n\nMNQ base rates (single-sided IB breakouts): single-sided 86% of breakout days · held ≤50% retrace 87% · ≤20% 56% · median 17%."
+
+var label onb_lbl = na
+var label ibb_lbl = na
+
+[onb_want, onb_up] = f_break_state(break_active and input_onbreak_on, onb_is_on and not onb_is_on[1], onb_is_on, onb_is_rth, onb_is_rth and not onb_is_rth[1], input_break_kill)
+[ibb_want, ibb_up] = f_break_state(break_active and input_ibbreak_on, ibb_is_ib and not ibb_is_ib[1], ibb_is_ib, ibb_is_post, ibb_is_post and not ibb_is_post[1], input_break_kill)
+
+if barstate.islast
+    onb_lbl := f_break_label(break_active and input_onbreak_on, onb_want, onb_up, "ON Break", onb_tip, onb_lbl)
+    ibb_lbl := f_break_label(break_active and input_ibbreak_on, ibb_want, ibb_up, "IB Break", ibb_tip, ibb_lbl)

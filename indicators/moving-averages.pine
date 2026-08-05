@@ -470,8 +470,10 @@ var float momo_or_lo = na
 var int   momo_open_bar = na
 var bool  momo_qual = false
 var int   momo_dir = 0
+var bool  momo_invalid = false
 var box   momo_box = na
 var label momo_lbl = na
+var label momo_zone_lbl = na
 var line  momo_on_line = na
 var line  momo_or_line = na
 
@@ -501,6 +503,7 @@ if momo_active and barstate.isconfirmed
         locDn = not na(rng) and rng > 0 and momo_open <= momo_on_lo + input_momo_frac * rng
         momo_dir := (stackUp and locUp) ? 1 : (stackDn and locDn) ? -1 : 0
         momo_qual := momo_dir != 0
+        momo_invalid := false
         // Clear yesterday's drawings (current-day only).
         if not na(momo_box)
             box.delete(momo_box)
@@ -508,6 +511,9 @@ if momo_active and barstate.isconfirmed
         if not na(momo_lbl)
             label.delete(momo_lbl)
             momo_lbl := na
+        if not na(momo_zone_lbl)
+            label.delete(momo_zone_lbl)
+            momo_zone_lbl := na
         if not na(momo_on_line)
             line.delete(momo_on_line)
             momo_on_line := na
@@ -519,9 +525,12 @@ if momo_active and barstate.isconfirmed
             momoCol = isUp ? color.green : color.red
             boxTop = isUp ? momo_open - momo_near_eff : momo_open + momo_far_eff
             boxBot = isUp ? momo_open - momo_far_eff : momo_open + momo_near_eff
-            momo_box := box.new(bar_index, boxTop, bar_index + 12, boxBot, border_color = color.new(momoCol, 40), bgcolor = color.new(momoCol, 85))
+            momo_box := box.new(bar_index, boxTop, bar_index + 12, boxBot, border_color = na, bgcolor = color.new(momoCol, 85))
+            momo_zone_lbl := label.new(bar_index + 12, boxBot, "Momo Zone", style = label.style_label_lower_right, color = color.new(momoCol, 100), textcolor = color.new(momoCol, 0), size = size.tiny)
             tip = "Momo Open Setup (5m " + syminfo.ticker + ") — RTH-open trend-continuation. Directional Jan–Jul 2026 MNQ 5m sniff, a manual HEADS-UP not a validated backtest. Manage your own exit (BE/trail).\n\nSETUP: 5m 21 EMA " + (isUp ? "above" : "below") + " BOTH the 5m 200 EMA and the 21:00-PT VWAP, and the open in the " + (isUp ? "top " : "bottom ") + str.tostring(input_momo_frac) + " of the overnight (15:00–06:30 PT) range.\n\n1. RETRACE (common): rest a limit in the box — ~" + str.tostring(momo_near_eff, "#") + "–" + str.tostring(momo_far_eff, "#") + " pts " + (isUp ? "below" : "above") + " the open (study p25–p75). A ~50-off limit filled ~58% of days, ~30-off ~72%. Stop ~50, then manage.\n\n2. JUMP-IN (won't come back): ~28% of days never dip 30 into the box and run big (~245 pt median). If price won't retrace and breaks the opening-range " + (isUp ? "high" : "low") + " (gray) or the overnight " + (isUp ? "high" : "low") + " (blue), enter the break — median heat ~40 pts (stop ~60). The overnight break tends to be the strongest trend day (~258 pt median run).\n\n3. From a ~50-off limit at 1:1, longs won ~79% over the sample — but a limit fills only ~half the qualified days; the rest run away, which is what the jump-in is for."
-            momo_lbl := label.new(bar_index, momo_open, "Momo " + (isUp ? "Long" : "Short") + " Setup ℹ️", yloc = yloc.price, style = label.style_label_left, color = color.new(momoCol, 0), textcolor = color.white, size = size.normal, tooltip = tip)
+            momo_lbl_style = label.style_label_right
+            momo_lbl_y = isUp ? momo_open : high
+            momo_lbl := label.new(bar_index, momo_lbl_y, "Momo " + (isUp ? "Long" : "Short") + " Setup ℹ️", yloc = yloc.price, style = momo_lbl_style, color = color.new(momoCol, 0), textcolor = color.white, size = size.normal, tooltip = tip)
             if input_momo_levels
                 onLvl = isUp ? momo_on_hi : momo_on_lo
                 momo_on_line := line.new(bar_index, onLvl, bar_index + 12, onLvl, color = color.new(color.blue, 0), style = line.style_dotted, width = 1)
@@ -537,6 +546,19 @@ if momo_active and barstate.isconfirmed
         if bar_index - momo_open_bar == 2 and momo_qual and input_momo_levels
             orLvl = momo_dir == 1 ? momo_or_hi : momo_or_lo
             momo_or_line := line.new(bar_index, orLvl, bar_index + 10, orLvl, color = color.new(color.gray, 0), style = line.style_dotted, width = 1)
+
+    // Dim the setup labels to 50% once a 5m close breaks the FAR edge of the retrace zone
+    // (long: below open−far, short: above open+far) — the limit-in-box play is dead.
+    if momo_qual and not momo_invalid and momo_is_rth and not na(momo_lbl)
+        momo_far_lvl = momo_dir == 1 ? momo_open - momo_far_eff : momo_open + momo_far_eff
+        momo_broke_far = momo_dir == 1 ? close < momo_far_lvl : close > momo_far_lvl
+        if momo_broke_far
+            momo_invalid := true
+            momo_dim_col = momo_dir == 1 ? color.green : color.red
+            label.set_color(momo_lbl, color.new(momo_dim_col, 50))
+            label.set_textcolor(momo_lbl, color.new(color.white, 50))
+            if not na(momo_zone_lbl)
+                label.set_textcolor(momo_zone_lbl, color.new(momo_dim_col, 50))
 
 // Calculate the 800 EMA on the 15-minute timeframe
 // This doesn't work:
