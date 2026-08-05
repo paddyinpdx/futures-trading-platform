@@ -228,7 +228,7 @@ plotshape(input_show_cross_markers and death_cross  ? crossover_yval + 4 : na, s
 if input_cross_tts and (golden_cross or death_cross) and barstate.isconfirmed
     cross_word = golden_cross ? "golden" : "death"
     cross_dir = golden_cross ? "bullish" : "bearish"
-    cross_msg = "EMAX5|" + syminfo.ticker + "|" + cross_dir + "|5m " + cross_word + " cross|" + str.tostring(close, format.mintick)
+    cross_msg = "EMAX5|" + syminfo.ticker + "|" + cross_dir + "|5m " + cross_word + " cross. Start monitoring for strong trend setups.|" + str.tostring(close, format.mintick)
     alert(cross_msg, alert.freq_once_per_bar)
 
 // Stamp the last fired cross for the marker/TTS cooldown. The trend-warning regime
