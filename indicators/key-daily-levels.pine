@@ -28,6 +28,7 @@ var input_adr_tip_late_hour = input.int(12, "Tip state: 'late' begins (PT hour)"
 var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group="Session Analysis", tooltip ="The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
 var input_show_ib_candle_bias = input.bool(true, "Show IB Candle Day-Color Bias", group="Session Analysis", tooltip="On the 5m futures chart, once the first RTH hour (06:30–07:30 PT, the 'IB candle') is complete, flag its color as a day-close bias: a red 'Due to IB candle: N% chance of red day' label above the IB high (pointing down) when that candle closed BELOW its 06:30 open, or a green 'green day' label below the IB low (pointing up) when it closed ABOVE. N is the measured same-color follow-through for the candle's BODY tier — SMALL-body IBs (bottom third of the rolling body distribution) are SUPPRESSED because the odds are near coin-flip; only mid/large-body IBs show. Jan 2025–Jul 2026 MES/MNQ 5m sniff: mid-body ~76–81%, large-body ~83–84%. A manual HEADS-UP, not a validated backtest. The label hides while price is above the IB high (red) / below the IB low (green) — the breakout that invalidates the read — and re-shows if price comes back to the valid side.")
 var input_show_aib_candle_bias = input.bool(true, "Show Asian IB Candle Session-Color Bias", group="Session Analysis", tooltip="Same as the RTH IB Candle bias, but for the ASIAN first hour (17:00–18:00 PT ≈ Tokyo open) predicting the Asian session (→23:00 PT) close: a red/green 'Due to Asian IB: N% chance of red/green Asian session' label anchored to the Asian IB high/low. Same body-tier size gate (SMALL-body suppressed, near coin-flip). Jan 2025–Jul 2026 MES/MNQ 5m sniff: mid-body ~64–66%, large-body ~78–85%. A manual HEADS-UP, not a validated backtest. 5m futures only.")
+var input_show_last_hour_odds = input.bool(true, "Show Last-Hour HOD/LOD Odds", group="Session Analysis", tooltip="On the 5m futures chart, at 12:00 PT freeze the session high/low made so far (06:30–12:00) and drop a blue label above that HOD ('75% odds this is HOD', pointing down) and below that LOD ('83% odds this is LOD', pointing up) — the measured base rate that the noon extreme survives to the 13:00 RTH close. From the Jan 2025–Jul 2026 MES/MNQ 5m study (766 sessions): the final hour makes a NEW HOD only ~25% of the time and a new LOD ~17% (so the noon high holds ~75%, the low ~83%), and BOTH extremes are essentially never taken out in the same final hour (0/766) — a last-hour break of one side all but rules out the other. Each label hides once price trades through its level (the read is then moot) and re-shows on return. A single blended number for all symbols; a manual HEADS-UP, not a validated backtest.")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
 var input_show_avoid_trading_period = input.bool(false, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
 var input_show_asleep = input.bool(false, "Show 'Asleep Hours' Zone (2200–0600 PT)", group="Session Analysis", tooltip="Shade the 2200–0600 PT dead-of-night window in purple. Off by default: it's the thinnest, least informative stretch of the tape, and its purple collides with the RTH Cluster Zones — leave it off unless you're specifically studying overnight behavior.")
@@ -2576,3 +2577,54 @@ if barstate.islast
     aib_valid = aib_red ? close <= aibc_hi : close >= aibc_lo
     _atxt = "Due to Asian IB: " + str.tostring(f_ib_pct(true, is_nq, aib_tier)) + "% chance of " + (aib_red ? "red" : "green") + " Asian session"
     aibc_lbl := f_ib_bias_label(aib_ok and aib_valid, int(math.round((aibc_start_bar + bar_index) / 2)), aib_red ? aibc_hi : aibc_lo, _atxt, aib_red, aibc_lbl)
+
+
+// ============================================================================
+// LAST-HOUR HOD/LOD ODDS (5m futures). At 12:00 PT the session high/low made so far
+// (06:30–12:00) is frozen, and a blue label sits above that HOD (pointing down) and below
+// that LOD (pointing up) with the base-rate odds it survives to the 13:00 RTH close. From
+// the Jan 2025–Jul 2026 MES/MNQ 5m study (scripts/analysis/last_hour_new_hod_lod.py, 766
+// sessions): the last hour prints a NEW HOD only ~25% of the time and a new LOD ~17% → the
+// noon high holds ~75%, the low ~83%; and BOTH extremes are essentially never taken out in
+// the same final hour (0/766). Each label hides once price trades through its level (the
+// read is moot), mirroring the IB-candle-bias behavior above. Manual HEADS-UP, not a
+// validated backtest.
+// ============================================================================
+LHO_NOON_MIN = 720  // 12:00 PT — start of the RTH "last hour"
+LHO_HOD_ODDS = 75   // blended MES+MNQ: P(12:00 high holds as the day's high)
+LHO_LOD_ODDS = 83   // blended MES+MNQ: P(12:00 low holds as the day's low)
+
+f_odds_label(bool show, int xc, float y, string txt, bool is_high, label lbl) =>
+    label out = lbl
+    if show
+        _st = is_high ? label.style_label_down : label.style_label_up
+        if na(out)
+            out := label.new(xc, y, txt, yloc = yloc.price, style = _st, color = color.new(color.blue, 0), textcolor = color.white, size = size.normal)
+        else
+            label.set_xy(out, xc, y)
+            label.set_text(out, txt)
+            label.set_style(out, _st)
+    else if not na(out)
+        label.delete(out)
+        out := na
+    out
+
+var float lho_hi = na
+var float lho_lo = na
+var int   lho_noon_bar = na
+cur_min_pt = _hour_tz * 60 + _minute_tz
+if ibc_active and is_rth and not is_rth[1]  // new RTH session → clear last session's freeze
+    lho_hi := na
+    lho_lo := na
+    lho_noon_bar := na
+if ibc_active and is_rth and cur_min_pt >= LHO_NOON_MIN and na(lho_noon_bar) and not na(sbr_hi[1])
+    lho_hi := sbr_hi[1]  // [1] = the extreme as of the 11:55 close, before the 12:00 bar folds in
+    lho_lo := sbr_lo[1]
+    lho_noon_bar := bar_index
+
+var label lho_hi_lbl = na
+var label lho_lo_lbl = na
+if barstate.islast
+    lho_on = input_show_last_hour_odds and ibc_active and is_rth and not na(lho_noon_bar) and not na(lho_hi) and not na(lho_lo)
+    lho_hi_lbl := f_odds_label(lho_on and close <= lho_hi, lho_noon_bar, lho_hi, str.tostring(LHO_HOD_ODDS) + "% odds this is HOD", true, lho_hi_lbl)
+    lho_lo_lbl := f_odds_label(lho_on and close >= lho_lo, lho_noon_bar, lho_lo, str.tostring(LHO_LOD_ODDS) + "% odds this is LOD", false, lho_lo_lbl)
