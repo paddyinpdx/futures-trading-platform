@@ -26,6 +26,8 @@ var input_adr_tip_expansion_pct = input.float(130, "Tip state: 'expansion' above
 var input_adr_tip_spent_pct = input.float(90, "Tip state: 'late & spent' at/above (% ADR)", minval=0, maxval=200, step=5, group=grp_adr, tooltip="At/after the 'late begins' hour below, once this % of the ADR is consumed the tooltip reads 'late & spent — fades higher quality, take profits'.")
 var input_adr_tip_late_hour = input.int(12, "Tip state: 'late' begins (PT hour)", minval=6, maxval=13, group=grp_adr, tooltip="PT hour at/after which the session counts as 'late' for the tooltip state (RTH closes 13:00 PT).")
 var input_show_ib_ranges = input.bool(true, "Show Initial Balance Ranges", group="Session Analysis", tooltip ="The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
+var input_show_ib_candle_bias = input.bool(true, "Show IB Candle Day-Color Bias", group="Session Analysis", tooltip="On the 5m futures chart, once the first RTH hour (06:30–07:30 PT, the 'IB candle') is complete, flag its color as a day-close bias: a red 'Due to IB candle: N% chance of red day' label above the IB high (pointing down) when that candle closed BELOW its 06:30 open, or a green 'green day' label below the IB low (pointing up) when it closed ABOVE. N is the measured same-color follow-through for the candle's BODY tier — SMALL-body IBs (bottom third of the rolling body distribution) are SUPPRESSED because the odds are near coin-flip; only mid/large-body IBs show. Jan 2025–Jul 2026 MES/MNQ 5m sniff: mid-body ~76–81%, large-body ~83–84%. A manual HEADS-UP, not a validated backtest. The label hides while price is above the IB high (red) / below the IB low (green) — the breakout that invalidates the read — and re-shows if price comes back to the valid side.")
+var input_show_aib_candle_bias = input.bool(true, "Show Asian IB Candle Session-Color Bias", group="Session Analysis", tooltip="Same as the RTH IB Candle bias, but for the ASIAN first hour (17:00–18:00 PT ≈ Tokyo open) predicting the Asian session (→23:00 PT) close: a red/green 'Due to Asian IB: N% chance of red/green Asian session' label anchored to the Asian IB high/low. Same body-tier size gate (SMALL-body suppressed, near coin-flip). Jan 2025–Jul 2026 MES/MNQ 5m sniff: mid-body ~64–66%, large-body ~78–85%. A manual HEADS-UP, not a validated backtest. 5m futures only.")
 var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
 var input_show_avoid_trading_period = input.bool(false, "Show 'Avoid Trading' Zone (0930–1130 PT)", group="Session Analysis", tooltip="Shade the 0930–1130 PT 'recommended don't trade now' window as a red box with a centered 'Avoid Trading' label above it.")
 var input_show_asleep = input.bool(false, "Show 'Asleep Hours' Zone (2200–0600 PT)", group="Session Analysis", tooltip="Shade the 2200–0600 PT dead-of-night window in purple. Off by default: it's the thinnest, least informative stretch of the tape, and its purple collides with the RTH Cluster Zones — leave it off unless you're specifically studying overnight behavior.")
@@ -429,6 +431,8 @@ var int sbr_open_min = na
 var int sbr_last_min = na
 var float sbi_hi = na
 var float sbi_lo = na
+var float sbi_close = na
+var int ibc_start_bar = na
 var bool sb_in_rth = false
 var int sb_rth_day = na
 var int sb_missing = 0
@@ -475,6 +479,7 @@ if sb_n > 0
                 sbr_lo_bar := bar_index
                 sbi_hi := na
                 sbi_lo := na
+                sbi_close := na
             else if _in_rth
                 if _h > sbr_hi
                     sbr_hi := _h
@@ -489,6 +494,7 @@ if sb_n > 0
                 if _m < IB_CLOSE_MIN
                     sbi_hi := math.max(nz(sbi_hi, _h), _h)
                     sbi_lo := math.min(nz(sbi_lo, _l), _l)
+                    sbi_close := _c
 
             // The session is over the moment a sub-bar lands outside it — on 4H that happens
             // mid-chart-bar, an entire bar before the chart-level new_ext would notice.
@@ -723,6 +729,7 @@ if not is_futures and not na(cash_day_time) and cash_day_time != cash_day_time[1
             label.delete(cash_old_label)
 
 if new_initial_balance
+    ibc_start_bar := bar_index
     ib.high_curr := nz(sbi_hi, high)
     ib.low_curr := nz(sbi_lo, low)
     ib.hb_curr := calculate_halfback(ib.high_curr, ib.low_curr)
@@ -2355,12 +2362,14 @@ if not input_ib_debug and not na(ib_dbg_label)
 
 // ============================================================================
 // RANGE BREAK SETUPS (5m futures) — single-sided breakout of the overnight range
-// (ON, 15:00–06:30 PT) or the initial balance (IB, 06:30–07:30 PT) → shallow-pullback
-// CONTINUATION entry aids (manual). From the Jan 2025–Jul 2026 MNQ/MES 5m sniffs
-// (scripts/analysis/on_range_single_sided_pullback.py + ib_single_sided_pullback.py):
-// ~84% (ON) / ~86% (IB) of days that break the range break only ONE side, and of those
-// ~88% (ON) / ~87% (IB) hold a ≤50% retracement back inside before running to the
-// session extreme. Each label marks the live pullback-entry window: it shows while the
+// (ON, 15:00–06:30 PT), the RTH initial balance (IB, 06:30–07:30 PT), or the Asian
+// initial balance (AIB, 17:00–18:00 PT ≈ Tokyo open) → shallow-pullback CONTINUATION
+// entry aids (manual). From the Jan 2025–Jul 2026 MNQ/MES 5m sniffs
+// (scripts/analysis/on_range_single_sided_pullback.py + ib_single_sided_pullback.py +
+// asian_ib_single_sided_pullback.py): ~84% (ON) / ~86% (IB) / ~77% (AIB) of sessions
+// that break the range break only ONE side, and of those ~88% (ON) / ~87% (IB) /
+// ~85% (AIB) hold a ≤50% retracement back inside before running to the session extreme.
+// Each label marks the live pullback-entry window: it shows while the
 // latest 5m close is back inside the broken edge, hides when a close pushes back out
 // past it (momentum resuming), reappears if price dips back inside, and dies for the
 // session once a close retraces past the kill fraction of the range. Distinct from the
@@ -2371,8 +2380,10 @@ input_onbreak_on = input.bool(true, "Show ON Break Setup", group=grp_break,
      tooltip="On the 5m futures chart, flag the overnight (15:00–06:30 PT) range single-sided breakout → shallow-pullback continuation: a green 'ON Break Long'/red 'ON Break Short' label that appears while price has retraced back inside the ON edge it broke (your pullback entry zone) and tracks the latest bar. 5m FUTURES only (cash has no overnight session).")
 input_ibbreak_on = input.bool(true, "Show IB Break Setup", group=grp_break,
      tooltip="Same setup as ON Break but keyed on the INITIAL BALANCE (first RTH hour, 06:30–07:30 PT) range, with the breakout measured after 07:30. Green 'IB Break Long'/red 'IB Break Short'. 5m FUTURES only.")
+input_asianbreak_on = input.bool(true, "Show Asian IB Break Setup", group=grp_break,
+     tooltip="Same setup as IB Break but keyed on the ASIAN initial balance (first hour of Tokyo cash, 17:00–18:00 PT ≈ Tokyo open) range, with the breakout measured 18:00–23:00 PT. Green 'Asian IB Break Long'/red 'Asian IB Break Short'. 5m FUTURES only.")
 input_break_kill = input.float(0.5, "Kill setup past X retrace of range", minval=0.1, maxval=1.0, step=0.05, group=grp_break,
-     tooltip="A 5m close that retraces more than this fraction of the range back inside kills the setup for the rest of the session (applies to both ON and IB). 0.5 = the range midpoint (the studies' reliable-hold band — ~88% of single-sided breakouts stayed within it; deeper pullbacks usually fail).")
+     tooltip="A 5m close that retraces more than this fraction of the range back inside kills the setup for the rest of the session (applies to ON, IB, and Asian IB). 0.5 = the range midpoint (the studies' reliable-hold band — ~88% of single-sided breakouts stayed within it; deeper pullbacks usually fail).")
 
 break_active = timeframe.isminutes and timeframe.multiplier == 5 and utils.is_futures()
 break_off = 1
@@ -2446,17 +2457,122 @@ onb_is_on  = not na(time(timeframe.period, "1500-0630", time_zone))
 onb_is_rth = not na(time(timeframe.period, "0630-1300", time_zone))
 ibb_is_ib   = not na(time(timeframe.period, "0630-0730", time_zone))
 ibb_is_post = not na(time(timeframe.period, "0730-1300", time_zone))
+aib_is_ib   = not na(time(timeframe.period, "1700-1800", time_zone))
+aib_is_post = not na(time(timeframe.period, "1800-2300", time_zone))
 
 onb_tip = "ON Break Setup (5m " + syminfo.ticker + ") — overnight-range breakout + shallow-pullback CONTINUATION. Directional Jan 2025–Jul 2026 MNQ 5m sniff, a manual HEADS-UP not a validated backtest. Manage your own exit (BE/trail).\n\nSETUP: during RTH, price closed beyond ONE side of the overnight (15:00–06:30 PT) range and hasn't committed the other side, then RETRACED back inside the broken edge. Enter WITH the break — long above the ON high, short below the ON low — on that pullback.\n\nLABEL: shows while the latest 5m close sits back INSIDE the broken edge (the pullback entry zone) and tracks the current bar; HIDES when a 5m close pushes back out past the edge (momentum resuming — you're in or you missed it) and REAPPEARS if price dips back inside. A 5m close past " + str.tostring(input_break_kill * 100, "#") + "% retrace into the ON range KILLS it for the session.\n\nMNQ base rates (single-sided ON breakouts, n=299): held ≤50% retrace 88% · ≤25% 67% · ≤10% 29%. The ≤50% band is the reliable one; deeper pullbacks usually fail."
 
 ibb_tip = "IB Break Setup (5m " + syminfo.ticker + ") — initial-balance (first RTH hour) breakout + shallow-pullback CONTINUATION. Directional Jan 2025–Jul 2026 MNQ/MES 5m sniff, a manual HEADS-UP not a validated backtest. Manage your own exit (BE/trail).\n\nSETUP: after 07:30, price closed beyond ONE side of the initial-balance (06:30–07:30 PT) range and hasn't committed the other side, then RETRACED back inside the broken edge. Enter WITH the break — long above the IB high, short below the IB low — on that pullback.\n\nLABEL: shows while the latest 5m close sits back INSIDE the broken edge (the pullback entry zone) and tracks the current bar; HIDES when a 5m close pushes back out past the edge (momentum resuming) and REAPPEARS if price dips back inside. A 5m close past " + str.tostring(input_break_kill * 100, "#") + "% retrace into the IB KILLS it for the session.\n\nMNQ base rates (single-sided IB breakouts): single-sided 86% of breakout days · held ≤50% retrace 87% · ≤20% 56% · median 17%."
 
+aib_tip = "Asian IB Break Setup (5m " + syminfo.ticker + ") — Asian initial-balance (first hour of Tokyo cash) breakout + shallow-pullback CONTINUATION. Directional Jan 2025–Jul 2026 MNQ/MES 5m sniff, a manual HEADS-UP not a validated backtest. Manage your own exit (BE/trail).\n\nSETUP: after 18:00, price closed beyond ONE side of the Asian IB (17:00–18:00 PT ≈ Tokyo open) range and hasn't committed the other side, then RETRACED back inside the broken edge. Enter WITH the break — long above the Asian IB high, short below the Asian IB low — on that pullback. Runs 18:00–23:00 PT (≈ Tokyo close).\n\nLABEL: shows while the latest 5m close sits back INSIDE the broken edge (the pullback entry zone) and tracks the current bar; HIDES when a 5m close pushes back out past the edge (momentum resuming) and REAPPEARS if price dips back inside. A 5m close past " + str.tostring(input_break_kill * 100, "#") + "% retrace into the Asian IB KILLS it for the session.\n\nMES/MNQ base rates (single-sided Asian-IB breakouts): single-sided ~77% of breakout nights · held ≤50% retrace 83–86% · ≤20% ~45% · median ~22% of IB range. Wide Asian IBs give the cleaner hold; a narrow one is more two-sided."
+
 var label onb_lbl = na
 var label ibb_lbl = na
+var label aib_lbl = na
 
 [onb_want, onb_up] = f_break_state(break_active and input_onbreak_on, onb_is_on and not onb_is_on[1], onb_is_on, onb_is_rth, onb_is_rth and not onb_is_rth[1], input_break_kill)
 [ibb_want, ibb_up] = f_break_state(break_active and input_ibbreak_on, ibb_is_ib and not ibb_is_ib[1], ibb_is_ib, ibb_is_post, ibb_is_post and not ibb_is_post[1], input_break_kill)
+[aib_want, aib_up] = f_break_state(break_active and input_asianbreak_on, aib_is_ib and not aib_is_ib[1], aib_is_ib, aib_is_post, aib_is_post and not aib_is_post[1], input_break_kill)
 
 if barstate.islast
     onb_lbl := f_break_label(break_active and input_onbreak_on, onb_want, onb_up, "ON Break", onb_tip, onb_lbl)
     ibb_lbl := f_break_label(break_active and input_ibbreak_on, ibb_want, ibb_up, "IB Break", ibb_tip, ibb_lbl)
+    aib_lbl := f_break_label(break_active and input_asianbreak_on, aib_want, aib_up, "Asian IB Break", aib_tip, aib_lbl)
+
+
+// ============================================================================
+// IB CANDLE COLOR → SESSION-COLOR BIAS (5m futures), SIZE-GATED. The first hour of a session,
+// read as a same-color-close bias for that session. From the Jan 2025–Jul 2026 MNQ/MES 5m sniff
+// (scripts/analysis/ib_candle_body_followthrough.py + asian_session_color_by_ib_candles.py): the
+// first-hour candle's color predicts the session close, and a bigger BODY sharpens it hard — a
+// small-body (bottom-tercile) first hour is barely better than a coin flip, so its label is
+// SUPPRESSED; only mid/large bodies show, tagged with the measured tier follow-through rate.
+//   RTH:  IB 06:30–07:30 → RTH day close 13:00 PT (reuses the session machinery's sbi_close /
+//         sbr_open / ib.high_curr / ib.low_curr).
+//   Asian IB 17:00–18:00 → Asian session close 23:00 PT (own tracker below).
+// Each label centers over its IB band, anchors to the IB high (red, pointing down) / IB low
+// (green, pointing up), and HIDES while price is beyond that edge (read dead), re-showing on
+// return. Body tiers are the rolling 33rd/66th percentile of the last 120 sessions' bodies —
+// instrument-agnostic and drift-proof. Manual HEADS-UP, not a validated backtest.
+// ============================================================================
+f_ib_tier(float body, float p33, float p66) =>
+    na(p33) or na(body) ? "mid" : body <= p33 ? "small" : body <= p66 ? "mid" : "large"
+
+// Measured follow-through % (session closes SAME color as its first-hour candle) by
+// session · index family · body tier. Small tier is never shown (near coin-flip).
+f_ib_pct(bool asian, bool is_nq, string tier) =>
+    asian ? (is_nq ? (tier == "large" ? 78 : 66) : (tier == "large" ? 85 : 64)) : (is_nq ? (tier == "large" ? 83 : 81) : (tier == "large" ? 84 : 76))
+
+f_ib_bias_label(bool show, int xc, float y, string txt, bool is_red, label lbl) =>
+    label out = lbl
+    if show
+        _st = is_red ? label.style_label_down : label.style_label_up
+        _cl = is_red ? color.red : color.green
+        if na(out)
+            out := label.new(xc, y, txt, yloc = yloc.price, style = _st, color = color.new(_cl, 0), textcolor = color.white, size = size.normal)
+        else
+            label.set_xy(out, xc, y)
+            label.set_text(out, txt)
+            label.set_style(out, _st)
+            label.set_color(out, color.new(_cl, 0))
+    else if not na(out)
+        label.delete(out)
+        out := na
+    out
+
+ibc_active = timeframe.isminutes and timeframe.multiplier == 5 and is_futures and not is_htf_chart
+is_nq = str.contains(syminfo.ticker, "NQ")
+
+// Asian IB (17:00–18:00 PT) candle tracker: open/close/hi/lo/start bar (windows reused from
+// the Asian IB Break section). The RTH IB borrows the session machinery instead.
+var float aibc_open = na
+var float aibc_close = na
+var float aibc_hi = na
+var float aibc_lo = na
+var int   aibc_start_bar = na
+if ibc_active and barstate.isconfirmed
+    if aib_is_ib and not aib_is_ib[1]
+        aibc_open := open
+        aibc_close := close
+        aibc_hi := high
+        aibc_lo := low
+        aibc_start_bar := bar_index
+    else if aib_is_ib
+        aibc_close := close
+        aibc_hi := math.max(nz(aibc_hi, high), high)
+        aibc_lo := math.min(nz(aibc_lo, low), low)
+
+// Rolling first-hour BODY history (one per session) → body terciles for the size gate.
+rth_body = not na(sbi_close) and not na(sbr_open) ? math.abs(sbi_close - sbr_open) : na
+aib_body = not na(aibc_close) and not na(aibc_open) ? math.abs(aibc_close - aibc_open) : na
+var array<float> rth_bodies = array.new<float>()
+var array<float> aib_bodies = array.new<float>()
+if ibc_active and barstate.isconfirmed and not is_initial_balance_period and is_initial_balance_period[1] and not na(rth_body)
+    array.push(rth_bodies, rth_body)
+    if array.size(rth_bodies) > 120
+        array.shift(rth_bodies)
+if ibc_active and barstate.isconfirmed and aib_is_post and not aib_is_post[1] and not na(aib_body)
+    array.push(aib_bodies, aib_body)
+    if array.size(aib_bodies) > 120
+        array.shift(aib_bodies)
+
+rth_enough = array.size(rth_bodies) >= 20
+aib_enough = array.size(aib_bodies) >= 20
+rth_tier = f_ib_tier(rth_body, rth_enough ? array.percentile_linear_interpolation(rth_bodies, 33.33) : na, rth_enough ? array.percentile_linear_interpolation(rth_bodies, 66.67) : na)
+aib_tier = f_ib_tier(aib_body, aib_enough ? array.percentile_linear_interpolation(aib_bodies, 33.33) : na, aib_enough ? array.percentile_linear_interpolation(aib_bodies, 66.67) : na)
+
+ibc_red = not na(rth_body) and sbi_close < sbr_open
+aib_red = not na(aib_body) and aibc_close < aibc_open
+
+var label ibc_lbl = na
+var label aibc_lbl = na
+if barstate.islast
+    rth_ok = input_show_ib_candle_bias and ibc_active and is_rth and not is_initial_balance_period and not na(ib.high_curr) and not na(ib.low_curr) and not na(ibc_start_bar) and not na(rth_body) and rth_tier != "small"
+    rth_valid = ibc_red ? close <= ib.high_curr : close >= ib.low_curr
+    _rtxt = "Due to IB candle: " + str.tostring(f_ib_pct(false, is_nq, rth_tier)) + "% chance of " + (ibc_red ? "red" : "green") + " day"
+    ibc_lbl := f_ib_bias_label(rth_ok and rth_valid, int(math.round((ibc_start_bar + bar_index) / 2)), ibc_red ? ib.high_curr : ib.low_curr, _rtxt, ibc_red, ibc_lbl)
+
+    aib_ok = input_show_aib_candle_bias and ibc_active and aib_is_post and not na(aibc_hi) and not na(aibc_lo) and not na(aibc_start_bar) and not na(aib_body) and aib_tier != "small"
+    aib_valid = aib_red ? close <= aibc_hi : close >= aibc_lo
+    _atxt = "Due to Asian IB: " + str.tostring(f_ib_pct(true, is_nq, aib_tier)) + "% chance of " + (aib_red ? "red" : "green") + " Asian session"
+    aibc_lbl := f_ib_bias_label(aib_ok and aib_valid, int(math.round((aibc_start_bar + bar_index) / 2)), aib_red ? aibc_hi : aibc_lo, _atxt, aib_red, aibc_lbl)
