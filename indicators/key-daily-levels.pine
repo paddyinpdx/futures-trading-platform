@@ -640,8 +640,8 @@ if sb_new_rth
 
             // Gap box and direction label are independently toggled; box_top/
             // box_bottom are shared (the label sits at their midpoint).
-            box_top = todayGapDirection == "up" ? open : todayGapFillPrice
-            box_bottom = todayGapDirection == "up" ? todayGapFillPrice : open
+            box_top = todayGapDirection == "up" ? sbr_open : todayGapFillPrice
+            box_bottom = todayGapDirection == "up" ? todayGapFillPrice : sbr_open
 
             if input_show_gap_box
                 gap_color = color.new(color.gray, 85)
