@@ -163,6 +163,7 @@ run_ticker_scale = syminfo.root == "MNQ" ? 1.0 : 0.3
 // TTS heads-up beats waiting for certainty.
 h_grp = "h-Reversal (HREV)"
 h_show    = input.bool(true,  "Show h labels",          group=h_grp)
+h_show_prelim = input.bool(false, "Show preliminary h?/h! labels", group=h_grp, tooltip="Draw the pre-confirmation heads-up labels: 'h?' (a possible h — deep 0.62 pullback fired) and 'h!' (a close beyond a confirmed apex). Off (default) = only the confirmed 'H' shows. Independent of h Debug Visuals.")
 h_alert   = input.bool(true,  "Fire h alerts",          group=h_grp)
 h_push    = input.bool(true,  "Push h alerts (|P1)",    group=h_grp, tooltip="Append |P1 so Keryx pushes HREV. Off = TTS-only. (5m 3HL stays TTS-only by convention, but the h is rarer / higher-conviction, so push defaults on.)")
 h_tf15 = input.bool(true, "Also scan 15m", group=h_grp, inline="htf", tooltip="From a chart BELOW a given TF, also detect + fire h's on 15m / 30m / 1H (labeled H15 / H30 / H60), mirroring the 3HL multi-TF fan-out. Each scans only when it is above the chart TF (the chart TF itself is the native path with full debug visuals). Run on 5m to cover all three.")
@@ -892,7 +893,7 @@ f_h_draw_fire(HCand c, bool is_bull, int evA, int evB, float firePx, string reas
     else if evA == 8
         if h_alert
             f_fire_h(is_bull, firePx, 2, tf)
-        if h_show
+        if h_show and h_show_prelim
             label.new(bar_index, na, "h! " + str.tostring(c.dbg_id), yloc=is_bull ? yloc.belowbar : yloc.abovebar, style=is_bull ? label.style_label_up : label.style_label_down, color=color.new(color.teal, 40), textcolor=color.white, size=size.tiny)
         f_h_ev(color.teal, is_bull, tf, "APXBK " + str.tostring(c.dbg_id), is_bull ? "cls>apex" : "cls<apex")
     if evB == 1
@@ -1047,7 +1048,7 @@ f_h_fire_htf(int evb, float pxb, int evr, float pxr, bool active, string tf) =>
         if evb == 2 or evb == 3 or evb == 8
             if h_alert
                 f_fire_h(true, pxb, evb == 2 ? 0 : evb == 8 ? 2 : 1, tf)
-            if h_show
+            if h_show and (evb == 3 or h_show_prelim)
                 label.new(bar_index, na, (evb == 8 ? "h!" : evb == 2 ? "h?" : "H") + tf, yloc=yloc.belowbar, style=label.style_label_up, color=color.new(evb == 8 ? color.teal : color.green, 55), textcolor=color.white, size=size.small)
             if evb == 3
                 f_h_record(true, tf)
@@ -1055,7 +1056,7 @@ f_h_fire_htf(int evb, float pxb, int evr, float pxr, bool active, string tf) =>
         if evr == 2 or evr == 3 or evr == 8
             if h_alert
                 f_fire_h(false, pxr, evr == 2 ? 0 : evr == 8 ? 2 : 1, tf)
-            if h_show
+            if h_show and (evr == 3 or h_show_prelim)
                 label.new(bar_index, na, (evr == 8 ? "h!" : evr == 2 ? "h?" : "H") + tf, yloc=yloc.abovebar, style=label.style_label_down, color=color.new(evr == 8 ? color.teal : color.red, 55), textcolor=color.white, size=size.small)
             if evr == 3
                 f_h_record(false, tf)

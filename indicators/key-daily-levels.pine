@@ -1487,10 +1487,11 @@ if barstate.islast
         show_lo = scn and (_inside or cockpit_committed == -1 or cockpit_fade == 1 or cockpit_dbl == -1)
         hi_tip = show_hi ? _tip : ""
         lo_tip = show_lo ? _tip : ""
-        utils.update_label(ib_high_label, ib.high_curr, show_hi ? hi_head + " ℹ️" : "IB High", offset = 1)
+        _ibpts = na(ib_rng) ? "" : " (" + str.tostring(math.round(ib_rng)) + "pt)"
+        utils.update_label(ib_high_label, ib.high_curr, (show_hi ? hi_head + " ℹ️" : "IB High") + _ibpts, offset = 1)
         utils.emphasize_label(ib_high_label, initial_balance_color, hi_col)
         label.set_tooltip(ib_high_label, show_hi ? hi_tip : "")
-        utils.update_label(ib_low_label, ib.low_curr, show_lo ? lo_head + " ℹ️" : "IB Low", offset = 1)
+        utils.update_label(ib_low_label, ib.low_curr, (show_lo ? lo_head + " ℹ️" : "IB Low") + _ibpts, offset = 1)
         utils.emphasize_label(ib_low_label, initial_balance_color, lo_col)
         label.set_tooltip(ib_low_label, show_lo ? lo_tip : "")
     else
@@ -2504,22 +2505,29 @@ f_ib_tier(float body, float p33, float p66) =>
 f_ib_pct(bool asian, bool is_nq, string tier) =>
     asian ? (is_nq ? (tier == "large" ? 78 : 66) : (tier == "large" ? 85 : 64)) : (is_nq ? (tier == "large" ? 83 : 81) : (tier == "large" ? 84 : 76))
 
-f_ib_bias_label(bool show, int xc, float y, string txt, bool is_red, label lbl) =>
+f_ib_bias_label(bool show, int xc, float y, string txt, bool is_red, string tip, label lbl) =>
     label out = lbl
     if show
         _st = is_red ? label.style_label_down : label.style_label_up
         _cl = is_red ? color.red : color.green
         if na(out)
-            out := label.new(xc, y, txt, yloc = yloc.price, style = _st, color = color.new(_cl, 0), textcolor = color.white, size = size.normal)
+            out := label.new(xc, y, txt, yloc = yloc.price, style = _st, color = color.new(_cl, 0), textcolor = color.white, size = size.normal, tooltip = tip)
         else
             label.set_xy(out, xc, y)
             label.set_text(out, txt)
             label.set_style(out, _st)
             label.set_color(out, color.new(_cl, 0))
+            label.set_tooltip(out, tip)
     else if not na(out)
         label.delete(out)
         out := na
     out
+
+// The trade-facing stats behind the "Due to Asian IB" color-bias read, surfaced on the label's
+// ℹ️ tooltip. Shows this instrument's measured mid/large-body follow-through so the trader can
+// see where the current read sits, plus the decisiveness insight + invalidation rule.
+f_aib_bias_tip(bool is_nq, string tier, bool is_red) =>
+    "Asian IB Candle → Session-Color Bias (5m " + syminfo.ticker + ")\n" + "The first hour of Tokyo cash (17:00–18:00 PT) closed " + (is_red ? "RED" : "GREEN") + "; the Asian session (→23:00 PT close) tends to finish the SAME color, and a bigger first-hour BODY sharpens it hard.\n\n" + "Same-color follow-through by body tier (" + (is_nq ? "Nasdaq" : "S&P") + ", Jan 2025–Jul 2026 5m sniff):\n" + "• large body: " + str.tostring(f_ib_pct(true, is_nq, "large")) + "%\n" + "• mid body: " + str.tostring(f_ib_pct(true, is_nq, "mid")) + "%\n" + "• small body: ~coin-flip — SUPPRESSED (no label)\n" + "This read: " + tier + " body.\n\n" + "TRADE: lean WITH the first-hour color into 23:00 PT; the edge is DECISIVENESS (body size), not the color alone. The read dies if a 5m close pushes back through the anchored Asian IB edge — the label hides then, re-showing on return. Manual heads-up, not a validated backtest."
 
 ibc_active = timeframe.isminutes and timeframe.multiplier == 5 and is_futures and not is_htf_chart
 is_nq = str.contains(syminfo.ticker, "NQ")
@@ -2531,6 +2539,9 @@ var float aibc_close = na
 var float aibc_hi = na
 var float aibc_lo = na
 var int   aibc_start_bar = na
+var box   aib_box = na
+var bool  aib_broke_hi = false
+var bool  aib_broke_lo = false
 if ibc_active and barstate.isconfirmed
     if aib_is_ib and not aib_is_ib[1]
         aibc_open := open
@@ -2538,10 +2549,38 @@ if ibc_active and barstate.isconfirmed
         aibc_hi := high
         aibc_lo := low
         aibc_start_bar := bar_index
+        aib_broke_hi := false
+        aib_broke_lo := false
+        aib_box := input_show_ib_ranges ? create_session_box(bar_index, high, bar_index, low, na, ib_box_color) : na
     else if aib_is_ib
         aibc_close := close
         aibc_hi := math.max(nz(aibc_hi, high), high)
         aibc_lo := math.min(nz(aibc_lo, low), low)
+    // Latch a double-break: once price has CLOSED beyond BOTH Asian IB edges this session, the
+    // color read is spent — the label stays gone even if price falls back inside (see aib_ok).
+    if aib_is_post and not na(aibc_hi)
+        aib_broke_hi := aib_broke_hi or close > aibc_hi
+        aib_broke_lo := aib_broke_lo or close < aibc_lo
+aib_double_broke = aib_broke_hi and aib_broke_lo
+
+// Asian IB shaded zone: the box spans ONLY the 17:00–18:00 IB (right edge frozen at the 17:55
+// candle), while the thick high/low LINES extend across the session — just like RTH.
+if input_show_ib_ranges and ibc_active and not na(aib_box) and not na(aibc_hi) and aib_is_ib
+    aib_box.set_top(aibc_hi)
+    aib_box.set_bottom(aibc_lo)
+    aib_box.set_right(bar_index)
+
+// RTH IB double-break latch — same rule as Asian: both edges CLOSED through this session kills
+// the day-color read for good.
+var bool rth_broke_hi = false
+var bool rth_broke_lo = false
+if new_initial_balance
+    rth_broke_hi := false
+    rth_broke_lo := false
+if ibc_active and barstate.isconfirmed and is_rth and not is_initial_balance_period and not na(ib.high_curr)
+    rth_broke_hi := rth_broke_hi or close > ib.high_curr
+    rth_broke_lo := rth_broke_lo or close < ib.low_curr
+rth_double_broke = rth_broke_hi and rth_broke_lo
 
 // Rolling first-hour BODY history (one per session) → body terciles for the size gate.
 rth_body = not na(sbi_close) and not na(sbr_open) ? math.abs(sbi_close - sbr_open) : na
@@ -2568,15 +2607,38 @@ aib_red = not na(aib_body) and aibc_close < aibc_open
 var label ibc_lbl = na
 var label aibc_lbl = na
 if barstate.islast
-    rth_ok = input_show_ib_candle_bias and ibc_active and is_rth and not is_initial_balance_period and not na(ib.high_curr) and not na(ib.low_curr) and not na(ibc_start_bar) and not na(rth_body) and rth_tier != "small"
-    rth_valid = ibc_red ? close <= ib.high_curr : close >= ib.low_curr
-    _rtxt = "Due to IB candle: " + str.tostring(f_ib_pct(false, is_nq, rth_tier)) + "% chance of " + (ibc_red ? "red" : "green") + " day"
-    ibc_lbl := f_ib_bias_label(rth_ok and rth_valid, int(math.round((ibc_start_bar + bar_index) / 2)), ibc_red ? ib.high_curr : ib.low_curr, _rtxt, ibc_red, ibc_lbl)
+    var aib_high_label = utils.create_label(aibc_hi, color.new(initial_balance_color, 40))
+    var aib_low_label = utils.create_label(aibc_lo, color.new(initial_balance_color, 40))
+    var line aib_high_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 4)
+    var line aib_low_line = line.new(bar_index, na, bar_index, na, xloc = xloc.bar_index, color = color.orange, width = 4)
+    if input_show_ib_ranges and ibc_active and (aib_is_ib or aib_is_post) and not na(aibc_hi) and not na(aibc_lo)
+        _aibpts = " (" + str.tostring(math.round(aibc_hi - aibc_lo)) + "pt)"
+        utils.update_label(aib_high_label, aibc_hi, "Asian IB High" + _aibpts, offset = 1)
+        utils.emphasize_label(aib_high_label, initial_balance_color, color.orange)
+        utils.update_label(aib_low_label, aibc_lo, "Asian IB Low" + _aibpts, offset = 1)
+        utils.emphasize_label(aib_low_label, initial_balance_color, color.orange)
+        int aib_left = na(aib_box) ? aibc_start_bar : box.get_left(aib_box)
+        line.set_xy1(aib_high_line, aib_left, aibc_hi)
+        line.set_xy2(aib_high_line, bar_index, aibc_hi)
+        line.set_xy1(aib_low_line, aib_left, aibc_lo)
+        line.set_xy2(aib_low_line, bar_index, aibc_lo)
+    else
+        aib_high_label.delete()
+        aib_low_label.delete()
+        line.set_y1(aib_high_line, na)
+        line.set_y2(aib_high_line, na)
+        line.set_y1(aib_low_line, na)
+        line.set_y2(aib_low_line, na)
 
-    aib_ok = input_show_aib_candle_bias and ibc_active and aib_is_post and not na(aibc_hi) and not na(aibc_lo) and not na(aibc_start_bar) and not na(aib_body) and aib_tier != "small"
+    rth_ok = input_show_ib_candle_bias and ibc_active and is_rth and not is_initial_balance_period and not na(ib.high_curr) and not na(ib.low_curr) and not na(ibc_start_bar) and not na(rth_body) and rth_tier != "small" and not rth_double_broke
+    rth_valid = ibc_red ? close <= ib.high_curr : close >= ib.low_curr
+    _rtxt = "Due to IB: " + str.tostring(f_ib_pct(false, is_nq, rth_tier)) + "% of a " + (ibc_red ? "red" : "green") + " session"
+    ibc_lbl := f_ib_bias_label(rth_ok and rth_valid, int(math.round((ibc_start_bar + bar_index) / 2)), ibc_red ? ib.high_curr : ib.low_curr, _rtxt, ibc_red, "", ibc_lbl)
+
+    aib_ok = input_show_aib_candle_bias and ibc_active and aib_is_post and not na(aibc_hi) and not na(aibc_lo) and not na(aibc_start_bar) and not na(aib_body) and aib_tier != "small" and not aib_double_broke
     aib_valid = aib_red ? close <= aibc_hi : close >= aibc_lo
-    _atxt = "Due to Asian IB: " + str.tostring(f_ib_pct(true, is_nq, aib_tier)) + "% chance of " + (aib_red ? "red" : "green") + " Asian session"
-    aibc_lbl := f_ib_bias_label(aib_ok and aib_valid, int(math.round((aibc_start_bar + bar_index) / 2)), aib_red ? aibc_hi : aibc_lo, _atxt, aib_red, aibc_lbl)
+    _atxt = "Due to IB: " + str.tostring(f_ib_pct(true, is_nq, aib_tier)) + "% of a " + (aib_red ? "red" : "green") + " session ℹ️"
+    aibc_lbl := f_ib_bias_label(aib_ok and aib_valid, int(math.round((aibc_start_bar + bar_index) / 2)), aib_red ? aibc_hi : aibc_lo, _atxt, aib_red, f_aib_bias_tip(is_nq, aib_tier, aib_red), aibc_lbl)
 
 
 // ============================================================================
